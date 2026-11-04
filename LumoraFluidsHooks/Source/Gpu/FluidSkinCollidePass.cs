@@ -12,28 +12,15 @@ using LumoraEngine = Lumora.Core.Engine;
 
 namespace Lumora.Fluids.Hooks;
 
-// Fluid against people's skinned bodies, for one world's solver: FluidSkinCollide.glsl recorded through the solver's
-// RecordAfterCollide hook. On the first substep of a frame it marks the coarse cells awake fluid is in, then builds
-// the fine hash grid from the contact triangles near them (both of the frame's poses, grown by the reach); every
-// substep it collides. A frame with no skinned person (no contact triangles in the block) records nothing.
-//
-// A triangle is grown by the contact reach only: the largest radius, contact band and skin thickness of the frame's
-// substances. Speed is the particle's own business: it marks the coarse cells along its frame's path and walks the
-// fine cells along its substep's, so a splash at 6 m/s costs that particle, not every triangle. A per-person box
-// round their bones lets a whole avatar no awake fluid can reach drop out before its triangles are read. Every few
-// frames the wet table (where skin fluid ran) is read back and posted to the world's FluidSkinWet; the wearer's baker
-// turns it into a thin coat. While the pass cannot run (its kernel failed, or Enabled is off) it tells the world's
-// people gather, which then packs skinned people's outer proxies instead of the inner backstop.
-//
-// Attaches itself to every world that simulates here, the way the ledger kernels do; a test attaches it to its own
-// solver. Buffers grow to the triangles in the block, never shrink, and go with the world. A wet read-back still in
-// flight when the engine shuts down is landed with one synchronous read before anything is freed: the device would
-// otherwise call it from its own teardown, after the C# runtime is gone (FluidGpuDevice's quit note). -xlinka
+// pass down because the kernel failed or Enabled is off, FluidPeopleGather packs outer proxies instead of the inner
+// backstop
+// wet read-back in flight at shutdown gets one synchronous read before freeing, else you get device calls after C# is
+// gone, ffs -xlinka
 public sealed class FluidSkinCollidePass : IDisposable
 {
     public const string ShaderPath = "res://Modules/Fluids/Compute/FluidSkinCollide.glsl";
 
-    // bindings after the solver's table (FluidSkinCollide.glsl)
+    // bindings after the solver's table, FluidSkinCollide.glsl
     public const int Params = 43;
     public const int Occupied = 44;
     public const int Cells = 45;
@@ -73,29 +60,25 @@ public sealed class FluidSkinCollidePass : IDisposable
     public const int MaxTriangles = 1 << 17;
     public const int MaxEntries = 1 << 22;
 
-    // Sizing a test tunes (defaults are the constants below).
-    public static float CoarseCellSize = CoarseCell;
-    public static float CellPerReach = FineCellPerReach;
-    public static float ListSpacings = ListThickness;
-
-    // m, cell sizes and the skin's thickness floor (est.)
+    // m, cell sizes and the skin's thickness floor, rough guess
     public const float CoarseCell = 0.08f;
     public const float MinFineCell = 0.015f;
     public const float MaxFineCell = 0.05f;
     public const float WetCell = 0.035f;
-    // spacings: how deep under a closed surface a particle is still taken back out the front; past it the inner
-    // proxies hold. The density solve can press a particle half a spacing under in a crease, then it falls on (est.)
+    // spacings, how deep under a closed surface a particle still gets pushed back out the front, past that the inner
+    // proxies hold
+    // the density solve can press a particle half a spacing under in a crease, then it falls on. rough guess
     public const float SkinThickness = 1.5f;
-    // fine cells per contact reach, and frames of a particle's own velocity it marks ahead (gravity and the solver
-    // can speed it up inside the frame, est.)
+    // fine cells per contact reach, and frames of a particle's own velocity it marks ahead since gravity and the
+    // solver can speed it up inside the frame, rough guess
     public const float FineCellPerReach = 2.5f;
-    // spacings of skin thickness a cell's list carries past the radius and band: a particle deeper than that under a
-    // surface still finds it through the cell it sits in, deeper still the inner proxies hold it (est.)
+    // spacings of skin thickness a cell's list carries past the radius and band. a particle deeper than that under a
+    // surface still finds it through the cell it sits in, deeper still the inner proxies hold it, rough guess
     public const float ListThickness = 0.5f;
     public const float TravelMargin = 1.5f;
-    // m a skinned surface can hang off the bones it is weighted to (hair, a hem, a sleeve; est.)
+    // m a skinned surface can hang off the bones its weighted to like hair, a hem, a sleeve, rough guess
     public const float BoneReach = 0.35f;
-    // the params block: 64 B of settings, then a min and a max (vec4 each) per person
+    // params block = 64 B of settings, then a min and a max per person, vec4 each
     public const int ParamsHead = 80;
     public const int MaxBoxes = 32;
     // s between wet read-backs
@@ -139,8 +122,6 @@ public sealed class FluidSkinCollidePass : IDisposable
 
     public string Error { get; private set; } = string.Empty;
 
-    // Off: records nothing, and every person falls back to their outer proxies (the inspector and a test's
-    // control runs).
     public bool Enabled
     {
         get => _enabled;
@@ -153,7 +134,6 @@ public sealed class FluidSkinCollidePass : IDisposable
 
     private bool _enabled = true;
 
-    // The world's people gather packs inner backstops only while this pass collides.
     private void Tell(bool collides)
     {
         var gather = FluidPeopleGather.Find(World);
@@ -161,7 +141,7 @@ public sealed class FluidSkinCollidePass : IDisposable
             gather.SkinCollides = collides;
     }
 
-    // Collect where skin fluid ran, for the wet coat.
+    // collect where skin fluid ran, for the wet coat
     public bool WetOn { get; set; } = true;
 
     public long Frames { get; private set; }
@@ -169,16 +149,6 @@ public sealed class FluidSkinCollidePass : IDisposable
     public long Substeps { get; private set; }
 
     public int LastTriangles { get; private set; }
-
-    // The reach and cells the last frame used, for tests and the inspector (the coarse cell in LastReachCoarse).
-    public float LastFineCell { get; private set; }
-
-    public float LastReachFine { get; private set; }
-
-    public float LastReachCoarse { get; private set; }
-
-    // A test on a local device reads the wet table itself after its Sync (ReadWet); the game gets it posted.
-    public Action<IReadOnlyList<FluidWetSample>>? WetRead { get; set; }
 
 #pragma warning disable CA2255 // a module's own boot: fills a managed event list and touches nothing of Godot
     [ModuleInitializer]
@@ -202,7 +172,7 @@ public sealed class FluidSkinCollidePass : IDisposable
                 solver.RecordAfterCollide = found.Record;
                 return found;
             }
-            // the world got a new solver (its device world was opened again): the old pass's buffers go now
+            // world got a new solver because its device world was opened again, the old pass's buffers go now
             found.Dispose();
         }
         var pass = new FluidSkinCollidePass(solver, world);
@@ -233,20 +203,7 @@ public sealed class FluidSkinCollidePass : IDisposable
 
     public static FluidSkinCollidePass? Find(World? world) => world != null && ByWorld.TryGetValue(world, out var p) ? p : null;
 
-    // A test frees its local device after a check.
-    public static void Forget(RenderingDevice device)
-    {
-        ulong key = device.GetInstanceId();
-        if (PerDevice.Remove(key, out var entry))
-        {
-            if (entry.pipeline.IsValid)
-                device.FreeRid(entry.pipeline);
-            if (entry.shader.IsValid)
-                device.FreeRid(entry.shader);
-        }
-    }
-
-    // The solver's hook: called after predict in every substep.
+    // solver hook, runs after predict in every substep
     public void Record(FluidGpuSolver solver, int substep)
     {
         if (_disposed || !_enabled || !ReferenceEquals(solver, Solver))
@@ -286,16 +243,13 @@ public sealed class FluidSkinCollidePass : IDisposable
         if (!EnsureSet(solver, pipeline))
             return;
 
-        // The reach a triangle is grown by is the contact's alone: a particle marks the coarse cells along its own
-        // frame's path, and walks the fine cells along its own substep's, so only fast particles pay for speed.
+        // triangle reach is the contact's alone. a particle marks coarse cells along its frame's path and walks fine
+        // cells along its substep's, so only fast particles pay for speed
         float dtFrame = h.DtFrame > 0f ? h.DtFrame : 1f / 90f;
         float reach = _rMax + _bandMax + _thick;
-        float listReach = _rMax + _bandMax + ListSpacings * _spacing;
-        float fine = Math.Clamp(listReach * CellPerReach, MinFineCell, MaxFineCell);
-        float coarse = MathF.Max(CoarseCellSize, 2f * reach);
-        LastFineCell = fine;
-        LastReachFine = reach;
-        LastReachCoarse = coarse;
+        float listReach = _rMax + _bandMax + ListThickness * _spacing;
+        float fine = Math.Clamp(listReach * FineCellPerReach, MinFineCell, MaxFineCell);
+        float coarse = MathF.Max(CoarseCell, 2f * reach);
         LastTriangles = triangles;
 
         var p = _params.AsSpan();
@@ -307,7 +261,7 @@ public sealed class FluidSkinCollidePass : IDisposable
         WriteF(p, 16, reach);
         WriteF(p, 20, dtFrame * TravelMargin);
         WriteF(p, 24, listReach);
-        // the fastest any skinned bone moved this frame, over a substep: what the skin itself can travel into a particle
+        // fastest any skinned bone moved this frame over a substep, what the skin itself can travel into a particle
         WriteF(p, 28, SkinTravel(block) / Math.Max((int)h.Substeps, 1));
         WriteF(p, 40, _thick);
         WriteF(p, 44, WetCell);
@@ -319,8 +273,6 @@ public sealed class FluidSkinCollidePass : IDisposable
         WriteU(p, 68, WetOn ? 1u : 0u);
         int people = Math.Min((int)h.People, Math.Min(block.People.Count, MaxBoxes));
         WriteU(p, 72, (uint)people);
-        // Per person a box round every bone they skin with, now and last frame, grown by how far skin hangs off a
-        // bone; the mark pass flags each person a particle path reaches, and the rest drop out unread.
         for (int k = 0; k < people; k++)
         {
             var person = block.People[k];
@@ -356,22 +308,18 @@ public sealed class FluidSkinCollidePass : IDisposable
         Device.BufferClear(_own[State], 0, _ownSizes[State]);
 
         Dispatch(pipeline, PassMark, 0, indirect: true, groups: 0, argsWord: FluidConstants.ArgsAwake);
-        Solver.Timers.Mark("skin mark");
         Dispatch(pipeline, PassInsert, 0, indirect: false, groups: (uint)((triangles + FluidLayout.GroupSize - 1) / FluidLayout.GroupSize));
-        Solver.Timers.Mark("skin insert");
         Dispatch(pipeline, PassScan, 0, indirect: false, groups: (uint)((1 << CellBits) / FluidLayout.GroupSize));
         Dispatch(pipeline, PassBlocks, 0, indirect: false, groups: 1);
-        Solver.Timers.Mark("skin scan");
         int kept = Math.Min(triangles, _triCap);
         Dispatch(pipeline, PassScatter, 0, indirect: false, groups: (uint)((kept + FluidLayout.GroupSize - 1) / FluidLayout.GroupSize));
-        Solver.Timers.Mark("skin scatter");
         _built = true;
         Frames++;
         if (Frames == 1)
             Tell(true);
     }
 
-    // m, the farthest any bone of a skinned person moved between last frame and this one.
+    // m, farthest any bone of a skinned user moved since last frame
     private static float SkinTravel(FluidFrameBlock block)
     {
         float most = 0f;
@@ -419,7 +367,7 @@ public sealed class FluidSkinCollidePass : IDisposable
 
     private static Lumora.Core.Math.float3 Max(Lumora.Core.Math.float3 a, Lumora.Core.Math.float3 b) => new(MathF.Max(a.x, b.x), MathF.Max(a.y, b.y), MathF.Max(a.z, b.z));
 
-    // The largest radius, contact band and skin thickness of the frame's substances.
+    // largest radius, contact band and skin thickness over the frame's substances
     private void Measure(FluidFrameBlock block)
     {
         if (block.Substances.Count == 0)
@@ -459,7 +407,7 @@ public sealed class FluidSkinCollidePass : IDisposable
 
     private Rid PipelineRid() => PerDevice.TryGetValue(Device.GetInstanceId(), out var e) ? e.pipeline : default;
 
-    // Made on first use; a world with no skinned person never pays for it.
+    // made on first use, a world with no skinned user never pays for it
     private Rid Pipeline()
     {
         ulong key = Device.GetInstanceId();
@@ -548,7 +496,8 @@ public sealed class FluidSkinCollidePass : IDisposable
         Make(binding, bytes);
     }
 
-    // The solver's whole table, then ours; the shader takes what it declares. Rebuilt when either side remade a buffer.
+    // solver's whole table, then ours, the shader takes what it declares
+    // rebuilt when either side remade a buffer
     private bool EnsureSet(FluidGpuSolver solver, Rid pipeline)
     {
         if (_set.IsValid && _solverVersion == solver.Buffers.Version && _setOwnVersion == _ownVersion && Device.UniformSetIsValid(_set))
@@ -582,8 +531,6 @@ public sealed class FluidSkinCollidePass : IDisposable
     {
         if (!_own[Wet].IsValid)
             return;
-        if (Solver.Local)
-            return;
         if (!_callableMade)
         {
             _onWet = Callable.From<byte[]>(OnWet);
@@ -602,12 +549,11 @@ public sealed class FluidSkinCollidePass : IDisposable
         Decode(data, _wetDecoded);
         if (_wetDecoded.Count == 0)
             return;
-        WetRead?.Invoke(_wetDecoded);
         if (World != null)
             FluidSkinWet.For(World).Post(_wetDecoded);
     }
 
-    // The wet table as samples, every claimed slot once.
+    // wet table to samples, each claimed slot once
     public static void Decode(ReadOnlySpan<byte> data, List<FluidWetSample> into)
     {
         into.Clear();
@@ -626,17 +572,6 @@ public sealed class FluidSkinCollidePass : IDisposable
             int substance = words[e + 9] > 0 ? (int)words[e + 9] - 1 : 0;
             into.Add(new FluidWetSample((int)((key >> 25) & 31), (int)((key >> 21) & 15), local, normal, (int)contacts, words[e + 2] * 1e-12f, substance));
         }
-    }
-
-    // Local devices (tests), after Submit and Sync.
-    public byte[] ReadWet(bool clear = true)
-    {
-        if (!_own[Wet].IsValid)
-            return Array.Empty<byte>();
-        var data = Device.BufferGetData(_own[Wet], 0, _ownSizes[Wet]);
-        if (clear)
-            Device.BufferClear(_own[Wet], 0, _ownSizes[Wet]);
-        return data;
     }
 
     public uint[] ReadState()

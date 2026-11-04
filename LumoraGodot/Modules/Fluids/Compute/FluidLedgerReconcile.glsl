@@ -1,20 +1,21 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// The reconcile's hands where a cell holds too much here: particles in a cell the data side marked go, the top of the
-// cell first. The action table holds one slot per acted cell (its key: x, z, then y in the low 16 bits
-// and the system in the top 4), the share of the cell's volume to take, and the middle and half height of the fluid in
-// it; a particle's chance runs from half the share at the bottom to one and a half times it at the top, so the cell
-// loses its share on average, and a share of all of it takes everything. The pick is
-// seeded by the particle's id and the action round, so it is the same on every run.
-//
-// A chosen particle dies the way frame end A kills one (dead and dying: the next commands pass lets go of its bonds,
-// the sort frees its id), rather than fading: a fading particle that falls under the merge volume gives what is left
-// of it to a neighbour, so a fade only ever took about 60% of what it was asked to. FluidReseed.glsl reads the same
-// table for the cells that hold too little. -xlinka
-//
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// reconcile action where a cell holds too much here, particles in a cell the data side marked go, top of the cell
+// first
+// action table = one slot per acted cell (key x, z, then y in the low 16 bits, system in the top 4), the share of the
+// cell's volume to take, and the middle and half height of the fluid in it
+// a particle's chance runs from half the share at the bottom to 1.5x at the top so the cell loses its share on
+// average, a share of all of it takes everything
+// pick seeded by particle id and action round, same on every run
+// a chosen particle dies like frame end A kills one, dead and dying so the next commands pass drops its bonds and the
+// sort frees its id, not a fade
+// a fading particle under the merge volume hands its rest to a neighbour so a fade only takes about 60% of what it
+// was asked
+// FluidReseed.glsl reads the same table for cells that hold too little -xlinka
+// HACKHACK godot only hashes this file not its includes, so an include change recompiles bugger all till this stamp
+// changes too
+// include stamp 1
 
 #[compute]
 #version 450
@@ -38,7 +39,7 @@ layout(push_constant, std430) uniform LedgerPush { FluidPushConstants c; } pc;
 #define LEDGER_SYSTEM_VEC4S 4
 #define LEDGER_MAX_SYSTEMS 16u
 #define LEDGER_ACTION_TRIM 0u
-// FluidKernels.glsli's refined flag and the refinement pool's counter: a refined particle that dies hands its place back
+// FluidKernels.glsli's refined flag and the refinement pool's counter, a refined particle that dies hands its place back
 #define LEDGER_PARTICLE_REFINED 0x100000u
 #define LEDGER_PARTICLE_DYING 0x200000u
 #define LEDGER_C_POOL 22

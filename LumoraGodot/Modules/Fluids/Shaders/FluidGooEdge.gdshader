@@ -1,13 +1,11 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Strands and spray keep the body's colour, absorption and transmission. Their true radius controls the
-// optical path, while per-view widening only preserves subpixel coverage. CUSTOM0 is (radius, speed, wetness,
-// kind): kind 1 is a tube and 2 + corner is a spray billboard. Spray is shaded as a rounded drop. The same
-// near-eye cut is enabled on the eyes-only material copy. -xlinka
+// CUSTOM0 = (physical radius, speed, wetness, kind); kind 1=tube, 2+corner=spray billboard.
+// View-dependent widening changes coverage only; optical depth uses the physical radius.
 
 shader_type spatial;
-// Capture the scene before goo writes depth; its transmitted background needs the opaque scene intact. -xlinka
+// capture the scene before goo writes depth, its transmitted background needs the opaque scene intact -xlinka
 render_mode cull_back, depth_draw_always, blend_premul_alpha, skip_vertex_transform, diffuse_burley, specular_schlick_ggx;
 
 #include "res://Modules/Fluids/Shaders/FluidLook.gdshaderinc"
@@ -48,7 +46,7 @@ void vertex()
 	{
 		float k = sqrt(6.2831853 / (tube_sides * sin(6.2831853 / tube_sides)));
 		float r = CUSTOM0.x * scale * k;
-		// A collapsed cap tip stays at its physical endpoint. -xlinka
+		// a collapsed cap tip stays at its physical endpoint -xlinka
 		float drawn = r > 0.0 ? max(r, min_pixels * pixel) : 0.0;
 		v += n * (drawn - r);
 		coverage = r > 0.0 ? r / drawn : 1.0;
@@ -81,7 +79,7 @@ void fragment()
 	}
 	else
 	{
-		// A round strand gets thinner towards its silhouette, unlike a sheet. -xlinka
+		// a round strand gets thinner toward its silhouette, a sheet doesn't -xlinka
 		radial_path = clamp(dot(n, VIEW), 0.0, 1.0);
 	}
 	float facing = clamp(dot(n, VIEW), 0.0, 1.0);

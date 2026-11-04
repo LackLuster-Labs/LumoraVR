@@ -8,10 +8,6 @@ using Lumora.Script;
 
 namespace Lumora.Fluids;
 
-// The litres of fluid within radius metres of center, from the ledger, so every machine and a headless host give the
-// same answer. Moving says some of it has not settled. localLitres is what this machine's own simulation holds there,
-// about three frames old, and nothing on a machine that only shows fluid. With no system bound it counts every system
-// the script can see. Each call counts towards a frame's fluid reads, which warn past 256 and never stop.
 [Node("Physics/Fluids/Fluid In Sphere", Capability.Physics, Description = "Reads the recorded litres of fluid within a sphere. The moving and localLitres outputs currently remain zero.")]
 public sealed class FluidInSphere : ReadNode
 {

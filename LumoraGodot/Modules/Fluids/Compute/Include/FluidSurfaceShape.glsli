@@ -1,8 +1,9 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Bonded neighbourhoods reconstruct sheets in their own plane. Sampling can widen a subcell normal,
-// then the surface maps back to physical thickness. Each kernel retains its assigned volume integral. -xlinka
+// bonded neighbourhoods rebuild sheets in their own plane. sampling can widen a subcell normal, then the surface maps
+// back to physical thickness
+// each kernel keeps its assigned volume integral -xlinka
 #ifndef FLUID_SURFACE_SHAPE_GLSLI
 #define FLUID_SURFACE_SHAPE_GLSLI
 
@@ -52,7 +53,7 @@ void fluidSurfRotate(inout mat3 covariance, inout mat3 basis, int a, int b)
     basis = basis * rotation;
 }
 
-// A plane seed is measured at the branch itself, never at a remote strand endpoint. -xlinka
+// a plane seed is measured at the branch itself, never at a remote strand endpoint -xlinka
 bool fluidSurfPlaneSeed(uint slot, FluidParticle p, out mat3 axes, out vec2 reach, out float ratio, out uint count)
 {
     mat3 covariance = mat3(0.0);
@@ -132,7 +133,7 @@ uint fluidSurfWalkBranch(uint start, uint next, out float distanceSum)
 {
     uint previous = start;
     distanceSum = 0.0;
-    // This is a reconstruction search, not a particle or simulation limit. Longer unresolved chains stay tubes. -xlinka
+    // reconstruction search cap, not a particle or simulation limit. longer unresolved chains stay tubes -xlinka
     for (uint step = 0u; step < 64u; step++)
     {
         if (next == start || next == FLUID_NONE) return FLUID_NONE;
@@ -196,7 +197,7 @@ bool fluidSurfResolvedPlane(uint slot, out mat3 axes, out vec2 reach)
         reach = max(vec2(localLength, mix(widthA, widthB, mixB)), vec2(sp.splatRadius * 0.5));
         return true;
     }
-    // Only the immediate root borrows a terminal flare; a dangling thread never becomes a remote sheet. -xlinka
+    // only the immediate root borrows a terminal flare, a dangling thread never becomes a remote sheet -xlinka
     if (planeA && a == neighbourSlots[0]) { axes = axesA; reach = reachA; return true; }
     if (planeB && b == neighbourSlots[1]) { axes = axesB; reach = reachB; return true; }
     return false;
@@ -277,7 +278,7 @@ FluidSurfaceShape fluidSurfInitialShape(uint slot, FluidParticle p)
         shape.radius = sp.splatRadius * vec3(spread, spread, coat ? coatScales.y : 1.0);
         shape.trail = coat ? vec3(0.0) : fluidSurfTrail(sp, velocity, alone);
         shape.weight *= (1.0 + 2.4 * alone) * mix(inversesqrt(1.0 + 1.231 * length(shape.trail) / sp.splatRadius), 1.0, alone);
-        // Existing spread keeps its original peak; a posed coat already has determinant one. -xlinka
+        // existing spread keeps its original peak, a posed coat already has determinant one -xlinka
         if (!coat) shape.weight *= spread * spread;
     }
     return shape;
@@ -297,7 +298,7 @@ FluidSurfaceShape fluidSurfShape(uint slot, FluidParticle p)
     return shape;
 }
 
-// Support changes are read after their own dispatch; every neighbour sees the same frozen shape. -xlinka
+// support changes are read after their own dispatch, every neighbour sees the same frozen shape -xlinka
 FluidSurfaceShape fluidSurfSupportedShape(uint slot)
 {
     FluidSurfaceShape shape = fluidSurfShape(slot, particles[slot]);

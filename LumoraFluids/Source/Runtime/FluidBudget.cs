@@ -5,8 +5,8 @@ using System;
 
 namespace Lumora.Fluids;
 
-// GPU time is a reading, not permission to change the simulation. Only a user-selected tier changes its
-// spacing and substeps; a slow frame must not throttle a pour, reseed it or stop it. -xlinka
+// GPU time is a reading only, it never changes the sim. only a user-picked tier changes spacing and substeps
+// a slow frame must not throttle, reseed or stop a pour -xlinka
 public sealed class FluidBudget
 {
     public FluidBudget(FluidGpuTier machineTier, string owner = "") => MachineTier = FluidQuality.Clamp(machineTier);

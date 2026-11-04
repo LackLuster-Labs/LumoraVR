@@ -13,6 +13,6 @@ public enum FluidBodyRegions
     Fingers = 8,
     Head = 16,
     Torso = 32,
-    // every region: the whole body collides with and sticks to its own skin
+    // every region, the whole body collides with and sticks to its own skin
     Body = Feet | LowerLegs | Hands | Fingers | Head | Torso,
 }

@@ -7,24 +7,11 @@ using LumoraEngine = Lumora.Core.Engine;
 
 namespace Lumora.Fluids.Hooks;
 
-// The device check at first use, run once on the main thread by the Godot half of the boot. A machine that fails any
-// part of it is view only for the session: it draws the settled ledger and the spots on people, and its own user is
-// coated through the keeper's proposals.
-//
-// Android builds (Pico, Quest, phones) and the standalone Frame never simulate in v1. A headset in a light world has
-// about 0.6 ms of GPU to spare and a fluid frame needs more, and their compute drivers are the least trusted we ship
-// to; they take the View rung of the ladder from the start rather than reaching it by failing a budget.
-//
-// The limits are the ones every kernel needs. The storage-buffer floor is the most the chain binds in one kernel:
-// the solver's frame end A declares 23 (predict 22), and the 3080 Ti reports over a million, so no desktop card we
-// know of is shut out (Vulkan only promises 4). Every compute shader in the module's
-// folder must also have come out of the importer as SPIR-V; one that did not would fail at pipeline creation in the
-// middle of a world, which is the wrong place to find out.
-//
-// The tier is Auto's: the stored calibration when it was taken on this card and driver, else the class guess
-// (integrated and the Deck on Low, a discrete card on Medium). What a tier then runs is FluidQuality's one table: the
-// awake caps G0m set on the real kernels (Ultra 20k, High 5k, Medium 3k, Low 1k at 2 substeps), which the
-// calibration's cost model fits a card against too, so the gate keeps no copy of them. -xlinka
+// main thread, once. failing any part = view only for the session
+// Android and the standalone Frame never simulate, about 0.6 ms of GPU to spare and the least trusted compute drivers
+// going
+// storage-buffer floor = most bound in one kernel, frame end A declares 23, Vulkan guarantees a pathetic 4
+// every compute shader has to import as SPIR-V or pipeline creation shits itself mid-world -xlinka
 public static class FluidGpuGate
 {
     public const int MinStorageBuffers = 23;
@@ -32,7 +19,7 @@ public static class FluidGpuGate
     public const int MinWorkgroupSizeX = 128;
     public const string ComputeFolder = "res://Modules/Fluids/Compute";
 
-    // Filled by Check, for the calibration run and the inspector.
+    // filled by Check, for the calibration run and the inspector
     public static string GpuName { get; private set; } = string.Empty;
 
     public static string DriverVersion { get; private set; } = string.Empty;
@@ -41,7 +28,6 @@ public static class FluidGpuGate
 
     public static int KernelsChecked { get; private set; }
 
-    // True when Auto came from a stored calibration rather than the class guess; false asks for a calibration run.
     public static bool Calibrated { get; private set; }
 
     public static bool Check(RenderingDevice device, out FluidGpuTier tier, out string reason)
@@ -49,7 +35,7 @@ public static class FluidGpuGate
         tier = FluidGpuTier.None;
         reason = string.Empty;
 
-        // Call 1: these platforms draw and never simulate, however capable the device looks.
+        // call 1, these platforms only draw and never simulate however capable the device looks
         if (!FluidPlatform.SimulationAllowed)
         {
             reason = FluidPlatform.StandaloneReason;
@@ -74,8 +60,7 @@ public static class FluidGpuGate
         return true;
     }
 
-    // Pure, so a check can fake a device below the gate.
-    public static bool CheckLimits(ulong storageBuffers, ulong sharedMemory, ulong workgroupSizeX, out string reason)
+    private static bool CheckLimits(ulong storageBuffers, ulong sharedMemory, ulong workgroupSizeX, out string reason)
     {
         if (storageBuffers < MinStorageBuffers)
             reason = $"{storageBuffers} storage buffers per stage, needs {MinStorageBuffers}";
@@ -88,8 +73,8 @@ public static class FluidGpuGate
         return reason.Length == 0;
     }
 
-    // The folder is listed through the resource loader, which reports the source names in an export too, so the
-    // gate follows whatever kernels the module ships instead of a list that would go stale.
+    // folder listed through the resource loader, which reports source names in an export too
+    // the gate follows whatever kernels the module ships, no hand list to go stale
     private static bool CheckKernels(out string reason)
     {
         reason = string.Empty;

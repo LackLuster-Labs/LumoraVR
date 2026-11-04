@@ -9,7 +9,7 @@ using Lumora.Core.Physics;
 
 namespace Lumora.Fluids;
 
-// Keep the submitted body's identity until its readback arrives; the next gather may have a different order. -xlinka
+// keep the submitted body's identity until its readback lands, the next gather can reorder -xlinka
 public sealed class FluidImpulses
 {
     public const float MaxSpeedChange = 1.5f;

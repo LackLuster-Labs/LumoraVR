@@ -1,20 +1,13 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Frame end A, one thread per awake slot: the NaN guard, ageing (fade, drying of stray drops, drains, the kill
-// plane), strand classification, per-link strain and thinning with its volume moves into the nL accumulators, one
-// label round, slack pieces, the frame's ligament list for B, refine claims, bond proposals, anchor candidates,
-// sleep marks, and the frame's stats and bakes.
-//
-// Each link is handled once, by its lower id end, which writes both ends' copies of the record. Volume moves go
-// through integer atomics and are applied by B, so their order never matters. Claims and labels are minima and the
-// snap pick a maximum: every atomic here is order-free, which is what keeps a replay bit-identical. So is the new
-// phase: neighbours read each other's phase here, so A leaves the old one in place and B commits the new one (it
-// waits in aux's neighbour word, which nothing reads between them). A particle that
-// dies here is only marked (dead and dying) and keeps its bonds until the next commands pass. -xlinka
+// One thread per awake slot. Lower-ID endpoints own link writes; volume transfers use integer nL atomics.
+// A reads old phases and stages new phases in aux; B commits them. Labels use minima, snap keys use maxima.
+// Dying particles retain bonds until the next commands pass.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK cheers godot, the import hashes this file alone and never its includes so an include change recompiles
+// nothing till this stamp changes too
+// include stamp 1
 
 #[compute]
 #version 450
@@ -62,7 +55,7 @@ shared uint sCandidates;
 #define MAX_ANCHOR_NORMAL_SPEED 3.0
 #define BAKE_SECONDS 1.5
 #define BAKE_SPEED 0.02
-// spacings: a link this long with an end in the air is a ligament however slowly it was drawn
+// spacings, a link this long with an end in the air is a ligament however slowly it was drawn
 #define LIGAMENT_LENGTH 4.0
 // bulk neighbours from which a strand rests in goo
 #define RESTING_BULK 4u
@@ -95,7 +88,7 @@ uint limbOf(uint part)
     return FLUID_NONE;
 }
 
-// Half the summed lengths of a particle's live links: the length its volume is spread along as a strand.
+// half the summed lengths of a particle's live links, the length its volume spreads along as a strand
 float halfLength(uint id, vec3 x, uint slotCount)
 {
     float sum = 0.0;
@@ -135,15 +128,14 @@ float neighboursOf(FluidParticle q)
     return float((q.phase >> FLUID_NEIGHBOUR_COUNT_SHIFT) & 255u);
 }
 
-// Held by something that moves (a prop, a body part): a long link from it is a ligament drawn off that surface, however
-// many neighbours its end still has. Goo held by the floor is not, or every stretched link in a puddle would be one.
+// Moving supports can form ligaments; static floor support counts as bulk.
 bool heldByMover(uint pid)
 {
     uint kind = anchors.a[pid].kindAge & FLUID_ANCHOR_KIND_MASK;
     return kind == FLUID_ANCHOR_RIGID || kind == FLUID_ANCHOR_BONE || kind == FLUID_ANCHOR_SKIN;
 }
 
-// Two moving supports can draw a bridge even while both roots retain dense coats. -xlinka
+// two moving supports can draw a bridge even while both roots keep dense coats -xlinka
 bool separateMovingSupports(uint a, uint b)
 {
     bool movingA = heldByMover(a), movingB = heldByMover(b);
@@ -157,14 +149,13 @@ bool separateMovingSupports(uint a, uint b)
         || (kind == FLUID_ANCHOR_RIGID && first.triangle != second.triangle);
 }
 
-// Held by a static surface: the floor under a puddle is its boundary, so a particle on it counts as in the bulk however
-// few neighbours it has.
+// Static floor contact counts as bulk even with few neighbors.
 bool heldByFloor(uint pid)
 {
     return (anchors.a[pid].kindAge & FLUID_ANCHOR_KIND_MASK) == FLUID_ANCHOR_STATIC;
 }
 
-// A supported sheet can have few neighbours without being a free thread. Use the current contact plane. -xlinka
+// a supported sheet can have few neighbours without being a free thread, use the current contact plane -xlinka
 bool sameStaticPlane(uint i, vec3 x, uint j, vec3 y, uint awake, float d)
 {
     if (i >= awake || j >= awake || fluidFrameOf(pa.p[i].material) != fluidFrameOf(pa.p[j].material))
@@ -223,7 +214,7 @@ void main()
 
         if (phase != FLUID_PHASE_DEAD)
         {
-            // NaN guard: back to where the substep started, standing still.
+            
             bvec3 badX = bvec3(isnan(P.position.x) || isinf(P.position.x), isnan(P.position.y) || isinf(P.position.y), isnan(P.position.z) || isinf(P.position.z));
             bvec3 badV = bvec3(isnan(P.velocity.x) || isinf(P.velocity.x), isnan(P.velocity.y) || isinf(P.velocity.y), isnan(P.velocity.z) || isinf(P.velocity.z));
             if (any(badX) || any(badV) || isnan(P.volume))
@@ -260,7 +251,7 @@ void main()
 
         if (phase != FLUID_PHASE_DEAD)
         {
-            // Classification. Chain bonds: one bond, or two within 35 degrees of opposite.
+            
             float neighbours = aux.v[id * FLUID_AUX_STRIDE].w;
             uint bondCount = 0u;
             bool supportedSheet = sameStaticPlane(i, P.position, i, P.position, awake, d);
@@ -299,8 +290,8 @@ void main()
             }
             phase = newPhase;
             uint chainBits = chain ? min(bondCount, 2u) : 0u;
-            // a strand with bulk goo around it rests in it (FLUID_PARTICLE_RESTING): its neighbours from the list,
-            // their phases as frame end A found them (stable in this pass)
+            // a strand with bulk goo round it rests in it, FLUID_PARTICLE_RESTING. its neighbours come from the list,
+            // their phases as frame end A found them, stable in this pass
             bool resting = supportedSheet;
             if (phase == FLUID_PHASE_STRAND)
             {
@@ -318,24 +309,23 @@ void main()
                     | phase | (uint(min(neighbours, 255.0)) << FLUID_NEIGHBOUR_COUNT_SHIFT) | (chainBits << FLUID_CHAIN_BOND_SHIFT)
                     | (resting ? FLUID_PARTICLE_RESTING : 0u);
             uint ageWord = acc.a[id].strandAge;
-            // The snapped bit is only ever cleared by the next commands pass: neighbours read it here, so clearing
-            // it in this pass would race them.
+            // only the next commands pass clears the snapped bit, neighbours read it here so clearing it in this pass
+            // races them
             acc.a[id].strandAge = (ageWord & ~FLUID_STRAND_AGE_MASK)
                 | (phase == FLUID_PHASE_STRAND ? min((ageWord & FLUID_STRAND_AGE_MASK) + 1u, FLUID_STRAND_AGE_MASK) : 0u);
-            // A thread's label runs between its carriers (fluidCarrier: strands and free bulk nodes in the air), never
-            // through the coat on a sole or the puddle where every thread ends; anything else labels itself.
+            // Labels propagate only through carriers; coats and puddles must not connect separate threads.
             uint myLabel = acc.a[id].label;
             bool meCarrier = !supportedSheet && fluidCarrier((P.phase & ~FLUID_PARTICLE_ANCHORED)
                 | ((anchors.a[id].kindAge & FLUID_ANCHOR_KIND_MASK) != FLUID_ANCHOR_NONE ? FLUID_PARTICLE_ANCHORED : 0u));
-            // A snapped thread's pieces stay slack after they bunch up and stop being carriers, until they are back
-            // deep in the bulk or on a supported sheet: by the label's mark, or their own slack bit. -xlinka
+            // snapped thread pieces stay slack after they bunch up and stop being carriers, till back deep in the
+            // bulk or on a supported sheet, by the label's mark or their own slack bit -xlinka
             bool snappedPiece = (acc.a[myLabel].strandAge & FLUID_STRAND_SNAPPED) != 0u || (phaseWord & FLUID_PARTICLE_SLACK) != 0u;
             bool slack = !supportedSheet && neighbours < STRAND_LEAVE_NEIGHBOURS && snappedPiece;
             if (slack)
                 P.phase |= FLUID_PARTICLE_SLACK;
             bool inThread = meCarrier;
 
-            // The owning stored end updates strain, the strand flag, thinning and volume moves. -xlinka
+            
             float myHalf = halfLength(id, P.position, slotCount);
             float myRadius = fluidStrandRadius(P.volume, myHalf, d);
             uint labelNext = myLabel;
@@ -359,34 +349,31 @@ void main()
                     continue;
                 vec3 dv = P.position - Q.position;
                 float len = length(dv);
-                // A thread link has a strand at either end, or is a ligament: a bonded kind's link between two bulk
-                // ends drawn out past 1.5 d, into the air (an end with few neighbours) or off a surface that moves
-                // (one end held by a prop or a body part, the other free). A ligament thins and snaps as a thread but
-                // gains free interior particles while it survives. B merges overlapping free ligaments. The owner
-                // keeps its own flag: a link becomes a ligament only while it is drawn, its ends parting faster
-                // than it could thin by itself (rate lambda over 2/3), and stays one. A link a puddle's rim stretches
-                // slowly past 1.5 d is creep, not a thread. -xlinka
+                // Ligaments are bulk-ended bonds drawn past 1.5d into air or away from a moving support.
+// Formation requires separation faster than natural thinning (rate * lambda > 2/3); the owner flag persists thereafter.
+// They thin, snap and gain interior particles; B merges overlapping free ligaments. Slow puddle creep does not form one.
                 float qNeighbours = neighboursOf(Q);
                 bool meStrand = phase == FLUID_PHASE_STRAND;
                 bool qStrand = qPhase == FLUID_PHASE_STRAND;
-                // A label crosses a link between two carriers that is a strand's or drawn past 1.5 d: both ends
-                // decide it from positions and phases alone, never from the owner's flag, which it rewrites here.
+                // a label crosses a carrier-carrier link that is a strand's or drawn past 1.5 d
+                // both ends decide from positions and phases alone, never the owner's flag since that gets rewritten
+                // here
                 bool samePlane = sameStaticPlane(i, P.position, js, Q.position, awake, d);
                 bool qCarrier = !samePlane && fluidCarrier(Q.phase);
                 uint qLab = acc.a[j].label;
                 bool qSlack = !samePlane && qNeighbours < STRAND_LEAVE_NEIGHBOURS
                     && ((acc.a[qLab].strandAge & FLUID_STRAND_SNAPPED) != 0u || (Q.phase & FLUID_PARTICLE_SLACK) != 0u);
-                // and never between a snapped piece and live goo: a live thread that touched a slack piece took its
-                // label, lost it with the mark, and the same label snapped twice
+                // and never between a snapped piece and live goo, or a live thread touching a slack piece nicks its
+                // label, loses it with the mark and the same label snaps twice. fiddly as fuck
                 if (meCarrier && qCarrier && slack == qSlack && (meStrand || qStrand || len > REFINE_LENGTH * d))
                     labelNext = min(labelNext, qLab);
-                // The awake end owns a sleeping partner; a one-sided link belongs to its stored end. -xlinka
+                // awake end owns a sleeping partner, a one-sided link belongs to its stored end -xlinka
                 if (id > j && js < awake && backSlot(j, id, slotCount) != FLUID_NONE)
                     continue;
                 vec3 dir = len > 1e-12 ? dv / len : vec3(0.0, 1.0, 0.0);
                 float rate = dot(P.velocity - Q.velocity, dir) / max(len, 1e-6);
-                // Out of the bulk: not both ends deep in it (a long link between two deep particles is the bulk
-                // flowing, and Update's re-forming lets it go).
+                // out of the bulk = not both ends deep in it. a long link between two deep particles is the bulk
+                // flowing, Update's re-forming lets it go
                 bool inAir = !samePlane && (separateMovingSupports(id, j)
                     || min(heldByFloor(id) ? STRAND_LEAVE_NEIGHBOURS : neighbours, heldByFloor(j) ? STRAND_LEAVE_NEIGHBOURS : qNeighbours) < STRAND_LEAVE_NEIGHBOURS);
                 bool wasLigament = (bnd.strainFlags & FLUID_BOND_STRAND) != 0u;
@@ -418,24 +405,24 @@ void main()
                     if (elasto)
                         flags |= FLUID_BOND_ELASTO;
                     uint regime = fluidThinningRegime(elasto, sub.viscosity, sub.density, sub.surfaceTension, radius);
-                    // Recoiling elastic pieces recover before necking. Once recoil stops, capillarity still
-                    // acts on their tails; a previous pinch must not make the remaining liquid immortal. -xlinka
+                    // recoiling elastic pieces recover before necking. once recoil stops capillarity still acts on
+                    // their tails
+                    // an earlier pinch must not make the remaining liquid immortal -xlinka
                     bool slackLink = slackHere;
-                    // A strand link between two particles at rest in goo (neither a carrier) is a piece of thread that
-                    // came to rest: it has goo all round it and does not neck.
+                    // strand link between two particles resting in goo, neither a carrier, is thread that came to
+                    // rest with goo all round it and doesnt neck
                     bool resting = (meStrand || qStrand) && !meCarrier && !qCarrier;
                     bool held = !resting && (sub.relaxation <= 0.0 || (slackLink ? rate >= 0.0 : strain > 0.0));
-                    // A ligament whose ends part faster than it could thin by itself (Wi = rate lambda over 2/3) is
-                    // drawn: as thick as its goo over its length. Once the pull slows below that, elastocapillary
-                    // thinning takes over from there (Entov and Hinch 1997), so a ligament starts to neck a few
-                    // centimetres into a lift, not the moment it forms.
+                    // Drawn ligaments retain bulk thickness while rate * lambda > 2/3.
+// Below that, Entov and Hinch (1997) elastocapillary thinning controls necking.
                     bool drawn = ligament && sub.relaxation > 0.0 && rate * sub.relaxation > 2.0 / 3.0;
                     float thinned = held && !drawn ? fluidThinnedRadius(regime, radius, dtF, sub.viscosity, sub.density, sub.surfaceTension, sub.relaxation) : radius;
                     if (sub.relaxation > 0.0 && thinned < radius)
                         strain += 2.0 * (radius - thinned) / max(radius, 1e-9);
-                    // The neck's lost volume goes to the thicker end: Laplace pressure is higher in the thin end,
-                    // so beads grow where the thread is thick and at its roots. Only along strands: a ligament's
-                    // goo is its ends', and a stuck end is the film a surface keeps, never drained into a thread.
+                    // neck's lost volume goes to the thicker end, Laplace pressure is higher in the thin end so beads
+                    // grow where the thread is thick and at its roots
+                    // strands only, a ligament's goo is its ends' and a stuck end is the film a surface keeps, never
+                    // drained into a thread
                     float moved = 0.5 * fluidLinkVolumeLoss(radius, thinned, len);
                     if (moved > 0.0 && abs(myRadius - qRadius) > 1e-9 && (meStrand || qStrand))
                     {
@@ -449,8 +436,8 @@ void main()
                             atomicAdd(acc.a[iThinner ? j : id].volumeNl, nl);
                         }
                     }
-                    // A thread is never thicker than its volume over its length (r = sqrt(V / (pi L)) at its thinner
-                    // end), so a fibre drawn too long for what it carries reaches MinThread and snaps on that alone.
+                    // thread radius capped by volume over length, r = sqrt(V / (pi L)) at the thinner end, so a fibre
+                    // drawn too long for what it carries hits MinThread and snaps on that alone
                     radius = drawn ? cap * noise : min(thinned, cap);
                 }
                 else
@@ -482,7 +469,7 @@ void main()
                     bonds.b[back].radius = radius;
                     bonds.b[back].strainFlags = flags & ~FLUID_BOND_OWNER;
                 }
-                // Healthy long links need free interior motion during recoil and rest as well as extension. -xlinka
+                // healthy long links need free interior motion during recoil and rest, not only extension -xlinka
                 float refineFailure = slackHere ? sub.minThread / max(radius, 1e-9) : linkBadness(radius, flags, sub);
                 if (strandLink && poolOpen && len > REFINE_LENGTH * d && len > longest && refineFailure < 1.0)
                 {
@@ -502,8 +489,8 @@ void main()
                 labelNext = slack ? myLabel : id;
             byId.v[b + FLUID_ID_LABEL_NEXT] = labelNext;
 
-            // Bond proposals: the nearest unbonded neighbours of the same substance inside 1.2 d. B makes a bond
-            // only where two particles proposed each other.
+            // bond proposals, nearest unbonded same-substance neighbours inside 1.2 d. B only bonds pairs that
+            // proposed each other
             if (sub.bondCompliance > 0.0 && phase != FLUID_PHASE_STRAND && bondCount < slotCount)
             {
                 uint want = min(slotCount - bondCount, FLUID_ID_PROPOSAL_COUNT);
@@ -548,7 +535,7 @@ void main()
                     byId.v[b + FLUID_ID_PROPOSALS + q] = bestId[q];
             }
 
-            // Anchor candidates: in the band of a surface that will hold it, for StickTime, not slamming into it.
+            // anchor candidates, in the band of a surface that will hold it for StickTime and not slamming into it
             FluidAnchor A = anchors.a[id];
             uint akind = A.kindAge & FLUID_ANCHOR_KIND_MASK;
             uint sb = i * FLUID_SLOT_STRIDE;
@@ -589,7 +576,7 @@ void main()
             else if (akind == FLUID_ANCHOR_NONE)
                 P.bandTime = 0.0;
 
-            // Stats, anchors per target, stuck strength per limb, bakes.
+            
             uint sbase = FLUID_S_SYSTEM + sys * FLUID_S_SYSTEM_STRIDE;
             float speed = length(P.velocity);
             atomicMax(stats.v[sbase + FLUID_S_SYS_VMAX], floatBitsToUint(speed));
@@ -614,8 +601,9 @@ void main()
                     if (person < FLUID_S_PEOPLE_MAX && limb != FLUID_NONE)
                         atomicAdd(stats.v[FLUID_S_LIMBS + (person * uint(FLUID_LIMBS) + limb) * 4u], fluidFixed(A.strength, FLUID_STUCK_UNIT));
                     uint pflags = person < hdr.h.people ? people.p[person].flags : 0u;
-                    // Bakes are the wearer's (their own body), or the keeper's for a view-only person in a system
-                    // it keeps (coat proposals), on the frames the packer asks for them (4 Hz), first sub-frame only.
+                    // bakes come from the wearer on its own body or the keeper for a view-only user in a kept system
+                    // as coat proposals
+                    // only on frames the packer asks for at 4 Hz, first sub-frame only
                     bool kept = (systems.s[sys].flags & FLUID_SYSTEM_KEPT) != 0u;
                     bool ours = (pflags & FLUID_PERSON_LOCAL) != 0u || ((pflags & FLUID_PERSON_VIEW_ONLY) != 0u && kept);
                     float ageSeconds = float(A.kindAge >> FLUID_ANCHOR_AGE_SHIFT) * dtF;
@@ -643,7 +631,7 @@ void main()
                 anchors.a[id].kindAge = (A.kindAge & 255u) | (age << FLUID_ANCHOR_AGE_SHIFT);
             }
 
-            // Sleep: any fast particle keeps its 4h region awake, and wakes the asleep regions it touches.
+            // sleep, a fast particle keeps its 4h region awake and wakes asleep regions it touches
             float regionSize = 4.0 * sub.smoothingRadius;
             bool fast = speed > sub.sleepSpeed || movingTarget;
             uint region = fluidHashCell(fluidCellOf(P.position, 1.0 / regionSize), f, FLUID_REGION_TABLE - 1u);

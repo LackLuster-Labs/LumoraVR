@@ -8,8 +8,7 @@ using Godot;
 
 namespace Lumora.Fluids.Hooks;
 
-// Secondary air is local visual state. The GPU measures entry, transports bubbles and releases them at the
-// surface; it never modifies the liquid or its ledger. Only small allocation counters come back. -xlinka
+// local visual state, never touches the liquid or its ledger -xlinka
 public sealed class FluidAirBubbles : IDisposable
 {
     [StructLayout(LayoutKind.Sequential, Pack = 4)]

@@ -8,9 +8,6 @@ using Godot;
 
 namespace Lumora.Fluids.Hooks;
 
-// Uploads the substance records when a field changed (FluidFrameBlock.SubstancesChanged), filling in what the tier
-// owns (bond slots), and keeps the numbers the frame plan needs from them: the widest smoothing radius (the sort's
-// cell is h + skin of the widest), the most viscous passes anyone wants, and the slowest substance's MaxSpeed. -xlinka
 public sealed class FluidSubstanceUpload
 {
     private readonly List<FluidSubstanceRecord> _records = new();
@@ -26,12 +23,12 @@ public sealed class FluidSubstanceUpload
 
     public float MinSmoothingRadius { get; private set; } = 0.02f;
 
-    // velocity passes after Update (unbonded kinds), and position passes over the bonds before it (bonded kinds)
+    // velocity passes after Update for unbonded kinds, position passes over the bonds before it for bonded kinds
     public int MaxViscousPasses { get; private set; }
 
     public int MaxBondPasses { get; private set; }
 
-    // a viscous network is uploaded: the solver runs the tier's full substeps
+    // a viscous network is uploaded so the solver runs the tier's full substeps
     public bool Stiff { get; private set; }
 
     public int Count { get; private set; }

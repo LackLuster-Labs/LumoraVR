@@ -6,18 +6,16 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// Per system state for CustomAabb, the substep count and the guards.
-// std430, 64 B; FluidLayout.glsli declares the same bytes.
+// per-system state for CustomAabb, the substep count and the guards
+// std430, 64 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidSystemStatus
 {
     public const int Size = 64;
 
-    // m
     public float3 BoundsMin;
     // m/s
     public float Vmax;
-    // m
     public float3 BoundsMax;
     // J
     public float KineticEnergy;
@@ -31,7 +29,6 @@ public struct FluidSystemStatus
     // strand snaps
     public uint Snaps;
 
-    // Old names, kept until every user has moved over; they add no bytes.
     [global::System.Obsolete("Renamed Snaps.")]
     public uint Reserved0 { readonly get => Snaps; set => Snaps = value; }
 }

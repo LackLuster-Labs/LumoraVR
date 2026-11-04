@@ -6,8 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A bone that carries spots, current matrix only, for every coated avatar in view.
-// std430, 48 B; FluidLayout.glsli declares the same bytes.
+// a bone carrying spots, current matrix only, for every coated avatar in view
+// std430, 48 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidResidueBone
 {

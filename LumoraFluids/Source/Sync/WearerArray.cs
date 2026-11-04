@@ -10,21 +10,16 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Fluids;
 
-// A fixed-length array only the person whose user root holds it may write from the wire, and only sparsely. Its full
-// first state rides inside the component's creation, which the host never judges; from then on a record has to be
-// sparse with every index inside the length. A full snapshot or an append is refused before anything decodes, so a
-// million-entry array costs the host a header read. The one growth allowed is from empty to exactly the length, the
-// wearer sizing an array it made empty.
-//
-// The rule reads the header the way SyncArray.Validate does and puts the reader back where it found it, because
-// SyncArray.Validate reads that header again right after base.Validate without seeking. -xlinka
+// after creation sparse records only with indices in range, full snapshot or append refused before any decode
+// only growth allowed, empty to exactly the length
+// put the reader back, SyncArray.Validate rereads the header after base.Validate without seeking, cheers for that -xlinka
 public class WearerArray<T> : SyncArray<T>
 {
     private const byte ModeFullSnapshot = 0;
     private const byte ModeSparseValues = 1;
     private const byte ModeAppended = 2;
 
-    // With no length given, the first sizing may be at most this long.
+    // max first sizing when no length is given
     public const int MaxUnsizedLength = 256;
 
     public WearerArray()
@@ -39,8 +34,8 @@ public class WearerArray<T> : SyncArray<T>
         MarkInboundRules();
     }
 
-    // 0 = whatever the wearer first sized it to. A copy made from the wire learns nothing here and judges against its
-    // own count, which its creation set.
+    // 0 = whatever the wearer first sized it to
+    // a copy made from the wire gets nothing here, it judges against its own count set at creation
     public int FixedLength { get; private set; }
 
     public bool IsSized => FixedLength > 0 ? Count == FixedLength : Count > 0;
@@ -52,9 +47,10 @@ public class WearerArray<T> : SyncArray<T>
         return EnsureLength();
     }
 
-    // Fills an empty array to its length with defaults. The wearer calls it in the frame it attaches the record, after
-    // the attach: that append goes out in the creation's own batch, which the host does not judge. Not from inside
-    // the member's own initialization, whose writes are never sent.
+    // fills an empty array to its length with defaults
+    // wearer calls it the frame it attaches the record, after the attach, so the append goes out in the creation
+    // batch the host doesn't judge
+    // never from the member's own init, those writes are never sent
     public bool EnsureLength()
     {
         if (FixedLength <= 0 || Count != 0)

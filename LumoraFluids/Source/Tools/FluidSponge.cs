@@ -10,17 +10,11 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A grabbable sponge. Held, it soaks up fluid it touches, up to Capacity; the trigger squeezes it out; let go, it
-// drips what it holds out over two seconds, so a sponge set down is dry.
-//
-// It never holds state its holder writes. Whoever holds a sponge they do not own may not edit it, and a Social world
-// refuses even that much to everyone, so what it has soaked rides on the holder's own Held entry for that hand,
-// tagged with the sponge, and soaking and squeezing go out as Pickup and Squeeze entries on the holder's release
-// ring. Its two settings belong to whoever owns it. All of it runs on the holder's machine; the rest only read. -xlinka
+// nothing stored on the sponge, holder might not own it and Social worlds refuse all -xlinka
 [ComponentCategory("Interaction/Tools")]
 public sealed class FluidSponge : Component, IHeldActivatable
 {
-    // In FluidPerson.Held z: the entry is a sponge's, and w holds the sponge's RefID, low half.
+    // FluidPerson.Held z flag, entry is a sponge's and w holds the sponge RefID low half
     public const int HeldSpongeFlag = 1 << 12;
     public const float DripSeconds = 2f;
 
@@ -39,7 +33,7 @@ public sealed class FluidSponge : Component, IHeldActivatable
     // L/s
     public readonly Sync<float> AbsorbRate = new(0.5f);
 
-    // The holder's machine only.
+    // holder's machine only
     private FluidPerson? _person;
     private int _hand = -1;
     private bool _held;
@@ -104,8 +98,6 @@ public sealed class FluidSponge : Component, IHeldActivatable
         base.OnDestroy();
     }
 
-    // Fluid this sponge took in, from whatever saw it touch: the ledger near it, a GPU contact, a wipe. Only while it
-    // is in a hand on this machine; the answer is what it had room for.
     public float Soak(float litres)
     {
         if (!_held || !(litres > 0f))
@@ -117,8 +109,8 @@ public sealed class FluidSponge : Component, IHeldActivatable
         return take;
     }
 
-    // A desktop press while it is held squeezes a little out. In a headset the trigger's pull does it, so the press
-    // is only kept from turning into the hand's own gesture.
+    // desktop press while held squeezes a little out
+    // in a headset the trigger pull does that, the press is only eaten so it doesn't become the hand's own gesture
     public bool OnHeldActivate(Grabber grabber)
     {
         if (!_held)
@@ -146,8 +138,6 @@ public sealed class FluidSponge : Component, IHeldActivatable
     private void Hold(World world, float delta)
     {
         double now = world.Time.TotalTime;
-        // The ledger near it, four times a second, for a machine with no simulation of its own to tell it about
-        // contact.
         if (!FluidGpu.CanSimulate && _soaked < Capacity.Value && now - _lastLedger >= PickupSeconds)
         {
             float elapsed = (float)System.Math.Min(now - _lastLedger, 1.0);
@@ -184,7 +174,6 @@ public sealed class FluidSponge : Component, IHeldActivatable
         }
     }
 
-    // Squeezed out is clamped to what it holds; nobody makes fluid out of a dry sponge.
     private void SqueezeOut(float litres)
     {
         float amount = MathF.Min(MathF.Max(litres, 0f), _soaked);
@@ -212,8 +201,6 @@ public sealed class FluidSponge : Component, IHeldActivatable
         WriteHeld();
     }
 
-    // What a sponge set down still holds goes in eight drips over two seconds, from the ring of whoever let it go,
-    // and their Held entry for that hand runs down with it.
     private void Drip(World world)
     {
         if (_dripsLeft <= 0 || world.Time.TotalTime < _nextDrip)
@@ -250,7 +237,7 @@ public sealed class FluidSponge : Component, IHeldActivatable
         }
     }
 
-    // x: what it holds in microlitres; z: the sponge flag; w: the sponge's RefID, low half.
+    // x = held uL, z = sponge flag, w = sponge RefID low half
     private void WriteHeld()
     {
         var person = _person;

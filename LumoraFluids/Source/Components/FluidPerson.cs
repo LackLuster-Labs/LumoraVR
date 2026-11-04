@@ -7,14 +7,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A person's fluid state, on their own user root, written only by their own machine. Every member is session-only
-// (a user root is never saved) and fixed in length; readers trust a FluidPerson only when its RefID was minted by
-// the wearer and its arrays are the fixed lengths (FluidProvenance). Drying is computed on every machine from the
-// spots' birth, never sent.
-//
-// Only the wearer's machine makes one, on its own root. Every array knows its length and sizes itself where it is
-// minted, inside the creation, so the whole first state rides in the creation record and never grows after that.
-// -xlinka
+// readers only trust it if its RefID was minted by the wearer and arrays are fixed length, see FluidProvenance
+// arrays size at mint so the whole first state rides in the creation record and never grows -xlinka
 [ComponentCategory("Users/Avatar")]
 public sealed class FluidPerson : UserRootComponent
 {
@@ -27,7 +21,7 @@ public sealed class FluidPerson : UserRootComponent
     public const int RequestCount = 32;
     public const int ReportCount = 128;
 
-    // Gpu: the tier in the low 4 bits, then what keeper election asks of a candidate.
+    // Gpu = tier in the low 4 bits, then the keeper elections candidate requirements
     public const int GpuTierMask = 15;
     public const int GpuFocused = 16;
     public const int GpuHealthy = 32;
@@ -35,7 +29,7 @@ public sealed class FluidPerson : UserRootComponent
 
     [NonPersistent]
     public readonly WearerSync<FluidStickMode> Stick = new(FluidStickMode.Sticky);
-    // FluidGpuTier, plus bits: focused on this world, budget healthy, drawing in real time
+    // FluidGpuTier plus bits for focused on this world, budget healthy, drawing in real time
     [NonPersistent]
     public readonly WearerSync<int> Gpu = new(0);
     [NonPersistent]
@@ -47,7 +41,7 @@ public sealed class FluidPerson : UserRootComponent
     [NonPersistent]
     [HideInInspector]
     public readonly WearerArray<int4> Held = new(HeldCount);
-    // 2 hands x 2: a held tool's live pour
+    // 2 hands x 2, a held tools live pour
     [NonPersistent]
     [HideInInspector]
     public readonly WearerArray<int4> Pour = new(PourCount);
@@ -91,7 +85,7 @@ public sealed class FluidPerson : UserRootComponent
 
     public bool IsLocalWearer => Wearer is { } wearer && wearer == World?.LocalUser;
 
-    // Minted by the wearer's own machine: the one check a forged copy on someone's root cannot pass.
+    // minted by the wearers machine, the one check a forged copy on another root cant pass
     public bool MintedByWearer => Wearer is { } wearer && ReferenceID.GetUserByte() == wearer.AllocationID.Value;
 
     public bool HasFixedLengths => FluidProvenance.HasFixedLengths(this);
@@ -102,8 +96,8 @@ public sealed class FluidPerson : UserRootComponent
 
     public bool IsViewOnly => GpuTier == FluidGpuTier.None;
 
-    // The local user's own FluidPerson, attached when missing, with the Self-ring actions beside it. Null when there
-    // is no local user root yet. Safe to call every frame: one registered-component scan.
+    // local user's FluidPerson, attached with the Self-ring actions when missing. null with no local user root yet
+    // fine to call every frame, one registered-component scan
     public static FluidPerson? Ensure(World world)
     {
         var user = world?.LocalUser;
@@ -118,19 +112,16 @@ public sealed class FluidPerson : UserRootComponent
         }
         if (root.Slot.GetComponent<FluidContextActions>() == null)
             root.Slot.AttachComponent<FluidContextActions>();
-        // The world's fluid space attaches the wearer through here, so the people pass starts with it.
         FluidPeopleLink.Attach(FluidSpace.Find(world));
         return person;
     }
 
-    // The FluidPerson a reader trusts for this user (FluidProvenance): minted by them, fixed lengths, undriven, the
-    // oldest if several pass.
     public static FluidPerson? FindFor(User? user) => FluidProvenance.Of(user);
 
     public FluidSpot ReadSpot(int index)
         => index >= 0 && index < Spots.Count && index < SpotMeta.Count ? FluidSpot.Read(Spots[index], SpotMeta[index]) : default;
 
-    // Wearer only.
+    // wearer only
     public void WriteSpot(int index, in FluidSpot spot)
     {
         if (index < 0 || index >= Spots.Count || index >= SpotMeta.Count)
@@ -142,7 +133,7 @@ public sealed class FluidPerson : UserRootComponent
             SpotMeta[index] = m;
     }
 
-    // Wearer only: one entry pair on a ring, then the sequence bumped in the same frame.
+    // wearer only. one entry pair on a ring, sequence bumped in the same frame
     public void WriteRelease(in FluidRelease release)
     {
         release.Write(out var a, out var b);
@@ -153,7 +144,6 @@ public sealed class FluidPerson : UserRootComponent
 
     public void WriteReport(int4 a, int4 b) => WriteRing(Report, ReportSequence, a, b);
 
-    // The entry pair a ring holds for a sequence number, for readers that keep their own last-seen sequence.
     public static bool TryReadRing(SyncArray<int4> ring, int sequence, out int4 a, out int4 b)
     {
         int entries = ring.Count / 2;
@@ -188,8 +178,9 @@ public sealed class FluidPerson : UserRootComponent
         sequence.Value = seq + 1;
     }
 
-    // Right after the attach, on the wearer's machine, in the same frame: the sizing appends ride in the creation's
-    // own batch, which the host does not judge. Writes from inside a member's initialization are never sent.
+    // right after the attach, on the wearers machine, same frame, so the sizing appends ride in the creation batch
+    // which the host doesnt check
+    // writes from inside a members initialization never get sent
     private void SizeArrays()
     {
         Spots.EnsureLength();

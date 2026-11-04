@@ -6,9 +6,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A particle anchored and slow on a body for 1.5 s: bone-local position, volume, its id (for the remove the same
-// frame queues), owner (person 16 | part 8 | substance 8), tint and the ledger cell it came from.
-// std430, 32 B; FluidLayout.glsli declares the same bytes.
+// particle anchored and slow on a body for 1.5 s. bone-local position, volume, id for the remove queued the same
+// frame, owner = person 16 | part 8 | substance 8, tint, source ledger cell
+// std430, 32 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidBakeCandidate
 {

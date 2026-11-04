@@ -10,15 +10,6 @@ using Lumora.Godot.Hooks;
 
 namespace Lumora.Fluids.Hooks;
 
-// Draws the spots on coated people for a world: on a simulating machine through the GPU residue pass (spots times
-// residue bones into a MultiMesh the kernel writes), on a view-only machine on the CPU every frame. Either way the
-// wearer's own head spots sit on the local head band, so a mirror shows them and the wearer's eyes do not. The
-// people pass packs the spots and bones in this record's format, and the hook pulls them itself, so nobody calls
-// in: on a simulating machine RecordWorld(world), which the device calls every drawn frame (asleep ones too),
-// takes them from the world's frame block and records; on a view-only machine, where no device runs, the hook
-// takes FluidPeopleLink's ResidueGathered from the update. SetSpots stays open for a caller of its own. Spots are skipped for people drawn Hidden or as a stand-in before they get
-// here. The MultiMeshes are raw instances in the shared scenario, so they are hidden while the world is not the
-// one on screen. -xlinka
 [ImplementableHook(typeof(FluidResidueRenderer))]
 public sealed class FluidResidueRendererHook : ComponentHook<FluidResidueRenderer>
 {
@@ -34,7 +25,6 @@ public sealed class FluidResidueRendererHook : ComponentHook<FluidResidueRendere
 
     public FluidResiduePass? Gpu => _gpu;
 
-    // Spot sets taken from the people pass, for tests and the inspector.
     public int Gathered { get; private set; }
 
     public FluidViewOnlyBlobs? Cpu => _cpu;
@@ -50,7 +40,6 @@ public sealed class FluidResidueRendererHook : ComponentHook<FluidResidueRendere
         FluidPeopleLink.ResidueGathered += _onGathered;
     }
 
-    // The view-only path's spots; a simulating machine pulls them in RecordWorld instead.
     private void OnGathered(World world, FluidFrameBlock block)
     {
         if (!ReferenceEquals(world, _world))
@@ -63,7 +52,6 @@ public sealed class FluidResidueRendererHook : ComponentHook<FluidResidueRendere
 
     private void Take(World world, FluidFrameBlock block)
     {
-        // Nobody coated, as last time: nothing to write. Most frames of most worlds are this.
         if (block.Spots.Count == 0 && _lastGathered == 0)
             return;
         _lastGathered = block.Spots.Count;
@@ -82,8 +70,6 @@ public sealed class FluidResidueRendererHook : ComponentHook<FluidResidueRendere
 
     public static FluidResidueRendererHook? For(World world) => _byWorld.TryGetValue(world, out var hook) ? hook : null;
 
-    // The device's call, every drawn frame of a simulating world: this frame's spots from the block the people pass
-    // packed, then the record. This one-argument form is final.
     public static void RecordWorld(World world)
     {
         if (!_byWorld.TryGetValue(world, out var hook))
@@ -103,7 +89,7 @@ public sealed class FluidResidueRendererHook : ComponentHook<FluidResidueRendere
             _gpu?.Record();
     }
 
-    // The quality pick can turn view only on or off mid-session: the spots then move to the other path.
+    // quality pick can flip view only mid-session, the spots then move to the other path
     private void Ensure()
     {
         var path = FluidGpu.DrawPath;
@@ -127,7 +113,6 @@ public sealed class FluidResidueRendererHook : ComponentHook<FluidResidueRendere
             var kernels = rd != null ? FluidSurfaceKernels.For(rd, out _) : null;
             if (rd == null || kernels == null)
                 return;
-            // about 30 bones carry spots on a person
             _gpu = new FluidResiduePass(rd, kernels, capacity, 32 * FluidResidueRenderer.MaxPeople, FluidResidueRenderer.FineSpots(tier), scenario, layers, head);
             _gpu.SetMaterial(_material.GetRid());
         }
@@ -147,8 +132,7 @@ public sealed class FluidResidueRendererHook : ComponentHook<FluidResidueRendere
         _cpu?.SetVisible(Owner.Enabled);
     }
 
-    // This frame's spots (wearer order, largest first per avatar) and the residue bones they ride, as 3x4 rows.
-    // bounds covers every coated avatar in view.
+    // wearer order, largest first per avatar, residue bones as 3x4 rows. bounds covers every coated avatar in view
     public void SetSpots(ReadOnlySpan<FluidSpotRecord> spots, ReadOnlySpan<FluidResidueBone> bones, Aabb bounds)
     {
         Ensure();

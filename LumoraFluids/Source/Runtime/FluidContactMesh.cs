@@ -15,40 +15,15 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Fluids;
 
-// An avatar's contact mesh: the surface fluid actually meets, over the whole body (head, hair, face, neck, torso,
-// arms, hands, fingers, legs, feet), decimated to one budget, in rest pose with the same four bone weights the drawn
-// avatar skins with. The GPU skins it every frame from the same slots the hook flush poses the drawn avatar from, so
-// fluid collides with and sticks to the body as drawn, and goo on a foot never trails the foot.
-//
-// Prepare runs on the world thread and copies what it needs out of the scene (each mesh bone's slot, part and current
-// skin matrix); Build reads only the immutable CPU meshes and those copies, so it runs on a worker.
-//
-// Outermost surface only. A body under clothes has two surfaces, and fluid on the inner one would sit 5-20 mm inside
-// the cloth. So every candidate triangle casts a short ray along its outward normal, and a closed surface of another
-// piece (another renderer, or another connected piece of the same mesh) that the ray hits covers it. Open surfaces
-// never cover: hair cards are porous, so the scalp under them stays and catches what runs between the cards.
-//
-// Open or closed is per connected piece of a mesh, welded by position: a piece with many boundary edges (hair cards,
-// lashes, a ribbon) is open, and its vertices carry FluidLayout.ContactTwoSided, so the skin collision holds fluid on
-// the side it came from. Closed pieces (skin, shoes, clothes) are one sided with a thickness. Every triangle is wound
-// so its cross product points the way its vertex normals do, outward, which is the side skin anchors sit on.
-//
-// The budget is the whole body's (est. 14k vertices), shared out by area and a weight per part that favours the head,
-// face and hands, where drips read best; open pieces count half. Clustering keeps each mesh and each open/closed class
-// apart, so hair never welds into the scalp under it.
-//
-// Layout the GPU reads (FluidPeopleGather keeps it in the frame block):
-//   Vertex BoneN, low 16 bits: an index into the person's bone records, relative to their BoneStart. Records 0-15
-//   are the part bones (FluidBodyParts order), so skin bones start at SkinBoneBase. Bone0 bits 16-23: the vertex's
-//   FluidBodyParts index; bits 24-31: surface flags (ContactTwoSided).
-//   Indices: three per triangle, relative to this mesh; the gather makes them absolute in the frame's contact arrays.
-//   Deltas: VertexShape low 20 bits a vertex of this mesh, high 12 bits an index into ShapeRenderers here; the gather
-//   rebases both into the frame's contact vertices and BlendWeights when it packs. -xlinka
+// Prepare copies out of the scene on the world thread, Build reads immutable CPU meshes and those copies on a worker
+// open surfaces never cover, hair cards are porous so the scalp below stays and catches what runs through
+// BoneN low 16 = record from BoneStart, 0-15 part bones, skin from SkinBoneBase. Bone0 16-23 part, 24-31 flags
+// VertexShape low 20 bits vertex, high 12 bits ShapeRenderers index, the gather rebases both when it packs -xlinka
 public sealed class FluidContactMesh
 {
-    // m, how far a triangle looks out along its normal for something covering it (est.)
+    // m, how far out along a triangle's normal to check for something covering it, rough guess
     public const float CoverDistance = 0.03f;
-    // the layout's FLUID_SKIN_BONE_FIRST: a vertex's relative bones count the 16 part bones first
+    // the layout's FLUID_SKIN_BONE_FIRST, a vertex's relative bones count the 16 part bones first
     public const int SkinBoneBase = (int)FluidLayout.SkinBoneFirst;
     public const int MaxSkinBones = 256;
     public const int MaxShapes = 64;
@@ -58,19 +33,19 @@ public sealed class FluidContactMesh
     public const int VertexBits = 20;
     public const uint VertexMask = (1u << VertexBits) - 1;
     public const FluidBodyRegions DefaultRegions = FluidBodyRegions.Body;
-    // vertices for the whole body (est.)
+    // vertices for the whole body, rough guess
     public const int DefaultBudget = 14000;
     // a part that has a surface keeps at least this many
     public const int MinPartBudget = 120;
-    // boundary edges over all edges past which a welded piece is open (est.)
+    // boundary edges over all edges past which a welded piece is open, rough guess
     public const float OpenRatio = 0.12f;
     // m, positions closer than this weld when pieces are found
     public const float WeldDistance = 5e-5f;
 
-    // One decimation group per body part.
+    // one decimation group per body part
     public const int GroupCount = FluidBodyParts.Count;
 
-    // Vertices per area, relative: the head and face and the hands get the detail drips need (est.).
+    // relative vertices per area, head face and hands get the detail drips need, rough guess
     private static readonly float[] PartWeights =
     {
         1.2f, 1.2f, 1.2f, 1.2f, // feet, toes
@@ -83,7 +58,7 @@ public sealed class FluidContactMesh
     private const float Epsilon = 1e-4f;
     private const int MaxPointsPerPart = 20000;
 
-    // Sources: one per skinned renderer that could be followed.
+    // sources, one per followable skinned renderer
     private readonly List<PhosMesh> _meshes = new();
     private readonly List<float4x4[]> _skins = new();
     private readonly List<int[]> _boneParts = new();
@@ -92,13 +67,13 @@ public sealed class FluidContactMesh
     private readonly List<Slot?[]> _boneSlots = new();
     private readonly List<SkinnedMeshRenderer?> _renderers = new();
 
-    // Build scratch, per source.
+    // Build scratch, per source
     private readonly List<float3[]> _posed = new();
     private readonly List<float3[]> _posedNormals = new();
     private readonly List<sbyte[]> _vertexParts = new();
     private readonly List<bool[]> _vertexIn = new();
     private readonly List<float3[]?> _restNormals = new();
-    // per source: each triangle's welded piece, each piece open or not, each vertex's piece
+    // per source, each triangle's welded piece, each piece open or not, each vertex's piece
     private readonly List<int[]> _triPiece = new();
     private readonly List<int[]> _vertexPiece = new();
     private readonly List<bool[]> _pieceOpen = new();
@@ -108,7 +83,6 @@ public sealed class FluidContactMesh
 
     public int VertexBudget { get; set; } = DefaultBudget;
 
-    // Outputs.
     public readonly List<FluidContactVertex> Vertices = new();
     public readonly List<uint> Indices = new();
     public readonly List<byte> TriangleParts = new();
@@ -118,7 +92,7 @@ public sealed class FluidContactMesh
     public readonly List<float4x4> SkinAtEquip = new();
     public readonly List<SkinnedMeshRenderer?> ShapeRenderers = new();
     public readonly List<int> ShapeIndices = new();
-    // World positions at equip of every output vertex, for proxies, the debug view and GPU tests.
+    // world positions at equip of every output vertex, for proxies and the debug view
     public readonly List<float3> EquipPositions = new();
     public readonly int[] GroupVertices = new int[GroupCount];
     public readonly int[] GroupSourceVertices = new int[GroupCount];
@@ -131,23 +105,19 @@ public sealed class FluidContactMesh
 
     public int CoveredTriangles { get; private set; }
 
-    // Welded pieces found, and how many of them are open (hair cards and the like).
     public int Pieces { get; private set; }
 
     public int OpenPieces { get; private set; }
 
     public int TwoSidedTriangles { get; private set; }
 
-    // Triangles whose winding was turned to face out.
+    // triangles whose winding got flipped to face out
     public int FlippedTriangles { get; private set; }
 
-    // Renderers with no mesh asset (an old import with no bind poses): they give no skin triangles.
-    public int Legacy { get; private set; }
-
-    // Renderers whose mesh or skeleton had not loaded: the gather tries again later.
+    // renderers whose mesh or skeleton wasn't loaded yet, the gather retries later
     public int Waiting { get; private set; }
 
-    // Same renderers, same toggles, same settings: the same cut.
+    // same renderers, toggles and settings = same cut
     public long Hash { get; private set; }
 
     public bool Built { get; private set; }
@@ -156,20 +126,19 @@ public sealed class FluidContactMesh
 
     public int TriangleCount => Indices.Count / 3;
 
-    // No skin triangles at all: every anchor on this avatar is bone-local.
+    // no skin triangles at all, every anchor on this avatar is bone-local
     public bool BoneLocalOnly => Built && Vertices.Count == 0;
 
     public static int GroupOf(int part) => part >= 0 && part < GroupCount ? part : FluidBodyParts.Chest;
 
-    // A part's budget in the last build, 0 when it had no surface.
+    // budget in the last build, 0 if the part had no surface
     public int BudgetOf(int group) => group >= 0 && group < GroupCount ? GroupBudgets[group] : 0;
 
     public static int PartOfVertex(in FluidContactVertex v) => (int)((v.Bone0 >> PartShift) & 0xFF);
 
     public static bool IsTwoSided(in FluidContactVertex v) => (v.Bone0 & TwoSidedFlag) != 0;
 
-    // World thread. Copies out each followable skinned renderer under the avatar: its mesh, every mesh bone's slot,
-    // part and skin matrix as it stands now. Renderers that cannot be followed are counted, never thrown on.
+    // world thread. unfollowable renderers are counted, never thrown on
     public static FluidContactMesh Prepare(Slot avatar, HumanoidRig? rig, AvatarFluidContact? contact)
     {
         var result = new FluidContactMesh();
@@ -198,9 +167,7 @@ public sealed class FluidContactMesh
             var pose = SkinnedPose.TryCreate(renderer, out string? problem);
             if (pose == null)
             {
-                if (renderer.MeshAsset.Target == null)
-                    result.Legacy++;
-                else
+                if (renderer.MeshAsset.Target != null)
                     result.Waiting++;
                 result.Notes.Add($"{renderer.Slot.SlotName.Value}: {problem}");
                 continue;
@@ -234,8 +201,6 @@ public sealed class FluidContactMesh
         return result;
     }
 
-    // Which renderers a cut reads and which of them are on, plus the contact settings: when this changes, the cut runs
-    // again. Cheap enough for once a second per person near fluid.
     public static long RendererHash(Slot avatar, AvatarFluidContact? contact)
     {
         long hash = 17;
@@ -267,8 +232,7 @@ public sealed class FluidContactMesh
     private static bool IsDrawn(SkinnedMeshRenderer renderer)
         => !renderer.IsDestroyed && renderer.Enabled.Value && renderer.Slot != null && renderer.Slot.IsActive;
 
-    // A source given straight from data: a test's synthetic avatars, and Prepare above.
-    public void AddSource(PhosMesh mesh, float4x4[] skins, int[] boneParts, FluidBodyRegions[] boneRegions, bool[]? boneForced,
+    private void AddSource(PhosMesh mesh, float4x4[] skins, int[] boneParts, FluidBodyRegions[] boneRegions, bool[]? boneForced,
         Slot?[]? boneSlots, SkinnedMeshRenderer? renderer)
     {
         int bones = mesh.BoneCount;
@@ -284,18 +248,19 @@ public sealed class FluidContactMesh
         _renderers.Add(renderer);
     }
 
-    // The posed points of one part at equip, for FluidProxyFit: the outermost surface where the part's region is
-    // cut, every vertex of the part elsewhere. Valid between Build and ReleaseSources.
+    // posed points of one part at equip, for FluidProxyFit. outermost surface where the part's region is cut, every
+    // vertex of the part elsewhere
+    // only valid between Build and ReleaseSources
     public IReadOnlyList<float3> PartPoints(int part)
         => _partPoints != null && part >= 0 && part < FluidBodyParts.Count ? _partPoints[part] : Array.Empty<float3>();
 
-    // The same points, closed surfaces only (skin, clothes, shoes: never hair cards), for the inner proxies.
+    // same points but closed surfaces only, skin clothes shoes and never hair cards, for the inner proxies
     public IReadOnlyList<float3> ClosedPartPoints(int part)
         => _closedPoints != null && part >= 0 && part < FluidBodyParts.Count ? _closedPoints[part] : Array.Empty<float3>();
 
     private List<float3>[]? _closedPoints;
 
-    // Worker safe: reads the sources and writes only this object.
+    // worker safe, reads the sources and writes only this object
     public void Build()
     {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -340,7 +305,6 @@ public sealed class FluidContactMesh
             FindPieces(s);
         }
 
-        // Candidates: triangles with at least two of their corners in a switched-on region, wound to face out.
         var candidates = new List<long>();
         var candidateParts = new List<int>();
         var candidateNormals = new List<float3>();
@@ -381,8 +345,6 @@ public sealed class FluidContactMesh
 
         var covered = Cover(candidates, candidateNormals, candidateCentres);
 
-        // Points for the proxy fit: kept candidate corners for cut parts, every vertex for the rest. Area per part for
-        // the budget, open pieces at their weight.
         var cutPart = new bool[FluidBodyParts.Count];
         var weightedArea = new float[FluidBodyParts.Count];
         for (int i = 0; i < candidates.Count; i++)
@@ -428,7 +390,7 @@ public sealed class FluidContactMesh
             }
         }
 
-        // The whole body's budget, by weighted area.
+        // whole body budget by weighted area
         float total = 0f;
         foreach (float w in weightedArea)
             total += w;
@@ -439,7 +401,6 @@ public sealed class FluidContactMesh
             GroupBudgets[p] = System.Math.Max(MinPartBudget, (int)MathF.Round(VertexBudget * weightedArea[p] / MathF.Max(total, 1e-12f)));
         }
 
-        // Decimate and emit, part by part.
         var skinIndex = new Dictionary<long, int>();
         var outIndex = new Dictionary<long, int>();
         for (int group = 0; group < GroupCount; group++)
@@ -460,7 +421,6 @@ public sealed class FluidContactMesh
         BuildMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
 
-    // Drops the build scratch and the references to the source meshes once the fit has used them.
     public void ReleaseSources()
     {
         _posed.Clear();
@@ -482,16 +442,6 @@ public sealed class FluidContactMesh
         _renderers.Clear();
     }
 
-    // GPU tests read this. Little endian: "FLCM", the version (1; 2 with the proxies; 3 with the inner proxies
-    // and the build's numbers), then vertex, triangle, delta, skin bone and shape counts (int32 each); the vertices as
-    // their raw 48 B records (bones relative to the person, the part in Bone0 bits 16-23, flags in 24-31); three uint32
-    // indices per triangle; one byte part per triangle; the deltas as raw 16 B records; per skin bone its matrix at
-    // equip, then its bind matrix, as 16 floats column by column; and each vertex's world position at equip as 3
-    // floats. Version 2 goes on with the proxies: their count, each as its raw 48 B record (Bone the index into the
-    // frames), the frame count and each frame relative to its part bone, then per part a present byte and its bone's
-    // matrix at equip. Version 3 then adds the inner proxies (count, raw records, same frames), per part its budget and
-    // kept vertices (int32 each), then the regions, candidates, covered, pieces, open pieces and two-sided triangles
-    // (int32 each).
     public void Export(string path, FluidProxyFit? fit = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
@@ -590,8 +540,8 @@ public sealed class FluidContactMesh
             list.Add(p);
     }
 
-    // Every vertex posed by its blended skin matrix, its part by the weight its bones carry per part, and whether it
-    // sits in a switched-on region.
+    // poses every vertex by its blended skin matrix, picks its part by per-part bone weight, and flags whether it
+    // sits in a switched-on region
     private void Pose(int s)
     {
         var mesh = _meshes[s];
@@ -692,8 +642,6 @@ public sealed class FluidContactMesh
         _vertexIn.Add(inside);
     }
 
-    // The source's welded pieces (vertices closer than WeldDistance are one, UV and normal seams included), and which
-    // of them are open: more than OpenRatio of their edges have one triangle only.
     private void FindPieces(int s)
     {
         var mesh = _meshes[s];
@@ -794,8 +742,9 @@ public sealed class FluidContactMesh
         _pieceOpen.Add(open);
     }
 
-    // The outermost cut: a short ray from each candidate's centre along its normal against the closed pieces near it
-    // other than its own, through a hash grid of cells one ray long.
+    // outermost cut, short ray from each candidate's centre along its normal against nearby closed pieces other than
+    // its own
+    // hash grid cells are one ray long
     private bool[] Cover(List<long> candidates, List<float3> normals, List<float3> centres)
     {
         var covered = new bool[candidates.Count];
@@ -874,9 +823,9 @@ public sealed class FluidContactMesh
         return covered;
     }
 
-    // Vertex clustering on a grid until the part fits its budget. Each cluster keeps a real vertex (the one nearest
-    // its centre), so skin weights stay exact; a cluster never spans two meshes or an open and a closed piece; triangles
-    // that fold to a line or repeat are dropped.
+    // grid vertex clustering till the part fits its budget
+    // each cluster keeps a real vertex nearest its centre so skin weights stay exact
+    // a cluster never spans two meshes or an open and a closed piece, triangles that collapse to a line or repeat get dropped
     private void EmitGroup(int group, List<int> triangles, List<long> candidates, List<int> candidateParts, List<bool> candidateFlip,
         Dictionary<long, int> skinIndex, Dictionary<long, int> outIndex)
     {
@@ -1051,7 +1000,7 @@ public sealed class FluidContactMesh
         }
         if (first < 0)
         {
-            // Every influence was dropped: ride the first skin bone at full weight rather than lose the vertex.
+            // every influence got dropped, put it on the first skin bone at full weight so the vertex isn't lost
             first = SkinBoneBase;
             bone[0] = first;
             weight[0] = 1f;
@@ -1087,7 +1036,6 @@ public sealed class FluidContactMesh
         return index2;
     }
 
-    // Sparse deltas at the kept vertices, for the shapes that move them most.
     private void BuildDeltas(Dictionary<long, int> outIndex)
     {
         var magnitude = new Dictionary<long, float>();
@@ -1122,7 +1070,7 @@ public sealed class FluidContactMesh
             ShapeRenderers.Add(_renderers[(int)(shapeKey >> 32)]);
             ShapeIndices.Add((int)(shapeKey & 0xFFFFFFFF));
         }
-        // By vertex, as FluidSkin's binary search wants them.
+        // sorted by vertex for FluidSkin's binary search
         var sorted = new List<KeyValuePair<long, int>>(outIndex);
         sorted.Sort((x, y) => x.Value.CompareTo(y.Value));
         foreach (var entry in sorted)
@@ -1145,7 +1093,7 @@ public sealed class FluidContactMesh
         }
     }
 
-    // Face normals summed at each vertex, for a mesh that came without normals; once per source.
+    // face normals summed per vertex for a mesh with no normals, once per source
     private float3[] RestNormals(int s)
     {
         while (_restNormals.Count <= s)
@@ -1212,7 +1160,7 @@ public sealed class FluidContactMesh
         a = b = c = 0;
     }
 
-    // Two sided: a lining modelled facing inward still covers.
+    // two sided, a lining modelled facing inward still covers
     private static bool RayHits(in float3 origin, in float3 dir, float length, in float3 a, in float3 b, in float3 c)
     {
         var e1 = b - a;
@@ -1240,8 +1188,8 @@ public sealed class FluidContactMesh
         int x0 = (int)MathF.Floor(mn.x * inv), x1 = (int)MathF.Floor(mx.x * inv);
         int y0 = (int)MathF.Floor(mn.y * inv), y1 = (int)MathF.Floor(mx.y * inv);
         int z0 = (int)MathF.Floor(mn.z * inv), z1 = (int)MathF.Floor(mx.z * inv);
-        // A huge triangle (a floor plane skinned to the hips) would walk thousands of cells; it covers nothing a body
-        // has, so it is clamped to the first few.
+        // a huge triangle like a floor plane skinned to the hips would walk thousands of bloody cells, it covers
+        // nothing on a body so clamp it to the first few
         if ((long)(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 4096)
         {
             x1 = System.Math.Min(x1, x0 + 15);

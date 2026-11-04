@@ -7,15 +7,9 @@ using GodotEngine = Godot.Engine;
 
 namespace Lumora.Fluids.Hooks;
 
-// GPU time of one world's whole fluid frame: two timestamps round the solver, the surfaces and the residue.
-//
-// The device hands timestamps back when it next starts that frame slot, frame_queue_size frames later, and only that
-// slot's are readable then. Anything that flushes the device in the middle of a frame (a synchronous read, a full
-// staging buffer, a swapchain resize) starts the slot again on the spot: what was marked so far is resolved then and
-// overwritten before anyone reads it, and a pair marked across the flush comes back in two halves whose gap holds the
-// stall. So a reading counts only when both marks come back in one batch; anything else is dropped and counted, and
-// until a fresh reading lands the time is NaN, never a number that only looks like one (a timer that never resolved
-// used to read 0 ms, and the budget took that as free). -xlinka
+// a mid-frame device flush, sync read or full staging buffer or swapchain resize, resolves and overwrites the marks
+// early, brilliant
+// a reading counts only when both marks return in one batch. no fresh reading = NaN, never a plausible number -xlinka
 public sealed class FluidChainTimer
 {
     private const int Ring = 8;
@@ -44,18 +38,18 @@ public sealed class FluidChainTimer
 
     public RenderingDevice Device { get; }
 
-    // The last reading, NaN before the first.
+    // NaN before the first reading
     public double LastGpuMs { get; private set; } = double.NaN;
 
     public long Readings { get; private set; }
 
-    // Ends that came back without their begin: a flush split the pair.
+    // ends that came back without their begin, a flush split the pair
     public long Splits { get; private set; }
 
-    // Engine frames drawn when the last reading landed.
+    // engine frames-drawn count when the last reading landed
     public ulong LastReadingFrame { get; private set; }
 
-    // The last reading while it is at most maxFrames drawn frames old, else NaN.
+    // last reading if at most maxFrames drawn frames old, else NaN
     public double FreshMs(int maxFrames)
         => Readings > 0 && (ulong)GodotEngine.GetFramesDrawn() - LastReadingFrame <= (ulong)maxFrames ? LastGpuMs : double.NaN;
 
@@ -67,7 +61,7 @@ public sealed class FluidChainTimer
 
     public void End() => Device.CaptureTimestamp(_end[_ring]);
 
-    // Reads this slot's batch. Called each frame before the next Begin.
+    // reads this slot's batch, call each frame before the next Begin
     public void Collect()
     {
         uint count = Device.GetCapturedTimestampsCount();
@@ -114,7 +108,7 @@ public sealed class FluidChainTimer
                 end = _seenEnd[r];
             }
         }
-        // The same batch can be read twice before its slot comes round again; it counts once.
+        // same batch can be read twice before its slot comes round again, count it once
         if (begin < 0 || begin == _lastBegin)
             return;
         _lastBegin = begin;

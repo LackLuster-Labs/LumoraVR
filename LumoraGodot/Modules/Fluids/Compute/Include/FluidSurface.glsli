@@ -1,21 +1,10 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// What the surface kernels share: the renderer's parameter block, the binding numbers, the brick hash, the field
-// layout and the mesh writes. Include after FluidLayout.glsli and FluidKernels.glsli. Buffers are declared by the
-// kernel that uses them, through the FLUID_SURF_DECLARE_* lines below, so each kernel binds only what it reads and
-// the uniform set built for it carries the rest without complaint. -xlinka
-//
-// The field. Bricks are 8x8x8 cells. Each dirty brick gets a field slot for the frame holding its own node values
-// from -2 to 9 on every axis (12^3): the nets need cells -1..7 for the quads it owns and -2..8 to smooth them, and
-// central differences need one node more. Two bricks that share a seam both splat every particle near it, in fixed
-// point, so the shared nodes hold the same integers in both and the seam vertices come out bit for bit the same.
-// Colour, speed, wetness and strandness ride a grid at twice the cell (6^3), which is plenty for a tint.
-//
-// Slabs. A brick's geometry lives in chunks of 32 vertices and 32 quads drawn from one pool, at most
-// chunksPerBrick of them (16, so 512 of each). 32 and not 64: a brick rounds up to whole chunks, and at 64 a
-// puddle used about half of what it took. A settled brick keeps its chunks untouched; a dirty one gives them back (zeroed) and
-// takes what it needs again. A brick that needs more than its share extracts at twice the cell size for that frame.
+// Include after FluidLayout.glsli and FluidKernels.glsli. Kernels expand only their FLUID_SURF_DECLARE_* bindings.
+// Bricks: 8^3 cells; field nodes -2..9 (12^3); attribute grid 6^3 at twice cell spacing. Fixed-point seam splats must be identical.
+// Chunks hold 32 vertices/quads, up to chunksPerBrick. Settled bricks retain them; dirty bricks recycle zeroed chunks.
+// A brick exceeding its own chunk budget extracts at twice cell size.
 
 #ifndef FLUID_SURFACE_GLSLI
 #define FLUID_SURFACE_GLSLI
@@ -80,16 +69,16 @@ struct FluidSurfaceParams
 #define FLUID_SURF_FORCE_COARSE 128u
 #define FLUID_SURF_SKIN_CONTACTS 256u
 
-// FluidSurfaceBrick as the chunk scheme uses it: chunkCount chunks of vertices and quads, tableEntry its hash table
-// entry, fieldSlot this frame's field slot, extractFlags the flags of the last extraction (FLUID_BRICK_*).
+// FluidSurfaceBrick as the chunk scheme uses it, chunkCount chunks of vertices and quads, tableEntry its hash table
+// entry, fieldSlot this frames field slot, extractFlags the flags of the last extraction (FLUID_BRICK_*)
 #define FLUID_BRICK_LIVE 1u
 #define FLUID_BRICK_DEFERRED 2u
 #define FLUID_BRICK_COARSE 4u
 #define FLUID_BRICK_NEW 8u
 
-// A strand link's flag in FluidBond.strainFlags is the solver's own FLUID_BOND_STRAND (FluidKernels.glsli, which
-// every surface kernel includes first; FluidConstants.BondStrand on the CPU). The elastic flag beside it is set on
-// bulk bonds too, so only the strand flag reads as a chain.
+// a strand links flag in FluidBond.strainFlags is the solvers own FLUID_BOND_STRAND from FluidKernels.glsli, included
+// first by every surface kernel, FluidConstants.BondStrand on the CPU
+// the elastic flag beside it is set on bulk bonds too so only the strand flag counts as a chain
 #define FLUID_BOND_CHAIN FLUID_BOND_STRAND
 
 #define FLUID_BRICK_CELLS 8
@@ -110,7 +99,7 @@ struct FluidSurfaceParams
 #define FLUID_KEY_TOMB 0xFFFFFFFEu
 #define FLUID_PROBES 64u
 
-// counters buffer, one uint each; the two indirect argument triples sit on 16 B boundaries
+// counters buffer, one uint each. the two indirect argument triples sit on 16 B boundaries
 #define FLUID_SC_BRICK_TOP 0
 #define FLUID_SC_BRICK_POPS 1
 #define FLUID_SC_BRICK_TAKEN 2
@@ -133,7 +122,7 @@ struct FluidSurfaceParams
 #define FLUID_SC_TUBE_OVERFLOW 19
 #define FLUID_SC_BRICK_FAIL 20
 #define FLUID_SC_PROBE_FAIL 21
-// set by the splat when vacant keys fill a quarter of the table; the next frame's rebuild passes act on it
+// set by the splat when vacant keys fill a quarter of the table, the next frame's rebuild passes act on it
 #define FLUID_SC_REBUILD 22
 #define FLUID_SC_MAP_FOLDS 23
 #define FLUID_SC_MAPPED 24
@@ -163,14 +152,12 @@ struct FluidSurfaceParams
 #define FLUID_SURF_DECLARE_SPRAY layout(set = 0, binding = 21, std430) readonly buffer SprayBuffer { FluidParticle sprayParticles[]; };
 #define FLUID_SURF_DECLARE_SPRAY_MESH layout(set = 0, binding = 22, std430) buffer SprayVertexBuffer { uint svb[]; }; layout(set = 0, binding = 23, std430) buffer SprayAttributeBuffer { uint sab[]; }; layout(set = 0, binding = 24, std430) buffer SprayIndexBuffer { uint sib[]; };
 #define FLUID_SURF_DECLARE_SPRAY_INDEX layout(set = 0, binding = 24, std430) buffer SprayIndexBuffer { uint sib[]; };
-// The nets' and the smoothing's dispatch size, in a buffer of its own: Godot's graph keeps one usage per buffer per
-// compute list, so an argument buffer also bound as storage in the list that dispatches from it gets no barrier
-// for the indirect read and hands the GPU last frame's count.
+// nets and smoothing dispatch size, own buffer
+// fucking godots graph keeps one usage per buffer per compute list so an argument buffer also bound as storage in the
+// list that dispatches from it gets no barrier for the indirect read and the GPU gets last frames count
 #define FLUID_SURF_DECLARE_ARGS layout(set = 0, binding = 25, std430) buffer ArgsBuffer { uint netsArgs[]; };
 
-// The solver's own counters, read for its live count. The cell sort packs the live particles into the slots below
-// it; the slots past it keep whatever earlier frames left there, which drawn would be ghosts of drained or merged
-// fluid. A source without solver counters binds a stand-in that says no limit.
+// Solver live count bounds the packed cell-sort range; later slots contain stale data. Non-solver sources bind an unlimited stand-in.
 #define FLUID_SURF_DECLARE_LIVE layout(set = 0, binding = 26, std430) readonly buffer SolverCounterBuffer { uint solverCounters[]; };
 #define FLUID_SURF_LIVE min(sp.particleCount, solverCounters[FLUID_C_LIVE])
 
@@ -193,7 +180,7 @@ bool fluidSurfOriginHidden(FluidSurfaceParams p, uint origin)
     return (word & (1u << (origin & 31u))) != 0u;
 }
 
-// x and z take 11 bits and y 10, kept off the top so no key can equal the empty or tombstone marks.
+// x and z take 11 bits, y 10, kept off the top so no key can equal the empty or tombstone marks
 bool fluidBrickKeyValid(ivec3 b)
 {
     return all(greaterThanEqual(b, ivec3(-1022, -510, -1022))) && all(lessThanEqual(b, ivec3(1022, 510, 1022)));
@@ -216,7 +203,7 @@ uint fluidBrickHash(uint key, uint mask)
     return h & mask;
 }
 
-// Field node (each axis -2..9) and attribute node (each axis 0..5, fine node 2a - 2) offsets within a slot.
+// field node (each axis -2..9) and attribute node (each axis 0..5, fine node 2a - 2) offsets within a slot
 uint fluidFieldNode(ivec3 n)
 {
     return uint(((n.z + 2) * FLUID_FIELD_DIM + (n.y + 2)) * FLUID_FIELD_DIM + (n.x + 2));
@@ -227,13 +214,13 @@ uint fluidAttrNode(ivec3 a)
     return uint(FLUID_FIELD_NODES + ((a.z * FLUID_ATTR_DIM + a.y) * FLUID_ATTR_DIM + a.x) * FLUID_ATTR_CHANNELS);
 }
 
-// Cells -2..8 on each axis (11^3), for the scratch the smoothing pass reads.
+// cells -2..8 on each axis (11^3), the scratch the smoothing pass reads
 uint fluidCellIndex(ivec3 c)
 {
     return uint(((c.z + 2) * FLUID_CELL_DIM + (c.y + 2)) * FLUID_CELL_DIM + (c.x + 2));
 }
 
-// Cells -1..7 on each axis (9^3): the ones the brick's own quads can reach.
+// cells -1..7 on each axis (9^3), the ones the brick's own quads can reach
 uint fluidOwnCellIndex(ivec3 c)
 {
     return uint(((c.z + 1) * FLUID_OWN_CELL_DIM + (c.y + 1)) * FLUID_OWN_CELL_DIM + (c.x + 1));
@@ -247,8 +234,8 @@ ivec3 fluidOwnCellOf(uint i)
     return ivec3(x, y, z);
 }
 
-// How alone a particle is, 0 in a crowd to 1 with no neighbours, from the neighbour count the solver keeps in its
-// phase; 0 when the source keeps none.
+// 0 in a crowd to 1 with no neighbours, from the neighbour count the solver keeps in its phase. 0 when the source
+// keeps none
 float fluidSurfAlone(FluidSurfaceParams p, uint phase)
 {
     if (p.soloNeighbours == 0u)
@@ -257,12 +244,7 @@ float fluidSurfAlone(FluidSurfaceParams p, uint phase)
     return clamp(1.0 - n / float(p.soloNeighbours), 0.0, 1.0);
 }
 
-// The trail a fast particle splats along, in metres from where it is back to where it was trailTime ago, past
-// trailSpeed and at most trailMax long. The emitter lays a stream down in one packet a frame and a falling stream
-// pulls apart into drops; drawn along their own last frame of travel they join into one rope again, and a splash
-// draws as streaks instead of loose beads. Backward only, so a stream's front never reaches past where it is. Only
-// the loose ones trail (full length at half the neighbours or fewer): a crowd moving fast is whole already, and
-// trails cost splat work.
+// Backward-only trails use excess speed above trailSpeed over trailTime, at most trailMax meters. Only sparse particles trail; full length applies at half soloNeighbours or fewer.
 vec3 fluidSurfTrail(FluidSurfaceParams p, vec3 velocityLocal, float alone)
 {
     float speed = length(velocityLocal);
@@ -273,18 +255,14 @@ vec3 fluidSurfTrail(FluidSurfaceParams p, vec3 velocityLocal, float alone)
     return velocityLocal * (-len / speed);
 }
 
-// How far a resting, loose particle's kernel reaches sideways, as a multiple of its radius (1 = round). Water that
-// has run out thin lies in one sparse layer, its particles further apart than the kernel joins, and draws as beads
-// or not at all; widened across the floor at the same peak they make one sheet again, a few cells thick, which the
-// nets can hold. Only what is slow and has few neighbours spreads: a drop in the air stays round. "Across" is the
-// renderer's own horizontal plane (fluidSurfFlat).
+// Only slow, sparse particles spread in the renderer horizontal plane. Keep the peak while widening subcell sheets; airborne drops remain round.
 #define FLUID_SPREAD_MAX 1.35
 float fluidSurfSpread(float alone, float speed)
 {
     return 1.0 + (FLUID_SPREAD_MAX - 1.0) * smoothstep(0.2, 0.6, alone) * (1.0 - smoothstep(0.3, 0.8, speed));
 }
 
-// The squared distance a kernel spread sideways by spread sees: the up part as it is, the rest shrunk.
+// squared distance seen by a kernel spread sideways by spread, up part as is, the rest shrunk
 float fluidSurfFlat(vec3 d, vec3 up, float spread)
 {
     float v = dot(d, up);
@@ -292,8 +270,8 @@ float fluidSurfFlat(vec3 d, vec3 up, float spread)
     return dot(h, h) / (spread * spread) + v * v;
 }
 
-// The splat kernel, normalized so a lattice of particles at any spacing with V = d^3 each fills to about 1:
-// sum V W over a lattice = integral of W = 4 pi R^3 (16 / 315) = 0.6383 R^3.
+// splat kernel normalized so a lattice at any spacing with V = d^3 each fills to about 1
+// sum V W over a lattice = integral of W = 4 pi R^3 (16 / 315) = 0.6383 R^3
 float fluidSplatWeight(float r2, float radius)
 {
     float q2 = r2 / (radius * radius);
@@ -303,8 +281,8 @@ float fluidSplatWeight(float r2, float radius)
     return t * t * t / (0.63832 * radius * radius * radius);
 }
 
-// Godot's tangent encoding: the octahedral direction with y folded into the upper or lower half for the
-// bitangent sign (rendering_server.cpp, octahedron_tangent_encode).
+// godots tangent encoding, octahedral direction with y folded into the upper or lower half for the bitangent sign
+// see rendering_server.cpp, octahedron_tangent_encode
 uint fluidPackTangent(vec3 t)
 {
     vec2 e = fluidOctEncode(t);
@@ -312,15 +290,14 @@ uint fluidPackTangent(vec3 t)
     return packUnorm2x16(e);
 }
 
-// Any unit vector at right angles to n.
 vec3 fluidAnyTangent(vec3 n)
 {
     vec3 a = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
     return normalize(cross(a, n));
 }
 
-// One vertex into a surface laid out as FluidMeshLayout says: positions as floats, then the normal entries
-// (normalWords 1: the normal; 2: the normal and a tangent), then COLOR and CUSTOM0 in the attribute buffer.
+// one vertex into a surface laid out per FluidMeshLayout, positions as floats then the normal entries (normalWords 1
+// = normal, 2 = normal and tangent) then COLOR and CUSTOM0 in the attribute buffer
 #define FLUID_WRITE_VERTEX(VB, AB, CAP, WORDS, V, POS, N, COL, C0) \
     { \
         VB[(V) * 3u + 0u] = floatBitsToUint((POS).x); \
@@ -334,7 +311,7 @@ vec3 fluidAnyTangent(vec3 n)
         AB[(V) * 3u + 2u] = packHalf2x16((C0).zw); \
     }
 
-// One quad (two triangles a b c, a c d) at quad slot Q, whole: 3 words at 16 bit, 6 at 32.
+// one whole quad, two triangles a b c and a c d, at quad slot Q. 3 words at 16 bit, 6 at 32
 #define FLUID_WRITE_QUAD(IB, WIDE, Q, A, B, C, D) \
     { \
         if (WIDE) \

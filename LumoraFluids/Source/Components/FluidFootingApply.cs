@@ -6,7 +6,7 @@ using Lumora.Core.Components;
 
 namespace Lumora.Fluids;
 
-// The two brackets live on the local fluid slot, so respawning cannot leave a slowed controller behind. -xlinka
+// both brackets live on the local fluid slot so a respawn can't leave a slowed controller behind -xlinka
 [ComponentCategory("Hidden")]
 [DefaultUpdateOrder(-500001)]
 public sealed class FluidFootingApply : Component

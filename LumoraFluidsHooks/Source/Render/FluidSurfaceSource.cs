@@ -6,28 +6,23 @@ using Godot;
 
 namespace Lumora.Fluids.Hooks;
 
-// What the surface reads from a world's simulation for one frame: the cell-sorted particle half the frame ended
-// on, the bonds, ids and id map the tubes walk, the labels the strand cap keys on, the spray particles, and the
-// solver's counters for its live count. The solver hands this over after its frame end (FromSolver); a test
-// builds it from synthetic buffers. Any RID left empty binds a stand-in, so a renderer without strands or spray
-// still records, and a source without counters draws every slot it is given. -xlinka
 public struct FluidSurfaceSource
 {
     public Rid Particles;
-    // particles dispatched over; dead slots are skipped
+    // particles dispatched over, dead slots get skipped
     public uint ParticleCount;
     public Rid Bonds;
     public uint BondSlots;
-    // bonds stored per slot rather than per stable id
+    // bonds stored per slot, not per stable id
     public bool BondsBySlot;
     public Rid Ids;
     public Rid IdToSlot;
     public Rid Accumulators;
     public Rid SprayParticles;
     public uint SprayCount;
-    // the solver's counter words; the live count caps the dispatch on the GPU
+    // the solver's counter words, the live count caps the dispatch on the GPU
     public Rid Counters;
-    // Optional current skin contacts, read only by surface reconstruction. -xlinka
+    // optional current skin contacts, only surface reconstruction reads them -xlinka
     public Rid Anchors;
     public Rid Header;
     public Rid People;
@@ -36,16 +31,15 @@ public struct FluidSurfaceSource
     public Rid Frames;
     public bool HasSkinContacts => Anchors.IsValid && Header.IsValid && People.IsValid
         && ContactIndices.IsValid && SkinnedVertices.IsValid && Frames.IsValid && (Ids.IsValid || BondsBySlot);
-    // the frame's per-origin hide words (FluidFrameBlock.HiddenOrigins); null hides nothing
+    // the frame's per-origin hide words from FluidFrameBlock.HiddenOrigins, null hides nothing
     public IReadOnlyList<uint>? HiddenOrigins;
     // FluidLayout.None draws every system in the buffer
     public uint System;
     // the particles' frame to the renderer's local space
     public Transform3D ToLocal;
 
-    // A world's solver as it stands after its frame end. The cell sort leaves the particles in the first half, with
-    // bonds and accumulators kept by stable id and partners named by id, so the id map resolves them. Everything is
-    // dispatched over the capacity and cut to the live count on the GPU, which is where that count lives.
+    // cell sort leaves particles in the first half, bonds and accumulators by stable id, partners via the id map
+    // dispatched over capacity, cut to the live count on the GPU
     public static FluidSurfaceSource FromSolver(FluidGpuSolver solver)
     {
         var b = solver.Buffers;

@@ -6,8 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// One GPU command (FluidGpuOp), applied once by the commands kernel. Each op says what A, B and C carry.
-// std430, 64 B; FluidLayout.glsli declares the same bytes.
+// applied once by the commands kernel, each op defines A, B and C
+// std430, 64 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidGpuCommand
 {

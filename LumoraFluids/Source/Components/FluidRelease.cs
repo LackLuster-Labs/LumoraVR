@@ -6,9 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// One entry pair on a person's release ring. a = kind 8 | body part 8 | substance 4 | Touched index 4, seed, litres,
-// packed velocity; b = world point xyz, cell. For a Pickup, System is the Touched index of the system the goo came from
-// and Cell its ledger index there, so the keeper and the host know exactly which cell gave it up. -xlinka
+// a = kind 8 | body part 8 | substance 4 | Touched index 4, seed, litres, packed velocity
+// b = world point xyz, cell. Pickup: System = Touched index of the goo's system, Cell = its ledger index -xlinka
 public readonly struct FluidRelease
 {
     public const int NoCell = -1;
@@ -41,7 +40,6 @@ public readonly struct FluidRelease
         Cell = cell;
     }
 
-    // Everything but a Pickup takes goo off the person and puts it into the world.
     public bool IsOffPerson => Kind != FluidReleaseKind.Pickup;
 
     public static FluidRelease Read(int4 a, int4 b)

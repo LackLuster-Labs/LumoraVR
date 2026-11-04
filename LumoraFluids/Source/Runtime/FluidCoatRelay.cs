@@ -8,28 +8,15 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// Coats for people whose machine never simulates (Android, a machine with no compute). Plan 9.3: the keeper says what
-// its own simulation of that person found, and only the wearer acts on it. One per world, beside the people pass.
-//
-// Keeper side (a GPU machine that keeps the system the fluid is in): the bake candidates its GPU made on a view-only
-// person (anchored, settled goo), the patches its skin pass saw fluid run over, and that person's contact bits and stuck
-// limbs become coat proposals. Each coat is one entry that says where on the part it goes and which ledger cell it
-// counts in (FluidCoatPlacement), so the wearer's coat lands where the keeper saw the fluid, and the wearer's Pickup
-// claims exactly that cell. A guest keeper's proposals ride its judged reports (the ledger's FluidCoatProposals); a host
-// that keeps writes them on its own report ring, which nothing judges. Either way they share the keeper's report bytes
-// with the ledger's cells, so they get BudgetShare of them: contacts first, then the newest bakes, then wet patches no
-// one proposed lately. A particle is proposed once, and never again while the keeper still sees it. It stays in the
-// keeper's simulation until the wearer's Pickup claims it: the claim book keeps which particles went to which wearer
-// from which cell, so the ledger's keeper side takes exactly those out by id (Claim) and only the rest of a Pickup
-// from the cell. Taking the cell's nearest fluid instead would leave the coated goo behind and take water.
-//
-// Wearer side (the view-only person's own machine): reads every keeper's ring with its own cursor, keeps the proposals
-// meant for this user from that system's keeper (FluidCoatProposals.For), and applies them as if its own GPU had found
-// them: bakes through the baker (its stick mode, limits, spots, and a Pickup for the cell), wet patches as the film,
-// contacts and limbs through the publisher. -xlinka
+// keeper sim finds coats for non-simulating machines like Android with no compute, only the wearer acts. one per
+// world
+// guest keeper rides judged reports, host keeper its own ring. BudgetShare of reports covers contacts, bakes, wet
+// particle proposed once, stays in sim till claimed. claim book removes those by id in Claim, nearest takes water
+// wearer reads each keeper ring with its own cursor, keeps proposals via FluidCoatProposals.For and applies them as
+// its own -xlinka
 public sealed class FluidCoatRelay
 {
-    // share of the keeper's report bytes (half of LedgerBytesPerSecond) coats may take
+    // share of the keeper's report bytes, half of LedgerBytesPerSecond, that coats may take
     public const float BudgetShare = 0.4f;
     // s of budget that may be saved up
     public const double BudgetBurst = 0.375;
@@ -40,13 +27,13 @@ public sealed class FluidCoatRelay
     public const float LimbStep = 1f / 16f;
     public const int MaxQueuedBakes = 64;
     public const int MaxQueuedWets = 96;
-    // s before the same patch of skin is proposed wet again; once it was proposed soaked, only to keep it looking wet
+    // s before the same skin patch is proposed wet again. once proposed soaked, only to keep it looking wet
     public const double WetRepeat = 1.5;
     public const double WetSoakedRepeat = 5.0;
-    // m, the patch a wet sample is remembered by (the skin pass's own cell)
+    // m, the patch a wet sample is remembered by, the skin pass's own cell
     public const float WetPatch = 0.035f;
-    // s a proposed particle is remembered after the keeper last saw it, so later bake frames do not propose it again,
-    // and how long its claim waits for the wearer's Pickup
+    // s a proposed particle is remembered after the keeper last saw it so later bake frames dont propose it again,
+    // also how long its claim waits for the wearer's Pickup
     public const double ProposedFor = 30.0;
 
     private readonly World _world;
@@ -55,7 +42,6 @@ public sealed class FluidCoatRelay
     private readonly FluidPersonPublisher _publisher;
     private readonly Func<int, FluidSubstance?> _frameSubstance;
 
-    // keeper
     private readonly Dictionary<uint, double> _proposed = new();
     private readonly Dictionary<(User, FluidSystem, int), List<(uint Id, double Litres, double At)>> _claims = new();
     private readonly List<(User, FluidSystem, int)> _claimKeys = new();
@@ -74,7 +60,6 @@ public sealed class FluidCoatRelay
     private double _nextContacts;
     private double _nextPrune;
 
-    // wearer
     private readonly Dictionary<FluidPerson, int> _cursors = new();
     private readonly List<(int4 A, int4 B)> _raw = new();
     private readonly List<FluidReportEntry> _entries = new();
@@ -89,7 +74,6 @@ public sealed class FluidCoatRelay
         public int4 Payload;
         public uint Id;
         public int Contacts;
-        public int Part;
     }
 
     private sealed class Sent
@@ -109,47 +93,13 @@ public sealed class FluidCoatRelay
         _frameSubstance = frameSubstance;
     }
 
-    // Keeper side, for the inspector and tests.
-    public int ProposedBakes { get; private set; }
-    public int ProposedWets { get; private set; }
-    public int ProposedContacts { get; private set; }
-    public int ProposedLimbs { get; private set; }
-    // Entries this machine put on report rings, and their bytes as the judge counts them.
-    public int EntriesSent { get; private set; }
-    public long BytesSent => (long)EntriesSent * FluidReportJudge.EntryBytes;
-    // Bakes with no ledger cell near them (left in the simulation), and coats that waited past their queue.
-    public int NoCell { get; private set; }
-    public int Dropped { get; private set; }
     public int Waiting => _bakes.Count + _wets.Count + _contacts.Count;
-    // Particles a wearer's Pickup claimed: the people pass sends them as RemoveParticles this frame.
     public readonly List<uint> PendingRemoves = new();
-    public int Claimed { get; private set; }
-    public double ClaimedLitres { get; private set; }
-    public readonly int[] ProposedByPart = new int[FluidBodyParts.Count];
-    // Every part a view-only person touched fluid with here, as FluidBodyParts bits, and the newest coats proposed
-    // (part, point in its bone's space, kind), trimmed to 512.
-    public int TouchSeenBits { get; private set; }
-    public readonly List<(int Part, float3 Local, int Kind)> Recent = new();
-
-    // Wearer side.
-    public int EntriesRead { get; private set; }
-    public int AppliedBakes { get; private set; }
-    public int AppliedWets { get; private set; }
-    public int AppliedContacts { get; private set; }
-    // Bakes the wearer did not take (its stick mode, its limits, a part its rig does not have), and wet patches that
-    // changed nothing (the film there was already whole and wet).
-    public int Refused { get; private set; }
-    public int WetsUnchanged { get; private set; }
-    // Proposals in a kind this side does not place (the ledger's own Bake carries no point on the part).
-    public int Unplaced { get; private set; }
-    public int LastTouchBits { get; private set; }
-    public readonly int[] AppliedByPart = new int[FluidBodyParts.Count];
 
     private double Now => _world.Time.TotalTime;
 
     // ---- keeper side
 
-    // The summary's contacts, limbs and bakes for view-only people this machine simulates in a system it keeps.
     public void OnSummary(in FluidSummaryView view)
     {
         int local = _people.LocalSlot;
@@ -158,11 +108,7 @@ public sealed class FluidCoatRelay
             int slot = (int)c.Person;
             int part = (int)(c.Part & 0xFF);
             if (slot != local && slot < _touch.Length && part < FluidBodyParts.Count)
-            {
                 _touch[slot] |= FluidBodyParts.Bit(part);
-                if (ViewOnly(slot) != null)
-                    TouchSeenBits |= FluidBodyParts.Bit(part);
-            }
         }
         foreach (var l in view.Limbs)
         {
@@ -180,7 +126,6 @@ public sealed class FluidCoatRelay
                 continue;
             if (_proposed.ContainsKey(c.Id))
             {
-                // still on them here: never proposed twice while it lasts
                 _proposed[c.Id] = now;
                 continue;
             }
@@ -193,24 +138,19 @@ public sealed class FluidCoatRelay
             var bone = _people.PartBone(slot, part);
             int cell = bone != null ? FluidCoatPlacement.LedgerCellAt(system, bone.LocalPointToGlobal(c.Local)) : -1;
             if (cell < 0)
-            {
-                NoCell++;
                 continue;
-            }
             var payload = FluidCoatPlacement.Bake(user, FluidBodyParts.Nodes[part], index, c.Local, c.Volume * 1e9f, cell, c.Tint);
-            _bakes.AddLast(new Queued { User = user, System = system!, Payload = payload, Id = c.Id, Part = part });
+            _bakes.AddLast(new Queued { User = user, System = system!, Payload = payload, Id = c.Id });
             _queuedIds.Add(c.Id);
             if (_bakes.Count > MaxQueuedBakes)
             {
-                // the oldest waiting bake makes room; its particle is still there and comes back at a later bake frame
+                // drop the oldest waiting bake, its particle is still there and comes back on a later bake frame
                 _queuedIds.Remove(_bakes.First!.Value.Id);
                 _bakes.RemoveFirst();
-                Dropped++;
             }
         }
     }
 
-    // The wet read-back's patches on view-only people: the newest sample per patch waits for its turn.
     public void OnWet(IReadOnlyList<FluidWetSample> samples)
     {
         int local = _people.LocalSlot;
@@ -223,7 +163,7 @@ public sealed class FluidCoatRelay
                 continue;
             var user = ViewOnly(w.Person);
             var substance = _frameSubstance(w.FrameSubstance);
-            // a sticky substance coats through its bakes; the wearer would refuse its film
+            // a sticky substance coats through its bakes, the wearer would refuse its film
             if (user == null || (substance != null && substance.Stickiness.Value > FluidResidueBaker.WetMaxStickiness)
                 || !Kept(substance, out var system, out int index))
                 continue;
@@ -233,17 +173,13 @@ public sealed class FluidCoatRelay
             if (_wets.TryGetValue(key, out var queued) && queued.Contacts >= w.Contacts)
                 continue;
             if (queued == null && _wets.Count >= MaxQueuedWets)
-            {
-                Dropped++;
                 continue;
-            }
             _wets[key] = new Queued
             {
                 User = user,
                 System = system!,
                 Payload = FluidCoatPlacement.Wet(user, FluidBodyParts.Nodes[w.Part], index, w.Local, w.Contacts, w.Volume),
                 Contacts = w.Contacts,
-                Part = w.Part,
             };
         }
     }
@@ -268,8 +204,6 @@ public sealed class FluidCoatRelay
             Apply(space);
     }
 
-    // At 4 Hz, each view-only person's contact bits when they change (and once a second while they touch), and the
-    // limbs whose stuck strength moved; one empty set when they stop.
     private void QueueContacts(FluidSpace space, double now)
     {
         if (now < _nextContacts)
@@ -303,7 +237,6 @@ public sealed class FluidCoatRelay
                 _contacts.Add((user, system!, FluidCoatProposals.Contact(user, bits)));
                 sent.Bits = bits;
                 sent.At = now;
-                ProposedContacts++;
             }
             for (int l = 0; l < FluidBodyParts.Limbs.Length; l++)
             {
@@ -316,7 +249,6 @@ public sealed class FluidCoatRelay
                 _contacts.Add((user, system!, FluidCoatProposals.Limb(user, l, stuck)));
                 sent.Stuck[l] = stuck;
                 sent.LimbAt[l] = now;
-                ProposedLimbs++;
             }
             ClearStuck(slot);
         }
@@ -336,7 +268,7 @@ public sealed class FluidCoatRelay
             _stuck[slot, l] = 0f;
     }
 
-    // What waits goes out within the budget: contacts, then the newest bakes, then wet patches, most soaked first.
+    // sends within budget, contacts then newest bakes then wet patches most soaked first
     private void Send(double now)
     {
         var rules = _world.RootSlot?.GetComponent<FluidWorldRules>();
@@ -349,12 +281,9 @@ public sealed class FluidCoatRelay
         for (; c < _contacts.Count && _tokens >= 1; c++)
             Propose(_contacts[c].User, _contacts[c].System, _contacts[c].Payload);
         _contacts.RemoveRange(0, c);
-        // contacts that wait more than a second are stale; the next flush sends the state as it is then
+        // contacts waiting over a second are stale, the next flush sends the current state
         if (_contacts.Count > 4 * FluidPeopleGather.MaxPeople)
-        {
-            Dropped += _contacts.Count;
             _contacts.Clear();
-        }
 
         while (_bakes.Count > 0 && _tokens >= 1)
         {
@@ -369,9 +298,6 @@ public sealed class FluidCoatRelay
             if (!_claims.TryGetValue(claim, out var list))
                 _claims[claim] = list = new List<(uint, double, double)>();
             list.Add((q.Id, FluidCoatPlacement.MicrolitresOf(q.Payload) * 1e-6, now));
-            ProposedBakes++;
-            ProposedByPart[q.Part]++;
-            Remember(q.Part, q.Payload, FluidCoatPlacement.KindPlacedBake);
         }
 
         while (_wets.Count > 0 && _tokens >= 1)
@@ -391,22 +317,10 @@ public sealed class FluidCoatRelay
                 continue;
             Propose(pick.User, pick.System, pick.Payload);
             _wetSent[best] = (now, pick.Contacts >= FluidResidueBaker.WetSoakContacts);
-            ProposedWets++;
-            ProposedByPart[pick.Part]++;
-            Remember(pick.Part, pick.Payload, FluidCoatPlacement.KindPlacedWet);
         }
     }
 
-    private void Remember(int part, int4 payload, int kind)
-    {
-        if (Recent.Count >= 512)
-            Recent.RemoveAt(0);
-        Recent.Add((part, FluidCoatPlacement.LocalOf(payload), kind));
-    }
-
-    // The ledger's keeper side, for an accepted Pickup from a view-only wearer: the particles this machine proposed to
-    // them from that cell, oldest first, up to the litres claimed, leave the simulation by id this frame. Returns the
-    // litres they cover; the caller takes only the rest from the cell.
+    // returns litres covered, the caller takes only the rest from the cell
     public static double Claim(World? world, User wearer, FluidSystem system, int cell, double litres)
         => FluidPeopleLink.Find(world)?.Coats.TakeClaimed(wearer, system, cell, litres) ?? 0;
 
@@ -425,12 +339,10 @@ public sealed class FluidCoatRelay
         list.RemoveRange(0, taken);
         if (list.Count == 0)
             _claims.Remove((wearer, system, cell));
-        Claimed += taken;
-        ClaimedLitres += covered;
         return Math.Min(covered, litres);
     }
 
-    // A guest keeper's proposals join its next judged report; a host that keeps writes its own ring.
+    // guest keeper's proposals go in its next judged report, a host keeper writes its own ring
     private void Propose(User user, FluidSystem system, int4 payload)
     {
         _tokens -= 1;
@@ -441,16 +353,9 @@ public sealed class FluidCoatRelay
                 return;
             new FluidReportEntry(system.ReferenceID.RawValue, FluidReportKind.CoatProposal, 0, 1, payload).Write(out var header, out var body);
             FluidRings.Write(me.Report, me.ReportSequence, header, body);
-            EntriesSent++;
             return;
         }
-        var proposals = FluidLedgerWorld.Find(_world)?.Proposals;
-        if (proposals == null)
-            return;
-        int before = proposals.Proposed;
-        proposals.Add(user, system, payload);
-        if (proposals.Proposed != before)
-            EntriesSent++;
+        FluidLedgerWorld.Find(_world)?.Proposals?.Add(user, system, payload);
     }
 
     private void Prune(double now)
@@ -488,10 +393,8 @@ public sealed class FluidCoatRelay
                 _sent.Remove(user);
     }
 
-    // This machine stopped keeping: what waits is some other keeper's to say now.
     private void ForgetQueued()
     {
-        Dropped += Waiting;
         _bakes.Clear();
         _queuedIds.Clear();
         _claims.Clear();
@@ -504,7 +407,7 @@ public sealed class FluidCoatRelay
 
     // ---- wearer side
 
-    // The proposals for this view-only wearer on the rings of the keepers of the systems here.
+    // reads the proposals for this view-only wearer off each local system keeper's ring
     private void Apply(FluidSpace space)
     {
         var me = _world.LocalUser;
@@ -529,9 +432,7 @@ public sealed class FluidCoatRelay
             _entries.Clear();
             foreach (var (a, b) in _raw)
                 _entries.Add(FluidReportEntry.Read(a, b));
-            int before = _mine.Count;
             FluidCoatProposals.For(me, keeper, _world, _entries, _mine);
-            EntriesRead += _mine.Count - before;
         }
         if (_cursors.Count > _keepers.Count + 4)
         {
@@ -560,56 +461,28 @@ public sealed class FluidCoatRelay
             }
             else if (kind == FluidCoatProposals.KindLimb)
                 _limbs.Add(new FluidLimbRecord { Limb = (uint)payload.z, Stuck = payload.y / 65535f });
-            else
-                Unplaced++;
         }
         if (contact || _limbs.Count > 0)
-        {
             _publisher.ApplyProposal(contact ? bits : _publisher.TouchBits, _limbs.ToArray(), contact);
-            if (contact)
-            {
-                LastTouchBits = bits;
-                AppliedContacts++;
-            }
-        }
     }
 
     private void Place(FluidSystem system, int4 coat, int kind)
     {
         int part = FluidBodyParts.PartOf(FluidCoatProposals.PartOf(coat), out _);
         if (part < 0 || part >= FluidBodyParts.Count)
-        {
-            Refused++;
             return;
-        }
         int index = FluidCoatProposals.SubstanceOf(coat);
         var substance = index < system.Substances.Count ? system.Substances[index] : null;
         var local = FluidCoatPlacement.LocalOf(coat);
-        bool done;
         if (kind == FluidCoatPlacement.KindPlacedBake)
-        {
-            done = _baker.ApplyCoat(substance, part, local, FluidCoatPlacement.MicrolitresOf(coat) * 1e-3f, FluidCoatPlacement.TintOf(coat),
+            _baker.ApplyCoat(substance, part, local, FluidCoatPlacement.MicrolitresOf(coat) * 1e-3f, FluidCoatPlacement.TintOf(coat),
                 unchecked((uint)FluidCoatPlacement.CellOf(coat)));
-            if (done)
-                AppliedBakes++;
-        }
         else
-        {
-            done = _baker.WetPatch(substance, part, local, FluidCoatPlacement.ContactsOf(coat));
-            if (done)
-                AppliedWets++;
-        }
-        if (done)
-            AppliedByPart[part]++;
-        else if (kind == FluidCoatPlacement.KindPlacedBake)
-            Refused++;
-        else
-            WetsUnchanged++;
+            _baker.WetPatch(substance, part, local, FluidCoatPlacement.ContactsOf(coat));
     }
 
     // ---- helpers
 
-    // The user in a gathered slot when their machine never simulates; null for anyone with their own GPU.
     private User? ViewOnly(int slot)
     {
         var user = _people.UserAt(slot);
@@ -627,7 +500,7 @@ public sealed class FluidCoatRelay
         return false;
     }
 
-    // The substance's system, when this machine keeps it, and the substance's index in it.
+    // the substance's system and its index there, only when this machine keeps that system
     private bool Kept(FluidSubstance? substance, out FluidSystem? system, out int index)
     {
         system = substance?.Slot?.GetComponentInParents<FluidSystem>();

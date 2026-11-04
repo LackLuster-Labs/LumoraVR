@@ -1,9 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Stains on world surfaces as quads laid on the surface, for the Mobile renderer (Forward+ uses decals). The
-// instance colour is the stain's tint, INSTANCE_CUSTOM.x how much is left; the edge is soft and a little uneven
-// so a grid of stain cells does not read as squares. -xlinka
+// Mobile stain quads. COLOR is tint; INSTANCE_CUSTOM.x is remaining amount. Forward+ uses decals.
 
 shader_type spatial;
 render_mode cull_back, depth_draw_never, blend_mix, diffuse_burley;

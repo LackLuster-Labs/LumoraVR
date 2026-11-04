@@ -5,12 +5,13 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Fluids;
 
-// A bond, stored at both ends. Lambda accumulates across the substep's Jacobi pass and only the lower id writes it,
-// so it needs f32; the radius thins by microns a frame and needs f32 too. StrainFlags is the link strain as a half
-// float in the low 16 bits and the flags in the high 16: 0x10000 the chain, a strand link the surface draws as a
-// tube (FLUID_BOND_STRAND, FluidConstants.BondStrand; the surface calls it FLUID_BOND_CHAIN), and 0x20000
-// elastocapillary (FLUID_BOND_ELASTO).
-// std430, 20 B; FluidLayout.glsli declares the same bytes.
+// stored at both ends. Lambda accumulates across the substep's Jacobi pass and only the lower id writes it so f32,
+// radius thins by microns a frame so f32 too
+// StrainFlags = link strain as half float in the low 16, flags in the high 16
+// 0x10000 chain = a strand link the surface draws as a tube, its FLUID_BOND_STRAND and FluidConstants.BondStrand but
+// the surface calls it FLUID_BOND_CHAIN because of course it does
+// 0x20000 elastocapillary = FLUID_BOND_ELASTO
+// std430, 20 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidBond
 {

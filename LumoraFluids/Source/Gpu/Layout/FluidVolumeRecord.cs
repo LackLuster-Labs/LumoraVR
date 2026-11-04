@@ -5,8 +5,8 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Fluids;
 
-// Drained litres per drain and litres per container, on the keeper.
-// std430, 16 B; FluidLayout.glsli declares the same bytes.
+// drained litres per drain and litres per container, keeper side
+// std430, 16 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidVolumeRecord
 {

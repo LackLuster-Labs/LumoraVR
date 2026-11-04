@@ -3,7 +3,7 @@
 
 namespace Lumora.Fluids;
 
-// A release on a person's ring. Packed into ints, so only append.
+// packed into ints so append only
 public enum FluidReleaseKind
 {
     Throw = 0,

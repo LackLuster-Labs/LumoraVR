@@ -12,14 +12,6 @@ using Lumora.Core.Physics;
 
 namespace Lumora.Fluids;
 
-// The fluid entries in Create New, added at boot. The catalog's rule holds here too: every entry attaches the whole
-// set or it does not ship. A fluid entry is a system with its substance, a renderer wearing a fluid material,
-// something that puts fluid there, a thin frame showing the system's bounds and a handle to grab it by. A system
-// with no source is an empty box; one with no renderer is fluid nobody sees; one with nothing to grab is stuck
-// wherever it was dropped.
-//
-// What stands on the floor is dropped onto whatever is below it and stood upright, facing the way it was made: the
-// browser makes the slot in front of the eyes, and a puddle made there would start a metre up. -xlinka
 public static class FluidCatalog
 {
     public const string FluidPath = "Fluid";
@@ -69,14 +61,14 @@ public static class FluidCatalog
         }
         CreateNewCatalog.Add(ToolsPath, SpongeName, Sponge);
 
-        // The material tool's New and Convert lists read this node too.
+        // the material tool's New and Convert lists read this node too
         CreateNewCatalog.Add(MaterialsPath, "Fluid", slot => MaterialOrb.Build(slot, slot.AttachComponent<FluidMaterial>()));
     }
 
     // RECIPES
 
-    // Slime as a disc 35 cm across and 3 cm deep, 2.9 L, already settled. A tenth-of-a-centimetre spacing cap keeps
-    // it three particles deep on every tier, which is what makes strands off a foot.
+    // slime disc 35 cm across, 3 cm deep, 2.9 L, pre-settled. a 1 mm spacing cap keeps it three particles deep on
+    // every tier, that's what makes strands off a foot
     private static void GooPuddle(Slot slot)
     {
         OnFloor(slot);
@@ -85,7 +77,7 @@ public static class FluidCatalog
         Handle(slot, new float3(0.32f, 0.03f, 0f));
     }
 
-    // A tap pouring into a basin with a drain, so it runs for ever and floods nothing.
+    // tap pouring into a drained basin, runs forever and floods nothing
     private static void WaterTap(Slot slot)
     {
         OnFloor(slot);
@@ -103,7 +95,7 @@ public static class FluidCatalog
         Solid(post, new float3(0.03f, 0.7f, 0.03f), TrayTint, collider: true);
         var spout = slot.AddSlot("Spout");
         spout.LocalPosition.Value = new float3(0f, 0.62f, -0.1f);
-        // An emitter pours along its slot's forward; this one faces the basin.
+        // emitters pour along the slot's forward, this one faces the basin
         spout.LocalRotation.Value = floatQ.AxisAngleRad(float3.Right, MathF.PI * 0.5f);
         var emitter = spout.AttachComponent<FluidEmitter>();
         emitter.System.Target = system;
@@ -114,7 +106,7 @@ public static class FluidCatalog
         Handle(slot, new float3(0.3f, 0.08f, 0f));
     }
 
-    // A vessel with walls, filled most of the way, its system in the vessel's own frame so a swing never leaks.
+    // walled vessel filled most of the way, system in the vessel's own frame so a swing never leaks
     private static void Vessel(Slot slot, FluidPreset kind, float3 inside, float capacity, float litres, bool grabbable)
     {
         OnFloor(slot);
@@ -131,7 +123,7 @@ public static class FluidCatalog
             slot.AttachComponent<Grabbable>();
     }
 
-    // Slime pressed on a board standing upright: the cling demo.
+    // slime pressed on an upright board, cling demo
     private static void GooWall(Slot slot)
     {
         OnFloor(slot);
@@ -145,8 +137,6 @@ public static class FluidCatalog
         Handle(slot, new float3(0.34f, 0.05f, 0f));
     }
 
-    // A wide shallow tray of slime with a sensor over it. Slime holds a stuck foot back while the world's SlowPeople
-    // rule is on, which it is unless the world says otherwise.
     private static void SlimePit(Slot slot)
     {
         OnFloor(slot);
@@ -162,8 +152,8 @@ public static class FluidCatalog
         Handle(slot, new float3(0.46f, 0.05f, 0f));
     }
 
-    // Everything at once on one board: a goo puddle, water poured down a short stair, a panel goo slides off, and a
-    // tool to try it all with. The regression scene and the trailer scene.
+    // everything on one board, a goo puddle, water poured down a short stair, a panel goo slides off and a tool to
+    // try it with
     private static void FluidPlate(Slot slot)
     {
         OnFloor(slot);
@@ -210,7 +200,7 @@ public static class FluidCatalog
         tool.AttachComponent<FluidTool>().UsePreset(FluidPreset.Slime);
     }
 
-    // A sponge to hold: a soft yellow block, its collider, and the grabbable the sponge itself makes sure of.
+    // soft yellow block with a collider, the sponge component adds its own grabbable
     private static void Sponge(Slot slot)
     {
         Solid(slot, new float3(0.1f, 0.045f, 0.07f), new colorHDR(0.98f, 0.84f, 0.30f, 1f), collider: true);
@@ -219,15 +209,13 @@ public static class FluidCatalog
             slot.AttachComponent<Grabbable>();
     }
 
-    // A system, its substance, renderer and material and nothing in it: the inspector opens on it.
+    // empty system with substance, renderer and material, the inspector opens on it
     private static void EmptyFluid(Slot slot)
     {
         System(slot, FluidPreset.Water, new float3(0.5f, 0.5f, 0.5f), new float3(0f, 0.25f, 0f));
         Handle(slot, new float3(0.28f, 0f, 0f));
     }
 
-    // The world's fluid rules live on the world root, one of them. The slot the browser made for the entry goes
-    // either way.
     private static void FluidRules(Slot slot)
     {
         var world = slot.World;
@@ -258,10 +246,9 @@ public static class FluidCatalog
 
         var material = slot.AttachComponent<FluidMaterial>();
         material.Look.Value = kind is FluidPreset.Water or FluidPreset.Oil ? FluidLook.Liquid : FluidLook.Goo;
-        // These suspensions scatter light instead of showing the scene through their body. -xlinka
         if (kind is FluidPreset.Paint or FluidPreset.Mud)
             material.Transmission.Value = 0f;
-        // The material stays white: its tint multiplies the colour each particle already carries. -xlinka
+        // material stays white, its tint multiplies the per-particle colour -xlinka
         var renderer = slot.AttachComponent<FluidRenderer>();
         renderer.System.Target = system;
         renderer.Material.Target = material;
@@ -284,7 +271,6 @@ public static class FluidCatalog
         return volume;
     }
 
-    // Twelve thin bars along the edges of the bounds, one mesh and one material between them.
     private static void Frame(Slot slot, float3 size, float3 centre)
     {
         var frame = slot.AddSlot("Bounds");
@@ -318,8 +304,7 @@ public static class FluidCatalog
         }
     }
 
-    // A knob beside the fluid to grab it all by. Its collider is a trigger, so it never pushes fluid or people; the
-    // grab finds the grabbable on the entry's own slot above it.
+    // trigger collider so it pushes no fluid or bodies. the grab finds the grabbable on the entrys slot above
     private static void Handle(Slot slot, float3 at)
     {
         var knob = slot.AddSlot("Handle");
@@ -340,7 +325,7 @@ public static class FluidCatalog
             slot.AttachComponent<Grabbable>();
     }
 
-    // A floor and four walls as solid boxes, open at the top.
+    // floor and four walls as solid boxes, open top
     private static Slot Tray(Slot slot, string name, float3 inside, colorHDR tint)
     {
         var tray = slot.AddSlot(name);
@@ -379,7 +364,7 @@ public static class FluidCatalog
             slot.AttachComponent<BoxCollider>().Size.Value = size;
     }
 
-    // Down onto what is below, within a few metres, standing upright and turned only about the vertical.
+    // drops onto what's below within a few metres, upright, yaw only
     private static void OnFloor(Slot slot)
     {
         var forward = slot.Forward;

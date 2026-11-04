@@ -6,10 +6,10 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// Packs and unpacks a ledger cell: x = ix, y = iz, z = iy (signed 16) and fill (16), w = origin 8, substance 4,
-// flags 4 (Moving, OnSurface, Fading, Curing), anchor 8, age in 16 s steps 8. Fill is a fraction of the cell's
-// volume, so a cell means the same litres on every machine whatever spacing it simulates at. Coordinates are in
-// the system slot's local space, or the anchor slot's when the anchor index is set. -xlinka
+// ledger cell: x = ix, y = iz, z = iy (signed 16) and fill (16), w = origin 8, substance 4, flags 4 (Moving,
+// OnSurface, Fading, Curing), anchor 8, age in 16 s steps 8
+// fill is a fraction of cell volume so a cell is the same litres on every machine at any sim spacing
+// coords in the system slot's local space, or the anchor slot's when the anchor index is set -xlinka
 public static class FluidCell
 {
     public const int FlagMoving = 1;
@@ -19,7 +19,7 @@ public static class FluidCell
 
     public const int FillMax = 65535;
 
-    // Anchor index 0 is the system's own space; 1..255 are AnchorSlots entries (index + 1).
+    // anchor 0 = the system's own space, 1..255 = AnchorSlots entries (index + 1)
     public const int NoAnchor = 0;
 
     public static int4 Pack(int ix, int iy, int iz, int fill, int origin, int substance, int flags, int anchor, int age)
@@ -60,12 +60,11 @@ public static class FluidCell
 
     public static int4 WithAge(int4 cell, int age) => new(cell.x, cell.y, cell.z, (cell.w & 0x00FFFFFF) | ((age & 255) << 24));
 
-    // What makes two entries the same cell: its coordinates and the space they are in.
     public static (int X, int Y, int Z, int Anchor) Key(int4 cell) => (cell.x, Iy(cell), cell.y, Anchor(cell));
 
     public static bool SameKey(int4 a, int4 b) => a.x == b.x && a.y == b.y && Iy(a) == Iy(b) && Anchor(a) == Anchor(b);
 
-    // Everything but fill and age: a change here is written whatever the fill did.
+    // everything but fill and age, a change here gets written whatever the fill did
     public static bool SameKind(int4 a, int4 b) => (a.w & 0x0000FFFF) == (b.w & 0x0000FFFF);
 
     public static double CellLitres(float cellSize) => (double)cellSize * cellSize * cellSize * 1000.0;

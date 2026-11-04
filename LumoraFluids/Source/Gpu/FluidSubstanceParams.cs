@@ -4,37 +4,33 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// Turns a substance's physical fields and the spacing into the solver's coefficients. Two numbers come from the
-// lattice the spacing makes rather than from a formula: the rest fill (so C = fill / rest - 1 is zero for a calm
-// puddle at any spacing; the July CPU attempt's density drift came from guessing it) and the Akinci cohesion scale
-// (so a flat surface particle feels about Cohesion x gamma x d of pull, whatever the kernel's normalisation does).
-// Both are cached per spacing. -xlinka
 public static class FluidSubstanceParams
 {
     // XSPH: c = 1 - exp(-k nu / d^2 dt)
     public const float ViscosityFit = 1f;
-    // A viscous network must yield under a lift instead of behaving as a solid slab. The small
-    // bulk viscosity fit accounts for the finite bond passes; capillary thinning uses the authored viscosity. -xlinka
+    // a viscous network has to yield under a lift, not act as a solid slab. the small bulk viscosity fit covers the
+    // finite bond passes
+    // capillary thinning uses the authored viscosity -xlinka
     public const float GameViscosity = 4f;
     public const float GameViscosityExponent = 1f;
     public const float ViscousModulus = 200f;
-    // the strain at which a viscous kind's bond tears when it has no StretchLimit of its own (a splash separates)
+    // the strain at which a viscous kinds bond tears when it has no StretchLimit of its own, so a splash separates
     public const float ViscousTear = 2f;
-    // from here up a kind without a yield network gets viscous bonds; water stays a liquid
+    // from here up a kind without a yield network gets viscous bonds, water stays a liquid
     public const float ViscousNetworkViscosity = 0.05f;
-    // extra bond passes (FluidViscous, in pairs) a viscous network gets each substep: one correction pass moves an
-    // elastic network's information one bond, so its stiffness grows with the passes squared
+    // extra bond passes a viscous network gets each substep, FluidViscous, in pairs. one correction pass moves an
+    // elastic networks information one bond so its stiffness grows with the passes squared
     public static int ViscousBondPairs = 2;
-    // FluidSubstanceRecord.Flags: goo 1, bonded 2, and 4 for a viscous network, which also takes the tier's full
-    // substeps (the bond passes and the substeps together hold a honey blob; neither alone does)
+    // FluidSubstanceRecord.Flags = goo 1, bonded 2, and 4 for a viscous network which also takes the tiers full
+    // substeps
+    // the bond passes and the substeps together hold a honey blob, neither alone does, of course
     public const uint FlagStiff = 4;
     // even water gets this much smoothing per second, against particle noise
     public const float MinXsph = 2f;
-    // viscous saturation: above this the extra smoothing passes start
+    // viscous saturation, above this the extra smoothing passes start
     public const float SaturationViscosity = 1f;
     public const float GooSleepSpeed = 0.005f;
     public const float LiquidSleepSpeed = 0.01f;
@@ -57,7 +53,7 @@ public static class FluidSubstanceParams
         return Derive(row, spacing, tint, 0);
     }
 
-    // Row in FluidPresetTable's shape. BondSlots is the tier's; 0 leaves it for the solver to fill.
+    // row in FluidPresetTable's shape. bondSlots is the tier's, 0 leaves it for the solver
     public static FluidSubstanceRecord Derive(ReadOnlySpan<float> row, float spacing, uint tint, uint bondSlots)
     {
         float d = spacing > 0f && float.IsFinite(spacing) ? spacing : row[FluidPresetTable.Spacing];
@@ -74,10 +70,8 @@ public static class FluidSubstanceParams
         float stickDistance = Math.Max(row[FluidPresetTable.StickDistance], 0f);
         bool bonded = g > 0f;
         bool goo = bonded || mu >= SaturationViscosity;
-        // A yielding network (bonds and a yield stress: slime, glue, mud) carries its viscosity in the bonds' creep,
-        // Herschel-Bulkley with creep time mu / G. Smoothing its velocities as well counted mu twice, and so hard
-        // (five passes at c 0.8 a substep for slime) that a lifting foot's anchors could not drag their own layer
-        // out of the puddle. The other kinds take their viscosity from velocity smoothing.
+        // yielding network, viscosity lives in bond creep, Herschel-Bulkley with creep time mu / G
+        // smoothing velocities as well counts mu twice
         bool network = bonded && tauY > 0f;
         bool viscousNet = !network && mu >= ViscousNetworkViscosity;
         float gBond = viscousNet ? Math.Max(g, ViscousModulus) : g;
@@ -105,7 +99,7 @@ public static class FluidSubstanceParams
             Cohesion = cohesionSum > 0 ? (float)(row[FluidPresetTable.Cohesion] * gamma * d / (mass * (double)mass * cohesionSum)) : 0f,
             Adhesion = Math.Clamp(row[FluidPresetTable.Adhesion], 0f, 1f),
             AnchorStrength = anchorStrength,
-            // full strength at StickDistance of pull; with no band at all, a stiff hold
+            // full strength at StickDistance of pull, with no band at all its a stiff hold
             AnchorCompliance = anchorStrength > 0f ? Math.Max(stickDistance, 1e-4f) / anchorStrength : 0f,
             StickDistance = stickDistance,
             StickTime = Math.Max(row[FluidPresetTable.StickTime], 0f),
@@ -139,8 +133,8 @@ public static class FluidSubstanceParams
         return C(r) | (C(g) << 8) | (C(b) << 16) | (C(a) << 24);
     }
 
-    // The fill of a particle inside a cubic lattice at spacing d (h = 2d, every volume d^3, itself included), and
-    // the Akinci cohesion sum of a particle on that lattice's flat top face along the face normal.
+    // fill of a particle inside a cubic lattice at spacing d, h = 2d, every volume d^3, itself included
+    // plus the Akinci cohesion sum of a particle on the lattices flat top face, along the face normal
     public static (double RestFill, double CohesionSum) LatticeOf(float spacing)
     {
         lock (Gate)
@@ -164,7 +158,7 @@ public static class FluidSubstanceParams
             }
             if (y < 0 || (x == 0 && y == 0 && z == 0))
                 continue;
-            // neighbours below a top-face particle at the origin, seen from the particle: x_i - x_j points up
+            // neighbours below a top-face particle at the origin seen from the particle, x_i - x_j points up
             double r = Math.Sqrt(r2);
             if (r >= h)
                 continue;
@@ -186,30 +180,5 @@ public static class FluidSubstanceParams
         double c = 32.0 / (Math.PI * h3 * h3 * h3);
         double a = (h - r) * (h - r) * (h - r) * r * r * r;
         return r > 0.5 * h ? c * a : c * (2 * a - h3 * h3 / 64.0);
-    }
-
-    // A particle's surface normal on a calm flat face, h times the sum of V grad W over the half lattice under it:
-    // what the curvature term compares neighbours with. Exposed for tests.
-    public static float3 FaceNormal(float spacing)
-    {
-        double d = spacing, h = 2 * d, v = d * d * d;
-        double spiky = -45.0 / (Math.PI * Math.Pow(h, 6));
-        double nx = 0, ny = 0, nz = 0;
-        for (int z = -3; z <= 3; z++)
-        for (int y = -3; y <= 0; y++)
-        for (int x = -3; x <= 3; x++)
-        {
-            if (x == 0 && y == 0 && z == 0)
-                continue;
-            double rx = -x * d, ry = -y * d, rz = -z * d;
-            double r = Math.Sqrt(rx * rx + ry * ry + rz * rz);
-            if (r >= h)
-                continue;
-            double s = spiky * (h - r) * (h - r) / r * v;
-            nx += s * rx;
-            ny += s * ry;
-            nz += s * rz;
-        }
-        return new float3((float)(h * nx), (float)(h * ny), (float)(h * nz));
     }
 }

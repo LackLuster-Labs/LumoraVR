@@ -7,13 +7,8 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Fluids;
 
-// Where fluid events meet Loom. Whoever learns of one (the wearer's summary for touches, snaps and stuck limbs, the
-// keeper's report for props, the release ring for releases) raises it here with its world; an event node's Listen
-// subscribes, filters by its world and source, and unsubscribes in its hearing's Until. Raised on the world thread
-// inside that world's update, so a hearing never sees another thread.
-//
-// A handler that throws is logged once per kind and never stops the others: one broken script must not cost
-// everyone else their events. -xlinka
+// raised on the world thread inside that world's update
+// throwing handler logs once per kind, the others still run -xlinka
 public static class FluidEvents
 {
     private static bool _touchedFailed;

@@ -6,8 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A contact-region bone: its 3x4 matrix now and last frame, as rows.
-// std430, 96 B; FluidLayout.glsli declares the same bytes.
+// 3x4 rows. std430, 96 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidBoneRecord
 {

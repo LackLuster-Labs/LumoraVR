@@ -6,10 +6,10 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// One anchor per particle. KindAge holds the kind in the low 4 bits and the age in frames from bit 8. Static and
-// rigid anchors store a collider-local point, bone anchors a bone-local point, skin anchors the contact triangle in
-// Triangle and its barycentric in Point.xy. Normal is octahedral, 2 x 16 bit.
-// std430, 32 B; FluidLayout.glsli declares the same bytes.
+// one per particle. KindAge = kind in the low 4 bits, age in frames from bit 8
+// static and rigid anchors store a collider-local point, bone anchors a bone-local point, skin anchors the contact
+// triangle in Triangle and its barycentric in Point.xy
+// Normal is octahedral 2 x 16 bit. std430, 32 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidAnchor
 {

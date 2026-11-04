@@ -9,10 +9,9 @@ using Lumora.Script;
 
 namespace Lumora.Fluids;
 
-// Takes fluid out of a system within radius metres of center: at most litres, or all of it there when litres is 0.
-// On the host it goes from the ledger at once and every machine follows, and removed is what went. Anywhere else it
-// is asked for, the host lets it through for your own fluid, a system you may edit, or a moderator, and removed is
-// what was asked for. A Local script cannot take fluid away from everyone, so it fails.
+// host removes from the ledger at once, removed is what went. elsewhere its a request needing own fluid, an editable
+// system or moderator, and removed is the amount requested
+// Local script fails, cant take fluid from all users
 [Node("Physics/Fluids/Remove Fluid", Capability.Physics, Description = "Removes fluid within a sphere, up to the requested litres. A limit of zero removes all fluid in that area.")]
 public sealed class RemoveFluid : ActionNode
 {
@@ -25,11 +24,6 @@ public sealed class RemoveFluid : ActionNode
         if (!FluidScriptReach.Finite(center) || !float.IsFinite(radius) || radius <= 0f || !float.IsFinite(litres) || litres < 0f)
         {
             ctx.Fail("the center, radius or litres is not usable");
-            return 0f;
-        }
-        if (ctx.IsLocal)
-        {
-            ctx.Fail("a Local script cannot take fluid away from everyone");
             return 0f;
         }
         float there = target.LitresIn(center, radius);

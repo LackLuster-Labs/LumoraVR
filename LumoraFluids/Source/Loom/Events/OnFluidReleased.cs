@@ -8,8 +8,6 @@ using Lumora.Script;
 
 namespace Lumora.Fluids;
 
-// Fluid left a person (thrown, dropped, dripped, flung, printed, wiped, washed, a blob from a tool, a squeezed sponge)
-// or was taken up by them. Heard on every machine, from the release ring each wearer writes.
 [Node("Physics/Fluids/On Fluid Released", Description = "Reports fluid leaving a person or being picked up by them, such as pouring, dripping or scooping.")]
 public sealed class OnFluidReleased : EventNode<FluidReleased>
 {

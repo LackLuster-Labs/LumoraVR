@@ -8,20 +8,6 @@ using RDUniformArray = global::Godot.Collections.Array<Godot.RDUniform>;
 
 namespace Lumora.Fluids.Hooks;
 
-// Records one renderer's surface for a frame on the main device, after the solver's frame end and before any
-// view draws. Dependent steps each get their own compute list; independent ones share one so the graph can run
-// them together:
-//   list 0  table clear, then reinsert live bricks     (only when vacant keys piled up; otherwise they return)
-//   shapes  classify, resolve plane, support, reserve, finalize  (five dependent lists, per particle)
-//   list 1  mark                                       (per particle)
-//   list 2  alloc                                      (per table entry)
-//   list 3  splat | tubes | spray                      (per particle, per spray particle)
-//   list 4  nets (indirect) | tube tail | spray tail
-//   list 5  smooth (indirect, High and up)
-// About 12 dependent dispatches, 2 of them empty on most frames. The pass owns the shape cache and brick machinery
-// (hash table, bricks, chunk lists, free stacks, field slots, scratch, counters); the mesh buffers belong to
-// FluidSurfaceBuffers. Uniform sets are built once per input set and kept for both particle halves; nothing Godot
-// is made per frame. -xlinka
 public sealed class FluidSurfacePass : IDisposable
 {
     public const int CounterCount = 32;
@@ -97,16 +83,14 @@ public sealed class FluidSurfacePass : IDisposable
 
     public uint SoloNeighbours { get; set; } = 12;
 
-    // s: fast particles splat along where they were this long ago, so a stream the emitter lays down a packet a
-    // frame, or one that has pulled apart into drops, draws as one rope. The renderer sets it to the world's frame;
-    // 0 turns trails off.
+    // s. renderer sets it to the world's frame, 0 turns trails off
     public float TrailTime { get; set; } = 1f / 60f;
 
-    // the longest trail, in spacings: enough to close the gap between an emitter's packets a 60 Hz frame apart over
-    // a short fall, short enough that a stream's splat stays cheap
+    // longest trail in spacings, enough to close the gap between an emitter's packets a 60 Hz frame apart over a
+    // short fall, short enough that a stream's splat stays cheap
     public float TrailSpacings { get; set; } = 4f;
 
-    // m/s under which a particle draws no trail: settling water stays as it is
+    // m/s under which a particle draws no trail, settling water stays as it is
     public float TrailSpeed { get; set; } = 0.4f;
 
     public bool Strands { get; set; } = true;
@@ -115,18 +99,14 @@ public sealed class FluidSurfacePass : IDisposable
 
     public bool ForceCoarse { get; set; }
 
-    // Chunks (32 vertices and 32 quads each) one brick may hold before it extracts at twice the cell; the list
-    // itself always has room for FluidSurfaceCapacity.ChunksPerBrick.
+    // chunks, 32 vertices + 32 quads each, a brick may hold before it extracts at twice the cell
+    // the list always has room for FluidSurfaceCapacity.ChunksPerBrick
     public int ChunksPerBrickLimit { get; set; } = FluidSurfaceCapacity.ChunksPerBrick;
 
-    // m: renderer-local origin of the brick grid; kept near the fluid so brick keys stay small
+    // m, renderer-local origin of the brick grid, kept near the fluid so brick keys stay small
     public Vector3 GridOrigin { get; set; }
 
     public uint Frame { get; private set; }
-
-    // Called between compute lists with the name of the step just recorded, for per-step GPU timestamps (tests
-    // and the inspector's GPU measure); null in normal frames, where only the chain's two marks run.
-    public Action<string>? BetweenLists { get; set; }
 
     public uint[] HiddenOrigins { get; } = new uint[8];
 
@@ -155,12 +135,11 @@ public sealed class FluidSurfacePass : IDisposable
 
     public float CellSize => Spacing * CellScale;
 
-    // Everything is re-extracted next frame: after a load, a capacity change, removed particles, or a hidden
-    // origin change.
+    // re-extract everything next frame, after a load, a capacity change, removed particles or a hidden origin change
     public void MarkAllDirty() => _forceDirty = true;
 
-    // Empties the brick hash and puts the live bricks back next frame. The GPU does this itself once vacant keys
-    // fill a quarter of the table.
+    // empties the brick hash, live bricks go back in next frame
+    // the GPU does this itself once vacant keys fill a quarter of the table
     public void RebuildTable() => _rebuildTable = true;
 
     private Rid DummyStorage(int bytes) => _rd.StorageBufferCreate((uint)bytes, new byte[bytes]);
@@ -191,7 +170,7 @@ public sealed class FluidSurfacePass : IDisposable
         counters[12] = (uint)_surfaces.QuadCapacity(FluidSurfaceBuffers.Tubes);
         counters[15] = (uint)_surfaces.QuadCapacity(FluidSurfaceBuffers.Spray);
         _counters = _rd.StorageBufferCreate(CounterCount * 4, MemoryMarshal.AsBytes(counters.AsSpan()), 0);
-        // its own buffer, never bound by the kernels that dispatch from it (see FLUID_SURF_DECLARE_ARGS)
+        // its own buffer, never bound by the kernels that dispatch from it, see FLUID_SURF_DECLARE_ARGS
         var args = new uint[] { 0, 1, 1, 0 };
         _args = _rd.StorageBufferCreate(16, MemoryMarshal.AsBytes(args.AsSpan()), RenderingDevice.StorageBufferUsage.Indirect);
         var stacks = new uint[BrickCapacity + ChunkCapacity];
@@ -239,7 +218,7 @@ public sealed class FluidSurfacePass : IDisposable
         _setsOtherKey = default;
     }
 
-    // A tier change or a growth: the brick machinery starts over against the rebuilt mesh, all dirty.
+    // tier change or growth, brick machinery restarts against the rebuilt mesh, all dirty
     public void Resize(in FluidSurfaceCapacity capacity)
     {
         FreeAll();
@@ -269,7 +248,7 @@ public sealed class FluidSurfacePass : IDisposable
         var replacement = _rd.StorageBufferCreate((uint)bytes, Array.Empty<byte>());
         if (!replacement.IsValid)
             throw new InvalidOperationException("Could not allocate fluid surface shapes");
-        // Keep the previous allocation usable if growth fails; every cached set holds the old RID. -xlinka
+        // keep the previous allocation usable if growth fails, every cached set still holds the old RID -xlinka
         FreeSets(_sets);
         FreeSets(_setsOther);
         _setsKey = default;
@@ -336,13 +315,11 @@ public sealed class FluidSurfacePass : IDisposable
         }
     }
 
-    // Every input buffer of a source: the solver regrows its buffers as a world fills, and any one of them changing
-    // needs new sets.
     private (Rid, Rid, Rid, Rid, Rid, Rid, Rid, Rid, Rid, Rid, Rid, Rid, Rid, Rid) KeyOf(in FluidSurfaceSource s)
         => (s.Particles, s.Bonds, s.Ids, s.IdToSlot, s.Accumulators, s.SprayParticles, s.Counters,
             s.Anchors, s.Header, s.People, s.ContactIndices, s.SkinnedVertices, s.Frames, _shapes);
 
-    // Two cached input sets, one per particle half; anything else rebuilds the older one.
+    // two cached input sets, one per particle half, anything else rebuilds the older one
     private Rid[] SetsFor(in FluidSurfaceSource s)
     {
         if (_setsGeneration != _surfaces.Generation)
@@ -389,7 +366,7 @@ public sealed class FluidSurfacePass : IDisposable
         _rd.ComputeListBindComputePipeline(list, _kernels.Splat);
         _rd.ComputeListBindUniformSet(list, set, 0);
         Push(list, 0);
-        // Match the shader's sixteen lanes per particle; spill into rows at the device's dispatch limit. -xlinka
+        // matches the shader's 16 lanes per particle, spills into rows at the device dispatch limit -xlinka
         uint groups = Math.Max(1u, (particles + 3u) / 4u);
         uint x = Math.Min(groups, _splatGroupsX);
         _rd.ComputeListDispatch(list, x, (groups + x - 1u) / x, 1);
@@ -463,7 +440,7 @@ public sealed class FluidSurfacePass : IDisposable
         p.TubeVertexCapacity = (uint)_surfaces.VertexCapacity(FluidSurfaceBuffers.Tubes);
         p.TubeQuadCapacity = (uint)_surfaces.QuadCapacity(FluidSurfaceBuffers.Tubes);
         p.TubeNormalWords = (uint)_surfaces.NormalWords(FluidSurfaceBuffers.Tubes);
-        p.MaxStrands = 0; // Reserved layout word; every live strand can draw. -xlinka
+        p.MaxStrands = 0; // reserved layout word, every live strand can draw -xlinka
         p.BondSlots = s.Bonds.IsValid ? s.BondSlots : 0;
         p.SprayCount = s.SprayParticles.IsValid ? s.SprayCount : 0;
         p.MinRadius = Capacity.RadiusFloor;
@@ -487,8 +464,6 @@ public sealed class FluidSurfacePass : IDisposable
         _rd.BufferUpdate(_params, 0, FluidSurfaceParams.Size, bytes);
     }
 
-    // Up to two renderer-local boxes whose bricks re-extract this frame even with no awake particle in them
-    // (removes and clears leave nothing behind to stamp them).
     public unsafe void SetDirtyBox(int index, Aabb box)
     {
         fixed (FluidSurfaceParams* ptr = &_p)
@@ -506,12 +481,12 @@ public sealed class FluidSurfacePass : IDisposable
     private int _dirtyBoxes;
     private float _recordedCell;
 
-    // Records this frame's surface. Returns the dependent dispatches recorded.
+    // returns the dependent dispatches recorded
     public int Record(in FluidSurfaceSource source)
     {
         Frame++;
-        // Bricks are keyed in cells: a new cell size (the spacing followed a tier or a substance) makes every brick
-        // and key stale, so all of it goes again.
+        // bricks are keyed in cells so a new cell size, spacing followed a tier or substance, makes every brick and
+        // key stale. redo the bloody lot
         if (CellSize != _recordedCell)
         {
             if (_recordedCell > 0f)
@@ -528,7 +503,7 @@ public sealed class FluidSurfacePass : IDisposable
         uint particles = source.ParticleCount;
         int dependent = 0;
 
-        // the table rebuild runs when the GPU asked for it last frame; otherwise both steps return at once
+        // table rebuild runs on the GPU's request from last frame, otherwise both steps return at once
         long l0 = _rd.ComputeListBegin();
         Dispatch(l0, _kernels.Bricks, sets[0], 2, (uint)TableSize);
         _rd.ComputeListEnd();
@@ -536,35 +511,24 @@ public sealed class FluidSurfacePass : IDisposable
         Dispatch(l1, _kernels.Bricks, sets[0], 3, (uint)BrickCapacity);
         _rd.ComputeListEnd();
         dependent += 2;
-        BetweenLists?.Invoke("rebuild");
 
-        // Plane inference and support finish before link reservations finalize their shared volume. -xlinka
+        // plane inference and support have to finish before link reservations finalize their shared volume -xlinka
         for (uint pass = 0; pass < 5; pass++)
         {
             long shapeList = _rd.ComputeListBegin();
             Dispatch(shapeList, _kernels.Shapes, sets[6], pass, particles);
             _rd.ComputeListEnd();
             dependent++;
-            BetweenLists?.Invoke(pass switch
-            {
-                0 => "shape",
-                1 => "shape-plane",
-                2 => "shape-support",
-                3 => "reserve",
-                _ => "shape-finalize"
-            });
         }
 
         long list = _rd.ComputeListBegin();
         Dispatch(list, _kernels.Bricks, sets[0], 0, particles);
         _rd.ComputeListEnd();
-        BetweenLists?.Invoke("mark");
 
         bool strands = Strands && source.Bonds.IsValid;
         list = _rd.ComputeListBegin();
         Dispatch(list, _kernels.Bricks, sets[0], 1, (uint)TableSize);
         _rd.ComputeListEnd();
-        BetweenLists?.Invoke("alloc");
 
         list = _rd.ComputeListBegin();
         DispatchSplat(list, sets[1], particles);
@@ -572,7 +536,6 @@ public sealed class FluidSurfacePass : IDisposable
             Dispatch(list, _kernels.Tubes, sets[4], 0, particles);
         Dispatch(list, _kernels.Spray, sets[5], 0, Math.Max(1u, _p.SprayCount));
         _rd.ComputeListEnd();
-        BetweenLists?.Invoke("splat");
 
         list = _rd.ComputeListBegin();
         DispatchIndirect(list, _kernels.Nets, sets[2]);
@@ -580,7 +543,6 @@ public sealed class FluidSurfacePass : IDisposable
         Dispatch(list, _kernels.Spray, sets[5], 1, _p.SprayQuadCapacity);
         _rd.ComputeListEnd();
         dependent += 4;
-        BetweenLists?.Invoke("nets");
 
         if ((_p.Flags & FluidSurfaceParams.Smooth) != 0)
         {
@@ -588,7 +550,6 @@ public sealed class FluidSurfacePass : IDisposable
             DispatchIndirect(list, _kernels.Smooth, sets[3]);
             _rd.ComputeListEnd();
             dependent++;
-            BetweenLists?.Invoke("smooth");
         }
         return dependent;
     }

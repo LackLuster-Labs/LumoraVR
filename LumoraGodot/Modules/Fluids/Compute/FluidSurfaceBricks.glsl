@@ -1,22 +1,13 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Dirty bricks and slab allocation. pc.pass picks the step:
-//   0 mark     per particle: every brick a moving particle touches is found or inserted in the hash and stamped
-//              with the frame. Thread 0 first settles last frame's chunk pops and resets the frame counters.
-//   1 alloc    per table entry: a key stamped this frame with no brick takes one; a brick stamped this frame or
-//              last (a particle may have just left it), inside a dirty box, deferred, or every brick on an
-//              all-dirty frame, takes a field slot and gives its chunks back zeroed. A settled brick is not
-//              touched at all. A brick that empties keeps its key with no brick behind it, so the same place
-//              coming back finds its own entry; vacant keys are counted.
-//   2 clear    per table entry: when the vacant keys passed a quarter of the table last frame (or the CPU asks),
-//              empty the table.
-//   3 reinsert per brick, same condition: every live brick goes back in with its stamp.
-// Pops and pushes on the two free stacks never share a pass, and a pop only ever counts up from the top it saw
-// when the pass began, so a failed pop needs no undo. -xlinka
+// Passes: 0 mark touched bricks; 1 allocate dirty fields/recycle chunks; 2 clear crowded hash; 3 reinsert live bricks.
+// Empty bricks retain vacant keys until a rebuild. Deferred bricks keep their old triangles.
+// Free-stack pushes and pops never share a pass; pops count from the initial top.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot only hashes this file, never its includes, so an include change recompiles bugger all till this
+// stamp changes
+// include stamp 1
 
 #[compute]
 #version 450
@@ -169,7 +160,7 @@ void allocPass()
         uint pop = atomicAdd(counters[FLUID_SC_BRICK_POPS], 1u);
         if (pop >= available)
         {
-            // no brick free: the key stays vacant and tries again when a particle stamps it
+            // no brick free so the key stays vacant and tries again when a particle stamps it
             atomicAdd(counters[FLUID_SC_BRICK_FAIL], 1u);
             return;
         }
@@ -215,7 +206,7 @@ void allocPass()
     uint f = atomicAdd(counters[FLUID_SC_DIRTY], 1u);
     if (f >= sp.fieldCapacity)
     {
-        // more dirty bricks than field slots: this one keeps its old triangles and goes next frame
+        // more dirty bricks than field slots, this one keeps its old triangles and goes next frame
         bricks[slot].lastFrame = brick.lastFrame;
         bricks[slot].flags = brick.flags | FLUID_BRICK_DEFERRED;
         bricks[slot].fieldSlot = FLUID_NONE;

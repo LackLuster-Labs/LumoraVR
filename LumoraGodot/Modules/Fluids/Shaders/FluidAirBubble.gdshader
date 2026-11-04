@@ -1,8 +1,8 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// The reflective gas boundary enters the opaque scene before liquid transmission absorbs it.
-// The clear centre leaves the scene intact; this boundary approximation does not refract it. -xlinka
+// the reflective gas boundary enters the opaque scene before liquid transmission absorbs it
+// clear centre leaves the scene intact, this boundary approximation doesn't refract it -xlinka
 shader_type spatial;
 render_mode cull_back, depth_draw_opaque, diffuse_burley, specular_schlick_ggx;
 

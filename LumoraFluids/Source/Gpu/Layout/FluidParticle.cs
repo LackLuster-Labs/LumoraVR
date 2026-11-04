@@ -6,11 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// One particle, in the cell-sorted A/B arrays the sort ping-pongs. Volume is m3 and drives density, so thinned
-// strand particles and merged ones stay correct. Material packs substance, system, frame and origin indices (shifts
-// in FluidLayout); Phase carries the phase, flags and neighbour count. Bonds and anchors never point at a slot:
-// they hold stable ids, resolved through the id-to-slot map the sort rewrites.
-// std430, 80 B; FluidLayout.glsli declares the same bytes.
+// Volume is m3 and drives density. bonds and anchors hold stable ids via the id-to-slot map, never a slot
+// std430, 80 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidParticle
 {
@@ -24,7 +21,6 @@ public struct FluidParticle
     public float3 Previous;
     // kg
     public float Mass;
-    // m/s
     public float3 Velocity;
     // 0..1
     public float Wetness;
@@ -41,7 +37,6 @@ public struct FluidParticle
     public float FadeTime;
     public uint Reserved1;
 
-    // Old names, kept until every user has moved over; they add no bytes.
     [global::System.Obsolete("Renamed FadeTime.")]
     public uint Reserved0 { readonly get => global::System.BitConverter.SingleToUInt32Bits(FadeTime); set => FadeTime = global::System.BitConverter.UInt32BitsToSingle(value); }
 }

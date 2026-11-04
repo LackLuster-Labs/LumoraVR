@@ -11,14 +11,14 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Description>LumoraFluids - the fluid module's data side: components, ledger, keeper, Loom nodes and the GPU seam (no Godot dependencies)</Description>
+    <Description>Fluid components and simulation data.</Description>
     <Company>Lumora Project</Company>
     <Product>LumoraFluids</Product>
     <Version>0.1.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- NO Godot dependencies: the headless harnesses load this assembly with no engine around it. -->
+    <!-- NO Godot dependencies: the data side sits on LumoraCore alone, anything that touches Godot goes in LumoraFluidsHooks -->
     <ProjectReference Include="..\LumoraCore\LumoraCore.csproj" />
   </ItemGroup>
 </Project>

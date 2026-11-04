@@ -6,7 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// Fans, whirlpools and drag on the fluid of one system.
 [ComponentCategory("Physics/Fluids")]
 public sealed class FluidForce : Component
 {

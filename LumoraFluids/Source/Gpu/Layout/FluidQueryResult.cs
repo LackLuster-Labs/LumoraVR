@@ -5,8 +5,7 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Fluids;
 
-// The answer to the FluidQuerySphere at the same index.
-// std430, 16 B; FluidLayout.glsli declares the same bytes.
+// same index as its FluidQuerySphere. std430, 16 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidQueryResult
 {

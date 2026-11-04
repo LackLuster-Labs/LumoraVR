@@ -10,9 +10,8 @@ using Lumora.Script;
 
 namespace Lumora.Fluids;
 
-// Wipes the fluid off the user at this machine, from one part or, with part None, all over. Residue belongs to its
-// wearer and only their own machine writes it, so on anyone else it fails; a world that wants everybody clean runs
-// it from a Local script, which cleans whoever is at each machine.
+// part None wipes all over. only the wearer's machine writes residue so it fails on other users
+// to clean all users run it from a Local script
 [Node("Physics/Fluids/Clean Person", Capability.UsersAffect, Description = "Removes fluid coating from a person where the script has permission to do so.")]
 public sealed class CleanPerson : ActionNode
 {
@@ -20,7 +19,7 @@ public sealed class CleanPerson : ActionNode
     {
         if (!FluidScriptReach.IsMachineUser(ctx, user))
         {
-            if (FluidScriptReach.Reached(ctx, user) && !ctx.IsLocal)
+            if (FluidScriptReach.Reached(ctx, user))
                 ctx.Fail(FluidLocale.ResidueBelongsToWearer.Resolve());
             return;
         }

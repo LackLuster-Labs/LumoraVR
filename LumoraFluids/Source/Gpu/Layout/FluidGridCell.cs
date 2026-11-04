@@ -5,8 +5,8 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Fluids;
 
-// A hash cell of the neighbour grid: where its particles start in sorted order and how many.
-// std430, 8 B; FluidLayout.glsli declares the same bytes.
+// neighbour grid hash cell, start of its particles in sorted order + count
+// std430, 8 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidGridCell
 {

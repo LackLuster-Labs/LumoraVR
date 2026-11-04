@@ -6,8 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A cached per-asset triangle grid: cells of triangle index lists over the mesh's bounds.
-// std430, 48 B; FluidLayout.glsli declares the same bytes.
+// cached per-asset triangle grid, cells of triangle index lists over the mesh bounds
+// std430, 48 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidTriangleGridHeader
 {

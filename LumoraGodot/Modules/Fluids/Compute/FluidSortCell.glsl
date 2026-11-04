@@ -1,18 +1,12 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Sort, step 4, two passes on push constant Pass:
-//   0  order: inside its cell every slot takes the rank of its id, back into the A arrays, and rewrites the id to
-//      slot map. That makes the slot order, every neighbour list and so every float sum after it the same on every
-//      run. Dead slots push their ids onto the free stack in that same order. Arg names the slot counter.
-//   1  lists: FLUID_LANES threads per awake slot walk the 27 cells around it (awake and asleep halves of each) and
-//      write the slots within h + skin, capped at FLUID_MAX_NEIGHBOURS. Each lane counts its share, the lanes scan
-//      their counts in shared memory, and a second walk writes each lane's hits at its offset, so the order is
-//      lane, then cell, then slot: fixed.
-// -xlinka
+// Pass 0 sorts cells by stable ID into A and rebuilds ID mapping; dead IDs return in that order.
+// Pass 1 builds h+skin neighbor lists, capped at FLUID_MAX_NEIGHBOURS, in fixed lane/cell/slot order.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK cheers godot, the import hashes this file alone and never its includes so an include change recompiles
+// nothing till this stamp changes
+// include stamp 1
 
 #[compute]
 #version 450
@@ -38,8 +32,8 @@ FLUID_DECLARE_PUSH
 shared uint sLaneCount[FLUID_GROUP_SIZE];
 shared uint sCellHashes[FLUID_GROUP_SIZE / FLUID_LANES * 27];
 
-// A clear-all can put tens of thousands of slots in the dead bucket; ranking them by id would be quadratic, and
-// their order only decides which free id comes back first, so past this they keep the scatter's order.
+// a clear-all can dump tens of thousands of slots in the dead bucket, ranking them by id would be quadratic
+// their order only decides which free id comes back first, so past this they keep scatter order
 #define DEAD_RANK_LIMIT 4096u
 
 uint cellStart(uint key, uint cells)
@@ -150,7 +144,7 @@ void listsPass()
                 uint end = start + grid.c[key].count;
                 for (uint j = start; j < end; j++)
                 {
-                    // the frame test reads a second 32-byte sector of the particle: skipped with one frame
+                    // the frame test reads a second 32-byte sector of the particle, skipped with one frame
                     vec3 d = pa.p[j].position - x;
                     if (j == i || dot(d, d) >= r2 || (oneFrame ? false : fluidFrameOf(pa.p[j].material) != frame))
                         continue;

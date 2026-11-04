@@ -5,12 +5,12 @@ using Lumora.Core;
 
 namespace Lumora.Fluids;
 
-// How fluid meets the colliders on this slot and below, down to the next FluidSurface. Stickiness belongs to the
-// pair: a non-stick pan at 0.05 lets goo slide off whatever the goo is.
+// applies to colliders on this slot and below, down to the next FluidSurface
+// stickiness is per pair so a non-stick pan at 0.05 lets any goo slide off
 [ComponentCategory("Physics/Fluids")]
 public sealed class FluidSurface : Component
 {
-    // x the substance's; 0 = non-stick
+    // x the substances, 0 = non-stick
     public readonly Sync<float> Stickiness = new(1f);
     public readonly Sync<float> Wetting = new(0.5f);
     public readonly Sync<float> Friction = new(0.8f);

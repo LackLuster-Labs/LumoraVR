@@ -3,7 +3,7 @@
 
 namespace Lumora.Fluids;
 
-// A substance's starting point. Picking one writes every field; any dial moved afterwards reads as Custom.
+// picking one writes every field, moving any dial afterwards makes it Custom
 public enum FluidPreset
 {
     Custom = 0,

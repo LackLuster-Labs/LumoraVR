@@ -9,16 +9,11 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// The keeper's coat proposals for view-only people. A machine that never simulates cannot see its own user step in
-// goo, so the keeper says what its simulation of that person found: bake candidates (region, litres, substance, the
-// cell they came from), contact bits, stuck strength per limb. 4 Hz while the person touches fluid, nothing otherwise.
-// Only the wearer acts on them: it applies its own stick mode and clamps, writes its own spots, contacts and limbs,
-// and sends Pickups for what it baked, exactly as if its own GPU had found it. Each person stays the only writer of
-// their own record, and a proposal cannot make goo from nothing: Pickups are clamped to the cells as always.
-//
-// Payload: x = person allocation byte 8 | body node 8 | substance 4 | proposal kind 4; y = uL (bake), contact bits
-// (contact) or stuck strength x 65535 (limb); z = the cell's ledger index (bake) or limb index (limb); w = tint
-// RGBA8 (bake). -xlinka
+// keeper sim findings for view-only users, 4 Hz during contact. only the wearer applies them, Pickups clamp to cells
+// Payload x = person allocation byte 8 | body node 8 | substance 4 | proposal kind 4
+// y = uL for a bake, contact bits for a contact, stuck strength x 65535 for a limb
+// z = the cell's ledger index for a bake, limb index for a limb
+// w = tint RGBA8 for a bake -xlinka
 public sealed class FluidCoatProposals
 {
     public const int KindBake = 0;
@@ -50,7 +45,6 @@ public sealed class FluidCoatProposals
 
     public static double LitresOf(int4 payload) => payload.y * 1e-6;
 
-    // Keeper: queue a proposal for a person who is view only. Ignored for anyone with their own GPU.
     public void Add(User person, FluidSystem system, int4 payload)
     {
         if (person == null || system == null)
@@ -62,14 +56,13 @@ public sealed class FluidCoatProposals
         Proposed++;
     }
 
-    // Into the keeper's next report.
+    // into the keeper's next report
     public void Drain(List<FluidReportEntry> output)
     {
         output.AddRange(_pending);
         _pending.Clear();
     }
 
-    // Wearer: the proposals for me in what I read off a ring, from the current keeper of their system only.
     public static void For(User me, User sender, World world, IReadOnlyList<FluidReportEntry> entries, List<(FluidSystem System, int4 Payload)> output)
     {
         if (me == null || sender == null)

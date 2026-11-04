@@ -8,10 +8,8 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Fluids;
 
-// Which FluidPerson a reader trusts: minted by its wearer, fixed lengths, oldest first. WearerRule only ever sees
-// later writes. A record that creates an element lands unjudged, so an editor someone let in could still attach a
-// second, forged FluidPerson to their root, and a wearer could create its own with arrays of any length. Every reader
-// therefore asks here first, and copies that fail are ignored and logged once each. -xlinka
+// creation records land unjudged so a forged FluidPerson or arrays of any length can exist
+// trusted means minted by its wearer, fixed lengths, oldest first. every reader checks here, failures logged once -xlinka
 public static class FluidProvenance
 {
     private static readonly HashSet<RefID> _logged = new();
@@ -19,7 +17,7 @@ public static class FluidProvenance
     [ThreadStatic]
     private static List<FluidPerson>? _scratch;
 
-    // The user's trusted record in this world, or null when there is none yet.
+    // trusted record for the user in this world, null if none yet
     public static FluidPerson? Of(User? user)
     {
         var root = user?.Root;

@@ -7,8 +7,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// How much fluid is inside a shape, computed by the host from the ledger at 4 Hz, so it reads the same on every
-// machine and on a headless host. Loom watches Litres and Wet through the generic field nodes.
+// host computes it from the ledger at 4 Hz so it reads the same on every machine, headless host included
 [ComponentCategory("Physics/Fluids")]
 public sealed class FluidSensor : Component
 {
@@ -36,7 +35,6 @@ public sealed class FluidSensor : Component
         base.OnDestroy();
     }
 
-    // On the host, at 4 Hz, from the ledger: the same answer on every machine and on a headless host.
     internal void MeasureOnHost(FluidSpace space)
     {
         if (IsDestroyed || Slot == null || !Enabled.Value)

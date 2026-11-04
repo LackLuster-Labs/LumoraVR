@@ -3,7 +3,7 @@
 
 namespace Lumora.Fluids;
 
-// A machine's fluid tier, local to it. It changes spacing, detail and looks, never the ledger or gameplay.
+// per-machine tier, changes spacing, detail and looks, never the ledger or gameplay
 public enum FluidGpuTier
 {
     None = 0,

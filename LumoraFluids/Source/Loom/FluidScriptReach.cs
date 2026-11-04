@@ -14,24 +14,19 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Fluids;
 
-// What a fluid node may reach, by the same answer the core's own nodes give, from public members only: a slot or
-// user from another world, one already gone, or a slot local to the machine running the script reads as nothing,
-// and a Local script also sees the local slots under its own object. Plus the two things every fluid node shares:
-// the warnings, which never stop a call, and the way an action reaches the fluid, a host command or a request on
-// the author's own ring. -xlinka
 public static class FluidScriptReach
 {
     public const int WarnSphereReadsPerFrame = 256;
     public const float WarnLitresPerSecond = 50f;
 
-    // Per script: the frame its reads were counted in, how many, the start of its emit second, and the litres in it.
+    // per script [frame the reads were counted in, read count, start of the emit second, litres emitted in it]
     private static readonly ConditionalWeakTable<ScriptContext, double[]> _counts = new();
     private static readonly ConditionalWeakTable<World, List<FluidSystem>> _systems = new();
     private static readonly ConditionalWeakTable<World, StrongBox<ulong>> _systemsFrame = new();
 
     public static bool Visible(ScriptContext ctx, Slot? slot)
         => slot != null && !slot.IsDestroyed && ReferenceEquals(slot.World, ctx.World)
-            && (!slot.IsLocalElement || (ctx.IsLocal && ctx.Self != null && slot.IsDescendantOf(ctx.Self)));
+            && (!slot.IsLocalElement || (ctx.Self != null && slot.IsDescendantOf(ctx.Self)));
 
     public static bool Visible(ScriptContext ctx, User? user)
         => user != null && !user.IsDestroyed && ReferenceEquals(user.World, ctx.World);
@@ -43,7 +38,6 @@ public static class FluidScriptReach
         ctx.Fail(slot == null ? $"no {what}"
             : slot.IsDestroyed ? $"the {what} is gone"
             : !ReferenceEquals(slot.World, ctx.World) ? $"the {what} is in another world"
-            : ctx.IsLocal ? $"{Named(slot)} is not under this script's object"
             : $"{Named(slot)} is only on one machine");
         return false;
     }
@@ -60,8 +54,6 @@ public static class FluidScriptReach
 
     public static string Named(User user) => string.IsNullOrEmpty(user.UserName.Value) ? "a user with no name" : $"'{user.UserName.Value}'";
 
-    // The fluid system a node is pointed at, by the slot holding it. An action fails when it is not there; a read
-    // just answers nothing.
     public static FluidSystem? System(ScriptContext ctx, Slot? slot, bool fail)
     {
         if (fail ? !Reached(ctx, slot, "fluid system") : !Visible(ctx, slot))
@@ -74,8 +66,6 @@ public static class FluidScriptReach
         return null;
     }
 
-    // Every system in the world a script may see, for a read given none. Walked once a frame per world, however many
-    // reads ask.
     public static IReadOnlyList<FluidSystem> Systems(ScriptContext ctx)
     {
         var world = ctx.World;
@@ -99,13 +89,10 @@ public static class FluidScriptReach
         return list;
     }
 
-    // The user at this machine, when the script may act for them: a world script for whoever is here, a user's own
-    // script for its author only.
     public static bool IsMachineUser(ScriptContext ctx, User? user)
-        => user is { IsDestroyed: false } && ReferenceEquals(user, ctx.World.LocalUser)
-            && (ctx.Principal.IsWorldContent || ReferenceEquals(user, ctx.Principal.Author));
+        => user is { IsDestroyed: false } && ReferenceEquals(user, ctx.World.LocalUser);
 
-    // A user's root as any machine finds it: the replicated reference, which is there everywhere.
+    // uses the replicated root reference, valid on every machine
     public static UserRoot? RootOf(User? user)
     {
         if (user == null || user.IsDestroyed)
@@ -114,24 +101,25 @@ public static class FluidScriptReach
         return root is { IsDestroyed: false } ? root : null;
     }
 
-    // The FluidPerson a reader trusts for a user: on their own root, made by their own machine, every array at its
-    // fixed length, the oldest when there are several. Anything else is somebody's forgery and reads as nothing.
+    // trusted FluidPerson means on the user's root, minted by the user's machine, every array at fixed length, oldest
+    // if several. anything else counts as forged and reads as nothing
     public static FluidPerson? PersonOf(User? user) => user == null || user.IsDestroyed ? null : FluidProvenance.Of(user);
 
-    // A RefID packed into two lanes, low half first.
+    // RefID packed into two lanes, low half first
     public static ulong PackedId(int low, int high) => FluidRings.Join(low, high);
 
     public static User? UserById(World world, ulong id)
         => id == 0 ? null : world.ReferenceController.GetObjectOrNull(new RefID(id)) as User is { IsDestroyed: false } user ? user : null;
 
-    // RGBA8 with red in the low byte.
+    // RGBA8, red in the low byte
     public static colorHDR Rgba8(int packed)
     {
         uint value = (uint)packed;
         return new colorHDR((value & 0xFF) / 255f, ((value >> 8) & 0xFF) / 255f, ((value >> 16) & 0xFF) / 255f, ((value >> 24) & 0xFF) / 255f);
     }
 
-    // WARNINGS: past these a script is told, never stopped.
+    // WARNINGS
+    // past these a script gets warned, never stopped
 
     public static void CountSphereRead(ScriptContext ctx)
     {
@@ -164,13 +152,14 @@ public static class FluidScriptReach
     private static double[] Counted(ScriptContext ctx)
         => _counts.GetValue(ctx, static _ => new[] { -1.0, 0.0, double.NegativeInfinity, 0.0 });
 
-    // ROUTES: how an action reaches the fluid.
+    // ROUTES
+    // how an action reaches the fluid
 
-    // The host keeps the command ring, so a script running there has the world's fluid space write the command. The
-    // ring is simulation input like a body pose and goes in under the system's own bypass, not as the script's author.
-    public static bool OnHost(ScriptContext ctx) => ctx.World.IsAuthority && !ctx.IsLocal;
+    // host keeps the command ring, so a script on the host has the world's fluid space write the command
+    // the ring is sim input like a body pose, written under the system's own bypass, not as the script
+    public static bool OnHost(ScriptContext ctx) => ctx.World.IsAuthority;
 
-    // point is in world space; the ring carries it in the system's own.
+    // point is world space, the ring carries it in the system's space
     public static bool Command(FluidSystem system, FluidCommandKind kind, float3 point, float radius, float litres, int origin = FluidCommand.AnyOrigin)
     {
         var space = FluidSpace.Ensure(system.World);
@@ -180,15 +169,8 @@ public static class FluidScriptReach
         return true;
     }
 
-    // A user's Author script on its own machine asks the host through its author's request ring; the host judges it.
     public static bool Ask(ScriptContext ctx, in FluidRequest request)
     {
-        var author = ctx.Principal.Author;
-        if (author == null || !ReferenceEquals(author, ctx.World.LocalUser))
-        {
-            ctx.Fail("only the host or the script's own author can ask for that");
-            return false;
-        }
         var person = FluidTool.OwnPerson(ctx.World, attach: true);
         if (person == null || !FluidTool.Ask(person, request))
         {

@@ -5,9 +5,9 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Fluids;
 
-// The solver's coefficients for one substance, derived on the CPU from the substance's physical fields and the
-// spacing, uploaded only when a field changes. Lengths in m, times in s.
-// std430, 256 B; FluidLayout.glsli declares the same bytes.
+// solver coefficients for one substance, derived on the CPU from its physical fields and the spacing, uploaded only
+// when a field changes
+// lengths in m, times in s. std430, 256 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4, Size = 256)]
 public struct FluidSubstanceRecord
 {

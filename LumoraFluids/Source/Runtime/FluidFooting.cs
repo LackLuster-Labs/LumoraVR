@@ -6,7 +6,7 @@ using Lumora.Core.Components;
 
 namespace Lumora.Fluids;
 
-// The character alone reads a slowed pace; every other component sees the exact values the owner chose. -xlinka
+// only the character controller reads the slowed pace, every other component sees the owner's exact values -xlinka
 public sealed class FluidFooting
 {
     private CharacterController? _applied;

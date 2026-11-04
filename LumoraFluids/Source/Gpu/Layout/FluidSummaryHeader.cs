@@ -5,9 +5,8 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Fluids;
 
-// The start of the summary read back each frame. Every section sits at a fixed offset (FluidLayout) and the header
-// says how many records each holds this time.
-// std430, 128 B; FluidLayout.glsli declares the same bytes.
+// sections at fixed offsets from FluidLayout, header holds this frame's record counts
+// std430, 128 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4, Size = 128)]
 public struct FluidSummaryHeader
 {
@@ -40,6 +39,6 @@ public struct FluidSummaryHeader
     public uint SlabOverflow;
     public uint PoolEmpty;
     public uint Reserved0;
-    // The submitted block that produced this summary; Reserved0 belongs to bin pages. -xlinka
+    // submitted block that produced this summary, Reserved0 belongs to bin pages -xlinka
     public uint SubmittedSequence;
 }

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Secondary entrained air follows measured liquid and buoyancy; it never debits or creates liquid. -xlinka
+// entrained air follows measured liquid and buoyancy, never debits or creates liquid -xlinka
 #[compute]
 #version 450
 
@@ -160,7 +160,7 @@ void draw(uint index, AirBubble b)
     }
 }
 
-// A compact spatial index of this frame's liquid avoids an all-particle scan for each bubble. -xlinka
+// compact spatial index of this frame's liquid so each bubble doesn't scan every particle -xlinka
 void gridPass()
 {
     uint i = gl_GlobalInvocationID.x;
@@ -216,7 +216,7 @@ void advancePass()
         b.point.xyz += b.velocityAge.xyz * dt;
         avoidSolids(b.point.xyz, b.point.w);
         b.velocityAge.w += dt;
-        // Slow dissolution scales with the medium; the free surface releases air immediately. -xlinka
+        // slow dissolution scales with the medium, the free surface releases air at once -xlinka
         b.point.w = max(b.point.w - dt * 0.00002 / sqrt(1.0 + b.medium.x), 0.0);
         if (b.medium.w >= 0.15 || b.point.w < 0.0001) b.point.w = 0.0;
     }
@@ -246,7 +246,7 @@ void spawnPass()
             uint slot = freeSlots[claim];
             vec4 material = readings[i * 2u + 1u];
             AirBubble b;
-            // The entrained film is limited by the contacted patch size, not by a display budget. -xlinka
+            // entrained film is capped by the contacted patch size, not a display budget -xlinka
             float patchArea = uintBitsToFloat(patchSample.identity.y);
             float volume = patchArea * 0.00008 * ap.tuning.y / pow(ap.tuning.z, 3.0);
             float radius = min(pow(max(3.0 * volume / (4.0 * FLUID_PI), 0.0), 1.0 / 3.0), ap.tuning.x * 0.6);

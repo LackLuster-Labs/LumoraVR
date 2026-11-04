@@ -6,8 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A Loom "local" sphere query: answered in the summary's queries section at the same index.
-// std430, 16 B; FluidLayout.glsli declares the same bytes.
+// Loom local sphere query, the result sits at the same index in the summary's queries section
+// std430, 16 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidQuerySphere
 {

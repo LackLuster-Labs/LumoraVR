@@ -6,9 +6,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A residue MultiMesh instance as Godot lays one out with colour and custom data: 12 transform floats, then colour,
-// then custom.
-// std430, 80 B; FluidLayout.glsli declares the same bytes.
+// residue MultiMesh instance in godot's layout with colour and custom data, 12 transform floats then colour then
+// custom
+// std430, 80 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidResidueInstance
 {

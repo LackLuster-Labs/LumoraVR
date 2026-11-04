@@ -5,8 +5,7 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Fluids;
 
-// The push constant block every fluid kernel declares; Godot wants it whole and a multiple of 16.
-// std430, 16 B; FluidLayout.glsli declares the same bytes.
+// godot wants the whole block and a multiple of 16, picky sod. std430, 16 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidPushConstants
 {

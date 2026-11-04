@@ -12,44 +12,32 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// The wearer's coat: bakes, merges, prints, drips, washes, wipes and cleans the local user's spots, and publishes them
-// on their own FluidPerson. Only the wearer's machine runs it; every other machine just reads the spots.
-//
-// The baker keeps the exact amounts; FluidPerson carries them quantized to 0.05 mL with their birth second, and every
-// machine works drying out of that. Anything that changes a spot rebases it: its birth becomes now and its amount what
-// it holds now, so drying never runs twice over the same span.
-//
-// Off the person goes through the release ring and never makes goo out of nothing: a release only ever carries what
-// left a spot. Onto the person is a Pickup, gathered per ledger cell to at most 4 a second, and the GPU particles the
-// bake took leave the simulation the same frame (PendingRemoves).
-//
-// Water never anchors, so it never bakes; it leaves the skin wet instead. The skin collision reports where fluid ran
-// over the wearer (FluidWetSample, a few cm patch each), and a substance that does not stick leaves a thin film there
-// (WetFilmMl a patch, est.), topped up to that film and never past it, drying on the substance's DryTime. No particle
-// leaves the simulation for it: the film is what a stream leaves behind, not the stream. -xlinka
+// wearer's machine only. FluidPerson carries amounts at 0.05 mL plus birth second, machines derive drying
+// spot change rebases birth and amount so drying never runs twice
+// water never bakes, FluidWetSample patches leave a WetFilmMl film capped at that -xlinka
 public sealed class FluidResidueBaker
 {
     // m, a bake within this many spacings of a spot on the same part joins it
     public const float MergeSpacings = 2f;
     // mL below which a spot is gone
     public const float GoneMl = 0.002f;
-    // mL, the smallest footprint worth a release: what a published spot can show
+    // mL, the smallest footprint worth a release, whatever a published spot can show
     public const float MinPrintMl = FluidSpot.QuantumMl;
-    // share of a sole spot one step leaves on the ground, per unit of surface stickiness (est.)
+    // share of a sole spot one step leaves on the ground per unit of surface stickiness, rough guess
     public const float PrintShare = 0.3f;
     // s between drip entries from the whole coat
     public const double DripGap = 0.1;
-    // mL, the most one drip carries (est.)
+    // mL, the most one drip carries, rough guess
     public const float DripMl = 0.5f;
-    // m2 a spot spreads over before it drips (a 1.5 cm disc, est.)
+    // m2 a spot spreads over before it drips, a 1.5 cm disc at a guess
     public const float SpotArea = 7.07e-4f;
-    // wetness e-folds this many times faster than the coat dries (est.): a water coat looks dry in about 4 min
+    // wetness e-folds this many times faster than the coat dries, a guess, so a water coat looks dry in about 4 min
     public const float WetnessRate = 8f;
     public const double PublishGap = 0.5;
     public const double CrowdPublishGap = 1.0;
     public const double PickupGap = 0.25;
     public const double CleanSeconds = 1.0;
-    // mL of film one wet patch holds when soaked (a 3.5 cm patch at about 80 um, est.)
+    // mL of film one wet patch holds when soaked, a 3.5 cm patch at about 80 um at a guess
     public const float WetFilmMl = 0.1f;
     // particle frames on a patch before it counts as soaked, and the fewest that count at all
     public const int WetSoakContacts = 8;
@@ -69,7 +57,7 @@ public sealed class FluidResidueBaker
     private readonly float3[] _normal = new float3[FluidPerson.SpotCount];
     private readonly float[] _ml = new float[FluidPerson.SpotCount];
     private readonly double[] _born = new double[FluidPerson.SpotCount];
-    // When the spot first formed: cure counts from here, through every rebase.
+    // when the spot first formed, cure counts from here across every rebase
     private readonly double[] _firstFormed = new double[FluidPerson.SpotCount];
     private readonly float[] _wet = new float[FluidPerson.SpotCount];
     private readonly int[] _part = new int[FluidPerson.SpotCount];
@@ -95,32 +83,24 @@ public sealed class FluidResidueBaker
         ByWorld.AddOrUpdate(world, this);
     }
 
-    // Session seconds, from the world unless something else drives time (a test steps minutes in a few frames).
-    public Func<double>? Clock { get; set; }
-
-    private double Time => Clock?.Invoke() ?? _world.SessionSeconds;
+    private double Time => _world.SessionSeconds;
 
     public static FluidResidueBaker? Find(World? world) => world != null && ByWorld.TryGetValue(world, out var baker) ? baker : null;
 
-    // Set by the space: a frame substance index (as bake candidates carry it) to its component and system.
+    // set by the space, maps a frame substance index the way bake candidates carry it to its component and system
     public Func<int, FluidSubstance?>? FrameSubstance { get; set; }
 
     public FluidStickMode Mode { get; set; } = FluidStickMode.Sticky;
 
-    // mL per part; FluidWorldRules.CoatLimit
+    // mL per part, FluidWorldRules.CoatLimit
     public float CoatLimitMl { get; set; } = 200f;
 
-    // mL per part in Wet mode; FluidWorldRules.WetCap
+    // mL per part in Wet mode, FluidWorldRules.WetCap
     public float WetCapMl { get; set; } = 5f;
 
-    // People coated in this world: past 8 the publish rate halves.
     public int CoatedPeople { get; set; }
 
-    // Particle ids the bake took: the space sends them as RemoveParticles commands this frame.
     public readonly List<uint> PendingRemoves = new();
-
-    // Every release this baker made, newest last, for the inspector and tests. Trimmed to 256.
-    public readonly List<FluidRelease> Released = new();
 
     public int Spots
     {
@@ -138,8 +118,8 @@ public sealed class FluidResidueBaker
     public static float DryTimeFor(float dryTime, FluidStickMode mode)
         => mode == FluidStickMode.Wet && dryTime > 0f ? dryTime * 0.1f : dryTime;
 
-    // How wet a spot still looks: its wetness at birth, fading WetnessRate times faster than it dries. A coat that
-    // never dries never stops looking wet.
+    // wetness at birth fading WetnessRate times faster than the spot dries
+    // a coat that never dries never stops looking wet
     public static float WetnessAt(in FluidSpot spot, double sessionSeconds, float dryTime)
     {
         if (spot.IsEmpty)
@@ -184,9 +164,7 @@ public sealed class FluidResidueBaker
         return sum;
     }
 
-    // Anchored, slow particles on the local user's body become spots. Candidates owned by anyone else are left for
-    // the keeper's coat proposals. Returns how many were baked; the rest stay in the simulation. Candidates come in
-    // the part bone's space, as the kernels bake them.
+    // candidates arrive in part bone space
     public int Bake(ReadOnlySpan<FluidBakeCandidate> candidates, int localSlot)
     {
         if (Mode == FluidStickMode.Off || localSlot < 0)
@@ -219,8 +197,9 @@ public sealed class FluidResidueBaker
         return baked;
     }
 
-    // Where fluid ran over the wearer since the last read: a non-sticking substance leaves its film, topped up to what
-    // a patch holds. Returns the patches that changed the coat.
+    // fluid that ran over the wearer since the last read. a non-sticking substance leaves its film, topped up to what
+    // a patch holds
+    // returns the patches that changed the coat
     public int Wet(IReadOnlyList<FluidWetSample> samples, int localSlot)
     {
         if (Mode == FluidStickMode.Off || localSlot < 0)
@@ -236,8 +215,9 @@ public sealed class FluidResidueBaker
         return changed;
     }
 
-    // One patch of skin fluid ran over: the wearer's own read-back, or the keeper's proposal on a view-only machine
-    // (FluidCoatRelay). True when it changed the coat.
+    // one skin patch fluid ran over, the wearer's own read-back or the keeper's proposal on a view-only machine via
+    // FluidCoatRelay
+    // true if it changed the coat
     public bool WetPatch(FluidSubstance? substance, int part, float3 local, int contacts)
     {
         if (Mode == FluidStickMode.Off || part < 0 || part >= FluidBodyParts.Count || contacts < WetMinContacts)
@@ -270,9 +250,10 @@ public sealed class FluidResidueBaker
         return AddToSpot(part, local, add, tint, touched, index, WetMerge, now);
     }
 
-    // A bake the keeper's simulation made on this view-only wearer (FluidCoatRelay): the coat goes where it saw the
-    // goo, under this wearer's own stick mode and limits, and a Pickup claims it from the cell, exactly as a bake from
-    // this machine's own GPU would. The keeper removes the particles when it reads the Pickup. True when it took it.
+    // bake from the keeper's sim on this view-only wearer via FluidCoatRelay
+    // coat goes where the keeper saw the goo, under this wearer's own stick mode and limits, and a Pickup claims it
+    // from the cell like a local GPU bake
+    // keeper removes the particles when it reads the Pickup. true if taken
     public bool ApplyCoat(FluidSubstance? substance, int part, float3 local, float ml, uint tint, uint cell)
     {
         if (Mode == FluidStickMode.Off || part < 0 || part >= FluidBodyParts.Count || !(ml > 0f) || !float.IsFinite(ml))
@@ -293,10 +274,9 @@ public sealed class FluidResidueBaker
         return true;
     }
 
-    // The ledger cell a bake's Pickup claims. The kernel's own cell field is its packed frame-space coordinates, not a
-    // ledger index, so the cell is found from where the goo sits on the bone. A system this machine keeps already took
-    // these particles out by id (PendingRemoves); its keeper side would take the Pickup's litres out of the cell again,
-    // so that Pickup names no cell and only the coat moves. With no system (a test) the candidate's cell stands.
+    // kernel's cell field is packed frame-space coords not a ledger index, so the cell comes from the bone spot
+    // a system kept here already removed by id in PendingRemoves, Pickup names no cell or the litres come out twice.
+    // easy to fuck up
     private uint PickupCell(FluidSubstance? substance, int part, in FluidBakeCandidate c)
     {
         var system = substance?.Slot?.GetComponentInParents<FluidSystem>();
@@ -309,7 +289,7 @@ public sealed class FluidResidueBaker
         return unchecked((uint)index);
     }
 
-    // The film spot of this substance nearest a patch on the part, within WetMerge; -1 when there is none.
+    // nearest film spot of this substance to a patch on the part, within WetMerge, -1 if none
     private int FilmNear(int part, float3 local, int touched, int substance)
     {
         int best = -1;
@@ -334,9 +314,7 @@ public sealed class FluidResidueBaker
         return B(c.r) | (B(c.g) << 8) | (B(c.b) << 16) | (B(c.a) << 24);
     }
 
-    // A footstep on the sole: every sole spot of that foot (and its toes) facing down leaves a share of itself on the
-    // ground, so prints thin geometrically and fade over a handful of steps. Cured spots no longer transfer. Returns
-    // the print in mL, 0 when it would be too faint to show.
+    // cured spots don't transfer. returns the print in mL, 0 when too faint to show
     public float Footstep(int foot, float3 point, float surfaceStickiness = 1f)
     {
         if (Mode == FluidStickMode.Off || (foot != FluidBodyParts.LeftFoot && foot != FluidBodyParts.RightFoot))
@@ -363,8 +341,8 @@ public sealed class FluidResidueBaker
         return print;
     }
 
-    // Water over a part: each spot there loses its share of Washability x the water, a fifth of that once cured.
-    // Returns the mL washed off.
+    // water over a part, each spot loses Washability x the water, a fifth of that once cured
+    // returns mL washed off
     public float Wash(int part, float waterMl)
     {
         if (!(waterMl > 0f))
@@ -391,8 +369,8 @@ public sealed class FluidResidueBaker
         return washed;
     }
 
-    // A hand sweeping over a coated part: a share of that part's coat moves onto the hand (and off it as a Wipe when the
-    // hand cannot hold more). Returns the mL moved.
+    // hand sweeping a coated part moves a share of the coat onto the hand, off it as a Wipe when the hand is full
+    // returns mL moved
     public float Wipe(int part, int hand, float share)
     {
         if (part == hand || !(share > 0f))
@@ -414,7 +392,6 @@ public sealed class FluidResidueBaker
         return moved;
     }
 
-    // Takes up to the asked mL off a hand's spots (a scoop's ooze, a fling), largest first. The caller releases it.
     public float TakeFromPart(int part, float ml, out int touched, out int substance, out uint tint)
     {
         touched = 0;
@@ -446,7 +423,7 @@ public sealed class FluidResidueBaker
         return taken;
     }
 
-    // Coated parts with a spot within reach of a world point, as FluidBodyParts bits; one part left out.
+    // FluidBodyParts bits of coated parts with a spot within reach of a world point, except is left out
     public int PartsNear(float3 point, float reach, int except)
     {
         int bits = 0;
@@ -461,14 +438,12 @@ public sealed class FluidResidueBaker
         return bits;
     }
 
-    // "Clean off": the whole coat falls away over a second.
+    // Clean off, whole coat falls away over a second
     public void CleanOff() => _cleanUntil = Time + CleanSeconds;
 
-    // Proposed spots for a view-only wearer: the keeper's simulation of this body baked them; this machine applies its
-    // own mode and caps exactly as for its own GPU's candidates.
     public int ApplyProposal(ReadOnlySpan<FluidBakeCandidate> candidates, int localSlot) => Bake(candidates, localSlot);
 
-    // Each update on the wearer's machine: cleaning, drips, spots that dried out, Pickup flushes and the publish.
+    // every update on the wearer's machine, cleaning, drips, dried out spots, Pickup flushes, publish
     public void Update(FluidPerson? person)
     {
         double now = Time;
@@ -493,14 +468,14 @@ public sealed class FluidResidueBaker
         }
     }
 
-    // After a respawn the new root has an empty FluidPerson: the local copy goes up again as it is.
+    // after a respawn the new root has an empty FluidPerson, republish the local copy as is
     public void Republish(FluidPerson person)
     {
         _dirty = true;
         Publish(person, Time);
     }
 
-    // The whole local copy written to the wearer's own FluidPerson.
+    // writes the whole local copy to the wearer's own FluidPerson
     public void Publish(FluidPerson person, double now)
     {
         if (!person.IsLocalWearer || !person.HasFixedLengths)
@@ -514,9 +489,9 @@ public sealed class FluidResidueBaker
                 person.WriteSpot(i, default);
                 continue;
             }
-            // Published from when it first formed, with the amount and wetness it would have had then, so every machine
-            // dries it along the same curve and cures it at the same moment. A spot so old that its birth amount no
-            // longer fits starts its clock again.
+            // published from when it first formed, with the amount and wetness it would have had then, so every
+            // machine dries and cures it on the same curve
+            // a spot so old its birth amount doesn't fit restarts its clock
             float dry = DryTime(i);
             double age = now - _firstFormed[i];
             float back = dry > 0f ? MathF.Exp((float)age / dry) : 1f;
@@ -599,14 +574,12 @@ public sealed class FluidResidueBaker
         _ml[free] = ml;
         _born[free] = now;
         _firstFormed[free] = now;
-        // A drop takes its substance's period to gather before the first one falls.
+        // first drop waits one DripPeriod of its substance
         _nextDrip[free] = now + DripPeriod(SubstanceOf(free));
         _dirty = true;
         return true;
     }
 
-    // Spots facing down past their substance's film thickness shed a drop at the substance's pace, one entry for the
-    // whole coat every 100 ms at most. Cured spots hold.
     private void Drip(double now)
     {
         if (now - _lastDrip < DripGap)
@@ -629,7 +602,7 @@ public sealed class FluidResidueBaker
         }
     }
 
-    // A film holds without running while it is thinner than the larger of its yield height and its capillary length.
+    // a film holds without running while thinner than max(yield height, capillary length)
     public static float HoldMl(FluidSubstance? s)
     {
         float rho = s != null ? MathF.Max(100f, s.Density.Value) : 1000f;
@@ -639,7 +612,7 @@ public sealed class FluidResidueBaker
         return SpotArea * h * 1e6f;
     }
 
-    // Seconds between drops: thin liquids drip about once a second, the thickest every 6 s (est.).
+    // s between drops, thin liquids about once a second, the thickest every 6 s, rough guess
     public static double DripPeriod(FluidSubstance? s)
     {
         float mu = s != null ? MathF.Max(1e-4f, s.Viscosity.Value) : 0.001f;
@@ -661,7 +634,7 @@ public sealed class FluidResidueBaker
             _cleanUntil = double.NegativeInfinity;
             return;
         }
-        // One spot a frame while it lasts, largest first, so the ring never sees a burst.
+        // one spot per frame, largest first, so the ring never gets a burst
         int best = -1;
         float bestMl = 0f;
         for (int i = 0; i < _used.Length; i++)
@@ -692,8 +665,8 @@ public sealed class FluidResidueBaker
         _pickups.Clear();
     }
 
-    // A release carries the substance as FluidRelease packs it: its index in the system, and the system as its Touched
-    // index on this person.
+    // release carries the substance the way FluidRelease packs it, index in the system and system as its Touched
+    // index on this user
     private void Release(FluidReleaseKind kind, float3 point, float3 velocity, float ml, int part, int spot)
     {
         if (!(ml > 0f))
@@ -706,21 +679,18 @@ public sealed class FluidResidueBaker
 
     private void Write(in FluidRelease release)
     {
-        if (Released.Count >= 256)
-            Released.RemoveAt(0);
-        Released.Add(release);
         var person = FluidPerson.Ensure(_world);
         if (person != null && person.IsLocalWearer && person.HasFixedLengths)
         {
-            // The system a release names by its Touched index goes up with it, never after it: a Pickup read before
-            // its Touched entry lands names no system and is lost.
+            // publish the Touched entry with the release never after
+            // a Pickup read before its Touched entry lands names no system and gets lost, ffs
             PublishTouched(person);
             person.WriteRelease(release);
         }
         _dirty = true;
     }
 
-    // A hand query uses the same provenance as a coat; its Touched entry must precede the Pickup. -xlinka
+    // hand query uses the same provenance as a coat, its Touched entry must go up before the Pickup -xlinka
     public bool PreparePickup(FluidSubstance substance, out int touched, out int index)
     {
         touched = 0;
@@ -768,8 +738,8 @@ public sealed class FluidResidueBaker
 
     private bool SpotUses(int touched)
     {
-        // Held fluid keeps its source even when no coat spot uses that Touched entry. Reusing it would send the
-        // eventual hand release into another system. -xlinka
+        // held fluid keeps its source even when no coat spot uses that Touched entry
+        // reusing the entry would send the later hand release into another system -xlinka
         var person = FluidPerson.FindFor(_world.LocalUser);
         if (person != null)
             foreach (var held in person.Held)
@@ -867,7 +837,7 @@ public sealed class FluidResidueBaker
         return len > 1e-6f && n.y / len < -threshold;
     }
 
-    // A spot's outward direction in bone space: away from the bone's own segment, which for a sole points down.
+    // spot outward direction in bone space, away from the bone's segment, down for a sole
     private float3 NormalAt(int part, float3 local)
     {
         var bone = Bone(part);
@@ -908,7 +878,7 @@ public sealed class FluidResidueBaker
         return slot != null && !slot.IsDestroyed ? slot.GlobalPosition : null;
     }
 
-    // Where coat wiped onto a hand sits: the palm, a little past the wrist along the hand.
+    // wiped coat sits on the palm, a little past the wrist along the hand
     private float3 HandLocal(int hand)
     {
         var bone = Bone(hand);

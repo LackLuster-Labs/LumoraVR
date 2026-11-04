@@ -9,10 +9,6 @@ using Lumora.Godot.Hooks;
 
 namespace Lumora.Fluids.Hooks;
 
-// Draws the stain grids of a world's systems: Godot decals on Forward+, quads laid on the surface in one
-// MultiMesh on the Mobile renderer (FluidStain), all under the world's own node, so a background world shows none.
-// The ledger mirror hands the stains over when the grid changes (BeginStains, AddStain, CommitStains); a decal
-// node is kept and reused, never made per frame. -xlinka
 [ImplementableHook(typeof(FluidStainPool))]
 public sealed class FluidStainPoolHook : ComponentHook<FluidStainPool>
 {
@@ -43,7 +39,7 @@ public sealed class FluidStainPoolHook : ComponentHook<FluidStainPool>
 
     public static FluidStainPoolHook? For(World world) => _byWorld.TryGetValue(world, out var hook) ? hook : null;
 
-    // A soft round stain with a ragged edge, made once.
+    // soft round stain with a ragged edge, made once
     private static Texture2D StainTexture()
     {
         if (_stainTexture != null)
@@ -101,7 +97,7 @@ public sealed class FluidStainPoolHook : ComponentHook<FluidStainPool>
 
     public void BeginStains() => _count = 0;
 
-    // One stain cell: where it sits, the surface normal, its width, its tint, and how much is left (0..1).
+    // one stain cell, amount 0..1 is how much is left
     public void AddStain(Vector3 centre, Vector3 normal, float size, Color tint, float amount)
     {
         if (_count >= FluidStainPool.MaxStains || attachedNode == null)
@@ -112,7 +108,7 @@ public sealed class FluidStainPoolHook : ComponentHook<FluidStainPool>
         if (_mobile)
         {
             EnsureMobile();
-            // the quad faces +Z: Z onto the normal, lifted a millimetre off the surface
+            // quad faces +Z so Z goes onto the normal, lifted a millimetre off the surface
             var basis = new Basis(t1 * size, t2 * size, n);
             var at = centre + n * 0.001f;
             var span = _quads.AsSpan(_count * FluidResiduePass.InstanceFloats, FluidResiduePass.InstanceFloats);
@@ -134,7 +130,7 @@ public sealed class FluidStainPoolHook : ComponentHook<FluidStainPool>
                 attachedNode.AddChild(decal);
                 _decals.Add(decal);
             }
-            // a decal projects along its own -Y: Y onto the normal
+            // a decal projects along its own -Y so Y goes onto the normal
             decal.GlobalTransform = new Transform3D(new Basis(t1, n, -t2), centre);
             decal.Size = new Vector3(size, 0.06f, size);
             decal.Modulate = new Color(tint.R, tint.G, tint.B, tint.A * Math.Clamp(amount, 0f, 1f));

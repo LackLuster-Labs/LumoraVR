@@ -1,19 +1,13 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Frame end D, one thread per slot that was live before this frame's refinement:
-//   asleep slots  wake when their region stopped being quiet
-//   awake slots   let go of the ligaments B merged, snap each thread's worst link (the one whose snap key won B's
-//                 atomicMax), split the links C granted
-//                 at Live + rank with ids from the top of the free stack, merge refined particles back in the bulk
-//                 and neck cross-sections, write this frame's anchor candidates in slot order for the next C, and
-//                 fall asleep in a quiet region
-//   every slot    the frame's bounds, live count, volume and sphere queries (all a paused frame's pass 1 does)
-// Ranks inside a chunk come from a shared-memory prefix over the threads in slot order. A thread writes only single
-// fields of its own particle, so a refining neighbour's volume write never collides with it. -xlinka
+// D dispatches slots live before refinement. New midpoints go at Live+rank; shared scans rank candidates in slot order.
+// Write only owned particle fields so neighbor volume transfers cannot collide.
+// Paused-frame pass 1 updates bounds, live count, volume and sphere queries only.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot only hashes this file and never its bloody includes, so an include change recompiles nothing till
+// this stamp changes too
+// include stamp 1
 
 #[compute]
 #version 450
@@ -56,14 +50,14 @@ shared uint sAnchorFlag[FLUID_GROUP_SIZE];
 shared uint sRefineFlag[FLUID_GROUP_SIZE];
 
 #define MERGE_VOLUME 0.4
-// Neck merge: a bulk particle of a bonded kind with fewer density neighbours than this, an axis (two bonds within 35
-// degrees of opposite) and bonds across it is in a neck several particles wide.
+// neck merge, a bonded-kind bulk particle with fewer density neighbours than this, an axis of two bonds within 35
+// degrees of opposite and bonds across it is in a neck several particles wide
 #define NECK_NEIGHBOURS 8.0
 #define NECK_AXIS_COS 0.819
 // a bond counts as across the axis under this cosine
 #define NECK_RUNG_COS 0.6
-// a skin anchor takes the nearest contact triangle of the touched part within this many spacings of the particle;
-// a part with none that close (a proxy bigger than the skin) keeps a bone anchor
+// a skin anchor takes the nearest contact triangle of the touched part within this many spacings of the particle
+// a part with none that close, a proxy bigger than the skin, keeps a bone anchor
 #define SKIN_REACH 2.0
 
 void framePose(uint f, float t, out vec4 q, out vec3 position, out float scale)
@@ -109,8 +103,8 @@ void maxBits(uint at, float v)
     atomicMax(stats.v[at], fluidOrderedBits(v));
 }
 
-// The phase frame end A gave a particle this frame, from where A left it for B (aux's first word): D writes dying
-// phases into the particles themselves, so reading those would race. An asleep particle reads as not in a neck.
+// phase frame end A gave a particle this frame, read from where A left it for B in aux's first word
+// D writes dying phases into the particles themselves so reading those would race. asleep reads as not in a neck
 uint committedPhase(uint pid, uint ps, uint awake)
 {
     return ps < awake ? floatBitsToUint(aux.v[pid * FLUID_AUX_STRIDE].w) : FLUID_PHASE_DEAD;
@@ -121,7 +115,7 @@ bool refinementClaimed(uint id)
     return floatBitsToUint(aux.v[id * FLUID_AUX_STRIDE + 1u].w) != FLUID_NONE;
 }
 
-// Original-row flags stay stable in D; B clears empty rows. A snap delays reclamation one frame. -xlinka
+// original-row flags stay stable in D, B clears empty rows. a snap delays reclamation one frame -xlinka
 bool retainsStrand(uint id, uint slotCount)
 {
     for (uint k = 0u; k < slotCount; k++)
@@ -130,7 +124,7 @@ bool retainsStrand(uint id, uint slotCount)
     return false;
 }
 
-// A neck particle's axis: the most nearly opposite pair of its live bonds. False when it is not in a neck.
+// neck axis = the most nearly opposite pair of live bonds, false when not in a neck
 bool neckAxis(uint id, vec3 x, uint slotCount, uint awake, out vec3 axis, out uint ka, out uint kb)
 {
     axis = vec3(0.0);
@@ -172,7 +166,7 @@ bool neckAxis(uint id, vec3 x, uint slotCount, uint awake, out vec3 axis, out ui
     if (bondCount <= 2u || best >= -NECK_AXIS_COS)
         return false;
 
-    // A sheet has only one transverse direction. Preserve it until a neck has a real cross-section. -xlinka
+    // a sheet has only one transverse direction, keep it until a neck has a real cross-section -xlinka
     vec3 reference = abs(axis.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
     vec3 u = normalize(cross(axis, reference));
     vec3 v = cross(axis, u);
@@ -194,8 +188,8 @@ bool neckAxis(uint id, vec3 x, uint slotCount, uint awake, out vec3 axis, out ui
     if (trace <= 1e-12 || determinant <= 0.1 * trace * trace)
         return false;
 
-    // A bent sheet can span both transverse axes while all its liquid lies on one side. -xlinka
-    // Only coalesce a neck whose rungs surround the axis, not the edge of an open film. -xlinka
+    // a bent sheet can span both transverse axes with all its liquid on one side
+    // only coalesce a neck whose rungs surround the axis, not the edge of an open film -xlinka
     uint rungs = 0u;
     for (uint k = 0u; k < slotCount; k++)
     {
@@ -234,8 +228,8 @@ bool neckAxis(uint id, vec3 x, uint slotCount, uint awake, out vec3 axis, out ui
     return rungs >= 3u;
 }
 
-// Whether a particle is in a neck with a lower-id partner across its axis (it gives its volume away). GLSL has no
-// recursion, so the receiver test below calls this, not neckRole.
+// in a neck with a lower-id partner across its axis, gives its volume away
+// GLSL has no recursion so the receiver test below calls this not neckRole
 bool neckIsGiver(uint id, uint phaseWord, vec3 x, uint slotCount, uint awake)
 {
     if (fluidPhaseOf(phaseWord) != FLUID_PHASE_BULK || (phaseWord & FLUID_PARTICLE_RESTING) != 0u
@@ -260,8 +254,9 @@ bool neckIsGiver(uint id, uint phaseWord, vec3 x, uint slotCount, uint awake)
     return false;
 }
 
-// A particle that can take volume in this pass: one that does not die here. A refined particle back in the bulk merges
-// away, and a neck giver hands itself to its partner, so neither receives; a neck particle that does not give does.
+// can take volume this pass = doesnt die here
+// a refined particle back in the bulk merges away and a neck giver hands itself to its partner so neither receives, a
+// non-giving neck particle does
 bool stableReceiver(uint pid, uint ps, uint awake)
 {
     uint w = committedPhase(pid, ps, awake);
@@ -271,8 +266,8 @@ bool stableReceiver(uint pid, uint ps, uint awake)
     return !neckIsGiver(pid, w, pa.p[ps].position, hdr.h.bondSlots, awake);
 }
 
-// Coarsening can remove a redundant node only when its receiver already joins every surviving neighbour.
-// The receiver is unclaimed and these witness bonds are not strands, so D cannot split or snap them. -xlinka
+// coarsening removes a redundant node only when its receiver already joins every surviving neighbour
+// the receiver is unclaimed and these witness bonds aren't strands, so D can't split or snap them -xlinka
 bool preservesConnectivity(uint id, uint into, uint slotCount, uint awake)
 {
     for (uint k = 0u; k < slotCount; k++)
@@ -286,7 +281,7 @@ bool preservesConnectivity(uint id, uint into, uint slotCount, uint awake)
         uint phaseWord = js < awake ? committedPhase(j, js, awake) : pa.p[js].phase;
         if (fluidPhaseOf(phaseWord) == FLUID_PHASE_DEAD)
             continue;
-        // A reciprocal strand row can release the witness even if this end has already become bulk. -xlinka
+        // a reciprocal strand row can release the witness even if this end already went bulk -xlinka
         if (retainsStrand(j, slotCount))
             return false;
         bool joined = false;
@@ -305,8 +300,8 @@ bool preservesConnectivity(uint id, uint into, uint slotCount, uint awake)
     return true;
 }
 
-// Whether a particle is in a neck and has a lower-id partner across its axis, so gives its volume away. With
-// wantTarget, into is the lowest such partner that does not give itself (FLUID_NONE when none receives yet).
+// in a neck with a lower-id partner across its axis so it gives its volume away
+// with wantTarget, into = lowest such partner that doesnt give itself, FLUID_NONE when none receives yet
 bool neckRole(uint id, uint phaseWord, vec3 x, uint slotCount, uint awake, bool wantTarget, out uint into)
 {
     into = FLUID_NONE;
@@ -380,7 +375,7 @@ void main()
     framePose(f, 1.0, fq, fpos, fscale);
     vec3 xw = inFrame ? fluidToWorld(P.position, fq, fpos, fscale) : P.position;
 
-    // Every live slot: bounds, count, volume, queries.
+    
     uint sbase = FLUID_S_SYSTEM + sys * FLUID_S_SYSTEM_STRIDE;
     minBits(sbase + FLUID_S_SYS_MIN, xw.x);
     minBits(sbase + FLUID_S_SYS_MIN + 1u, xw.y);
@@ -402,7 +397,7 @@ void main()
         }
     }
 
-    // Pass 1, a frame with no substeps (a paused world): the counts above are all the summary needs.
+    // pass 1 = frame with no substeps in a paused world, the counts above are all the summary needs
     if (pc.c.pass == 1u)
         return;
 
@@ -417,9 +412,10 @@ void main()
         return;
     }
 
-    // Snaps: each owned link whose snap key won its thread's pick breaks at both ends, and its stored stretch comes
-    // back as recoil on its own, with nothing holding the ends together any more. A link belongs to the thread label
-    // of its carrier end (frame end B's pick); a ligament from root to root, with no carrier, snaps on its own.
+    // snaps, each owned link whose snap key won its thread's pick breaks at both ends and its stored stretch comes
+    // back as recoil with nothing holding the ends
+    // a link belongs to the thread label of its carrier end, frame end B's pick, a root to root ligament with no
+    // carrier snaps on its own
     uint label = acc.a[id].label;
     {
         for (uint k = 0u; k < slotCount; k++)
@@ -434,7 +430,7 @@ void main()
                 continue;
             if ((bnd.strainFlags & FLUID_BOND_MERGED) != 0u)
             {
-                // coalesced into a parallel ligament (frame end B): let go at both ends, no snap
+                // coalesced into a parallel ligament in frame end B, let go at both ends, no snap
                 bonds.b[at].partner = FLUID_NONE;
                 uint back = backSlot(j, id, slotCount);
                 if (back != FLUID_NONE)
@@ -450,18 +446,19 @@ void main()
             float s = slackPiece ? sub.minThread / max(bnd.radius, 1e-9) : linkBadness(bnd.radius, bnd.strainFlags, sub);
             if (s < 1.0)
                 continue;
-            // A short, nondepleted strand at rest in goo relaxes into it. Exposed or exhausted necks still part. -xlinka
+            // a short non-depleted strand at rest in goo relaxes into it, exposed or exhausted necks still part
+            // -xlinka
             if (!slackPiece && bnd.radius >= sub.minThread && distance(P.position, pa.p[js].position) <= 1.5 * d
                 && !meCarrier && !heCarrier && (phase == FLUID_PHASE_STRAND || fluidPhaseOf(jWord) == FLUID_PHASE_STRAND
                 || ((P.phase | jWord) & FLUID_PARTICLE_REFINED) != 0u))
                 continue;
-            // Historical labels span disconnected pieces: every depleted slack neck releases on its own. -xlinka
+            // old labels span disconnected pieces, so every depleted slack neck releases on its own -xlinka
             if (!slackPiece && (meCarrier || heCarrier))
             {
                 uint best = atomicAdd(byId.v[owner * FLUID_BY_ID_STRIDE + FLUID_ID_SNAP_BEST], 0u);
                 if (best == 0u || fluidSnapKey(s, id, j) != best)
                     continue;
-                // Consume this frame's winning key separately from the historical recoil mark. -xlinka
+                // consume this frame's winning key separately from the old recoil mark -xlinka
                 if (atomicCompSwap(byId.v[owner * FLUID_BY_ID_STRIDE + FLUID_ID_SNAP_BEST], best, 0u) != best)
                     continue;
                 atomicOr(acc.a[owner].strandAge, FLUID_STRAND_SNAPPED);
@@ -474,7 +471,7 @@ void main()
         }
     }
 
-    // Refinement: a midpoint particle on the granted link, a quarter of each end's volume.
+    
     if (refineKey != FLUID_NONE && chunk < FLUID_K_CHUNKS_MAX)
     {
         uint rank = candidates.v[FLUID_K_REFINE_SCAN + chunk] + refineRank;
@@ -503,7 +500,7 @@ void main()
                 M.volume = giveI + giveJ;
                 M.previous = M.position;
                 M.mass = M.volume * sub.density;
-                // The new node receives the momentum of the liquid each end actually donates. -xlinka
+                // new node takes the momentum of the liquid each end actually donates -xlinka
                 M.velocity = (P.velocity * giveI + Q.velocity * giveJ) / max(M.volume, 1e-20);
                 M.wetness = 0.5 * (P.wetness + Q.wetness);
                 M.phase = FLUID_PHASE_STRAND | FLUID_PARTICLE_NEW | FLUID_PARTICLE_REFINED
@@ -546,9 +543,9 @@ void main()
                 anchors.a[newId].point = vec3(0.0);
                 anchors.a[newId].strength = 0.0;
                 acc.a[newId].volumeNl = 0;
-                // A midpoint joins the label its strand already has, and starts one of its own only on a link between
-                // two bulk ends. Taking the smaller of the two, a fresh id from the free stack often undercut the
-                // strand's label, the thread then carried two labels while they converged, and a snap marked only one.
+                // a midpoint joins its strand's existing label, only starts its own on a link between two bulk ends
+                // taking the smaller of the two lets a fresh free-stack id undercut the strand's label, then the
+                // thread carries two labels while they converge and a snap marks only one. sneaky little shit
                 bool jStrand = fluidPhaseOf(committedPhase(j, js, awake)) == FLUID_PHASE_STRAND;
                 acc.a[newId].label = phase == FLUID_PHASE_STRAND ? (jStrand ? min(acc.a[id].label, acc.a[j].label) : acc.a[id].label)
                     : (jStrand ? acc.a[j].label : newId);
@@ -570,8 +567,8 @@ void main()
 
     bool linkedRefinement = (P.phase & FLUID_PARTICLE_REFINED) != 0u && retainsStrand(id, slotCount);
 
-    // Merge: a small particle refinement made, back in the bulk and not on any link being split, gives its volume
-    // to its nearest big bonded neighbour (applied by next frame's B) and dies.
+    // merge, a small refined particle back in the bulk and not on a link being split gives its volume to its nearest
+    // big bonded neighbour and dies, next frame's B applies it
     bool claimed = refinementClaimed(id);
     if (!claimed && !linkedRefinement && refineKey == FLUID_NONE && phase == FLUID_PHASE_BULK && (P.phase & FLUID_PARTICLE_REFINED) != 0u
         && (P.volume < MERGE_VOLUME * d * d * d || ((P.phase >> FLUID_NEIGHBOUR_COUNT_SHIFT) & 255u) >= FLUID_CARRIER_NEIGHBOURS))
@@ -595,8 +592,8 @@ void main()
                 into = j;
             }
         }
-        // none bonded that is big enough (a whole fallen piece of thread): the nearest bulk particle around it that
-        // refinement never made, read from what is stable in this pass (committed phases)
+        // none bonded thats big enough, like a whole fallen piece of thread, so the nearest bulk particle round it
+        // that refinement never made, read from whats stable in this pass, committed phases
         uint count = floatBitsToUint(slots.v[i * FLUID_SLOT_STRIDE].z);
         for (uint e = 0u; into == FLUID_NONE && e < count; e++)
         {
@@ -628,11 +625,7 @@ void main()
         }
     }
 
-    // Neck merge: a neck several particles wide gives its cross-section to one chain, so it thins and snaps as one
-    // thread. A giver hands its volume to its lowest-id partner across the axis that does not give itself (applied by
-    // next frame's B) and dies; the receiver keeps its own bonds along the axis. Releasing the rungs instead split
-    // every connected neck into parallel chains. Distinct held contacts keep their own particles. Only reads
-    // here: B's stable claim snapshot excludes endpoints whose bonds refinement rewrites. -xlinka
+    // Neck givers transfer volume to the lowest-ID non-giving partner across the axis; next B applies it. Receivers keep axial bonds. Keep distinct held contacts; B snapshots exclude endpoints whose bonds refinement rewrites.
     if (!claimed && refineKey == FLUID_NONE && phase == FLUID_PHASE_BULK && sub.bondCompliance > 0.0
         && (anchors.a[id].kindAge & FLUID_ANCHOR_KIND_MASK) == FLUID_ANCHOR_NONE)
     {
@@ -649,7 +642,7 @@ void main()
         }
     }
 
-    // This frame's anchor candidates, in slot order, for the next C to accept per target.
+    // this frame's anchor candidates in slot order, for the next C to accept per target
     if (anchorCandidate && chunk < FLUID_K_CHUNKS_MAX)
     {
         uint rank = candidates.v[FLUID_K_ANCHOR_SCAN + chunk] + anchorRank;
@@ -680,8 +673,8 @@ void main()
             }
             else if (kind == FLUID_ANCHOR_BONE)
             {
-                // People anchors store the person's slot and part, and a bone or triangle counted from the
-                // person's first: the frame's lists are rebuilt every frame.
+                // people anchors store the user's slot and part, plus a bone or triangle counted from that user's
+                // first, the lists are rebuilt every frame
                 FluidProxyRecord X = proxies.p[index];
                 uint person = X.person;
                 if (person < hdr.h.people && X.bone < hdr.h.bones && X.bone >= people.p[person].boneStart)
@@ -694,8 +687,8 @@ void main()
                     target = (person << 8) | (X.part & 255u);
                     triangle = X.bone - R.boneStart;
 
-                    // Skin: the nearest contact triangle of this part. Only this frame's few candidates scan, so
-                    // a linear walk over the person's triangles costs nothing that shows.
+                    // skin, nearest contact triangle of this part. only this frame's few candidates scan so a linear
+                    // walk over the user's triangles is cheap
                     float bestD = SKIN_REACH * d;
                     uint bestT = FLUID_NONE;
                     vec3 bestBary = vec3(0.0);
@@ -742,10 +735,7 @@ void main()
             }
             else if (kind == FLUID_ANCHOR_SKIN)
             {
-                // The skin collision's contact (FluidSkinCollide): index is the frame's contact triangle. Its person is
-                // the one whose range holds it; the anchor keeps the closest point's barycentric and the particle's own
-                // offset along the triangle's normal, never less than its radius: the skin collision keeps it outside,
-                // and an anchor holding it half a spacing under the skin would pull it back in.
+                // Store frame triangle barycentrics and normal offset, at least particle radius, so anchors cannot pull skin-contact particles back inside.
                 uint tri = index;
                 uint person = FLUID_NONE;
                 uint people_ = min(hdr.h.people, uint(FLUID_S_PEOPLE_MAX));
@@ -792,7 +782,7 @@ void main()
         }
     }
 
-    // Sleep. Particles held by anything that moves never sleep.
+    // sleep. particles held by anything that moves never sleep
     uint akind = anchors.a[id].kindAge & FLUID_ANCHOR_KIND_MASK;
     bool held = akind != FLUID_ANCHOR_NONE && akind != FLUID_ANCHOR_STATIC;
     if (quiet && !held && phase != FLUID_PHASE_STRAND)

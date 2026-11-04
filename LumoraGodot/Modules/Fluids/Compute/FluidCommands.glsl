@@ -19,8 +19,9 @@
 // A capped remove takes particles first come, first served: the litres are exact, which particles go is not, and
 // nothing that feeds back into the simulation depends on that. -xlinka
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot only hashes this file and never its includes, so an include change recompiles fuck all till this
+// stamp changes too
+// include stamp 1
 
 #[compute]
 #version 450
@@ -66,8 +67,8 @@ void dropBackReference(uint partner, uint id, uint slotCount)
     }
 }
 
-// Kill in place: the sort moves the slot out and frees the id. Partners lose their side of every bond now, before
-// the id can come back as somebody else.
+// kill in place, the sort moves the slot out and frees the id
+// partners drop their side of every bond now, before the id can be reused for another particle
 void killParticle(uint slot, uint id, inout FluidParticle q)
 {
     uint slotCount = hdr.h.bondSlots;
@@ -100,7 +101,7 @@ uint regionOf(vec3 x, float regionSize, uint frame)
     return fluidHashCell(fluidCellOf(x, 1.0 / regionSize), frame, FLUID_REGION_TABLE - 1u);
 }
 
-// A capped command's running total in nL, in the stats words after the drains'. Litres 0 means no cap.
+// capped command's running total in nL, in the stats words after the drains'. litres 0 = no cap
 bool takeUnderCap(uint c, float litres, float volume)
 {
     if (!(litres > 0.0) || c >= MAX_CAPPED_COMMANDS)
@@ -125,8 +126,8 @@ void particlePass(uint i)
     FluidSubstanceRecord sub = substances.s[fluidSubstanceOf(q.material)];
     bool changed = false;
 
-    // A particle that died in last frame's frame end still holds its bonds; let go of them here, where nothing
-    // else reads a bond, before the sort frees the id.
+    // a particle that died in last frame's frame end still holds its bonds, drop them here where nothing else reads a
+    // bond, before the sort frees the id
     if (phase == FLUID_PHASE_DEAD)
     {
         if ((q.phase & FLUID_PARTICLE_DYING) != 0u)
@@ -139,10 +140,7 @@ void particlePass(uint i)
     }
 
 
-    // A strand's snapped mark lives on its label particle and goes once that particle is back deep in the bulk (frame
-    // end A reads it from every piece, so only this pass may clear it). The pieces carry their own slack bit by then.
-    // Cleared when the label particle merely re-entered the strand phase, it often went the frame after the snap, and
-    // the thread snapped again.
+    // Only commands clear snapped-label marks; frame-end neighbors read them concurrently. Reentering strand phase alone cannot clear them.
     uint ageWord = acc.a[id].strandAge;
     if ((ageWord & FLUID_STRAND_SNAPPED) != 0u)
     {
@@ -153,7 +151,7 @@ void particlePass(uint i)
             acc.a[id].strandAge = ageWord & FLUID_STRAND_AGE_MASK;
     }
 
-    // Resolve the previous table's anchor before any force or sleep decision uses it. -xlinka
+    // resolve the previous table's anchor before any force or sleep decision reads it -xlinka
     FluidAnchor anchor = anchors.a[id];
     uint anchorKind = anchor.kindAge & FLUID_ANCHOR_KIND_MASK;
     if (anchorKind == FLUID_ANCHOR_STATIC || anchorKind == FLUID_ANCHOR_RIGID)
@@ -202,7 +200,7 @@ void particlePass(uint i)
             bool origins = cmd.count >= ANY_ORIGIN || origin == cmd.count;
             if (mine && origins && distance(q.position, cmd.a.xyz) <= cmd.a.w && takeUnderCap(c, cmd.b.x, q.volume))
             {
-                // a drain's share in nL; the summary reports it per drain as litres removed this frame
+                // a drain's share in nL, the summary reports it per drain as litres removed this frame
                 uint drain = uint(max(cmd.b.y, 0.0));
                 if (drain > 0u && drain <= MAX_CAPPED_COMMANDS)
                     atomicAdd(stats.v[FLUID_S_DRAINS + drain - 1u], max(uint(round(q.volume * 1e12)), 1u));
@@ -228,7 +226,7 @@ void particlePass(uint i)
         }
         else if (op == FLUID_OP_EVAPORATE)
         {
-            // A share in A.y is a seeded, even pick across the origin's fluid; litres in A.x take at most that.
+            // share in A.y = seeded even pick across the origin's fluid, litres in A.x = take at most that
             bool origins = cmd.count >= ANY_ORIGIN || origin == cmd.count;
             if (mine && origins && (cmd.a.y > 0.0 ? fluidRandom(id, cmd.seed) < cmd.a.y : takeUnderCap(c, cmd.a.x, q.volume)))
             {
@@ -308,7 +306,7 @@ void basisOf(vec3 n, out vec3 u, out vec3 w)
     w = cross(n, u);
 }
 
-// Golden-angle spiral: k of m points spread evenly over a unit disc.
+// golden-angle spiral, point k of m spread evenly over a unit disc
 vec2 discPoint(uint k, uint m)
 {
     float r = sqrt((float(k) + 0.5) / float(max(m, 1u)));
@@ -393,7 +391,7 @@ void spawnPass(uint t)
 
     uint sys = min(cmd.system, FLUID_MAX_SYSTEMS - 1u);
     uint frame = systems.s[sys].frame;
-    // every spawning op packs C the same way: tint bits (0 = the substance's own), origin, the substance's index
+    // every spawning op packs C the same way, tint bits with 0 = the substance's own, origin, the substance's index
     // within its system, a radius
     uint substance = systems.s[sys].substanceBase + uint(max(cmd.c.z, 0.0));
     uint origin = uint(max(cmd.c.y, 0.0));
@@ -411,8 +409,7 @@ void spawnPass(uint t)
 
     if (cmd.op == FLUID_OP_EMIT)
     {
-        // A stream: the frame's particles fill disc layers behind the nozzle one spacing apart, so they never
-        // start on top of each other and the stream carries them out.
+        // Fill disc layers one spacing apart upstream of the nozzle to avoid coincident spawns.
         vec3 v = cmd.b.xyz;
         float speed = length(v);
         vec3 dir = speed > 1e-6 ? v / speed : vec3(0.0, -1.0, 0.0);
@@ -422,8 +419,8 @@ void spawnPass(uint t)
         uint perLayer = max(1u, uint(floor(FLUID_PI * nozzle * nozzle / (d * d))));
         float outSpeed = speed;
         uint layer = k / perLayer;
-        // The frame's layers sit one spacing apart upstream of the nozzle, and the disc slot turns with the
-        // command's seed, so a frame that emits a single particle does not land on the last one's spot.
+        // layers sit one spacing apart upstream of the nozzle, the disc slot rotates with the command seed so a
+        // single-particle frame doesn't land on the last one's spot
         vec2 dp = discPoint((k + cmd.seed) % perLayer, perLayer) * max(nozzle - 0.5 * d, 0.0);
         position = cmd.a.xyz + u * dp.x + w * dp.y - dir * ((float(layer) + 0.5) * d) + jitter;
         float spread = cmd.b.w * (fluidRandom(id + 3u, cmd.seed) * 2.0 - 1.0);
@@ -441,7 +438,7 @@ void spawnPass(uint t)
     }
     else if (cmd.op == FLUID_OP_RESEED)
     {
-        // A ledger cell, filled from its bottom: rows one spacing apart, x fastest, then z, then up.
+        // ledger cell filled from the bottom, rows one spacing apart, x fastest then z then up
         vec3 half_ = max(cmd.b.xyz, vec3(0.5 * d));
         uint nx = max(1u, uint(floor(2.0 * half_.x / d + 0.5)));
         uint nz = max(1u, uint(floor(2.0 * half_.z / d + 0.5)));

@@ -1,41 +1,10 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Fluid against the skinned bodies of the people near it: the whole contact mesh (head, hair, face, torso, arms,
-// hands, legs, feet), skinned this frame by FluidSkin. Recorded through the solver's after-collide hook, so it sees
-// predict's B positions and contact slots each substep and leaves them the way predict would have.
-//
-// Once a frame (first substep):
-//   pass 0  mark     a thread per awake particle: the coarse cells along where it can get to this frame (its own
-//                    velocity), as bits, and every person whose bone box that path reaches
-//   pass 1  insert   a thread per contact triangle of a person a particle reached: a triangle near no marked cell
-//                    stops; the rest go into a compact list, with the box of both of the frame's poses, and count the
-//                    fine cells within the list reach of the triangle (a cell-to-triangle distance, not its box)
-//   pass 4  scan     a workgroup per 64 cells: each cell's start within its block, and the block's total
-//   pass 3  blocks   one workgroup: each block's start (a cell's start is its block's plus its own)
-//   pass 5  scatter  a thread per kept triangle: its index into every cell it counted
-// Every substep:
-//   pass 2  collide  FLUID_LANES threads per awake particle split each cell's list and reduce through shared memory:
-//                    the cells along the substep's path give the triangles it can have crossed (it goes back to the
-//                    side it came from); the cell it ends in gives the nearest, which pushes it out along its skinned
-//                    normal and becomes its contact when nearer than what predict found; a pushed particle gets two
-//                    more rounds against whatever it is still inside (creases)
-//
-// Speed costs only the fast particles: a triangle's cells take in the list reach alone (radius, band and half a
-// spacing of skin), a particle walks the cells its own path crosses, and one that moved less than its radius against
-// the skin skips the crossing walk (it cannot have gone through). The skin moves inside the frame, so a triangle is
-// taken at pose(t) and the particle's start of substep is carried into the triangle's frame at pose(t - 1/n) before
-// the crossing test: a hand swung through a stream catches it the same as a stream poured on a still hand.
-//
-// Closed surfaces (skin, clothes) are one sided with a thickness: a particle just inside one goes out the front. Open
-// surfaces (hair cards, hems; FLUID_CONTACT_TWO_SIDED) are two sided and hold a particle on the side it came from.
-// The nearest triangle resolves first, so a particle beside a finger never gets pushed through to the far side. What
-// a push only undoes of a depth the particle already had at the start of the substep moves its start too, so the
-// update kernel (velocity from start to end) never turns a push-out into spray. People's proxies stay predict's deep
-// backstop.
-//
-// Every choice breaks ties by the triangle's index, never by list order, so the atomics in the build cannot make a
-// replay differ. -xlinka
+// First substep builds the triangle grid: 0 mark, 1 insert/count, 4 scan, 3 block offsets, 5 scatter.
+// Pass 2 runs each substep against moving triangle poses. Closed surfaces are one-sided; FLUID_CONTACT_TWO_SIDED keeps the starting side.
+// Nearest triangles resolve first, followed by two crease projections. Existing penetration also moves the substep start to avoid injecting velocity.
+// All ties use triangle indices, never atomic insertion order.
 
 #[compute]
 #version 450
@@ -60,7 +29,7 @@ FLUID_DECLARE_SKINNED
 FLUID_DECLARE_HIDDEN
 FLUID_DECLARE_PUSH
 
-// The pass's own buffers, after the solver's table (FluidSkinCollidePass carries the same numbers).
+// the pass's own buffers after the solver's table, FluidSkinCollidePass uses the same numbers
 #define SKIN_B_PARAMS 43
 #define SKIN_B_OCCUPIED 44
 #define SKIN_B_CELLS 45
@@ -69,7 +38,7 @@ FLUID_DECLARE_PUSH
 #define SKIN_B_STATE 48
 #define SKIN_B_WET 49
 
-// state words
+
 #define SKIN_S_TRIS 0
 #define SKIN_S_ENTRIES 1
 #define SKIN_S_TRI_OVERFLOW 2
@@ -94,7 +63,7 @@ FLUID_DECLARE_PUSH
 #define PASS_SCAN 4u
 #define PASS_SCATTER 5u
 
-// cells one triangle may cover, coarse test and fine insert; past these it counts a clamp
+// cells one triangle may cover, coarse test and fine insert. past these it counts a clamp
 #define MAX_COARSE_CELLS 64
 #define MAX_FINE_CELLS 512
 // coarse cells one particle marks along its frame's path, fine cells it walks along its substep's
@@ -102,7 +71,7 @@ FLUID_DECLARE_PUSH
 #define MAX_PATH_CELLS 6
 // entries one particle's lanes walk in one cell, past this it counts a clamp
 #define MAX_WALK 512u
-// wet table: open addressing, this many probes
+// wet table, open addressing, this many probes
 #define WET_PROBES 8u
 #define WET_WORDS 10u
 #define LANE_PARTICLES (FLUID_GROUP_SIZE / FLUID_LANES)
@@ -185,7 +154,7 @@ void framePose(uint f, float t, out vec4 q, out vec3 position, out float scale)
 
 uint cellCount() { return prm.p.cellMask + 1u; }
 
-// A cell's start in the entry list: its block's start plus its own within the block.
+// entry list start = block start + its own offset within the block
 uint cellStart(uint h)
 {
     uint n = cellCount();
@@ -208,7 +177,7 @@ bool coarseMarked(ivec3 c)
     return (occupied.v[h >> 5] & (1u << (h & 31u))) != 0u;
 }
 
-// ---- pass 0: mark ----
+// PASS 0: MARK
 
 void markParticle(uint i)
 {
@@ -240,7 +209,7 @@ void markParticle(uint i)
         last = h;
         atomicOr(occupied.v[h >> 5], 1u << (h & 31u));
     }
-    // every person whose bone box (grown by the reach) the path's box meets
+    
     vec3 lo = min(x, end) - prm.p.reach, hi = max(x, end) + prm.p.reach;
     uint people_ = min(prm.p.people, uint(FLUID_S_PEOPLE_MAX));
     for (uint k = 0u; k < people_; k++)
@@ -251,7 +220,7 @@ void markParticle(uint i)
     }
 }
 
-// ---- pass 1: insert, pass 5: scatter ----
+// PASS 1: INSERT, PASS 5: SCATTER
 
 uint personOfTriangle(uint tri)
 {
@@ -265,16 +234,17 @@ uint personOfTriangle(uint tri)
     return FLUID_NONE;
 }
 
-// The fine cells a kept triangle covers: its two poses' box grown by the reach, less the cells both poses' planes
-// pass farther than the reach on the same side. Counting and scattering walk the very same cells.
+// fine cells a kept triangle covers, box of both poses grown by the reach minus cells both pose planes pass farther
+// than the reach on the same side
+// count and scatter have to walk the exact same bloody cells
 uint coverCells(SkinTriangle T, uint slot, bool scatter)
 {
     vec3 lo = min(min(min(T.a, T.b), min(T.c, T.lastA)), min(T.lastB, T.lastC));
     vec3 hi = max(max(max(T.a, T.b), max(T.c, T.lastA)), max(T.lastB, T.lastC));
     float reach = prm.p.reach;
     float half_ = 0.8660254 * prm.p.fineCell;
-    // a cell is in when its middle is within the list reach (plus its own half diagonal and how far the triangle moves
-    // over the frame) of the triangle now
+    // a cell is in when its middle is within the list reach of the triangle now, plus its own half diagonal and how
+    // far the triangle moves over the frame
     float motion = max(max(length(T.a - T.lastA), length(T.b - T.lastB)), length(T.c - T.lastC));
     float within = prm.p.listReach + half_ + motion;
     reach = prm.p.listReach + motion;
@@ -335,7 +305,6 @@ void insertTriangle(uint tri)
         return;
     float reach = prm.p.reach;
 
-    // Near any marked coarse cell at all?
     ivec3 c0 = ivec3(floor((lo - reach) * prm.p.invCoarseCell));
     ivec3 c1 = ivec3(floor((hi + reach) * prm.p.invCoarseCell));
     ivec3 cn = c1 - c0 + 1;
@@ -384,9 +353,9 @@ void scatterTriangle(uint slot)
     coverCells(tris.t[slot], slot, true);
 }
 
-// ---- pass 4: scan, pass 3: blocks ----
+// PASS 4: SCAN, PASS 3: BLOCKS
 
-// A workgroup per CELL_BLOCK cells: each cell's start within the block, and the block's total.
+
 void scanBlock(uint block, uint lane)
 {
     uint n = cellCount();
@@ -407,7 +376,7 @@ void scanBlock(uint block, uint lane)
         cells.v[3u * n + block] = sPartial[lane];
 }
 
-// One workgroup: every block's start from the block totals.
+
 void scanBlocks(uint lane)
 {
     uint n = cellCount();
@@ -441,7 +410,7 @@ void scanBlocks(uint lane)
     }
 }
 
-// ---- pass 2: collide ----
+// PASS 2: COLLIDE
 
 struct Pose3
 {
@@ -465,8 +434,7 @@ Pose3 poseAt(SkinTriangle T, float t)
     return r;
 }
 
-// The plane coordinates of p over a triangle: x, y along its edges from a (the barycentric weights of b and c), z
-// along its unit normal.
+// p in triangle plane coords, x and y along the edges from a as barycentric weights of b and c, z along the unit normal
 vec3 planeCoords(vec3 p, Pose3 T)
 {
     vec3 e1 = T.b - T.a, e2 = T.c - T.a, d = p - T.a;
@@ -482,8 +450,8 @@ vec3 fromPlane(vec3 k, Pose3 T)
     return T.a + k.x * (T.b - T.a) + k.y * (T.c - T.a) + k.z * T.n;
 }
 
-// The lanes' candidates are in shared memory: every lane picks the same best one (smallest key, then smallest
-// triangle index) and the next writer waits for everyone to have read.
+// lane candidates live in shared memory, every lane picks the same best, smallest key then smallest triangle index
+// the next writer waits till every lane has read
 uint pickLane(uint base)
 {
     uint best = base;
@@ -565,7 +533,7 @@ void collide(uint gid, uint lid)
     vec3 p = inFrame ? fluidToWorld(P.position, fq, fpos, fscale) : P.position;
     vec3 x = inFrame ? fluidToWorld(P.previous, fqp, fposp, fscalep) : P.previous;
 
-    // The cells along the substep's path, start to end; the last is where it ends.
+    
     uint pathStart[MAX_PATH_CELLS];
     uint pathCount_[MAX_PATH_CELLS];
     uint paths = 0u;
@@ -608,10 +576,7 @@ void collide(uint gid, uint lid)
     float reach = r + band + thick;
     vec3 start = p;
 
-    // 1. Crossings: the first triangle the substep's path went through, seen from the triangle's own frame. A particle
-    // that moved less than its radius against the skin this substep (its own travel plus the fastest skin's) cannot
-    // have gone through a surface: if it ends inside one it is within the radius of it, and the nearest push takes it
-    // back out the side it came from.
+    // Test crossings when particle travel plus maximum skin travel is at least the particle radius; below that, nearest-surface projection preserves the starting side.
     bool mayCross = travel + prm.p.skinTravel >= r;
     float myTh = 2.0;
     uint myTri = FLUID_NONE;
@@ -660,7 +625,7 @@ void collide(uint gid, uint lid)
     vec4 crossB = sB[pick];
     barrier();
 
-    // What the start already lacked of the radius is no motion: it starts that much out.
+    // depth the start already had inside the radius isn't motion, the start gets moved out by that much
     vec3 settle = vec3(0.0);
     uint endStart = 0u, endCount = 0u;
     if (work)
@@ -678,7 +643,7 @@ void collide(uint gid, uint lid)
         endStart = cellStart(h);
     }
 
-    // 2. The nearest triangle: push out to the radius along its normal, and remember it as a contact.
+    
     float myDist = 1e30;
     myTri = FLUID_NONE;
     myA = vec4(0.0);
@@ -751,14 +716,13 @@ void collide(uint gid, uint lid)
     if (pushed)
     {
         p = bestQ + bestDir * r;
-        // what only undoes a depth it already had at the start is no motion either
+        // undoing depth it already had at the start isn't motion either
         settle += bestDir * clamp(r - bestStart, 0.0, r - bestSep);
         if (lane == 0u)
             atomicAdd(state.v[SKIN_S_PUSHES], 1u);
     }
 
-    // 3. Creases: the push can leave it inside a second surface (an armpit, between fingers, a lip seam). Two more
-    // rounds push it out of whichever triangle it is deepest in. Every lane runs both rounds: they meet at barriers.
+    // Two crease projections resolve remaining overlap. Every lane must execute both rounds and their barriers.
     for (uint round_ = 0u; round_ < 2u; round_++)
     {
         float mySep = r - 1e-5;
@@ -841,7 +805,7 @@ void collide(uint gid, uint lid)
     if (dot(settle, settle) > 0.0)
         pb.p[i].previous = P.previous + (inFrame ? fluidQuatInverseRotate(fq, settle) / fscale : settle);
     float contactDist = max(bestSep, r);
-    // how far this pass moved it out along the contact normal: friction's normal displacement, as predict's depth
+    // how far this pass moved it out along the contact normal, friction's normal displacement, as predict's depth
     float depth = max(dot(p - start, bestDir), 0.0);
 
     uint person = bestPart >> 8;
@@ -852,7 +816,7 @@ void collide(uint gid, uint lid)
     bool touching = contactDist < r + band;
     if (touching && contactDist <= predictBest)
     {
-        // Who may stick here: the person's own mode, the frozen bit, and the wearer's hidden pours.
+        
         float stick = (R.flags & FLUID_PERSON_STICK_MASK) == 0u && (R.flags & FLUID_PERSON_FROZEN) == 0u ? R.stickiness : 0.0;
         if ((R.flags & FLUID_PERSON_LOCAL) != 0u)
         {
@@ -863,7 +827,7 @@ void collide(uint gid, uint lid)
         float friction = R.skinFriction > 0.0 ? R.skinFriction : 1.0;
         float wetting = R.skinWetting > 0.0 ? R.skinWetting : 1.0;
 
-        // Wetting (Akinci adhesion) toward the skin, as predict does toward its own nearest surface.
+        // wetting via Akinci adhesion toward the skin, same as predict does for its nearest surface
         float h = sub.smoothingRadius;
         if (contactDist < h && sub.adhesion > 0.0)
         {

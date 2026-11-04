@@ -6,14 +6,8 @@ using Godot;
 
 namespace Lumora.Fluids.Hooks;
 
-// The view-only path (Android, and any machine that does not simulate): settled ledger cells as flattened blobs
-// in one MultiMesh, and the spots on people in MultiMeshes of its own, all written on the CPU. Blobs change only
-// when the ledger does (at most 2k instances); spots are written every frame from the bones, since a hand moving
-// at 1.5 m/s would otherwise leave its goo behind. These MultiMeshes are never GPU-written, so a CPU setter on
-// them is fine. Each blob is a flattened ellipsoid of the cell's volume, its short axis on the surface normal.
-// Blobs sit in their renderer's local space and the blob instance carries the renderer's transform; spots are in
-// world space, from the bones. These are raw instances in the shared scenario, so their owner hides them while
-// its world is not the one on screen. -xlinka
+// never GPU-written so CPU setters are fine. blobs in the renderer's local space, spots in world space
+// raw instances in the shared scenario so the owner hides the instances while its world is off screen -xlinka
 public sealed class FluidViewOnlyBlobs : IDisposable
 {
     private const int Floats = FluidResiduePass.InstanceFloats;
@@ -118,8 +112,7 @@ public sealed class FluidViewOnlyBlobs : IDisposable
 
     public void BeginBlobs() => _blobCount = 0;
 
-    // One settled cell: its centre, its volume in m3, how flat it lies (short axis over long) and the surface
-    // normal it lies on.
+    // one settled cell. volume in m3, flatten = short axis over long, normal = the surface it lies on
     public bool AddBlob(Vector3 centre, float volume, float flatten, Vector3 normal, Color tint, float wetness)
     {
         if (_blobCount >= BlobCapacity || volume <= 0f)
@@ -129,7 +122,7 @@ public sealed class FluidViewOnlyBlobs : IDisposable
         var n = normal.LengthSquared() > 1e-8f ? normal.Normalized() : Vector3.Up;
         var t1 = Math.Abs(n.Y) < 0.99f ? Vector3.Up.Cross(n).Normalized() : Vector3.Right.Cross(n).Normalized();
         var t2 = n.Cross(t1);
-        // right-handed (t1 x n = -t2), or the mirrored instance would wind its faces backwards
+        // right-handed, t1 x n = -t2, or the mirrored instance winds its faces backwards
         var basis = new Basis(t1 * a, n * (a * flatten), -t2 * a);
         var span = _blobs.AsSpan(_blobCount * Floats, Floats);
         span[0] = basis.X.X; span[1] = basis.Y.X; span[2] = basis.Z.X; span[3] = centre.X;
@@ -141,7 +134,7 @@ public sealed class FluidViewOnlyBlobs : IDisposable
         return true;
     }
 
-    // Called when the ledger changed, never per frame.
+    // call when the ledger changed, never per frame
     public void CommitBlobs()
     {
         _blobs.AsSpan(_blobCount * Floats).Clear();
@@ -149,7 +142,7 @@ public sealed class FluidViewOnlyBlobs : IDisposable
         RenderingServer.MultimeshSetVisibleInstances(_blobMultimesh, _blobCount);
     }
 
-    // Every frame: each spot on its bone, the wearer's own head spots apart on the head layer.
+    // every frame, each spot on its bone, the wearer's own head spots separately on the head layer
     public void SetSpots(ReadOnlySpan<FluidSpotRecord> spots, ReadOnlySpan<Transform3D> bones)
     {
         int count = Math.Min(spots.Length, SpotCapacity);

@@ -41,10 +41,10 @@ public readonly struct FluidSpot
 
     public bool IsEmpty => !(BirthMillilitres > 0f);
 
-    // Bone-local, unit length.
+    // bone-local, unit length
     public float3 Normal => UnpackNormal(NormalShape & 0xFFFF);
 
-    // 0 round .. 1 a flat film.
+    // 0 round .. 1 flat film
     public float Flatten => ((NormalShape >> 16) & 0xFF) / 255f;
 
     public float Wetness => ((NormalShape >> 24) & 0xFF) / 255f;
@@ -73,7 +73,7 @@ public readonly struct FluidSpot
         meta = new int4((int)Node, unchecked((int)Tint), unchecked((int)NormalShape), unchecked((int)w));
     }
 
-    // Seconds since birth, through the 19-bit wrap.
+    // seconds since birth, handles the 19-bit wrap
     public double AgeAt(double sessionSeconds)
     {
         int now = BirthOf(sessionSeconds);
@@ -81,7 +81,7 @@ public readonly struct FluidSpot
         return age;
     }
 
-    // The amount left after drying: birth x exp(-age / dryTime). A dry time of 0 never dries.
+    // birth x exp(-age / dryTime), dryTime 0 never dries
     public float MillilitresAt(double sessionSeconds, float dryTime)
     {
         if (IsEmpty)
@@ -100,7 +100,7 @@ public readonly struct FluidSpot
     public static float Quantize(float millilitres)
         => millilitres > 0f ? MathF.Max(QuantumMl, MathF.Round(millilitres / QuantumMl) * QuantumMl) : 0f;
 
-    // Octahedral, 8 bits a component: a spot's normal only steers how it flattens, so 1.4 degrees is plenty.
+    // octahedral, 8 bits per component. the normal only steers flattening, 1.4 degrees is plenty
     public static uint PackNormal(float3 n)
     {
         float l = MathF.Abs(n.x) + MathF.Abs(n.y) + MathF.Abs(n.z);

@@ -8,7 +8,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A scoop needs measured fluid at the palm, not an estimate from the hand's contact depth. -xlinka
+// a scoop needs measured fluid at the palm, not a guess from the hand's contact depth -xlinka
 public sealed class FluidHandQueries
 {
     public const float Radius = 0.06f;
@@ -125,11 +125,11 @@ public sealed class FluidHandQueries
         if (picked == null || substance == null || !_people.Baker.PreparePickup(substance, out int touched, out int inSystem))
             return default;
         float take = MathF.Min(MathF.Min(available, (float)most), FluidHands.CapacityMl - _people.Hands.HeldMl(side));
-        // Held volumes are whole microlitres, so a fractional remainder cannot fund another grip. -xlinka
+        // held volumes are whole microlitres, a fractional remainder can't fund another grip -xlinka
         take = MathF.Floor(take * 1000f) * 0.001f;
         if (!(take > 0f))
             return default;
-        // Both palms share the same pending debit, so overlapping queries cannot spend a stale ledger twice. -xlinka
+        // both palms share one pending debit so overlapping queries can't spend a stale ledger twice -xlinka
         var key = (picked, cellIndex);
         double spent = _claimed.GetValueOrDefault(key).Taken;
         _claimed[key] = (picked.Cells[cellIndex], spent + take);

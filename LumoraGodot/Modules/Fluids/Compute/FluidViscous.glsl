@@ -1,19 +1,13 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Extra passes for the thick kinds, in pairs: even passes read A and write B, odd passes read B and write A, so the
-// result lands back in A. A particle whose substance wants fewer passes copies through.
-//   Velocity passes, after Update (unbonded kinds past viscous saturation): one XSPH pass over the list.
-//   Position passes, between Correct and Update (Pass carries FLUID_PASS_POSITIONS; bonded kinds): one more Jacobi
-//   pass over the bonds, ping-ponging the position through aux's second word (free between Correct and Update; Update
-//   writes it next), with the contact plane re-projected. One correction pass moves an elastic network's information
-//   one bond, so its stiffness grows with the passes squared: at 2-4 a substep a 10 cm honey blob had an effective
-//   modulus of a few kPa and slumped like water in 0.1 s whatever its bonds' own. They run on positions so Update
-//   derives velocity from where the particles end up: run on velocity after Update, the next Correct took back what
-//   they added and a resting puddle read 2-3 cm/s while it stood still. -xlinka
+// Paired velocity passes read A/write B, then B/write A after Update; substances needing fewer passes copy through.
+// FLUID_PASS_POSITIONS instead runs bond Jacobi between Correct and Update, ping-ponging positions through aux scratch.
+// Position correction must precede Update so derived velocity includes it; post-Update corrections are undone by Correct.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot hashes this file alone and never its bloody includes, an include change recompiles nothing till this
+// stamp changes
+// include stamp 1
 
 #[compute]
 #version 450
@@ -97,7 +91,7 @@ void main()
                 bool kinematic = !partnerAwake || (anchors.a[bnd.partner].kindAge & FLUID_ANCHOR_KIND_MASK) != FLUID_ANCHOR_NONE;
                 vec3 xj = !even && partnerAwake ? aux.v[bnd.partner * FLUID_AUX_STRIDE + 1u].xyz : pa.p[js].position;
                 float wJ = kinematic ? 0.0 : 1.0 / max(pa.p[js].mass, 1e-12);
-                // Match the main solve: a drawn link gets thinner and cannot keep its bulk stiffness. -xlinka
+                // same as the main solve, a drawn link gets thinner and cant keep its bulk stiffness -xlinka
                 float stretched = max(bnd.restLength / d, 1.0);
                 sum += fluidBondCorrection(xi - xj, bnd.restLength, 0.0, compliance * stretched * stretched, dtS, wI, wJ).xyz;
                 bonded += 1.0;

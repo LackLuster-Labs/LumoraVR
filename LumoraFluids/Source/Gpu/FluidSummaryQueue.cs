@@ -6,10 +6,8 @@ using System.Collections.Generic;
 
 namespace Lumora.Fluids;
 
-// Summaries waiting for the world thread. The read-back callback lands inside Godot's frame draw, after every
-// viewport and outside any world update, so it only copies the bytes in here and FluidSpaceDriver takes them on
-// its next update. Buffers are pooled: past warm-up a summary costs one copy on our side. At most three wait; a
-// world that stops updating drops the oldest, which is stale by then anyway. -xlinka
+// readback lands during godots frame draw outside the world update, copy bytes only and dont fucking touch the world here - xlinka
+// FluidSpaceDriver takes them next update, at most three wait and a stopped world drops the oldest - xlinka
 public sealed class FluidSummaryQueue
 {
     private const int MaxWaiting = 3;
@@ -29,7 +27,7 @@ public sealed class FluidSummaryQueue
         }
     }
 
-    // The callback side: copies, and never keeps the array the binding handed it.
+    // callback side, copies and never keeps the binding's array
     public void Push(ReadOnlySpan<byte> data)
     {
         int length = Math.Min(data.Length, FluidLayout.SummaryBytes);

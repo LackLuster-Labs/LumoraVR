@@ -7,18 +7,12 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Fluids;
 
-// Triangle grids for mesh colliders: the triangles in collider space and a uniform grid over their bounds, each cell
-// listing the triangles that cross it, so the collide kernel tests a handful of triangles per particle instead of
-// the mesh. Built once per mesh on a worker from the immutable CPU mesh and shared by every collider and world that
-// uses it; the result never changes, so readers need no lock once a build has landed.
-//
-// A rebuilt procedural mesh is a new build: the key is the mesh object, checked against its vertex and triangle
-// counts. A system holds for up to half a second while a grid it needs builds, then goes on without that collider
-// and the inspector says so. Past a million triangles it warns; the grid still builds, it just costs memory. -xlinka
+// built on a worker from the immutable CPU mesh, readers need no lock once a build lands
+// key = mesh object, checked against vertex and triangle counts -xlinka
 public sealed class FluidTriangleGridCache
 {
     public const int WarnTriangles = 1_000_000;
-    // Triangles a cell should list on average; the grid is sized from the mesh's count and bounds.
+    // target average triangles per cell, grid sized from the mesh's count and bounds
     public const int TrianglesPerCell = 8;
     public const int MaxCellsPerAxis = 64;
 
@@ -27,7 +21,7 @@ public sealed class FluidTriangleGridCache
     private readonly ConditionalWeakTable<PhosMesh, Task<FluidTriangleGrid>> _builds = new();
     private readonly object _lock = new();
 
-    // A built grid, or null while it builds (and for a mesh with nothing to collide with).
+    // null while building, and for a mesh with nothing to collide with
     public FluidTriangleGrid? Get(PhosMesh? mesh, out bool building)
     {
         building = false;

@@ -6,10 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A vessel. Its system simulates in the container's own frame, so a swung cup never leaks through its walls; the
-// host writes Litres from the keeper's report, and the holder keeps it when the holder qualifies. It adds no chain of
-// its own: its system runs in the world's one chain, under a frame index whose pose and fictitious accelerations the
-// packer takes from the container slot every frame.
 [ComponentCategory("Physics/Fluids")]
 public sealed class FluidContainer : Component
 {

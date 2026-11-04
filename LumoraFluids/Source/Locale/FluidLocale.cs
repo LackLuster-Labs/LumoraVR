@@ -6,12 +6,10 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Fluids;
 
-// The module's locale keys. Their text lives in the repo's Locale tables with every other key. -xlinka
 public static class FluidLocale
 {
     private static readonly List<LocaleText> _all = new();
 
-    // Every key below with its English, for the tables' completeness check.
     public static IReadOnlyList<LocaleText> All => _all;
 
     // TOOL
@@ -43,7 +41,6 @@ public static class FluidLocale
         K("Tools.Fluid.Kind.Mud", "Mud"),
     };
 
-    // What the hub says under a kind while it is hovered.
     private static readonly LocaleText[] KindDetails =
     {
         K("Tools.Fluid.Detail.Custom", "your own mix"),
@@ -128,7 +125,7 @@ public static class FluidLocale
 
     public static readonly LocaleText MachineQuality = K("Inspector.Fluid.MachineQuality", "This machine");
 
-    // -1 Auto, 0 view only, then the tiers Standalone to Ultra: the values of Modules.Fluids.Quality, shifted by one.
+    // -1 Auto, 0 view only, then tiers Standalone to Ultra. Modules.Fluids.Quality values shifted by one
     private static readonly LocaleText[] Qualities =
     {
         K("Inspector.Fluid.MachineQuality.Auto", "Auto"),

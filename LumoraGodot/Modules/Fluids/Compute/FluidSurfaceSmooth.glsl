@@ -1,15 +1,12 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// One Laplacian pass over the bulk surface (High and up), one workgroup per dirty brick, the same indirect count
-// as the nets. Each emitted vertex moves toward the mean of the vertices in its six neighbour cells; the nets
-// left every cell -2..8 in the scratch, so a seam vertex sees the same neighbours in both bricks and both copies
-// land on the same point. The normal and attributes are read again at the moved point, then the slot's field is
-// zeroed for the next splat. Bricks the nets extracted coarse, or could not place, only get their slot zeroed.
-// -xlinka
+// One workgroup per dirty brick. Scratch cells -2..8 give seam vertices identical neighborhoods.
+// After Laplacian movement, resample normals/attributes and zero the field slot; coarse or unplaced bricks only zero it.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot only hashes this file not its includes so an include change recompiles fuck all till this stamp
+// changes
+// include stamp 1
 
 #[compute]
 #version 450

@@ -10,13 +10,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// The wearer's side of FluidPerson: keeps it on the local user's own root (again after a respawn), mirrors the stick
-// mode from the setting, and publishes what the summary says about this body at the plan's rates: Touching and Limbs
-// at 4 Hz on change (a touch shorter than a publish is latched for one), Gpu at most once a second.
-//
-// The summary's contact and limb records for the local person's slot also feed this machine's own footing, haptics
-// and sounds, two frames after the GPU saw them; the arrays below are what they read. A view-only wearer gets the same
-// from the keeper's coat proposals instead (ApplyProposal). -xlinka
 public sealed class FluidPersonPublisher
 {
     public const double PublishGap = 0.25;
@@ -51,20 +44,19 @@ public sealed class FluidPersonPublisher
         AvatarIK.Footstep += OnFootstep;
     }
 
-    // The world is going: stop hearing footsteps.
     public void Dispose() => AvatarIK.Footstep -= OnFootstep;
 
     public int Footsteps { get; private set; }
 
     public FluidPerson? Person { get; private set; }
 
-    // From the last summary for the local person, by FluidBodyParts index: m of depth, m/s of relative speed, and the
-    // dominant substance's frame index (-1 where nothing touches).
+    // last summary for the local user by FluidBodyParts index, depth m, relative speed m/s, dominant substance frame
+    // index, -1 where nothing touches
     public readonly float[] Depth = new float[FluidBodyParts.Count];
     public readonly float[] Speed = new float[FluidBodyParts.Count];
     public readonly int[] Substance = new int[FluidBodyParts.Count];
 
-    // Per limb (FluidBodyParts.Limbs order).
+    // per limb, FluidBodyParts.Limbs order
     public readonly float[] Stuck = new float[FluidBodyParts.Limbs.Length];
     public readonly int[] Strands = new int[FluidBodyParts.Limbs.Length];
     public readonly float[] LastSnapLength = new float[FluidBodyParts.Limbs.Length];
@@ -75,11 +67,11 @@ public sealed class FluidPersonPublisher
 
     public int Republished { get; private set; }
 
-    // A strand let go of a limb: the limb, and how long it was in m. Fires on the wearer's machine.
+    // strand let go of a limb, (limb, length m). fires on the wearer's machine
     public event Action<int, float>? Snapped;
 
-    // Called every update; one reference compare unless the local user root changed. A new root (a respawn rebuilt it)
-    // gets its FluidPerson and the Self-ring actions back, and the coat goes up again from the baker's copy.
+    // every update, one reference compare unless the local user root changed
+    // a new root from a respawn gets its FluidPerson and Self-ring actions back, coat republished from the baker's copy
     public FluidPerson? EnsureAttached()
     {
         var root = _world.LocalUser?.Root;
@@ -101,7 +93,7 @@ public sealed class FluidPersonPublisher
         return Person;
     }
 
-    // The summary's records for the local person's slot.
+    // summary records for the local user's slot
     public void TakeSummary(in FluidSummaryView view, int localSlot)
     {
         Array.Clear(Depth);
@@ -144,7 +136,6 @@ public sealed class FluidPersonPublisher
         }
     }
 
-    // A view-only wearer: contact and limbs as the keeper's simulation of this body found them.
     public void ApplyProposal(int touchBits, ReadOnlySpan<FluidLimbRecord> limbs, bool contactsChanged = true)
     {
         double now = _world.Time.TotalTime;
@@ -170,8 +161,9 @@ public sealed class FluidPersonPublisher
         }
     }
 
-    // Summaries are complete; proposals are deltas. Missing summary limbs clear immediately, while a stopped
-    // keeper's proposal state expires after its keepalive window. Neither leaves a foot stuck forever. -xlinka
+    // summaries are complete, proposals are deltas
+    // missing summary limbs clear at once, a stopped keeper's proposal state expires after its keepalive window, so
+    // no foot stays stuck forever -xlinka
     private void ClearLimb(int limb)
     {
         if (Stuck[limb] != 0f || Strands[limb] != 0)
@@ -180,7 +172,6 @@ public sealed class FluidPersonPublisher
         Strands[limb] = 0;
     }
 
-    // Each update after the summary was taken: the coat, then the members at their rates.
     public void Update(IFluidGpu? gpu, bool focused, bool budgetHealthy)
     {
         double now = _world.Time.TotalTime;
@@ -240,8 +231,7 @@ public sealed class FluidPersonPublisher
         }
     }
 
-    // A planted foot of the local user's own avatar prints what its sole carries. Tracked feet send no footsteps; their
-    // prints come later from sole contact.
+    // tracked feet send no footsteps, prints come later from sole contact
     private void OnFootstep(AvatarIK ik, AvatarFootstep step)
     {
         if (ik == null || ik.IsDestroyed || ik.World != _world)
@@ -253,8 +243,6 @@ public sealed class FluidPersonPublisher
         _baker.Footstep(step.Side == Chirality.Right ? FluidBodyParts.RightFoot : FluidBodyParts.LeftFoot, step.Position);
     }
 
-    // The stick mode a user picks on their Self ring. It follows the account through FluidAccountSync, which stamps
-    // the change so "newer wins" sees it; the first read attaches that sync.
     public static void SetStickMode(FluidStickMode mode) => FluidAccountSync.SetStickMode(mode);
 
     public static FluidStickMode ReadStickMode()
@@ -272,7 +260,7 @@ public sealed class FluidPersonPublisher
             _limbsChanged = true;
         Stuck[l] = stuck;
         Strands[l] = strands;
-        // The GPU's counter is per slot and starts over when a slot is handed out again; only steps up count.
+        // GPU counter is per slot and resets when the slot is handed out again, only count increases
         if (_gpuSnapsSeen[l] && snaps > _gpuSnaps[l])
         {
             int added = (int)System.Math.Min(snaps - _gpuSnaps[l], 64u);

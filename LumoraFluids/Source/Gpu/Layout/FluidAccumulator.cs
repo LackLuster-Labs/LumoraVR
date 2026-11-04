@@ -5,9 +5,9 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Fluids;
 
-// Per particle scratch for the frame end: thinning moves volume between link ends as integer nanolitres, so the
-// order of the atomic adds never changes the result; the strand label converges one round a frame.
-// std430, 16 B; FluidLayout.glsli declares the same bytes.
+// per-particle frame-end scratch. thinning moves volume between link ends in integer nanolitres so atomic add order
+// never changes the result
+// strand label converges one round a frame. std430, 16 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidAccumulator
 {

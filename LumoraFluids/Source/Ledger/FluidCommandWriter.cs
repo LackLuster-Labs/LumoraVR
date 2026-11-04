@@ -6,11 +6,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// The host's command ring writer, one per system. Every GPU machine applies each command once, by sequence; a joiner
-// starts at the current sequence and replays nothing, because a command's effect is already in the cells by then.
-// The ring is session-only and sized on first use: 128 empty entries appended from nothing are one append however
-// many commands go into the tail that frame. At most 16 commands go out a frame so a burst never laps the ring
-// before readers see it; the rest wait in order. -xlinka
+// applied once per GPU machine by sequence. a joiner starts at the current sequence since the effects are already in
+// the cells
+// session-only, sized on first use. max 16 commands a frame so a burst never laps the ring -xlinka
 public sealed class FluidCommandWriter
 {
     public const int Entries = 64;
@@ -31,7 +29,7 @@ public sealed class FluidCommandWriter
 
     public void Add(in FluidCommand command) => _queue.Enqueue(command);
 
-    // Host, on the world thread. Returns how many went out.
+    // host, world thread. returns how many went out
     public int Flush()
     {
         if (_queue.Count == 0 || System.IsDestroyed || System.World is not { IsAuthority: true } world)
@@ -55,8 +53,7 @@ public sealed class FluidCommandWriter
     [System.ThreadStatic]
     private static List<(int4 A, int4 B)>? _raw;
 
-    // A reader's side, on any machine: the commands since its cursor, oldest first. Returns the entries a gap wider
-    // than the ring skipped.
+    // reader side, any machine. commands since the cursor oldest first, returns how many entries a gap wider than the ring skipped
     public static int Read(FluidSystem system, ref int cursor, List<FluidCommand> output)
     {
         var raw = _raw ??= new List<(int4 A, int4 B)>();

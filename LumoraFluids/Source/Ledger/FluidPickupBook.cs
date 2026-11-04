@@ -9,20 +9,10 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// Pending remote volume and the Pickups that claim it, on the keeper; the host runs the same acceptance rule on the
-// same replicated ring, so both agree on every Pickup without saying so.
-//
-// A particle the keeper's simulation anchored to a remote person still counts in its home cell, as pending volume for
-// that person, until their own machine decides. Their Pickup claims the pending volume first, then the cell's fill,
-// clamped to what the cell holds; the keeper then takes that much out of its simulation, so its next bins show it.
-// Pending volume nobody claims within 10 s simply stays in the world. A Pickup from a cell more than 1 m from the
-// wearer's body is dropped, and a person's Pickups are capped at CoatLimit per body part, plus two hands' worth, per
-// 10 s. Goo the keeper's own body picks up is its own Pickup, applied directly.
-//
-// Releases go the other way, and every machine clamps one to what the person carries: the coat and held goo they last
-// published, plus the Pickups since, minus what they already released since. The wearer publishes spots with or after
-// the releases they cover, so the clamp reads the larger of the coat before this frame and the coat now, and only
-// starts over once the published coat has moved. Nobody makes goo out of nothing. -xlinka
+// host runs the same acceptance rule on the same ring so both reach the same result on every Pickup
+// anchored particle is pending in its home cell, unclaimed after 10 s it stays. Pickup claims pending, then fill
+// dropped if the cell is over 1 m from the wearer. capped per 10 s at CoatLimit per part plus two hands
+// every machine clamps a release to published coat and held goo plus Pickups minus releases since -xlinka
 public sealed class FluidPickupBook
 {
     public const double MaxDistance = 1.0;
@@ -61,7 +51,7 @@ public sealed class FluidPickupBook
 
     public double PendingFor(FluidSystem system, int cell, byte person) => _pending.GetValueOrDefault((system, cell, person)).Litres;
 
-    // How much of a Pickup stands. Zero drops it.
+    // how much of a Pickup stands, 0 drops it
     public double Accept(User wearer, in FluidRelease release, FluidSystem system, float coatLimitMillilitres, double now, out string why)
     {
         why = string.Empty;
@@ -107,8 +97,8 @@ public sealed class FluidPickupBook
         byte person = wearer.AllocationID.Value;
         double pending = PendingFor(system, release.Cell, person);
         double available = pending + FluidCell.Litres(cell, size);
-        // NoCell is emitted only for the keeper's own bake, after its exact particle removal. It still debits the
-        // host's account, otherwise reconciliation grows the coat's volume back into the world. -xlinka
+        // NoCell only comes from the keeper's own bake, after its exact particle removal
+        // still debits the host's account or reconcile grows the coat's volume back into the world -xlinka
         if (bakedHere)
             foreach (var value in cells)
                 available += FluidCell.Litres(value, size);
@@ -129,7 +119,7 @@ public sealed class FluidPickupBook
         return litres;
     }
 
-    // How much of a release off a person stands, on any machine. Call Settle for the person after the frame's releases.
+    // call Settle for the wearer after the frame's releases
     public double ClampRelease(User wearer, FluidPerson person, double litres)
     {
         if (wearer == null || person == null || litres <= 0)
@@ -151,7 +141,7 @@ public sealed class FluidPickupBook
         _carried[wearer] = (before, picked + litres, released);
     }
 
-    // After a frame's ring entries: once the published coat moved, it covers what came before.
+    // after a frame's ring entries. once the published coat moves it covers everything before
     public void Settle(User wearer, FluidPerson person)
     {
         if (wearer == null || person == null)
@@ -170,7 +160,7 @@ public sealed class FluidPickupBook
         _recent.Remove((wearer, (int)BodyNode.RightHand));
     }
 
-    // The keeper's side of an accepted Pickup: take it out of the local simulation, from that cell.
+    // keeper side of an accepted Pickup, removes it from the local sim at that cell
     public static FluidCommand Removal(FluidSystem system, int cellIndex, double litres)
     {
         float size = FluidLedger.CellSizeOf(system);
@@ -181,7 +171,7 @@ public sealed class FluidPickupBook
     public static bool IsHand(BodyNode part)
         => part is BodyNode.LeftHand or BodyNode.RightHand or BodyNode.LeftController or BodyNode.RightController;
 
-    // The nearest of the body's line from feet to head.
+    // distance to the nearest point on the feet to head line
     public static float DistanceToBody(User user, float3 point)
     {
         var root = user?.Root;

@@ -1,14 +1,11 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// The near-eye cut: fluid closer to the eye being drawn than near_eye_radius is not drawn, so nobody can blind
-// anyone with goo. It is a discard, and a discard in an opaque draw costs early depth rejection on tile GPUs, so
-// the plain shaders never carry it: the renderer draws its eyes-only twin with a Near variant only while the head
-// is within reach of the fluid. VERTEX is in the view space of the camera, and under multiview each eye sits at
-// EYE_OFFSET from it, so each eye cuts around itself. The last 5 cm fade out through an ordered dither, so the
-// edge of the cut does not read as a hard line. -xlinka
+// Keep discard out of ordinary variants to preserve tile-GPU early depth rejection.
+// Near variants draw only for nearby eyes. VERTEX is shared view space; EYE_OFFSET locates each eye.
+// The final 5 cm use ordered dithering.
 
-// m; a shader that includes this without FLUID_NEAR_EYE starts with the cut off
+// m. a shader that includes this without FLUID_NEAR_EYE starts with the cut off
 #ifdef FLUID_NEAR_EYE
 uniform float near_eye_radius = 0.15;
 #else

@@ -7,21 +7,9 @@ using Godot;
 
 namespace Lumora.Fluids.Hooks;
 
-// Records one frame of one world. Every dependent kernel opens its own compute list: inside a list the device puts
-// no barrier between dispatches, so only independent kernels share one (commands, spawns and skinning). Counts the
-// CPU does not know (live, awake) live in the counters buffer, and every particle kernel dispatches from the
-// indirect args the kernel before it wrote, so recording never waits for a read-back.
-//
-//   clears      stats
-//   list 1      commands (live slots) | spawns | skin
-//   sort        count, scan, scatter, order, lists          (again mid-frame only when the plan says so)
-//   n substeps  predict, collide, density, correct, project (+ bond position pairs), update (+ viscous pairs)
-//   frame end   A, B, C, D
-//   ledger      the keeper's bins, the reconcile (the ledger lane's, through the solver's hook)
-//   summary
-//   surface     the surface and the residue (the render lane's, through the solver's hook)
-// A frame with no substeps (a paused world) applies its commands, sorts, and runs only frame end D's count pass,
-// so the summary still reports what is there. -xlinka
+// dependent kernels each open a compute list, no barriers inside a list so only independent kernels share one
+// live and awake counts are GPU-only, particle kernels dispatch from the last kernel's indirect args, no read-back
+// no-substep frame runs commands, sort, frame end D's count pass so the summary still reports -xlinka
 public sealed class FluidGpuStep
 {
     private readonly byte[] _push = new byte[FluidPushConstants.Size];
@@ -49,7 +37,6 @@ public sealed class FluidGpuStep
         _timers = timers;
     }
 
-    // What one frame needs from the solver: the plan for its substeps and the frame's sizes.
     public void Record(int substeps, int resortAt, int viscousPairs, int bondPairs, int gridTable, uint spawnTotal, uint contactVertices,
         uint poolCap, int growFrom, int growBy, int capacity, bool commandsOnly = false,
         Action<FluidGpuSolver>? ledger = null, Action<FluidGpuSolver>? surface = null, FluidGpuSolver? solver = null,
@@ -70,7 +57,7 @@ public sealed class FluidGpuStep
         Add(list, FluidGpuPipelines.Commands, 1, 0, spawnTotal, groups: Groups(Math.Max(spawnTotal, 1u)));
         if (contactVertices > 0)
             Add(list, FluidGpuPipelines.Skin, 0, 0, 0, groups: Groups(contactVertices));
-        End(list, "commands");
+        Device.ComputeListEnd();
 
         Sort(cells, Groups((uint)capacity), first: true);
         for (int s = 0; s < substeps; s++)
@@ -78,48 +65,40 @@ public sealed class FluidGpuStep
             if (s > 0 && s == resortAt)
                 Sort(cells, Groups((uint)capacity), first: false);
             uint sub = (uint)s;
-            Indirect(FluidGpuPipelines.PredictCollide, 0, sub, 0, FluidConstants.ArgsAwakeLanes, "predict");
-            Indirect(FluidGpuPipelines.PredictCollide, 1, sub, 0, FluidConstants.ArgsAwake, "collide");
+            Indirect(FluidGpuPipelines.PredictCollide, 0, sub, 0, FluidConstants.ArgsAwakeLanes);
+            Indirect(FluidGpuPipelines.PredictCollide, 1, sub, 0, FluidConstants.ArgsAwake);
             if (afterCollide != null && solver != null)
-            {
                 afterCollide(solver, s);
-                _timers.Mark("skin collide");
-            }
-            Indirect(FluidGpuPipelines.Density, 0, sub, 0, FluidConstants.ArgsAwakeLanes, "density");
-            Indirect(FluidGpuPipelines.Correct, 0, sub, 0, FluidConstants.ArgsAwakeLanes, "correct");
-            Indirect(FluidGpuPipelines.Correct, 1, sub, 0, FluidConstants.ArgsAwake, "project");
+            Indirect(FluidGpuPipelines.Density, 0, sub, 0, FluidConstants.ArgsAwakeLanes);
+            Indirect(FluidGpuPipelines.Correct, 0, sub, 0, FluidConstants.ArgsAwakeLanes);
+            Indirect(FluidGpuPipelines.Correct, 1, sub, 0, FluidConstants.ArgsAwake);
             for (int v = 0; v < 2 * bondPairs; v++)
-                Indirect(FluidGpuPipelines.Viscous, FluidConstants.PassPositions | (uint)v, sub, 0, FluidConstants.ArgsAwakeLanes, "bonds");
-            Indirect(FluidGpuPipelines.Update, 0, sub, 0, FluidConstants.ArgsAwakeLanes, "update");
+                Indirect(FluidGpuPipelines.Viscous, FluidConstants.PassPositions | (uint)v, sub, 0, FluidConstants.ArgsAwakeLanes);
+            Indirect(FluidGpuPipelines.Update, 0, sub, 0, FluidConstants.ArgsAwakeLanes);
             for (int v = 0; v < 2 * viscousPairs; v++)
-                Indirect(FluidGpuPipelines.Viscous, (uint)v, sub, 0, FluidConstants.ArgsAwakeLanes, "viscous");
+                Indirect(FluidGpuPipelines.Viscous, (uint)v, sub, 0, FluidConstants.ArgsAwakeLanes);
         }
 
         if (commandsOnly)
-            Indirect(FluidGpuPipelines.FrameEndD, 1, 0, 0, FluidConstants.ArgsLive, "endD");
+            Indirect(FluidGpuPipelines.FrameEndD, 1, 0, 0, FluidConstants.ArgsLive);
         else
         {
-            Indirect(FluidGpuPipelines.FrameEndA, 0, 0, poolCap, FluidConstants.ArgsAwake, "endA");
-            Indirect(FluidGpuPipelines.FrameEndB, 0, 0, poolCap, FluidConstants.ArgsAwake, "endB");
-            Direct(FluidGpuPipelines.FrameEndC, 0, 0, poolCap, 1, "endC");
-            Indirect(FluidGpuPipelines.FrameEndD, 0, 0, 0, FluidConstants.ArgsLive, "endD");
+            Indirect(FluidGpuPipelines.FrameEndA, 0, 0, poolCap, FluidConstants.ArgsAwake);
+            Indirect(FluidGpuPipelines.FrameEndB, 0, 0, poolCap, FluidConstants.ArgsAwake);
+            Direct(FluidGpuPipelines.FrameEndC, 0, 0, poolCap, 1);
+            Indirect(FluidGpuPipelines.FrameEndD, 0, 0, 0, FluidConstants.ArgsLive);
         }
         if (ledger != null && solver != null)
-        {
             ledger(solver);
-            _timers.Mark("ledger");
-        }
-        Direct(FluidGpuPipelines.Summary, 0, 0, 0, 1, "summary");
+        Direct(FluidGpuPipelines.Summary, 0, 0, 0, 1);
         if (surface != null && solver != null)
-        {
             surface(solver);
-            _timers.Mark("surface");
-        }
         _timers.End();
     }
 
-    // The sort's first three passes run before anything this frame could have written their args, so they dispatch
-    // over the capacity and stop at a counter; the lists dispatch from the awake args the scatter just wrote.
+    // first three passes run before this frame could write their args so they dispatch over capacity and stop at a
+    // counter
+    // lists dispatch from the awake args the scatter just wrote
     private void Sort(uint cells, uint capacityGroups, bool first)
     {
         _buffers.Clear(FluidGpuBuffers.Grid, cells * FluidGridCell.Size);
@@ -127,11 +106,11 @@ public sealed class FluidGpuStep
         uint countWord = first ? (uint)FluidConstants.CounterPresort : (uint)FluidConstants.CounterLive;
         uint pass = first ? 0u : 1u;
         uint blocks = (cells + (uint)FluidConstants.ScanBlock - 1) / (uint)FluidConstants.ScanBlock;
-        Direct(FluidGpuPipelines.SortCount, pass, 0, countWord, capacityGroups, "sortCount");
-        Direct(FluidGpuPipelines.SortScan, 0, 0, 0, blocks, "sortScan");
-        Direct(FluidGpuPipelines.SortScatter, pass, 0, countWord, capacityGroups, "sortScatter");
-        Direct(FluidGpuPipelines.SortCell, 0, 0, countWord, capacityGroups, "sortOrder");
-        Indirect(FluidGpuPipelines.SortCell, 1, 0, 0, FluidConstants.ArgsAwakeLanes, "lists");
+        Direct(FluidGpuPipelines.SortCount, pass, 0, countWord, capacityGroups);
+        Direct(FluidGpuPipelines.SortScan, 0, 0, 0, blocks);
+        Direct(FluidGpuPipelines.SortScatter, pass, 0, countWord, capacityGroups);
+        Direct(FluidGpuPipelines.SortCell, 0, 0, countWord, capacityGroups);
+        Indirect(FluidGpuPipelines.SortCell, 1, 0, 0, FluidConstants.ArgsAwakeLanes);
     }
 
     private static uint Groups(uint threads) => (threads + (uint)FluidLayout.GroupSize - 1) / (uint)FluidLayout.GroupSize;
@@ -140,12 +119,6 @@ public sealed class FluidGpuStep
     {
         Lists++;
         return Device.ComputeListBegin();
-    }
-
-    private void End(long list, string name)
-    {
-        Device.ComputeListEnd();
-        _timers.Mark(name);
     }
 
     private void Push(long list, uint pass, uint substep, uint arg)
@@ -167,17 +140,17 @@ public sealed class FluidGpuStep
         Dispatches++;
     }
 
-    private void Direct(int kernel, uint pass, uint substep, uint arg, uint groups, string name = "")
+    private void Direct(int kernel, uint pass, uint substep, uint arg, uint groups)
     {
         long list = Begin();
         Add(list, kernel, pass, substep, arg, groups: groups);
-        End(list, name.Length > 0 ? name : FluidGpuPipelines.Names[kernel]);
+        Device.ComputeListEnd();
     }
 
-    private void Indirect(int kernel, uint pass, uint substep, uint arg, int argsWord, string name)
+    private void Indirect(int kernel, uint pass, uint substep, uint arg, int argsWord)
     {
         long list = Begin();
         Add(list, kernel, pass, substep, arg, indirect: argsWord);
-        End(list, name);
+        Device.ComputeListEnd();
     }
 }

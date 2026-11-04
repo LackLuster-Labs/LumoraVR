@@ -6,16 +6,9 @@ using Lumora.Core;
 
 namespace Lumora.Fluids.Hooks;
 
-// What the data side holds for one world that simulates here: the solver, plus the device's own bookkeeping for that
-// world. Two timestamps measure the solver, surfaces and residue together for the inspector. LastGpuMs is NaN
-// until a reading lands and again once it is over StaleFrames drawn frames old; stale timings are not shown as free.
-// Measurements never change the selected quality. -xlinka
-//
-// The device keeps its sub-frame cursor here rather than in the solver: a background block runs as several sub-frames
-// of one sequence, and only the first uploads and applies commands. -xlinka
 public sealed class FluidDeviceWorld : IFluidGpuWorld
 {
-    // A reading older than this many drawn frames is no reading.
+    // readings older than this many drawn frames don't count
     public const int StaleFrames = 30;
 
     public FluidDeviceWorld(World world, FluidGpuSolver solver)
@@ -31,21 +24,21 @@ public sealed class FluidDeviceWorld : IFluidGpuWorld
 
     public FluidGpuSolver Solver { get; }
 
-    // Two timestamps round the whole fluid frame: solver, surfaces and residue.
+    // two timestamps round the whole fluid frame, solver surfaces residue
     public FluidChainTimer Chain { get; }
 
     public FluidFrameBlock Block => Solver.Block;
 
-    // The last block sequence this world stepped (FluidFramePacker.NextSubframe's cursor).
+    // last block sequence this world stepped, the FluidFramePacker.NextSubframe cursor
     public int Stepped;
 
-    // A sub-frame ran with no surface (a background world): the next surface record re-extracts everything.
+    // a sub-frame ran with no surface in a background world, the next surface record re-extracts everything
     public bool SurfaceBehind = true;
 
-    // A step that threw is logged once per world, not once per frame.
+    // a throwing step logs once per world, not per frame
     public bool LoggedFailure;
 
-    // The solver's Seeds as the device last saw it; a seed moves it and wakes the world.
+    // solver's Seeds as the device last saw it, a seed bumps it and wakes the world
     public long SeedsSeen;
 
     public long StaleReseeds { get; internal set; }
@@ -80,14 +73,12 @@ public sealed class FluidDeviceWorld : IFluidGpuWorld
 
     public bool Closed { get; private set; }
 
-    // Seeds placed straight into the solver through Seed below.
+    // seeds placed straight into the solver via Seed below
     public long Seeds { get; private set; }
 
     public void Submit() => Solver.Submit();
 
-    // Starts the world from a known state (the solver's Seed) and wakes its systems. A seed is no command, and the
-    // last summary may well have said everything sleeps (an empty system does), so without the wake the packer
-    // keeps the block asleep and the seeded fluid never steps.
+    // a seed is no command and the last summary may say all sleep, without the wake seeded fluid never steps
     public void Seed(ReadOnlySpan<FluidParticle> particles, ReadOnlySpan<FluidBond> bonds, ReadOnlySpan<FluidAnchor> anchors, int capacity = 0)
     {
         Solver.Seed(particles, bonds, anchors, capacity);

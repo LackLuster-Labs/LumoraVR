@@ -7,10 +7,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A fluid's material in physical units, with log sliders where the range spans decades. The solver derives its own
-// coefficients from these and the spacing (FluidSubstanceParams), so an author says what a substance is, never how
-// the solver runs it. Picking a preset writes every field; moving any dial afterwards reads as Custom. A substance
-// starts its world's fluid space like any fluid part, and an edit re-derives the solver's records. -xlinka
 [ComponentCategory("Physics/Fluids")]
 public sealed class FluidSubstance : Component
 {
@@ -30,15 +26,15 @@ public sealed class FluidSubstance : Component
     // below 1 thins under shear, above 1 thickens
     [Range(0.3f, 2f, "0.00")]
     public readonly Sync<float> FlowIndex = new(1f);
-    // Pa; it does not flow below this
+    // Pa, doesnt flow below this
     [Range(0f, 500f, "0.0")]
     public readonly Sync<float> YieldStress = new(0f);
 
     [Group("Stretch")]
-    // Pa, shear modulus; 0 = no bonds
+    // Pa, shear modulus, 0 = no bonds
     [Range(0f, 5000f, "0", exponential: true)]
     public readonly Sync<float> Elasticity = new(0f);
-    // s, polymer relaxation time; 0 = Newtonian. The one dial that sets how long strands get.
+    // s, polymer relaxation time, 0 = Newtonian. the dial that sets strand length
     [Range(0f, 5f, "0.000", exponential: true)]
     public readonly Sync<float> Relaxation = new(0f);
     // strain at which a bond tears
@@ -72,9 +68,9 @@ public sealed class FluidSubstance : Component
     public readonly Sync<float> Friction = new(0.2f);
 
     [Group("Ageing")]
-    // s, e-fold time of drying; 0 = never
+    // s, e-fold time of drying, 0 = never
     public readonly Sync<float> DryTime = new(900f);
-    // s, time to set; 0 = never
+    // s, time to set, 0 = never
     public readonly Sync<float> CureTime = new(0f);
     [Range(0f, 1f, "0.00")]
     public readonly Sync<float> Washability = new(1f);
@@ -115,14 +111,14 @@ public sealed class FluidSubstance : Component
             space.SubstancesDirty = true;
     }
 
-    // Moving any dial after a preset reads as Custom. Only this machine's own edits flip it: a preset another machine
-    // picked arrives as its fields and its kind together, and must not be turned into Custom on the way in.
+    // moving any dial after a preset flips it to Custom, only for this machine's own edits
+    // a preset picked elsewhere arrives as fields + kind together and must not turn Custom on the way in
     protected override void OnSyncMemberChanged(IChangeable member)
     {
         base.OnSyncMemberChanged(member);
         if (_applyingPreset || !IsStarted)
             return;
-        // Inspector preset selection must apply its fields; received and loaded fields stay authoritative. -xlinka
+        // an inspector preset pick applies its fields, received and loaded fields stay authoritative -xlinka
         if (ReferenceEquals(member, Kind))
         {
             if (!Kind.IsLoading && !Kind.IsInInitPhase)
@@ -137,7 +133,6 @@ public sealed class FluidSubstance : Component
 
     public static string PresetName(FluidPreset preset) => preset.ToString();
 
-    // Writes every field of the preset and names it.
     public void UsePreset(FluidPreset preset)
     {
         _applyingPreset = true;

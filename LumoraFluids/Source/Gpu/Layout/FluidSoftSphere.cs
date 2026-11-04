@@ -6,8 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A soft body particle near fluid, pushed through as a moving sphere: centre and radius now and last frame.
-// std430, 32 B; FluidLayout.glsli declares the same bytes.
+// std430, 32 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidSoftSphere
 {

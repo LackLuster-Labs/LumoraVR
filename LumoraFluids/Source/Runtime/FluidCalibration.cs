@@ -7,16 +7,9 @@ using Lumora.Core;
 
 namespace Lumora.Fluids;
 
-// This machine's measured GPU, kept in the Settings store under Modules.Fluids.Calibration and never sent to the
-// account: it describes the card in this box, not the person. The 0.3 s run that fills it times the real chain on a
-// synthetic scene during the first fluid world's load hold, and again whenever the card or its driver changes.
-//
-// Auto picks the highest tier whose awake cap x max substeps x measured ns per particle-substep, plus its dispatch
-// budget x the measured floor per dependent dispatch, fits that tier's simulation budget. A tier names a device class
-// as a first guess; this is what puts a weak discrete card on Medium and a strong one on Ultra. -xlinka
 public sealed class FluidCalibration
 {
-    // Length of the timed run. Short enough to hide in a load hold, long enough for the card to leave its idle clock.
+    // short enough to hide in a load hold, long enough for the card to leave its idle clock
     public const double RunSeconds = 0.3;
 
     public FluidCalibration(string gpu, string driver, double nanosecondsPerParticleSubstep, double dispatchFloorMicroseconds, int smallPathCrossover)
@@ -36,7 +29,7 @@ public sealed class FluidCalibration
 
     public double DispatchFloorMicroseconds { get; }
 
-    // Awake particles below which the one-workgroup path wins; 0 when it never does (every desktop card measured).
+    // awake particle count below which the one-workgroup path wins, 0 when it never does which is every desktop card measured
     public int SmallPathCrossover { get; }
 
     public bool IsUsable => NanosecondsPerParticleSubstep > 0 && double.IsFinite(NanosecondsPerParticleSubstep)
@@ -45,7 +38,7 @@ public sealed class FluidCalibration
     public bool Matches(string gpu, string driver)
         => string.Equals(Gpu, Clean(gpu), StringComparison.Ordinal) && string.Equals(Driver, Clean(driver), StringComparison.Ordinal);
 
-    // What the chain would cost at a tier's caps, in ms of GPU.
+    // ms of GPU for the chain at a tier's caps
     public double CostMs(FluidGpuTier tier)
         => FluidQuality.AwakeCap(tier) * (double)FluidQuality.MaxSubsteps(tier) * NanosecondsPerParticleSubstep * 1e-6
            + FluidQuality.DispatchBudget(tier) * DispatchFloorMicroseconds * 1e-3;
@@ -88,14 +81,13 @@ public sealed class FluidCalibration
     public static FluidCalibration? Load()
         => TryParse(Settings.ReadValue(FluidSettingKeys.Calibration, string.Empty), out var calibration) ? calibration : null;
 
-    // The stored calibration when it was taken on this card and driver; anything else is a different machine as far
-    // as the numbers go.
+    // stored calibration only if taken on this card and driver, anything else counts as a different machine
     public static FluidCalibration? LoadFor(string gpu, string driver)
         => Load() is { } stored && stored.Matches(gpu, driver) ? stored : null;
 
     public void Save() => Settings.WriteValue(FluidSettingKeys.Calibration, Format());
 
-    // The separator cannot appear inside a field, and an empty name still has to round-trip.
+    // '|' is the separator so it can't appear inside a field, an empty name still has to round-trip
     private static string Clean(string? text)
     {
         var value = (text ?? string.Empty).Replace('|', '/').Trim();

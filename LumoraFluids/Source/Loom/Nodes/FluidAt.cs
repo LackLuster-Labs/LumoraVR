@@ -8,9 +8,6 @@ using Lumora.Script;
 
 namespace Lumora.Fluids;
 
-// How deep the settled fluid is over point, in metres, the slot of the substance it is, and its colour, from the
-// ledger, so the answer matches on every machine. Nothing there reads as depth 0. Counts as one of the frame's fluid
-// reads.
 [Node("Physics/Fluids/Fluid At", Capability.Physics, Description = "Reserved for reading settled fluid depth at a point. Point sampling is not implemented yet; this currently returns zero.")]
 public sealed class FluidAt : ReadNode
 {

@@ -10,17 +10,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// Scoop, let go, throw, fling and wipe with bare hands, on the wearer's machine. It reads each local HandTool's grip
-// edge in the fluid pass, after every grab has resolved, and leaves a hand alone while its Grabber holds something:
-// a grip that closed on a prop is the prop's. No edit to Grabber or HandTool.
-//
-//   Scoop:    grip closes with the palm in fluid. What the hand holds is published on Held, and a Pickup goes out for
-//             what left the world.
-//   Let go:   grip opens: Drop, or Throw when the hand moves faster than 1.5 m/s.
-//   Fling:    a held hand shaken past 30 m/s2.
-//   Wipe:     a hand sweeping faster than 0.2 m/s over your own coated part takes coat off it.
-//
-// The desktop's virtual hands are HandTools too, so the grab key scoops there the same way. -xlinka
 public sealed class FluidHands
 {
     public const float ThrowSpeed = 1.5f;
@@ -56,8 +45,9 @@ public sealed class FluidHands
         _publisher = publisher;
     }
 
-    // mL within reach of a palm this frame (by FluidBodyParts hand index), with the Touched index of its system, its
-    // substance index there and its tint. Set by the space from the GPU's local query; nothing scoops without it.
+    // mL within reach of a palm this frame by FluidBodyParts hand index, plus its system's Touched index, substance
+    // index there and tint
+    // set by the space from the GPU local query, nothing scoops without it
     public Func<int, (float ml, int touched, int substance, uint tint, int cell)>? Scoopable { get; set; }
 
     public bool AllowScooping { get; set; } = true;
@@ -123,7 +113,7 @@ public sealed class FluidHands
         _heldSubstance[side] = substance;
         _gripCount[side]++;
         PublishHeld(person, side);
-        // The actual cell lets the host validate the pickup and the keeper remove exactly that share. -xlinka
+        // send the actual cell so the host can validate the pickup and the keeper removes exactly that share -xlinka
         person.WriteRelease(new FluidRelease(FluidReleaseKind.Pickup, position, float3.Zero, ml * 1e-3f, FluidBodyParts.Nodes[part],
             substance, ++_seed, touched, cell));
     }
@@ -137,7 +127,7 @@ public sealed class FluidHands
             FluidBodyParts.Nodes[part], _heldSubstance[side], ++_seed, _heldTouched[side], FluidRelease.NoCell));
     }
 
-    // Held, per hand: x = uL, y = tint RGBA8, z = Touched index 8 | substance 4 << 8, w = grip counter.
+    // Held per hand, x = uL, y = tint RGBA8, z = Touched index 8 | substance 4 << 8, w = grip counter
     private void PublishHeld(FluidPerson person, int side)
     {
         if (side >= person.Held.Count)

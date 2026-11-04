@@ -1,20 +1,15 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// The mobile liquid body, shared by FluidLiquidMobile.gdshader and its Near variant (FluidLiquidMobileNear.gdshader),
-// which defines FLUID_NEAR_EYE first.
-//
-// Without the screen, the liquid covers what is behind it by how much light the crossed liquid takes (its own depth
-// under the point, CUSTOM0.x, across the view ray, in the fluid's own colour), plus a little for the wet look, and
-// keeps its specular whole: written premultiplied, the sky's reflection and the highlights add on top while the
-// scene behind shows through. A deep march (1 m) counts as a deep pool. -xlinka
+// CUSTOM0.x is inward-normal liquid depth; convert it to view-ray distance and cap the optical path at 0.3 m.
+// Decode the deep marker before interpolation using the deep uniform. Premultiplied blending preserves specular.
 
 #ifdef FLUID_NEAR_EYE
 #include "res://Modules/Fluids/Shaders/FluidNearEye.gdshaderinc"
 #endif
 
 uniform vec4 tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
-// extinction per cm, per channel; all zero takes it from the fluid's own colour over colour_depth
+// extinction per cm per channel, all zero takes it from the fluid's own colour over colour_depth
 uniform vec4 absorption = vec4(0.0, 0.0, 0.0, 0.0);
 // cm through which the fluid shows its own colour in full, when absorption is zero
 uniform float colour_depth = 12.0;
@@ -31,7 +26,7 @@ varying vec4 fluid_custom;
 void vertex()
 {
 	fluid_custom = CUSTOM0;
-	// Decode before interpolation to keep the deep marker out of the optical thickness. -xlinka
+	// decode before interpolation so the deep marker stays out of the optical thickness -xlinka
 	fluid_custom.x = CUSTOM0.x >= 0.99 ? deep : max(CUSTOM0.x, 0.0);
 }
 
@@ -52,8 +47,8 @@ void fragment()
 	float taken = 1.0 - (through.r + through.g + through.b) / 3.0;
 	float whitecap = foam * smoothstep(1.5, 4.0, fluid_custom.y);
 	float cover = clamp(film_cover + (1.0 - film_cover) * taken + whitecap, 0.0, 1.0);
-	// premultiplied by hand (this renderer cannot compile PREMUL_ALPHA_FACTOR): the diffuse scales with the cover,
-	// the specular stays whole
+	// premultiplied by hand cos this renderer cant fucking compile PREMUL_ALPHA_FACTOR. diffuse scales with the cover,
+	// specular stays whole
 	ALBEDO = mix(colour * 0.5, vec3(0.9), whitecap) * cover;
 	ROUGHNESS = clamp(1.0 - gloss, 0.02, 1.0);
 	METALLIC = 0.0;

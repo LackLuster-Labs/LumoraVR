@@ -8,9 +8,8 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Fluids;
 
-// A field only the person whose user root holds it may write from the wire. It can never be driven either: a drive
-// is a local link that would silence the wearer on one machine while every inbound write is ignored for it, so the
-// member says no to the link itself (LinkBase refuses a non-drivable target). -xlinka
+// wire writes only from the user whose root holds it. never drivable, a drive would silence the wearer on one machine
+// while inbound writes get ignored, LinkBase refuses a non-drivable target -xlinka
 public class WearerSync<T> : Sync<T>
 {
     public WearerSync()

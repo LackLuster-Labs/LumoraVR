@@ -5,9 +5,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// One entry pair on a person's request ring. a = kind 8 | substance 4 | number 20, radius (or, for an emit, its packed
-// velocity), system RefID low and high; b = point xyz (system local), litres. Number is a pour number for an undo
-// and the emit's own pour number for an emit, so the host can credit it like a pour. -xlinka
+// a = kind 8 | substance 4 | number 20, radius (emit: packed velocity), system RefID low and high
+// b = point xyz (system local), litres. number = pour number for an undo, own pour number for an emit -xlinka
 public readonly struct FluidRequest
 {
     public readonly FluidRequestKind Kind;

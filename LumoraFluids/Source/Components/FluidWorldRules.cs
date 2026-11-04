@@ -5,7 +5,7 @@ using Lumora.Core;
 
 namespace Lumora.Fluids;
 
-// A world's fluid rules, on the world root. The defaults apply when it is missing.
+// on the world root, defaults apply when missing
 [ComponentCategory("Physics/Fluids")]
 [SingleInstancePerSlot]
 public sealed class FluidWorldRules : Component
@@ -13,10 +13,10 @@ public sealed class FluidWorldRules : Component
     public readonly Sync<FluidPourAccess> WhoMayPour = new(FluidPourAccess.Spawners);
     // L/s
     public readonly Sync<float> MaxPourRate = new(2f);
-    // L; 0 = unbounded
+    // L, 0 = unbounded
     public readonly Sync<float> PersonShare = new(20f);
     public readonly Sync<bool> ShareCountsScripts = new(false);
-    // L; 0 = unbounded
+    // L, 0 = unbounded
     public readonly Sync<float> WorldLitres = new(0f);
     public readonly Sync<int> LedgerBytesPerSecond = new(4096);
     // mL per region

@@ -13,20 +13,9 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Fluids;
 
-// Pours, throws and sprays fluid. Pour is a stream off the tip for as long as the trigger is held, Blob grows a lump
-// at the tip and throws it on release, Spray is a cone of fine drops. Secondary sucks fluid back up.
-//
-// Nothing about a pour is ever written to the tool. Whoever holds a tool they do not own may not edit it, and in a
-// Social world nobody may edit what they only carry, the host included, so a pour that lived on the tool would pour
-// nothing for exactly the people a world hands its tools to. The live pour rides on the holder's own FluidPerson,
-// one pair per hand keyed by the tool's RefID, a blob is one entry on their release ring, and suction is a request
-// on their request ring. Every machine reads those, checks the world's pour rule against whoever wrote them, and
-// runs the stream itself, so the stream is never sent.
-//
-// In a headset the stream leaves the tip along it and the trigger's pull past 0.3 scales the flow, the brush's
-// curve. On a desktop it arcs onto what the pointer is on, up to 3 m off, solved as a throw from the tip, with the
-// brush's depth guards so a sweep off a table edge carries on over its plane instead of dropping to the floor.
-// The flow goes out on the trigger edge and then at most 15 times a second, only when it moved. -xlinka
+// no pour state on the tool, unowned tools arent editable and Social refuses even host so world tools would fail
+// every machine checks pour rule against the writer and runs the stream locally, never sent
+// flow goes out on the trigger edge, then max 15/s, only on change -xlinka
 [ComponentCategory("Interaction/Tools")]
 public sealed class FluidTool : EquippableTool
 {
@@ -81,7 +70,7 @@ public sealed class FluidTool : EquippableTool
 
     private static bool _toldViewOnly;
 
-    // The pour or blob in hand, on the holder's machine only.
+    // pour or blob in hand, holder's machine only
     private FluidPerson? _person;
     private int _hand;
     private bool _pouring;
@@ -122,11 +111,9 @@ public sealed class FluidTool : EquippableTool
 
     public bool IsSucking => _sucking;
 
-    // What the pour in hand, or the last one, carried: the published flow over the time it was out, which is what
-    // every other machine runs.
+    // litres the current or last pour carried, published flow over the time it was out, what every other machine runs
     public float CarriedLitres => _carried;
 
-    // The same pour as the trigger asked for it, before any publishing.
     public float PulledLitres => _pulled;
 
     public float BlobLitres => _blob;
@@ -137,7 +124,7 @@ public sealed class FluidTool : EquippableTool
 
     public int SuctionRequests => _suctionRequests;
 
-    // Where the stream leaves the tip and how fast, world space, as the last frame solved it.
+    // stream launch velocity and aim, world space, as the last frame solved it
     public float3 LaunchVelocity => _launch;
 
     public float3 AimPoint => _aimPoint;
@@ -161,8 +148,6 @@ public sealed class FluidTool : EquippableTool
 
     public static string PresetName(FluidPreset kind) => kind + " Pourer";
 
-    // One tool per kind on the shelf, each in its colour and in the mode that shows the kind off. Any of them pours
-    // any kind from its ring; the name is only what it is called on the shelf.
     public void UsePreset(FluidPreset kind)
     {
         Kind.Value = kind;
@@ -246,8 +231,7 @@ public sealed class FluidTool : EquippableTool
         _sucking = false;
     }
 
-    // Only the machine that made the tool, or the host while nobody holds it, keeps its look and its substance in
-    // step with its settings. Never the holder as such: a holder's write to a tool it does not own is refused.
+    // maker's machine or host while unheld. never the holder, a holder's write to a tool it doesnt own gets refused
     private bool MayShape()
         => World != null && Slot != null && (IsMintedHere || (World.IsAuthority && Slot.ActiveUserRoot == null));
 
@@ -268,8 +252,8 @@ public sealed class FluidTool : EquippableTool
         return made;
     }
 
-    // The kind's preset, then thickness and stickiness as two decades either side of it, and the tool's colour.
-    // Written only when something moved, so a change elsewhere on the tool costs the substance nothing.
+    // kind preset, then thickness and stickiness as two decades either side of it, then the tool colour
+    // only written when something changed so other tool edits don't touch the substance
     private void ApplySubstance(FluidSubstance substance)
     {
         var kind = Kind.Value;
@@ -290,7 +274,7 @@ public sealed class FluidTool : EquippableTool
 
     private static float Decades(float dial) => MathF.Pow(10f, (System.Math.Clamp(dial, 0f, 1f) - 0.5f) * 2f);
 
-    // Pa s and Pa, the middle of each kind's dial.
+    // Pa s and Pa, middle of each kind's dial
     private static float BaseViscosity(FluidPreset kind) => kind switch
     {
         FluidPreset.Water => 0.001f,
@@ -317,7 +301,7 @@ public sealed class FluidTool : EquippableTool
 
     // VISUAL
 
-    // A drop on the tip in the tool's colour, as wide as the nozzle.
+    // drop on the tip in the tool colour, as wide as the nozzle
     protected override void BuildVisualExtras(Slot visual)
     {
         EnsureBead(visual, "Drop", float3.Up * 0.0255f, 1f, VisualTint);
@@ -418,7 +402,7 @@ public sealed class FluidTool : EquippableTool
         return true;
     }
 
-    // A click on a panel or a touch target is that thing's click, not a pour onto it.
+    // click on a panel or touch target goes to that thing, not a pour onto it
     private bool PointerOnPanel()
     {
         var laser = ActiveTool?.Laser;
@@ -450,7 +434,6 @@ public sealed class FluidTool : EquippableTool
 
     private void UpdatePour(float delta)
     {
-        // What was out there since the last frame, before this frame's change of mind.
         _carried += _published * delta;
         float flow = FlowNow();
         _pulled += flow * delta;
@@ -463,7 +446,7 @@ public sealed class FluidTool : EquippableTool
 
     private void EndPour()
     {
-        // The flow stayed out until this frame's zero lands, everywhere.
+        // flow stayed out until this frame's zero lands on every machine
         _carried += _published * (World?.Time.Delta ?? 0f);
         Publish(0f);
         _pouring = false;
@@ -502,8 +485,8 @@ public sealed class FluidTool : EquippableTool
         return true;
     }
 
-    // One release entry carries the whole blob; every machine spawns it at the tip and throws it along. On a desktop
-    // it is thrown at what the pointer is on, in a headset with the hand's own swing.
+    // one release entry carries the whole blob, every machine spawns it at the tip and throws it
+    // desktop throws at what the pointer is on, headset uses the hand's own swing
     private void ThrowBlob(bool dropped)
     {
         _blobbing = false;
@@ -522,7 +505,7 @@ public sealed class FluidTool : EquippableTool
             RecordUndo(new FluidPourUndo(World!, TargetId(), start, _blob, _number));
     }
 
-    // The trigger's pull past where a pour starts, times the dial, held under the world's own pour rate.
+    // trigger pull past StartPull, times the dial, capped at the world's pour rate
     private float FlowNow()
     {
         float pull = 1f;
@@ -556,7 +539,7 @@ public sealed class FluidTool : EquippableTool
         return number;
     }
 
-    // The tip's own speed, smoothed over a few frames, for the blob a headset throws.
+    // tip speed smoothed over a few frames, for the headset blob throw
     private void SampleTip(float delta)
     {
         var tip = Tip;
@@ -576,8 +559,8 @@ public sealed class FluidTool : EquippableTool
 
     // AIM
 
-    // Where the stream lands and how it leaves the tip. In a headset it leaves along the tip at a speed set by flow
-    // and nozzle; on a desktop it is solved as a throw onto what the pointer is on.
+    // headset = stream leaves along the tip at a speed from flow and nozzle
+    // desktop = solved as a throw onto what the pointer is on
     private void Aim(bool starting)
     {
         var tip = Tip;
@@ -607,7 +590,7 @@ public sealed class FluidTool : EquippableTool
         }
         else
         {
-            // Following a surface looks only a little past where the pour already lands.
+            // surface follow only raycasts a little past where the pour already lands
             float follow = MathF.Min(reach, _depth * 1.5f + 0.25f * scale);
             if (_onSurface && World?.Physics.Raycast(origin, direction, Exclude(), follow) is { } hit)
             {
@@ -622,8 +605,7 @@ public sealed class FluidTool : EquippableTool
         _launch = Ballistic(tip, _aimPoint);
     }
 
-    // A throw from the tip that lands on the point: a flight time that grows with distance, and the speed that
-    // makes the drop land there in that time.
+    // throw from the tip onto the point, flight time grows with distance and speed gets picked to land there in that time
     public static float3 Ballistic(float3 from, float3 to)
     {
         var offset = to - from;
@@ -641,12 +623,6 @@ public sealed class FluidTool : EquippableTool
 
     private bool TryPointerRay(out float3 origin, out float3 direction)
     {
-        if (AimOverride is { } aim)
-        {
-            origin = aim.Origin;
-            direction = aim.Direction;
-            return true;
-        }
         var laser = ActiveTool?.Laser;
         origin = laser?.RayOrigin ?? float3.Zero;
         direction = laser?.RayDirection ?? float3.Zero;
@@ -665,9 +641,7 @@ public sealed class FluidTool : EquippableTool
 
     // SUCTION
 
-    // A Remove request every quarter second while held, at the system it is pointed at or the one with the most fluid
-    // in reach. There is no answer coming back, so this machine asks the host's own question first and says so when
-    // the answer is no.
+    // no response comes back, so run the host's check locally first and report a refusal here
     private void Suck()
     {
         var world = World;
@@ -726,14 +700,11 @@ public sealed class FluidTool : EquippableTool
         return best;
     }
 
-    // The host's own rule for a Remove: your own fluid always goes, anybody else's only for someone who may edit the
-    // system, or a moderator.
     public static bool MaySuck(World world, User user, FluidSystem system, float3 point, float radius)
         => MayEdit(world, user, system) || FluidRequestJudge.IsModerator(world, user) || OwnLitresIn(system, point, radius, user) > 0f;
 
-    // On the host the gate itself answers. A guest's own gate lets its own writes through and leaves the judging to
-    // the host, so there it says yes to everything; the guest's role, which the host keeps in step, says what the host
-    // will say about an ordinary system.
+    // host, the gate decides. a guest's gate passes its own writes and defers to the host so its always true there
+    // the guest's role, kept in step by the host, predicts the host's call for an ordinary system
     public static bool MayEdit(World world, User user, FluidSystem system)
     {
         if (world.IsAuthority)
@@ -747,8 +718,7 @@ public sealed class FluidTool : EquippableTool
         return role.Allows(Lumora.Warden.PermissionAction.Write, owns);
     }
 
-    // How much of the settled fluid near point this user poured, by each cell's origin, from the ledger every
-    // machine holds.
+    // litres of settled fluid near point this user poured, by each cell's origin, from the ledger every machine holds
     public static float OwnLitresIn(FluidSystem system, float3 point, float radius, User user)
     {
         var slot = system.Slot;
@@ -776,8 +746,6 @@ public sealed class FluidTool : EquippableTool
 
     // POLICY
 
-    // The world's pour rule, the same question the host asks of a pour request, so a refused pourer is told here and
-    // pours nothing anywhere.
     public static bool MayPour(World world, User? user, FluidSystem? system = null)
         => user != null && FluidRequestJudge.MayPour(world, user, Rules(world), system);
 
@@ -786,8 +754,8 @@ public sealed class FluidTool : EquippableTool
 
     private ulong TargetId() => Target.Target is { IsDestroyed: false } target ? target.ReferenceID.RawValue : 0UL;
 
-    // With no target the pour goes to the world's loose system for its kind, which the host makes on demand and
-    // fills with this tool's substance.
+    // no target means the pour goes to the world's loose system for its kind, host makes it on demand and fills it
+    // with this tool's substance
     private void AskForLooseSystem(FluidPerson person)
     {
         if (Target.Target != null)
@@ -813,8 +781,6 @@ public sealed class FluidTool : EquippableTool
 
     // THE HOLDER'S RINGS
 
-    // The user here's own trusted FluidPerson. Asked to, the wearer's side makes and sizes it, which only ever
-    // happens on the wearer's own machine.
     public static FluidPerson? OwnPerson(World? world, bool attach)
     {
         if (world == null || world.IsDestroyed)
@@ -830,7 +796,6 @@ public sealed class FluidTool : EquippableTool
         }
     }
 
-    // One request on the person's own ring. Points travel in the system's own space when there is a system.
     public static bool Ask(FluidPerson person, in FluidRequest request)
     {
         request.Write(out var a, out var b);
@@ -845,7 +810,7 @@ public sealed class FluidTool : EquippableTool
         }
     }
 
-    // A world point in the space of the system with this RefID; the world's own space when there is none.
+    // world point into the space of the system with this RefID, world space when there is none
     public static float3 InSystem(World? world, ulong system, float3 point)
     {
         if (world == null || system == 0)
@@ -944,8 +909,8 @@ public sealed class FluidTool : EquippableTool
         });
     }
 
-    // Takes back everything you poured into this tool's system, or every system when it has none. Nothing to undo:
-    // what is taken away does not come back.
+    // removes everything the local user poured into this tool's system, or every system when it has none
+    // no undo, removed fluid doesn't come back
     public bool CleanMine()
     {
         var world = World;
@@ -986,7 +951,7 @@ public sealed class FluidTool : EquippableTool
         };
     }
 
-    // Flow turned on a dial runs on a log scale: a trickle matters at the thin end and not at the fire hose end.
+    // dial is a log scale, a trickle matters at the thin end, not at the fire hose end
     public static float ToDial(float value, float min, float max)
         => System.Math.Clamp(MathF.Log(System.Math.Clamp(value, min, max) / min) / MathF.Log(max / min), 0f, 1f);
 

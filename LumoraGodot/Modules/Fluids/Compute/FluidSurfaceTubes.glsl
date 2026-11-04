@@ -1,21 +1,13 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Strand tubes, built per link. pc.pass picks the step:
-//   0 build  per particle: draw every physical strand or ligament link once, including bulk-to-bulk roots.
-//            Reciprocal links belong to their lower id; a one-sided root link belongs to its stored endpoint. -xlinka
-//            Rings follow a distance-aware curve, with a minimum from tubeSegments and more for long links.
-//            Shared particle rings meet exactly; a free end gets a hemisphere cap. The solver's radius forms the
-//            neck, and smooth squared-radius profiles put the represented volume in each node's half-links and
-//            cap. Polygon rings keep their physical cross-sectional area. Space is taken from a counter; what
-//            does not fit is zeroed and counted. -xlinka
-//   1 tail   per quad: zero what last frame drew past this frame's count.
-// All live links are attempted. Only the allocated vertex/index bounds can defer a link; the overflow counter
-// asks the renderer for more storage on the next readback.
-// -xlinka
+// Pass 0 emits each link once: lower-ID endpoint for reciprocal links, stored endpoint for one-sided links.
+// Shared rings preserve endpoint geometry and particle volume; free ends receive hemisphere caps.
+// Pass 1 zeros the old tail. Overflow counters request more storage on readback.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK cheers godot, import hashes this file not its includes so an include change recompiles nothing till the
+// stamp changes
+// include stamp 1
 
 #[compute]
 #version 450
@@ -51,7 +43,7 @@ bool drawsEndpoint(uint i, FluidParticle p)
     return !fluidSurfOriginHidden(sp, fluidOriginOf(p.material));
 }
 
-// Distance-aware tangents keep unevenly stretched links from looping past their neighbours. -xlinka
+// distance-aware tangents stop unevenly stretched links looping past their neighbours -xlinka
 void curveTangents(vec3 p0, vec3 p1, vec3 p2, vec3 p3, out vec3 a, out vec3 b)
 {
     float before = sqrt(max(length(p1 - p0), 1e-9));
@@ -82,7 +74,7 @@ vec3 catmullTangent(vec3 p0, vec3 p1, vec3 p2, vec3 p3, float t)
         + (-6.0 * t2 + 6.0 * t) * p2 + (3.0 * t2 - 2.0 * t) * b;
 }
 
-// Shared endpoints choose the same normal even when the link is traversed backwards. -xlinka
+// shared endpoints pick the same normal even when the link is walked backwards -xlinka
 void ringFrame(vec3 tangent, out vec3 n, out vec3 b)
 {
     vec3 magnitude = abs(tangent);
@@ -101,7 +93,7 @@ vec3 curveDirection(vec3 p0, vec3 p1, vec3 p2, vec3 p3, float t)
     return size > 1e-9 ? tangent / size : normalize(p2 - p1 + vec3(1e-9));
 }
 
-// Carry a ring along the curve without choosing a fresh reference axis at every sample. -xlinka
+// carries a ring along the curve without picking a fresh reference axis at every sample -xlinka
 vec3 transportNormal(vec3 from, vec3 to, vec3 normal)
 {
     vec3 turn = cross(from, to);
@@ -126,8 +118,8 @@ float particleRadius(uint slot, float incomingLength)
     return max(fluidSurfStrandRadius(fluidSurfTubeVolume(slot, particles[slot]), chain == 0u ? incomingLength : lengthSum, max(chain, 1u)), sp.minRadius);
 }
 
-// A thinned neck's displaced cross-section stays at its nodes. The two smooth half-links integrate to
-// the same particle volume as the original constant-area allocation. -xlinka
+// a thinned neck's displaced cross-section stays at its nodes, the two smooth half-links integrate to the same
+// particle volume as the constant-area allocation -xlinka
 float nodeRadius(uint slot, float baseRadius, float lengthSum, float incomingNeck)
 {
     if (lengthSum <= 1e-9) return baseRadius;
@@ -146,7 +138,7 @@ float nodeRadius(uint slot, float baseRadius, float lengthSum, float incomingNec
         neckSum += linkLength * neck * neck;
         count++;
     }
-    // An incoming-only root still carries its half of the real link. -xlinka
+    // an incoming-only root still carries its half of the real link -xlinka
     if (count == 0u)
     {
         neckSum = lengthSum * incomingNeck * incomingNeck;
@@ -156,7 +148,7 @@ float nodeRadius(uint slot, float baseRadius, float lengthSum, float incomingNec
     float radius = sqrt(area);
     if (count == 1u && !fluidSurfFieldOwner(slot, particles[slot]))
     {
-        // Every terminal hemisphere uses this particle's volume too. -xlinka
+        // every terminal hemisphere uses this particle's volume too -xlinka
         float cap = 8.0 / (3.0 * lengthSum);
         for (uint iteration = 0u; iteration < 5u; iteration++)
         {
@@ -250,7 +242,7 @@ void buildPass()
         FluidParticle pb = particles[j];
         if (!drawsEndpoint(j, pb) || fluidSurfLinkInField(i, j))
             continue;
-        // One-sided root bonds still draw even when the other endpoint has the lower id. -xlinka
+        // one-sided root bonds still draw when the other end has the lower id -xlinka
         if (bond.partner < myId && hasBacklink(j, myId))
             continue;
 
@@ -267,7 +259,7 @@ void buildPass()
         uint nextSlot = b0 == i ? b1 : b0;
         vec3 x0 = prevSlot != FLUID_NONE && chainA == 2u ? fluidSurfDrawPosition(prevSlot, particles[prevSlot]) : 2.0 * xa - xb;
         vec3 x3 = nextSlot != FLUID_NONE && chainB == 2u ? fluidSurfDrawPosition(nextSlot, particles[nextSlot]) : 2.0 * xb - xa;
-        // Bulk roots can be thinner than the field grid: close them even when no bulk surface covers the ring. -xlinka
+        // bulk roots can be thinner than the field grid, cap them even when no bulk surface covers the ring -xlinka
         bool capA = chainA == 1u && !fluidSurfFieldOwner(i, pa);
         bool capB = chainB <= 1u && !fluidSurfFieldOwner(j, pb);
         float curveLength = 0.0;
@@ -278,7 +270,7 @@ void buildPass()
             curveLength += length(point - previousPoint);
             previousPoint = point;
         }
-        // Long ligaments get enough rings before refinement catches up. Storage grows on actual overflow. -xlinka
+        // long ligaments get enough rings before refinement catches up, storage grows on actual overflow -xlinka
         uint segments = max(minimumSegments, uint(ceil(curveLength / max(sp.cellSize, 1e-6))));
         segments += segments & 1u;
 
@@ -317,15 +309,15 @@ void buildPass()
         ringFrame(tB, endNormal, unused);
         float roll = atan(dot(endNormal, cross(tB, carried)), dot(endNormal, carried));
         float step = 6.28318530718 / float(sides);
-        // An integer ring shift keeps the endpoint geometry identical and minimizes the remaining twist. -xlinka
+        // integer ring shift keeps the endpoint geometry identical and minimizes the leftover twist -xlinka
         roll -= round(roll / step) * step;
         carried = startNormal;
         previousTangent = tA;
         for (uint r = 0u; r <= segments; r++)
         {
             float t = float(r) / float(segments);
-            // the end rings come straight from the particles and their chain neighbours, the same inputs the
-            // link on the other side of the particle uses, so the two rings meet exactly
+            // end rings come straight from the particles and their chain neighbours, same inputs the link on the
+            // other side of the particle uses, so the two rings meet exactly
             vec3 centre = r == 0u ? xa : (r == segments ? xb : catmull(x0, xa, xb, x3, t));
             vec3 tangent = catmullTangent(x0, xa, xb, x3, t);
             float tl = length(tangent);
@@ -342,7 +334,7 @@ void buildPass()
             float radius = neckProfile(rA, neck, rB, t, areaDerivative);
             vec4 tint = mix(tintA, tintB, t);
             vec4 custom = vec4(radius, mix(speedA, speedB, t), mix(pa.wetness, pb.wetness, t), 1.0);
-            // The normal follows the taper too, so a neck reflects light along its curved surface. -xlinka
+            // normal follows the taper too, so a neck reflects light along its curved surface -xlinka
             float slope = polygonScale * areaDerivative / max(2.0 * radius * tl, 1e-9);
             for (uint s = 0u; s < sides; s++)
                 ringVertex(r, s, centre, n, b, radius, -tangent * slope, tint, custom);
@@ -352,7 +344,7 @@ void buildPass()
             ringQuads(q, r, r + 1u);
 
         uint ring = segments + 1u;
-        // Round ends follow the same quality as the strand curve. -xlinka
+        
         if (capA)
         {
             vec3 axis = -tA;

@@ -14,19 +14,6 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Fluids;
 
-// The world's colliders as the fluid sees them. Which colliders: every 4th frame per awake system (every 8th when it
-// sleeps), one World.Physics.OverlapBox over the system's bounds grown by half a metre, plus the system's own
-// Colliders list. The overlap stops at 32 hits, so a query that comes back full is split into its eight octants from
-// then on. Where they are: every frame, from their slots, now and last frame, so each substep sweeps a moving one.
-//
-// Shapes are read straight from the collider components. Mesh colliders use a triangle grid built on a worker; while
-// one builds the system holds for up to half a second, then goes on without it and the inspector says so. The
-// character capsule is never gathered: people collide through their proxies. A trigger is gathered only when a
-// FluidSurface above it asks for it.
-//
-// A collider that moved more than a millimetre wakes the regions around it with a wake box in each system's frame,
-// and a rigid body under it gets a slot in the impulse table (256 per world) whose totals come back in the summary
-// for the body's own simulation owner to apply. -xlinka
 public sealed class FluidColliderGather
 {
     public const int QueryCap = 32;
@@ -36,9 +23,9 @@ public sealed class FluidColliderGather
     public const float WakeDistance = 0.001f;
     public const double MeshHoldSeconds = 0.5;
     public const int MaxWakeBoxes = 32;
-    // FluidSurface.Friction's default: the fluid's grip on a collider of default friction.
+    // FluidSurface.Friction default, fluid grip on a collider with default friction
     public const float DefaultFriction = 0.8f;
-    // Around a system with no bounds and no summary yet: its slot and its emitters, this far out.
+    // reach around the slot and emitters of a system with no bounds and no summary yet
     public const float UnboundedReach = 1f;
 
     private readonly FluidSpace _space;
@@ -66,18 +53,18 @@ public sealed class FluidColliderGather
             _bySystem[i] = new List<Collider>();
     }
 
-    // Packed this frame, in record order; Bodies is the impulse table, by the Body index the records carry.
+    // packed this frame in record order. Bodies is the impulse table, indexed by the records' Body index
     public IReadOnlyList<Collider> Packed => _packed;
 
     public IReadOnlyList<RigidBody> Bodies => _bodies;
 
-    // m/s of the fastest collider this frame, which raises the substep count at once.
+    // m/s of the fastest collider this frame, raises the substep count immediately
     public float FastestSpeed { get; private set; }
 
-    // A mesh grid the systems wait for, still inside its half second.
+    // a mesh grid the systems are waiting on, still inside its half second hold
     public bool Holding { get; private set; }
 
-    // A mesh collider was left out after its grid took longer than the hold.
+    // a mesh collider got left out, its grid took longer than the hold
     public bool LeftOutMesh { get; private set; }
 
     public int Queries { get; private set; }
@@ -128,7 +115,6 @@ public sealed class FluidColliderGather
                 }
             }
         }
-        // Clear stale lists for systems that went away.
         for (int i = systems.Count; i < _bySystem.Length; i++)
             _bySystem[i].Clear();
 
@@ -196,8 +182,7 @@ public sealed class FluidColliderGather
         }
     }
 
-    // Where an unbounded system's fluid is: the last summary's bounds while it has particles, else its slot and its
-    // emitters.
+    // unbounded system uses the last summary's bounds while it has particles, else its slot and emitters
     private void ReachOf(int index, FluidSystem system, out float3 min, out float3 max)
     {
         ref readonly var status = ref _space.StatusOf(index);
@@ -293,8 +278,9 @@ public sealed class FluidColliderGather
                 bool turned = MathF.Abs(floatQ.Dot(record.Rotation, last.Rotation)) < 0.999999f;
                 if (dt > 0f)
                     FastestSpeed = MathF.Max(FastestSpeed, moved / dt);
-                // The record's own scale, not the slot's: a box carries its slot's scale in its half sizes and a
-                // Scale of 1, so last frame's scale must be 1 too or every substep would interpolate the box's size.
+                // record's own scale not the slot's. a box carries slot scale in its half sizes with Scale 1
+                // last frame's scale has to be 1 too or every substep interpolates the box size, piss easy to get
+                // wrong
                 _last[collider] = (record.Position, record.Rotation, new float3(record.Scale, record.Scale, record.Scale));
 
                 if (moved > WakeDistance || turned)
@@ -313,7 +299,6 @@ public sealed class FluidColliderGather
                         wakeAll = true;
                     }
                 }
-                // Animated and grabbed colliders also carry a film when they have no rigid body. -xlinka
                 if (_movers.Contains(collider))
                     record.Flags |= FluidFramePacker.ColliderDynamic;
                 _packed.Add(collider);
@@ -323,7 +308,7 @@ public sealed class FluidColliderGather
         if (wakeAll)
             AddWake(block, packer, wakeMin, wakeMax);
 
-        // The triangle grids go up only when the set the colliders use changed; their order is the GridIndex.
+        // uploads only when the set changes, grid order is the GridIndex
         bool same = _grids.Count == _uploaded.Count;
         for (int i = 0; same && i < _grids.Count; i++)
             same = ReferenceEquals(_grids[i], _uploaded[i]);
@@ -334,7 +319,7 @@ public sealed class FluidColliderGather
             PruneLast();
     }
 
-    // One wake box per system, in that system's frame.
+    // one wake box per system, in that system's frame
     private void AddWake(FluidFrameBlock block, FluidFramePacker packer, float3 lo, float3 hi)
     {
         var systems = _space.Systems;
@@ -345,7 +330,7 @@ public sealed class FluidColliderGather
             var half = (hi - lo) * 0.5f;
             if (frame > 0)
             {
-                // A rotated box in a container's frame: wake its bounding cube rather than a box that misses a corner.
+                // rotated box in a container's frame, wake its bounding cube or the box misses a corner
                 float r = half.Length;
                 half = new float3(r, r, r);
             }
@@ -398,7 +383,7 @@ public sealed class FluidColliderGather
                 record.HalfExtents = new float3(0f, MathF.Abs(cylinder.Height.Value) * 0.5f * abs.y, 0f);
                 extent = MathF.Sqrt(record.Radius * record.Radius + record.HalfExtents.y * record.HalfExtents.y);
                 break;
-            // A cone has no kind of its own on the GPU; its bounding cylinder keeps fluid out of it, a little wide.
+            // no cone kind on the GPU, its bounding cylinder keeps fluid out, a bit wide
             case ConeCollider cone:
                 record.Kind = FluidLayout.ColliderCylinder;
                 record.Radius = MathF.Abs(cone.Radius.Value) * radial;
@@ -426,7 +411,7 @@ public sealed class FluidColliderGather
                 }
                 bool convex = collider is ConvexHullCollider || (collider is MeshCollider mesh && mesh.Convex.Value);
                 record.Kind = convex ? FluidLayout.ColliderConvex : FluidLayout.ColliderMesh;
-                // Triangles stay in collider space: a uniform scale rides along, a non-uniform one takes its largest axis.
+                // triangles stay in collider space. uniform scale rides along, non-uniform takes the largest axis
                 record.Scale = MathF.Max(abs.x, MathF.Max(abs.y, abs.z));
                 record.GridIndex = (uint)GridIndex(grid);
                 var h = grid.Header;
@@ -442,10 +427,11 @@ public sealed class FluidColliderGather
         var surface = slot.GetComponentInParents<FluidSurface>();
         record.Stickiness = surface?.Stickiness.Value ?? 1f;
         record.Wetting = surface?.Wetting.Value ?? 0.5f;
-        // With no FluidSurface the collider's own grip scales the fluid's default: 1, every collider's default, is
-        // the fluid's 0.8, and ice (0) lets it slide. A FluidSurface is the fluid's own word and wins. -xlinka
+        // no FluidSurface means collider friction scales the fluid default, so collider default 1 = fluid 0.8 and ice
+        // at 0 slides
+        // a FluidSurface always wins -xlinka
         record.Friction = surface?.Friction.Value ?? DefaultFriction * collider.SurfaceFriction;
-        // How much of a hit's speed comes back off this collider, as the rigid bodies use it (0 none, 1 all).
+        // share of a hit's speed that bounces back, same as the rigid bodies use, 0 none 1 all
         record.Bounce = collider.SurfaceBounce;
         record.Absorb = surface?.Absorb.Value ?? 0f;
 
@@ -478,7 +464,7 @@ public sealed class FluidColliderGather
         var container = slot.GetComponentInParents<FluidContainer>();
         record.Frame = container != null ? (uint)packer.FrameOf(_space.SystemIndex(container.Contents.Target)) : 0u;
         record.Owner = FluidLayout.None;
-        // The dense table can reorder after a query; anchors retain this identity across frames. -xlinka
+        // dense table can reorder after a query, anchors keep this identity across frames -xlinka
         if (!_identities.TryGetValue(collider, out uint identity))
         {
             identity = ++_nextIdentity;

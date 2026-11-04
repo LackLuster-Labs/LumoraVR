@@ -3,7 +3,7 @@
 
 namespace Lumora.Fluids;
 
-// The volume an emitter, spawn volume, drain or sensor covers, in its slot's space.
+// emitter/spawn volume/drain/sensor volume, in the slot's space
 public enum FluidShape
 {
     Point = 0,

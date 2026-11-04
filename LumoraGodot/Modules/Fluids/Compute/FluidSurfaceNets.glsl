@@ -1,18 +1,14 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Surface nets (Gibson 1998), one workgroup per dirty brick, dispatched indirectly from the count the splat wrote.
-// A brick owns the edges that start on its own nodes 0..7, so every quad is made by exactly one brick; the cells
-// around those edges run from -1 to 7 and their vertices are this brick's own copies, the same bits as the
-// neighbour's because the field under them is. The workgroup counts its quads and the cells they reach, numbers
-// both in a fixed order, takes the chunks it needs and writes vertices, then whole quads. More than its share of
-// chunks, or a pool nearly spent, and it goes again at twice the cell size. With smoothing on the vertices go to the
-// scratch for FluidSurfaceSmooth instead, every cell -2..8 in grid-wide cells, so the seam vertices smooth the
-// same in both bricks.
-// The last reader of a field slot zeroes it, so the splat always starts on zeros. -xlinka
+// Surface nets (Gibson 1998), one workgroup per dirty brick.
+// Owned edges start at nodes 0..7; cells -1..7 supply bit-identical seam copies. Number cells/quads in fixed order.
+// Retry at twice cell size only when the brick exceeds its own chunk budget, not due to pool pressure.
+// Smoothing uses scratch cells -2..8. The final field reader zeros the slot.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot hashes this file and fucking ignores its includes, an include change recompiles nothing till this
+// stamp changes
+// include stamp 1
 
 #[compute]
 #version 450
@@ -65,8 +61,7 @@ ivec3 cornerOffset(int k)
     return ivec3(k & 1, (k >> 1) & 1, k >> 2);
 }
 
-// The surface-nets point of a cell (step = 1 fine, 2 coarse) as its fraction across the cell; false when no edge
-// crosses.
+// surface-nets point of a cell, step 1 fine 2 coarse, as a fraction across the cell, false when no edge crosses
 bool cellVertex(ivec3 cell, int step, out vec3 frac)
 {
     float f[8];
@@ -99,7 +94,7 @@ bool refBit(uint i)
     return (sRef[i >> 5] & (1u << (i & 31u))) != 0u;
 }
 
-// Exclusive scan of sScan by thread 0; returns the total.
+
 uint scanTotal()
 {
     uint run = 0u;
@@ -187,7 +182,7 @@ void main()
         {
             uint need = (max(sVerts, sQuads) + FLUID_CHUNK - 1u) / FLUID_CHUNK;
             sNeed = need;
-            // Only a brick's own layout can lower its detail; pool pressure grows capacity instead. -xlinka
+            // only a brick's own layout can lower its detail, pool pressure grows capacity instead -xlinka
             sRetry = need > min(sp.chunksPerBrick, MAX_CHUNKS) && sCoarse == 0u ? 1u : 0u;
             if (sRetry != 0u)
                 sCoarse = 1u;
@@ -289,7 +284,7 @@ void main()
                 uint c2 = chunkVertex(sVid[fluidOwnCellIndex(m)]);
                 uint c3 = chunkVertex(sVid[fluidOwnCellIndex(m - eb)]);
                 uint qs = chunkVertex(q);
-                // front faces wind clockwise: seen from outside, where the field drops below the iso level
+                // front faces wind clockwise seen from outside, where the field drops below the iso level
                 if (in0)
                     FLUID_WRITE_QUAD(ib, wide, qs, c0, c3, c2, c1)
                 else
@@ -311,7 +306,7 @@ void main()
         bricks[slot].extractFlags = flags;
         if (brick.particles == 0u)
         {
-            // nothing reaches this brick any more: the slot goes back, the key stays vacant
+            
             table[brick.tableEntry].y = FLUID_NONE;
             bricks[slot].flags = 0u;
             uint top = atomicAdd(counters[FLUID_SC_BRICK_TOP], 1u);

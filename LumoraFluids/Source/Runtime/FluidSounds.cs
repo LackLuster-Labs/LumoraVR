@@ -10,7 +10,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// Authors supply the clips on the substance. Each event plays locally through the normal sound-effects volume. -xlinka
+// clips come from the substance, each event plays locally through the normal sound-effects volume -xlinka
 public sealed class FluidSounds
 {
     private readonly FluidSpace _space;

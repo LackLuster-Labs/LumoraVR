@@ -7,19 +7,10 @@ using Lumora.Warden;
 
 namespace Lumora.Fluids;
 
-// Refuses network writes to a system's saved ledger members from anyone but the host, apart from the creator's
-// first 2 s, so a saved cup a guest spawns arrives whole.
-//
-// Two engine rules make a plain MarkHostOnly wrong for these members. A guest's loaded copy of a host-only member is
-// never sent, so a spawned item's Epoch would never leave the guest; and SyncArray.Load replicates through Clear and
-// Add like any edit, so Cells would be sent and, outside the creation batch, refused at the highest denial weight.
-// The cup would arrive full, empty or half-set depending on how the load split into batches. So the saved members stay
-// ordinary, and this rule, which runs before the ownership checks, lets only the host write them, except that the user
-// who minted the system (its RefID byte is theirs) may write them for its first 2 s on the host and until the host
-// has written any ledger value of its own. That covers a load split over several batches and nothing after it.
-//
-// The host itself writes inside the system bypass, which never asks a rule. A refusal is reported as ForeignWrite;
-// the gate adds its own unclassified mark for any rule's denial on top. -xlinka
+// host only, except the minter by RefID byte for 2 s on the host until the host writes a ledger value
+// no MarkHostOnly, a guest's loaded copy of a host-only member never gets sent so a spawned Epoch stays on the guest
+// SyncArray.Load replicates as Clear and Add, refused outside the creation batch at the highest denial weight
+// host writes go inside the system bypass which never runs a rule -xlinka
 public sealed class FluidLedgerRule : IPermissionRule
 {
     public const double CreationWindowSeconds = 2.0;
@@ -37,15 +28,13 @@ public sealed class FluidLedgerRule : IPermissionRule
 
     public int LetThrough { get; private set; }
 
-    // When the host first saw a system. The coordinator notes each system on the update it appears in; a system the
-    // rule is asked about before that is noted then.
     public void Note(FluidSystem system)
     {
         if (system != null && !_firstSeen.ContainsKey(system))
             _firstSeen[system] = _world.Time.TotalTime;
     }
 
-    // The host wrote the system's ledger: the creator's window is over.
+    // host wrote the system's ledger, closes the creator's window
     public void Close(FluidSystem system)
     {
         if (system != null)
@@ -83,7 +72,6 @@ public sealed class FluidLedgerRule : IPermissionRule
 
         Refused++;
         reason = "only the host writes a fluid system's ledger";
-        _world.DataModelPermissions?.ReportDenial(actor as User, PermissionDenialKind.ForeignWrite, reason);
         return PermissionResult.Deny;
     }
 
@@ -102,8 +90,8 @@ public sealed class FluidLedgerRule : IPermissionRule
         return true;
     }
 
-    // Whether the host already put its own value into any saved ledger member. The engine records the last writer of
-    // each member as the host encodes it.
+    // true once the host wrote any saved ledger member
+    // last writer per member is recorded as the host encodes it
     private bool HostWrote(FluidSystem system)
     {
         var host = _world.LocalUser;

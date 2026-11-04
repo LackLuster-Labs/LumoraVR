@@ -8,10 +8,8 @@ using Lumora.Script;
 
 namespace Lumora.Fluids;
 
-// The data side's registrations, run once by the module's boot from the game's module initializer. Pure managed:
-// in an export this runs before Godot's interop exists and before the data folder is pinned, so nothing here may
-// reach Godot, the engine instance or the log. Every registry it fills is a static one that needs nothing from the
-// engine. What goes wrong is kept in Problems, and the boot logs it once the engine has a log. -xlinka
+// in an export this runs before godot's interop exists and before the data folder is pinned, so no godot, no engine
+// instance, no log, fuck all. failures go in Problems and the boot logs those once the engine has a log -xlinka
 public static class FluidModuleData
 {
     private static readonly List<string> _problems = new();
@@ -25,9 +23,9 @@ public static class FluidModuleData
             return;
         _registered = true;
 
-        // Node ports carry these, and a node whose port type is unknown is left out of the registry. The core's
-        // field scan finds an enum only in a plain Sync<> field: FluidStickMode lives in a WearerSync and
-        // FluidReleaseKind in no field at all.
+        // node ports carry these and a node with an unknown port type just gets left out of the registry
+        // the core's field scan only finds enums in plain Sync<> fields, FluidStickMode lives in a WearerSync and
+        // FluidReleaseKind in no field at all, annoyingly
         RegisterEnum("fluidStickMode", typeof(FluidStickMode));
         RegisterEnum("fluidReleaseKind", typeof(FluidReleaseKind));
         RegisterEnum("fluidPourMode", typeof(FluidPourMode));
@@ -36,10 +34,13 @@ public static class FluidModuleData
         ScriptEnvironment.AddNodeAssembly(typeof(FluidModuleData).Assembly);
         FluidCatalog.Register();
         FluidCoupling.Register();
+        // before the store is read, so the first sign in carries the stick mode into that account's set
+        FluidAccountSync.Register();
     }
 
-    // The core's scan registers enums under the same lower-first names later; one name for one type twice is a
-    // no-op there, so the order never matters. A clash with another type of the same name is a real problem.
+    // the core's scan registers the same lower-first names later, same name same type twice is a no-op so order
+    // doesnt matter
+    // a clash with a different type under the same name is a proper problem
     private static void RegisterEnum(string name, Type type)
     {
         try

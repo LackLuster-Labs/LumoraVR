@@ -9,9 +9,6 @@ using Lumora.Script;
 
 namespace Lumora.Fluids;
 
-// How firmly a person's foot or hand is held, 0 to 1, how many strands run off it now and how many have snapped, from
-// the limbs they publish themselves. Part None takes the most stuck of both feet and hands and adds up their strands
-// and snaps; a part that is not a foot or a hand reads as nothing.
 [Node("Physics/Fluids/Fluid Stuck On", Capability.UsersRead, Description = "Reads how firmly fluid holds a hand or foot, plus its current strand and snapped-strand counts.")]
 public sealed class FluidStuckOn : ReadNode
 {

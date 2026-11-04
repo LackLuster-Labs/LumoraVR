@@ -6,7 +6,7 @@ using Lumora.Core;
 
 namespace Lumora.Fluids;
 
-// Only the focused world's wearer can pulse this machine's controllers. The controller applies the user's strength. -xlinka
+// only the focused world's wearer pulses this machine's controllers, the controller applies the user's strength -xlinka
 public sealed class FluidHaptics
 {
     private readonly FluidSpace _space;

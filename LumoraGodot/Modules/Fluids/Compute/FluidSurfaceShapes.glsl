@@ -1,9 +1,9 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Classify branches, resolve their planes, measure support, reserve owned links, then finalize volume.
-// Every stage has a dispatch barrier. Neighbour reads never overlap writes to their source fields. -xlinka
-// Include stamp 1.
+// stages = classify branches, resolve their planes, measure support, reserve owned links, finalize volume
+// dispatch barrier between every stage so neighbour reads never overlap writes to their source fields -xlinka
+// include stamp 1
 #[compute]
 #version 450
 
@@ -41,7 +41,7 @@ bool resolvedLink(uint a, uint b)
     if ((surfaceShapes[a].state.x & surfaceShapes[b].state.x & FLUID_SURF_SHAPE_FILM) == 0u) return false;
     FluidSurfaceShape shapeA = fluidSurfSupportedShape(a);
     FluidSurfaceShape shapeB = fluidSurfSupportedShape(b);
-    // Final volume allocation can shrink the normal, but not below its sampling radius or change its peak. -xlinka
+    // final volume allocation can shrink the normal but not below its sampling radius and cant change its peak -xlinka
     float heightA = min(shapeA.radius.z, 2.0 * sp.cellSize);
     float heightB = min(shapeB.radius.z, 2.0 * sp.cellSize);
     shapeA.weight *= heightA / shapeA.radius.z;
@@ -53,7 +53,7 @@ bool resolvedLink(uint a, uint b)
     {
         vec3 position = mix(shapeA.centre, shapeB.centre, float(step) * 0.25);
         vec2 after = vec2(fluidSurfShapeWeight(shapeA, position), fluidSurfShapeWeight(shapeB, position));
-        // Each ellipsoid's minimum along a line lies at an interval endpoint; their sum is a lower bound. -xlinka
+        // each ellipsoids minimum along a line sits at an interval endpoint so their sum is a lower bound -xlinka
         vec2 lower = min(before, after);
         if (lower.x + lower.y < sp.iso * 1.1) return false;
         before = after;
@@ -130,7 +130,7 @@ void main()
                     || (surfaceShapes[other].state.x & FLUID_SURF_SHAPE_FIELD) == 0u) continue;
                 density += fluidSurfShapeWeight(fluidSurfShape(other, particles[other]), centre);
             }
-            // Retain the integral and in-plane area while resolving the normal of a sparse sheet. -xlinka
+            // keeps the integral and in-plane area while resolving a sparse sheet's normal -xlinka
             factor = clamp(density / max(2.0 * sp.iso, 1e-6), 1e-4, 1.0);
         }
         surfaceShapes[i].state.z = floatBitsToUint(factor);

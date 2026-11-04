@@ -3,7 +3,7 @@
 
 namespace Lumora.Fluids;
 
-// An entry on the keeper's report ring. Packed into ints, so only append.
+// packed into ints so append only
 public enum FluidReportKind
 {
     Cell = 0,

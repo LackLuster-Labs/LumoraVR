@@ -6,10 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// The presets' physical values, in SI units (lengths in metres here; the component shows MinThread and StickDistance
-// in mm). Spacing is the High tier's. A row is a float[] indexed by the Field constants, the same shape
-// FluidSubstanceParams derives the solver's coefficients from, so a test can build a substance without a world.
-// -xlinka
+// SI units, lengths in metres, the component shows MinThread and StickDistance in mm. Spacing is the High tiers -xlinka
 public static class FluidPresetTable
 {
     public const int Spacing = 0;
@@ -34,15 +31,15 @@ public static class FluidPresetTable
     public const int Traction = 19;
     public const int FootGrip = 20;
     public const int MaxSpeed = 21;
-    // not a preset column: the component's own dial, which picking a preset leaves alone
+    // not a preset column, its the components own dial which picking a preset leaves alone
     public const int Friction = 22;
     public const int Fields = 23;
 
     public const float DefaultFriction = 0.2f;
 
-    // Where the table says n/a: no strands means no tear (the slider's top), no stickiness means no stick time, and
-    // water washes out completely. Water dries in 80 s, not 2.4's 900: by the lead's call a water coat is gone in
-    // 2-5 minutes, and at 80 s a 1 mL coat is under 0.05 mL in 4.
+    // table n/a values, no strands = no tear at the slider top, no stickiness = no stick time, water washes out
+    // completely
+    // water dries in 80 s, a coat has to go in 2-5 minutes and at 80 s a 1 mL coat is under 0.05 mL in 4
     private static readonly float[][] Rows =
     {
         // Custom starts from water
@@ -63,25 +60,26 @@ public static class FluidPresetTable
         new[] { 0.012f, 1700f, 20f, 0.4f, 150f, 2000f, 0f, 0.5f, 0.001f, 0.06f, 0.5f, 0.6f, 150f, 0.002f, 0.2f, 1200f, 0f, 0.8f, 0.2f, 0.5f, 0.3f, 3f, DefaultFriction },
     };
 
-    // Each preset's colour, which Apply writes into the substance's Tint: the renderer's FluidMaterial.Tint defaults to
-    // white and multiplies, so the colour comes from here. Only rgb is drawn. In FluidPreset order.
+    // per-preset colour, Apply writes it into the substance's Tint. FluidMaterial.Tint defaults to white and
+    // multiplies, so colour comes from here
+    // only rgb is drawn. FluidPreset order
     private static readonly colorHDR[] Tints =
     {
         // Custom starts from water
         new(0.85f, 0.93f, 1.00f, 1f),
-        // Water: clear with a faint blue
+        // Water, clear with a faint blue
         new(0.85f, 0.93f, 1.00f, 1f),
-        // Oil: dark amber
+        // Oil, dark amber
         new(0.30f, 0.17f, 0.03f, 1f),
-        // Paint: a bright red to start from
+        // Paint, a bright red to start from
         new(0.90f, 0.14f, 0.11f, 1f),
-        // Honey: amber
+        // Honey, amber
         new(0.85f, 0.50f, 0.08f, 1f),
-        // Slime: green
+        // Slime, green
         new(0.35f, 0.85f, 0.20f, 1f),
-        // Glue: off-white
+        // Glue, off-white
         new(0.93f, 0.92f, 0.86f, 1f),
-        // Mud: brown
+        // Mud, brown
         new(0.33f, 0.22f, 0.13f, 1f),
     };
 
@@ -130,7 +128,7 @@ public static class FluidPresetTable
         substance.Tint.Value = TintOf(preset);
     }
 
-    // The component's current fields as a row, in the same units as the table.
+    // current component fields as a row, same units as the table
     public static void Read(FluidSubstance substance, Span<float> row)
     {
         if (row.Length < Fields)

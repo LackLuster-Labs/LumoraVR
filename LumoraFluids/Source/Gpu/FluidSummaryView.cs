@@ -7,10 +7,8 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Fluids;
 
-// A summary as it came back from the GPU, two frames after the frame it describes (Header.Frame says which). A
-// view over a pooled buffer: read it in the update that took it, then hand it back. Each section is clamped to
-// its capacity and to the bytes that arrived, so a short or garbled read yields fewer records, never an
-// exception. -xlinka
+// two frames after its frame, Header.Frame. pooled buffer so read it in the update that took it then hand it back
+// sections clamp to capacity and arrived bytes, a short or garbled read yields fewer records never an exception -xlinka
 public readonly struct FluidSummaryView
 {
     public FluidSummaryView(byte[] buffer, int length)

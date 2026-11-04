@@ -8,12 +8,9 @@ using Godot;
 
 namespace Lumora.Fluids.Hooks;
 
-// The solver's buffers on the injected device, one per binding of FluidKernels.glsli's table (the numbers below are
-// the same). Hot arrays keep a buffer each: the render graph tracks whole buffers, so packing two arrays into one
-// would serialize kernels that never touch the same bytes.
-//
-// Per particle buffers grow by doubling and copy what they held; input buffers grow to the next power of two the
-// first time a frame needs more. Either bumps Version, and the uniform sets rebuild on the next record. -xlinka
+// hot arrays keep a buffer each since the render graph tracks whole buffers and packing two serializes unrelated
+// kernels, cheers godot
+// growth bumps Version, uniform sets rebuild on the next record. binding numbers match FluidKernels.glsli -xlinka
 public sealed class FluidGpuBuffers
 {
     public const int Particles = 0;
@@ -81,7 +78,7 @@ public sealed class FluidGpuBuffers
 
     public int BondSlots { get; private set; }
 
-    // largest hash table the grid buffer holds; the frame picks its own table up to this
+    // largest hash table the grid buffer holds, the frame picks its own table up to this
     public int GridTableMax { get; private set; }
 
     public bool Created => Capacity > 0;
@@ -90,7 +87,7 @@ public sealed class FluidGpuBuffers
 
     public uint SizeOf(int binding) => _sizes[binding];
 
-    // Requested buffer bytes, excluding driver bookkeeping and shared shader pipelines. -xlinka
+    // requested buffer bytes, excludes driver bookkeeping and shared shader pipelines -xlinka
     public long AllocatedBytes
     {
         get
@@ -102,7 +99,7 @@ public sealed class FluidGpuBuffers
         }
     }
 
-    // Dispatch width and integer buffer addressing are hardware/format boundaries, not quality budgets. -xlinka
+    // dispatch width and integer buffer addressing are hardware/format limits, not quality budgets -xlinka
     public int MaxCapacity
     {
         get
@@ -119,7 +116,7 @@ public sealed class FluidGpuBuffers
     public static int GridTableFor(int particles)
     {
         int t = FluidConstants.MinGridTable;
-        // The dead bucket is an extra cell; doubling must leave room for its scan block. -xlinka
+        // dead bucket is an extra cell, doubling must leave room for its scan block -xlinka
         while (t < 2L * particles && 4L * t + 1 <= (long)FluidConstants.MaxScanBlocks * FluidConstants.ScanBlock)
             t <<= 1;
         return t;
@@ -127,7 +124,7 @@ public sealed class FluidGpuBuffers
 
     public static uint GridBytes(int table) => (uint)((2 * table + 1 + FluidConstants.MaxScanBlocks) * FluidGridCell.Size);
 
-    // Bytes the per particle buffers take at a capacity; what the budget and the growth limit read.
+    // bytes of the per particle buffers at a capacity, read by the budget and the growth limit
     public static long ParticleBytes(int capacity, int bondSlots, int listCapacity)
         => (long)capacity * (2 * FluidParticle.Size + 4 * 4 + bondSlots * FluidBond.Size + FluidAnchor.Size + FluidAccumulator.Size
             + 16 * FluidConstants.SlotVec4s + 16 * FluidConstants.AuxVec4s + 4 * FluidConstants.ByIdWords + 4)
@@ -186,8 +183,8 @@ public sealed class FluidGpuBuffers
         Version++;
     }
 
-    // Per particle arrays at a capacity. With an old set it copies what the old held and starts the new ids' state
-    // the way a fresh buffer starts it (id to slot and the per id scratch all FluidLayout.None).
+    // per particle arrays at a capacity. with an old set it copies the old contents and starts new ids like a fresh
+    // buffer, id to slot and per id scratch all FluidLayout.None
     private void MakeParticleBuffers(int n, Rid[]? old)
     {
         uint none = FluidLayout.None;
@@ -213,7 +210,7 @@ public sealed class FluidGpuBuffers
             bonds[i].Partner = FluidLayout.None;
     }
 
-    // The fresh free stack holds every id with 0 on top: popped first, so a new world's ids start at 0.
+    // fresh free stack holds every id with 0 on top, popped first so a new world's ids start at 0
     private static void FreeInit(byte[] bytes)
     {
         var ids = MemoryMarshal.Cast<byte, uint>(bytes.AsSpan());
@@ -244,8 +241,7 @@ public sealed class FluidGpuBuffers
         _sizes[binding] = bytes;
     }
 
-    // Doubles the per particle buffers, keeping every byte they held. The free stack's new ids are pushed by the
-    // commands kernel's growth pass (FluidGpuStep), on the GPU, where the stack's count lives.
+    // free stack's new ids get pushed on the GPU by the commands kernel's growth pass in FluidGpuStep
     public void Grow(int capacity)
     {
         if (capacity <= Capacity)
@@ -274,7 +270,7 @@ public sealed class FluidGpuBuffers
         }
         catch
         {
-            // Failed growth leaves the existing simulation usable and releases only the attempted buffers. -xlinka
+            // failed growth keeps the existing sim usable, only frees the attempted buffers -xlinka
             for (int i = 0; i < Count; i++)
             {
                 if (_rids[i] != old[i] && _rids[i].IsValid) Device.FreeRid(_rids[i]);
@@ -309,7 +305,7 @@ public sealed class FluidGpuBuffers
             Device.FreeRid(previous);
     }
 
-    // An input buffer big enough for this frame; false when it had to be made again.
+    // false when the buffer had to be remade
     public bool EnsureInput(int binding, int bytes)
     {
         if (bytes <= _sizes[binding])

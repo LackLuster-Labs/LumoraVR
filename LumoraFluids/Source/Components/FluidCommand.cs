@@ -5,8 +5,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// One entry pair on a system's command ring. a = kind 8 | origin 8 | substance 4, seed, litres, radius (or seconds for
-// a fade); b = point xyz (system local), packed velocity. Origin AnyOrigin acts on every origin. -xlinka
+// entry pair on the command ring. a = kind 8 | origin 8 | substance 4, seed, litres, radius (seconds for a fade)
+// b = point xyz (system local), packed velocity. AnyOrigin acts on every origin -xlinka
 public readonly struct FluidCommand
 {
     public const int AnyOrigin = 255;
@@ -50,8 +50,8 @@ public readonly struct FluidCommand
         b = new int4(FluidRings.Bits(Point.x), FluidRings.Bits(Point.y), FluidRings.Bits(Point.z), FluidRings.PackVelocity(Velocity));
     }
 
-    // The GPU's form of it, for the commands kernel (FluidGpuOp has the field meanings). system is the system's index
-    // in the frame block; particles is how many the emit makes at this machine's spacing.
+    // GPU form for the commands kernel, field meanings in FluidGpuOp. system = index in the frame block, particles =
+    // how many the emit makes at this machine's spacing
     public FluidGpuCommand ToGpu(uint system, uint particles = 0)
     {
         var c = new FluidGpuCommand { System = system, Seed = (uint)Seed };
@@ -92,7 +92,7 @@ public readonly struct FluidCommand
                 c.Op = (uint)FluidGpuOp.Settle;
                 break;
             default:
-                // Epoch is read on the world thread (drop the unanchored bulk and reseed from cells), not a kernel op.
+                // Epoch gets handled on the world thread, drop the unanchored bulk and reseed from cells, not a kernel op
                 c.Op = (uint)FluidGpuOp.None;
                 break;
         }

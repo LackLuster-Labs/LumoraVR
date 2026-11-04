@@ -1,9 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Reading one brick's field slot, for the nets and the smoothing pass. Include after the kernel has declared
-// its params, field, bricks, brick chunks and mesh buffers, and set fieldBase to the slot's first int. Positions
-// here are in fine cells from the brick's node 0. -xlinka
+// Include after declaring params/field/brick/chunk/mesh buffers and setting fieldBase to the slot first int. Positions are fine-cell coordinates from brick node 0.
 
 #ifndef FLUID_SURFACE_FIELD_GLSLI
 #define FLUID_SURFACE_FIELD_GLSLI
@@ -15,7 +13,7 @@ float fieldNode(ivec3 n)
     return float(field[fieldBase + fluidFieldNode(n)]) / sp.fieldScale;
 }
 
-// Central differences at a node -1..8.
+// central differences at a node -1..8
 vec3 fieldGradientAt(ivec3 n)
 {
     return 0.5 * vec3(
@@ -40,7 +38,7 @@ float fieldSample(vec3 p)
     return mix(mix(mix(c000, c100, f.x), mix(c010, c110, f.x), f.y), mix(mix(c001, c101, f.x), mix(c011, c111, f.x), f.y), f.z);
 }
 
-// The gradient at a point, blended from the central differences at the eight corners around it.
+// gradient at a point, blended from the central differences at the eight corners around it
 vec3 fieldGradient(vec3 p)
 {
     p = clamp(p, vec3(-1.0), vec3(8.0 - 1e-4));
@@ -56,7 +54,7 @@ vec3 fieldGradient(vec3 p)
     return g;
 }
 
-// The gradient of the trilinear field inside one coarse cell (corners 2 fine cells apart), for the 2x extraction.
+// gradient of the trilinear field inside one coarse cell (corners 2 fine cells apart), for the 2x extraction
 vec3 fieldGradientCoarse(ivec3 cell, vec3 p)
 {
     vec3 f = clamp(p * 0.5 - vec3(cell), vec3(0.0), vec3(1.0));
@@ -69,7 +67,7 @@ vec3 fieldGradientCoarse(ivec3 cell, vec3 p)
     return vec3(gx, gy, gz);
 }
 
-// The attributes at a point: weight, then tint, speed, wetness and strandness as weighted sums.
+// attributes at a point, weight then tint, speed, wetness and strandness as weighted sums
 void fieldAttributes(vec3 p, out vec3 tint, out float speed, out float wetness, out float strand)
 {
     vec3 a = clamp((p + 2.0) * 0.5, vec3(0.0), vec3(float(FLUID_ATTR_DIM - 1)));
@@ -101,11 +99,7 @@ void fieldAttributes(vec3 p, out vec3 tint, out float speed, out float wetness, 
     strand = clamp(sum[6] * inv, 0.0, 1.0);
 }
 
-// How deep the fluid goes under a surface point, in metres, from a short march along the inward normal: a drop, a
-// stream or a film comes out at its own thickness. A march that stays in the brick's field and finds no bottom
-// within 4 steps writes FLUID_SURF_DEEP: the fluid is deep there, and a liquid reads its depth from the scene
-// behind instead. Leaving the field also means unknown depth; a brick boundary is not the liquid's bottom.
-// Shaders decode the marker before interpolation and bound the fallback when the scene is far away. -xlinka
+// Four-step inward march returns FLUID_SURF_DEEP if no bottom is found or the field ends. Decode before interpolation; bound scene-depth fallback.
 #define FLUID_SURF_DEEP 1.0
 float fieldThickness(vec3 p, vec3 outward, float stepCells, int steps)
 {
@@ -120,7 +114,7 @@ float fieldThickness(vec3 p, vec3 outward, float stepCells, int steps)
     return FLUID_SURF_DEEP;
 }
 
-// Read the sampled-to-physical map in cell units. Constant-plane patches reproduce an affine map. -xlinka
+// reads the sampled-to-physical map in cell units. constant-plane patches reproduce an affine map -xlinka
 vec3 fieldDisplacement(vec3 p)
 {
     vec3 a = clamp((p + 2.0) * 0.5, vec3(0.0), vec3(float(FLUID_ATTR_DIM - 1)));
@@ -189,17 +183,17 @@ vec3 fieldSampleGradient(vec3 p)
         mix(mix(c[4] - c[0], c[5] - c[1], f.x), mix(c[6] - c[2], c[7] - c[3], f.x), f.y));
 }
 
-// Writes the finished vertex: renderer-local position, outward normal, tint and CUSTOM0 (thickness in metres, or
-// FLUID_SURF_DEEP, speed in m/s, wetness, strandness). The position comes from the grid-wide cell coordinate, an
-// integer cell plus the same fraction in both bricks of a seam, so the two copies of a seam vertex are the same
-// bits; p is the same point in this brick's cells, for reading the field.
+// writes the finished vertex, renderer-local position, outward normal, tint and CUSTOM0 = thickness in metres or
+// FLUID_SURF_DEEP, speed in m/s, wetness, strandness
+// position comes from the grid-wide cell coordinate, an integer cell plus the same fraction in both bricks of a seam,
+// so both copies of a seam vertex are the same bits. p is the same point in this bricks cells, for reading the field
 void fieldWriteVertex(uint globalVertex, vec3 gridCells, vec3 p, vec3 outward, vec3 cell, float stepCells)
 {
     bool mapped = fieldHasMap(p);
     mat3 map = mat3(1.0);
     if (mapped)
     {
-        // Smoothing must not average opposite sheet faces into one another. Return to its sampled iso first. -xlinka
+        // smoothing must not average opposite sheet faces into each other, go back to the sampled iso first -xlinka
         vec3 before = p;
         p = clamp(p, cell, cell + stepCells);
         for (uint iteration = 0u; iteration < 3u; iteration++)

@@ -7,9 +7,6 @@ using Lumora.Script;
 
 namespace Lumora.Fluids;
 
-// A person's own choice of what fluid may do to them, so a game can respect it: Sticky lets strands and coat hold,
-// Wet allows only a light coat, Off lets fluid do nothing but part around them. Sticky for anyone it cannot see or
-// who has not said.
 [Node("Physics/Fluids/Fluid Stick Mode", Capability.UsersRead, Description = "Reads whether a person allows sticky fluid, only a wet coating, or no fluid interaction.")]
 public sealed class FluidStickModeOf : ReadNode
 {

@@ -6,9 +6,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A collision proxy in bone space: a capsule (A.xyz, B.xyz, radius in A.w), a box (centre A.xyz, half sizes B.xyz
-// along the bone's axes) or a sphere (A.xyz, A.w).
-// std430, 48 B; FluidLayout.glsli declares the same bytes.
+// collision proxy in bone space. capsule = A.xyz, B.xyz, radius in A.w. box = centre A.xyz, half sizes B.xyz along
+// the bone axes. sphere = A.xyz, A.w
+// std430, 48 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidProxyRecord
 {
