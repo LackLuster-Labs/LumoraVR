@@ -6,10 +6,6 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Core.Math;
 
-/// <summary>
-/// A 4-component integer vector.
-/// Used for bone indices in skeletal animation (4 bones per vertex).
-/// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct int4 : IEquatable<int4>
 {

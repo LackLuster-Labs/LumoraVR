@@ -7,12 +7,14 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Phos;
 
-// Not a PhosShape: every other generator here bakes its topology once and then only moves vertices,
-// but a hull's vertex and triangle counts fall out of the input, so there is nothing stable to bake.
-// This rebuilds the mesh outright each time instead of pretending otherwise. -xlinka
+// not a PhosShape, the other generators bake topology once and only move vertices but a hulls counts depend on the
+// input so this rebuilds the mesh every time -xlinka
 public static class PhosConvexHull
 {
-    // Returns what the solver made of the input, so a caller can tell an empty result from a flat one.
+    // per thread and reused, the solver fills them fresh every build
+    [ThreadStatic] private static List<float3>? _hullPoints;
+    [ThreadStatic] private static List<int>? _hullIndices;
+
     public static ConvexHullSolver.Result Build(
         PhosMesh mesh,
         IReadOnlyList<float3> points,
@@ -23,8 +25,8 @@ public static class PhosConvexHull
     {
         mesh.Clear();
 
-        var hullPoints = new List<float3>();
-        var hullIndices = new List<int>();
+        var hullPoints = _hullPoints ??= new List<float3>();
+        var hullIndices = _hullIndices ??= new List<int>();
         ConvexHullSolver.Result result = ConvexHullSolver.Solve(points, minPointDistance, hullPoints, hullIndices);
 
         if (hullIndices.Count == 0)
@@ -66,9 +68,8 @@ public static class PhosConvexHull
         for (int i = 0; i < hullPoints.Count; i++)
         {
             float3 p = hullPoints[i];
-            // Away from the centroid is the only normal a shared hull vertex can have. It is not the
-            // averaged face normal, but on a convex body the two only diverge where the hull is very
-            // lopsided, and this needs no adjacency to compute.
+            // normal = away from the centroid. not the averaged face normal, but on a convex body they only diverge
+            // on a very lopsided hull, and this needs no adjacency
             float3 dir = (p - centroid).Normalized;
             if (dir.LengthSquared < 0.5f)
                 dir = float3.Up;
@@ -80,8 +81,7 @@ public static class PhosConvexHull
         for (int t = 0; t < triangleCount; t++)
         {
             PhosTriangle triangle = submesh.AddTriangle();
-            // The solver winds triangles counter-clockwise seen from outside; the engine's front face
-            // is the other way round, so two corners swap.
+            // solver winds CCW seen from outside, our front face is the other way, so swap two corners
             submesh.SetTriangle(
                 triangle.IndexUnsafe,
                 first + hullIndices[t * 3],
@@ -134,8 +134,8 @@ public static class PhosConvexHull
         t = t.Normalized;
         mesh.RawTangents[index] = new float4(t.x, t.y, t.z, 1f);
 
-        // Spherical wrap off the direction from the centre. A hull has no natural unwrap, and this at
-        // least gives a continuous, predictable one for tri-planar-free texturing.
+        // spherical wrap off the direction from the centre. a hull has no natural unwrap, this at least is continuous
+        // and predictable
         float u = MathF.Atan2(uvDirection.z, uvDirection.x) / (MathF.PI * 2f) + 0.5f;
         float v = MathF.Asin(System.Math.Clamp(uvDirection.y, -1f, 1f)) / MathF.PI + 0.5f;
         mesh.RawUV0s[index] = new float2(u * uvScale.x, v * uvScale.y);

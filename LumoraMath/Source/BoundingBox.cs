@@ -3,19 +3,11 @@
 
 namespace Lumora.Core.Math;
 
-/// <summary>
-/// Axis-aligned bounding box (AABB).
-/// Stores minimum and maximum points.
-/// </summary>
 public struct BoundingBox : System.IEquatable<BoundingBox>
 {
-    /// <summary>Minimum point of the bounding box</summary>
     public float3 Min;
 
-    /// <summary>Maximum point of the bounding box</summary>
     public float3 Max;
-
-    // Constructors
 
     public BoundingBox(float3 min, float3 max)
     {
@@ -23,27 +15,20 @@ public struct BoundingBox : System.IEquatable<BoundingBox>
         Max = max;
     }
 
-    // Properties
-
-    /// <summary>Center of the bounding box</summary>
     public float3 Center => (Min + Max) * 0.5f;
 
-    /// <summary>Size of the bounding box</summary>
     public float3 Size => Max - Min;
 
-    /// <summary>Half extents of the bounding box</summary>
     public float3 Extents => Size * 0.5f;
 
-    // Holds nothing: the box MakeEmpty leaves, which the first point or box encapsulated fills exactly.
+    // same as MakeEmpty, the first point or box encapsulated fills it exactly
     public static BoundingBox Empty => new(
         new float3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity),
         new float3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity));
 
-    // Min past max on some axis, so no point is inside.
     public bool IsEmpty => Min.x > Max.x || Min.y > Max.y || Min.z > Max.z;
 
-    // The box around this one carried through an affine matrix: the centre moved as a point, the extents
-    // by the absolute rotation and scale. The bottom row is not read. An empty box stays empty.
+    // centre moves as a point, extents by the absolute rotation and scale. bottom row not read, empty stays empty
     public BoundingBox Transformed(in float4x4 matrix)
     {
         if (IsEmpty)
@@ -61,20 +46,12 @@ public struct BoundingBox : System.IEquatable<BoundingBox>
         return new BoundingBox(moved - reach, moved + reach);
     }
 
-    // Methods
-
-    /// <summary>
-    /// Make the bounding box empty (inverted min/max).
-    /// </summary>
     public void MakeEmpty()
     {
         Min = new float3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
         Max = new float3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
     }
 
-    /// <summary>
-    /// Expand the bounding box to include a point.
-    /// </summary>
     public void Encapsulate(float3 point)
     {
         Min = new float3(
@@ -89,9 +66,6 @@ public struct BoundingBox : System.IEquatable<BoundingBox>
         );
     }
 
-    /// <summary>
-    /// Expand the bounding box to include another bounding box.
-    /// </summary>
     public void Encapsulate(BoundingBox other)
     {
         Min = new float3(
@@ -106,9 +80,6 @@ public struct BoundingBox : System.IEquatable<BoundingBox>
         );
     }
 
-    /// <summary>
-    /// Check if a point is inside the bounding box.
-    /// </summary>
     public bool Contains(float3 point)
     {
         return point.x >= Min.x && point.x <= Max.x &&
@@ -116,9 +87,6 @@ public struct BoundingBox : System.IEquatable<BoundingBox>
                point.z >= Min.z && point.z <= Max.z;
     }
 
-    /// <summary>
-    /// Check if this bounding box intersects another.
-    /// </summary>
     public bool Intersects(BoundingBox other)
     {
         return !(Max.x < other.Min.x || Min.x > other.Max.x ||
@@ -126,8 +94,8 @@ public struct BoundingBox : System.IEquatable<BoundingBox>
                  Max.z < other.Min.z || Min.z > other.Max.z);
     }
 
-    // Without it every write of a box field compared the two through reflection, boxing both: a tenth of the
-    // time it took to copy a slot holding one.
+    // without IEquatable every box field write compares through reflection and boxes both, a tenth of the time
+    // copying a slot with one took. thanks .NET
     public bool Equals(BoundingBox other) => Min.Equals(other.Min) && Max.Equals(other.Max);
 
     public override bool Equals(object? obj) => obj is BoundingBox other && Equals(other);

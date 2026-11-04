@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Core.Math;
 
-// A 3x3 matrix, column-major like float4x4: a rotation and scale with no translation.
+// column-major like float4x4, rotation and scale, no translation
 [StructLayout(LayoutKind.Sequential)]
 public struct float3x3 : IEquatable<float3x3>
 {
@@ -53,7 +53,7 @@ public struct float3x3 : IEquatable<float3x3>
 
     public float Determinant => float3.Dot(c0, float3.Cross(c1, c2));
 
-    // A singular matrix inverts to zero rather than to infinities.
+    // singular inverts to zero, not infinities
     public float3x3 Inverse
     {
         get
@@ -83,8 +83,8 @@ public struct float3x3 : IEquatable<float3x3>
     public static float3x3 Scale(float3 scale)
         => new(new float3(scale.x, 0f, 0f), new float3(0f, scale.y, 0f), new float3(0f, 0f, scale.z));
 
-    // Rotation and scale such that FromRotation(rotation) * Scale(scale) gives the matrix back when it has
-    // no shear. Scale is each column's length, x taken negative when the matrix mirrors.
+    // FromRotation(rotation) * Scale(scale) rebuilds the matrix when it has no shear. scale is each column's length,
+    // x negative when it mirrors
     public void Decompose(out floatQ rotation, out float3 scale)
     {
         scale = new float3(c0.Length, c1.Length, c2.Length);
@@ -93,10 +93,6 @@ public struct float3x3 : IEquatable<float3x3>
         rotation = ToRotation();
     }
 
-    // The rotation part as a unit quaternion. The columns are squared up first, z kept and y made square
-    // to it, so scale and shear drop out; a mirroring matrix is read with x flipped, the flip Decompose
-    // hands the x scale. An axis of zero length is made from the ones that are left, and a zero matrix is
-    // no rotation at all. -xlinka
     public floatQ ToRotation()
     {
         const float tiny = 1e-20f;
@@ -124,7 +120,7 @@ public struct float3x3 : IEquatable<float3x3>
         up = up.Normalized;
         var right = float3.Cross(up, forward);
 
-        // Read off the largest of w, x, y and z first, so nothing is divided by a number near zero.
+        // read the largest of w, x, y, z first so nothing divides by near zero
         float m00 = right.x, m11 = up.y, m22 = forward.z;
         float trace = m00 + m11 + m22;
         floatQ q;

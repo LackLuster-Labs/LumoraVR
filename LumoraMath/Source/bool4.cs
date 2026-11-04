@@ -6,7 +6,6 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Core.Math;
 
-// Four flags, one per component: what a per-component compare of two float4s or colors gives back.
 [StructLayout(LayoutKind.Sequential)]
 public struct bool4 : IEquatable<bool4>
 {

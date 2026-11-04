@@ -29,10 +29,6 @@ public struct FloatCurveKey
     }
 }
 
-// Piecewise-linear colour ramp sampled by position. Keys are kept sorted on write so sampling is a
-// straight scan with no per-sample sorting; with the handful of stops a gradient normally carries, a
-// linear scan beats a binary search. Sampling outside the key range clamps to the end stops rather
-// than extrapolating, so a gradient can never produce colours nobody authored. -xlinka
 public sealed class ColorGradient
 {
     private ColorGradientKey[] _keys = Array.Empty<ColorGradientKey>();
@@ -45,7 +41,7 @@ public sealed class ColorGradient
 
     public ColorGradientKey GetKey(int index) => _keys[index];
 
-    // input is copied and sorted; the caller's array is not retained
+    // input is copied and sorted, the callers array isnt kept
     public void SetKeys(ReadOnlySpan<ColorGradientKey> keys)
     {
         var copy = new ColorGradientKey[keys.Length];
@@ -81,8 +77,7 @@ public sealed class ColorGradient
     }
 }
 
-// Piecewise-linear scalar curve, same shape and clamping rules as ColorGradient. Used for alpha and
-// size envelopes over a particle's lifetime.
+// piecewise-linear, same shape and clamping rules as ColorGradient. alpha and size over a particle's lifetime
 public sealed class FloatCurve
 {
     private FloatCurveKey[] _keys = Array.Empty<FloatCurveKey>();

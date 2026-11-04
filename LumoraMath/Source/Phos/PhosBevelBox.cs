@@ -6,19 +6,10 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Phos;
 
-// Flat faces with rounded edges and corners, which is what makes a box catch a highlight along its
-// edges instead of reading as a flat-shaded slab.
-//
-// Built as a sphere of radius Bevel whose vertices are pushed out to the eight corners of the inner
-// box: every surface point of a rounded box is a sphere point offset by one of eight corner vectors,
-// so one latitude/longitude grid produces the corners, the twelve edge rounds and the four side faces
-// at once. The trick is the seams. Each of the four longitude quadrants and each of the two latitude
-// hemispheres ends with a duplicated row or column carrying the neighbouring octant's offset, and the
-// flat side faces are exactly the bands between those duplicates.
-//
-// The two poles are the exception: a flat top and bottom face need a 2D patch, and a pole is a single
-// point in the grid, so those two get a centre vertex and a fan like a cylinder cap. Fan triangles
-// between columns that share an octant come out zero-area and cost nothing. -xlinka
+// sphere of radius Bevel with vertices pushed to the inner box's eight corners, one grid gives corners, edges and
+// sides
+// quadrants and hemispheres end in a duplicate row or column holding the next octant's offset, sides lie between
+// poles get a centre vertex and fan for the flat top and bottom, fans between same-octant columns are zero-area -xlinka
 public class PhosBevelBox : PhosShape
 {
     public const int MaxBevelSegments = 16;
@@ -41,14 +32,12 @@ public class PhosBevelBox : PhosShape
     private readonly int _totalVertices;
     private readonly int _totalTriangles;
 
-    // Per-column longitude and the octant sign it belongs to; per-row latitude and its sign.
+    // per column longitude and octant sign, per row latitude and sign
     private readonly float[] _colAngle;
     private readonly float[] _colSignX;
     private readonly float[] _colSignZ;
     private readonly float[] _rowAngle;
     private readonly float[] _rowSignY;
-
-    // Constructors
 
     public PhosBevelBox(PhosTriangleSubmesh submesh, int bevelSegments = 3) : base(submesh.Mesh)
     {
@@ -97,8 +86,8 @@ public class PhosBevelBox : PhosShape
         int c = 0;
         for (int q = 0; q < 4; q++)
         {
-            // Quadrant 0 spans +X+Z, 1 spans -X+Z, 2 spans -X-Z, 3 spans +X-Z. Both ends of every
-            // quadrant are written, so each quadrant boundary gets two columns with different signs.
+            // quadrant 0 = +X+Z, 1 = -X+Z, 2 = -X-Z, 3 = +X-Z. both ends of every quadrant are written so each
+            // boundary gets two columns with different signs
             float sx = (q == 0 || q == 3) ? 1f : -1f;
             float sz = (q == 0 || q == 1) ? 1f : -1f;
             for (int k = 0; k <= bs; k++)
@@ -109,8 +98,7 @@ public class PhosBevelBox : PhosShape
                 c++;
             }
         }
-        // Closing column: same place as the last quadrant's end, first quadrant's octant. The band
-        // between the two is the +X face.
+        // closing column at the last quadrants end, in the first quadrants octant. the band between them is the +X face
         _colAngle[c] = MathF.PI * 2f;
         _colSignX[c] = 1f;
         _colSignZ[c] = 1f;

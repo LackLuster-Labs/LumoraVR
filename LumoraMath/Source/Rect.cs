@@ -5,9 +5,7 @@ using System;
 
 namespace Lumora.Core.Math;
 
-/// <summary>
-/// Axis-aligned 2D rectangle. Position is bottom-left corner (xMin, yMin).
-/// </summary>
+// position is the bottom-left corner
 public struct Rect : IEquatable<Rect>
 {
     public float x;
@@ -90,10 +88,7 @@ public struct Rect : IEquatable<Rect>
             && yMin < other.yMax && yMax > other.yMin;
     }
 
-    /// <summary>
-    /// True if this rect fully contains <paramref name="other"/> (every edge of other is at or inside this).
-    /// A clip rect that encloses a graphic's bounds discards nothing, so the clip can be skipped for it.
-    /// </summary>
+    // a clip rect enclosing a graphic's bounds discards nothing, so the clip can be skipped
     public bool Encloses(in Rect other)
     {
         return xMin <= other.xMin && yMin <= other.yMin
@@ -113,10 +108,7 @@ public struct Rect : IEquatable<Rect>
     public static Rect FromMinMax(in float2 min, in float2 max)
         => new Rect(min.x, min.y, max.x - min.x, max.y - min.y);
 
-    /// <summary>
-    /// Returns the smallest rect containing both this rect and <paramref name="other"/>. An empty/degenerate
-    /// rect counts as "nothing" so it doesn't drag the union toward the origin (e.g. a collapsed UI element).
-    /// </summary>
+    // an empty rect counts as nothing so it can't drag the union toward the origin
     public Rect Encapsulate(in Rect other)
     {
         if (IsEmpty) return other;
@@ -128,8 +120,6 @@ public struct Rect : IEquatable<Rect>
         return new Rect(minX, minY, maxX - minX, maxY - minY);
     }
 
-    // Grown just enough to take in a point. Unlike a rect, a point always counts: a rect of no size grows
-    // from where it stands, so points added one by one to a rect made at the first give their bounds.
     public Rect Encapsulate(in float2 point)
     {
         float minX = MathF.Min(MathF.Min(xMin, xMax), point.x);

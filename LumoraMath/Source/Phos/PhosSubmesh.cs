@@ -25,10 +25,10 @@ public abstract class PhosSubmesh
 
     public int IndexCount => Count * IndicesPerElement;
 
-    // The live array, not a copy.
+    // live array, not a copy
     public int[] RawIndices => indices;
 
-    // In primitives, not indices.
+    // in primitives, not indices
     public int Capacity
     {
         get
@@ -91,7 +91,6 @@ public abstract class PhosSubmesh
             EnsureCapacity(LuminaMath.Max(Capacity * 2, Count, 4));
         }
 
-        // Track primitive IDs for removal detection
         if (Mesh.TrackRemovals)
         {
             for (int i = Count - count; i < Count; i++)
@@ -149,8 +148,7 @@ public abstract class PhosSubmesh
         Mesh.EnsureArray(Mesh.TrackRemovals, ref primitiveIDs, capacity, 0);
     }
 
-    // Hands the index array back to the mesh at a Clear and leaves this submesh empty, so a write through a
-    // reference somebody kept fails loudly instead of landing in the next build's indices.
+    // leaves this submesh empty so a write through a kept reference fails loudly, not in the next build's indices
     internal int[] Release()
     {
         var released = indices;
@@ -201,11 +199,11 @@ public abstract class PhosSubmesh
         {
             if (indices[i] >= index && indices[i] < end)
             {
-                indices[i] = -1;  // Mark as invalid
+                indices[i] = -1;
             }
             else if (indices[i] >= end)
             {
-                indices[i] -= count;  // Shift down
+                indices[i] -= count;
             }
         }
     }

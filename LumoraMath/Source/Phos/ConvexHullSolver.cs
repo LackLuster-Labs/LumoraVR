@@ -7,27 +7,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Phos;
 
-// Convex hull of a point cloud. Quickhull: seed a tetrahedron from four extreme points, then keep
-// pulling the point that sticks furthest out of some face onto the hull, deleting every face that
-// point can see and stitching new ones across the resulting horizon.
-//
-// Points are held in per-face conflict lists rather than rescanned every round, so the whole cloud is
-// only visited once at the start and after that the cost tracks the number of points that actually
-// end up on the hull, not the number fed in. That is what makes running it over an imported mesh at
-// full vertex count affordable.
-//
-// The faces the apex can see are found by walking neighbours out from the seed face, not by testing
-// every face against the plane. Those two agree in exact arithmetic, but in floating point a face on
-// the far side of the hull can pass a plane test it has no business passing, and deleting it tears a
-// second hole whose horizon is a separate loop. Stitching two loops onto one apex leaves a surface
-// that is no longer a closed hull, and every later visibility test is then answered against garbage.
-// Walking neighbours cannot leave the region connected to the seed, so the horizon is always a single
-// closed loop. Adjacency is a directed-edge map: each face owns its three edges, and the neighbour
-// across an edge is whoever owns that edge reversed.
-//
-// Everything is measured against an epsilon scaled to the extent of the cloud itself. A fixed epsilon
-// is wrong at both ends: a hull the size of a room would swallow real detail, and one the size of a
-// fingernail would be called degenerate. -xlinka
+// walk neighbours from the seed to keep one closed horizon, independent float plane tests can punch a second bloody hole - xlinka
+// epsilon scales with the point clouds extent - xlinka
 public static class ConvexHullSolver
 {
     public enum Result
@@ -35,18 +16,15 @@ public static class ConvexHullSolver
         // no points, or every point in the same place
         Empty,
 
-        // all points on one line; a line has no surface, so nothing is emitted
+        // all points on one line, no surface, nothing emitted
         Collinear,
 
-        // all points on one plane; the 2D hull is emitted as a single-sided fan
+        // all points on one plane, the 2D hull is emitted as a single-sided fan
         Planar,
 
-        // a closed hull with volume
         Volume
     }
 
-    // A well-formed cloud converges long before this; the guard only exists so a pathological one
-    // cannot spin the frame away.
     private const int MaxIterations = 500000;
 
     private sealed class Face
@@ -65,11 +43,85 @@ public static class ConvexHullSolver
         public float DistanceTo(float3 p) => float3.Dot(Normal, p) - Offset;
     }
 
-    // minPointDistance: points closer together than this are thinned to one before the hull runs.
-    // Cell-based, so it thins reliably rather than guaranteeing an exact minimum separation; 0 or
-    // less picks a tolerance from the size of the cloud.
-    // hullIndices: triangle indices into hullPoints, wound counter-clockwise seen from outside
-    // (right-hand normal points out).
+    // Reuse per-thread hull scratch to avoid per-frame allocations; release oversized one-off buffers beyond KeepScratchPoints. - xlinka
+    private const int KeepScratchPoints = 1024;
+
+    private sealed class Scratch
+    {
+        public readonly HashSet<(long, long, long)> Seen = new();
+        public readonly List<float3> Thinned = new();
+        public readonly Dictionary<long, Face> EdgeOwner = new();
+        public readonly List<Face> Faces = new();
+        public readonly Stack<Face> Spare = new();
+        public readonly Stack<Face> Pending = new();
+        public readonly Stack<Face> Walk = new();
+        public readonly List<Face> Visible = new();
+        public readonly List<int> Orphans = new();
+        public readonly List<long> Horizon = new();
+        public bool[] OnHull = Array.Empty<bool>();
+        public int[] Remap = Array.Empty<int>();
+
+        public void Reset()
+        {
+            Seen.Clear();
+            Thinned.Clear();
+            EdgeOwner.Clear();
+            foreach (var face in Faces)
+                Spare.Push(face);
+            Faces.Clear();
+            Pending.Clear();
+            Walk.Clear();
+            Visible.Clear();
+            Orphans.Clear();
+            Horizon.Clear();
+        }
+
+        public Face Take(int a, int b, int c)
+        {
+            Face face;
+            if (Spare.Count > 0)
+            {
+                face = Spare.Pop();
+                face.Normal = float3.Zero;
+                face.Offset = 0f;
+                face.Dead = false;
+                face.Mark = 0;
+                face.Outside?.Clear();
+                face.Farthest = -1;
+                face.FarthestDistance = 0f;
+            }
+            else
+            {
+                face = new Face();
+            }
+            face.A = a;
+            face.B = b;
+            face.C = c;
+            return face;
+        }
+
+        public bool[] OnHullFor(int count)
+        {
+            if (OnHull.Length < count)
+                OnHull = new bool[count];
+            else
+                Array.Clear(OnHull, 0, count);
+            return OnHull;
+        }
+
+        public int[] RemapFor(int count)
+        {
+            if (Remap.Length < count)
+                Remap = new int[count];
+            Array.Fill(Remap, -1, 0, count);
+            return Remap;
+        }
+    }
+
+    [ThreadStatic] private static Scratch? _scratch;
+
+    // minPointDistance = cell-based thinning, no exact separation. 0 or less picks a tolerance from the cloud size
+    // hullIndices = into hullPoints, counter-clockwise from outside, right-hand normal points out
     public static Result Solve(IReadOnlyList<float3> input, float minPointDistance, List<float3> hullPoints, List<int> hullIndices)
     {
         hullPoints.Clear();
@@ -77,6 +129,22 @@ public static class ConvexHullSolver
 
         if (input == null || input.Count == 0)
             return Result.Empty;
+
+        var scratch = _scratch ??= new Scratch();
+        scratch.Reset();
+        try
+        {
+            return Solve(scratch, input, minPointDistance, hullPoints, hullIndices);
+        }
+        finally
+        {
+            if (input.Count > KeepScratchPoints)
+                _scratch = null;
+        }
+    }
+
+    private static Result Solve(Scratch scratch, IReadOnlyList<float3> input, float minPointDistance, List<float3> hullPoints, List<int> hullIndices)
+    {
 
         float3 min = input[0];
         float3 max = input[0];
@@ -93,7 +161,7 @@ public static class ConvexHullSolver
             return Result.Empty;
 
         float epsilon = System.Math.Max(extent * 1e-5f, 1e-9f);
-        List<float3> points = Thin(input, minPointDistance > 0f ? minPointDistance : extent * 1e-6f);
+        List<float3> points = Thin(input, minPointDistance > 0f ? minPointDistance : extent * 1e-6f, scratch.Seen, scratch.Thinned);
         if (points.Count < 4)
             return SolvePlanarOrLess(points, epsilon, hullPoints, hullIndices);
 
@@ -104,35 +172,36 @@ public static class ConvexHullSolver
                 : degenerate;
         }
 
-        var edgeOwner = new Dictionary<long, Face>(points.Count * 6);
-        var faces = new List<Face>(points.Count * 2);
-        AddFace(faces, edgeOwner, MakeFace(points, i0, i1, i2, i3));
-        AddFace(faces, edgeOwner, MakeFace(points, i0, i1, i3, i2));
-        AddFace(faces, edgeOwner, MakeFace(points, i0, i2, i3, i1));
-        AddFace(faces, edgeOwner, MakeFace(points, i1, i2, i3, i0));
+        var edgeOwner = scratch.EdgeOwner;
+        var faces = scratch.Faces;
+        edgeOwner.EnsureCapacity(points.Count * 6);
+        faces.EnsureCapacity(points.Count * 2);
+        AddFace(faces, edgeOwner, MakeFace(scratch, points, i0, i1, i2, i3));
+        AddFace(faces, edgeOwner, MakeFace(scratch, points, i0, i1, i3, i2));
+        AddFace(faces, edgeOwner, MakeFace(scratch, points, i0, i2, i3, i1));
+        AddFace(faces, edgeOwner, MakeFace(scratch, points, i1, i2, i3, i0));
 
-        var onHull = new bool[points.Count];
+        var onHull = scratch.OnHullFor(points.Count);
         onHull[i0] = onHull[i1] = onHull[i2] = onHull[i3] = true;
 
-        // First and only full sweep of the cloud: every point outside something gets parked on one
-        // face. From here on only those lists are touched.
+        // only full sweep of the cloud, every outside point gets parked on one face and after this only those lists get touched
         for (int i = 0; i < points.Count; i++)
         {
             if (!onHull[i])
                 AssignToFace(points, faces, i, epsilon);
         }
 
-        var pending = new Stack<Face>();
+        var pending = scratch.Pending;
         foreach (var face in faces)
         {
             if (face.Farthest >= 0)
                 pending.Push(face);
         }
 
-        var visible = new List<Face>();
-        var walk = new Stack<Face>();
-        var orphans = new List<int>();
-        var horizon = new List<long>();
+        var visible = scratch.Visible;
+        var walk = scratch.Walk;
+        var orphans = scratch.Orphans;
+        var horizon = scratch.Horizon;
         int mark = 0;
         int iterations = 0;
 
@@ -148,8 +217,7 @@ public static class ConvexHullSolver
             int apex = seed.Farthest;
             if (onHull[apex])
             {
-                // Already stitched in by an earlier round. Re-adding it would lay a second cap over
-                // the region it already closed.
+                // already stitched in by an earlier round, re-adding lays a second cap over the region it closed
                 seed.Outside?.Remove(apex);
                 Rescore(points, seed);
                 if (seed.Farthest >= 0)
@@ -159,7 +227,6 @@ public static class ConvexHullSolver
 
             float3 apexPoint = points[apex];
 
-            // Flood the visible region outward from the seed across shared edges.
             mark++;
             visible.Clear();
             walk.Clear();
@@ -174,9 +241,7 @@ public static class ConvexHullSolver
                 PushVisibleNeighbour(edgeOwner, walk, face.A, face.C, apexPoint, epsilon, mark);
             }
 
-            // An edge of a visible face whose neighbour is not visible is on the horizon, already
-            // wound so the new face inherits the outward side. Collected before anything is deleted,
-            // while the marks still say who was in.
+            // collect before anything is deleted, while the marks hold. edges already wound for the new face's outward side
             horizon.Clear();
             orphans.Clear();
             foreach (var face in visible)
@@ -206,13 +271,12 @@ public static class ConvexHullSolver
             {
                 int u = (int)(edge >> 32);
                 int v = (int)(edge & 0xFFFFFFFFL);
-                Face? face = TryMakeFace(points, u, v, apex);
+                Face? face = TryMakeFace(scratch, points, u, v, apex);
                 if (face != null)
                     AddFace(faces, edgeOwner, face);
             }
 
-            // A point that was outside a deleted face can only be outside one of the faces that
-            // replaced it, so the search starts where the new ones begin.
+            // a point outside a deleted face can only be outside one of its replacements, so search from firstNew
             for (int i = 0; i < orphans.Count; i++)
                 AssignToFace(points, faces, orphans[i], epsilon, firstNew);
 
@@ -223,10 +287,8 @@ public static class ConvexHullSolver
             }
         }
 
-        // Only the points that survived onto a live face make it into the output.
-        var remap = new int[points.Count];
-        for (int i = 0; i < remap.Length; i++)
-            remap[i] = -1;
+        // only points on a live face reach the output
+        var remap = scratch.RemapFor(points.Count);
 
         foreach (var face in faces)
         {
@@ -258,8 +320,7 @@ public static class ConvexHullSolver
 
     private static void RemoveEdges(Dictionary<long, Face> edgeOwner, Face face)
     {
-        // Only drop an entry this face still owns: a replacement face may already have claimed the
-        // edge, and removing it then would orphan the new one.
+        // only drop entries this face still owns, a replacement may already hold the edge and removing it orphans the new face
         TryRemoveEdge(edgeOwner, Key(face.A, face.B), face);
         TryRemoveEdge(edgeOwner, Key(face.B, face.C), face);
         TryRemoveEdge(edgeOwner, Key(face.C, face.A), face);
@@ -303,30 +364,28 @@ public static class ConvexHullSolver
         return remap[index];
     }
 
-    private static Face MakeFace(List<float3> points, int a, int b, int c, int interior)
+    private static Face MakeFace(Scratch scratch, List<float3> points, int a, int b, int c, int interior)
     {
-        var face = new Face { A = a, B = b, C = c };
+        var face = scratch.Take(a, b, c);
         ComputeFacePlane(points, face);
         if (face.DistanceTo(points[interior]) > 0f)
         {
-            // The reference point came out on the outside, so the winding is inverted. Swap two
-            // corners and re-plane.
+            // reference point landed outside so the windings inverted, swap two corners and re-plane
             (face.B, face.C) = (face.C, face.B);
             ComputeFacePlane(points, face);
         }
         return face;
     }
 
-    // Returns null only for an exactly zero-area triangle, where the apex sits on the edge itself and
-    // there is no plane to speak of. Rejecting anything wider than that would leave a real hole in the
-    // surface and break the walk that crosses it.
-    private static Face? TryMakeFace(List<float3> points, int a, int b, int c)
+    // null only for exactly zero area, apex on the edge, no plane. reject anything wider and it leaves a real hole
+    // and breaks the walk across it
+    private static Face? TryMakeFace(Scratch scratch, List<float3> points, int a, int b, int c)
     {
         float3 n = float3.Cross(points[b] - points[a], points[c] - points[a]);
         if (n.LengthSquared <= 0f)
             return null;
 
-        var face = new Face { A = a, B = b, C = c };
+        var face = scratch.Take(a, b, c);
         ComputeFacePlane(points, face);
         return face;
     }
@@ -386,10 +445,6 @@ public static class ConvexHullSolver
         }
     }
 
-    // Picks four points that actually span three dimensions: the widest pair among the six axis
-    // extremes, the point furthest off that line, then the point furthest off that plane. Bailing out
-    // here is how the collinear and planar cases get detected, rather than letting the main loop try
-    // to build a closed hull out of a flat cloud.
     private static bool FindInitialSimplex(List<float3> points, float epsilon, out int i0, out int i1, out int i2, out int i3, out Result degenerate)
     {
         i0 = i1 = i2 = i3 = -1;
@@ -470,13 +525,88 @@ public static class ConvexHullSolver
         return true;
     }
 
-    // Snapping to a grid of the given size keeps one point per cell, which removes exact duplicates
-    // outright and thins dense clusters. Two points in adjacent cells can still end up closer than
-    // the cell size; this is a cost control, not a separation guarantee.
-    private static List<float3> Thin(IReadOnlyList<float3> input, float cellSize)
+    // Test scaled points against a fixed metre tolerance, not cloud-relative epsilon, so thin scaled hulls are rejected before the physics engine sees them. - xlinka
+    public static bool Spans(IReadOnlyList<float3> points, int count, float3 scale, float floor)
     {
-        var seen = new HashSet<(long, long, long)>();
-        var result = new List<float3>(input.Count);
+        count = System.Math.Min(count, points.Count);
+        if (count < 4)
+            return false;
+
+        Span<int> extremes = stackalloc int[6];
+        for (int axis = 0; axis < 3; axis++)
+        {
+            int minIndex = 0;
+            int maxIndex = 0;
+            float min = (points[0] * scale)[axis];
+            float max = min;
+            for (int i = 1; i < count; i++)
+            {
+                float v = (points[i] * scale)[axis];
+                if (!float.IsFinite(v))
+                    return false;
+                if (v < min) { min = v; minIndex = i; }
+                if (v > max) { max = v; maxIndex = i; }
+            }
+            // a slot squashed on one axis shows up here exactly, the tilted plane below can read it up to twice as thick
+            if (!float.IsFinite(min) || max - min < floor)
+                return false;
+            extremes[axis * 2] = minIndex;
+            extremes[axis * 2 + 1] = maxIndex;
+        }
+
+        int i0 = -1;
+        int i1 = -1;
+        float best = 0f;
+        for (int a = 0; a < 6; a++)
+        {
+            for (int b = a + 1; b < 6; b++)
+            {
+                float d = (points[extremes[a]] * scale - points[extremes[b]] * scale).LengthSquared;
+                if (d > best)
+                {
+                    best = d;
+                    i0 = extremes[a];
+                    i1 = extremes[b];
+                }
+            }
+        }
+        if (i0 < 0 || MathF.Sqrt(best) < floor)
+            return false;
+
+        float3 p0 = points[i0] * scale;
+        float3 p1 = points[i1] * scale;
+        float3 lineDir = (p1 - p0).Normalized;
+        int i2 = -1;
+        best = 0f;
+        for (int i = 0; i < count; i++)
+        {
+            float d = float3.Cross(points[i] * scale - p0, lineDir).Length;
+            if (d > best)
+            {
+                best = d;
+                i2 = i;
+            }
+        }
+        if (i2 < 0 || best < floor)
+            return false;
+
+        float3 normal = float3.Cross(p1 - p0, points[i2] * scale - p0).Normalized;
+        float below = 0f;
+        float above = 0f;
+        for (int i = 0; i < count; i++)
+        {
+            float d = float3.Dot(points[i] * scale - p0, normal);
+            if (d < below) below = d;
+            if (d > above) above = d;
+        }
+        return above - below >= floor;
+    }
+
+    // one point per grid cell, kills exact duplicates and thins dense clusters. points in adjacent cells can still be
+    // closer than the cell size, its cost control not a separation guarantee
+    private static List<float3> Thin(IReadOnlyList<float3> input, float cellSize, HashSet<(long, long, long)> seen, List<float3> result)
+    {
+        result.EnsureCapacity(input.Count);
         float inv = 1f / System.Math.Max(cellSize, 1e-9f);
 
         for (int i = 0; i < input.Count; i++)
@@ -493,14 +623,13 @@ public static class ConvexHullSolver
         return result;
     }
 
-    // Flat or near-flat input: the 2D hull in the plane the cloud lies in, emitted as one fan. Nothing
-    // here pretends to have volume, so a collider built from it is a sheet and behaves like one.
+    // flat or near-flat input gets a 2D hull in the clouds plane as one fan. no volume, a collider from it is a sheet
     private static Result SolvePlanarOrLess(List<float3> points, float epsilon, List<float3> hullPoints, List<int> hullIndices)
     {
         if (points.Count < 3)
             return points.Count == 0 ? Result.Empty : Result.Collinear;
 
-        // Plane basis from the two directions with the most spread.
+        // plane basis from the two directions with the most spread
         float3 origin = points[0];
         float3 axisU = float3.Zero;
         float best = 0f;
@@ -548,7 +677,7 @@ public static class ConvexHullSolver
 
         Array.Sort(order, (a, b) => u[a] != u[b] ? u[a].CompareTo(u[b]) : v[a].CompareTo(v[b]));
 
-        // Monotone chain: lower hull left to right, then the upper hull back again.
+        // monotone chain, lower hull left to right then upper hull back
         var chain = new int[count * 2];
         int k = 0;
         for (int i = 0; i < count; i++)

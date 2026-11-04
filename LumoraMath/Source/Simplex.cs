@@ -5,10 +5,6 @@ using System;
 
 namespace Lumora.Core.Math;
 
-// Simplex noise in one to four dimensions, each about -1 to 1 and smooth everywhere. One fixed
-// permutation for all of them, so the same position gives the same value on every machine and every
-// run: a noise cubemap generates the same sky on every peer, and a script sampling noise agrees with
-// itself across a session. -xlinka
 public static class Simplex
 {
     private const float F2 = 0.36602540378f;
@@ -25,7 +21,7 @@ public static class Simplex
         0, 1, 1, 0, -1, 1, 0, 1, -1, 0, -1, -1,
     };
 
-    // Every mix of one zero and three signed ones.
+    // one zero and three +-1, every combination
     private static readonly int[] Gradients4 =
     {
         0, 1, 1, 1, 0, 1, 1, -1, 0, 1, -1, 1, 0, 1, -1, -1,
@@ -40,7 +36,7 @@ public static class Simplex
 
     private static readonly int[] Permutation = BuildPermutation();
 
-    // Fixed table, doubled so the lookups never need a modulo. The seed is a constant on purpose.
+    // fixed table doubled so lookups never need a modulo. constant seed on purpose
     private static int[] BuildPermutation()
     {
         var source = new int[256];
@@ -131,7 +127,7 @@ public static class Simplex
         return 32f * n;
     }
 
-    // The corner order comes from ranking the four offsets against each other.
+    // corner order from ranking the four offsets against each other
     public static float Noise4D(float x, float y, float z, float w)
     {
         float s = (x + y + z + w) * F4;
@@ -172,7 +168,7 @@ public static class Simplex
         return 27f * n;
     }
 
-    // Past the corner's reach it adds nothing, which also keeps a position past the ends of int finite.
+    // past the corner's reach it adds 0, which also keeps positions past int range finite
     private static float Corner(int hash, float x)
     {
         float t = 1f - x * x;
@@ -214,8 +210,7 @@ public static class Simplex
         return t * t * (Gradients4[g] * x + Gradients4[g + 1] * y + Gradients4[g + 2] * z + Gradients4[g + 3] * w);
     }
 
-    // Past the ends of int a coordinate holds at the end, where a cast would give whatever the machine
-    // answers; NaN is 0.
+    // clamps past the ends of int where a cast is machine-dependent, NaN is 0
     private static int FastFloor(float value)
     {
         if (!(value > int.MinValue))

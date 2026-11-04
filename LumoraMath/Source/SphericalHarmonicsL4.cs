@@ -7,8 +7,7 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Core.Math;
 
-// Spherical harmonics through band 4: 25 RGB coefficients, the usual form for light arriving from every
-// direction at a point.
+// bands 0..4, 25 RGB coefficients
 [StructLayout(LayoutKind.Sequential)]
 public struct SphericalHarmonicsL4 : IEquatable<SphericalHarmonicsL4>
 {
@@ -185,8 +184,7 @@ public struct SphericalHarmonicsL4 : IEquatable<SphericalHarmonicsL4>
     public override string ToString() => "SphericalHarmonicsL4";
 }
 
-// The same 25 coefficients of any kind, one number or one color each: harmonics of a single value, or of
-// a color with its alpha.
+// same 25 coefficients for any T, one float or a color with alpha
 [StructLayout(LayoutKind.Sequential)]
 public struct SphericalHarmonicsL4<T> : IEquatable<SphericalHarmonicsL4<T>> where T : unmanaged, IEquatable<T>
 {
@@ -248,7 +246,6 @@ public struct SphericalHarmonicsL4<T> : IEquatable<SphericalHarmonicsL4<T>> wher
         this.sh24 = sh24;
     }
 
-    // Every field is a T, laid out one after another, so the coefficients read as a run of them.
     public T this[int index]
     {
         get => MemoryMarshal.CreateReadOnlySpan(ref sh0, Count)[index];

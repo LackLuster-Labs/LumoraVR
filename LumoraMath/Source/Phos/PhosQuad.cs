@@ -5,59 +5,37 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Phos;
 
-/// <summary>
-/// Procedural quad mesh generator.
-/// Creates a quad with 4 vertices and 2 triangles.
-/// Supports per-vertex colors and UV scaling/offset.
-/// PhosMeshSys quad primitive.
-/// </summary>
 public class PhosQuad : PhosShape
 {
     public const int TOTAL_VERTICES = 4;
     public const int TOTAL_TRIANGLES = 2;
 
-    /// <summary>Parent submesh</summary>
     public readonly PhosTriangleSubmesh Submesh;
 
-    /// <summary>Size of the quad</summary>
     public float2 Size = float2.One;
 
-    /// <summary>Pivot offset (shifts quad origin)</summary>
     public float2 Pivot;
 
-    /// <summary>UV scale for texture mapping</summary>
     public float2 UVScale = float2.One;
 
-    /// <summary>UV offset for texture mapping</summary>
     public float2 UVOffset = float2.Zero;
 
-    /// <summary>First vertex of this quad</summary>
     public PhosVertex FirstVertex;
 
-    /// <summary>First triangle (upper-left to lower-right)</summary>
     public PhosTriangle Triangle0;
 
-    /// <summary>Second triangle (lower-right to lower-left)</summary>
     public PhosTriangle Triangle1;
 
-    /// <summary>Use per-vertex colors</summary>
     public bool UseColors;
 
-    /// <summary>Color for upper-left corner</summary>
     public color UpperLeftColor;
 
-    /// <summary>Color for upper-right corner</summary>
     public color UpperRightColor;
 
-    /// <summary>Color for lower-left corner</summary>
     public color LowerLeftColor;
 
-    /// <summary>Color for lower-right corner</summary>
     public color LowerRightColor;
 
-    /// <summary>
-    /// Set/get solid color (all corners same color).
-    /// </summary>
     public color? Color
     {
         get
@@ -81,37 +59,25 @@ public class PhosQuad : PhosShape
         }
     }
 
-    // Constructors
-
-    /// <summary>
-    /// Create a quad from an existing first vertex.
-    /// Used when recreating quad from serialized data.
-    /// </summary>
     public PhosQuad(PhosVertex firstVertex) : base(firstVertex.Mesh)
     {
         FirstVertex = firstVertex;
         Submesh = null!; // Will be set later
     }
 
-    /// <summary>
-    /// Create a new quad by adding geometry to a submesh.
-    /// </summary>
     public PhosQuad(PhosTriangleSubmesh submesh) : base(submesh.Mesh)
     {
         Submesh = submesh;
 
-        // Enable required vertex attributes BEFORE adding vertices
-        // This ensures arrays are properly sized when vertices are added
+        // Set channel flags before adding vertices so their arrays are sized. - xlinka
         Mesh.HasUV0s = true;
         Mesh.HasNormals = true;
         Mesh.HasTangents = true;
 
-        // Add 4 vertices
         Mesh.IncreaseVertexCount(TOTAL_VERTICES);
         FirstVertex = Mesh.GetVertex(Mesh.VertexCount - TOTAL_VERTICES);
         int firstVertexIndex = FirstVertex.IndexUnsafe;
 
-        // Add 2 triangles as a quad
         var quadTriangles = Submesh.AddQuadAsTriangles(
             firstVertexIndex,
             firstVertexIndex + 1,
@@ -122,57 +88,37 @@ public class PhosQuad : PhosShape
         Triangle1 = quadTriangles.second;
     }
 
-    // Quad Methods
-
-    /// <summary>
-    /// Remove this quad from the mesh.
-    /// </summary>
     public override void Remove()
     {
-        // Remove triangles through submesh
         Submesh.Remove(Triangle1);
         Submesh.Remove(Triangle0);
         Mesh.RemoveVertices(FirstVertex.Index, TOTAL_VERTICES, updateSubmeshes: false);
         base.Remove();
     }
 
-    /// <summary>
-    /// Update the quad's vertex data based on current properties.
-    /// </summary>
     public override void Update()
     {
         Mesh.HasColors = UseColors;
         UpdateUnsafe(FirstVertex.Index);
     }
 
-    /// <summary>
-    /// Update quad vertex data without validation.
-    /// </summary>
     public void UpdateUnsafe(int index)
     {
         PhosMesh mesh = Mesh;
         float2 halfSize = Size / 2f;
 
-        // Ensure color buffer exists when using vertex colors (IncreaseVertexCount was called before UseColors was set)
+        // IncreaseVertexCount ran before UseColors was set, make sure the color buffer exists
         if (UseColors)
             mesh.CheckColors();
 
         for (int i = 0; i < 4; i++)
         {
-            // Corner position and UV
             float3 cornerPos;
             float2 cornerUV;
 
             switch (i)
             {
-                // V IS TOP-ORIGIN, matching every other UV producer in the engine.
-                //
-                // This used to put V=1 at the top, which is right on a renderer that samples V=0 at the
-                // BOTTOM row of a texture. Ours samples V=0 at row 0, and the rule is stated outright in
-                // TextureVariantStore: decoded rows stay top-down, imported mesh UVs are flipped per
-                // format to land top-origin, the glyph atlas uploads top-down and the UI puts V=0 on a
-                // quad's top edge. This primitive was the one dissenter, so every textured procedural
-                // quad drew upside down, and two places had grown local flips to compensate. -xlinka
+                // V IS TOP-ORIGIN, the renderer samples V=0 at row 0, rule stated in TextureVariantStore -xlinka
                 case 0: // Upper left
                     cornerPos = new float3(-halfSize.x, halfSize.y, 0f);
                     cornerUV = new float2(0f, 0f);
@@ -195,18 +141,14 @@ public class PhosQuad : PhosShape
                     break;
             }
 
-            // Apply pivot offset
             cornerPos -= new float3(Pivot.x, Pivot.y, 0f);
 
-            // Apply UV scale and offset
             cornerUV = cornerUV * UVScale + UVOffset;
 
-            // Apply rotation and position
             cornerPos = Rotation * cornerPos + Position;
 
             int vertexIndex = index + i;
 
-            // Set vertex data
             mesh.RawPositions[vertexIndex] = cornerPos;
             mesh.RawUV0s[vertexIndex] = cornerUV;
             mesh.RawNormals[vertexIndex] = Rotation * float3.Backward;
@@ -214,7 +156,7 @@ public class PhosQuad : PhosShape
 
             if (UseColors)
             {
-                // Safety: if color array was sized before HasColors was enabled, resize it now
+                // color array sized before HasColors was on, resize it
                 if (mesh.RawColors.Length <= vertexIndex)
                 {
                     mesh.HasColors = false;
@@ -225,9 +167,6 @@ public class PhosQuad : PhosShape
         }
     }
 
-    /// <summary>
-    /// Get color for a specific corner.
-    /// </summary>
     public color GetColor(int index)
     {
         return index switch

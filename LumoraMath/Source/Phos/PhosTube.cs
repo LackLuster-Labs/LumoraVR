@@ -6,16 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Phos;
 
-// A circular profile carried along a polyline, with an optional flat cap at each end. The path and
-// the per-point radius are plain arrays the caller fills before calling Update, so the straight, bent
-// and bezier tube components all drive this one generator instead of each growing their own copy of
-// the sweep.
-//
-// Frames are parallel-transported rather than rebuilt from a fixed up vector. Recomputing a frame per
-// segment makes the profile spin around the path wherever the curve tips through vertical, and a
-// fixed up vector degenerates outright when the path runs along it. Transport carries the previous
-// frame through the smallest rotation that lines it up with the new direction, so a texture stays
-// straight along the whole run. -xlinka
 public class PhosTube : PhosShape
 {
     public PhosVertex FirstVertex;
@@ -30,7 +20,7 @@ public class PhosTube : PhosShape
 
     public readonly bool Caps;
 
-    // Segments + 1 of them; write into this before calling Update
+    // Segments + 1 of them, write into this before calling Update
     public readonly float3[] Path;
 
     // Segments + 1 of them
@@ -45,8 +35,6 @@ public class PhosTube : PhosShape
     private readonly float3[] _frameX;
     private readonly float3[] _frameY;
     private readonly float[] _distances;
-
-    // Constructors
 
     public PhosTube(PhosTriangleSubmesh submesh, int sides = 12, int segments = 1, bool caps = true) : base(submesh.Mesh)
     {
@@ -136,7 +124,7 @@ public class PhosTube : PhosShape
             int endCenter = startRing + _cols;
             int endRing = endCenter + 1;
 
-            // Start cap faces backwards along the path, so its fan is wound the opposite way to the end.
+            // start cap faces back along the path, its fan winds opposite to the end cap
             for (int i = 0; i < Sides; i++)
                 submesh.SetTriangle(triIndex++, startCenter, startRing + i + 1, startRing + i);
             for (int i = 0; i < Sides; i++)
@@ -150,8 +138,8 @@ public class PhosTube : PhosShape
     {
         int last = Segments;
 
-        // Direction at each point: the segment direction at the ends, the average of the two adjoining
-        // segments in the middle, so the profile does not kink at a shared point.
+        // per point direction: segment direction at the ends, average of the two adjoining segments in the middle so
+        // the profile doesn't kink
         float3 fallback = float3.Up;
         for (int i = 0; i <= last; i++)
         {
@@ -174,7 +162,7 @@ public class PhosTube : PhosShape
         for (int i = 1; i <= last; i++)
             _distances[i] = _distances[i - 1] + (Path[i] - Path[i - 1]).Length;
 
-        // Seed the first frame from whichever axis is least aligned with the path, then transport it.
+        // seed the first frame from the axis least aligned with the path, then transport it
         float3 d0 = _directions[0];
         float3 seed = System.Math.Abs(d0.y) < 0.9f ? float3.Up : float3.Right;
         _frameX[0] = float3.Cross(seed, d0).Normalized;
@@ -185,7 +173,7 @@ public class PhosTube : PhosShape
         for (int i = 1; i <= last; i++)
         {
             float3 x = RotateBetween(_directions[i - 1], _directions[i], _frameX[i - 1]);
-            // Re-orthogonalize: the transport is exact in theory, drift is not.
+            // re-orthogonalize, the transport is exact in theory but floats drift
             x = (x - _directions[i] * float3.Dot(x, _directions[i])).Normalized;
             if (x.LengthSquared < 0.5f)
                 x = _frameX[i - 1];
@@ -194,8 +182,7 @@ public class PhosTube : PhosShape
         }
     }
 
-    // Rodrigues rotation, with the two degenerate cases spelled out: identical directions leave the
-    // vector alone, opposed directions are a half turn about any perpendicular.
+    // Rodrigues rotation. same direction leaves the vector alone, opposed is a half turn about any perpendicular
     private static float3 RotateBetween(float3 from, float3 to, float3 v)
     {
         float3 axis = float3.Cross(from, to);

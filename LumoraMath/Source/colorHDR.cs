@@ -6,11 +6,6 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Core.Math;
 
-/// <summary>
-/// RGBA color with 32-bit floating point components supporting High Dynamic Range (HDR).
-/// RGB components can exceed 1.0 to represent brighter-than-white colors.
-/// Pure C# implementation for HDR color representation (LumoraMath).
-/// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct colorHDR : IEquatable<colorHDR>
 {
@@ -43,10 +38,6 @@ public struct colorHDR : IEquatable<colorHDR>
         this.a = a;
     }
 
-    /// <summary>
-    /// Gets or sets the component at the specified index.
-    /// 0=r, 1=g, 2=b, 3=a
-    /// </summary>
     public float this[int index]
     {
         get
@@ -73,14 +64,7 @@ public struct colorHDR : IEquatable<colorHDR>
         }
     }
 
-    /// <summary>
-    /// Creates an HDR color from HSV (Hue, Saturation, Value).
-    /// Value can exceed 1.0 for HDR brightness.
-    /// </summary>
-    /// <param name="h">Hue (0-1)</param>
-    /// <param name="s">Saturation (0-1)</param>
-    /// <param name="v">Value (0+), can exceed 1.0 for HDR</param>
-    /// <param name="a">Alpha (0-1)</param>
+    // hue, saturation, alpha 0-1. value can exceed 1 for HDR
     public static colorHDR FromHSV(float h, float s, float v, float a = 1f)
     {
         h = (h % 1f + 1f) % 1f; // Wrap to 0-1
@@ -108,11 +92,7 @@ public struct colorHDR : IEquatable<colorHDR>
         };
     }
 
-    /// <summary>
-    /// Converts this HDR color to HSV (Hue, Saturation, Value).
-    /// Value may exceed 1.0 for HDR colors.
-    /// </summary>
-    /// <returns>(h, s, v) where h and s are 0-1, v can exceed 1.0</returns>
+    // h and s 0-1, v can exceed 1
     public (float h, float s, float v) ToHSV()
     {
         float max = MathF.Max(r, MathF.Max(g, b));
@@ -138,10 +118,7 @@ public struct colorHDR : IEquatable<colorHDR>
         return (h, s, v);
     }
 
-    /// <summary>
-    /// Creates an HDR color from a hex string (e.g., "#RRGGBB" or "#RRGGBBAA").
-    /// Note: Hex colors are LDR (0-1 range), so this creates a standard color.
-    /// </summary>
+    // hex is LDR, this makes a standard color
     public static colorHDR FromHex(string hex)
     {
         hex = hex.TrimStart('#');
@@ -168,10 +145,7 @@ public struct colorHDR : IEquatable<colorHDR>
         throw new ArgumentException("Invalid hex color format");
     }
 
-    /// <summary>
-    /// Converts this HDR color to a hex string (e.g., "#RRGGBBAA").
-    /// RGB values are clamped to 0-1 range for hex representation.
-    /// </summary>
+    // RGB clamped to 0-1 for hex
     public string ToHex()
     {
         int rByte = (int)(MathF.Max(0f, MathF.Min(1f, r)) * 255f);
@@ -181,9 +155,6 @@ public struct colorHDR : IEquatable<colorHDR>
         return $"#{rByte:X2}{gByte:X2}{bByte:X2}{aByte:X2}";
     }
 
-    /// <summary>
-    /// Linear interpolation between two HDR colors.
-    /// </summary>
     public static colorHDR Lerp(colorHDR a, colorHDR b, float t)
     {
         return new colorHDR(
@@ -194,23 +165,13 @@ public struct colorHDR : IEquatable<colorHDR>
         );
     }
 
-    /// <summary>
-    /// Treats this color as sRGB (gamma) and returns its Linear-space equivalent. Alpha is unchanged.
-    /// The transfer extrapolates past 1.0, so HDR values convert sanely. Do lighting/blend math in Linear,
-    /// then back with <see cref="ToGamma"/>.
-    /// </summary>
+    // alpha unchanged. the transfer extrapolates past 1.0 so HDR converts sanely
     public readonly colorHDR ToLinear() =>
         new colorHDR(ColorSpace.GammaToLinear(r), ColorSpace.GammaToLinear(g), ColorSpace.GammaToLinear(b), a);
 
-    /// <summary>
-    /// Treats this color as Linear and returns its sRGB (gamma) equivalent. Alpha is unchanged.
-    /// </summary>
     public readonly colorHDR ToGamma() =>
         new colorHDR(ColorSpace.LinearToGamma(r), ColorSpace.LinearToGamma(g), ColorSpace.LinearToGamma(b), a);
 
-    /// <summary>
-    /// Converts this color from one profile to another; a no-op when the profiles match.
-    /// </summary>
     public readonly colorHDR ConvertProfile(ColorProfile from, ColorProfile to)
     {
         if (from == to)
@@ -218,33 +179,16 @@ public struct colorHDR : IEquatable<colorHDR>
         return from == ColorProfile.sRGB ? ToLinear() : ToGamma();
     }
 
-    /// <summary>
-    /// Returns the grayscale value (luminance) of this HDR color.
-    /// Can exceed 1.0 for bright HDR colors.
-    /// </summary>
+    // can exceed 1.0
     public float Grayscale => 0.299f * r + 0.587f * g + 0.114f * b;
 
-    /// <summary>
-    /// Returns the maximum RGB component value.
-    /// Useful for determining overall brightness in HDR.
-    /// </summary>
     public float MaxRGB => MathF.Max(r, MathF.Max(g, b));
 
-    /// <summary>
-    /// Returns the minimum RGB component value.
-    /// </summary>
     public float MinRGB => MathF.Min(r, MathF.Min(g, b));
 
-    /// <summary>
-    /// Returns the average RGB component value.
-    /// </summary>
     public float AverageRGB => (r + g + b) / 3f;
 
-    /// <summary>
-    /// Clamps RGB components to a maximum value while preserving color ratios.
-    /// Useful for preventing excessive brightness in HDR rendering.
-    /// </summary>
-    /// <param name="maxValue">Maximum allowed RGB value</param>
+    // keeps color ratios
     public colorHDR ClampMax(float maxValue)
     {
         float max = MaxRGB;
@@ -255,9 +199,6 @@ public struct colorHDR : IEquatable<colorHDR>
         return new colorHDR(r * scale, g * scale, b * scale, a);
     }
 
-    /// <summary>
-    /// Clamps all components to valid ranges (RGB >= 0, Alpha 0-1).
-    /// </summary>
     public colorHDR Clamp()
     {
         return new colorHDR(
@@ -268,10 +209,6 @@ public struct colorHDR : IEquatable<colorHDR>
         );
     }
 
-    /// <summary>
-    /// Applies Reinhard tone mapping to convert HDR to LDR color.
-    /// Formula: color / (1 + color)
-    /// </summary>
     public color ToneMapReinhard()
     {
         return new color(
@@ -282,10 +219,6 @@ public struct colorHDR : IEquatable<colorHDR>
         );
     }
 
-    /// <summary>
-    /// Applies ACES Filmic tone mapping approximation to convert HDR to LDR color.
-    /// Provides a more cinematic look than Reinhard.
-    /// </summary>
     public color ToneMapACES()
     {
         float a = 2.51f;
@@ -307,19 +240,13 @@ public struct colorHDR : IEquatable<colorHDR>
         );
     }
 
-    /// <summary>
-    /// Applies exposure adjustment to the HDR color.
-    /// </summary>
-    /// <param name="exposure">Exposure value (typically -2 to +2). Positive values brighten, negative darken.</param>
+    // typically -2 to +2, positive brightens
     public colorHDR ApplyExposure(float exposure)
     {
         float multiplier = MathF.Pow(2f, exposure);
         return new colorHDR(r * multiplier, g * multiplier, b * multiplier, a);
     }
 
-    /// <summary>
-    /// Converts this HDR color to a standard LDR color by clamping RGB to 0-1.
-    /// </summary>
     public color ToLDR()
     {
         return new color(
@@ -330,23 +257,16 @@ public struct colorHDR : IEquatable<colorHDR>
         );
     }
 
-    /// <summary>
-    /// Creates an HDR color from a standard LDR color.
-    /// </summary>
     public static colorHDR FromLDR(color ldrColor)
     {
         return new colorHDR(ldrColor.r, ldrColor.g, ldrColor.b, ldrColor.a);
     }
 
-    /// <summary>
-    /// Implicit conversion from standard color to HDR color.
-    /// </summary>
     public static implicit operator colorHDR(color ldrColor)
     {
         return FromLDR(ldrColor);
     }
 
-    // Operators
     public static colorHDR operator +(colorHDR a, colorHDR b) => new colorHDR(a.r + b.r, a.g + b.g, a.b + b.b, a.a + b.a);
     public static colorHDR operator -(colorHDR a, colorHDR b) => new colorHDR(a.r - b.r, a.g - b.g, a.b - b.b, a.a - b.a);
     public static colorHDR operator *(colorHDR a, colorHDR b) => new colorHDR(a.r * b.r, a.g * b.g, a.b * b.b, a.a * b.a);

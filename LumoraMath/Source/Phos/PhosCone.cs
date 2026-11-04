@@ -7,56 +7,57 @@ using Lumora.Core.Phos.Collections;
 
 namespace Lumora.Core.Phos;
 
-/// <summary>
-/// Procedural conical-frustum mesh generator: a radial shape with separate base and top radii
-/// (a true cone when RadiusTop is 0), with top and bottom caps. Modelled on <see cref="PhosCylinder"/>
-/// with slope-adjusted side normals so the slanted surface shades correctly.
-/// </summary>
+// sides start at +Z and run toward -X, U rising around, V = 0 along the top edge. flat shading gives each side its
+// own face vertices, without caps the ends stay open. LegacyLayout is what older saved cones use, sides from +X
+// toward +Z, V counting up from the bottom
 public class PhosCone : PhosShape
 {
-    /// <summary>First vertex of this cone</summary>
     public PhosVertex FirstVertex;
 
-    /// <summary>Radius at the bottom (base) ring</summary>
     public float RadiusBase = 0.5f;
 
-    /// <summary>Radius at the top ring (0 = a true cone tapering to a point)</summary>
+    // 0 = a true cone
     public float RadiusTop = 0f;
 
-    /// <summary>Height of the cone</summary>
     public float Height = 1f;
 
-    /// <summary>Number of radial segments</summary>
     public int Segments = 32;
 
-    /// <summary>UV scale for texture mapping</summary>
     public float2 UVScale = new float2(1f, 1f);
 
-    /// <summary>Optional solid color</summary>
     public color? Color;
 
-    private int _segments;
+    public readonly bool Caps;
+
+    public readonly bool FlatShading;
+
+    public readonly bool LegacyLayout;
+
+    private readonly PhosTriangleSubmesh _submesh;
+    private readonly int _segments;
+    private readonly int _sideVertices;
     private int _totalVertices;
     private int _totalTriangles;
+    private int _firstTriangle;
 
-    public PhosCone(PhosTriangleSubmesh submesh, int segments = 32) : base(submesh.Mesh)
+    public PhosCone(PhosTriangleSubmesh submesh, int segments = 32, bool caps = true, bool flatShading = false,
+        bool legacyLayout = false) : base(submesh.Mesh)
     {
+        _submesh = submesh;
+        LegacyLayout = legacyLayout;
         Segments = segments;
         _segments = segments;
-        CalculateCounts();
+        Caps = caps;
+        FlatShading = flatShading;
+        _sideVertices = flatShading ? _segments * 4 : (_segments + 1) * 2;
+        _totalVertices = _sideVertices + (caps ? (_segments + 2) * 2 : 0);
+        _totalTriangles = _segments * 2 + (caps ? _segments * 2 : 0);
 
         Mesh.HasNormals = true;
         Mesh.HasTangents = true;
         Mesh.HasUV0s = true;
 
         FirstVertex = AddConeGeometry(submesh);
-    }
-
-    private void CalculateCounts()
-    {
-        // Same layout as the cylinder: bottom+top side rings, then top and bottom caps.
-        _totalVertices = (_segments + 1) * 2 + (_segments + 2) * 2;
-        _totalTriangles = _segments * 2 + _segments * 2;
     }
 
     public override void Remove()
@@ -69,6 +70,27 @@ public class PhosCone : PhosShape
     {
         Mesh.HasColors = Color.HasValue;
         UpdateConeVertices();
+        if (LegacyLayout && !FlatShading)
+            LegacyTangents();
+        else
+            PhosNormals.Tangents(Mesh, _submesh, _firstTriangle, _totalTriangles, FirstVertex.Index, _totalVertices);
+    }
+
+    // tangents a saved cone was drawn with, along rising U on the sides, +X on both caps
+    private void LegacyTangents()
+    {
+        int index = FirstVertex.Index;
+        for (int ring = 0; ring < 2; ring++)
+        {
+            for (int i = 0; i <= _segments; i++)
+            {
+                float angle = (float)i / _segments * MathF.PI * 2f;
+                Mesh.RawTangents[index++] = new float4(-MathF.Sin(angle), 0f, MathF.Cos(angle), 1f);
+            }
+        }
+        int caps = _totalVertices - _sideVertices;
+        for (int i = 0; i < caps; i++)
+            Mesh.RawTangents[index++] = new float4(1f, 0f, 0f, 1f);
     }
 
     private PhosVertex AddConeGeometry(PhosTriangleSubmesh submesh)
@@ -87,6 +109,7 @@ public class PhosCone : PhosShape
                 firstTriangle = triangle.IndexUnsafe;
             AllTriangles?.Add(triangle);
         }
+        _firstTriangle = firstTriangle;
 
         ConnectTriangles(firstVertexIndex, firstTriangle, submesh);
         return firstVertex;
@@ -96,104 +119,116 @@ public class PhosCone : PhosShape
     {
         int triIndex = firstTriangle;
 
-        // Side triangles (bottom ring -> top ring)
-        int sideStart = firstVertex;
         for (int i = 0; i < _segments; i++)
         {
-            int bl = sideStart + i;
-            int br = sideStart + i + 1;
-            int tl = sideStart + (_segments + 1) + i;
-            int tr = sideStart + (_segments + 1) + i + 1;
-
+            int bl, br, tl, tr;
+            if (FlatShading)
+            {
+                bl = firstVertex + i * 4;
+                br = bl + 1;
+                tl = bl + 2;
+                tr = bl + 3;
+            }
+            else
+            {
+                bl = firstVertex + i;
+                br = bl + 1;
+                tl = firstVertex + (_segments + 1) + i;
+                tr = tl + 1;
+            }
             submesh.SetTriangle(triIndex++, bl, br, tr);
             submesh.SetTriangle(triIndex++, bl, tr, tl);
         }
 
-        // Top cap (winding reversed for correct face direction)
-        int topCenterIndex = firstVertex + (_segments + 1) * 2;
+        if (!Caps)
+            return;
+
+        int topCenterIndex = firstVertex + _sideVertices;
         int topRingStart = topCenterIndex + 1;
         for (int i = 0; i < _segments; i++)
-        {
-            int v1 = topRingStart + i;
-            int v2 = topRingStart + i + 1;
-            submesh.SetTriangle(triIndex++, topCenterIndex, v1, v2);
-        }
+            submesh.SetTriangle(triIndex++, topCenterIndex, topRingStart + i, topRingStart + i + 1);
 
-        // Bottom cap
         int bottomCenterIndex = topCenterIndex + _segments + 2;
         int bottomRingStart = bottomCenterIndex + 1;
         for (int i = 0; i < _segments; i++)
-        {
-            int v1 = bottomRingStart + i;
-            int v2 = bottomRingStart + i + 1;
-            submesh.SetTriangle(triIndex++, bottomCenterIndex, v2, v1);
-        }
+            submesh.SetTriangle(triIndex++, bottomCenterIndex, bottomRingStart + i + 1, bottomRingStart + i);
     }
+
+    private float3 Around(float angle) => LegacyLayout
+        ? new float3(MathF.Cos(angle), 0f, MathF.Sin(angle))
+        : new float3(-MathF.Sin(angle), 0f, MathF.Cos(angle));
 
     private void UpdateConeVertices()
     {
-        int index = FirstVertex.Index;
+        int first = FirstVertex.Index;
+        int index = first;
         float halfHeight = Height / 2f;
 
-        // Outward side normal in the (radial, y) plane, tilted by the cone's slope. For a cylinder
-        // (dr = 0) this is purely radial; as the top narrows the normal tilts upward.
+        // outward side normal in the (radial, y) plane tilted by the slope, purely radial when dr = 0, tilts up as
+        // the top narrows
         float dr = RadiusTop - RadiusBase;
         float slopeLen = MathF.Sqrt(Height * Height + dr * dr);
         float nr = slopeLen > 0f ? Height / slopeLen : 1f;
         float ny = slopeLen > 0f ? -dr / slopeLen : 0f;
 
-        // Side vertices - bottom ring
-        for (int i = 0; i <= _segments; i++)
+        if (FlatShading)
         {
-            float angle = (float)i / _segments * MathF.PI * 2f;
-            float cos = MathF.Cos(angle), sin = MathF.Sin(angle);
-            float3 pos = new float3(cos * RadiusBase, -halfHeight, sin * RadiusBase) + Position;
-            float3 normal = new float3(cos * nr, ny, sin * nr);
-            float4 tangent = new float4(-sin, 0f, cos, 1f);
-            WriteVertex(index++, pos, normal, tangent, new float2((float)i / _segments * UVScale.x, 0f));
+            for (int i = 0; i < _segments; i++)
+            {
+                for (int corner = 0; corner < 4; corner++)
+                {
+                    int step = i + (corner & 1);
+                    bool top = corner >= 2;
+                    float3 radial = Around((float)step / _segments * MathF.PI * 2f);
+                    float3 pos = radial * (top ? RadiusTop : RadiusBase) + new float3(0f, top ? halfHeight : -halfHeight, 0f) + Position;
+                    WriteVertex(index++, pos, float3.Up, Side(step, top));
+                }
+            }
+            PhosNormals.Recalculate(Mesh, _submesh, _firstTriangle, _segments * 2);
+        }
+        else
+        {
+            for (int ring = 0; ring < 2; ring++)
+            {
+                bool top = ring == 1;
+                for (int i = 0; i <= _segments; i++)
+                {
+                    float3 radial = Around((float)i / _segments * MathF.PI * 2f);
+                    float3 pos = radial * (top ? RadiusTop : RadiusBase) + new float3(0f, top ? halfHeight : -halfHeight, 0f) + Position;
+                    float3 normal = new float3(radial.x * nr, ny, radial.z * nr);
+                    WriteVertex(index++, pos, normal, Side(i, top));
+                }
+            }
         }
 
-        // Side vertices - top ring
-        for (int i = 0; i <= _segments; i++)
-        {
-            float angle = (float)i / _segments * MathF.PI * 2f;
-            float cos = MathF.Cos(angle), sin = MathF.Sin(angle);
-            float3 pos = new float3(cos * RadiusTop, halfHeight, sin * RadiusTop) + Position;
-            float3 normal = new float3(cos * nr, ny, sin * nr);
-            float4 tangent = new float4(-sin, 0f, cos, 1f);
-            WriteVertex(index++, pos, normal, tangent, new float2((float)i / _segments * UVScale.x, UVScale.y));
-        }
+        if (!Caps)
+            return;
 
-        // Top cap
-        float topInvDiameter = RadiusTop > 0f ? 1f / (RadiusTop * 2f) : 0f;
-        WriteVertex(index++, new float3(0f, halfHeight, 0f) + Position, float3.Up, new float4(1f, 0f, 0f, 1f),
-            new float2(0.5f * UVScale.x, 0.5f * UVScale.y));
-        for (int i = 0; i <= _segments; i++)
+        for (int cap = 0; cap < 2; cap++)
         {
-            float angle = (float)i / _segments * MathF.PI * 2f;
-            float x = MathF.Cos(angle) * RadiusTop, z = MathF.Sin(angle) * RadiusTop;
-            WriteVertex(index++, new float3(x, halfHeight, z) + Position, float3.Up, new float4(1f, 0f, 0f, 1f),
-                new float2((x * topInvDiameter + 0.5f) * UVScale.x, (z * topInvDiameter + 0.5f) * UVScale.y));
-        }
-
-        // Bottom cap
-        float bottomInvDiameter = RadiusBase > 0f ? 1f / (RadiusBase * 2f) : 0f;
-        WriteVertex(index++, new float3(0f, -halfHeight, 0f) + Position, float3.Down, new float4(1f, 0f, 0f, 1f),
-            new float2(0.5f * UVScale.x, 0.5f * UVScale.y));
-        for (int i = 0; i <= _segments; i++)
-        {
-            float angle = (float)i / _segments * MathF.PI * 2f;
-            float x = MathF.Cos(angle) * RadiusBase, z = MathF.Sin(angle) * RadiusBase;
-            WriteVertex(index++, new float3(x, -halfHeight, z) + Position, float3.Down, new float4(1f, 0f, 0f, 1f),
-                new float2((x * bottomInvDiameter + 0.5f) * UVScale.x, (z * bottomInvDiameter + 0.5f) * UVScale.y));
+            bool top = cap == 0;
+            float radius = top ? RadiusTop : RadiusBase;
+            float y = top ? halfHeight : -halfHeight;
+            float3 normal = top ? float3.Up : float3.Down;
+            float invDiameter = radius > 0f ? 1f / (radius * 2f) : 0f;
+            WriteVertex(index++, new float3(0f, y, 0f) + Position, normal, new float2(0.5f * UVScale.x, 0.5f * UVScale.y));
+            for (int i = 0; i <= _segments; i++)
+            {
+                float3 radial = Around((float)i / _segments * MathF.PI * 2f) * radius;
+                WriteVertex(index++, new float3(radial.x, y, radial.z) + Position, normal,
+                    new float2((radial.x * invDiameter + 0.5f) * UVScale.x,
+                        (LegacyLayout ? 0.5f + radial.z * invDiameter : 0.5f - radial.z * invDiameter) * UVScale.y));
+            }
         }
     }
 
-    private void WriteVertex(int index, float3 pos, float3 normal, float4 tangent, float2 uv)
+    private float2 Side(int step, bool top) => new float2((float)step / _segments * UVScale.x,
+        LegacyLayout ? (top ? UVScale.y : 0f) : (top ? 1f - UVScale.y : 1f));
+
+    private void WriteVertex(int index, float3 pos, float3 normal, float2 uv)
     {
         Mesh.RawPositions[index] = pos;
         Mesh.RawNormals[index] = normal;
-        Mesh.RawTangents[index] = tangent;
         Mesh.RawUV0s[index] = uv;
         if (Color.HasValue)
             Mesh.RawColors[index] = Color.Value;

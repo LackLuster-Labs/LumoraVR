@@ -6,10 +6,6 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Core.Math;
 
-/// <summary>
-/// Quaternion using 32-bit floating point components.
-/// Pure C# implementation for quaternion math (LumoraMath).
-/// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct floatQ : IEquatable<floatQ>
 {
@@ -28,9 +24,7 @@ public struct floatQ : IEquatable<floatQ>
         this.w = w;
     }
 
-    /// <summary>
-    /// Creates a quaternion from axis and angle (in radians).
-    /// </summary>
+    // radians
     public static floatQ AxisAngle(float3 axis, float angle)
     {
         float halfAngle = angle * 0.5f;
@@ -46,18 +40,12 @@ public struct floatQ : IEquatable<floatQ>
         );
     }
 
-    /// <summary>
-    /// Create rotation from axis and angle in radians (alias for AxisAngle).
-    /// </summary>
     public static floatQ AxisAngleRad(float3 axis, float angle)
     {
         return AxisAngle(axis, angle);
     }
 
-    /// <summary>
-    /// Creates a quaternion from Euler angles (in radians).
-    /// Order: YXZ (Yaw, Pitch, Roll)
-    /// </summary>
+    // radians, order YXZ (yaw, pitch, roll)
     public static floatQ Euler(float yaw, float pitch, float roll)
     {
         float cy = MathF.Cos(yaw * 0.5f);
@@ -75,25 +63,18 @@ public struct floatQ : IEquatable<floatQ>
         );
     }
 
-    /// <summary>
-    /// Creates a quaternion from Euler angles (in radians).
-    /// </summary>
+    // radians
     public static floatQ Euler(float3 eulerAngles)
     {
         return Euler(eulerAngles.y, eulerAngles.x, eulerAngles.z);
     }
 
-    /// <summary>
-    /// Alias for Euler(float3) for standard quaternion operations.
-    /// </summary>
     public static floatQ FromEuler(float3 eulerAngles)
     {
         return Euler(eulerAngles);
     }
 
-    /// <summary>
-    /// Converts this quaternion to Euler angles (in radians).
-    /// </summary>
+    // radians
     public float3 ToEuler()
     {
         float3 euler;
@@ -102,8 +83,8 @@ public struct floatQ : IEquatable<floatQ>
         float sinp = System.Math.Clamp(2f * (w * x - z * y), -1f, 1f);
         euler.x = MathF.Asin(sinp);
 
-        // Looking straight up or down, yaw and roll turn about the same axis and the usual terms are both
-        // zero over zero: all of the turn goes to yaw, read from the matrix's first column. -xlinka
+        // bloody gimbal lock, straight up or down, yaw and roll share an axis and the usual terms are both 0/0 so all
+        // the turn goes to yaw, read from the matrixs first column -xlinka
         if (MathF.Abs(sinp) > 0.999999f)
         {
             euler.y = MathF.Atan2(2f * (w * y - x * z), 1f - 2f * (y * y + z * z));
@@ -116,7 +97,7 @@ public struct floatQ : IEquatable<floatQ>
         float cosy_cosp = 1f - 2f * (x * x + y * y);
         euler.y = MathF.Atan2(siny_cosp, cosy_cosp);
 
-        // Roll (z-axis rotation), in the Y then X then Z order Euler builds.
+        // roll (z-axis), in the YXZ order Euler builds
         float sinr_cosp = 2f * (w * z + x * y);
         float cosr_cosp = 1f - 2f * (x * x + z * z);
         euler.z = MathF.Atan2(sinr_cosp, cosr_cosp);
@@ -124,9 +105,6 @@ public struct floatQ : IEquatable<floatQ>
         return euler;
     }
 
-    /// <summary>
-    /// Creates a quaternion that rotates from one direction to another.
-    /// </summary>
     public static floatQ LookRotation(float3 forward, float3 up)
     {
         forward.Normalize();
@@ -182,19 +160,10 @@ public struct floatQ : IEquatable<floatQ>
         return q;
     }
 
-    /// <summary>
-    /// Returns the length (magnitude) of this quaternion.
-    /// </summary>
     public float Length => MathF.Sqrt(x * x + y * y + z * z + w * w);
 
-    /// <summary>
-    /// Returns the squared length of this quaternion.
-    /// </summary>
     public float LengthSquared => x * x + y * y + z * z + w * w;
 
-    /// <summary>
-    /// Returns a normalized copy of this quaternion.
-    /// </summary>
     public floatQ Normalized
     {
         get
@@ -206,9 +175,6 @@ public struct floatQ : IEquatable<floatQ>
         }
     }
 
-    /// <summary>
-    /// Normalizes this quaternion in place.
-    /// </summary>
     public void Normalize()
     {
         float len = Length;
@@ -221,14 +187,8 @@ public struct floatQ : IEquatable<floatQ>
         }
     }
 
-    /// <summary>
-    /// Returns the conjugate of this quaternion.
-    /// </summary>
     public floatQ Conjugate => new floatQ(-x, -y, -z, w);
 
-    /// <summary>
-    /// Returns the inverse of this quaternion.
-    /// </summary>
     public floatQ Inverse
     {
         get
@@ -243,22 +203,16 @@ public struct floatQ : IEquatable<floatQ>
         }
     }
 
-    /// <summary>
-    /// Dot product of two quaternions.
-    /// </summary>
     public static float Dot(floatQ a, floatQ b)
     {
         return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
     }
 
-    /// <summary>
-    /// Spherical linear interpolation between two quaternions.
-    /// </summary>
     public static floatQ Slerp(floatQ a, floatQ b, float t)
     {
         float dot = Dot(a, b);
 
-        // If the dot product is negative, negate one quaternion to take the shorter path
+        // negative dot, negate one to take the short path
         if (dot < 0f)
         {
             b = new floatQ(-b.x, -b.y, -b.z, -b.w);
@@ -268,7 +222,6 @@ public struct floatQ : IEquatable<floatQ>
         const float threshold = 0.9995f;
         if (dot > threshold)
         {
-            // Linear interpolation for very close quaternions
             return new floatQ(
                 a.x + t * (b.x - a.x),
                 a.y + t * (b.y - a.y),
@@ -290,9 +243,6 @@ public struct floatQ : IEquatable<floatQ>
         );
     }
 
-    /// <summary>
-    /// Rotates a vector by this quaternion.
-    /// </summary>
     public float3 Rotate(float3 v)
     {
         float3 qVec = new float3(x, y, z);
@@ -301,7 +251,6 @@ public struct floatQ : IEquatable<floatQ>
         return v + 2f * (cross1 * w + cross2);
     }
 
-    // Operators
     public static floatQ operator *(floatQ a, floatQ b)
     {
         return new floatQ(
@@ -321,20 +270,4 @@ public struct floatQ : IEquatable<floatQ>
     public override bool Equals(object? obj) => obj is floatQ other && Equals(other);
     public override int GetHashCode() => HashCode.Combine(x, y, z, w);
     public override string ToString() => $"({x}, {y}, {z}, {w})";
-
-    /// <summary>
-    /// Conversion to Godot Quaternion (for rendering/platform layer).
-    /// </summary>
-
-    /// <summary>
-    /// Conversion from Godot Quaternion.
-    /// </summary>
-
-    /// <summary>
-    /// Implicit conversion to Godot Quaternion.
-    /// </summary>
-
-    /// <summary>
-    /// Implicit conversion from Godot Quaternion.
-    /// </summary>
 }

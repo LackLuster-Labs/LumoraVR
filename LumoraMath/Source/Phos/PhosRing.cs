@@ -6,12 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Phos;
 
-// A flat ring in the XZ plane around Y, extruded to Height. Unlike the torus this has hard edges and
-// a square cross-section, which is what you want for dials, bezels, progress rings and pipe collars.
-//
-// Four bands are always built (top face, bottom face, outer wall, inner wall) even at Height 0, where
-// the two walls collapse to zero area. Keeping the topology fixed means Height can animate without a
-// rebuild, and a zero-area triangle costs nothing to rasterise. -xlinka
 public class PhosRing : PhosShape
 {
     public PhosVertex FirstVertex;
@@ -35,7 +29,7 @@ public class PhosRing : PhosShape
     private readonly int _totalVertices;
     private readonly int _totalTriangles;
 
-    // Vertex rings, in build order. Each is _cols wide with the seam column duplicated so UVs wrap.
+    // vertex rings in build order, each _cols wide with the seam column duplicated so UVs wrap
     private const int TopOuter = 0;
     private const int TopInner = 1;
     private const int BottomInner = 2;
@@ -44,8 +38,6 @@ public class PhosRing : PhosShape
     private const int WallOuterTop = 5;
     private const int WallInnerTop = 6;
     private const int WallInnerBottom = 7;
-
-    // Constructors
 
     public PhosRing(PhosTriangleSubmesh submesh, int segments = 48) : base(submesh.Mesh)
     {
@@ -90,8 +82,8 @@ public class PhosRing : PhosShape
             AllTriangles?.Add(triangle);
         }
 
-        // Band(a, b) faces along b-to-a crossed with the direction of increasing angle, matching the
-        // cylinder's proven side winding. Ordering each pair picks which way the band faces outward.
+        // Band(a, b) faces along (a - b) x increasing angle, same winding as the cylinder side. pair order picks
+        // which way each band faces
         int triIndex = firstTriangle;
         Band(submesh, firstVertexIndex, ref triIndex, TopOuter, TopInner);
         Band(submesh, firstVertexIndex, ref triIndex, BottomInner, BottomOuter);
@@ -128,8 +120,6 @@ public class PhosRing : PhosShape
         WriteRing(WallInnerBottom, inner, -halfHeight, float3.Zero, 0f);
     }
 
-    // A zero normal means "use the radial direction", outward for the outer walls and inward for the
-    // inner ones, which is decided by the ring index.
     private void WriteRing(int ring, float radius, float y, float3 faceNormal, float v)
     {
         bool radial = faceNormal == float3.Zero;

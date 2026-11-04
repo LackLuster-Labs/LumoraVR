@@ -6,9 +6,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Phos;
 
-// A cylinder shaft along +Y from the origin with a cone tip stacked on top; shaft bottom and cone
-// base are capped so the mesh is closed. Total length along +Y is ShaftLength + TipLength. Segment
-// count is baked per instance (rebuild to change); dimensions update in place.
+// shaft along +Y from the origin, cone tip on top, both ends capped so the mesh is closed. length along +Y =
+// ShaftLength + TipLength
+// segment count is fixed per instance (rebuild to change), dimensions update in place
 public class PhosArrow : PhosShape
 {
     public PhosVertex FirstVertex;
@@ -47,8 +47,6 @@ public class PhosArrow : PhosShape
     private int ConeCapRing => ConeCapCenter + 1;
     private int ConeSideBase => ConeCapRing + (Segments + 1);
     private int ConeApex => ConeSideBase + (Segments + 1);
-
-    // Constructors
 
     public PhosArrow(PhosTriangleSubmesh submesh, int segments = 12) : base(submesh.Mesh)
     {
@@ -92,7 +90,6 @@ public class PhosArrow : PhosShape
             AllTriangles?.Add(triangle);
         }
 
-        // Connect triangles
         int triIndex = firstTriangle;
         int s = Segments;
         int shaftBottom = ShaftBottomRing;
@@ -104,7 +101,7 @@ public class PhosArrow : PhosShape
         int coneSideBase = ConeSideBase;
         int coneApex = ConeApex;
 
-        // Shaft side (outer surface as front face - matches the cylinder's proven winding)
+        // shaft side, outer face front, same winding as the cylinder
         for (int i = 0; i < s; i++)
         {
             int bl = shaftBottom + i;

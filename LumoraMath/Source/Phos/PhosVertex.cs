@@ -6,26 +6,16 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Phos;
 
-/// <summary>
-/// Smart reference to vertex data in a PhosMesh.
-/// Provides safe access with version tracking to detect removed vertices.
-/// PhosMeshSys vertex definition.
-/// </summary>
 public struct PhosVertex
 {
     private int index;
     private int version;
     private PhosMesh mesh;
 
-    // Properties
-
-    /// <summary>Parent mesh this vertex belongs to</summary>
     public PhosMesh Mesh => mesh;
 
-    /// <summary>Index in mesh arrays (unsafe - doesn't validate)</summary>
     public int IndexUnsafe => index;
 
-    /// <summary>Index in mesh arrays (safe - validates vertex wasn't removed)</summary>
     public int Index
     {
         get
@@ -34,8 +24,6 @@ public struct PhosVertex
             return index;
         }
     }
-
-    // Position
 
     public ref float3 PositionUnsafe => ref mesh.positions[index];
 
@@ -52,8 +40,6 @@ public struct PhosVertex
             mesh.positions[index] = value;
         }
     }
-
-    // Normal
 
     public ref float3 NormalUnsafe => ref mesh.normals[index];
 
@@ -72,8 +58,6 @@ public struct PhosVertex
             mesh.normals[index] = value;
         }
     }
-
-    // Tangent
 
     public ref float4 Tangent4Unsafe => ref mesh.tangents[index];
 
@@ -105,8 +89,6 @@ public struct PhosVertex
         }
     }
 
-    // Color
-
     public ref color ColorUnsafe => ref mesh.colors[index];
 
     public color Color
@@ -125,8 +107,6 @@ public struct PhosVertex
         }
     }
 
-    // Bone Binding
-
     public ref PhosBoneBinding BoneBindingUnsafe => ref mesh.boneBindings[index];
 
     public PhosBoneBinding BoneBinding
@@ -144,8 +124,6 @@ public struct PhosVertex
             mesh.boneBindings[index] = value;
         }
     }
-
-    // UV Coordinates
 
     public ref float2 UV0Unsafe => ref mesh.uvChannels[0].uv2D![index];
     public ref float2 UV1Unsafe => ref mesh.uvChannels[1].uv2D![index];
@@ -176,8 +154,6 @@ public struct PhosVertex
         set => SetUV(3, value);
     }
 
-    // Flags
-
     public bool FlagUnsafe
     {
         get => mesh.flags[index];
@@ -200,8 +176,6 @@ public struct PhosVertex
         }
     }
 
-    // Constructor
-
     internal PhosVertex(int index, PhosMesh mesh)
     {
         this.index = index;
@@ -217,11 +191,6 @@ public struct PhosVertex
         }
     }
 
-    // Methods
-
-    /// <summary>
-    /// Copy all data from another vertex.
-    /// </summary>
     public void Copy(PhosVertex other)
     {
         Position = other.Position;
@@ -242,9 +211,6 @@ public struct PhosVertex
             BoneBinding = other.BoneBinding;
     }
 
-    /// <summary>
-    /// Get UV coordinate for a channel.
-    /// </summary>
     public float2 GetUV(int uvChannel)
     {
         UpdateIndex();
@@ -252,9 +218,6 @@ public struct PhosVertex
         return mesh.GetRawUVs(uvChannel)[index];
     }
 
-    /// <summary>
-    /// Set UV coordinate for a channel.
-    /// </summary>
     public void SetUV(int uvChannel, float2 uv)
     {
         UpdateIndex();
@@ -262,21 +225,14 @@ public struct PhosVertex
         mesh.GetRawUVs(uvChannel)[index] = uv;
     }
 
-    /// <summary>
-    /// Get blend shape position delta.
-    /// </summary>
     public float3 GetBlendShapePositionDelta(string key, int frame = 0)
     {
         UpdateIndex();
-        // A frame only carries the channels its source had, and lookup no longer pre-allocates, so an
-        // absent channel reads as no delta rather than as an index blowout. -xlinka
+        // a frame only carries its sources channels and lookup doesnt pre-allocate, so an absent channel reads as no delta -xlinka
         var deltas = mesh.GetBlendShape(key).Frames[frame].positions;
         return index < deltas.Length ? deltas[index] : float3.Zero;
     }
 
-    /// <summary>
-    /// Set blend shape position delta.
-    /// </summary>
     public void SetBlendShapePositionDelta(string key, float3 delta, int frame = 0)
     {
         UpdateIndex();
@@ -285,9 +241,6 @@ public struct PhosVertex
         f.positions[index] = delta;
     }
 
-    /// <summary>
-    /// Get blend shape normal delta.
-    /// </summary>
     public float3 GetBlendShapeNormalDelta(string key, int frame = 0)
     {
         UpdateIndex();
@@ -295,18 +248,12 @@ public struct PhosVertex
         return index < deltas.Length ? deltas[index] : float3.Zero;
     }
 
-    /// <summary>
-    /// Set blend shape normal delta.
-    /// </summary>
     public void SetBlendShapeNormalDelta(string key, float3 delta, int frame = 0)
     {
         UpdateIndex();
         mesh.GetBlendShape(key).Frames[frame].SetNormalDelta(index, delta);
     }
 
-    /// <summary>
-    /// Get blend shape tangent delta.
-    /// </summary>
     public float3 GetBlendShapeTangentDelta(string key, int frame = 0)
     {
         UpdateIndex();
@@ -314,22 +261,13 @@ public struct PhosVertex
         return index < deltas.Length ? deltas[index] : float3.Zero;
     }
 
-    /// <summary>
-    /// Set blend shape tangent delta.
-    /// </summary>
     public void SetBlendShapeTangentDelta(string key, float3 delta, int frame = 0)
     {
         UpdateIndex();
         mesh.GetBlendShape(key).Frames[frame].SetTangentDelta(index, delta);
     }
 
-    // Version Tracking
-
-    /// <summary>
-    /// Update index if vertex was moved due to removals.
-    /// Throws exception if vertex was removed.
-    /// Returns true if index was updated.
-    /// </summary>
+    // throws if the vertex was removed, true if the index was updated
     internal bool UpdateIndex()
     {
         if (version < 0)
@@ -347,7 +285,6 @@ public struct PhosVertex
             {
                 int originalIndex = index;
 
-                // Search backward for vertex with matching version
                 while (index > 0 && mesh.vertexIDs[index] > version)
                 {
                     index--;

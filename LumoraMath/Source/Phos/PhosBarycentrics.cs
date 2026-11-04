@@ -6,23 +6,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Phos;
 
-// Writes triangle-local barycentric coordinates into a mesh's vertex color channel, which is what
-// feeds the wireframe material.
-//
-// Godot 4 has no geometry shader and exposes no barycentric fragment builtin, and the mesh upload
-// path carries position, normal, tangent, color, one UV set and indices - nothing else. Color is
-// therefore the only per-vertex slot a triangle-local coordinate can ride in, and carrying it there
-// means unwelding first: a corner needs the value (1,0,0) in one triangle and (0,1,0) in its
-// neighbour, and a shared vertex only holds one.
-//
-// So this costs the mesh its vertex sharing and its existing vertex colors. Both are stated up front
-// rather than worked around, because there is no honest way to have the wires without them. -xlinka
+// godot 4 has no geometry shader or barycentric builtin so this splits triangle corners and eats the vertex colours, bloody annoying - xlinka
 public static class PhosBarycentrics
 {
-    // Rebuilds the mesh with one vertex per triangle corner and the barycentric basis in the color
-    // channel. Triangle submeshes are preserved in order; any non-triangle submesh is dropped,
-    // because points and lines have no triangle to be local to. Returns false and leaves the mesh
-    // alone when there is nothing to bake.
     public static bool Bake(PhosMesh mesh)
     {
         if (mesh == null || mesh.VertexCount == 0 || mesh.Submeshes.Count == 0)
@@ -45,7 +31,7 @@ public static class PhosBarycentrics
         if (totalTriangles == 0)
             return false;
 
-        // Snapshot before Clear, which drops the backing arrays outright.
+        // snapshot before Clear, it drops the backing arrays
         int sourceCount = mesh.VertexCount;
         bool hasNormals = mesh.HasNormals;
         bool hasTangents = mesh.HasTangents;
@@ -82,8 +68,7 @@ public static class PhosBarycentrics
                 for (int corner = 0; corner < 3; corner++)
                 {
                     int source = indices[i + corner];
-                    // An index past the source buffer would read garbage; fall back to vertex 0 rather
-                    // than dropping the triangle and leaving a hole in the wire cage.
+                    // index past the source buffer reads garbage, use vertex 0 so the wire cage keeps no hole
                     if ((uint)source >= (uint)sourceCount)
                         source = 0;
 

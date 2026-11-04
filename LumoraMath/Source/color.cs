@@ -8,11 +8,6 @@ namespace Lumora.Core.Math;
 
 #pragma warning disable CS8981
 
-/// <summary>
-/// RGBA color with 32-bit floating point components.
-/// Pure C# implementation for color representation (LumoraMath).
-/// Variant-compatible via implicit Godot.Color conversion.
-/// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct color : IEquatable<color>
 {
@@ -45,10 +40,6 @@ public struct color : IEquatable<color>
         this.a = a;
     }
 
-    /// <summary>
-    /// Gets or sets the component at the specified index.
-    /// 0=r, 1=g, 2=b, 3=a
-    /// </summary>
     public float this[int index]
     {
         get
@@ -75,13 +66,7 @@ public struct color : IEquatable<color>
         }
     }
 
-    /// <summary>
-    /// Creates a color from HSV (Hue, Saturation, Value).
-    /// </summary>
-    /// <param name="h">Hue (0-1)</param>
-    /// <param name="s">Saturation (0-1)</param>
-    /// <param name="v">Value (0-1)</param>
-    /// <param name="a">Alpha (0-1)</param>
+    // all components 0-1
     public static color FromHSV(float h, float s, float v, float a = 1f)
     {
         h = (h % 1f + 1f) % 1f; // Wrap to 0-1
@@ -109,10 +94,7 @@ public struct color : IEquatable<color>
         };
     }
 
-    /// <summary>
-    /// Converts this color to HSV (Hue, Saturation, Value).
-    /// </summary>
-    /// <returns>(h, s, v) where each component is 0-1</returns>
+    // all components 0-1
     public (float h, float s, float v) ToHSV()
     {
         float max = MathF.Max(r, MathF.Max(g, b));
@@ -138,9 +120,6 @@ public struct color : IEquatable<color>
         return (h, s, v);
     }
 
-    /// <summary>
-    /// Creates a color from a hex string (e.g., "#RRGGBB" or "#RRGGBBAA").
-    /// </summary>
     public static color FromHex(string hex)
     {
         hex = hex.TrimStart('#');
@@ -167,9 +146,6 @@ public struct color : IEquatable<color>
         throw new ArgumentException("Invalid hex color format");
     }
 
-    /// <summary>
-    /// Converts this color to a hex string (e.g., "#RRGGBBAA").
-    /// </summary>
     public string ToHex()
     {
         int rByte = (int)(MathF.Max(0f, MathF.Min(1f, r)) * 255f);
@@ -179,9 +155,6 @@ public struct color : IEquatable<color>
         return $"#{rByte:X2}{gByte:X2}{bByte:X2}{aByte:X2}";
     }
 
-    /// <summary>
-    /// Linear interpolation between two colors.
-    /// </summary>
     public static color Lerp(color a, color b, float t)
     {
         return new color(
@@ -192,25 +165,15 @@ public struct color : IEquatable<color>
         );
     }
 
-    /// <summary>
-    /// Treats this color as sRGB (gamma) and returns its Linear-space equivalent. Alpha is unchanged.
-    /// Convert to Linear before doing lighting/blend math, then back with <see cref="ToGamma"/>.
-    /// </summary>
+    // alpha unchanged. do lighting and blend math in linear, then convert back
     public readonly color ToLinear() =>
         new color(ColorSpace.GammaToLinear(r), ColorSpace.GammaToLinear(g), ColorSpace.GammaToLinear(b), a);
 
-    /// <summary>
-    /// Treats this color as Linear and returns its sRGB (gamma) equivalent. Alpha is unchanged.
-    /// </summary>
     public readonly color ToGamma() =>
         new color(ColorSpace.LinearToGamma(r), ColorSpace.LinearToGamma(g), ColorSpace.LinearToGamma(b), a);
 
-    // Same color at a different alpha. Beats spelling out new color(x.r, x.g, x.b, a) at every scrim.
     public readonly color WithAlpha(float alpha) => new color(r, g, b, alpha);
 
-    /// <summary>
-    /// Converts this color from one profile to another; a no-op when the profiles match.
-    /// </summary>
     public readonly color ConvertProfile(ColorProfile from, ColorProfile to)
     {
         if (from == to)
@@ -218,12 +181,8 @@ public struct color : IEquatable<color>
         return from == ColorProfile.sRGB ? ToLinear() : ToGamma();
     }
 
-    /// <summary>
-    /// Returns the grayscale value (luminance) of this color.
-    /// </summary>
     public float Grayscale => 0.299f * r + 0.587f * g + 0.114f * b;
 
-    // Operators
     public static color operator +(color a, color b) => new color(a.r + b.r, a.g + b.g, a.b + b.b, a.a + b.a);
     public static color operator -(color a, color b) => new color(a.r - b.r, a.g - b.g, a.b - b.b, a.a - b.a);
     public static color operator *(color a, color b) => new color(a.r * b.r, a.g * b.g, a.b * b.b, a.a * b.a);
@@ -239,20 +198,4 @@ public struct color : IEquatable<color>
     public override bool Equals(object? obj) => obj is color other && Equals(other);
     public override int GetHashCode() => HashCode.Combine(r, g, b, a);
     public override string ToString() => $"({r:F3}, {g:F3}, {b:F3}, {a:F3})";
-
-    /// <summary>
-    /// Conversion to Godot Color (for rendering/platform layer).
-    /// </summary>
-
-    /// <summary>
-    /// Conversion from Godot Color.
-    /// </summary>
-
-    /// <summary>
-    /// Implicit conversion to Godot Color.
-    /// </summary>
-
-    /// <summary>
-    /// Implicit conversion from Godot Color.
-    /// </summary>
 }

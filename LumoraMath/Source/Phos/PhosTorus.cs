@@ -6,9 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Phos;
 
-// The ring lies flat in the XZ plane around the Y axis, so it reads as a rotation ring by default.
-// Segment counts are baked into the topology per instance (rebuild to change); radii and UVs update
-// in place.
+// flat in the XZ plane around Y, reads as a rotation ring by default
+// segment counts fixed per instance (rebuild to change), radii and UVs update in place
 public class PhosTorus : PhosShape
 {
     public PhosVertex FirstVertex;
@@ -29,15 +28,12 @@ public class PhosTorus : PhosShape
     private readonly int _totalVertices;
     private readonly int _totalTriangles;
 
-    // Constructors
-
     public PhosTorus(PhosTriangleSubmesh submesh, int majorSegments = 48, int minorSegments = 8) : base(submesh.Mesh)
     {
-        // A closed ring needs at least 3 segments per circle.
         MajorSegments = System.Math.Max(3, majorSegments);
         MinorSegments = System.Math.Max(3, minorSegments);
 
-        // Duplicate the seam column/row so UVs wrap without stretching.
+        // seam column/row duplicated so UVs wrap without stretching
         _totalVertices = (MajorSegments + 1) * (MinorSegments + 1);
         _totalTriangles = MajorSegments * MinorSegments * 2;
 
@@ -77,7 +73,6 @@ public class PhosTorus : PhosShape
             AllTriangles?.Add(triangle);
         }
 
-        // Connect triangles
         int triIndex = firstTriangle;
         int stride = MinorSegments + 1;
         for (int i = 0; i < MajorSegments; i++)
@@ -89,8 +84,7 @@ public class PhosTorus : PhosShape
                 int v01 = firstVertexIndex + i * stride + j + 1;
                 int v11 = firstVertexIndex + (i + 1) * stride + j + 1;
 
-                // Winding chosen so the outer surface is the front face (clockwise-front convention,
-                // matched against the cylinder's proven side winding).
+                // outer surface is the front face (clockwise-front, same as the cylinder side)
                 submesh.SetTriangle(triIndex++, v00, v10, v01);
                 submesh.SetTriangle(triIndex++, v10, v11, v01);
             }
@@ -121,8 +115,7 @@ public class PhosTorus : PhosShape
 
                 float radial = ringRadius + tubeRadius * cosV;
 
-                // Ring around Y; the tube is swept in the plane containing Y and the outward radial
-                // direction, giving the analytic outward normal directly.
+                // ring around Y, tube swept in the plane of Y and the outward radial, so the outward normal comes out analytically
                 float3 pos = new float3(radial * cosU, tubeRadius * sinV, radial * sinU) + Position;
                 float3 normal = new float3(cosV * cosU, sinV, cosV * sinU);
                 float4 tangent = new float4(-sinU, 0f, cosU, 1f);

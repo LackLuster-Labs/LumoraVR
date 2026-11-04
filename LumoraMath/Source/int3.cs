@@ -6,7 +6,6 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Core.Math;
 
-// Three ints: voxel cells, grid positions, counts along three axes.
 [StructLayout(LayoutKind.Sequential)]
 public struct int3 : IEquatable<int3>
 {

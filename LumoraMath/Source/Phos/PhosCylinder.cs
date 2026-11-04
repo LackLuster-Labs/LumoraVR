@@ -7,39 +7,26 @@ using Lumora.Core.Phos.Collections;
 
 namespace Lumora.Core.Phos;
 
-/// <summary>
-/// Procedural cylinder mesh generator.
-/// Creates a cylinder with configurable radius, height, and segment count.
-/// Includes top and bottom caps.
-/// </summary>
 public class PhosCylinder : PhosShape
 {
-    /// <summary>First vertex of this cylinder</summary>
     public PhosVertex FirstVertex;
 
-    /// <summary>Radius of the cylinder</summary>
     public float Radius = 1f;
 
-    /// <summary>Height of the cylinder</summary>
     public float Height = 1f;
 
-    /// <summary>Number of radial segments</summary>
     public int Segments = 32;
 
-    /// <summary>UV scale for texture mapping</summary>
     public float2 UVScale = new float2(1f, 1f);
 
-    /// <summary>Optional solid color</summary>
     public color? Color;
 
-    /// <summary>Whether the top/bottom caps exist. Fixed per instance (rebuild to change).</summary>
+    // fixed per instance, rebuild to change
     public readonly bool Caps;
 
     private int _segments;
     private int _totalVertices;
     private int _totalTriangles;
-
-    // Constructors
 
     public PhosCylinder(PhosTriangleSubmesh submesh, int segments = 32, bool caps = true) : base(submesh.Mesh)
     {
@@ -48,7 +35,6 @@ public class PhosCylinder : PhosShape
         Caps = caps;
         CalculateCounts();
 
-        // Enable required vertex attributes
         Mesh.HasNormals = true;
         Mesh.HasTangents = true;
         Mesh.HasUV0s = true;
@@ -62,7 +48,7 @@ public class PhosCylinder : PhosShape
         // Each cap (when present): segments + 2 (center + ring with seam duplicate)
         _totalVertices = (_segments + 1) * 2 + (Caps ? (_segments + 2) * 2 : 0);
 
-        // Side triangles: segments * 2; each cap: segments
+        // side triangles: segments * 2, each cap: segments
         _totalTriangles = _segments * 2 + (Caps ? _segments * 2 : 0);
     }
 
@@ -82,12 +68,10 @@ public class PhosCylinder : PhosShape
     {
         PhosMesh mesh = submesh.Mesh;
 
-        // Add vertices
         mesh.IncreaseVertexCount(_totalVertices);
         PhosVertex firstVertex = mesh.GetVertex(mesh.VertexCount - _totalVertices);
         int firstVertexIndex = firstVertex.IndexUnsafe;
 
-        // Add triangles
         int firstTriangle = 0;
         for (int i = 0; i < _totalTriangles; i++)
         {
@@ -97,7 +81,6 @@ public class PhosCylinder : PhosShape
             AllTriangles?.Add(triangle);
         }
 
-        // Connect triangles
         ConnectTriangles(firstVertexIndex, firstTriangle, submesh);
 
         return firstVertex;
@@ -123,7 +106,7 @@ public class PhosCylinder : PhosShape
         if (!Caps)
             return;
 
-        // Top cap triangles (winding reversed for correct face direction)
+        // top cap, winding reversed to face out
         int topCenterIndex = firstVertex + (_segments + 1) * 2;
         int topRingStart = topCenterIndex + 1;
         for (int i = 0; i < _segments; i++)
@@ -149,7 +132,7 @@ public class PhosCylinder : PhosShape
         int index = FirstVertex.Index;
         float halfHeight = Height / 2f;
 
-        // Side vertices - bottom ring
+        // Side vertices, bottom ring
         for (int i = 0; i <= _segments; i++)
         {
             float angle = (float)i / _segments * MathF.PI * 2f;
@@ -169,7 +152,7 @@ public class PhosCylinder : PhosShape
             index++;
         }
 
-        // Side vertices - top ring
+        // Side vertices, top ring
         for (int i = 0; i <= _segments; i++)
         {
             float angle = (float)i / _segments * MathF.PI * 2f;
@@ -195,7 +178,6 @@ public class PhosCylinder : PhosShape
         float invDiameter = Radius > 0f ? 1f / (Radius * 2f) : 0f;
         float2 capScale = UVScale;
 
-        // Top cap - center
         {
             float3 pos = new float3(0f, halfHeight, 0f) + Position;
             Mesh.RawPositions[index] = pos;
@@ -206,7 +188,6 @@ public class PhosCylinder : PhosShape
             index++;
         }
 
-        // Top cap - ring
         for (int i = 0; i <= _segments; i++)
         {
             float angle = (float)i / _segments * MathF.PI * 2f;
@@ -223,7 +204,6 @@ public class PhosCylinder : PhosShape
             index++;
         }
 
-        // Bottom cap - center
         {
             float3 pos = new float3(0f, -halfHeight, 0f) + Position;
             Mesh.RawPositions[index] = pos;
@@ -234,7 +214,6 @@ public class PhosCylinder : PhosShape
             index++;
         }
 
-        // Bottom cap - ring
         for (int i = 0; i <= _segments; i++)
         {
             float angle = (float)i / _segments * MathF.PI * 2f;
