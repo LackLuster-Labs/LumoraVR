@@ -6,10 +6,8 @@ using System.Runtime.CompilerServices;
 
 namespace Lumora.Wasm;
 
-// Every arithmetic NaN leaves the engine as the one canonical pattern. The specification allows any
-// quiet NaN there, and hardware disagrees about which one it produces, so without this two peers could
-// compute different bits from the same script. Bit-level operations (abs, neg, copysign, loads, stores,
-// reinterpretation) never pass through here and keep their payloads exactly. -xlinka
+// arithmetic NaNs need canonical bits or peers can disagree on the same bloody calculation - xlinka
+// bit ops loads stores and reinterpret keep their payloads, dont canonicalise those as well - xlinka
 internal static class WasmNumerics
 {
     public const uint CanonicalNaN32 = 0x7FC00000;
@@ -63,8 +61,6 @@ internal static class WasmNumerics
         return a > b ? a : b;
     }
 
-    // Rounding that lands on zero keeps the sign of its input (-0.3 rounds to -0), which is what the
-    // specification asks for and what a naive helper can lose.
     public static float Nearest(float x) => KeepZeroSign(MathF.Round(x, MidpointRounding.ToEven), x);
     public static float Ceil(float x) => KeepZeroSign(MathF.Ceiling(x), x);
     public static float Floor(float x) => KeepZeroSign(MathF.Floor(x), x);
@@ -80,8 +76,8 @@ internal static class WasmNumerics
     private static double KeepZeroSign(double result, double input)
         => result == 0 ? (double.IsNegative(input) ? -0.0 : 0.0) : result;
 
-    // Unsigned 64-bit to float, rounded once. Halving with the dropped bit folded back in keeps the
-    // sticky information a straight conversion through a signed value would lose.
+    // u64 to f32, rounded once. halving with the dropped bit folded back in keeps the sticky bit a conversion through
+    // signed would lose
     public static float U64ToF32(ulong x)
     {
         if ((long)x >= 0)
@@ -173,7 +169,7 @@ internal static class WasmNumerics
         return DoubleToU64(x);
     }
 
-    // x is already known to be in (-1, 2^64).
+    // x already in (-1, 2^64)
     private static ulong DoubleToU64(double x)
     {
         if (x >= 9223372036854775808.0)

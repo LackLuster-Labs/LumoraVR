@@ -24,7 +24,6 @@ public sealed class WasmInstance
 
     internal byte[] MemoryBytes => Memory?.Data ?? Array.Empty<byte>();
 
-    // Bytes of linear memory the instance has now.
     public long MemorySize => Memory is { } memory ? (long)memory.Pages * WasmMemory.PageSize : 0;
 
     private WasmInstance(WasmModule module, WasmStore store, WasmInstanceLimits limits)
@@ -107,9 +106,9 @@ public sealed class WasmInstance
         for (int i = 0; i < module.Data.Length; i++)
             instance.DataSegments[i] = module.Data[i].Bytes;
 
-        // Active segments are table.init and memory.init followed by a drop, in order. A segment that
-        // does not fit traps the instantiation, and whatever earlier segments wrote into imported
-        // tables or memory stays written.
+        // active segments are table.init / memory.init then a drop, in order. a segment that doesnt fit traps the
+        // instantiation
+        // earlier writes into imported tables or memory stay
         for (int i = 0; i < module.Elements.Length; i++)
         {
             var segment = module.Elements[i];

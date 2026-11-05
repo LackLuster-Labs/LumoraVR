@@ -6,9 +6,8 @@ using System.Collections.Generic;
 
 namespace Lumora.Wasm;
 
-// Everything that can hold a function reference lives in one store: a reference is the function's id
-// here, so tables and globals can be shared between instances linked into the same store. A store is
-// used from one thread at a time. -xlinka
+// everything that can hold a function ref lives in one store, a ref is the functions id here
+// so tables and globals can be shared between instances in the same store. one thread at a time -xlinka
 public sealed class WasmStore
 {
     internal readonly List<WasmFunction?> Functions = new() { null };
@@ -32,12 +31,9 @@ public sealed class WasmStore
         Functions.Add(function);
     }
 
-    // The register stack is per thread and shared by every store on it. Scripts never need more than
-    // the default; tools running deep recursion can ask for more before they start.
-    public static void ConfigureThreadStack(int slots) => WasmExecutor.ConfigureCurrentThread(slots);
-
-    // Whether modules run as native code (WasmJit) where the platform compiles generated code; off, every
-    // module runs in the interpreter. Both give the same results, so this is for measuring and for tests.
+    // whether modules run as native code via WasmJit where the platform compiles generated code. off, every module
+    // runs in the interpreter
+    // both give the same results, only the speed differs
     public static bool NativeCode
     {
         get => _nativeCode;
@@ -46,7 +42,6 @@ public sealed class WasmStore
 
     private static volatile bool _nativeCode = WasmJit.Supported;
 
-    // Whether this platform can run modules as native code at all.
     public static bool NativeCodeSupported => WasmJit.Supported;
 
     public WasmHostFunction CreateHostFunction(WasmFuncType type, WasmHostCallback callback, int fuelCost = 10)
@@ -56,8 +51,8 @@ public sealed class WasmStore
         return function;
     }
 
-    // Runs a function to completion. Returns the fuel left over; throws WasmTrapException on a trap,
-    // which leaves the store usable for the next call. The deadline is on Environment.TickCount64.
+    // returns fuel left. a WasmTrapException leaves the store usable for the next call. deadline is
+    // Environment.TickCount64
     public long Invoke(WasmFunction function, ReadOnlySpan<ulong> arguments, Span<ulong> results,
         long fuel = long.MaxValue, int maxCallDepth = 512, long deadline = long.MaxValue)
     {
@@ -117,9 +112,8 @@ public sealed class WasmHostFunction : WasmFunction
     }
 }
 
-// What a host function sees: its arguments in, its results out, over the same slots, plus the instance
-// that called it (null when the host called it directly). Floats written back are canonicalised the same
-// way the engine's own arithmetic is.
+// args in and results out over the same slots plus the calling instance, null when the host called directly
+// floats written back are canonicalised like the engines own arithmetic
 public readonly ref struct WasmHostCall
 {
     private readonly Span<ulong> _values;
@@ -173,8 +167,8 @@ public sealed class WasmMemory
 
     public Span<byte> Span => Data;
 
-    // Old size in pages, or -1 when the memory may not grow that far. Failing a grow is allowed by the
-    // specification, so hitting our cap looks exactly like hitting the declared maximum.
+    // old size in pages, -1 when it cant grow that far. the spec allows a failed grow so our cap looks the same as
+    // the declared maximum
     public int Grow(uint delta)
     {
         uint old = Pages;
@@ -239,8 +233,8 @@ public sealed class WasmGlobal
 
     public ulong RawValue => Value;
 
-    // The host writing a mutable global between calls, the way global.set would. An immutable one is
-    // refused: a module may rely on it never changing.
+    // host write to a mutable global between calls like global.set. immutable ones get refused, a module can rely on
+    // them never changing
     public void SetRawValue(ulong value)
     {
         if (!Type.Mutable)

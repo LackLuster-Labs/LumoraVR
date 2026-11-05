@@ -9,10 +9,8 @@ using static Lumora.Wasm.WasmNumerics;
 
 namespace Lumora.Wasm;
 
-// What each IR instruction computes, as the code the native back end calls. Every body is the interpreter's
-// own expression for that instruction, the slots read as arguments, so both back ends give the same bits for
-// the same inputs; change one and the other has to follow. A trap thrown here carries no place yet: the
-// function it runs in pins it on the instruction. -xlinka
+// match the interpreters bits fucking exactly, change the expression there and here together - xlinka
+// traps have no instruction location here, the calling function adds it - xlinka
 internal static class WasmIrMath
 {
     [MethodImpl(MethodImplOptions.AggressiveInlining)] public static ulong I32AddImm(ulong b, long imm) => (uint)b + (uint)imm;

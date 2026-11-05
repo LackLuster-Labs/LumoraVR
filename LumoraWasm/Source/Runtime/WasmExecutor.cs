@@ -9,9 +9,8 @@ using static Lumora.Wasm.WasmNumerics;
 
 namespace Lumora.Wasm;
 
-// One per thread. All registers of every active frame live in one ulong array, frames overlap so a call
-// copies nothing, and WebAssembly calls never recurse on the .NET stack: a module that recurses a
-// million times runs out of frames here and traps, it cannot take the process down. -xlinka
+// one executor per thread, interpreted frames overlap in the same register array so calls dont copy arguments - xlinka
+// interpreter recursion stays off the fucking .NET stack and traps when frames run out, native calls use the separate guarded JIT path - xlinka
 internal sealed class WasmExecutor
 {
     public const int DefaultStackSlots = 1 << 18;
@@ -20,14 +19,6 @@ internal sealed class WasmExecutor
     private static WasmExecutor? _current;
 
     public static WasmExecutor Current => _current ??= new WasmExecutor(DefaultStackSlots);
-
-    // Tests and tools may need more room than scripts ever get.
-    public static void ConfigureCurrentThread(int stackSlots)
-    {
-        if (_current != null && _current._depth > 0)
-            throw new InvalidOperationException("cannot resize while running");
-        _current = new WasmExecutor(stackSlots);
-    }
 
     private struct CallFrame
     {
@@ -41,14 +32,12 @@ internal sealed class WasmExecutor
     private CallFrame[] _frames = new CallFrame[256];
     private int _depth;
     private int _top;
-    // How deep native code may call before it traps, as the interpreter's maxDepth.
+    // native call depth before it traps, same as the interpreter's maxDepth
     private int _nativeLimit;
-    // The native function running and the instruction it last said it was at, which place a trap it raises.
     internal WasmCompiledFunction? _nativeFn;
     internal int _nativeAt;
-    // Running code is handed its fuel a slice at a time with the rest held back, and the clock is read
-    // between slices as well as at every host call, so a call past its deadline stops even in a loop that
-    // never leaves the module. -xlinka
+    // fuel goes out a slice at a time with the rest held back, the clock is read between slices and at every host
+    // call, so a call past its deadline stops even in a loop that never leaves the module -xlinka
     public const long FuelSlice = 1 << 20;
 
     internal long _fuel;
@@ -154,8 +143,7 @@ internal sealed class WasmExecutor
         }
     }
 
-    // A host function is our own code, but a bug in it must not escape into the frame that called the
-    // script: anything it throws that is not already a trap becomes one.
+    // a bug in a host function cant escape into the frame that called the script, anything it throws that isnt a trap becomes one
     private static void CallHost(WasmHostFunction host, WasmInstance? caller, Span<ulong> values, WasmFuncType type)
     {
         try
@@ -182,8 +170,6 @@ internal sealed class WasmExecutor
             throw new WasmTrapException(WasmTrapCode.OutOfTime);
     }
 
-    // The slice in hand is spent: the next comes out of what the call has left, once the clock says there
-    // is time for it.
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal long Refuel(long fuel)
     {
@@ -200,10 +186,6 @@ internal sealed class WasmExecutor
         return fuel;
     }
 
-    // What native code (WasmJit) asks of the executor: the room each function needs, the frames it calls into,
-    // and the calls it makes through the instance's imports and tables. The checks and the traps are the
-    // interpreter's own. A native frame lives on the .NET stack as well, so one also stops short of using up
-    // that stack, which the interpreter, keeping its frames in an array, never has to.
     internal void EnterNative(int fp, int frameSize)
     {
         if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
@@ -222,7 +204,7 @@ internal sealed class WasmExecutor
 
     internal void PopNative() => _depth--;
 
-    // A block's fuel, the way the interpreter charges it.
+    // block fuel, charged like the interpreter
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Burn(int amount)
     {
@@ -231,7 +213,7 @@ internal sealed class WasmExecutor
             _fuel = Refuel(_fuel);
     }
 
-    // A direct call's charge, the same a host call is charged: its fuel, then the clock.
+    // direct call charge, same as a host call, fuel then the clock
     internal long ChargeDirect(long fuel, int cost)
     {
         fuel -= cost;
@@ -260,11 +242,8 @@ internal sealed class WasmExecutor
         CallFromNative(instance, target, at, frameEnd);
     }
 
-    // A function of another instance runs natively when its module has the code, else in the interpreter from
-    // here; a host function is charged and called the way the interpreter calls it.
-    // The caller's place is kept across the call: what runs inside it may name places of its own, and a trap
-    // from the host function itself belongs to the caller's call. A host call that traps leaves the fuel as it
-    // was before its charge, as the interpreter's does.
+    // callers place kept across the call, inner code can name its own, a host functions trap is the callers
+    // a host call that traps leaves fuel as it was before the charge, same as the interpreter
     private void CallFromNative(WasmInstance caller, WasmFunction target, int at, int frameEnd)
     {
         var running = _nativeFn;

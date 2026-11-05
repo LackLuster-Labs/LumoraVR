@@ -6,8 +6,8 @@ using System.Collections.Generic;
 
 namespace Lumora.Wasm;
 
-// The only way anything outside a module becomes visible to it: a module can import exactly what was
-// defined here, by module name, field name and type, and nothing else. -xlinka
+// the only way anything outside becomes visible to a module, it can import exactly whats defined here by module name,
+// field name and type, nothing else -xlinka
 public sealed class WasmLinker
 {
     private readonly Dictionary<(string Module, string Name), WasmExtern> _definitions = new();

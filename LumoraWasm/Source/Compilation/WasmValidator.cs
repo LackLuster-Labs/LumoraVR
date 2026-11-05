@@ -32,8 +32,7 @@ internal static class WasmValidator
                 throw Invalid("size minimum must not be greater than maximum");
         }
 
-        // Function references that appear outside of code. A ref.func inside a body may only name one
-        // of these, which is what lets an engine know up front which functions can escape as values.
+        // a ref.func in a body may only name one of these, so escaping functions are known up front
         foreach (var global in m.DefinedGlobals)
         {
             if (global.Init.Kind == WasmConstKind.RefFunc)
@@ -121,7 +120,7 @@ internal static class WasmValidator
         switch (expr.Kind)
         {
             case WasmConstKind.GlobalGet:
-                // Only imported globals are visible to constant expressions, and only immutable ones.
+                // constant expressions only see imported immutable globals
                 if (expr.Index >= (uint)m.ImportedGlobalCount)
                     throw Invalid("unknown global");
                 var global = m.GlobalTypes[expr.Index];
@@ -155,9 +154,7 @@ internal static class WasmValidator
     internal static WasmValidationException Invalid(string message) => new(message);
 }
 
-// Validates one function body and translates it to slot-addressed instructions in the same pass. The
-// validation half is the algorithm from the specification's appendix, operand types and control frames
-// included; the translation half rides on the heights it already tracks. -xlinka
+// Apply the WebAssembly specification's validation-stack algorithm while translating to slot-addressed IR; reuse tracked stack heights for operands. - xlinka
 internal sealed class WasmFunctionCompiler
 {
     private const WasmValueType Unknown = 0;
@@ -194,14 +191,9 @@ internal sealed class WasmFunctionCompiler
     private int _height;
     private int _maxHeight;
 
-    // A local.get copies nothing: the stack entry names the local it came from, and whoever reads the entry
-    // reads the local. The copy is made only when that local is about to be written while the entry still
-    // stands, or before an instruction that needs the value in its own slot (calls, branches, block ends).
-    // A local.set right after the instruction that made its value has that instruction write the local
-    // itself. -xlinka
     private int[] _alias = new int[64];
     private int _producer = -1;
-    // The furthest instruction anything jumps to: code from there on may be folded together.
+    // furthest jump target so far, code from there on may be folded
     private int _labelAt;
 
     private Frame[] _frames = new Frame[16];
@@ -280,8 +272,6 @@ internal sealed class WasmFunctionCompiler
         };
     }
 
-    // Operand stack (validation).
-
     private int Slot(int height) => _localCount + height;
 
     private void Push(WasmValueType type)
@@ -331,8 +321,8 @@ internal sealed class WasmFunctionCompiler
             Push(t);
     }
 
-    // br_table puts back exactly what it popped, polymorphic entries included, so that later labels are
-    // checked against the real stack and not against the first label's types.
+    // br_table puts back exactly what it popped, polymorphic entries too, so later labels check against the real
+    // stack not the first labels types
     private void PopTypesKeep(WasmValueType[] types)
     {
         Span<WasmValueType> popped = types.Length <= 32 ? stackalloc WasmValueType[types.Length] : new WasmValueType[types.Length];
@@ -347,7 +337,7 @@ internal sealed class WasmFunctionCompiler
             Push(popped[i]);
     }
 
-    // Where the entry at this height is read from: its local while it is one, else its own slot.
+    // read slot for the entry at height, its local while aliased, else its own slot
     private int Source(int height) => height >= 0 && _alias[height] >= 0 ? _alias[height] : Slot(height);
 
     private void Flush(int from)
@@ -372,8 +362,7 @@ internal sealed class WasmFunctionCompiler
         }
     }
 
-    // The value at source goes into the local: the instruction just emitted writes it there when it made that
-    // value, else a copy.
+    // if the last instruction produced the value it writes the local directly, else a copy
     private void SetLocal(int local, int source)
     {
         if (source == local)
@@ -389,8 +378,7 @@ internal sealed class WasmFunctionCompiler
         Emit(WasmIrOp.Copy, local, source);
     }
 
-    // The constant the last instruction put in this slot, taken back out of the code so the instruction
-    // using it can carry it.
+    // pulls back the constant the last instruction put in this slot so the using instruction can carry it
     private bool TakeConstant(int slot, out long value)
     {
         value = 0;
@@ -455,8 +443,6 @@ internal sealed class WasmFunctionCompiler
         _emitting = false;
     }
 
-    // Emission.
-
     private int Emit(WasmIrOp op, int a = 0, int b = 0, int c = 0, long imm = 0)
     {
         if (!_emitting)
@@ -468,7 +454,6 @@ internal sealed class WasmFunctionCompiler
         return _code.Count - 1;
     }
 
-    // A copy straight after another copy joins it, unless something jumps in between them.
     private bool Coalesce(int to, int from)
     {
         int last = _code.Count - 1;
@@ -568,8 +553,6 @@ internal sealed class WasmFunctionCompiler
         AddFixup(ref target, Emit(WasmIrOp.BrIf, condition, -1));
     }
 
-    // Decoding helpers.
-
     private (WasmValueType[] Params, WasmValueType[] Results) ReadBlockType()
     {
         byte b = _r.PeekByte();
@@ -631,7 +614,7 @@ internal sealed class WasmFunctionCompiler
     private long ReadMemArg(int naturalAlignment)
     {
         uint align = _r.ReadU32();
-        // 2^32 and up cannot be an alignment at all; later versions of the format use those bits as flags.
+        // 2^32 and up can't be an alignment, later format versions use those bits as flags
         if (align >= 32)
             throw WasmReader.Malformed("malformed memop flags");
         uint offset = _r.ReadU32();
@@ -656,8 +639,6 @@ internal sealed class WasmFunctionCompiler
             throw WasmValidator.Invalid("unknown elem segment");
         return index;
     }
-
-    // One instruction.
 
     private void Step(byte op)
     {
@@ -1150,8 +1131,9 @@ internal sealed class WasmFunctionCompiler
                 _producer = Emit(folded, slot, left, imm: value);
                 return;
             }
-            // Either order gives the same sum and the same product, unless both sides are NaN and the
-            // payload that wins depends on which came first: a NaN constant stays where it was.
+            // either order gives the same sum and product unless both are NaN and the winning payload depends on
+            // order
+            // so a NaN constant stays put, ffs
             if (!(op == WasmIrOp.F32Mul && float.IsNaN(BitConverter.UInt32BitsToSingle((uint)PeekConstant(left))))
                 && TakeConstant(left, out value))
             {
@@ -1168,7 +1150,7 @@ internal sealed class WasmFunctionCompiler
         return last >= 0 && _code[last].Op == WasmIrOp.Const && _code[last].A == slot ? _code[last].Imm : 0;
     }
 
-    // global.get g, add a constant, global.set g: one step on the global itself.
+    // global.get g, add a constant, global.set g = one step on the global itself
     private bool Counter(int global, int source)
     {
         int last = _code.Count - 1;
@@ -1184,7 +1166,6 @@ internal sealed class WasmFunctionCompiler
         return true;
     }
 
-    // Same bits under another type: a local stays the place to read them.
     private void Reinterpret(WasmValueType input, WasmValueType output)
     {
         int alias = _height > Top.Height ? _alias[_height - 1] : -1;
@@ -1238,7 +1219,7 @@ internal sealed class WasmFunctionCompiler
             case 0xB9: Unary(ir, I64, F64); return;
             case 0xBA: Unary(ir, I64, F64); return;
             case 0xBB: Unary(ir, F32, F64); return;
-            // Reinterpretation changes the type and never the bits, so it emits nothing.
+            // reinterpret changes the type, never the bits, so it emits nothing
             case 0xBC: Reinterpret(F32, I32); return;
             case 0xBD: Reinterpret(F64, I64); return;
             case 0xBE: Reinterpret(I32, F32); return;

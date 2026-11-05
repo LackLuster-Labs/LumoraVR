@@ -90,7 +90,6 @@ internal sealed class WasmByteWriter
     public byte[] ToArray() => _buffer.AsSpan(0, _length).ToArray();
 }
 
-// A constant initializer for a global or segment offset.
 public readonly struct WasmConstInit
 {
     internal readonly byte[] Encoded;
@@ -117,9 +116,8 @@ public readonly struct WasmConstInit
     public static WasmConstInit GlobalGet(int global) => Of(w => { w.Byte(WasmOp.GlobalGet); w.U32((uint)global); });
 }
 
-// Writes modules. Imports have to be added before anything they would share an index space with, the
-// same order the binary format numbers them in. Source marks recorded in function bodies come out as a
-// "lumora.srcmap" custom section with absolute byte offsets, the ones a trap reports.
+// imports go before anything sharing their index space, same order the binary format numbers them
+// source marks come out as a "lumora.srcmap" custom section with absolute byte offsets, the ones a trap reports
 public sealed class WasmModuleBuilder
 {
     private readonly List<WasmFuncType> _types = new();
@@ -272,7 +270,7 @@ public sealed class WasmModuleBuilder
         _elementCount++;
     }
 
-    // A declarative segment: the only effect is that ref.func may name these functions.
+    // declarative segment, only lets ref.func name these functions
     public void DeclareFunctionReferences(IReadOnlyList<int> functions)
     {
         _elements.U32(3);
@@ -372,7 +370,7 @@ public sealed class WasmModuleBuilder
         var marks = new List<(int Offset, int Tag)>();
         if (_functions.Count > 0)
         {
-            // The code section is laid out twice: once to learn where every body lands, then for real.
+            // code section laid out twice, once for body offsets, then for real
             var bodies = new List<(byte[] Bytes, int CodeStart)>();
             foreach (var f in _functions)
                 bodies.Add((f.Encode(out int codeStart), codeStart));
@@ -457,7 +455,7 @@ public sealed class WasmFunctionBuilder
         return Type.Parameters.Length + _locals.Count - 1;
     }
 
-    // Everything emitted from here to the next mark belongs to `tag` in the source map.
+    // everything emitted until the next mark maps to tag in the source map
     public void Mark(int tag) => Marks.Add((_code.Length, tag));
 
     public WasmFunctionBuilder Op(byte opcode)
@@ -517,7 +515,7 @@ public sealed class WasmFunctionBuilder
     public WasmFunctionBuilder Loop(WasmValueType? result = null) => BlockLike(WasmOp.Loop, result);
     public WasmFunctionBuilder If(WasmValueType? result = null) => BlockLike(WasmOp.If, result);
 
-    // A block with parameters or several results names a type from the type section.
+    // a block with params or several results names a type section entry
     public WasmFunctionBuilder BlockOfType(byte opcode, WasmFuncType type)
     {
         _code.Byte(opcode);
@@ -570,7 +568,7 @@ public sealed class WasmFunctionBuilder
 
     public WasmFunctionBuilder RefNull(WasmValueType type) { _code.Byte(WasmOp.RefNull); _code.Byte((byte)type); return this; }
 
-    // Locals grouped by run, then the code, then the closing end.
+    // locals grouped by run, then code, then the closing end
     internal byte[] Encode(out int codeStart)
     {
         var w = new WasmByteWriter();
@@ -599,7 +597,7 @@ public static class WasmSourceMap
 {
     public const string SectionName = "lumora.srcmap";
 
-    // The tag of the last mark at or before a byte offset, from the module's source map section.
+    // tag of the last mark at or before byteOffset, from the source map section
     public static bool TryFindTag(WasmModule module, int byteOffset, out int tag)
     {
         tag = -1;

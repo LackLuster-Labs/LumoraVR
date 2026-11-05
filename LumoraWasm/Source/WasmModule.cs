@@ -18,8 +18,7 @@ public enum WasmConstKind : byte
     GlobalGet,
 }
 
-// A constant expression is one instruction in this version of the format: a literal, a null or function
-// reference, or a read of an imported immutable global.
+// one instruction in this format version, a literal, a null or function ref, or a read of an imported immutable global
 public readonly struct WasmConstExpr
 {
     public readonly WasmConstKind Kind;
@@ -134,7 +133,7 @@ public sealed class WasmModule
     internal WasmFunctionBody[] Bodies = Array.Empty<WasmFunctionBody>();
     internal readonly List<WasmCustomSection> Customs = new();
 
-    // Whole index spaces, imports first, filled once decoding is done.
+    // whole index spaces, imports first, filled after decoding
     internal uint[] FunctionTypeIndices = Array.Empty<uint>();
     internal WasmTableType[] TableTypes = Array.Empty<WasmTableType>();
     internal WasmMemoryType[] MemoryTypes = Array.Empty<WasmMemoryType>();
@@ -147,23 +146,19 @@ public sealed class WasmModule
 
     internal WasmCompiledFunction[] Compiled = Array.Empty<WasmCompiledFunction>();
 
-    // Whether this module's functions have native code: WasmJit.None, Making, Made or Refused.
+    // WasmJit.None, Making, Made or Refused
     internal int NativeState;
 
-    // Makes the module's native code on this thread, so whatever runs it first does not wait for it. False
-    // when the platform runs no generated code, the switch is off, or the code could not be made; the module
-    // then runs in the interpreter, as it always could.
+    // builds native code on this thread so the first run doesnt wait. false when the platform runs no generated code
+    // the switch is off or the build failed, then it runs in the interpreter
     public bool CompileNative() => WasmJit.Compile(this);
 
-    // Whether the module runs as native code now.
     public bool IsNative => Volatile.Read(ref NativeState) == WasmJit.Made;
 
-    // Why its native code could not be made, when it could not.
+    // why the native build failed, if it did
     public string? NativeRefusal { get; internal set; }
 
-    // Imports the native code may call straight instead of through the host function linked for them: asked
-    // once per function import when the code is made. Only for an import whose linked host function is always
-    // that same computation, so skipping the host call changes nothing but the time it takes.
+    // only when the linked host function is always that same computation, so skipping it only saves time
     public Func<WasmImport, WasmFuncType, WasmDirectImport?>? DirectImports { get; set; }
 
     public IReadOnlyList<WasmFuncType> FunctionSignatureTypes => Types;

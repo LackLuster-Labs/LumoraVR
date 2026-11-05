@@ -3,9 +3,8 @@
 
 namespace Lumora.Wasm;
 
-// The interpreter's instruction set. Every operand is a slot number relative to the frame: the validator
-// knows the stack height at each instruction, so nothing is pushed or popped at run time. Numeric ops
-// keep the WebAssembly numbering (NumericBase + opcode - 0x45) so the translator maps them by arithmetic.
+// operands are frame relative slots, no push or pop at run time
+// numeric ops = NumericBase + opcode - 0x45 so the translator maps by arithmetic
 internal enum WasmIrOp : ushort
 {
     Unreachable,
@@ -58,11 +57,11 @@ internal enum WasmIrOp : ushort
     I64Store8,
     I64Store16,
     I64Store32,
-    // A constant folded into the instruction that used it, and a counter global stepped in place.
+    // constant folded into the using instruction, and a counter global stepped in place
     I32AddImm,
     F32MulImm,
     GlobalAddI32,
-    // Copies one after another, in order, as one instruction: pairs (to, from) in the function's Moves.
+    // sequential copies as one instruction, (to, from) pairs in the function's Moves
     Moves,
 
     NumericBase = 128,
@@ -227,20 +226,18 @@ internal sealed class WasmCompiledFunction
     public int[] BranchTable = System.Array.Empty<int>();
     public int[] Moves = System.Array.Empty<int>();
 
-    // The same code as machine code, once WasmJit has made it for the whole module, and the module's other
-    // functions, which that code calls by index.
+    // native body once WasmJit built the module, plus the module's other functions it calls by index
     public volatile WasmNativeBody? Native;
     public WasmModule? Owner;
     public WasmCompiledFunction[] Peers = System.Array.Empty<WasmCompiledFunction>();
 
-    // Per function import of the module, the call native code makes straight instead, when there is one.
+    // per function import, the direct call native code makes instead, if any
     public System.Delegate?[] Directs = System.Array.Empty<System.Delegate?>();
 }
 
 internal static class WasmOpcodes
 {
-    // Every single-byte opcode this version of the format defines, SIMD's prefix included, so a
-    // constant expression can tell "not allowed here" (invalid) from "not an instruction" (malformed).
+    // every single byte opcode in this format version incl the SIMD prefix so a constant expression can tell invalid from malformed
     public static bool IsKnown(byte op)
     {
         return op <= 0x05

@@ -3,9 +3,7 @@
 
 namespace Lumora.Wasm;
 
-// Structural caps checked while decoding and validating. Every count in a module is compared against
-// these BEFORE anything is allocated for it, so a module that declares a billion functions costs a few
-// bytes of reading, not a billion allocations. -xlinka
+// Check all decoded counts against limits before allocation. - xlinka
 public sealed class WasmLimits
 {
     public static readonly WasmLimits Default = new();
@@ -29,9 +27,7 @@ public sealed class WasmLimits
     public int MaxCustomSections { get; init; } = 1_000;
 }
 
-// What one instance may consume while it runs. Memory and tables are capped here as well as by their
-// own declared maximum: whichever is smaller wins, and a grow past it simply fails the way the
-// specification allows. -xlinka
+// memory and tables, smaller of this and the declared maximum wins. grow past it fails like the spec allows -xlinka
 public sealed class WasmInstanceLimits
 {
     public static readonly WasmInstanceLimits Default = new();

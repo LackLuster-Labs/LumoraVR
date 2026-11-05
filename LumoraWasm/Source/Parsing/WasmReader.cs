@@ -7,8 +7,6 @@ using System.Text;
 
 namespace Lumora.Wasm;
 
-// A cursor over one region of the module bytes. It never reads past its own end, and every length it is
-// asked for is checked against what is left before anything is copied or allocated.
 internal sealed class WasmReader
 {
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
@@ -146,8 +144,7 @@ internal sealed class WasmReader
         return result;
     }
 
-    // Block types are a signed 33-bit number: negative values are the single-byte type forms, and
-    // non-negative values are indexes into the type section.
+    // block types are a signed 33-bit number, negative = single byte type forms, non negative = type section index
     public long ReadS33()
     {
         long result = 0;
@@ -182,8 +179,8 @@ internal sealed class WasmReader
     public int ReadCount(int max, string what)
     {
         uint count = ReadU32();
-        // Every element of every vector takes at least one byte, so a count larger than what is left
-        // can only be a lie; failing here keeps a forged count from sizing an allocation.
+        // every vector element takes at least a byte so a count bigger than whats left is forged. fail here before it
+        // sizes an allocation
         if (count > (uint)Remaining)
             throw Malformed("unexpected end");
         if (count > (uint)max)

@@ -5,7 +5,7 @@ using System.Collections.Generic;
 
 namespace Lumora.Wasm;
 
-// Binary format to module model. Structure only: types, indexes and code are checked by WasmValidator.
+// structure only, types, indexes and code are checked by WasmValidator
 internal static class WasmDecoder
 {
     private const uint Magic = 0x6D736100;
@@ -382,8 +382,7 @@ internal static class WasmDecoder
             int bodyEnd = bodyStart + (int)size;
             var b = new WasmReader(s.Data, bodyStart, bodyEnd);
 
-            // Read every group before building anything: a total past 2^32 is a malformed body, and
-            // that has to win over our own cap, which only says the body is too big for us.
+            // read every group first, a total past 2^32 is malformed and that error has to win over our own cap
             locals.Clear();
             groupCounts.Clear();
             groupTypes.Clear();

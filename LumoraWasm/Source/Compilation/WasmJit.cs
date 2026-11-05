@@ -14,19 +14,8 @@ namespace Lumora.Wasm;
 
 internal delegate void WasmNativeBody(WasmExecutor executor, WasmInstance instance, ulong[] stack, int fp);
 
-// The second back end: a validated module's IR turned into .NET methods the runtime compiles to machine code,
-// one per function, shared by every instance of the module. Nothing new is decided here. Each IR instruction
-// becomes the interpreter's own work on that instruction (WasmIrMath), with the frame's slots in locals
-// instead of the register stack and the branches as jumps instead of a dispatch loop, so a module gives the
-// same bits, traps in the same place, and burns the same fuel whichever back end runs it.
-//
-// The code it makes reaches nothing a module could not reach in the interpreter: its slots, its instance's
-// memory, globals and tables, and calls through the instance's own imports, which are only ever the host
-// functions the linker was handed. No reflection, no types or members named by the module.
-//
-// Platforms that run generated code through an interpreter of their own, or not at all, keep the
-// interpreter: Supported says which. A module whose code cannot be made for any reason runs interpreted
-// too. -xlinka
+// has to match the interpreter, same bits, same trap sites, same fuel
+// generated code only reaches what the interpreter could, no reflection, no types or members named by the module -xlinka
 internal static class WasmJit
 {
     public const int None = 0;
@@ -36,16 +25,14 @@ internal static class WasmJit
 
     public static bool Supported { get; } = RuntimeFeature.IsDynamicCodeSupported && RuntimeFeature.IsDynamicCodeCompiled;
 
-    // A native frame keeps its slots on the .NET stack, and the stack check made as each one starts leaves room
-    // for a frame of about this size; a function wider than it runs in the interpreter, whose frames live in an
-    // array. Nothing a graph makes comes near it.
+    // native frames keep their slots on the .NET stack and the entry stack check leaves room for about this many
+    // wider functions run in the interpreter with array frames. nothing a graph makes comes near it
     public const int MaxFrameSlots = 4096;
 
     private static readonly Type[] BodyParameters =
         { typeof(WasmCompiledFunction), typeof(WasmExecutor), typeof(WasmInstance), typeof(ulong[]), typeof(int) };
 
-    // A module first run before anyone made its code: made on a worker meanwhile, and taken up from the next
-    // call on.
+    // module first run before its code exists, built on a worker and used from the next call on
     public static void Request(WasmModule module)
     {
         if (!WasmStore.NativeCode || Volatile.Read(ref module.NativeState) != None)
@@ -55,7 +42,7 @@ internal static class WasmJit
         Task.Run(() => Make(module));
     }
 
-    // On this thread. True once the module's code is in place, whoever made it.
+    // on this thread. true once the code is in place, by any builder
     public static bool Compile(WasmModule module)
     {
         if (!WasmStore.NativeCode)
@@ -69,7 +56,7 @@ internal static class WasmJit
                 return false;
             if (state == None && Interlocked.CompareExchange(ref module.NativeState, Making, None) == None)
                 return Make(module);
-            // Another thread is making it: it will not be long.
+            // another thread is building it, won't be long
             Thread.Yield();
         }
     }
@@ -96,9 +83,8 @@ internal static class WasmJit
             var bodies = new WasmNativeBody[functions.Length];
             for (int i = 0; i < functions.Length; i++)
                 bodies[i] = (WasmNativeBody)methods[i].CreateDelegate(typeof(WasmNativeBody), functions[i]);
-            // Each body returns at once when it is handed no executor, so this has the runtime compile it here
-            // rather than on the thread that first runs it. The direct calls are pure, so one call each with zero
-            // lanes does the same for them.
+            // no executor, body returns at once, forcing the compile here not on the first thread to run it
+            // direct calls are pure, one call each with zero lanes does the same
             foreach (var body in bodies)
                 body(null!, null!, null!, 0);
             foreach (var direct in directs)
@@ -126,8 +112,7 @@ internal static class WasmJit
         }
     }
 
-    // What the module's resolver offers for each function import, kept only where it has exactly the shape the
-    // import's lanes need.
+    // resolvers direct call per function import, only kept when its shape exactly matches the imports lanes
     private static Delegate?[] Directs(WasmModule module, out int[] costs)
     {
         var directs = new Delegate?[module.ImportedFunctionCount];
@@ -150,7 +135,7 @@ internal static class WasmJit
         return directs;
     }
 
-    // Func<ulong, ..., ulong>: every lane a ulong, one result.
+    // Func<ulong, ..., ulong>, every lane a ulong, one result
     internal static Type? DirectType(WasmFuncType type)
     {
         if (type.Results.Length != 1 || type.Parameters.Length > 16)
@@ -160,8 +145,7 @@ internal static class WasmJit
         return typeof(Func<>).Assembly.GetType("System.Func`" + lanes.Length)?.MakeGenericType(lanes);
     }
 
-    // A trap out of native code gets the place the interpreter would give it: the function that was running and
-    // the instruction it was at.
+    // a native trap gets the same location the interpreter gives, running function and instruction
     public static void Locate(WasmTrapException trap, WasmCompiledFunction function, int at)
         => trap.SetLocation(function.Owner!, function.FunctionIndex, at >= 0 && at < function.Offsets.Length ? function.Offsets[at] : -1);
 
@@ -219,8 +203,7 @@ internal static class WasmJit
             return methods;
         }
 
-        // By instruction rather than by its name: the first numeric and the first saturating instruction share
-        // their values with NumericBase and SatBase, which is the name ToString gives them.
+        // by op not name, first numeric and saturating ops share values with NumericBase/SatBase which ToString gives, ffs
         private static Dictionary<WasmIrOp, MethodInfo> MathByOp()
         {
             var methods = MathMethods();
@@ -246,7 +229,7 @@ internal static class WasmJit
             for (int i = 0; i < code.Length; i++)
                 _labels[i] = il.DefineLabel();
 
-            // No executor: the warm-up call, which only wants this compiled.
+            // no executor, warm up call, compile only
             var run = il.DefineLabel();
             il.Emit(OpCodes.Ldarg_1);
             il.Emit(OpCodes.Brtrue, run);
@@ -274,16 +257,12 @@ internal static class WasmJit
                 il.MarkLabel(_labels[k]);
                 Step(k, code[k]);
             }
-            // The IR never runs off its end; the guard keeps the method well formed if it did.
+            // IR never runs off its end, the guard keeps the method well formed anyway
             Int((int)WasmTrapCode.Unreachable);
             il.Emit(OpCodes.Call, Math[nameof(WasmIrMath.Trap)]);
             il.Emit(OpCodes.Throw);
         }
 
-        // Which function is running, for whoever places a trap: set as it starts and again whenever a call it made
-        // returns. A trap is placed once, where it is caught, from this and the instruction At last named, so no
-        // native frame has a handler of its own and a trap leaves a deep recursion without nesting a rethrow
-        // per frame.
         private void Running()
         {
             _il.Emit(OpCodes.Ldarg_1);
@@ -291,7 +270,6 @@ internal static class WasmJit
             _il.Emit(OpCodes.Stfld, NativeFnField);
         }
 
-        // The fuel field, for the bulk instructions that charge as they go.
         private void FuelAddress()
         {
             _il.Emit(OpCodes.Ldarg_1);
@@ -308,7 +286,7 @@ internal static class WasmJit
 
         private void Call(string name) => _il.Emit(OpCodes.Call, Math[name]);
 
-        // The instruction a trap from here on belongs to.
+        // traps from here on belong to instruction k
         private void At(int k)
         {
             _il.Emit(OpCodes.Ldarg_1);
@@ -316,7 +294,7 @@ internal static class WasmJit
             _il.Emit(OpCodes.Stfld, NativeAtField);
         }
 
-        // stack, fp + offset: the element address pair for ldelem/stelem.
+        // stack, fp + offset, the element address pair for ldelem/stelem
         private void StackAddress(int offset)
         {
             _il.Emit(OpCodes.Ldarg_3);
@@ -387,7 +365,7 @@ internal static class WasmJit
                     return;
                 case WasmIrOp.BrTable:
                 {
-                    // Anything at or past the last entry takes the last, as the interpreter clamps it.
+                    // at or past the last entry takes the last, same clamp as the interpreter
                     var targets = new Label[ins.C];
                     for (int i = 0; i < ins.C; i++)
                         targets[i] = _labels[_f.BranchTable[ins.B + i]];
@@ -432,9 +410,9 @@ internal static class WasmJit
                 }
                 case WasmIrOp.CallImport when _f.Directs[ins.A] is { } direct:
                 {
-                    // Charged and timed like the host call it stands for, then made straight from the slots. The charge
-                    // lands once the call has answered, so a call that throws leaves the fuel as a host call that
-                    // throws does. The call turns its own throws into traps.
+                    // charged and timed like the host call then made straight from the slots. the charge lands after
+                    // return
+                    // so a throw leaves fuel same as a throwing host call does. the call turns its own throws into traps
                     var type = _module.FunctionType((uint)ins.A);
                     var shape = direct.GetType();
                     var charged = il.DeclareLocal(typeof(long));
@@ -692,7 +670,7 @@ internal static class WasmJit
                     return;
             }
 
-            // Every other instruction is arithmetic on one or two slots.
+            // everything else is arithmetic on one or two slots
             var math = MathOf[ins.Op];
             if (Traps(ins.Op))
                 At(k);
