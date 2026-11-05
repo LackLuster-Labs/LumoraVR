@@ -6,10 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// What the material shows. Base color, metallic and roughness are always written; the rest only when
-// something is wired or typed in, so an unused input costs nothing. Normal takes a tangent space normal
-// (Normal Map, Bump). Alpha only shows on a Cutout or see-through surface; typing or wiring an alpha clip
-// clips on any surface. Vertex offset moves each vertex in the object's own space. -xlinka
 [Node("Output/Material Output", Description = "Connects the shader's colour, surface properties and other outputs to the material.")]
 public sealed class MaterialOutput : ShaderNode
 {

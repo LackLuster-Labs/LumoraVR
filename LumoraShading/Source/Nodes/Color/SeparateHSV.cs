@@ -6,7 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Hue, saturation and value, each 0 to 1.
 [Node("Color/Separate HSV", Description = "Hue, saturation and value, each 0 to 1.")]
 public sealed class SeparateHSV : ShaderNode
 {

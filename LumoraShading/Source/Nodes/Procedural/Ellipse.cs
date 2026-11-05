@@ -6,7 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// An ellipse filling width and height of the UV square, soft by one pixel. Per pixel only.
+// per pixel only
 [Node("Procedural/Shapes/Ellipse", Description = "An ellipse filling width and height of the UV square, soft by one pixel.")]
 public sealed class Ellipse : ShaderNode
 {

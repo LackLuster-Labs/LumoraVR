@@ -9,11 +9,7 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// The shader node registry: Loom's registry over this assembly, so shader nodes never show up in a script's
-// browser and a shader Add never clashes with Loom's Add, and Loom's own value nodes by the overloads that carry
-// [Gpu] shader code, unless a shader node already goes by the name: one node for scripts and shaders alike. LumoraCore registers its "texture"
-// handle before it first asks for this; with no LumoraCore about (a graph compiled on its own), the
-// stand-in becomes the texture type itself. -xlinka
+// LumoraCore registers "texture" before first use. graph compiled alone = stand-in becomes the texture type -xlinka
 public static class ShaderNodes
 {
     private static readonly object _lock = new();
@@ -42,8 +38,7 @@ public static class ShaderNodes
         }
     }
 
-    // A Loom value node a shader graph can use: one with shader code on any overload, not generic, and not
-    // named like a shader node.
+    // a Loom value node shader graphs can use, shader code on some overload, not generic, not named like a shader node
     public static bool IsShared(Type type) => IsShared(type, null);
 
     private static bool IsShared(Type type, HashSet<string>? taken)

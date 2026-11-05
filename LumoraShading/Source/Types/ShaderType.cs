@@ -3,8 +3,7 @@
 
 namespace Lumora.Shading;
 
-// What a value in shader code is. Color is a vec4 like Float4, kept apart so a color landing on a single
-// number reads as its brightness instead of its red channel.
+// Color is a vec4 like Float4, kept apart so a color landing on a single number reads as brightness, not red
 public enum ShaderType : byte
 {
     Bool,

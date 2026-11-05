@@ -6,10 +6,8 @@ using System.Collections.Generic;
 
 namespace Lumora.Shading;
 
-// The helper functions node code calls. Noise hashes whole cell numbers with integer math instead of
-// the usual fract(sin()) trick, so a pattern comes out the same on a desktop card and a standalone
-// headset's GPU. Loops keep literal bounds the sandbox can read; the cheap ones are written out. Anything
-// that takes a derivative only works per pixel. -xlinka
+// keep integer noise hashes so the patterns match across GPUs, loops need literal bounds or the bloody sandbox refuses them - xlinka
+// derivatives only work in the fragment stage - xlinka
 public static class GlslLibrary
 {
     private static readonly Dictionary<string, GlslFunction> _functions = new(StringComparer.Ordinal);
@@ -305,7 +303,6 @@ vec3 lm_srgb_to_linear(vec3 c) {
 
     public static bool TryGet(string name, out GlslFunction function) => _functions.TryGetValue(name, out function!);
 
-    // Every function asked for and every one those call, each once, callees first, in a fixed order.
     public static List<GlslFunction> Resolve(IEnumerable<string> names)
     {
         var ordered = new List<GlslFunction>();

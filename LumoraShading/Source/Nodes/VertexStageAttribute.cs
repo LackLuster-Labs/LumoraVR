@@ -5,7 +5,7 @@ using System;
 
 namespace Lumora.Shading;
 
-// On an output node's input: what feeds it is worked out per vertex, not per pixel.
+// on an output nodes input, whatever feeds it is computed per vertex not per pixel
 [AttributeUsage(AttributeTargets.Parameter, Inherited = false)]
 public sealed class VertexStageAttribute : Attribute
 {

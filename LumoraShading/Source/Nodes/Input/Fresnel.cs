@@ -6,8 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// 0 where the surface faces the eye, toward 1 at its edges. Normal and view must be in one
-// space; by default both are the surface's own. Per pixel only.
+// normal and view must share a space, both default to the surface's own. per pixel only
 [Node("Input/Fresnel", Description = "0 where the surface faces the eye, toward 1 at its edges.")]
 public sealed class Fresnel : ShaderNode
 {

@@ -6,15 +6,14 @@ using System.Collections.Generic;
 
 namespace Lumora.Shading;
 
-// One helper function a shader can include, with the helpers it calls. Written once and included only
-// when a node that calls it is in the graph.
+// included once, and only when a node calling it is in the graph
 public sealed class GlslFunction
 {
     public string Name { get; }
     public string Code { get; }
     public IReadOnlyList<string> Needs { get; }
 
-    // for loops in the body, counted against the sandbox's loop allowance.
+    // for loops in the body, counted against the sandbox loop allowance
     public int Loops { get; }
 
     public GlslFunction(string name, string code, params string[] needs)

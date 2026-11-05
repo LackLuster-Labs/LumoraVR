@@ -6,7 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Turns the UV around center, more the further out.
 [Node("UV/Twirl", Description = "Turns the UV around center, more the further out.")]
 public sealed class Twirl : ShaderNode
 {

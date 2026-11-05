@@ -6,7 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Which way the surface faces, normalized.
 [Node("Input/Normal", Description = "Which way the surface faces, normalized.")]
 public sealed class Normal : ShaderNode
 {

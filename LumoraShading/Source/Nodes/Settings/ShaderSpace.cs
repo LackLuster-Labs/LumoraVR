@@ -3,7 +3,6 @@
 
 namespace Lumora.Shading;
 
-// Which space a position or direction is given in.
 public enum ShaderSpace : byte
 {
     Object,

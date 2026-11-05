@@ -3,7 +3,6 @@
 
 namespace Lumora.Shading;
 
-// What a texture holds: a picture (decoded from sRGB), plain numbers, or a normal map.
 public enum TextureColorSpace : byte
 {
     Color,

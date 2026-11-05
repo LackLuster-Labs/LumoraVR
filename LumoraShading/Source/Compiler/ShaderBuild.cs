@@ -10,11 +10,8 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// One compile of one graph. Nodes are sorted by id and named by their place in that order, and each
-// node's outputs land in locals, so the same graph always writes the same text and no expression grows
-// past one node. Each stage walks back from the output's inputs for that stage; a node both stages use is
-// written into both. Nodes nothing reaches are still written into a throwaway pass, so a problem on one
-// shows on its card without failing the material. -xlinka
+// nodes sorted by id so the same graph writes the same text. unreachable nodes go into a throwaway pass
+// so a problem on one shows on its card without failing the material -xlinka
 internal sealed class ShaderBuild
 {
     private static readonly HashSet<string> AllowedRenderModes = new(StringComparer.Ordinal)
@@ -32,6 +29,7 @@ internal sealed class ShaderBuild
     private readonly Dictionary<string, ShaderNodeEntry> _byId = new(StringComparer.Ordinal);
     private readonly Dictionary<Type, ShaderNode> _behaviours = new();
     private readonly List<ShaderUniform> _uniforms = new();
+    private readonly List<ShaderUniform> _idle = new();
     private readonly HashSet<string> _functions = new(StringComparer.Ordinal);
     private readonly List<(string Name, ShaderType Type, string Vertex)> _varyings = new();
     private readonly List<string> _renderModes = new();
@@ -70,7 +68,7 @@ internal sealed class ShaderBuild
         return Finish(vertex, fragment, null, null);
     }
 
-    // The shader a node's card shows: numeric curves or a bounded image, independently of material output.
+    // the shader a node card shows, numeric curves or a bounded image, separate from material output
     public ShaderProgram CompilePreview(string nodeId, string? port)
     {
         Resolve();
@@ -99,8 +97,8 @@ internal sealed class ShaderBuild
             _textureSamples++;
         AddRenderMode("unshaded");
         AddRenderMode("fog_disabled");
-        // Culled as usual. The square a preview is drawn on is two-sided, a face each way in one plane, and
-        // with culling off both faces drew: the picture and its mirror fought over every pixel. -xlinka
+        // keep culling on. the preview quad is two-sided, a face each way in one plane, and with culling off the
+        // picture and its mirror z-fight every bloody pixel -xlinka
         var fragment = ShaderPreview.Fragment(_body.ToString(), value);
         return Finish(string.Empty, fragment, nodeId, output.Name);
     }
@@ -140,11 +138,13 @@ internal sealed class ShaderBuild
             Report(DiagnosticSeverity.Error, node.Id, $"this {definition.Name} is from a newer build", newerBuild: true);
             return;
         }
-        if (!_registry.TryResolve(definition, node.Signature, out var overload, out var why))
+        if (!_registry.TryResolveSaved(definition, node.Type, node.Signature, out var saved, out var why))
         {
             Report(DiagnosticSeverity.Error, node.Id, why);
             return;
         }
+        // shader code reads each port by its own name, so a former name gives a shader node its Signature only -xlinka
+        var overload = saved.Real;
         if (!_behaviours.TryGetValue(definition.ClrType, out var behaviour))
         {
             if (ShaderNodes.IsShared(definition.ClrType))
@@ -427,8 +427,8 @@ internal sealed class ShaderBuild
 
     internal string Uniform(ShaderNodeEntry entry, ShaderUniform uniform)
     {
-        // The same node writes its uniform once per stage; any other node with that name is a clash, even an
-        // identical one, since the material could only ever show one of them.
+        // the same node writes its uniform once per stage. any other node with that name clashes even an identical
+        // one, the material can only show one
         var existing = _uniforms.FirstOrDefault(u => u.Name == uniform.Name);
         if (existing != null)
         {
@@ -441,10 +441,12 @@ internal sealed class ShaderBuild
         }
         if (!_scratch)
             _uniforms.Add(uniform with { NodeId = entry.Id });
+        else if (_idle.Count < ShaderLimits.MaxUniforms && _idle.All(u => u.Name != uniform.Name))
+            _idle.Add(uniform with { NodeId = entry.Id });
         return uniform.Name;
     }
 
-    // A value worked out per vertex and read per pixel. In the vertex stage it is just the expression.
+    // computed per vertex, read per pixel. in the vertex stage it's just the expression
     internal string Varying(string key, ShaderType type, string vertexCode)
     {
         if (_stage == ShaderStage.Vertex)
@@ -509,7 +511,8 @@ internal sealed class ShaderBuild
                 source = string.Empty;
             }
         }
-        return new ShaderProgram(source, _uniforms.ToArray(), _diagnostics.ToArray(), _textureSamples, loops, previewNode, previewPort);
+        return new ShaderProgram(source, _uniforms.ToArray(), _idle.ToArray(), _diagnostics.ToArray(), _textureSamples, loops, previewNode,
+            previewPort);
     }
 
     private bool HasErrors => _diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error);

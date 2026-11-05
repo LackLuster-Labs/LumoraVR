@@ -3,7 +3,6 @@
 
 namespace Lumora.Shading;
 
-// How Mix Color puts the second color over the first.
 public enum MixMode : byte
 {
     Mix,

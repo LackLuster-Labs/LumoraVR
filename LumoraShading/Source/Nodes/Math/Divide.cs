@@ -6,7 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Dividing by zero gives an unbounded result, as on any GPU.
+// divide by zero is unbounded, same as any GPU
 [Node("Math/Divide", Description = "Divides the first value by the second.")]
 public sealed class Divide : ShaderNode
 {

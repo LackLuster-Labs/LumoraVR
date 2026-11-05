@@ -3,7 +3,6 @@
 
 namespace Lumora.Shading;
 
-// Which faces are drawn: the front ones, the back ones, or both.
 public enum ShaderCull : byte
 {
     Back,

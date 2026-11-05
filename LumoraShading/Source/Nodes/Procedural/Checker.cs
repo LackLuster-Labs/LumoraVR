@@ -6,7 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Smoothed at its edges so it does not shimmer in the distance. Per pixel only.
+// per pixel only
 [Node("Procedural/Checker", Description = "Creates a checkerboard pattern with softened edges to reduce flickering in the distance.")]
 public sealed class Checker : ShaderNode
 {

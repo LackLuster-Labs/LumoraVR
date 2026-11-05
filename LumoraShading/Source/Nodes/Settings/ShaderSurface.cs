@@ -3,8 +3,7 @@
 
 namespace Lumora.Shading;
 
-// How the material covers what is behind it. Cutout drops pixels whose alpha is under the clip value;
-// the see-through kinds blend and draw after everything solid.
+// Cutout drops pixels with alpha under the clip value, see-through kinds blend and draw after everything solid
 public enum ShaderSurface : byte
 {
     Opaque,

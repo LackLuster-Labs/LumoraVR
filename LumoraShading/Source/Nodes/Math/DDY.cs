@@ -6,7 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// How fast value changes from one pixel to the next down the screen. Per pixel only.
+// per pixel only
 [Node("Math/Derivatives/DDY", Description = "How fast value changes from one pixel to the next down the screen.")]
 public sealed class DDY : ShaderNode
 {

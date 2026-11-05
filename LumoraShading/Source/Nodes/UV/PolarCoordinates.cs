@@ -6,7 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Distance from center across, angle around it down.
 [Node("UV/Polar Coordinates", Description = "Distance from center across, angle around it down.")]
 public sealed class PolarCoordinates : ShaderNode
 {

@@ -6,7 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Snaps value to steps levels between 0 and 1.
 [Node("Math/Posterize", Description = "Snaps value to steps levels between 0 and 1.")]
 public sealed class Posterize : ShaderNode
 {

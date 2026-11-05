@@ -3,8 +3,7 @@
 
 namespace Lumora.Shading;
 
-// What a shader graph runs for one of Loom's value nodes: the [Gpu] code on its overload. Not a node of its own,
-// so it never shows in a browser. -xlinka
+// runs a Loom value node's [Gpu] code in a shader graph. not a node itself so it never shows in a browser -xlinka
 internal sealed class SharedShaderNode : ShaderNode
 {
     public static readonly SharedShaderNode Instance = new();

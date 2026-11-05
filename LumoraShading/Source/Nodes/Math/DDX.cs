@@ -6,7 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// How fast value changes from one pixel to the next across the screen. Per pixel only.
+// per pixel only
 [Node("Math/Derivatives/DDX", Description = "How fast value changes from one pixel to the next across the screen.")]
 public sealed class DDX : ShaderNode
 {

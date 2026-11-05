@@ -6,8 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// A tangent space normal from a height, from how it changes between pixels; feeds the Material
-// Output's normal. Per pixel only.
+// per pixel only
 [Node("Math/Vectors/Bump", Description = "A tangent space normal from a height, from how it changes between pixels; feeds the Material Output's normal.")]
 public sealed class Bump : ShaderNode
 {
