@@ -7,8 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Lumora.Nexus.Cloud.Cdn;
 
-// The profile, friends, blocks, notes, presence and chat routes, as the service sends them (SOCIAL.md in the
-// cloud repo is the contract). Lists are never null.
+// lists are never null
 
 public static class SocialRelations
 {
@@ -40,7 +39,6 @@ public static class AccountKinds
     public const string User = "User";
     public const string Headless = "Headless";
 
-    // Anything but a person: a bot or a server login. Empty is a service too old to say, which is a person.
     public static bool IsBot(string? kind) => !string.IsNullOrEmpty(kind) && kind != User;
 }
 
@@ -55,7 +53,6 @@ public static class SocialLimits
     public const int MessageMax = 2000;
 }
 
-// Everything PublicUserInfo has, plus the profile and where the viewer stands with the account.
 public record ProfileInfo : PublicUserInfo
 {
     [JsonPropertyName("statusMode")] public string StatusMode { get; init; } = StatusModes.Offline;
@@ -67,6 +64,7 @@ public record ProfileInfo : PublicUserInfo
     [JsonPropertyName("avatarHash")] public string? AvatarHash { get; init; }
     [JsonPropertyName("bannerHash")] public string? BannerHash { get; init; }
     [JsonPropertyName("isModerator")] public bool IsModerator { get; init; }
+    [JsonPropertyName("ageVerified")] public bool AgeVerified { get; init; }
     [JsonPropertyName("supporterTier")] public string? SupporterTier { get; init; }
     [JsonPropertyName("registrationDate")] public DateTime RegistrationDate { get; init; }
     [JsonPropertyName("badges")] public List<BadgeInfo> Badges { get; init; } = new();
@@ -76,7 +74,6 @@ public record ProfileInfo : PublicUserInfo
     [JsonPropertyName("pinned")] public bool Pinned { get; init; }
     [JsonPropertyName("note")] public string? Note { get; init; }
     [JsonPropertyName("presence")] public PresenceInfo? Presence { get; init; }
-    // the account's own setting, in its own view only; null for everyone else
     [JsonPropertyName("locationPrivacy")] public string? LocationPrivacy { get; init; }
 }
 
@@ -90,6 +87,20 @@ public record BadgeInfo
     [JsonPropertyName("grantedAt")] public DateTime? GrantedAt { get; init; }
 }
 
+// GET /api/patreon/supporters row, the list comes top tier first
+public record SupporterInfo
+{
+    [JsonPropertyName("id")] public string Id { get; init; } = "";
+    [JsonPropertyName("username")] public string Username { get; init; } = "";
+    [JsonPropertyName("avatarHash")] public string? AvatarHash { get; init; }
+    [JsonPropertyName("tierName")] public string TierName { get; init; } = "";
+    // "#RRGGBB" or null
+    [JsonPropertyName("tierColor")] public string? TierColor { get; init; }
+    // "Animated" or null
+    [JsonPropertyName("tierStyle")] public string? TierStyle { get; init; }
+    [JsonPropertyName("animatedPictures")] public bool AnimatedPictures { get; init; }
+}
+
 public record ProfileGroupInfo
 {
     [JsonPropertyName("id")] public string Id { get; init; } = "";
@@ -101,7 +112,7 @@ public record ProfileGroupInfo
     [JsonPropertyName("represented")] public bool Represented { get; init; }
 }
 
-// The body of PUT /api/user/me/profile: a null field is left alone, an empty hash clears the picture.
+// PUT /api/user/me/profile body. null field is left alone, empty hash clears the picture
 public record ProfileUpdate
 {
     [JsonPropertyName("bio")] public string? Bio { get; init; }
@@ -126,13 +137,14 @@ public record UserSearchResult
     [JsonPropertyName("animatedPictures")] public bool AnimatedPictures { get; init; }
 }
 
-// Where someone is, as their friends may see it. WorldName and SessionId are empty when they hide it or the
-// world is private (IsPrivate).
+// WorldName and SessionId empty when location hidden or world private (IsPrivate)
 public record PresenceInfo
 {
     [JsonPropertyName("mode")] public string Mode { get; init; } = StatusModes.Offline;
     [JsonPropertyName("sessionId")] public string? SessionId { get; init; }
     [JsonPropertyName("worldName")] public string? WorldName { get; init; }
+    // world id from the directory listing of its session, empty whenever WorldName is
+    [JsonPropertyName("worldId")] public string? WorldId { get; init; }
     [JsonPropertyName("joinable")] public bool Joinable { get; init; }
     [JsonPropertyName("isPrivate")] public bool IsPrivate { get; init; }
     [JsonPropertyName("platform")] public string? Platform { get; init; }
@@ -141,10 +153,10 @@ public record PresenceInfo
     [JsonIgnore] public bool IsOnline => Mode != StatusModes.Offline;
 }
 
-// The body of PUT /api/presence/me, sent every minute and when it changes.
+// PUT /api/presence/me body, sent every minute and on change
+// no status mode, the service uses the accounts stored one so a late report from another machine cant restore an old mode
 public record PresenceReportBody
 {
-    [JsonPropertyName("mode")] public string? Mode { get; init; }
     [JsonPropertyName("sessionId")] public string? SessionId { get; init; }
     [JsonPropertyName("worldName")] public string? WorldName { get; init; }
     [JsonPropertyName("accessLevel")] public string? AccessLevel { get; init; }
@@ -160,7 +172,7 @@ public record FriendInfo
     [JsonPropertyName("avatarHash")] public string? AvatarHash { get; init; }
     [JsonPropertyName("statusText")] public string StatusText { get; init; } = "";
     [JsonPropertyName("accountKind")] public string AccountKind { get; init; } = AccountKinds.User;
-    // PublicUserInfo.AnimatedPictures, for the face on the row.
+    // mirrors PublicUserInfo.AnimatedPictures for the row's picture
     [JsonPropertyName("animatedPictures")] public bool AnimatedPictures { get; init; }
     [JsonPropertyName("pinned")] public bool Pinned { get; init; }
     [JsonPropertyName("since")] public DateTime Since { get; init; }
@@ -177,7 +189,7 @@ public record FriendRequestInfo
     [JsonPropertyName("toUsername")] public string ToUsername { get; init; } = "";
     [JsonPropertyName("incoming")] public bool Incoming { get; init; }
     [JsonPropertyName("createdAt")] public DateTime CreatedAt { get; init; }
-    // the other account's look, and what kind of account it is
+    // other account's name color, picture and account kind
     [JsonPropertyName("nameColor")] public string NameColor { get; init; } = "";
     [JsonPropertyName("avatarHash")] public string? AvatarHash { get; init; }
     [JsonPropertyName("accountKind")] public string AccountKind { get; init; } = AccountKinds.User;
@@ -187,7 +199,6 @@ public record FriendRequestInfo
     [JsonIgnore] public string OtherName => Incoming ? FromUsername : ToUsername;
 }
 
-// Asking someone who had already asked you makes you friends at once: Friend set, Request null.
 public record FriendRequestResult
 {
     [JsonPropertyName("request")] public FriendRequestInfo? Request { get; init; }
@@ -210,13 +221,11 @@ public record ChatItemInfo
     [JsonPropertyName("fileHash")] public string FileHash { get; init; } = "";
     [JsonPropertyName("thumbnailHash")] public string? ThumbnailHash { get; init; }
     [JsonPropertyName("fileBytes")] public long FileBytes { get; init; }
-    // a world's saved mode, so keeping it files it under that mode; null for anything else
+    // a world's saved mode, keeping it files it under that mode. null for non-worlds
     [JsonPropertyName("worldMode")] public string? WorldMode { get; init; }
 }
 
-// An invite to a running session, as the session directory had it when the invite went. Users is how many were
-// in it then; Addresses are the session's own, so the invited account can dial it even where the directory would
-// not list the session to them.
+// snapshot at send. Addresses are the session's own, so the invited account can dial even when unlisted for it
 public record ChatInviteInfo
 {
     [JsonPropertyName("sessionId")] public string SessionId { get; init; } = "";
@@ -230,7 +239,7 @@ public record ChatInviteInfo
     [JsonPropertyName("addresses")] public List<string> Addresses { get; init; } = new();
 }
 
-// ClaimableUntil: an item stops being claimable then, an invite stops standing.
+// ClaimableUntil = item stops being claimable, invite expires
 public record ChatMessageInfo
 {
     [JsonPropertyName("id")] public string Id { get; init; } = "";
@@ -248,7 +257,7 @@ public record ChatMessageInfo
     [JsonIgnore] public bool IsInvite => Invite != null;
 }
 
-// The body of POST /api/chats/{userId}/messages: Body for text, Item for an item, Invite for an invite; one only.
+// POST /api/chats/{userId}/messages body. exactly one of Body (text), Item or Invite
 public record SendMessageBody
 {
     [JsonPropertyName("body")] public string? Body { get; init; }
@@ -256,15 +265,14 @@ public record SendMessageBody
     [JsonPropertyName("invite")] public SendInviteBody? Invite { get; init; }
 }
 
-// The session by id; the service fills in the rest from its directory. ThumbnailHash is a preview of the world
-// already in the content store.
+// session by id, the service fills in the rest from its directory
+// ThumbnailHash is a world preview already in the content store
 public record SendInviteBody
 {
     [JsonPropertyName("sessionId")] public string SessionId { get; init; } = "";
     [JsonPropertyName("thumbnailHash")] public string? ThumbnailHash { get; init; }
 }
 
-// GET /api/chats/{userId}/invites?ids=: whether the session an invite names still runs, and how full it is now.
 public record ChatInviteStateInfo
 {
     [JsonPropertyName("messageId")] public string MessageId { get; init; } = "";
@@ -273,9 +281,6 @@ public record ChatInviteStateInfo
     [JsonPropertyName("maxUsers")] public int MaxUsers { get; init; }
 }
 
-// A message left one of this account's chats: hidden here on some machine of the account, or, ForBoth, taken
-// back by whoever sent it. WithUserId is the other side of the chat; WasUnread when it still counted as unread
-// for this account.
 public record ChatMessageDeletedInfo
 {
     [JsonPropertyName("withUserId")] public string WithUserId { get; init; } = "";
@@ -293,7 +298,6 @@ public record ChatSummaryInfo
     [JsonPropertyName("unread")] public int Unread { get; init; }
 }
 
-// Names the social hub pushes under (/hubs/social), with their payloads.
 public static class SocialHubEvents
 {
     public const string FriendRequestReceived = "FriendRequestReceived";   // FriendRequestInfo
@@ -309,7 +313,6 @@ public static class SocialHubEvents
     public const string MessageDeleted = "MessageDeleted";                 // ChatMessageDeletedInfo
 }
 
-// What a game calls on the hub. Nothing is answered; a service from before typing refuses the call.
 public static class SocialHubMethods
 {
     public const string Typing = "Typing";                                 // string withUserId

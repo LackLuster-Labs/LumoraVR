@@ -5,26 +5,9 @@ using System;
 
 namespace Lumora.Nexus.Transport.LNL;
 
-// How fast one LNL peer's link carries data, found from what actually got through. LNL sends whatever it is
-// handed, as fast as its windows allow: 64 packets on every reliable channel, unreliable without any limit. On
-// an 80 ms, 50 Mbit/s path with 50 ms of queue that dropped millions of datagrams at the bottleneck, and a
-// reliable message waited behind an unreliable flood for seconds.
-//
-// Every acknowledged send is a sample: what got through between its leaving and its acknowledgement, over that
-// time. What got through is reliable bytes the far end acknowledged and unreliable bytes that left, which nobody
-// acknowledges; both count, so a link carrying voice and poses does not read slower than it is. The rate is the
-// best sample of the last eight busy rounds; a round that was given little says nothing of the link and only
-// counts if it beat the rate.
-//
-// Three things bring the rate down. The fastest acknowledgement of a round well over the shortest round trip
-// seen is a queue standing at the bottleneck. LNL putting noticeably more on the wire than it was handed is
-// resending what a queue that overflowed dropped. Small messages coming back a resend late is a bottleneck that
-// drops without queueing at all, as a relay's rate cap does. Each way the rate drops and the link gets time to
-// drain. A message bigger than one packet reads the queue too, once its own time on the wire is taken off. LNL's
-// own loss count is no use here: it counts every packet an acknowledgement has not reached yet.
-//
-// Data held to the rate can only ever measure the rate, so one round in eight sends a quarter over, to see
-// whether more gets through, and the next a quarter under, to drain what that left queued. -xlinka
+// Rate uses the best of eight busy rounds, counting acknowledged reliable and sent unreliable bytes. - xlinka
+// Reduce for queue delay, retransmits or delayed small messages. LNL's loss counter includes all unacknowledged packets and is unsuitable. - xlinka
+// Probe one round in eight at 25% above rate, followed by 25% below. - xlinka
 internal sealed class LNLPace
 {
     public struct Stamp
@@ -33,6 +16,8 @@ internal sealed class LNLPace
         public long Delivered;
         public double DeliveredAt;
         public double FirstSentAt;
+        // what LNL can have in flight on the message's channel, a bigger message spans several round trips
+        public long Window;
     }
 
     private const double StartRate = 1024 * 1024;
@@ -47,31 +32,26 @@ internal sealed class LNLPace
     private static readonly double[] Cycle = { 1.25, 0.75, 1, 1, 1, 1, 1, 1 };
     private const double MinRoundMs = 30;
     private const double MaxRoundMs = 500;
-    // The shortest round trip is the least of this stretch and the last, so a longer route is followed.
+    // min RTT is the least of this 10s epoch and the last one, so a route that got longer gets picked up
     private const double RttEpochMs = 10000;
-    // The far end acknowledges on its next update, up to this long after a packet lands (LNLLanes.Configure).
-    // Sends that follow acknowledgements land just after one and wait the whole of it.
+    // far end acks on its next update, up to 15 ms after a packet lands, see LNLLanes.Configure
+    // sends that follow acks land just after one and wait the full delay
     private const double AckDelayMs = 15;
-    // A standing queue past the shortest round trip, the acknowledgement wait and this share of it (at least the
-    // floor, at most the cap) is too long. The floor is for a near link, where a busy machine is slower to answer
-    // than the round trip itself.
+    // standing queue limit = shortest round trip + ack wait + this share of it, floor to cap
+    // floor is for a near link where a busy machine answers slower than the round trip
     private const double QueueShare = 0.25;
     private const double QueueFloorMs = 10;
     private const double QueueCapMs = 25;
-    // LNL's headers come to about this much a packet, acknowledgements included. Wire bytes past what a round
-    // handed over, its headers and this share and slack, are resends.
+    // LNL header bytes per packet, acks included
+    // wire bytes past what a round handed over plus headers, ResendShare and ResendSlack count as resends
     private const int PacketOverhead = 12;
     private const int FragmentBytes = LNLLanes.PacketBytes - 10;
     private const double ResendShare = 0.03;
     private const long ResendSlack = 4096;
-    // LNL resends a packet this long plus about twice the round trip after it left (its ResendFixedDelay).
+    // LNL resends after this plus ~2x RTT, its ResendFixedDelay
     private const double ResendDelayMs = 25;
 
-    // What LNL can have out on one channel; a bigger message crosses over several round trips.
-    private const long ChannelWindowBytes = 64L * LNLLanes.PacketBytes;
-
-    // The shortest round trip is only read off messages that fit one packet: a bigger one's includes its own time
-    // on the wire.
+    // min RTT only from single-packet messages, a bigger one's RTT includes its own wire time
     private const int RttSampleBytes = 1200;
 
     private readonly double[] _samples = new double[Samples];
@@ -115,25 +95,26 @@ internal sealed class LNLPace
 
     public LNLPace()
     {
-        // The start rate holds until busy rounds have measured the link, or startup would open on one lone sample.
+        // keep the start rate until busy rounds have measured the link, or startup opens on one lone sample
         _samples[0] = StartRate;
         _sampleCount = 1;
     }
 
     public double MinRttMs => _minRtt;
 
+    // times the rate backed off for a queue or resends, the outbox shrinks its live window with it
+    public int Backoffs { get; private set; }
+
     private double Gain => _startup ? StartupGain : Cycle[_cycle];
 
-    // How long a send waits for its acknowledgement when nothing is queued.
+    // ms a send waits for its ack when nothing is queued
     private double FeedbackMs => (_minRtt > 0 ? _minRtt : 100) + AckDelayMs;
 
-    // Bytes a second the outbox may send, every kind together.
+    // bytes/s the outbox may send, all kinds together
     public double SendRate => _rate * Gain;
 
-    // Reliable bytes the outbox may have handed LNL and not had acknowledged. A message is only acknowledged
-    // once all of it is through, so the window holds one message more than the link does: otherwise the link
-    // idles while the last of each message comes back, and on a thin link with big messages the rate reads
-    // only what the window lets through.
+    // a message only gets acked once all of it is through so the window holds one message more than the link
+    // or the link sits idle while the last of each message comes back
     public long Window
     {
         get
@@ -162,7 +143,7 @@ internal sealed class LNLPace
         _deliveredAt = nowMs;
     }
 
-    public Stamp OnSent(int bytes, double nowMs)
+    public Stamp OnSent(int bytes, long window, double nowMs)
     {
         if (_inFlight == 0)
         {
@@ -171,12 +152,12 @@ internal sealed class LNLPace
         }
         _inFlight++;
         _handed += bytes;
-        _roundMaxMessage = Math.Max(_roundMaxMessage, Math.Min(bytes, ChannelWindowBytes));
+        _roundMaxMessage = Math.Max(_roundMaxMessage, Math.Min(bytes, window));
         _packets += 1 + (bytes - 1) / FragmentBytes;
-        return new Stamp { SentAt = nowMs, Delivered = _delivered, DeliveredAt = _deliveredAt, FirstSentAt = _firstSentAt };
+        return new Stamp { SentAt = nowMs, Delivered = _delivered, DeliveredAt = _deliveredAt, FirstSentAt = _firstSentAt, Window = window };
     }
 
-    // clean: the message had its channel to itself, so its round trip is the link's and not a wait behind others.
+    // clean = the message had its channel to itself so its RTT is the links, not a wait behind others
     public void OnDelivered(in Stamp stamp, int bytes, bool clean, double nowMs)
     {
         _delivered += bytes;
@@ -186,9 +167,9 @@ internal sealed class LNLPace
             _inFlight--;
 
         double rtt = nowMs - stamp.SentAt;
-        // A message that crossed several round trips, or waited on a resend, lands all at once long after it
-        // left. Counted into a send that happened to be out at the time, it would read as a burst of speed.
-        if (bytes > ChannelWindowBytes || rtt > FeedbackMs * 2 + bytes * 1000.0 / _rate)
+        // a message spanning several round trips or waiting on a resend lands all at once long after it left
+        // counted into a send out at the time it would read as a speed burst
+        if (bytes > stamp.Window || rtt > FeedbackMs * 2 + bytes * 1000.0 / _rate)
             _lumpAt = nowMs;
         if (clean && rtt > 0)
         {
@@ -203,8 +184,7 @@ internal sealed class LNLPace
                 _roundMinRtt = Math.Min(_roundMinRtt, Math.Max(0, rtt - bytes * 1000.0 / _rate));
         }
 
-        // Over the longer of how long the sends took to leave and their acknowledgements took to come back, so a
-        // clump of acknowledgements arriving together does not read as a burst of speed.
+        // longer of send span and ack span, a clump of acks landing together isnt a burst of speed
         double interval = Math.Max(stamp.SentAt - stamp.FirstSentAt, nowMs - stamp.DeliveredAt);
         if (interval <= 0 || (_minRtt > 0 && interval < _minRtt) || _lumpAt >= stamp.DeliveredAt)
             return;
@@ -228,11 +208,11 @@ internal sealed class LNLPace
         _minRtt = Math.Min(_epochMin, _lastEpochMin);
     }
 
-    // Something waited on the budget this round.
+    // something waited on the budget this round
     public void MarkBusy() => _roundBusy = true;
 
-    // wireSent and received: LNL's counts for this peer so far. heldBack: bytes handed over that LNL holds unsent
-    // because their channel's window is full.
+    // wireSent and received = LNL's running counts for this peer. heldBack = bytes LNL holds unsent because their
+    // channel window is full
     public void Tick(double nowMs, long wireSent, long received, long heldBack)
     {
         if (_roundStart < 0)
@@ -245,21 +225,18 @@ internal sealed class LNLPace
             return;
 
         _unreliableRate = (_unreliable - _roundUnreliable) * 1000.0 / elapsed;
-        // A send's sample spans the round after it, so a probe made of unreliable data alone shows in what the
-        // round itself sent.
+        // a send's sample spans the next round, so an unreliable-only probe shows up in what the round itself sent
         double sample = Math.Max(_roundBest, _unreliableRate);
         bool busy = _roundBusy;
         long handed = _handed + _unreliable - heldBack - _roundHanded;
         long expected = handed + PacketOverhead * (_packets - _roundPackets + received - _roundReceived);
         long wire = wireSent - _roundWire;
-        // Only a round sent at the rate itself says anything about a standing queue: the probe round makes one
-        // on purpose and the round after it is draining it.
+        // only a round sent at the rate itself shows a standing queue, the probe round builds one and the next drains it
         bool steady = _startup || Cycle[_cycle] == 1;
         bool queueing = steady && _minRtt > 0 && _roundMinRtt < double.MaxValue && _roundMinRtt > _minRtt + Math.Clamp(_minRtt * QueueShare, QueueFloorMs, QueueCapMs) + AckDelayMs;
-        // Resends two rounds running: one round of them is as often a stall on either machine, LNL resending
-        // whatever waited past its timer, as a queue that overflowed.
+        // two rounds running, one round is as often a stall on either machine as a queue that overflowed
         _resendRounds = busy && handed > 0 && wire - expected > expected * ResendShare + ResendSlack ? _resendRounds + 1 : 0;
-        // One late small message among many is the odd loss any path has; a few, or a good share, is a cap.
+        // one late small message is normal path loss. two or more, or a quarter of them, means a rate cap
         bool capped = _roundLate >= 2 || (_roundLate > 0 && _roundLate * 4 >= _roundSmall);
         bool overflowed = _resendRounds >= 2 || capped;
         StartRound(nowMs, wireSent, received, heldBack);
@@ -272,9 +249,10 @@ internal sealed class LNLPace
         }
         else if (queueing || overflowed)
         {
-            // Come down, forget the rounds that built the queue, and give it time to drain before judging again:
-            // LNL's resends of one overflow trickle in over a couple of rounds.
+            // back off, drop the samples that built the queue, let it drain before judging again
+            // LNL's resends from one overflow trickle in over a couple of rounds
             _rate = Math.Max(Floor, _rate * Backoff);
+            Backoffs++;
             Array.Clear(_samples);
             _samples[0] = _rate;
             _sampleCount = 1;

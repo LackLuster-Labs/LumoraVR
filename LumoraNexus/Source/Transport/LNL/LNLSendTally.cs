@@ -10,10 +10,8 @@ using LiteNetLib.Layers;
 
 namespace Lumora.Nexus.Transport.LNL;
 
-// The reliable packets each peer is sent and how many of them went again, counted as they leave. LNL keeps no
-// count of its resends; its own loss figure is every packet an acknowledgement has not reached yet, so it climbs
-// with load on a clean link. A reliable packet sent again carries the sequence it first had, so one at or behind
-// the newest already sent on its channel is a resend. Datagrams are read here, never changed. -xlinka
+// LNL counts pending packets as loss too so that number is shit for counting resends - xlinka
+// count sequences at or behind the channels newest sent sequence, read datagrams but dont change them - xlinka
 internal sealed class LNLSendTally : PacketLayerBase
 {
     public sealed class Counts
@@ -35,7 +33,7 @@ internal sealed class LNLSendTally : PacketLayerBase
             if ((property != Channeled && property != ReliableMerged) || packet.Length < 4)
                 return;
             byte channel = packet[3];
-            // Sequenced channels number their packets too, but never send one twice.
+            // sequenced channels number packets too but never resend
             if (channel % 4 == SequencedMethod)
                 return;
             int sequence = BinaryPrimitives.ReadUInt16LittleEndian(packet.Slice(1));
@@ -54,7 +52,7 @@ internal sealed class LNLSendTally : PacketLayerBase
             => (number - expected + MaxSequence + MaxSequence / 2) % MaxSequence - MaxSequence / 2;
     }
 
-    // LNL's packet kinds, and its channel id: channel number times four plus the delivery method.
+    // LNL packet kinds. channel id = channel number * 4 + delivery method
     private const int Channeled = 1;
     private const int ReliableMerged = 2;
     private const int Merged = 13;
@@ -69,7 +67,7 @@ internal sealed class LNLSendTally : PacketLayerBase
     {
     }
 
-    // LNL's peers are the endpoints it sends to, so a peer's packets are found by the peer itself.
+    // LNL peers are the endpoints it sends to, so counts are keyed by the endpoint
     public static Counts For(IPEndPoint peer) => _peers.GetValue(peer, static _ => new Counts());
 
     public override void ProcessInboundPacket(ref IPEndPoint endPoint, ref byte[] data, ref int length)
@@ -86,7 +84,7 @@ internal sealed class LNLSendTally : PacketLayerBase
             counts.Note(datagram);
             return;
         }
-        // Several packets in one datagram, each after its length.
+        // merged datagram = several packets each prefixed by its length
         int at = 1;
         while (at + 2 <= datagram.Length)
         {

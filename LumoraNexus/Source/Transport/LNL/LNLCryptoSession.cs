@@ -5,6 +5,7 @@ using System;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
+using Lumora.Nexus.Security;
 
 namespace Lumora.Nexus.Transport.LNL;
 
@@ -25,7 +26,7 @@ internal sealed class LNLCryptoSession : IDisposable
     private const int MaxPublicKeyBytes = 512;
 
     private readonly bool _isClient;
-    private readonly ECDiffieHellman _ecdh;
+    private readonly P256Exchange _ecdh;
     private AesGcm? _txGcm;
     private AesGcm? _rxGcm;
     private readonly byte[] _localPublicKey;
@@ -41,14 +42,27 @@ internal sealed class LNLCryptoSession : IDisposable
     private byte[]? _receiveNonceBase;
     private ulong _sendSequence;
     private bool _disposed;
+    private byte[]? _outer;
 
     public bool IsEstablished { get; private set; }
+
+    // hash over both keys, both nonces and the outer binding, both ends get the same one only when nobody sat between
+    public byte[]? Transcript { get; private set; }
+
+    // ties the keys to the link underneath, the QUIC certificate this runs inside for one. set before the handshake
+    // finishes or the keys come out different on each end
+    public void BindOuter(byte[] outer)
+    {
+        if (IsEstablished)
+            throw new InvalidOperationException("LNL crypto is already established.");
+        _outer = outer == null || outer.Length == 0 ? null : (byte[])outer.Clone();
+    }
 
     public LNLCryptoSession(bool isClient)
     {
         _isClient = isClient;
-        _ecdh = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
-        _localPublicKey = _ecdh.ExportSubjectPublicKeyInfo();
+        _ecdh = P256.NewExchange();
+        _localPublicKey = _ecdh.PublicKey;
     }
 
     public byte[] CreateClientHello()
@@ -91,13 +105,11 @@ internal sealed class LNLCryptoSession : IDisposable
         return output;
     }
 
-    // Frames up to this size are written into the caller's own buffer.
+    // frames up to this size go into the caller's buffer
     private const int ReusableFrameBytes = 256 * 1024;
 
-    // The same frame written into a buffer the sender keeps, grown as frames need it, so a host sending every
-    // guest every pose makes no new array per guest per message: that was the largest steady allocation with a
-    // crowd in. The caller must have handed the buffer on (the transport copies it) before the next frame goes
-    // in. A frame past the reusable size gets an array of its own. -xlinka
+    // caller has to have handed the buffer on before the next frame, the transport copies it
+    // a frame past the reusable size gets its own array -xlinka
     public byte[] EncryptReusing(byte[] data, int length, ref byte[]? scratch, out int count)
     {
         CheckSend(data, length);
@@ -186,14 +198,12 @@ internal sealed class LNLCryptoSession : IDisposable
 
         try
         {
-            using var remote = ECDiffieHellman.Create();
-            var remoteKey = _isClient ? _serverPublicKey : _clientPublicKey;
-            remote.ImportSubjectPublicKeyInfo(remoteKey, out var read);
-            if (read != remoteKey.Length)
+            var secret = _ecdh.Derive(_isClient ? _serverPublicKey : _clientPublicKey);
+            if (secret == null)
                 return false;
 
-            var secret = _ecdh.DeriveKeyMaterial(remote.PublicKey);
-            var transcript = HashTranscript(_clientPublicKey, _serverPublicKey, _clientNonce, _serverNonce);
+            var transcript = HashTranscript(_clientPublicKey, _serverPublicKey, _clientNonce, _serverNonce, _outer);
+            Transcript = (byte[])transcript.Clone();
             var c2hKey = Hkdf(secret, transcript, "client-to-host key", KeyLen);
             var h2cKey = Hkdf(secret, transcript, "host-to-client key", KeyLen);
             var c2hNonce = Hkdf(secret, transcript, "client-to-host nonce", NonceLen);
@@ -290,16 +300,29 @@ internal sealed class LNLCryptoSession : IDisposable
         return true;
     }
 
-    private static byte[] HashTranscript(byte[] clientPublic, byte[] serverPublic, byte[] clientNonce, byte[] serverNonce)
+    // no outer binding hashes the plain transcript so LNL and TCP links still meet older builds at this layer
+    private static byte[] HashTranscript(byte[] clientPublic, byte[] serverPublic, byte[] clientNonce, byte[] serverNonce, byte[]? outer)
     {
         using var sha = SHA256.Create();
         sha.TransformBlock(KdfContext, 0, KdfContext.Length, null, 0);
         sha.TransformBlock(clientNonce, 0, clientNonce.Length, null, 0);
         sha.TransformBlock(serverNonce, 0, serverNonce.Length, null, 0);
         sha.TransformBlock(clientPublic, 0, clientPublic.Length, null, 0);
-        sha.TransformFinalBlock(serverPublic, 0, serverPublic.Length);
+        if (outer == null)
+        {
+            sha.TransformFinalBlock(serverPublic, 0, serverPublic.Length);
+            return sha.Hash!;
+        }
+        sha.TransformBlock(serverPublic, 0, serverPublic.Length, null, 0);
+        var length = new byte[2];
+        BinaryPrimitives.WriteUInt16BigEndian(length, (ushort)outer.Length);
+        sha.TransformBlock(OuterLabel, 0, OuterLabel.Length, null, 0);
+        sha.TransformBlock(length, 0, length.Length, null, 0);
+        sha.TransformFinalBlock(outer, 0, outer.Length);
         return sha.Hash!;
     }
+
+    private static readonly byte[] OuterLabel = Encoding.UTF8.GetBytes("outer");
 
     private static byte[] Hkdf(byte[] ikm, byte[] salt, string info, int length)
     {

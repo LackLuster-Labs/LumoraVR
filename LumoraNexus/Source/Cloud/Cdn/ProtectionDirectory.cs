@@ -10,26 +10,18 @@ using Lumora.Nexus.Diagnostics;
 
 namespace Lumora.Nexus.Cloud.Cdn;
 
-// Who owns what, as far as Avatar Protection goes, remembered for a while: an account's public keys for an hour,
-// its name for an hour. A room full of sealed avatars checks every seal on every machine, and asking the service
-// once per seal per peer would be the whole room hammering one route on join. Safe from any thread.
-//
-// A key id the remembered set lacks only counts as missing when that set was fetched after the seal was first
-// seen here. An account whose key was replaced signs with an id a list fetched earlier never held, and a seal
-// read as broken gets the object taken out of the world, so an older list is asked for again first. -xlinka
+// public keys and names cached an hour. safe from any thread
+// key id missing only if the set was fetched after the seal was first seen, a broken seal removes the object -xlinka
 public sealed class ProtectionDirectory
 {
     public static readonly TimeSpan KeyLife = TimeSpan.FromHours(1);
     public static readonly TimeSpan NameLife = TimeSpan.FromHours(1);
-    // How long an "unknown account" answer is trusted before asking again.
     public static readonly TimeSpan UnknownLife = TimeSpan.FromMinutes(1);
 
     public enum KeyStatus
     {
         Found,
-        // The service answered and there is no such account.
         Unknown,
-        // No answer worth trusting: offline, timed out, a broken server.
         Unreachable,
     }
 
@@ -40,7 +32,7 @@ public sealed class ProtectionDirectory
         Unreachable,
     }
 
-    // FetchedAt is when the ask behind it was sent.
+    // FetchedAt is when the request was sent
     public readonly record struct KeyAnswer(KeyStatus Status, ProtectionKeySet? Keys, DateTime FetchedAt);
 
     private sealed class KeyEntry
@@ -66,7 +58,7 @@ public sealed class ProtectionDirectory
 
     public IProtectionRoutes Routes => _routes;
 
-    // The clock every time here is on; a seenSince handed in has to be read off it.
+    // every time here comes from this clock, a seenSince passed in must be read from it too
     public DateTime Now => _clock();
 
     public void Forget()
@@ -80,7 +72,7 @@ public sealed class ProtectionDirectory
 
     // KEYS
 
-    // seenSince: a remembered set that lacks mustHaveKeyId only answers when it was fetched at or after this time.
+    // seenSince = a cached set lacking mustHaveKeyId only counts if fetched at or after this time
     public Task<KeyAnswer> KeysAsync(string ownerId, string? mustHaveKeyId = null, DateTime? seenSince = null)
     {
         if (string.IsNullOrEmpty(ownerId))
@@ -104,8 +96,8 @@ public sealed class ProtectionDirectory
         }
     }
 
-    // Stamped with when it was sent, not when it came back: a list asked for before a key existed can arrive
-    // after a seal made with that key was seen, and must not count as having looked for it.
+    // stamp at send, a list requested before a key existed can turn up after a seal with that key was seen and mustnt
+    // count as having looked for it. ordering is a bastard
     private async Task<KeyAnswer> FetchKeysAsync(string ownerId)
     {
         var sent = _clock();
@@ -147,7 +139,7 @@ public sealed class ProtectionDirectory
         return false;
     }
 
-    // Warms the cache, for the account signed in here: its own seals then check without a round trip.
+    // warm the cache for the local account so its own seals check without a round trip
     public void Prefetch(string ownerId)
     {
         if (!string.IsNullOrEmpty(ownerId))
@@ -156,9 +148,7 @@ public sealed class ProtectionDirectory
 
     // SEALS
 
-    // Every field as the item carries it, and when this machine first saw them as they are (on Now's clock).
-    // Unreachable only when the keys could not be had; a seal whose shape is wrong, whose key is not the
-    // account's, or whose signature does not check out is broken whatever the network is doing.
+    // Unreachable only when keys can't be fetched. bad shape, foreign key or bad signature is broken on any network
     public async Task<Verdict> CheckAsync(string ownerId, string keyId, string itemId, int rules, long issuedAt, string signature,
         DateTime seenSince)
     {
@@ -167,7 +157,7 @@ public sealed class ProtectionDirectory
             return Verdict.Broken;
 
         var answer = await KeysAsync(ownerId, keyId, seenSince).ConfigureAwait(false);
-        // A fetch already under way when the seal was seen may have been sent before its key existed.
+        // a fetch in flight when the seal was seen may predate its key, so refetch
         if (answer.Status != KeyStatus.Unreachable && answer.FetchedAt < seenSince && !Holds(answer.Keys, keyId))
             answer = await KeysAsync(ownerId, keyId, seenSince).ConfigureAwait(false);
         if (answer.Status == KeyStatus.Unreachable)
@@ -190,7 +180,7 @@ public sealed class ProtectionDirectory
             {
                 continue;
             }
-            // The id is derived from the key, so a listed key under someone else's id is not this seal's key.
+            // id derives from the key, a listed key under another id isnt this seals key
             if (!string.Equals(SealSignature.KeyIdOf(spki), keyId, StringComparison.Ordinal))
                 continue;
             if (SealSignature.Verify(spki, ownerId, keyId, itemId, rules, issuedAt, signature))
@@ -201,7 +191,7 @@ public sealed class ProtectionDirectory
 
     // NAMES
 
-    // The account's name when it is known here, else null and a fetch starts; changed fires once it lands.
+    // cached account name, else null and a fetch starts. changed fires when it arrives
     public string? NameOf(string accountId, Action<string>? changed = null)
     {
         if (string.IsNullOrEmpty(accountId))

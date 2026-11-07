@@ -16,30 +16,18 @@ using LumoraLogger = Lumora.Nexus.Diagnostics.NexusLog;
 
 namespace Lumora.Nexus.Cloud;
 
-// Publishes this host's session to the backend directory so it shows up in other people's world browser,
-// then keeps it alive with a heartbeat until the session ends.
-//
-// The directory is a LIVENESS store, not a database: an entry dies about three missed heartbeats after we
-// go quiet. That shapes everything here. One loop owns register and heartbeat, so a directory restart, a
-// dropped request or an expired entry all recover the same way (heartbeat comes back 404, we register
-// again on the next tick) instead of leaving the session silently unlisted for the rest of its run. -xlinka
 public sealed class BackendSessionDirectoryClient : IDisposable
 {
-    // How often we tell the directory we are still here. The backend expires an entry at 3x this, so
-    // changing it here means changing SessionDirectoryService.SessionTimeout to match.
+    // backend expires an entry at 3x this, change SessionDirectoryService.SessionTimeout to match, dont forget
     public static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(20);
 
-    // Retry delay after a failed register or heartbeat. Short enough to stay inside the expiry window.
+    // after a failed register or heartbeat, short enough to stay inside the expiry window
     private static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(5);
 
-    // Floor between the out-of-band pushes fired by user count changes. A busy session can churn users
-    // several times a second and the directory does not need to hear about every one of them.
     private static readonly TimeSpan MinPushInterval = TimeSpan.FromSeconds(2);
 
-    // Mirror of the directory's own validation limits. Trimming here rather than letting the backend 400
-    // matters because a rejected register or heartbeat is not a one-off: it repeats every interval for the
-    // life of the session, so one over-long world name would silently keep the session unlisted forever.
-    // A trimmed name is honest (it is still the name, shortened); an unlisted session is not. -xlinka
+    // mirrors the directorys limits, a rejected register or heartbeat repeats all session and leaves it unlisted
+    // forever -xlinka
     private const int MaxNameLength = 128;
     private const int MaxDescriptionLength = 2048;
     private const int MaxHashLength = 128;
@@ -57,8 +45,7 @@ public sealed class BackendSessionDirectoryClient : IDisposable
     private readonly HttpClient _httpClient;
     private readonly JsonSerializerOptions _jsonOptions;
 
-    // One in-flight request at a time. The loop and the user-count push both write the same entry, and
-    // letting them overlap means the directory can land them out of order.
+    // one request at a time, the loop and user-count push write the same entry and can land out of order
     private readonly SemaphoreSlim _requestGate = new(1, 1);
 
     private CancellationTokenSource? _cts;
@@ -70,14 +57,20 @@ public sealed class BackendSessionDirectoryClient : IDisposable
     private volatile bool _running;
     private volatile bool _registered;
 
-    // Set when the backend refuses in a way retrying cannot fix (session id owned by another account).
+    // backend refused in a way retrying cant fix, like the session id being owned by another account
     private volatile bool _rejected;
 
     private DateTime _lastPushUtc = DateTime.MinValue;
 
-    // Made up for this session and sent with every call. A host that is not signed in is listed as a guest,
-    // and this is what makes the listing theirs: the directory only lets the holder of the key change or
-    // remove it. A signed-in host sends it too; the account decides there.
+    // the listing picture goes up after registering and again when the capture changes, never more often than this
+    // the directory keeps it only as long as the listing -xlinka
+    private static readonly TimeSpan MinPictureInterval = TimeSpan.FromSeconds(60);
+    private const int MaxPictureBytes = 64 * 1024;
+    private string? _pictureSent;
+    private DateTime _pictureAt = DateTime.MinValue;
+
+    // sent with every call. on a guest host only the key holder can change or remove the listing. signed-in hosts
+    // send it too, the account decides there
     private readonly string _hostKey = NewHostKey();
 
     public bool IsRegistered => _registered;
@@ -102,11 +95,6 @@ public sealed class BackendSessionDirectoryClient : IDisposable
             : apiBaseUrl.TrimEnd('/');
     }
 
-    // Returns false only when there is no session to publish. A backend that is down or refusing right now
-    // still returns true, because the loop keeps trying and the session gets listed as soon as it comes back.
-    // Signed in or not, it publishes: without a token the session is listed as a guest's.
-    // getUserIds gives the account ids of the signed-in users in the session, which is how the directory tells a
-    // friend which session someone is in; guests have none and are left out.
     public async Task<bool> StartAsync(SessionMetadata metadata, Func<string[]> getUserList, Func<string[]>? getUserIds = null)
     {
         if (_running)
@@ -124,15 +112,15 @@ public sealed class BackendSessionDirectoryClient : IDisposable
         _running = true;
         _cts = new CancellationTokenSource();
 
-        // First attempt inline so the caller's log line reflects what actually happened.
+        // first attempt inline so the caller's log line is accurate
         await RegisterAsync(_cts.Token).ConfigureAwait(false);
 
         _heartbeatTask = Task.Run(() => RunAsync(_cts.Token));
         return true;
     }
 
-    // Pushes the user count out of band, on top of the timed heartbeat. Throttled, and a no-op before
-    // registration succeeds (the loop handles that case). Null userIds leaves the directory's list as it was.
+    // out of band user count push on top of the timed heartbeat. throttled, no-op before registration since the loop
+    // covers that. null userIds keeps the directorys list
     public void SendHeartbeat(int activeUsers, string[] userList, string[]? userIds = null)
     {
         if (!_running || !_registered || _metadata == null)
@@ -147,8 +135,7 @@ public sealed class BackendSessionDirectoryClient : IDisposable
         _ = Task.Run(() => HeartbeatAsync(activeUsers, userList, userIds, token));
     }
 
-    // Safe to call more than once. Callers on the world thread should await this rather than relying on
-    // Dispose, which has to block.
+    // safe to call twice. world thread callers await this, Dispose has to block
     public async Task StopAsync()
     {
         if (!_running)
@@ -177,8 +164,7 @@ public sealed class BackendSessionDirectoryClient : IDisposable
         _cts?.Dispose();
         _cts = null;
 
-        // Unregister on a fresh token: the loop's is cancelled, and leaving the entry behind means everyone
-        // browsing sees a dead session for up to a minute.
+        // fresh token, the loops is cancelled and a leftover entry shows a dead session for up to a minute
         if (_registered)
             await UnregisterAsync().ConfigureAwait(false);
     }
@@ -213,6 +199,7 @@ public sealed class BackendSessionDirectoryClient : IDisposable
                 {
                     await RegisterAsync(cancellationToken).ConfigureAwait(false);
                 }
+                await SendPictureAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -246,7 +233,12 @@ public sealed class BackendSessionDirectoryClient : IDisposable
             if (response.IsSuccessStatusCode)
             {
                 if (!_registered)
+                {
                     LumoraLogger.Log($"BackendSessionDirectoryClient: Listed session {metadata.SessionId} on the directory");
+                    // a fresh entry has no picture even if the last one did
+                    _pictureSent = null;
+                    _pictureAt = DateTime.MinValue;
+                }
                 _registered = true;
                 return;
             }
@@ -255,7 +247,6 @@ public sealed class BackendSessionDirectoryClient : IDisposable
 
             if (response.StatusCode == HttpStatusCode.Forbidden)
             {
-                // Someone else owns this session id. Retrying cannot change that, so stop hammering.
                 _rejected = true;
                 LumoraLogger.Warn($"BackendSessionDirectoryClient: Session id {metadata.SessionId} is claimed by another account, not listing");
                 return;
@@ -311,8 +302,8 @@ public sealed class BackendSessionDirectoryClient : IDisposable
 
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
-                // The directory forgot us: it expired the entry while we were unreachable, or it restarted.
-                // Drop back to registering so the session reappears instead of heartbeating into a void.
+                // directory lost the entry, expired while we were unreachable or it restarted. go back to registering
+                // or the heartbeat goes nowhere
                 _registered = false;
                 LumoraLogger.Log("BackendSessionDirectoryClient: Directory no longer has our session, re-registering");
                 return;
@@ -333,9 +324,69 @@ public sealed class BackendSessionDirectoryClient : IDisposable
         }
     }
 
-    // The access level or the build changed while listed (Anyone to Friends and back, something loaded into the
-    // game): the entry is updated where it stands. Taking it down and putting it back would race its own removal,
-    // the same session id going both ways.
+    // listed sessions only, a private one hidden for invites keeps its picture to itself
+    private async Task SendPictureAsync(CancellationToken cancellationToken)
+    {
+        var metadata = _metadata;
+        var picture = metadata?.ThumbnailBase64;
+        if (metadata == null || !_registered || string.IsNullOrEmpty(picture) || ReferenceEquals(picture, _pictureSent)
+            || metadata.HideFromListing || metadata.Visibility is not (SessionVisibility.Public or SessionVisibility.Contacts)
+            || DateTime.UtcNow - _pictureAt < MinPictureInterval)
+            return;
+
+        byte[] bytes;
+        try
+        {
+            bytes = Convert.FromBase64String(picture);
+        }
+        catch (FormatException)
+        {
+            _pictureSent = picture;
+            return;
+        }
+        if (bytes.Length == 0 || bytes.Length > MaxPictureBytes)
+        {
+            _pictureSent = picture;
+            return;
+        }
+
+        if (!await _requestGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+            return;
+        try
+        {
+            _pictureAt = DateTime.UtcNow;
+            var url = $"{_apiBaseUrl}/sessions/{Uri.EscapeDataString(metadata.SessionId)}/thumbnail";
+            using var request = CreateRequest(HttpMethod.Put, url, null);
+            if (request == null)
+                return;
+            request.Content = new ByteArrayContent(bytes);
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+            using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode)
+            {
+                _pictureSent = picture;
+                return;
+            }
+            // Treat unsupported/rejected thumbnail responses as sent. A 404 can also mean an older server lacks the route; let heartbeats detect lost listings. - xlinka
+            if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest
+                or HttpStatusCode.RequestEntityTooLarge or HttpStatusCode.MethodNotAllowed)
+                _pictureSent = picture;
+            LumoraLogger.Debug($"BackendSessionDirectoryClient: Picture upload refused ({(int)response.StatusCode})");
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Debug($"BackendSessionDirectoryClient: Picture upload failed - {ex.Message}");
+        }
+        finally
+        {
+            _requestGate.Release();
+        }
+    }
+
+    // update in place, delete and re-add would race its own removal on the same session id
     public void PushListing()
     {
         if (!_running || !_registered || _metadata == null)
@@ -355,8 +406,14 @@ public sealed class BackendSessionDirectoryClient : IDisposable
             var url = $"{_apiBaseUrl}/sessions/{Uri.EscapeDataString(metadata.SessionId)}";
             using var request = CreateRequest(HttpMethod.Patch, url, new ListingPayload
             {
-                AccessLevel = metadata.Visibility.ToString(),
-                VersionHash = Clamp(metadata.VersionHash, MaxHashLength)
+                // hidden from listing = Private to the directory, invites still find it, browsers dont
+                AccessLevel = (metadata.HideFromListing ? SessionVisibility.Private : metadata.Visibility).ToString(),
+                VersionHash = Clamp(metadata.VersionHash, MaxHashLength),
+                Name = Clamp(metadata.Name, MaxNameLength),
+                Tags = NormalizeTags(metadata.Tags),
+                WorldIdentifier = metadata.WorldId,
+                WorldTicket = metadata.WorldTicket,
+                Mature = metadata.Mature
             });
             if (request == null)
                 return;
@@ -364,7 +421,7 @@ public sealed class BackendSessionDirectoryClient : IDisposable
             using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
-                // gone from the directory: registering again carries the new level and build
+                // gone from the directory so registering again carries the new level and build
                 _registered = false;
                 return;
             }
@@ -382,8 +439,13 @@ public sealed class BackendSessionDirectoryClient : IDisposable
 
     private sealed class ListingPayload
     {
+        public string? WorldIdentifier { get; set; }
+        public string? WorldTicket { get; set; }
+        public bool Mature { get; set; }
         public string AccessLevel { get; set; } = "";
         public string VersionHash { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string[] Tags { get; set; } = Array.Empty<string>();
     }
 
     private async Task UnregisterAsync()
@@ -402,7 +464,6 @@ public sealed class BackendSessionDirectoryClient : IDisposable
             using var response = await _httpClient.SendAsync(request).ConfigureAwait(false);
             _registered = false;
 
-            // A 404 here is the outcome we wanted anyway.
             if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.NotFound)
                 LumoraLogger.Warn($"BackendSessionDirectoryClient: Unregister failed ({(int)response.StatusCode})");
         }
@@ -412,9 +473,7 @@ public sealed class BackendSessionDirectoryClient : IDisposable
         }
     }
 
-    // Build a request with the bearer token attached to THIS message. The token used to be written into
-    // HttpClient.DefaultRequestHeaders, which the heartbeat loop and the user-count push both raced on.
-    // -xlinka
+    // token on this message not HttpClient.DefaultRequestHeaders, the heartbeat loop and user-count push race there -xlinka
     private HttpRequestMessage? CreateRequest(HttpMethod method, string url, object? payload)
     {
         var request = new HttpRequestMessage(method, url);
@@ -436,10 +495,8 @@ public sealed class BackendSessionDirectoryClient : IDisposable
         => Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))
             .TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    // Everything the directory needs and nothing it does not. Host identity is deliberately absent: the
-    // backend takes the host user id and username from our token, so sending them here would only be an
-    // invitation to spoof. Fields we do not actually have (region, relay/NAT availability, transport
-    // priorities) are absent too rather than being sent as plausible-looking defaults. -xlinka
+    // no host identity, the backend takes user id and username from the token and sending it just invites spoofing
+    // region, relay/NAT, transport priorities left out rather than sent as plausible defaults -xlinka
     private RegistrationPayload BuildRegistration(SessionMetadata metadata)
     {
         var users = NormalizeUsers(_getUserList?.Invoke());
@@ -447,6 +504,9 @@ public sealed class BackendSessionDirectoryClient : IDisposable
         return new RegistrationPayload
         {
             SessionId = metadata.SessionId,
+            WorldIdentifier = metadata.WorldId,
+            WorldTicket = metadata.WorldTicket,
+            Mature = metadata.Mature,
             Name = string.IsNullOrWhiteSpace(metadata.Name) ? "Unnamed Session" : Clamp(metadata.Name, MaxNameLength),
             Description = Clamp(metadata.Description, MaxDescriptionLength),
             SessionUrls = BuildSessionUrls(metadata),
@@ -459,7 +519,7 @@ public sealed class BackendSessionDirectoryClient : IDisposable
             Tags = NormalizeTags(metadata.Tags),
             IsHeadless = metadata.IsHeadless,
             AppVersion = NexusRuntime.AppVersion,
-            // The host's build identity; browsers list only sessions on their own.
+            // hosts build identity, session browsers only list matching builds
             CompatibilityHash = Clamp(metadata.VersionHash, MaxHashLength),
             ThumbnailUrl = string.IsNullOrWhiteSpace(metadata.ThumbnailUrl) || metadata.ThumbnailUrl.Length > MaxThumbnailUrlLength
                 ? null
@@ -480,8 +540,8 @@ public sealed class BackendSessionDirectoryClient : IDisposable
         if (urls.Count <= MaxSessionUrls)
             return urls.ToArray();
 
-        // Over the cap, private network addresses give way first: a host with many network cards would otherwise
-        // push out its NAT node, forwarded, IPv6 and Steam addresses, the ones a joiner elsewhere can use.
+        // over the cap, private LAN addresses go first, or a host with many network cards pushes out its NAT node,
+        // forwarded, IPv6 and Steam addresses, the ones remote joiners can use
         int direct = Math.Max(0, MaxSessionUrls - urls.Count(u => !IsPrivateDirect(u)));
         var kept = new List<string>();
         foreach (var url in urls)
@@ -534,8 +594,7 @@ public sealed class BackendSessionDirectoryClient : IDisposable
             .ToArray();
     }
 
-    // The directory refuses a list with anything but account ids in it, and a refused heartbeat repeats every
-    // interval, so anything else is dropped here rather than costing the session its listing.
+    // directory refuses a list with non-account ids and a refused heartbeat repeats every interval, so filter here
     private static string[] NormalizeUserIds(string[]? ids, int maxUsers)
     {
         if (ids == null || ids.Length == 0)
@@ -552,8 +611,8 @@ public sealed class BackendSessionDirectoryClient : IDisposable
 
     public void Dispose()
     {
-        // Dispose is the fallback path (Session.Dispose runs on the world thread). StopAsync is the one to
-        // await when the caller can. Budget is deliberately tight so a dead backend cannot stall teardown.
+        // fallback path since Session.Dispose runs on the world thread, await StopAsync when you can. tight budget on
+        // purpose so a dead backend cant stall teardown
         try
         {
             StopAsync().Wait(TimeSpan.FromSeconds(2));
@@ -572,6 +631,9 @@ public sealed class BackendSessionDirectoryClient : IDisposable
     private sealed class RegistrationPayload
     {
         public string SessionId { get; set; } = "";
+        public string? WorldIdentifier { get; set; }
+        public string? WorldTicket { get; set; }
+        public bool Mature { get; set; }
         public string Name { get; set; } = "";
         public string Description { get; set; } = "";
         public string[] SessionUrls { get; set; } = Array.Empty<string>();

@@ -16,7 +16,6 @@ public static class BuiltinAssetHelper
         "Textures/Dot.png",
         "Assets/Models/headset.gltf",
 
-        // Default avatar models
         "Assets/Prefabs/defaultavatar.prefab",
         "Assets/Prefabs/defaultavatarhumanoid.prefab",
         "Assets/Models/defaultavatar.glb",
@@ -25,8 +24,7 @@ public static class BuiltinAssetHelper
         "Assets/Models/defaultavatarhumanoid.meshfile",
     }.Select(i => $"builtin://{i}").ToList();
 
-    // Set by the platform layer (e.g. LumoraEngineRunner). Takes the path minus "builtin://",
-    // returns the raw bytes.
+    // set by the platform layer (LumoraEngineRunner), takes the path without "builtin://", returns raw bytes
     public static Func<string, byte[]> PlatformLoader { get; set; } = null!;
 
     public static bool ValidPath(string path)

@@ -7,10 +7,8 @@ using System.Net;
 
 namespace Lumora.Nexus.Transport.LNT;
 
-// Where a NAT node's call for a hosted session lands: the session's node link hears it on the session socket,
-// from the node it is registered on and nowhere else, and passes it here to the session's TCP listener.
-//   tcp-call;<sessionId>;<nonce>;<tcp port>
-// -xlinka
+// tcp-call;<sessionId>;<nonce>;<tcp port>
+// only from the node the session is registered on -xlinka
 public static class LNTNodeCalls
 {
     private static readonly ConcurrentDictionary<string, LNTListener> Listeners = new(StringComparer.OrdinalIgnoreCase);
@@ -22,7 +20,6 @@ public static class LNTNodeCalls
 
     public static bool IsCall(string[] fields) => fields.Length > 0 && fields[0] == LNTNodeGate.Call;
 
-    // The node's fields as they came, and the address they came from: the gate is on that address.
     public static bool Ring(string[] fields, IPAddress node)
     {
         if (fields.Length < 4 || fields[0] != LNTNodeGate.Call)

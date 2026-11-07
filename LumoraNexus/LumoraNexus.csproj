@@ -11,24 +11,41 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Description>LumoraNexus - Transport, wire protocol, discovery and cloud services. Knows nothing about the datamodel.</Description>
+    <Description>Transport, discovery, wire protocol and cloud services.</Description>
     <Company>Lumora Project</Company>
     <Product>LumoraNexus</Product>
     <Version>0.1.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="LiteNetLib" Version="2.0.2" />
+    <ProjectReference Include="..\ThirdParty\LiteNetLib\LiteNetLib.csproj" />
     <PackageReference Include="K4os.Compression.LZ4" Version="1.3.8" />
     <PackageReference Include="System.Net.Http.Json" Version="9.0.0" />
     <PackageReference Include="System.Text.Json" Version="9.0.0" />
-    <!-- The social hub's live feed. The 9.0 line, to match the net9.0 target and the service; 9.0.21 is the
-         first without CVE-2026-70159. -->
+    <!-- social hub live feed. 9.0 line to match the net9.0 target and the service, 9.0.21 is the first without
+         CVE-2026-70159 -->
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="9.0.21" />
+    <!-- managed P-256 (Source/Security) where the platform crypto library has none. MIT, notice in
+         THIRD_PARTY_NOTICES.md. exact pin -xlinka -->
+    <PackageReference Include="BouncyCastle.Cryptography" Version="[2.7.0]" />
+  </ItemGroup>
+
+  <!-- the managed P-256 code takes these types by bare name, so no .cs file names the library -xlinka -->
+  <ItemGroup>
+    <Using Include="Org.BouncyCastle.Crypto.EC.CustomNamedCurves" Alias="CustomNamedCurves" />
+    <Using Include="Org.BouncyCastle.Crypto.Generators.ECKeyPairGenerator" Alias="ECKeyPairGenerator" />
+    <Using Include="Org.BouncyCastle.Crypto.Parameters.ECDomainParameters" Alias="ECDomainParameters" />
+    <Using Include="Org.BouncyCastle.Crypto.Parameters.ECKeyGenerationParameters" Alias="ECKeyGenerationParameters" />
+    <Using Include="Org.BouncyCastle.Crypto.Parameters.ECPrivateKeyParameters" Alias="ECPrivateKeyParameters" />
+    <Using Include="Org.BouncyCastle.Crypto.Parameters.ECPublicKeyParameters" Alias="ECPublicKeyParameters" />
+    <Using Include="Org.BouncyCastle.Crypto.Prng.CryptoApiRandomGenerator" Alias="CryptoApiRandomGenerator" />
+    <Using Include="Org.BouncyCastle.Math.EC.Multiplier.FixedPointCombMultiplier" Alias="FixedPointCombMultiplier" />
+    <Using Include="Org.BouncyCastle.Security.SecureRandom" Alias="SecureRandom" />
+    <Using Include="Org.BouncyCastle.Security.SignerUtilities" Alias="SignerUtilities" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- LumoraMath only. A reference back to LumoraCore would recreate the datamodel coupling this split removes. -->
+    <!-- LumoraMath only. a reference back to LumoraCore brings back the datamodel coupling this split removes -->
     <ProjectReference Include="..\LumoraMath\LumoraMath.csproj" />
   </ItemGroup>
 </Project>

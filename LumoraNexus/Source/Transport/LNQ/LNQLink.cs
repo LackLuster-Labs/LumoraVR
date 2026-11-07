@@ -14,12 +14,8 @@ using LumoraLogger = Lumora.Nexus.Diagnostics.NexusLog;
 
 namespace Lumora.Nexus.Transport.LNQ;
 
-// A session link over one QUIC connection. Each side opens one-way streams, named by their first byte: one for the
-// control frames, foreground, background and unreliable lanes under our own scheduler, and four for bulk, since
-// .NET keeps one write in flight per stream and a single stream carried 1.2 MB/s at 80 ms. msquic sends streams
-// first come, first served and .NET gives no way to rank them, so with a stream per lane a backlog held
-// foreground behind it for seconds; the link's window keeps what msquic holds near one round trip, as on TCP.
-// -xlinka
+// one-way streams named by first byte, one under our scheduler for control and non-bulk lanes, four for bulk
+// .NET keeps one write per stream and cant rank streams, cheers, so the link window holds msquic's queue near one RTT -xlinka
 [SupportedOSPlatform("windows")]
 [SupportedOSPlatform("linux")]
 [SupportedOSPlatform("macos")]

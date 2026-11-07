@@ -39,7 +39,6 @@ public sealed class ServiceConfig
     public required string ContentBase { get; init; }
     public required string CdnBase { get; init; }
     public required string ThumbnailBase { get; init; }
-    // The NAT/relay nodes a host picks from; follows the api, so --local-services asks the local one.
     public string NodeListUrl => ApiBase.TrimEnd('/') + "/api/relays";
 
     public static void Use(ServiceConfig config) => _current = config;

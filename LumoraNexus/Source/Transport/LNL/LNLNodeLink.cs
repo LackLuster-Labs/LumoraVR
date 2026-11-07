@@ -18,13 +18,8 @@ using LumoraLogger = Lumora.Nexus.Diagnostics.NexusLog;
 
 namespace Lumora.Nexus.Transport.LNL;
 
-// A hosted session's place on an official NAT/relay node, held from the session's own socket: the refresh keeps
-// that socket's NAT mapping toward the node open, and it is the hole both a punching joiner and a relay port
-// come in through. Nodes are tried in rank order: the picked one first, then the rest by round trip. The
-// session moves down the ranking when its node refuses, says it is closing, stops answering, drains or leaves
-// the list. Where the node and this machine both have IPv6, the session registers over it too, so a joiner
-// with IPv6 can punch without a NAT in the way. Nothing else is needed for joiners: the punch module answers
-// introductions on its own, and a relayed joiner arrives as an ordinary peer from the node's address. -xlinka
+// held from the sessions own socket, its refresh keeps that sockets NAT mapping open which is the hole both a
+// punching joiner and a relay port come in through -xlinka
 internal sealed class LNLNodeLink : IDisposable
 {
     private static readonly TimeSpan RefreshEvery = TimeSpan.FromSeconds(10);
@@ -35,7 +30,7 @@ internal sealed class LNLNodeLink : IDisposable
     private static readonly TimeSpan NoNodeWait = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan PingWait = TimeSpan.FromMilliseconds(1500);
 
-    // One registration with the node, over one address family.
+    // one node registration per address family
     private sealed class Leg
     {
         public required IPEndPoint EndPoint;
@@ -53,7 +48,7 @@ internal sealed class LNLNodeLink : IDisposable
     private readonly ConcurrentDictionary<long, (IPEndPoint EndPoint, long Sent)> _pings = new();
     private readonly ConcurrentDictionary<IPEndPoint, double> _pongs = new();
     private readonly Dictionary<string, DateTime> _resting = new();
-    // Every node address this session has used: relayed joiners come from these.
+    // every node address this session has used, relayed joiners come from these
     private readonly ConcurrentDictionary<IPAddress, byte> _nodeAddresses = new();
 
     private CancellationTokenSource? _cts;
@@ -69,21 +64,20 @@ internal sealed class LNLNodeLink : IDisposable
     {
         _socket = socket;
         _sessionId = sessionId;
-        // Shared with a TCP hold of the same session, so either speaks for the same owner.
+        // shared with a TCP hold of the same session so both count as the same owner
         _secret = NodeSecrets.For(sessionId);
     }
 
-    // The lnl-nat addresses joiners dial: the IPv4 one, and the IPv6 one where both ends have it.
+    // lnl-nat addresses joiners dial, IPv4 plus IPv6 when both ends have it
     public IReadOnlyList<Uri> Uris => _uris;
 
-    // The node holding the session and the last round trip to it (a refresh to its answer), -1 before one.
     public NetworkNode? Node => _v4 is { Registered: true } ? _node : null;
 
     public double RoundTripMs => _v4 is { Registered: true } leg ? leg.Rtt : -1;
 
     public bool HoldsIpv6 => _v6 is { Registered: true };
 
-    // Raised off the main thread whenever Uris changes.
+    // raised off the main thread
     public event Action<IReadOnlyList<Uri>>? UrisChanged;
 
     public bool IsNodeAddress(IPAddress address)
@@ -118,7 +112,7 @@ internal sealed class LNLNodeLink : IDisposable
 
     public void Dispose() => Stop();
 
-    // From the listener's socket thread, for every unconnected message that came in.
+    // called on the listener's socket thread for every unconnected message
     public void HandleUnconnected(IPEndPoint from, string[] fields, NetDataReader reader)
     {
         string tag = fields[0];
@@ -137,7 +131,7 @@ internal sealed class LNLNodeLink : IDisposable
 
         switch (tag)
         {
-            // A joiner waits at the node's TCP gate; the session's TCP side dials it back.
+            // joiner waiting at the node's TCP gate, the session's TCP side dials it back
             case LNT.LNTNodeGate.Call when LNLNodeWire.SameSession(fields, 1, _sessionId):
                 LNT.LNTNodeCalls.Ring(fields, from.Address);
                 return;
@@ -145,7 +139,7 @@ internal sealed class LNLNodeLink : IDisposable
             {
                 Interlocked.Exchange(ref leg.AnsweredTicks, DateTime.UtcNow.Ticks);
                 long sentAt = Interlocked.Exchange(ref leg.RegisterSent, 0);
-                // Kept apart from the ping table the ranking reads: a refresh's answer includes the node's work.
+                // kept apart from the rankings ping table, a refresh response includes the nodes work
                 if (sentAt != 0)
                     leg.Rtt = (Stopwatch.GetTimestamp() - sentAt) * 1000.0 / Stopwatch.Frequency;
                 if (leg.Registered)
@@ -158,7 +152,7 @@ internal sealed class LNLNodeLink : IDisposable
                 PublishUris();
                 return;
             }
-            // Refusals that concern the IPv6 leg only end that leg; the session keeps its IPv4 one.
+            // refusals on the IPv6 leg only end that leg, the session keeps IPv4
             case LNLNodeWire.Taken or LNLNodeWire.Busy or LNLNodeWire.Closing or LNLNodeWire.Error when leg.V6:
                 if (tag != LNLNodeWire.Closing)
                 {
@@ -202,7 +196,7 @@ internal sealed class LNLNodeLink : IDisposable
                     _dropReason = null;
                     Drop(why);
                 }
-                // A node picked in the settings takes effect here.
+                // a node picked in settings applies here
                 if (_node is { } held && NodeChoiceMoved(held))
                 {
                     await MoveAsync(held, cancellationToken).ConfigureAwait(false);
@@ -273,8 +267,7 @@ internal sealed class LNLNodeLink : IDisposable
     private static bool Silent(Leg leg)
         => DateTime.UtcNow - new DateTime(Interlocked.Read(ref leg.AnsweredTicks), DateTimeKind.Utc) > Unanswered;
 
-    // The IPv6 leg follows the settings and the machine's addresses, and lapses quietly when the node never
-    // answers over it: IPv4 is what keeps the session on the node.
+    // IPv6 leg lapses quietly if the node never answers over it, IPv4 keeps the session on the node
     private void UpdateIpv6Leg()
     {
         var node = _node;
@@ -306,7 +299,7 @@ internal sealed class LNLNodeLink : IDisposable
         }
     }
 
-    // A refusal from the node, or a new pick in the settings, cuts the wait short.
+    // a node refusal or a new pick in settings cuts the wait short
     private async Task Wait(TimeSpan time, CancellationToken cancellationToken)
     {
         await _wake.WaitAsync(time, cancellationToken).ConfigureAwait(false);
@@ -345,8 +338,8 @@ internal sealed class LNLNodeLink : IDisposable
         }
     }
 
-    // The first node of the ranking that resolves and is not resting after a failure: the picked node when it is
-    // listed, else the nearest by a fresh round trip.
+    // first ranked node that resolves and isn't resting after a failure
+    // the picked node if listed, else nearest by a fresh round trip
     private async Task<bool> PickAsync(CancellationToken cancellationToken)
     {
         _pickedPreferred = NetworkOptions.PreferredNode;
@@ -422,8 +415,6 @@ internal sealed class LNLNodeLink : IDisposable
         }
     }
 
-    // Picks again under the new settings. Landing on the node already held keeps the registration as it
-    // stands; a different one says goodbye to the old node once the new one is picked.
     private async Task MoveAsync(NetworkNode held, CancellationToken cancellationToken)
     {
         var oldV4 = _v4;
@@ -448,7 +439,7 @@ internal sealed class LNLNodeLink : IDisposable
         PublishUris();
     }
 
-    // Back to automatic keeps the node held; picking a different node moves.
+    // switching to automatic keeps the held node, picking a different one moves
     private bool NodeChoiceMoved(NetworkNode held)
     {
         var preferred = NetworkOptions.PreferredNode;

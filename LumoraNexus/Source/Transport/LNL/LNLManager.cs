@@ -17,12 +17,22 @@ public class LNLManager
     private List<LNLListener> _listeners = new();
     private List<LNLConnection> _connections = new();
 
+    // a closed connection left in the list keeps its sessions handlers and through them the whole bloody joined world
+    // alive for the rest of the run
+    // replaced whole so a join on another thread cant change what the poll walks -xlinka
+    private readonly object _gate = new();
+    private LNLConnection[] _polled = Array.Empty<LNLConnection>();
+
     public LNLConnection CreateConnection(Uri uri, bool dontRoute = false, IPAddress bindIP = null!)
     {
         bindIP ??= IPAddress.Any;
 
         var connection = new LNLConnection(APP_ID, uri, dontRoute, bindIP);
-        _connections.Add(connection);
+        lock (_gate)
+        {
+            _connections.Add(connection);
+            _polled = _connections.ToArray();
+        }
 
         LumoraLogger.Debug($"[lnl] Created LNL connection to {uri}");
         return connection;
@@ -43,7 +53,7 @@ public class LNLManager
         return listeners;
     }
 
-    // Must be called every frame by the platform driver.
+    // platform driver calls this every frame
     public void PollEvents()
     {
         foreach (var listener in _listeners)
@@ -51,9 +61,19 @@ public class LNLManager
             listener.Poll();
         }
 
-        foreach (var connection in _connections)
+        bool anyClosed = false;
+        foreach (var connection in System.Threading.Volatile.Read(ref _polled))
         {
             connection.Poll();
+            anyClosed |= connection.IsClosed;
+        }
+        if (anyClosed)
+        {
+            lock (_gate)
+            {
+                _connections.RemoveAll(static c => c.IsClosed);
+                _polled = _connections.ToArray();
+            }
         }
     }
 
@@ -67,11 +87,17 @@ public class LNLManager
 
     public void Stop()
     {
-        foreach (var connection in _connections)
+        LNLConnection[] connections;
+        lock (_gate)
+        {
+            connections = _connections.ToArray();
+            _connections.Clear();
+            _polled = Array.Empty<LNLConnection>();
+        }
+        foreach (var connection in connections)
         {
             connection.Close();
         }
-        _connections.Clear();
 
         foreach (var listener in _listeners)
         {

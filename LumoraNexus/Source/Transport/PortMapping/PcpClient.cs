@@ -9,9 +9,8 @@ using System.Threading.Tasks;
 
 namespace Lumora.Nexus.Transport.PortMapping;
 
-// Port Control Protocol (RFC 6887), MAP for one UDP or TCP port over IPv4. The nonce stays the same for the life of a
-// forward, so a renewal and the final removal speak for the same mapping. A router that only knows the older
-// NAT-PMP answers with version 0, which reads here as "not this protocol". -xlinka
+// RFC 6887. nonce is constant for a forward's life so renewal and removal match the mapping
+// a NAT-PMP-only router returns version 0, treated as not this protocol -xlinka
 internal sealed class PcpClient
 {
     private const byte Version = 2;

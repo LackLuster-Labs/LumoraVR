@@ -10,9 +10,9 @@ using System.Net.Sockets;
 
 namespace Lumora.Nexus.Transport;
 
-// This machine's public IPv6 addresses: global unicast (2000::/3), not a tunnel's, and the stable address of an
-// interface rather than a temporary privacy one, so a listing stays good for as long as the session runs. Read
-// again at most every half minute. -xlinka
+// public IPv6 = global unicast (2000::/3), no tunnels, stable interface address over the temporary privacy ones so a
+// listing stays valid all session
+// re-read at most every 30s -xlinka
 public static class HostAddresses
 {
     private static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(30);
@@ -45,7 +45,7 @@ public static class HostAddresses
         var bytes = address.GetAddressBytes();
         if ((bytes[0] & 0xE0) != 0x20)
             return false;
-        // Teredo 2001:0::/32 and 6to4 2002::/16 tunnel through IPv4 and are not worth listing.
+        // Teredo 2001:0::/32 and 6to4 2002::/16 tunnel over IPv4, not worth listing
         if (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x00 && bytes[3] == 0x00)
             return false;
         return !(bytes[0] == 0x20 && bytes[1] == 0x02);
@@ -80,7 +80,7 @@ public static class HostAddresses
         }
         catch
         {
-            // No card list means no IPv6 is offered; IPv4 carries on as before.
+            // cant list network cards so no IPv6 offered, IPv4 unaffected
         }
         return stable.Count > 0 ? stable : temporary;
     }

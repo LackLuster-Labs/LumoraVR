@@ -5,24 +5,23 @@ using System;
 
 namespace Lumora.Nexus.Transport;
 
-// Transport-agnostic server-side listener. Implementations are owned by an INetworkManager and polled
-// indirectly via INetworkManager.Update.
+// owned by an INetworkManager, polled through INetworkManager.Update
 public interface IListener : IDisposable
 {
     bool IsActive { get; }
 
-    // Null for relay-only transports whose only addressable URI is global.
+    // null for relay-only transports, they only have a global URI
     Uri LocalUri { get; }
 
-    // Includes the session identifier so a single hub can host multiple worlds.
+    // carries the session id so one hub can host several worlds
     Uri GlobalUri { get; }
 
-    // Fired on the network thread.
+    // fires on the network thread
     event Action<IConnection> PeerConnected;
 
-    // Orderly close, timeout, or transport error.
+    // close, timeout or transport error
     event Action<IConnection> PeerDisconnected;
 
-    // Stops accepting and disconnects every active peer.
+    // stops accepting and drops every active peer
     void Close();
 }

@@ -8,10 +8,6 @@ using System.Net.Sockets;
 
 namespace Lumora.Nexus.Transport.Framed;
 
-// The address a stream listener advertises for joiners outside this network: a public IPv4 address on one of
-// this machine's cards (a server, or a host with a routed address), else, where allowed, its public IPv6 one. A
-// host behind a NAT has neither and advertises nothing; LNL covers its own network, and the node covers the
-// rest. -xlinka
 internal static class FramedAddresses
 {
     public static IPAddress? PublicIpv4()
@@ -32,7 +28,7 @@ internal static class FramedAddresses
         }
         catch
         {
-            // No card list: nothing is advertised beyond what LNL already lists.
+            // can't list network cards, advertise nothing beyond what LNL lists
         }
         return null;
     }

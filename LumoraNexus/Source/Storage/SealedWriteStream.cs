@@ -9,9 +9,9 @@ using System.Threading.Tasks;
 
 namespace Lumora.Nexus.Storage;
 
-// Plaintext in, a sealed file out, front to back. A full chunk is held back until one more byte arrives, so
-// the chunk that ends the file is always the one sealed as last, however the length falls. Disposing seals
-// the last chunk; a writer that failed halfway leaves a file its caller deletes anyway. -xlinka
+// sequential plaintext in, sealed file out. a full chunk waits for one more byte so the final chunk always gets the
+// last flag
+// dispose seals the last chunk. a writer that failed halfway leaves a file the caller deletes anyway -xlinka
 public sealed class SealedWriteStream : Stream
 {
     private readonly Stream _file;
@@ -27,7 +27,7 @@ public sealed class SealedWriteStream : Stream
     private bool _completed;
     private bool _disposed;
 
-    // A null key makes a random one and wraps it into the header.
+    // null key makes a random one wrapped into the header
     public SealedWriteStream(Stream file, byte[]? key, bool leaveOpen)
     {
         _file = file;
@@ -93,7 +93,7 @@ public sealed class SealedWriteStream : Stream
         }
     }
 
-    // Seals the last chunk. Nothing can be written after.
+    // seals the last chunk, no writes after
     public void Complete()
     {
         if (_completed)

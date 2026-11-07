@@ -6,16 +6,14 @@ using System.Threading.Tasks;
 
 namespace Lumora.Nexus.Cloud.Cdn;
 
-// What Avatar Protection asks of the services. LumoraClient is the real one; a check can stand something in
-// memory in for it.
 public interface IProtectionRoutes
 {
-    // Public, no sign in. 404 for an account the service does not know.
+    // public, no sign in. 404 for an unknown account
     Task<ApiResponse<ProtectionKeySet>> GetProtectionKeys(string userId, CancellationToken ct = default);
 
-    // Signed in. itemId is 32 lowercase hex, rules 1..15.
+    // signed in. itemId is 32 lowercase hex, rules 1..15
     Task<ApiResponse<SealGrant>> RequestSeal(string itemId, int rules, CancellationToken ct = default);
 
-    // For the name a refusal shows.
+    // for the name shown on a refusal
     Task<ApiResponse<PublicUserInfo>> GetPublicUser(string userId);
 }

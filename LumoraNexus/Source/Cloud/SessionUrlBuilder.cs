@@ -69,7 +69,7 @@ public static class SessionUrlBuilder
             urls.Add(BuildLNLUrl(ip.ToString(), port, sessionId));
         }
 
-        // A public IPv6 address reaches the listener directly, with no NAT to get through.
+        // public IPv6 reaches the listener directly, no NAT in the way
         if (Lumora.Nexus.Transport.NetworkOptions.AllowIpv6)
         {
             foreach (var ip in Lumora.Nexus.Transport.HostAddresses.GlobalIpv6)

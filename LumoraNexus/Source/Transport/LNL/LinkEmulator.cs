@@ -9,11 +9,8 @@ using System.Threading;
 
 namespace Lumora.Nexus.Transport.LNL;
 
-// A narrow, far link for testing on one machine, armed only by LUMORA_NET_EMULATE="<KB/s>:<one-way ms>" in the
-// sending process. Everything an endpoint sends waits its turn through a bottleneck of that rate, then that much
-// longer, and only then reaches LNL, in order. Reliable data is never lost here, since LNL cannot repair a hole
-// made above it; unreliable data is let go once a quarter second is queued ahead of it, as a router would.
-// -xlinka
+// LUMORA_NET_EMULATE="<KB/s>:<one-way ms>" in the sending process
+// reliable data never drops here, LNL can't repair a hole above it. unreliable drops at a quarter second queued -xlinka
 internal sealed class LinkEmulator
 {
     private static readonly (double Rate, double Latency)? Settings = Read();
@@ -36,7 +33,7 @@ internal sealed class LinkEmulator
 
     public static LinkEmulator? Create() => Settings is { } s ? new LinkEmulator(s.Rate, s.Latency) : null;
 
-    // What still waits for the bottleneck.
+    // bytes still queued at the emulated bottleneck
     public long QueuedBytes
     {
         get

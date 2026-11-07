@@ -16,9 +16,6 @@ using System.Xml.Linq;
 
 namespace Lumora.Nexus.Transport.PortMapping;
 
-// UPnP Internet Gateway Device: found by an SSDP search on this network, then driven over SOAP through its
-// WANIPConnection (or WANPPPConnection) service. Leases are asked for short; a router that only takes
-// permanent forwards gets one, and the sweep on the next start removes any of ours a crash left behind. -xlinka
 internal sealed class UpnpIgdClient
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(4) };
@@ -141,8 +138,7 @@ internal sealed class UpnpIgdClient
             ("NewProtocol", _protocolName),
         }, cancellationToken).ConfigureAwait(false);
 
-    // Our own forwards to this machine whose port nothing here listens on any more: left by a crash under a
-    // router that only takes permanent forwards.
+    // own forwards to this machine on ports nothing here listens on, crash leftovers on permanent-forward routers
     public async Task SweepAsync(CancellationToken cancellationToken)
     {
         var stale = new List<int>();
@@ -182,7 +178,7 @@ internal sealed class UpnpIgdClient
         }
     }
 
-    // One SOAP action. Ok and the response's fields, or the UPnP error code it failed with.
+    // one SOAP action. Ok plus the response fields, or the UPnP error code in Fault
     private async Task<(bool Ok, string Fault, Dictionary<string, string> Values)> CallAsync(string action,
         (string Name, string Value)[] arguments, CancellationToken cancellationToken)
     {

@@ -5,7 +5,7 @@ using System.Collections.Generic;
 
 namespace Lumora.Nexus.Cloud.Cdn;
 
-// The words POST /api/reports takes for what happened, in the order the form offers them.
+// POST /api/reports category values, in form order
 public static class ReportCategories
 {
     public const string Harassment = "harassment";
@@ -27,12 +27,12 @@ public static class ReportCategories
 public static class ReportLimits
 {
     public const int ReasonMax = 2000;
-    // The service takes 5 MB. Kept to the decimal megabyte so either reading of "MB" on its side passes.
+    // service limit is 5 MB. decimal megabytes so it passes whichever bloody MB the service means
     public const int ImageMaxBytes = 5_000_000;
 }
 
-// One report on another account, as the multipart form sends it. WorldName and SessionId only when the
-// reporter is in a session; Image only with its type (image/png, image/jpeg or image/webp).
+// multipart report on another account. WorldName and SessionId only when the reporter is in a session
+// Image only with its type (image/png, image/jpeg or image/webp)
 public sealed class ReportSubmission
 {
     public required string TargetUserId { get; init; }

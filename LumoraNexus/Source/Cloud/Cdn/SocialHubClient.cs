@@ -19,14 +19,8 @@ public enum SocialHubState
     Reconnecting,
 }
 
-// The cloud's live social feed: requests, friends coming and going, presence, profile edits and chat, pushed
-// as they happen. Connected while an account is signed in, dropped on sign out.
-//
-// The service keeps nothing for a game that is not connected and replays nothing after a drop, so Connected
-// fires on the first connect and again after every reconnect: whoever keeps lists fetches them again then.
-// A connection that never comes up, or comes back refused, keeps trying on the same ladder, a minute apart
-// at most, until it works or the account signs out. Every event is raised on the connection's own threads.
-// -xlinka
+// no replay after a drop, Connected fires on every reconnect so refetch lists then
+// events raised on the connections own threads -xlinka
 public sealed class SocialHubClient : IDisposable
 {
     public const string HubPath = "/hubs/social";
@@ -48,13 +42,13 @@ public sealed class SocialHubClient : IDisposable
     private CancellationTokenSource? _run;
     private LumoraClient? _client;
     private volatile SocialHubState _state = SocialHubState.Stopped;
-    // the service turned a typing ping away as a call it does not have; asked again after the next connect
+    // service refused the typing ping as an unknown call, retried after the next connect
     private volatile bool _typingRefused;
 
     public SocialHubState State => _state;
 
     public event Action? Connected;
-    // the connection dropped; it is already trying again
+    // connection dropped, already reconnecting
     public event Action? Disconnected;
 
     public event Action<FriendRequestInfo>? FriendRequestReceived;
@@ -68,20 +62,17 @@ public sealed class SocialHubClient : IDisposable
     public event Action<string, DateTime>? MessagesRead;
     // this account read its chat with withUserId up to upTo, here or on another machine
     public event Action<string, DateTime>? ChatRead;
-    // fromUserId is typing to this account; one per ping, nothing when they stop
     public event Action<string>? Typing;
-    // a message left one of this account's chats: hidden on one of its machines, or taken back by its sender
+    // message removed from one of this accounts chats, hidden on one of its machines or retracted by the sender
     public event Action<ChatMessageDeletedInfo>? MessageDeleted;
 
-    // The token is asked for at every connect, so a renewed one is picked up by the next reconnect.
     public SocialHubClient(Func<string?> token, Func<string>? url = null)
     {
         _token = token;
         _url = url ?? (() => ServiceConfig.Current.ApiBase.TrimEnd('/') + HubPath);
     }
 
-    // Follows the client's sign in. A second sign in starts over, since the connection belongs to the token it
-    // was opened with.
+    // tracks the client's sign in. a new sign in reconnects since the connection is tied to the token it opened with
     public static SocialHubClient For(LumoraClient client)
     {
         var hub = new SocialHubClient(() => client.CurrentSession?.Token);
@@ -138,7 +129,7 @@ public sealed class SocialHubClient : IDisposable
         bool wasConnected = _state == SocialHubState.Connected;
         _state = SocialHubState.Stopped;
         run.Cancel();
-        // Disposing waits on the socket closing, which is no reason to hold up a sign out.
+        // dispose waits for the socket to close, don't block sign out on it
         _ = Task.Run(async () =>
         {
             try
@@ -176,7 +167,7 @@ public sealed class SocialHubClient : IDisposable
         var connection = new HubConnectionBuilder()
             .WithUrl(_url(), options => options.AccessTokenProvider = () => Task.FromResult(_token()))
             .WithAutomaticReconnect(new Retry())
-            // The service may name the payload fields either way; the DTOs read both.
+            // payload field names may come in either case, DTOs read both
             .AddJsonProtocol(options => options.PayloadSerializerOptions.PropertyNameCaseInsensitive = true)
             .Build();
 
@@ -211,8 +202,8 @@ public sealed class SocialHubClient : IDisposable
             }
             return Task.CompletedTask;
         };
-        // The automatic reconnect never gives up, so this is the service closing on us for good or a reconnect
-        // it refused outright. Start over from the first rung while the account is still signed in.
+        // auto reconnect never gives up, so this is the service closing for good or refusing a reconnect
+        // restart from the first rung while still signed in
         connection.Closed += error =>
         {
             CancellationToken token;
@@ -234,9 +225,7 @@ public sealed class SocialHubClient : IDisposable
         return connection;
     }
 
-    // Tells withUserId this account is typing to them. False when nothing went: no live connection, or a
-    // service from before typing, which answers the call as one it does not have. That is taken as the
-    // answer until the next connect, so an old service hears one ping per connection and no more. -xlinka
+    // a rejected call sticks till the next connect, an old service gets one ping per connection -xlinka
     public async Task<bool> SendTypingAsync(string withUserId)
     {
         HubConnection? connection;
@@ -310,7 +299,7 @@ public sealed class SocialHubClient : IDisposable
                 }
             }
 
-            // Once, then every tenth try: a service that is down is down for every attempt.
+            // log once, then every 10th try, no point spamming while the service is down
             if (attempt % 10 == 0)
                 LumoraLogger.Warn($"SocialHubClient: could not reach the social feed ({failure}), trying again");
             wait = Delay(attempt);
@@ -321,7 +310,7 @@ public sealed class SocialHubClient : IDisposable
     private static TimeSpan Delay(int attempt)
     {
         var rung = Ladder[Math.Min(attempt + 1, Ladder.Length - 1)];
-        // A little spread so every game a restart threw off does not knock at the same instant.
+        // up to 1s jitter so every client dropped by a service restart doesn't reconnect at once
         return rung + TimeSpan.FromMilliseconds(Random.Shared.Next(0, 1000));
     }
 

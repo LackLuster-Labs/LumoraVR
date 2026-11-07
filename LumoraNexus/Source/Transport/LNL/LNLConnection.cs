@@ -22,13 +22,10 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
     private readonly object _lockObj = new();
     private bool _hasClosed;
 
-    // An lnl-nat address reaches the host through its NAT node, all from this one socket. The node introduces
-    // us and both sides punch, five tries a second apart. With no connection by then, the node lends us one of
-    // its relay ports, which copies datagrams between us and the host, and we connect through it as we would
-    // directly: the same LNL connection and crypto handshake end to end, only the address is the node's. The
-    // punch always comes first; the settings can skip it or the relay, never put the relay ahead of it. Only a
-    // node on the official list is dialled. One that is not listed, does not hold the session, or cannot relay
-    // ends the attempt so the next address gets its turn. -xlinka
+    // punch first then the nodes relay port. settings can skip either but never put the relay first
+    // same LNL connection and crypto handshake end to end through the relay
+    // only official-list nodes get dialled. one thats unlisted, not holding the session or cant relay ends the
+    // attempt -xlinka
     private const int PunchAttempts = 5;
     private static readonly TimeSpan PunchInterval = TimeSpan.FromSeconds(1);
     private const int RelayRequests = 6;
@@ -54,7 +51,7 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
     public Uri Address { get; private set; }
     public string Identifier { get; private set; }
     public ulong ReceivedBytes { get; private set; }
-    // Everything goes through the outbox, which hands LNL no more than the link carries.
+    // every send goes through the outbox, which never gives LNL more than the link carries
     private volatile LNLOutbox? _outbox;
     public ulong SentBytes => _outbox?.SentBytes ?? 0;
     public int Ping => _peer?.Ping ?? -1;
@@ -64,6 +61,7 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
     public long PendingSendBytes => _outbox?.LiveBacklogBytes ?? 0;
     public long DroppedUnreliable => _outbox?.DroppedUnreliable ?? 0;
     public bool IsEncrypted => _crypto.IsEstablished;
+    public byte[]? LinkBinding => _crypto.Transcript;
     public string TransportName => "LNL";
     public bool ViaRelay { get; private set; }
 
@@ -78,9 +76,9 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
         Address = address;
         Identifier = address.Host;
 
-        // The tally reads each datagram as it leaves, for the resends LNL does not count.
+        // tally counts each outgoing datagram, LNL doesn't count its own resends
         _client = new NetManager(this, LNLSendTally.Layer);
-        // Channel 0 foreground, 1 background, the rest bulk lanes.
+        // channel 0 foreground, 1 background, the rest bulk lanes
         LNLLanes.Configure(_client);
         _client.UseNativeSockets = false;
         _client.UnsyncedEvents = true;
@@ -119,7 +117,7 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
         statusCallback?.Invoke($"Connecting to {Address.Host}:{Address.Port}");
 
         LumoraLogger.Debug($"[lnl] Establishing connection to {Address}");
-        // DnsSafeHost drops the brackets an IPv6 literal carries in a URL.
+        // DnsSafeHost strips the brackets off an IPv6 literal
         _peer = _client.Connect(Address.DnsSafeHost, Address.Port, _appId);
 
         if (_peer == null)
@@ -153,7 +151,7 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
     {
         try
         {
-            // Official nodes only: an address that is not on the node list is never dialled.
+            // official nodes only, an address not on the node list is never dialled
             var listed = await NetworkNodeDirectory.FindListedAsync(Address.DnsSafeHost, Address.Port).ConfigureAwait(false);
             if (listed == null)
             {
@@ -173,7 +171,7 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
                 Fail("punching and relaying are both turned off here");
                 return;
             }
-            if (NetworkOptions.AllowPunch)
+            if (NetworkOptions.AllowPunch && !RelayOnly)
             {
                 for (int attempt = 0; attempt < PunchAttempts; attempt++)
                 {
@@ -190,7 +188,7 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
                 }
                 lock (_lockObj)
                 {
-                    // A punched connect still under way gets its own time; if it fails the relay starts then.
+                    // punched connect still in progress, let it finish. the relay starts if it fails
                     if (_punchPeer != null)
                         return;
                 }
@@ -219,8 +217,17 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
             Fail("no punch got through, and relaying is turned off here");
             return;
         }
+        if (PunchOnly)
+        {
+            Fail("no punch got through, the node's tcp way is next");
+            return;
+        }
         _ = Task.Run(RelayAsync);
     }
+
+    // tags the session's address order puts on a node address when the same node also has a tcp gate
+    private bool PunchOnly => string.Equals(Address.Fragment, "#" + LNLNetworkManager.PunchOnlyTag, StringComparison.Ordinal);
+    private bool RelayOnly => string.Equals(Address.Fragment, "#" + LNLNetworkManager.RelayOnlyTag, StringComparison.Ordinal);
 
     private async Task RelayAsync()
     {
@@ -292,10 +299,6 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
     {
         if (_peer == null || _peer.ConnectionState != ConnectionState.Connected)
         {
-            // Expected while the peer is gone/disconnecting (e.g. a user left - LNL only times the peer out
-            // after DisconnectTimeout, ~30s, so callers keep trying to stream to it until then). Sending to a
-            // closing connection is a no-op, not an error worth a Warn every single frame. Note it ONCE per
-            // disconnect at Debug; the Closed event is the real disconnect signal. -xlinka
             if (!_loggedNotConnected)
             {
                 _loggedNotConnected = true;
@@ -305,7 +308,7 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
         }
         _loggedNotConnected = false;
 
-        // Encrypted into this link's own buffer and handed to LNL, which copies it, before the next frame.
+        // encrypted into this links buffer and handed to LNL, which copies it, before the next frame
         lock (_sendBufferLock)
         {
             byte[] encrypted;
@@ -349,15 +352,24 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
         }
     }
 
-    // Channel 0 foreground, 1 background; unreliable data too big for one packet goes reliable and unordered.
+    // channel 0 foreground, 1 background. unreliable data too big for one packet goes reliable unordered
     private void SendRaw(byte[] data, int length, bool reliable, bool background)
         => _outbox?.Send(data, length, reliable, background);
 
-    // Must be called every frame.
+    // call every frame
     public void Poll()
     {
         _client?.PollEvents();
         _outbox?.Pump();
+    }
+
+    public bool IsClosed
+    {
+        get
+        {
+            lock (_lockObj)
+                return _hasClosed;
+        }
     }
 
     private void InformClosed()
@@ -377,8 +389,6 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
         Close();
         _crypto.Dispose();
     }
-
-    // INetEventListener implementation
 
     public void OnPeerConnected(NetPeer peer)
     {
@@ -447,8 +457,8 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
             return;
         }
 
-        // Pull out everything LNL hands us, not just the bare reason. socketErrorCode explains OS-level failures,
-        // and AdditionalData carries any human-readable reason the host attached when it rejected us. -xlinka
+        // log more than the bare reason, SocketErrorCode explains OS level failures
+        // AdditionalData has whatever reason text the host attached when it rejected us -xlinka
         var extra = "";
         if (disconnectInfo.SocketErrorCode != System.Net.Sockets.SocketError.Success)
             extra += $", socketError={disconnectInfo.SocketErrorCode}";
@@ -458,7 +468,6 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
             catch { extra += $", +{disconnectInfo.AdditionalData.AvailableBytes}B rejectData"; }
         }
 
-        // Spell out what the LNL reason actually MEANS so the log explains itself instead of just "ConnectionFailed".
         var hint = disconnectInfo.Reason switch
         {
             DisconnectReason.ConnectionFailed => "host never answered the connect request - wrong address/port, host not listening there, or a firewall is dropping the UDP. NOT a version mismatch (that would be ConnectionRejected/InvalidProtocol)",
@@ -496,7 +505,7 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
         byte[] data = new byte[length];
         reader.GetBytes(data, length);
 
-        // The ack for what just arrived goes now, not at the next tick: a reliable window only moves on acks.
+        // ack right away, not at the next tick. a reliable window only moves on acks
         if (deliveryMethod is DeliveryMethod.ReliableOrdered or DeliveryMethod.ReliableUnordered)
             _client.TriggerUpdate();
 
@@ -563,7 +572,7 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
         }
     }
 
-    // The node will not get us there: no session, no room or no relay. The next address gets its turn.
+    // node cant connect us, no session no room or no relay, so move on to the next address
     private void Refuse(string answer)
     {
         lock (_lockObj)
@@ -602,13 +611,12 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
 
     public void OnNetworkLatencyUpdate(NetPeer peer, int latency)
     {
-        // Can be used to update ping statistics
     }
 
     public void OnMessageDelivered(NetPeer peer, object userData) => LNLOutbox.Delivered(userData);
 
     public void OnConnectionRequest(ConnectionRequest request)
     {
-        // Not used for client connections
+        // not used for client connections
     }
 }

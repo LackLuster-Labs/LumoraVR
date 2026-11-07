@@ -9,7 +9,7 @@ using Lumora.Nexus.Transport.LNL;
 
 namespace Lumora.Nexus.Transport.LNT;
 
-// A session link over one TCP socket: every lane on the one stream, our frames deciding the order.
+// one TCP socket, every lane on the one stream, our framing decides the order
 public abstract class LNTLink : FramedLink
 {
     private static readonly byte[] Lanes =

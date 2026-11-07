@@ -6,17 +6,13 @@ using K4os.Compression.LZ4;
 
 namespace Lumora.Nexus.Protocol.Compression.lz4;
 
-// LZ4 block-format codec. Pure-managed (no native shared library), so it doesn't reproduce
-// the native-dependency headaches some of our other interop has. Uses the fastest level,
-// which is the right trade for the per-frame sync delta path - we want low CPU, not the
-// last few percent of ratio. -xlinka
 public sealed class Lz4BlockCompressable : ICompressable
 {
     public int MaxCompressedLength(int sourceLength) => LZ4Codec.MaximumOutputSize(sourceLength);
 
     public int Compress(ReadOnlySpan<byte> source, Span<byte> target)
     {
-        // non-positive means it didn't fit or wasn't worth it; normalize to 0 so framing falls back to raw
+        // non-positive means it didnt fit or wasnt worth it, normalize to 0 so framing falls back to raw
         int written = LZ4Codec.Encode(source, target, LZ4Level.L00_FAST);
         return written > 0 ? written : 0;
     }

@@ -25,15 +25,14 @@ public static class Connectivity
     public static TimeSpan BackoffDuration { get; set; } = TimeSpan.FromSeconds(30);
     public static int FailureThreshold { get; set; } = 3;
 
-    // The accounts service's health check wherever the client is pointed, unless set.
+    // accounts service health check on the current ApiBase unless overridden
     public static string PingUrl
     {
         get => _pingUrl ?? $"{ServiceConfig.Current.ApiBase}/health";
         set => _pingUrl = value;
     }
 
-    // Round trip of the last successful health check, in milliseconds; -1 until one has succeeded.
-    // The dash shows it as the ping to the services.
+    // round trip of the last good health check in ms, -1 until one succeeds. the dash shows it as service ping
     public static int LastLatencyMs { get; private set; } = -1;
 
     public static bool IsOnline
@@ -46,9 +45,8 @@ public static class Connectivity
                     return false;
                 _consecutiveFailures = 0;
             }
-            // Offline, but long enough ago that the next call may go and find out. A success brings the
-            // client back and a failure starts the wait again, so one bad minute can never leave it
-            // offline for the rest of the run. -xlinka
+            // offline but past BackoffDuration so let the next call through to find out. success brings us back,
+            // failure restarts the wait, so one bad minute never leaves us offline for the whole run -xlinka
             if (!_isOnline && DateTime.UtcNow - _lastFailure >= BackoffDuration)
                 return true;
             return _isOnline;
@@ -149,8 +147,8 @@ public static class Connectivity
         }
     }
 
-    // Only going offline starts the wait. A health check that fails again while offline does not, or a
-    // check pointed somewhere unreachable would hold real calls back for good.
+    // only going online -> offline starts the wait. a repeat health check failure while offline doesn't, or a check
+    // pointed somewhere unreachable would hold real calls back forever
     private static void SetOffline()
     {
         if (_isOnline)
@@ -168,8 +166,7 @@ public static class Connectivity
             _ = MonitorLoop(interval);
     }
 
-    // Started the first time the client goes offline: something has to keep asking while it is, or
-    // nothing waiting for the connection ever hears that it came back.
+    // started on the first offline, a poll has to run while offline or waiters never find out the connection came back
     private static void EnsureMonitoring() => StartMonitoring(CheckInterval);
 
     private static async Task MonitorLoop(TimeSpan interval)

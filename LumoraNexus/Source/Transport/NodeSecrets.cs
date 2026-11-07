@@ -7,8 +7,8 @@ using System.Security.Cryptography;
 
 namespace Lumora.Nexus.Transport;
 
-// The secret a hosted session holds its place on a node with, one per session for as long as it runs, so its
-// UDP registration and a TCP hold of the same session speak for the same owner. -xlinka
+// per-session secret for holding a node slot, lives as long as the session
+// shared so the UDP registration and a TCP hold of the same session count as one owner -xlinka
 public static class NodeSecrets
 {
     private static readonly ConcurrentDictionary<string, string> Secrets = new(StringComparer.OrdinalIgnoreCase);

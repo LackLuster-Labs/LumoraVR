@@ -15,17 +15,6 @@ using Lumora.Nexus.Storage;
 
 namespace Lumora.Nexus.Cloud.Cdn;
 
-// Downloaded content as files on disk, read from disk whenever it is asked for. Memory holds one row per
-// file (where, how big, when last wanted) and never the bytes. A download streams into a partial file, is
-// checked against the length the server declared and against its hash when it was asked for by one, and
-// only then moves into place whole. Files earlier runs left are found at startup with the time they were
-// last wanted, so the trim takes the oldest first whatever run it came from. A file being read, or wanted
-// a moment ago, is never deleted, and a trim never meets a file half moved in.
-//
-// Files are sealed (SealedFile, the key wrapped into each file) from the first byte a download writes, and named
-// by the content hash encrypted under a key only this machine has, so the folder shows neither what a file is
-// nor which blob it holds. Files from before sealing sit under their plain hash; they still read, and
-// SealOlderFilesAsync seals them where they lie. -xlinka
 public sealed class ContentCache : IDisposable
 {
     private const string PartialFolder = ".partial";
@@ -33,11 +22,9 @@ public sealed class ContentCache : IDisposable
     private const string LegacyPartialMarker = ".tmp.";
     private const int CopyChunk = 81920;
 
-    // A partial file this old belongs to no download still running, here or in another instance.
+    // a partial file this old belongs to no running download, here or in another instance
     private static readonly TimeSpan StalePartial = TimeSpan.FromHours(1);
 
-    // How often the last-wanted time is written onto the file itself, so the next run orders it right
-    // without a write on every read.
     private static readonly TimeSpan StampEvery = TimeSpan.FromHours(1);
 
     private static readonly HttpClient SharedHttp = CreateHttp();
@@ -48,14 +35,8 @@ public sealed class ContentCache : IDisposable
     private readonly object _gate = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Task<string?>> _pending = new(StringComparer.Ordinal);
-    // Keys the service answered "not there" for: how many answers in a row, and when it may be asked again.
-    // Every read in between gets the answer from here, so a guest's avatar whose parts are gone costs no round
-    // trip per rejoin, reload or copy. The wait starts short and doubles to LongestWait: a part its owner puts
-    // back moments later (the wearer's repair upload lands a second or two after the first ask) shows on the
-    // next ask, and one that is gone for good costs a few asks in its first minute and one per LongestWait
-    // after, one schedule per key however many worlds want it. Only a read asks; LateCloudParts is what reads
-    // again while a world still wants the part. ForgetMissing (the reload) asks at once and keeps the count.
-    // -xlinka
+    // one schedule per key, wait doubles up to LongestWait
+    // only reads query. ForgetMissing (reload) queries at once and keeps the count -xlinka
     private readonly Dictionary<string, Miss> _missing = new(StringComparer.Ordinal);
     private static readonly TimeSpan FirstWait = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan LongestWait = TimeSpan.FromMinutes(2);
@@ -69,14 +50,12 @@ public sealed class ContentCache : IDisposable
     private bool MissingNow(string key)
         => _missing.TryGetValue(key, out var miss) && System.Diagnostics.Stopwatch.GetTimestamp() < miss.Due;
 
-    // How long a key that was not there is left alone after its nth "not there" in a row.
     public static TimeSpan WaitAfter(int answers)
     {
         double seconds = FirstWait.TotalSeconds * System.Math.Pow(2, System.Math.Clamp(answers - 1, 0, 16));
         return TimeSpan.FromSeconds(System.Math.Min(seconds, LongestWait.TotalSeconds));
     }
 
-    // Under the gate. The answers in a row, this one included.
     private int NoteMissingLocked(string key)
     {
         _missing.TryGetValue(key, out var miss);
@@ -114,25 +93,22 @@ public sealed class ContentCache : IDisposable
     }
     public double UsageRatio => CapacityBytes > 0 ? (double)UsedBytes / CapacityBytes : 0;
 
-    // How long a file is safe after it was last wanted, however full the cache is: a load is handed a path
-    // and opens it a moment later.
+    // safe however full the cache is, a load gets a path and opens it a moment later
     public TimeSpan MinResidency { get; set; } = TimeSpan.FromSeconds(30);
 
-    // Tries per download, and the wait before the second; each wait after is three times the one before.
+    // tries per download and the wait before the second, each later wait is 3x the previous
     public int DownloadAttempts { get; set; } = 3;
     public TimeSpan RetryDelay { get; set; } = TimeSpan.FromMilliseconds(500);
 
-    // A body that sends nothing for this long is a dead connection, not a slow one.
+    // no body bytes for this long = dead connection, not a slow one
     public TimeSpan StallTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
     public event Action<string, TransferProgress>? TransferUpdated;
     public event Action<string>? ContentReady;
     public event Action<string>? ContentRemoved;
 
-    // One cached file as a trim sees it.
     public readonly record struct CachedFile(string Key, long Size, DateTime LastUsedUtc, bool Evictable);
 
-    // Without a key source (a tool running the cache on its own) files are kept as they come.
     private readonly bool _seal;
 
     public ContentCache(LumoraClient client, string storagePath)
@@ -143,13 +119,35 @@ public sealed class ContentCache : IDisposable
         _seal = SealedKeys.Available;
         Directory.CreateDirectory(_storagePath);
         IndexExisting();
+        _offlineSince = Connectivity.IsOnline ? 0 : 1;
+        _onConnectivity = online => Interlocked.Exchange(ref _offlineSince, online ? 0 : DateTime.UtcNow.Ticks);
+        Connectivity.StatusChanged += _onConnectivity;
     }
 
-    // Downloads still running stop and delete their partial files.
-    public void Dispose() => _closing.Cancel();
+    public void Dispose()
+    {
+        Connectivity.StatusChanged -= _onConnectivity;
+        _closing.Cancel();
+    }
 
-    // The bytes behind an address, read from its cached file, downloaded first when there is none. The array
-    // is the caller's; nothing here keeps it. Null when it cannot be had.
+    // when the client last went offline, 0 while online, 1 if it already was when the cache opened. a download that
+    // meets a fresh outage waits it out
+    private long _offlineSince;
+    private readonly Action<bool> _onConnectivity;
+
+    // the client reads offline the moment its third failure lands, a beat before StatusChanged fires, that beat
+    // counts as fresh
+    private bool FreshOutage
+    {
+        get
+        {
+            long since = Interlocked.Read(ref _offlineSince);
+            return since == 0 || (since > 1 && DateTime.UtcNow.Ticks - since < (2 * Connectivity.CheckInterval).Ticks);
+        }
+    }
+
+    // from the cached file, downloaded first if missing. the array is the caller's, nothing here keeps it. null when
+    // it can't be had
     public Task<byte[]?> Get(Uri uri, CancellationToken ct = default)
     {
         if (uri.Scheme == Uri.UriSchemeFile)
@@ -161,8 +159,8 @@ public sealed class ContentCache : IDisposable
     public Task<byte[]?> Get(string hash, CancellationToken ct = default)
         => IsSha256(hash) ? Quiet(Read(hash.ToLowerInvariant(), null, ct)) : Task.FromResult<byte[]?>(null);
 
-    // The cached file behind an address, downloaded first when there is none, for whatever reads a file
-    // rather than an array. Open it soon: past MinResidency an unopened file can go in a trim.
+    // cached file path, downloaded first if missing, for readers that want a file not an array. open it soon, past
+    // MinResidency an unopened file can be trimmed
     public Task<string?> GetFile(Uri uri, CancellationToken ct = default)
     {
         if (uri.Scheme == Uri.UriSchemeFile)
@@ -177,12 +175,12 @@ public sealed class ContentCache : IDisposable
     public Task Prefetch(string hash, CancellationToken ct = default) => GetFile(hash, ct);
     public Task Prefetch(Uri uri, CancellationToken ct = default) => GetFile(uri, ct);
 
-    // The bytes of a file already here, never downloaded: null when there is none, or when it does not hash
-    // to its name (it goes then, like any damaged file). For putting back a blob the service lost.
+    // cached bytes only, never downloads. null if missing or the hash doesnt match, a bad file gets deleted
+    // for re-uploading a blob the service lost
     public Task<byte[]?> GetCached(string hash, CancellationToken ct = default)
         => IsSha256(hash) ? Quiet(ReadCached(hash.ToLowerInvariant(), ct)) : Task.FromResult<byte[]?>(null);
 
-    // How long a file already here is, -1 when there is none.
+    // cached file length, -1 if not cached
     public long LengthOf(string hash)
     {
         var key = hash.ToLowerInvariant();
@@ -213,7 +211,7 @@ public sealed class ContentCache : IDisposable
         return File.Exists(ResolvePath(key)) || File.Exists(LegacyPath(key));
     }
 
-    // Forgets a file and deletes it. One that is open somewhere stays, row and all, for a later trim.
+    // deletes the file and its row. an open file keeps both until a later trim
     public void Remove(string hash)
     {
         var key = hash.ToLowerInvariant();
@@ -229,9 +227,8 @@ public sealed class ContentCache : IDisposable
             ContentRemoved?.Invoke(key);
     }
 
-    // Forgets what a plain web link was last downloaded as, so the next read fetches it again: what a link
-    // points at can change. A lumora address or a content service link names its blob by hash, which never
-    // changes, and stays. True when a file went.
+    // drops the cached copy of a plain web link so the next read refetches it, link targets can change
+    // lumora addresses and content service links are hash named and stay. true if a file was removed
     public bool ForgetLink(Uri uri)
     {
         var key = KeyOf(uri, out var external);
@@ -247,7 +244,6 @@ public sealed class ContentCache : IDisposable
         return had;
     }
 
-    // Whether the service said it does not have what an address names and it is not yet time to ask again.
     public bool IsMissing(Uri uri)
     {
         var key = uri.Scheme == Uri.UriSchemeFile ? null : KeyOf(uri, out _);
@@ -265,8 +261,7 @@ public sealed class ContentCache : IDisposable
             return MissingNow(hash.ToLowerInvariant());
     }
 
-    // Lets the next read of an address that was not there ask the service again at once. The count stays, so
-    // asking by hand does not start a gone part's schedule over.
+    // the count stays, so a manual retry doesn't restart a gone part's schedule
     public void ForgetMissing(Uri uri)
     {
         var key = uri.Scheme == Uri.UriSchemeFile ? null : KeyOf(uri, out _);
@@ -289,9 +284,6 @@ public sealed class ContentCache : IDisposable
         }
     }
 
-    // A "not there" for a blob fetched without this cache (a cloud texture's original goes straight into the
-    // asset database): it waits on the same schedule, so every way of asking for a blob shares one. The answers
-    // in a row so far.
     public int NoteMissing(string hash)
     {
         if (!IsSha256(hash))
@@ -300,8 +292,7 @@ public sealed class ContentCache : IDisposable
             return NoteMissingLocked(hash.ToLowerInvariant());
     }
 
-    // The content hash an address names when it is a cloud blob (a lumora address or a content service link),
-    // null for anything else.
+    // content hash of a cloud blob address (lumora address or content service link), null otherwise
     public static string? ContentHashOf(Uri? uri)
     {
         if (uri == null || uri.Scheme == Uri.UriSchemeFile)
@@ -319,15 +310,13 @@ public sealed class ContentCache : IDisposable
             Remove(key);
     }
 
-    // Trims to the capacity, the file wanted longest ago first. Files being read, or wanted within
-    // MinResidency, stay.
     public Task Evict()
     {
         long cutoff = (DateTime.UtcNow - MinResidency).Ticks;
         return Task.Run(() => TrimAsync(cutoff));
     }
 
-    // Every file with its size and age, for a trim that weighs this cache against other stores.
+    // every file with size and age, for a trim across this cache and other stores
     public IReadOnlyList<CachedFile> Snapshot()
     {
         long cutoff = (DateTime.UtcNow - MinResidency).Ticks;
@@ -343,7 +332,7 @@ public sealed class ContentCache : IDisposable
         }
     }
 
-    // Drops one file unless it is in use. True once it is gone.
+    // skips a file in use, true once it's deleted
     public bool TryEvict(string key) => TryDrop(key.ToLowerInvariant(), (DateTime.UtcNow - MinResidency).Ticks);
 
     private async Task TrimAsync(long cutoffTicks)
@@ -392,7 +381,7 @@ public sealed class ContentCache : IDisposable
         return true;
     }
 
-    // Under the gate, so no download can be moving a file into the same place meanwhile.
+    // call under _gate so no download moves a file into the same path meanwhile
     private bool DeleteLocked(string key, string path)
     {
         try
@@ -451,8 +440,8 @@ public sealed class ContentCache : IDisposable
                 continue;
             }
 
-            // Named by its hash: bytes that do not hash to the name are damaged or tampered with, and are
-            // fetched again rather than used. Once a run per file.
+            // file is named by its hash, a mismatch means damaged or tampered so refetch it
+            // checked once per run per file
             if (external == null && !entry.Verified)
             {
                 if (!Matches(SHA256.HashData(bytes), key))
@@ -558,8 +547,9 @@ public sealed class ContentCache : IDisposable
         return null;
     }
 
-    // The row for a key with a reader counted on it, found on disk when the index has none (a file another
-    // instance put there). Null when there is no file.
+    // row for a key with a reader counted on it. falls back to disk when the index has none since another instance
+    // wrote it
+    // null if theres no file
     private Entry? Acquire(string key)
     {
         Entry? entry;
@@ -609,7 +599,7 @@ public sealed class ContentCache : IDisposable
             entry.Readers--;
     }
 
-    // The file went missing under us: the row goes, nothing to delete.
+    // file vanished under us, drop the row, nothing to delete
     private void Forget(Entry entry)
     {
         lock (_gate)
@@ -619,7 +609,6 @@ public sealed class ContentCache : IDisposable
         }
     }
 
-    // The file is not what its name says: the row goes and so does the file.
     private void Discard(Entry entry)
     {
         lock (_gate)
@@ -638,8 +627,7 @@ public sealed class ContentCache : IDisposable
         ContentRemoved?.Invoke(entry.Key);
     }
 
-    // One download per key however many ask at once. An asker that gives up stops waiting; the download runs
-    // on for the rest and stops only when the cache closes.
+    // one download per key. a cancelled caller only stops waiting, the download runs until the cache closes
     private Task<string?> Download(string key, Uri? external, CancellationToken ct)
     {
         Task<string?>? task;
@@ -649,7 +637,10 @@ public sealed class ContentCache : IDisposable
                 return Task.FromResult<string?>(null);
             if (!_pending.TryGetValue(key, out task))
             {
-                var started = Task.Run(() => DownloadWithRetries(key, external));
+                // asked while online, read here not when the task gets a thread, the first failures of a burst can flip the
+                // client offline before the rest of it even starts
+                bool askedOnline = Connectivity.IsOnline;
+                var started = Task.Run(() => DownloadWithRetries(key, external, askedOnline));
                 _pending[key] = task = started;
                 _ = started.ContinueWith(_ =>
                 {
@@ -664,20 +655,38 @@ public sealed class ContentCache : IDisposable
         return task.WaitAsync(ct);
     }
 
-    private async Task<string?> DownloadWithRetries(string key, Uri? external)
+    private async Task<string?> DownloadWithRetries(string key, Uri? external, bool askedOnline)
     {
         var ct = _closing.Token;
         var delay = RetryDelay;
+        // whoever asked first, flowed in through the Task.Run in Download
+        var ask = ContentAsk.Current;
+        // asked online or early in an outage then wait up to outageEnds, dont burn the bloody retries on offline rejections - xlinka
+        // later requests dont wait the outage out, actual failures still spend retries - xlinka
+        bool waitsOut = askedOnline || FreshOutage;
+        var outageEnds = DateTime.UtcNow + 2 * (Connectivity.BackoffDuration + Connectivity.CheckInterval);
         int missedBefore;
         lock (_gate)
             missedBefore = _missing.TryGetValue(key, out var before) ? before.Answers : 0;
         for (int attempt = 1; ; attempt++)
         {
             string? path;
-            bool transient, missing;
+            bool transient, missing, turnedAway = false;
             try
             {
-                (path, transient, missing) = await DownloadOnce(key, external, ct).ConfigureAwait(false);
+                if (waitsOut && !Connectivity.IsOnline)
+                    await UntilOnline(outageEnds, ct).ConfigureAwait(false);
+                // a world opening with hundreds of pictures queues here instead of opening hundreds of connections at
+                // the service in the same instant, see ContentTurns
+                using (await ContentTurns.For(external ?? LumoraClient.ContentHost).WaitAsync(ask, ct).ConfigureAwait(false))
+                {
+                    turnedAway = !Connectivity.IsOnline;
+                    (path, transient, missing) = await DownloadOnce(key, external, ct).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return null;
             }
             catch (Exception ex)
             {
@@ -687,7 +696,7 @@ public sealed class ContentCache : IDisposable
             if (path != null)
             {
                 if (missedBefore > 0)
-                    NexusLog.Log($"ContentCache: {external?.ToString() ?? key} is on the service now, after {missedBefore} answer(s) that it was not");
+                    NexusLog.Debug($"ContentCache: {external?.ToString() ?? key} is on the service now, after {missedBefore} answer(s) that it was not");
                 return path;
             }
             if (missing)
@@ -696,11 +705,19 @@ public sealed class ContentCache : IDisposable
                 lock (_gate)
                     answers = NoteMissingLocked(key);
                 if (answers == 1)
-                    NexusLog.Warn($"ContentCache: {external?.ToString() ?? key} is not on the service; next ask in {WaitAfter(1).TotalSeconds:0} s, then less often");
+                    NexusLog.Debug($"ContentCache: {external?.ToString() ?? key} is not on the service; next ask in {WaitAfter(1).TotalSeconds:0} s, then less often");
                 else
                     NexusLog.Debug($"ContentCache: {external?.ToString() ?? key} still not on the service ({answers} answers); next ask in {WaitAfter(answers).TotalSeconds:0} s");
                 return null;
             }
+            // turned away, or the try that tipped the client offline. either way the next one waits for it to come back
+            if (transient && waitsOut && !Connectivity.IsOnline && DateTime.UtcNow < outageEnds && !ct.IsCancellationRequested)
+            {
+                attempt--;
+                continue;
+            }
+            if (turnedAway && !waitsOut)
+                transient = false;
             if (!transient || attempt >= DownloadAttempts || ct.IsCancellationRequested)
             {
                 NexusLog.Warn($"ContentCache: could not download {external?.ToString() ?? key} after {attempt} attempt(s)");
@@ -718,8 +735,13 @@ public sealed class ContentCache : IDisposable
         }
     }
 
-    // One try: the body into a partial file, checked, then moved into place whole. No partial file outlives
-    // the try, whatever happens. Says whether another try could go differently.
+    // the client comes back by itself once its backoff runs out or the health check answers
+    private static async Task UntilOnline(DateTime giveUp, CancellationToken ct)
+    {
+        while (!Connectivity.IsOnline && DateTime.UtcNow < giveUp)
+            await Task.Delay(250, ct).ConfigureAwait(false);
+    }
+
     private async Task<(string? Path, bool Transient, bool Missing)> DownloadOnce(string key, Uri? external, CancellationToken ct)
     {
         string? partial = null;
@@ -738,9 +760,9 @@ public sealed class ContentCache : IDisposable
                     using var sha = SHA256.Create();
                     await using (var hashing = new CryptoStream(file, sha, CryptoStreamMode.Write, leaveOpen: true))
                     {
-                        var fetched = await _client.FetchContentTo(key, hashing, new Relay(this, key), ct).ConfigureAwait(false);
+                        var fetched = await _client.FetchContentHeld(key, hashing, new Relay(this, key), ct).ConfigureAwait(false);
                         if (fetched.Failed)
-                            return (null, Transient(fetched.Status) && Connectivity.IsOnline, NotThere(fetched.Status));
+                            return (null, Transient(fetched.Status), NotThere(fetched.Status));
                         length = fetched.Data;
                         await hashing.FlushFinalBlockAsync(ct).ConfigureAwait(false);
                     }
@@ -798,8 +820,9 @@ public sealed class ContentCache : IDisposable
         }
     }
 
-    // Moves a checked download into place and files its row in one step under the gate, so a trim never
-    // sees the file without its row or the row without its file. Returns the moment it was filed.
+    // moves a checked download into place and adds its row in one step under _gate, so a trim never sees one without
+    // the other
+    // returns when it was filed
     private long Land(string key, string partial, string final, long length, bool verified, bool sealedFile)
     {
         lock (_gate)
@@ -811,7 +834,7 @@ public sealed class ContentCache : IDisposable
             }
             catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && File.Exists(final))
             {
-                // The file is there already and open somewhere; that copy serves, checked on its first read.
+                // file already there and open somewhere, that copy wins and gets checked on first read
                 try
                 {
                     File.Delete(partial);
@@ -827,7 +850,7 @@ public sealed class ContentCache : IDisposable
             long now = DateTime.UtcNow.Ticks;
             if (_entries.TryGetValue(key, out var entry))
             {
-                // A file from before sealing, which the sealed one replaces.
+                // pre-sealing file, the sealed one replaces it
                 if (!string.Equals(entry.Location, final, StringComparison.OrdinalIgnoreCase) && entry.Readers == 0)
                 {
                     try { File.Delete(entry.Location); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
@@ -849,11 +872,11 @@ public sealed class ContentCache : IDisposable
         }
     }
 
-    // An outside link streamed into the file. The length, or -1 and whether another try could help.
+    // streams an outside link into the file. returns the length, or -1 plus whether a retry could help
     private async Task<(long Length, bool Transient, bool Missing)> CopyFromUrl(string key, Uri url, Stream file, CancellationToken ct)
     {
-        // Not through LumoraClient, so it announces itself: otherwise a texture streaming off a link would be
-        // invisible to the Debug screen and the world's load readout.
+        // not going through LumoraClient so register it here, or link downloads never show on the Debug screen or the
+        // world load readout
         TransferRegistry.BeginDownload(key);
         bool ok = false;
         try
@@ -862,7 +885,11 @@ public sealed class ContentCache : IDisposable
             stall.CancelAfter(StallTimeout);
             using var response = await SharedHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, stall.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
+            {
+                if (Transient(response.StatusCode))
+                    ContentTurns.For(url).Strained();
                 return (-1, Transient(response.StatusCode), NotThere(response.StatusCode));
+            }
 
             long? declared = response.Content.Headers.ContentLength;
             var state = new TransferProgress { Hash = key, TotalBytes = declared ?? 0, State = TransferState.Active };
@@ -883,10 +910,11 @@ public sealed class ContentCache : IDisposable
                         return (-1, true, false);
                     Report(key, state with { TransferredBytes = received });
                 }
-                // A body that stops short of the declared length is a broken transfer, not a smaller file.
+                // body shorter than the declared length is a broken transfer, not a smaller file
                 if (declared is long expected && received != expected)
                     return (-1, true, false);
                 ok = true;
+                ContentTurns.For(url).Eased();
                 return (received, false, false);
             }
             finally
@@ -897,6 +925,11 @@ public sealed class ContentCache : IDisposable
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return (-1, true, false);
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException)
+        {
+            ContentTurns.For(url).Strained();
+            throw;
         }
         finally
         {
@@ -929,8 +962,6 @@ public sealed class ContentCache : IDisposable
         return await SealedFile.ReadAnyAsync(path, null, ct).ConfigureAwait(false);
     }
 
-    // Every file earlier runs left, with when it was last wanted, so they trim in age order with this run's.
-    // Partial files nothing is still writing are deleted.
     private void IndexExisting()
     {
         long staleBefore = (DateTime.UtcNow - StalePartial).Ticks;
@@ -966,7 +997,7 @@ public sealed class ContentCache : IDisposable
                     }
                     if (_entries.TryGetValue(key, out var had))
                     {
-                        // Both a file from before sealing and its sealed copy: the sealed one counts.
+                        // pre-sealing file and its sealed copy both present, only the sealed one counts
                         if (!sealedFile || had.Sealed)
                             continue;
                         _usedBytes -= had.Size;
@@ -983,8 +1014,8 @@ public sealed class ContentCache : IDisposable
         }
     }
 
-    // The key a file is kept under. A lumora address and a link to the content service name a blob by its
-    // hash and are checked as that blob; any other link is kept under the hash of the link itself.
+    // lumora addresses and content service links key by the blob hash and get verified as that blob
+    // any other link keys by the hash of the link itself
     private static string? KeyOf(Uri uri, out Uri? external)
     {
         external = null;
@@ -1041,9 +1072,6 @@ public sealed class ContentCache : IDisposable
     }
 
     // SEALING OLDER FILES
-    //
-    // A file from before sealing, sealed under its hidden name and moved in under the gate exactly like a
-    // download landing; the old file goes once nobody is reading it. One at a time, at the caller's pace.
     public async Task<(int Files, long Bytes)> SealOlderFilesAsync(Func<long, Task> pace, CancellationToken ct)
     {
         if (!_seal)
@@ -1111,10 +1139,8 @@ public sealed class ContentCache : IDisposable
     private static bool Transient(HttpStatusCode status)
         => (int)status >= 500 || status == HttpStatusCode.RequestTimeout || status == HttpStatusCode.TooManyRequests;
 
-    // The service's own answer that it has nothing under that name, as against a failure to ask it.
     private static bool NotThere(HttpStatusCode status) => status is HttpStatusCode.NotFound or HttpStatusCode.Gone;
 
-    // An asker that gave up, or a disk that would not read, is no answer rather than an exception.
     private static async Task<T?> Quiet<T>(Task<T?> work) where T : class
     {
         try
@@ -1132,7 +1158,7 @@ public sealed class ContentCache : IDisposable
         }
     }
 
-    // One client for every outside link, so connections are pooled instead of opened per download.
+    // one shared client for outside links so connections get pooled
     private static HttpClient CreateHttp()
     {
         var handler = new SocketsHttpHandler
@@ -1162,7 +1188,7 @@ public sealed class ContentCache : IDisposable
     {
         public readonly string Key;
         public string Location;
-        // What the file takes on disk, which a trim weighs; a sealed file's plaintext is a little less.
+        // bytes on disk, what a trim counts. a sealed file's plaintext is slightly smaller
         public long Size;
         public bool Sealed;
         public long LastUsedTicks;

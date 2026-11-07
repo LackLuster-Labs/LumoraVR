@@ -24,16 +24,20 @@ public class LANAnnouncer : IDisposable
 
     public const int BroadcastIntervalMs = 5000;
 
-    // One broadcast socket BOUND to each local interface IP (so a 255.255.255.255 broadcast egresses that
-    // interface, not just the default route) + one unbound catch-all. -xlinka
+    // one broadcast socket BOUND to each local interface IP so a 255.255.255.255 broadcast actually egresses that
+    // interface not just the default route, plus one unbound catch-all -xlinka
     private readonly List<UdpClient> _announcers = new();
     private CancellationTokenSource _cts = null!;
     private SessionMetadata _metadata = null!;
     private Guid _announcerId;
     private bool _isRunning;
     private bool _isDisposed;
+    private LANThumbnailServer? _pictures;
+    private readonly object _pictureGate = new();
+    private string? _pictureSource;
+    private byte[]? _picture;
+    private string _pictureTag = "";
 
-    // Used to filter out our own announcements during discovery.
     public Guid AnnouncerId => _announcerId;
 
     public bool IsRunning => _isRunning;
@@ -50,6 +54,7 @@ public class LANAnnouncer : IDisposable
         try
         {
             RebuildAnnouncers();
+            _pictures = LANThumbnailServer.TryStart(PictureFor);
             _isRunning = true;
 
             Task.Run(() => BroadcastLoop(_cts.Token));
@@ -63,8 +68,8 @@ public class LANAnnouncer : IDisposable
         }
     }
 
-    // (Re)create one broadcast socket bound to each up, non-loopback IPv4 interface, plus an unbound catch-all.
-    // Rebuilt periodically so connecting Wi-Fi / unplugging Ethernet mid-session is handled. -xlinka
+    // one broadcast socket per up, non-loopback IPv4 interface plus an unbound catch-all
+    // rebuilt periodically so wifi connecting or ethernet unplugging mid-session gets picked up -xlinka
     private void RebuildAnnouncers()
     {
         foreach (var a in _announcers)
@@ -99,7 +104,7 @@ public class LANAnnouncer : IDisposable
             LumoraLogger.Debug($"[lnl] LAN announcer interface enumeration failed: {ex.Message}");
         }
 
-        // Catch-all unbound socket (default route) for the case enumeration found nothing usable.
+        // unbound catch-all on the default route, for when enumeration found nothing usable
         try { _announcers.Add(new UdpClient { EnableBroadcast = true }); }
         catch (Exception ex) { LumoraLogger.Warn($"[lnl] LAN announcer fallback socket failed: {ex.Message}"); }
     }
@@ -111,8 +116,8 @@ public class LANAnnouncer : IDisposable
         {
             try
             {
-                // Refresh the socket set every ~30s so a network change (Wi-Fi connects, Ethernet unplugged) is
-                // picked up without restarting the session. Cheap - a handful of sockets.
+                // refresh sockets every ~30s (6 ticks) so network changes land without a session restart. cheap, a
+                // handful of sockets
                 if (_announcers.Count == 0 || (++ticks % 6) == 0)
                 {
                     RebuildAnnouncers();
@@ -121,11 +126,9 @@ public class LANAnnouncer : IDisposable
                 var packet = CreateAnnouncementPacket();
                 var targets = GetBroadcastEndpoints();
 
-                // Send the announcement from EVERY interface-bound socket to the limited broadcast AND each
-                // subnet's directed broadcast. A plain unbound socket only egresses ONE interface (the default
-                // route), which on a typical machine is a Hyper-V / WSL / VPN virtual adapter - so the packet
-                // never reaches the real LAN and nobody discovers the host. This blankets every attached subnet.
-                // -xlinka
+                // send from every interface-bound socket, limited and directed broadcast
+                // unbound socket only egresses the default route, often some shitty Hyper-V / WSL / VPN adapter,
+                // never the real LAN -xlinka
                 foreach (var socket in _announcers)
                 {
                     foreach (var endpoint in targets)
@@ -138,7 +141,7 @@ public class LANAnnouncer : IDisposable
                         catch (ObjectDisposedException) { throw; }
                         catch (Exception sendEx)
                         {
-                            // One bad socket/interface shouldn't stop the others.
+                            // one bad socket/interface shouldnt stop the others
                             LumoraLogger.Debug($"[lnl] LAN broadcast to {endpoint} failed: {sendEx.Message}");
                         }
                     }
@@ -168,9 +171,9 @@ public class LANAnnouncer : IDisposable
         }
     }
 
-    // Build the set of broadcast targets: the limited broadcast (255.255.255.255) PLUS each up, non-loopback
-    // IPv4 interface's directed subnet broadcast. Deduped. This is what makes discovery reach every LAN the host
-    // is actually on, regardless of which interface owns the default route. -xlinka
+    // limited broadcast (255.255.255.255) plus each up, non-loopback IPv4 interface's directed subnet broadcast,
+    // deduped
+    // this is how discovery reaches every LAN the host is on, whatever interface owns the default route -xlinka
     private static List<IPEndPoint> GetBroadcastEndpoints()
     {
         var seen = new HashSet<string>();
@@ -186,11 +189,8 @@ public class LANAnnouncer : IDisposable
 
         Add(IPAddress.Broadcast);
 
-        // Also target loopback so a SECOND process on the SAME machine reliably receives the announcement. A
-        // broadcast egresses the NIC and isn't guaranteed to loop back to another local process's socket on
-        // Windows; 127.0.0.1 always is delivered locally. Only the unbound catch-all socket can actually reach
-        // loopback (the interface-bound sockets' loopback sends just fail+log harmlessly), which is enough. This
-        // makes the standard "two clients, one PC" local test discoverable. -xlinka
+        // a broadcast isnt guaranteed to reach another local socket on bloody Windows, 127.0.0.1 is
+        // only the unbound catch-all socket reaches loopback, interface-bound sends fail and log harmlessly -xlinka
         Add(IPAddress.Loopback);
 
         try
@@ -210,15 +210,14 @@ public class LANAnnouncer : IDisposable
         }
         catch (Exception ex)
         {
-            // Fall back to just the limited broadcast we already added.
+            // fall back to the limited broadcast already added
             LumoraLogger.Debug($"[lnl] LAN broadcast: interface enumeration failed: {ex.Message}");
         }
 
         return endpoints;
     }
 
-    // Directed broadcast address for a subnet = host IP OR'd with the inverted mask (e.g. 192.168.1.42 /
-    // 255.255.255.0 -> 192.168.1.255). Returns null for unusable inputs (no/empty mask). -xlinka
+    // host IP OR inverted mask (192.168.1.42 / 255.255.255.0 -> 192.168.1.255). null for a missing or empty mask -xlinka
     private static IPAddress? ComputeDirectedBroadcast(IPAddress address, IPAddress mask)
     {
         if (mask == null) return null;
@@ -237,12 +236,22 @@ public class LANAnnouncer : IDisposable
         return maskUsable ? new IPAddress(broadcast) : null;
     }
 
+    // the picture stays out of the beacon, browsers ask the picture server for it when the tag changes
     private byte[] CreateAnnouncementPacket()
     {
+        var metadata = _metadata;
+        var shown = metadata.Clone();
+        shown.ThumbnailBase64 = null;
+        RefreshPicture(metadata.ThumbnailBase64);
+        string tag;
+        lock (_pictureGate)
+            tag = _picture != null ? _pictureTag : "";
         var announcement = new LANAnnouncement
         {
             AnnouncerId = _announcerId,
-            Metadata = _metadata
+            Metadata = shown,
+            ThumbnailPort = _pictures != null && tag.Length > 0 ? _pictures.Port : 0,
+            ThumbnailTag = tag
         };
 
         string json = JsonSerializer.Serialize(announcement, new JsonSerializerOptions
@@ -252,6 +261,42 @@ public class LANAnnouncer : IDisposable
 
         byte[] data = Encoding.UTF8.GetBytes(json);
         return CompressData(data);
+    }
+
+    // decoded once per new picture, the capture swaps the whole string so checking it is the same object is enough
+    private void RefreshPicture(string? base64)
+    {
+        lock (_pictureGate)
+        {
+            if (ReferenceEquals(base64, _pictureSource))
+                return;
+            _pictureSource = base64;
+            _picture = null;
+            _pictureTag = "";
+            if (string.IsNullOrEmpty(base64))
+                return;
+            try
+            {
+                var bytes = Convert.FromBase64String(base64);
+                if (bytes.Length == 0 || bytes.Length > LANThumbnailServer.MaxPictureBytes)
+                    return;
+                _picture = bytes;
+                _pictureTag = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes), 0, 8);
+            }
+            catch (FormatException)
+            {
+            }
+        }
+    }
+
+    private byte[]? PictureFor(string sessionId)
+    {
+        var metadata = _metadata;
+        if (metadata == null || !string.Equals(metadata.SessionId, sessionId, StringComparison.OrdinalIgnoreCase))
+            return null;
+        RefreshPicture(metadata.ThumbnailBase64);
+        lock (_pictureGate)
+            return _picture;
     }
 
     private static byte[] CompressData(byte[] data)
@@ -288,6 +333,9 @@ public class LANAnnouncer : IDisposable
         }
         _announcers.Clear();
 
+        _pictures?.Dispose();
+        _pictures = null;
+
         _cts = null!;
 
         LumoraLogger.Log("[lnl] LAN announcer stopped");
@@ -305,11 +353,16 @@ public class LANAnnouncer : IDisposable
 
 public class LANAnnouncement
 {
-    // Receivers use this to drop their own announcements.
     public Guid AnnouncerId { get; set; }
 
     public SessionMetadata Metadata { get; set; } = null!;
 
     public int ProtocolVersion { get; set; } = 1;
+
+    // TCP port on the announcing machine that hands out the session picture, 0 = no picture
+    public int ThumbnailPort { get; set; }
+
+    // changes with the picture so browsers only fetch a new one
+    public string ThumbnailTag { get; set; } = "";
 }
 

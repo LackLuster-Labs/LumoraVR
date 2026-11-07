@@ -16,10 +16,6 @@ using System.Threading.Tasks;
 
 namespace Lumora.Nexus.Transport;
 
-// Whether UDP from this machine reaches a node at all, by the node's own ping (PROTOCOL.md section 6): a node that
-// answers it over TCP but never over UDP is behind a network that drops UDP. A joiner asks before it dials, so a
-// node whose UDP is silent is not punched or relayed through for twenty seconds, and the TCP gate comes next.
-// Answers are kept for a minute. -xlinka
 public static class NodeUdpCheck
 {
     private const int PingBytes = 48;
@@ -29,11 +25,10 @@ public static class NodeUdpCheck
     private static readonly TimeSpan Fresh = TimeSpan.FromSeconds(60);
     private static readonly ConcurrentDictionary<string, (bool Answered, DateTime At)> Verdicts = new(StringComparer.OrdinalIgnoreCase);
 
-    // True or false while a recent check stands, null when nothing is known.
+    // result of a recent check, null if none is fresh
     public static bool? Answers(IPEndPoint node)
         => Verdicts.TryGetValue(Key(node), out var v) && DateTime.UtcNow - v.At < Fresh ? v.Answered : null;
 
-    // Some node went unanswered lately and none answered: UDP looks blocked from here.
     public static bool UdpLooksBlocked
     {
         get
@@ -54,10 +49,8 @@ public static class NodeUdpCheck
 
     public static void Record(IPEndPoint node, bool answered) => Verdicts[Key(node)] = (answered, DateTime.UtcNow);
 
-    // After a network change, what was heard before says nothing.
     public static void Clear() => Verdicts.Clear();
 
-    // Pings each node with no recent verdict, twice, and waits up to the time given for the answers.
     public static async Task CheckAsync(IEnumerable<IPEndPoint> nodes, TimeSpan wait, CancellationToken cancellationToken = default)
     {
         var pending = nodes.Where(n => n != null && Answers(n) == null)

@@ -5,25 +5,24 @@ using System;
 
 namespace Lumora.Nexus.Cloud;
 
-// One NAT/relay node as the node list publishes it.
 public sealed class NetworkNode
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Region { get; set; } = "";
     public string Address { get; set; } = "";
-    // The node's IPv6 address, empty where it has none. Same ports as Address.
+    // empty when the node has none, same ports as Address
     public string Address6 { get; set; } = "";
     public int Port { get; set; }
-    // The node's TCP gate for joiners without UDP, on the same addresses; 0 where it has none.
+    // TCP port for joiners without UDP, same addresses, 0 when none
     public int TcpPort { get; set; }
-    // "nat" or "relay".
+    // "nat" or "relay"
     public string Kind { get; set; } = "";
     public int ProtocolVersion { get; set; }
     public int UserCount { get; set; }
-    // 0 while the node drains: pick another.
+    // 0 while the node drains, pick another
     public int Capacity { get; set; }
-    // Seconds the entry stays good for.
+    // seconds the entry stays valid
     public int Ttl { get; set; }
     public DateTime LastSeen { get; set; }
 

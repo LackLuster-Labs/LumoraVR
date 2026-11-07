@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace Lumora.Nexus.Cloud;
 
@@ -50,12 +51,23 @@ public class SessionMetadata
 
     public string ThumbnailUrl { get; set; } = null!;
 
-    // PNG, base64. Used by LAN discovery, typically 256x144.
+    // JPEG base64 of the view, usually 256x144. never in the LAN beacon, browsers fetch it from the announcer and the
+    // directory gets it uploaded
     public string? ThumbnailBase64 { get; set; }
 
     public string VersionHash { get; set; } = null!;
 
     public List<string> Tags { get; set; } = new();
+
+    // off the LAN announcement which serializes this whole object, the ticket would end up on the whole bloody network
+    [JsonIgnore]
+    public string? WorldId { get; set; }
+
+    [JsonIgnore]
+    public string? WorldTicket { get; set; }
+
+    [JsonIgnore]
+    public bool Mature { get; set; }
 
     public SessionMetadata Clone()
     {
@@ -78,7 +90,10 @@ public class SessionMetadata
             ThumbnailUrl = ThumbnailUrl,
             ThumbnailBase64 = ThumbnailBase64,
             VersionHash = VersionHash,
-            Tags = new List<string>(Tags)
+            Tags = new List<string>(Tags),
+            WorldId = WorldId,
+            WorldTicket = WorldTicket,
+            Mature = Mature
         };
     }
 }

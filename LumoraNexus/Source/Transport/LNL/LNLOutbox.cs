@@ -10,22 +10,8 @@ using LiteNetLib;
 
 namespace Lumora.Nexus.Transport.LNL;
 
-// What one LNL peer is sent, held to what its link carries (LNLPace). Everything is already encrypted when it
-// gets here; nothing about the wire changes, LNL just gets it no faster than the link takes it.
-//
-// Live data (voice, poses, world changes, anything that is not bulk) goes the moment it is handed over. It still
-// spends the link's rate, and only a flood past a quarter second of debt waits; under that the oldest waiting
-// unreliable message goes, never a queue that grows. Bulk gets what live leaves: it waits until the rate has paid
-// for everything sent before it, so it goes out spread at the link's own pace instead of a window at a time, and
-// what LNL holds unacknowledged stays inside the window. Sent a window at a time, each burst stood in the
-// bottleneck's queue in front of the next pose and voice frame: 20-50 ms behind a big transfer even on a link
-// with room to spare. What counts as on the wire is what each channel can have out: LNL keeps 64 packets in
-// flight per channel, so a channel's backlog past that waits in LNL without loading the link, and a message for
-// a channel already that deep goes straight through.
-//
-// Acknowledgements free the window on LNL's receive thread, deep inside its locks, so the outbox is drained from
-// there through the thread pool, never inline. Hand-offs to LNL go one at a time, in order, so a channel's
-// messages keep the order they were sent in. -xlinka
+// Pace bulk traffic to reduce bottleneck bursts ahead of poses and voice. Backlog beyond the per-channel window waits in LNL; serialize handoffs to preserve channel order. - xlinka
+// Ack callbacks run under LNL receive locks, so drain through the thread pool, never inline. - xlinka
 internal sealed class LNLOutbox
 {
     private enum Kind : byte { Unreliable, Foreground, Background, Bulk }
@@ -51,19 +37,36 @@ internal sealed class LNLOutbox
         public Kind Kind;
     }
 
-    private const int SlotPackets = 64;
     private const double UnreliableQueueSeconds = 0.05;
     private const int MinUnreliableQueue = 16 * 1024;
-    // How far live data may run the rate into debt before it waits, and how much an idle link saves up for bulk.
+    // how far live data may push the rate into debt before waiting, and how much an idle link banks for bulk
     private const double LiveDebtSeconds = 0.25;
     private const int MinLiveDebt = 256 * 1024;
     private const double BulkBurstSeconds = 0.002;
-    // Bulk pays this much more than its size, so it keeps the link a little under what it carries and the
-    // bottleneck's queue drains between the pacer's probes instead of standing in front of live data.
+    // bulk is charged 1/0.9 of its size so it runs the link slightly under capacity
+    // the bottleneck queue then drains between pacer probes and never sits in front of live data
     private const double BulkCost = 1.0 / 0.9;
-    // Bulk LNL may hold unsent. Its one sending thread puts every channel's packets out in turn, so a pose or a
-    // voice frame handed over waits for whatever bulk is ahead of it in that pass; kept to this, a pass is short.
+    // max bulk packets LNL can hold unsent. its one send thread walks every channel in turn, cheers LNL
+    // so a pose or voice frame waits for any bulk ahead in that pass, this cap keeps a pass short
     private const int MaxQueuedBulkPackets = 48;
+    // Start with the default channel window and grow from measured delivery to one RTT plus headroom, capped at the wide window. - xlinka
+    // Leave excess in LNL's queue where session coalescing can reduce a slow peer's backlog. - xlinka
+    private const int LiveStartPackets = NetConstants.DefaultWindowSize;
+    // the far end acks on its next update, see LNLPace.AckDelayMs
+    private const double LiveAckDelayMs = 15;
+    private const double LiveStartupGain = 2.0;
+    private const double LiveGain = 1.5;
+    private const double LiveBackoff = 0.85;
+    // most a window may open per sample, double while starting and a quarter after. acks that bunch up, a far end
+    // short of cpu or a burst after a stall, read as a faster link than it is
+    private const double LiveStartupStep = 2.0;
+    private const double LiveStep = 1.25;
+    // RTT growth above the minimum indicates queue buildup. Once it exceeds the bounded threshold below, use one delivered RTT without the normal gain to reduce delay imposed on other peers. - xlinka
+    private const double LiveQueueShare = 0.25;
+    private const double LiveQueueFloorMs = 10;
+    private const double LiveQueueCapMs = 30;
+    private const double LiveTripEpochMs = 10000;
+    private const double MinLiveSampleMs = 30;
 
     private readonly NetPeer _peer;
     private readonly NetManager _manager;
@@ -85,7 +88,7 @@ internal sealed class LNLOutbox
     private long _unreliableQueued;
     private long _liveQueued;
     private long _bulkQueued;
-    // What the rate has paid for and not been spent yet; live sends drive it below zero and bulk waits it back.
+    // unspent rate budget. live sends can push it below zero, bulk waits for it to recover
     private double _tokens;
     private long _tokensAt;
     private int _bulkParked;
@@ -94,6 +97,23 @@ internal sealed class LNLOutbox
     private long _droppedUnreliable;
     private int _pumpQueued;
     private readonly WaitCallback _pumpCallback;
+    private int _liveWindow = LiveStartPackets;
+    // delivery rates of recent windows that were full, newest over the oldest
+    private readonly double[] _liveRates = new double[8];
+    private int _liveRateCount;
+    private bool _liveStartup = true;
+    private double _liveBest;
+    private int _liveFlat;
+    private int _liveBackoffs;
+    private double _liveSampleAt = -1;
+    private long _liveAckedAt;
+    private bool _liveLimited;
+    private long _liveTripTicksAt;
+    private long _liveTripsAt;
+    private double _liveTripMin = double.MaxValue;
+    private double _liveTripEpochMin = double.MaxValue;
+    private double _liveTripLastEpochMin = double.MaxValue;
+    private double _liveTripEpochAt;
 
     public LNLOutbox(NetPeer peer, NetManager manager, LinkEmulator? emulator = null)
     {
@@ -103,23 +123,24 @@ internal sealed class LNLOutbox
         _tally = LNLSendTally.For(peer);
         _pumpCallback = _ => { Volatile.Write(ref _pumpQueued, 0); Pump(); };
         _tokensAt = Stopwatch.GetTimestamp();
+        for (byte channel = 0; channel < LNLLanes.LiveChannels; channel++)
+            _peer.LimitSendWindow(channel, _liveWindow);
     }
 
     public ulong SentBytes => (ulong)Interlocked.Read(ref _sentBytes);
 
     public long DroppedUnreliable => Interlocked.Read(ref _droppedUnreliable);
 
-    // Reliable packets put on the wire, resends among them, and how many of those were resends.
     public long ReliablePackets => _tally.Sent;
 
     public long Resent => _tally.Resent;
 
-    // What waits here, every kind, in packets.
+    // everything queued here, all kinds, in packets
     public int HeldPackets
         => (int)Math.Min(int.MaxValue, (Interlocked.Read(ref _liveQueued) + Interlocked.Read(ref _bulkQueued) + LNLLanes.PacketBytes - 1) / LNLLanes.PacketBytes);
 
-    // What the next live message waits behind: live data held here and what LNL holds unsent on the live
-    // channels. Bulk is left out; it is paced under live data and holds none of it up.
+    // what the next live message waits behind, live data held here plus what LNL holds unsent on the live channels
+    // bulk left out, its paced under live data and never blocks it
     public long LiveBacklogBytes
         => Interlocked.Read(ref _liveQueued) + (long)LNLLanes.QueuedLive(_peer) * LNLLanes.PacketBytes + (_emulator?.QueuedBytes ?? 0);
 
@@ -131,7 +152,7 @@ internal sealed class LNLOutbox
             Pump(new Held { Data = data, Length = length, Channel = channel, Method = DeliveryMethod.Sequenced, Kind = Kind.Unreliable });
             return;
         }
-        // Unreliable data too big for one packet has always gone reliable and unordered.
+        // unreliable data too big for one packet goes reliable unordered
         var method = reliable ? DeliveryMethod.ReliableOrdered : DeliveryMethod.ReliableUnordered;
         Pump(new Held { Data = data, Length = length, Channel = channel, Method = method, Kind = background ? Kind.Background : Kind.Foreground });
     }
@@ -139,14 +160,14 @@ internal sealed class LNLOutbox
     public void SendBulk(byte[] data, int length)
         => Pump(new Held { Data = data, Length = length, Kind = Kind.Bulk });
 
-    // From LNL's delivery callback, for every reliable send the outbox made.
+    // called from LNL's delivery callback for every reliable send the outbox made
     public static void Delivered(object? userData)
     {
         if (userData is Ticket ticket)
             ticket.Owner.OnDelivered(ticket);
     }
 
-    // Once a frame at least, so unreliable data waiting on its budget leaves when the budget comes back.
+    // call at least once a frame so unreliable data waiting on budget goes out when budget returns
     public void Pump() => Pump(null);
 
     private void Pump(Held? incoming)
@@ -154,16 +175,18 @@ internal sealed class LNLOutbox
         if (_peer.ConnectionState != ConnectionState.Connected)
             return;
         bool sent;
+        bool widened;
         lock (_wire)
         {
             lock (_gate)
             {
                 _now = NowMs();
-                // Until a small message has come back, LNL's own ping is the round trip.
+                // LNL's ping stands in for the round trip until a small message comes back
                 if (_pace.MinRttMs < 0)
                     _pace.SeedRtt(_peer.RoundTripTime, _now);
                 var stats = _peer.Statistics;
                 _pace.Tick(_now, stats.BytesSent, stats.PacketsReceived, _undeliveredTotal - _charged);
+                widened = SizeLiveWindow();
                 Refill();
                 if (incoming is { } held)
                     Accept(held);
@@ -174,12 +197,101 @@ internal sealed class LNLOutbox
                 HandOff(held, ticket);
             _handoffs.Clear();
         }
-        if (sent)
+        if (sent || widened)
             _manager.TriggerUpdate();
     }
 
-    // The new message is handed on at once where nothing of its kind waits and the budget has room; otherwise it
-    // is copied and waits its turn.
+    // true when it opened further, LNL then has queued packets it may send now
+    private bool SizeLiveWindow()
+    {
+        if (_pace.Backoffs != _liveBackoffs)
+        {
+            _liveBackoffs = _pace.Backoffs;
+            _liveStartup = false;
+            for (int i = 0; i < _liveRates.Length; i++)
+                _liveRates[i] *= LiveBackoff;
+        }
+        double feedback = _liveTripMin < double.MaxValue ? _liveTripMin
+            : (_pace.MinRttMs > 0 ? _pace.MinRttMs : 100) + LiveAckDelayMs;
+        long acked = 0, tripTicks = 0, trips = 0;
+        for (byte channel = 0; channel < LNLLanes.LiveChannels; channel++)
+        {
+            acked += _peer.GetAckedBytes(channel);
+            _peer.GetAckTrips(channel, out long ticks, out long count);
+            tripTicks += ticks;
+            trips += count;
+        }
+        if (_liveSampleAt < 0)
+        {
+            _liveSampleAt = _now;
+            _liveAckedAt = acked;
+            _liveTripTicksAt = tripTicks;
+            _liveTripsAt = trips;
+            return false;
+        }
+        double elapsed = _now - _liveSampleAt;
+        if (elapsed < Math.Max(MinLiveSampleMs, feedback))
+            return false;
+        double rate = (acked - _liveAckedAt) * 1000.0 / elapsed;
+        double trip = trips > _liveTripsAt ? (tripTicks - _liveTripTicksAt) / (double)(trips - _liveTripsAt) / TimeSpan.TicksPerMillisecond : -1;
+        bool limited = _liveLimited;
+        _liveSampleAt = _now;
+        _liveAckedAt = acked;
+        _liveTripTicksAt = tripTicks;
+        _liveTripsAt = trips;
+        _liveLimited = false;
+        bool queueing = false;
+        if (trip > 0)
+        {
+            if (_now - _liveTripEpochAt >= LiveTripEpochMs)
+            {
+                _liveTripLastEpochMin = _liveTripEpochMin;
+                _liveTripEpochMin = double.MaxValue;
+                _liveTripEpochAt = _now;
+            }
+            _liveTripEpochMin = Math.Min(_liveTripEpochMin, trip);
+            _liveTripMin = Math.Min(_liveTripEpochMin, _liveTripLastEpochMin);
+            queueing = trip > _liveTripMin + Math.Clamp(_liveTripMin * LiveQueueShare, LiveQueueFloorMs, LiveQueueCapMs);
+        }
+        // a window that never filled says nothing about the link
+        if (!limited || rate <= 0)
+            return false;
+
+        _liveRates[_liveRateCount++ % _liveRates.Length] = rate;
+        double best = 0;
+        for (int i = 0; i < Math.Min(_liveRateCount, _liveRates.Length); i++)
+            best = Math.Max(best, _liveRates[i]);
+        if (queueing)
+            _liveStartup = false;
+        if (_liveStartup)
+        {
+            if (best >= _liveBest * 1.25)
+            {
+                _liveBest = best;
+                _liveFlat = 0;
+            }
+            else if (++_liveFlat >= 3)
+            {
+                _liveStartup = false;
+            }
+        }
+        double gain = queueing ? 1.0 : _liveStartup ? LiveStartupGain : LiveGain;
+        double want = Math.Min(gain * best * feedback / 1000.0 / LNLLanes.PacketBytes, _liveWindow * (_liveStartup ? LiveStartupStep : LiveStep));
+        int packets = (int)Math.Clamp(want, LiveStartPackets, NetConstants.WideWindowSize);
+        if (packets == _liveWindow)
+            return false;
+        bool wider = packets > _liveWindow;
+        _liveWindow = packets;
+        for (byte channel = 0; channel < LNLLanes.LiveChannels; channel++)
+            _peer.LimitSendWindow(channel, packets);
+        // charged is what fits the windows, it follows the new size
+        _charged = 0;
+        for (int slot = 0; slot < _undelivered.Length; slot++)
+            _charged += Math.Min(_undelivered[slot], SlotCap(slot));
+        return wider;
+    }
+
+    // sent right away if nothing of its kind is queued and the budget has room, else copied and queued
     private void Accept(Held held)
     {
         var queue = QueueFor(held.Kind);
@@ -199,7 +311,7 @@ internal sealed class LNLOutbox
         if (held.Kind != Kind.Unreliable)
             return;
         _unreliableQueued += held.Length;
-        // The oldest goes first: a pose or a voice frame that waited this long is already stale.
+        // drop oldest first, a pose or voice frame that waited this long is already stale
         double limit = Math.Max(MinUnreliableQueue, _pace.SendRate * UnreliableQueueSeconds);
         while (_unreliableQueued > limit && _unreliable.Count > 1)
         {
@@ -217,11 +329,14 @@ internal sealed class LNLOutbox
         DrainQueue(_foreground);
         DrainQueue(_background);
         DrainQueue(_bulk);
+        // live waiting in LNL for its window counts too
+        bool liveWaits = LNLLanes.QueuedLive(_peer) > 0;
+        if (liveWaits)
+            _liveLimited = true;
         if (_unreliable.Count > 0 || _foreground.Count > 0 || _background.Count > 0 || _bulk.Count > 0
-            || _charged * 5 >= _pace.Window * 4)
+            || _charged * 5 >= _pace.Window * 4 || liveWaits)
             _pace.MarkBusy();
-        // Bulk held back for the rate or for LNL's own queue may have no acknowledgement coming to send it on, so
-        // the waker does.
+        // bulk held back for the rate or LNL's queue may have no ack coming to push it, so park it on the waker
         if (_bulk.Count > 0 && Interlocked.Exchange(ref _bulkParked, 1) == 0)
             Waker.Park(this);
     }
@@ -245,7 +360,7 @@ internal sealed class LNLOutbox
         }
     }
 
-    // Spends the budget the message needs and lines it up for LNL, or leaves it where it is.
+    // spends the message's budget and queues it for LNL, or leaves it queued here
     private bool TryTake(ref Held held)
     {
         bool live = held.Kind != Kind.Bulk;
@@ -267,11 +382,11 @@ internal sealed class LNLOutbox
             lane = _lanes.Choose(_peer, held.Length, out held.Channel, out held.Method, out packets);
         }
         int slot = held.Channel * 2 + (held.Method == DeliveryMethod.ReliableOrdered ? 1 : 0);
-        long cap = (long)SlotPackets * LNLLanes.PacketBytes;
+        long cap = SlotCap(slot);
         long before = Math.Min(_undelivered[slot], cap);
         long after = Math.Min(_undelivered[slot] + held.Length, cap);
-        // Bulk stays inside the window, live counted in it; a message bigger than the whole window still goes on
-        // its own. Live is not held to it at all.
+        // bulk stays inside the window, live counts toward it but is never held by it
+        // a message bigger than the whole window still goes alone
         if (!live && after > before && _charged > 0 && _charged + (after - before) > _pace.Window)
         {
             if (lane >= 0)
@@ -289,7 +404,7 @@ internal sealed class LNLOutbox
         ticket.Lane = lane;
         ticket.Packets = packets;
         ticket.Clean = clean;
-        ticket.Stamp = _pace.OnSent(held.Length, _now);
+        ticket.Stamp = _pace.OnSent(held.Length, cap, _now);
         _handoffs.Add((held, ticket));
         return true;
     }
@@ -330,7 +445,7 @@ internal sealed class LNLOutbox
     {
         lock (_gate)
         {
-            long cap = (long)SlotPackets * LNLLanes.PacketBytes;
+            long cap = SlotCap(ticket.Slot);
             long before = Math.Min(_undelivered[ticket.Slot], cap);
             _undeliveredTotal -= Math.Min(_undelivered[ticket.Slot], ticket.Bytes);
             _undelivered[ticket.Slot] = Math.Max(0, _undelivered[ticket.Slot] - ticket.Bytes);
@@ -342,7 +457,7 @@ internal sealed class LNLOutbox
             ticket.Lane = -1;
             _spareTickets.Push(ticket);
         }
-        // LNL calls this inside its own locks: the window it freed is spent from the pool, never from here.
+        // LNL calls this inside its own locks ffs so spend the freed window from the thread pool, never inline
         if (Interlocked.Exchange(ref _pumpQueued, 1) == 0)
             ThreadPool.UnsafeQueueUserWorkItem(_pumpCallback, null);
     }
@@ -354,17 +469,14 @@ internal sealed class LNLOutbox
         _tokens += rate * (now - _tokensAt) / Stopwatch.Frequency;
         _tokensAt = now;
         double burst = rate * BulkBurstSeconds;
-        // A queued message keeps the credit earned while the waker was asleep, up to one message's cost.
-        // A 1 ms sleep can take a whole scheduler tick: capping its credit at 2 ms discards the rest on
-        // every send and makes both throughput and the next bandwidth probe read artificially low.
-        // An idle link still saves only the small burst above, and bulk still pays its full cost.
+        // a 1 ms sleep can eat a whole bloody scheduler tick so capping credit at 2 ms makes throughput and bandwidth
+        // probes read low
         if (_bulk.TryPeek(out var next))
             burst = Math.Max(burst, next.Length * BulkCost);
         if (_tokens > burst)
             _tokens = burst;
     }
 
-    // Pumps outboxes whose bulk is waiting, every millisecond, from one thread for all of them.
     private static class Waker
     {
         private static readonly System.Collections.Concurrent.ConcurrentQueue<LNLOutbox> _parked = new();
@@ -401,6 +513,10 @@ internal sealed class LNLOutbox
             }
         }
     }
+
+    // bytes LNL can have in flight on a slot, channel and order
+    private long SlotCap(int slot)
+        => (long)(slot / 2 < LNLLanes.LiveChannels ? _liveWindow : LNLLanes.WindowPackets(slot / 2)) * LNLLanes.PacketBytes;
 
     private Queue<Held> QueueFor(Kind kind) => kind switch
     {

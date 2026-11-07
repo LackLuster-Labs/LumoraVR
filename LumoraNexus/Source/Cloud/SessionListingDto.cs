@@ -7,23 +7,30 @@ using System.Text.Json.Serialization;
 
 namespace Lumora.Nexus.Cloud;
 
-// One session as the backend directory returns it. This is the WHOLE contract: every member here is a
-// field GET /api/sessions actually sends, so anything the UI renders off this object is real. If a field
-// is not on this class the directory does not know it, and nothing may invent it. -xlinka
+// GET /api/sessions wire contract. - xlinka
 public sealed class SessionListingDto
 {
     public string SessionId { get; set; } = "";
 
-    // Assigned by the backend from the host's token, not host-supplied.
+    // set by the directory, the published worlds id when its content service vouched for the host, else a hash of the
+    // host and the id it named, else empty
+    public string WorldIdentifier { get; set; } = "";
+
+    public bool Mature { get; set; }
+
+    // host is on the published world owner's side
+    public bool HostIsWorldOwner { get; set; }
+
+    // set by the backend from the host's token, never host-supplied
     public string HostUserId { get; set; } = "";
 
-    // Also from the host's token, so it cannot be spoofed.
+    // also from the host's token, can't be spoofed
     public string HostUsername { get; set; } = "";
 
     public string Name { get; set; } = "";
     public string Description { get; set; } = "";
 
-    // Host-advertised connection URLs, best first.
+    // host-advertised connection URLs, best first
     public List<string> SessionUrls { get; set; } = new();
 
     [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -36,7 +43,7 @@ public sealed class SessionListingDto
     public bool IsHeadless { get; set; }
     public string AppVersion { get; set; } = "";
 
-    // Empty when the host did not publish one.
+    // empty when the host didn't publish one
     public string CompatibilityHash { get; set; } = "";
 
     public string? ThumbnailUrl { get; set; }

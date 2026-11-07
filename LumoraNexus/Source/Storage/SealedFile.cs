@@ -11,27 +11,20 @@ using System.Threading.Tasks;
 namespace Lumora.Nexus.Storage;
 
 // SEALED FILES
-//
-// Cache files on this machine are kept as [header][chunk 0]...[chunk n-1], every chunk 64 KiB of plaintext
-// (the last one shorter) sealed with AES-256-GCM under a key of its own and followed by its 16-byte tag. A
-// chunk can be opened on its own, so a video or a big mesh is read and seeked a chunk at a time and never has
-// to be decrypted whole. The plaintext length is not stored: it follows from the file length, and the last
-// chunk's nonce carries a flag, so a file cut short or padded fails instead of reading as different content.
-//
-// The key is either kept by the caller (the asset database files it in its own encrypted index) or wrapped
-// into the header under the master key, for the caches that index themselves from the folder. -xlinka
+// [header][chunk 0]...[chunk n-1]: 64 KiB plaintext (last shorter), AES-256-GCM, 16-byte tag after each
+// length not stored, it comes from file length and the last chunks nonce carries a flag so a cut or padded file fails
+// key kept by the caller in the asset databases encrypted index, or wrapped into the header under the master key -xlinka
 public static class SealedFile
 {
     public const int ChunkSize = 1 << SealedHeader.ChunkShift;
     public const int TagSize = 16;
     public const int KeySize = 32;
     public const int SealedChunkSize = ChunkSize + TagSize;
-    // Header of a file whose key is kept elsewhere, and of one that carries its key wrapped.
+    // header length without and with a wrapped key
     public const int HeaderLength = SealedHeader.BaseLength;
     public const int KeyedHeaderLength = SealedHeader.MaxLength;
 
-    // Chunks read per IO when a whole file is read: big enough that the disk sees few requests, small enough
-    // to stay a pooled buffer.
+    // chunks per IO on a whole-file read, few disk requests but still small enough for a pooled buffer
     private const int ChunksPerRead = 16;
 
     internal static ReadOnlySpan<byte> Magic => "LVC1"u8;
@@ -65,14 +58,14 @@ public static class SealedFile
         return (chunks - 1) * ChunkSize + (last - TagSize);
     }
 
-    // What a plaintext of this length takes on disk, header included.
+    // on-disk size for this plaintext length, header included
     public static long SealedLength(long plainLength, bool carriesKey)
     {
         long chunks = plainLength == 0 ? 1 : (plainLength + ChunkSize - 1) / ChunkSize;
         return (carriesKey ? SealedHeader.BaseLength + SealedHeader.WrapLength : SealedHeader.BaseLength) + plainLength + chunks * TagSize;
     }
 
-    // Opens a sealed file for reading. A null key means the header carries one.
+    // null key = the header carries one
     public static SealedReadStream OpenRead(string path, byte[]? key = null)
     {
         var file = OpenFile(path, FileOptions.RandomAccess);
@@ -87,8 +80,7 @@ public static class SealedFile
         }
     }
 
-    // A sealed file opened decrypting, anything else opened as it is. For readers that take what the caches
-    // hold as well as plain files the user picked.
+    // decrypts a sealed file, opens anything else as is. for readers that take both cache files and plain user picked files
     public static Stream OpenAny(string path, byte[]? key = null)
     {
         var file = OpenFile(path, FileOptions.RandomAccess);
@@ -112,7 +104,7 @@ public static class SealedFile
         }
     }
 
-    // Creates (or replaces) a sealed file. A null key makes a random one and wraps it into the header.
+    // creates or replaces. null key makes a random one wrapped into the header
     public static SealedWriteStream Create(string path, byte[]? key = null)
     {
         var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1, FileOptions.None);
@@ -168,8 +160,7 @@ public static class SealedFile
         }
     }
 
-    // The whole plaintext, read with async IO so no pool thread sits on the disk. Decrypts as each batch lands,
-    // straight into the array that is returned.
+    // whole plaintext via async IO so no pool thread blocks on disk. decrypts each batch straight into the returned array
     public static async Task<byte[]> ReadAllBytesAsync(string path, byte[]? key = null, CancellationToken ct = default)
     {
         await using var file = OpenFile(path, FileOptions.Asynchronous | FileOptions.SequentialScan);
@@ -197,7 +188,7 @@ public static class SealedFile
         }
     }
 
-    // Bytes on disk, sealed or not: a plain file comes back as it is.
+    // sealed or not, a plain file comes back as is
     public static async Task<byte[]> ReadAnyAsync(string path, byte[]? key = null, CancellationToken ct = default)
     {
         if (!IsSealed(path))

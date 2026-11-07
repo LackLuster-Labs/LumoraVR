@@ -10,9 +10,9 @@ using System.Threading.Tasks;
 
 namespace Lumora.Nexus.Transport.Framed;
 
-// One byte stream of a link, each way: its writer drains the outbox, its reader cuts what arrives into frames.
-// A TCP link is one leg carrying every lane; a QUIC link has a leg per lane group, each on streams of its own,
-// so a loss on one never holds the others. -xlinka
+// one byte stream of a link both ways. writer drains the outbox, reader cuts incoming bytes into frames
+// TCP is one leg with every lane, QUIC gets a leg per lane group on its own streams so a loss on one never stalls the
+// others -xlinka
 internal sealed class FramedLeg
 {
     private const int BatchBytes = 64 * 1024;

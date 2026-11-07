@@ -31,22 +31,22 @@ public class LNLListener : IListener, INetEventListener, INatPunchListener
     public event Action<IConnection> PeerConnected = null!;
     public event Action<IConnection> PeerDisconnected = null!;
 
-    // The lnl-nat addresses joiners outside this network dial, once a NAT node holds the session: the IPv4
-    // one, and the IPv6 one where the node and this machine both have IPv6. Empty before.
+    // lnl-nat addresses for outside joiners once a NAT node holds the session, IPv4 plus IPv6 when node and machine
+    // both have it
+    // empty till then
     public IReadOnlyList<Uri> NatUris => _nodeLink?.Uris ?? Array.Empty<Uri>();
 
-    // The node holding the session and the last round trip to it in milliseconds, -1 before one.
+    // node holding the session and the last round trip to it in ms, -1 before the first
     public Lumora.Nexus.Cloud.NetworkNode? NatNode => _nodeLink?.Node;
 
     public double NatRoundTripMs => _nodeLink?.RoundTripMs ?? -1;
 
-    // Off the main thread.
+    // raised off the main thread
     public event Action<IReadOnlyList<Uri>>? NatUrisChanged;
 
-    // The router forward of this listener's port while one is asked for; null otherwise.
     public PortMapping.PortMapper? PortMapper => _portMapper;
 
-    // Off the main thread: the forward was made, renewed elsewhere, refused or taken back.
+    // raised off the main thread when the forward is made, renewed elsewhere, refused or revoked
     public event Action? PortMappingChanged;
 
     private PortMapping.PortMapper? _portMapper;
@@ -58,14 +58,13 @@ public class LNLListener : IListener, INetEventListener, INatPunchListener
         _bindIP = bindIP;
         _sessionId = sessionId ?? string.Empty;
 
-        // For UDP transports the local URI dials this exact bind address; the
-        // global URI uses the wildcard host so a directory listing can replace
-        // it with the host's externally-resolvable address at publish time. - xlinka
+        // local URI dials this exact bind address. global URI uses the wildcard host so the directory listing can
+        // swap in the host's external address at publish -xlinka
         var bindHost = bindIP.Equals(IPAddress.Any) ? "0.0.0.0" : bindIP.ToString();
         LocalUri = new Uri($"lnl://{bindHost}:{port}/{_sessionId}");
         GlobalUri = new Uri($"lnl://0.0.0.0:{port}/{_sessionId}");
 
-        // The tally reads each datagram as it leaves, for the resends LNL does not count.
+        // tally counts each outgoing datagram, LNL doesn't count its own resends
         _server = new NetManager(this, LNLSendTally.Layer);
         LNLLanes.Configure(_server);
         _server.UseNativeSockets = false;
@@ -74,8 +73,7 @@ public class LNLListener : IListener, INetEventListener, INatPunchListener
         _server.AutoRecycle = false;
         _server.UnconnectedMessagesEnabled = true;
         _server.EnableStatistics = true;
-        // Introductions from a NAT node are answered from this socket, so the hole a joiner or a relay punches
-        // is the session's own.
+        // NAT node introductions go through this socket, so the hole a joiner or relay punches is the session's own
         _server.NatPunchEnabled = true;
         _server.NatPunchModule.Init(this);
         _server.NatPunchModule.UnsyncedEvents = true;
@@ -100,7 +98,7 @@ public class LNLListener : IListener, INetEventListener, INatPunchListener
         }
     }
 
-    // Must be called every frame.
+    // call every frame
     public void Poll()
     {
         _server?.PollEvents();
@@ -109,8 +107,8 @@ public class LNLListener : IListener, INetEventListener, INatPunchListener
         ReapCryptoHandshakeTimeouts();
     }
 
-    // The peers whose outboxes the poll pumps, swapped whole as peers come and go: the poll runs on the main
-    // thread and peers arrive on LNL's.
+    // peers whose outboxes the poll pumps. swapped whole on join and leave since the poll runs on the main thread and
+    // peers arrive on LNL's
     private volatile LNLPeer[] _pumpList = Array.Empty<LNLPeer>();
 
     private void RefreshPumpList()
@@ -123,7 +121,7 @@ public class LNLListener : IListener, INetEventListener, INatPunchListener
         }
     }
 
-    // Holds the session on the nearest NAT node while it is listed; safe to call again.
+    // holds the session on the nearest NAT node while listed, safe to call again
     public void StartNodeLink()
     {
         if (_nodeLink != null || !IsActive || string.IsNullOrEmpty(_sessionId))
@@ -141,7 +139,7 @@ public class LNLListener : IListener, INetEventListener, INatPunchListener
         link?.Stop();
     }
 
-    // Asks the router to forward this listener's port while the session is listed; safe to call again.
+    // safe to call again
     public void StartPortMapping()
     {
         if (_portMapper != null || !IsActive)
@@ -186,8 +184,6 @@ public class LNLListener : IListener, INetEventListener, INatPunchListener
     {
         Stop();
     }
-
-    // INetEventListener implementation
 
     public void OnPeerConnected(NetPeer peer)
     {
@@ -249,8 +245,7 @@ public class LNLListener : IListener, INetEventListener, INatPunchListener
     {
     }
 
-    // A joiner's punch got through: say so back from this socket, so a joiner whose copy of our punch was lost
-    // on the way still finds us. A relay port needs nothing; the punch itself is what it waits for.
+    // reply from this socket so a joiner whose copy of this punch was lost still connects. relay port needs no reply
     public void OnNatIntroductionSuccess(IPEndPoint targetEndPoint, NatAddressType type, string token)
     {
         LumoraLogger.Debug($"[lnl] Punched through to {targetEndPoint} ({type}, '{token}')");
@@ -261,16 +256,15 @@ public class LNLListener : IListener, INetEventListener, INatPunchListener
 
     public void OnNetworkLatencyUpdate(NetPeer peer, int latency)
     {
-        // Can be used to update peer statistics
     }
 
     public void OnMessageDelivered(NetPeer peer, object userData) => LNLOutbox.Delivered(userData);
 
     public void OnConnectionRequest(ConnectionRequest request)
     {
-        // Read the key once (GetString consumes the reader). If this log never appears for a client that's
-        // reporting ConnectionFailed, the host never even received their connect packet -> it's reachability
-        // (wrong address/port, firewall, AP isolation), not an app-id problem. -xlinka
+        // GetString eats the reader so read it once
+        // no log here for a client reporting ConnectionFailed, the connect packet never arrived so its reachability
+        // not app-id -xlinka
         string received;
         try { received = request.Data.GetString(); }
         catch { received = "<unreadable>"; }
@@ -283,7 +277,7 @@ public class LNLListener : IListener, INetEventListener, INatPunchListener
         else
         {
             request.Reject();
-            // Log BOTH sides so an app-id/version mismatch (different builds) is unmistakable. -xlinka
+            // log BOTH sides so an app-id/version mismatch between different builds is obvious -xlinka
             LumoraLogger.Warn($"[lnl] Rejected connection request from {request.RemoteEndPoint} - app ID mismatch (got '{received}', expected '{_appId}')");
         }
     }

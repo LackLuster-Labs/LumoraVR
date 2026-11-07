@@ -6,8 +6,6 @@ using System.Text.Json.Serialization;
 
 namespace Lumora.Nexus.Cloud.Cdn;
 
-// A folder merge's answer: the folder that holds everything now, and each folder that went into another (none when
-// there was no folder of the same name and it was a plain move).
 public record FolderMergeResult
 {
     [JsonPropertyName("folder")] public FolderSummary? Folder { get; init; }

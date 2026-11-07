@@ -16,9 +16,9 @@ using LumoraLogger = Lumora.Nexus.Diagnostics.NexusLog;
 
 namespace Lumora.Nexus.Transport.LNQ;
 
-// A hosted session's QUIC side, on its own UDP port: the session's port plus PortOffset when free (just past the
-// span LNL hunts through for its own), else any. Joiners from outside reach it on a public address of this
-// machine; behind a NAT there is none to advertise. -xlinka
+// host side QUIC on its own UDP port, session port + PortOffset if free which is just past LNL's search range, else
+// any
+// outside joiners need a public address on this machine, behind a NAT theres nothing to advertise -xlinka
 [SupportedOSPlatform("windows")]
 [SupportedOSPlatform("linux")]
 [SupportedOSPlatform("macos")]
@@ -28,6 +28,7 @@ public sealed class LNQListener : IListener, PortMapping.IRouterForwarded
     private const int MaxPending = 32;
 
     private readonly QuicListener? _listener;
+    private readonly byte[] _certificateHash;
     private readonly string _sessionId;
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<LNQPeer, bool> _peers = new();
@@ -38,7 +39,9 @@ public sealed class LNQListener : IListener, PortMapping.IRouterForwarded
     public LNQListener(ushort port, string sessionId)
     {
         _sessionId = sessionId ?? "";
-        _listener = Listen(port);
+        var certificate = LNQCertificate.Current;
+        _certificateHash = LNQCertificate.HashOf(certificate);
+        _listener = Listen(port, certificate);
         if (_listener == null)
             return;
         Port = (ushort)_listener.LocalEndPoint.Port;
@@ -87,7 +90,7 @@ public sealed class LNQListener : IListener, PortMapping.IRouterForwarded
         PortMappingChanged?.Invoke();
     }
 
-    private static QuicListener? Listen(ushort port)
+    private static QuicListener? Listen(ushort port, System.Security.Cryptography.X509Certificates.X509Certificate2 certificate)
     {
         var server = new QuicServerConnectionOptions
         {
@@ -101,7 +104,7 @@ public sealed class LNQListener : IListener, PortMapping.IRouterForwarded
             ServerAuthenticationOptions = new SslServerAuthenticationOptions
             {
                 ApplicationProtocols = new List<SslApplicationProtocol> { LNQLink.Protocol },
-                ServerCertificate = LNQCertificate.Current,
+                ServerCertificate = certificate,
                 ClientCertificateRequired = false,
             },
         };
@@ -154,7 +157,7 @@ public sealed class LNQListener : IListener, PortMapping.IRouterForwarded
             {
                 if (_closed)
                     return;
-                // A failed handshake surfaces here; the listener carries on.
+                // failed handshakes land here, keep listening
                 LumoraLogger.Debug($"[QUIC] A connection failed before it was up: {ex.Message}");
                 continue;
             }
@@ -164,7 +167,7 @@ public sealed class LNQListener : IListener, PortMapping.IRouterForwarded
                 _ = connection.DisposeAsync();
                 continue;
             }
-            var peer = new LNQPeer(connection);
+            var peer = new LNQPeer(connection, _certificateHash);
             Interlocked.Increment(ref _pending);
             _peers[peer] = false;
             peer.Ready = OnReady;

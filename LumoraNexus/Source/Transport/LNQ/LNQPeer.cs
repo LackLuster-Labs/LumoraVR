@@ -9,7 +9,7 @@ using Lumora.Nexus.Transport.Framed;
 
 namespace Lumora.Nexus.Transport.LNQ;
 
-// The hosting end of a QUIC link.
+// host end of a QUIC link
 [SupportedOSPlatform("windows")]
 [SupportedOSPlatform("linux")]
 [SupportedOSPlatform("macos")]
@@ -17,12 +17,14 @@ public sealed class LNQPeer : LNQLink
 {
     private readonly QuicConnection _connection;
 
-    internal LNQPeer(QuicConnection connection)
+    // certificateHash = the cert this listener showed, the joiner binds the same hash from its side
+    internal LNQPeer(QuicConnection connection, byte[] certificateHash)
         : base(isClient: false,
             new Uri($"{LNQNetworkManager.SCHEME}://{FramedAddresses.UriHost(connection.RemoteEndPoint.Address)}:{connection.RemoteEndPoint.Port}"),
             $"QUIC:{FramedAddresses.UriHost(connection.RemoteEndPoint.Address)}:{connection.RemoteEndPoint.Port}")
     {
         _connection = connection;
+        BindOuter(certificateHash);
     }
 
     internal void Start() => _ = Task.Run(() => RunAsync(_connection));

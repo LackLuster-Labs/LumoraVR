@@ -19,36 +19,36 @@ public interface IConnection : IDisposable
     string Identifier { get; }
 
     ulong ReceivedBytes { get; }
-    // What went out on the wire, the same measure ReceivedBytes takes of what came in.
+    // bytes sent on the wire, measured the same way as ReceivedBytes
     ulong SentBytes { get; }
 
-    // Milliseconds, -1 if unknown (e.g. not yet connected). Diagnostics only.
+    // ms, -1 if unknown (not connected yet). diagnostics only
     int Ping { get; }
 
-    // Packets sent on this link since it opened that the transport sends again when they do not arrive, and how
-    // many of them had to go again: lost over sent is the link's loss. Data this side lets go unsent behind a
-    // backlog is not loss. Zero where the transport cannot see it, as over a stream, which resends below us.
-    // Diagnostics only.
+    // reliable packets only, lost over sent is the link's loss. data dropped unsent behind a backlog isn't loss
+    // zero where the transport can't see it (a stream resends below us). diagnostics only
     long PacketsSent => 0;
 
     long PacketsLost => 0;
 
-    // Packets' worth of data handed to this link and not on the wire yet, held by its pacing or by the
-    // transport. Diagnostics only.
+    // queued data not on the wire yet, in packets, held by pacing or the transport. diagnostics only
     int QueuedPackets => 0;
 
-    // Bytes handed to this link that have not gone out on the wire yet, every channel: how far behind the
-    // peer is. Zero where the transport cannot tell. Read by the sync loop to pace what it sends.
+    // all channels, zero where unknown. the sync loop paces on this
     long PendingSendBytes => 0;
 
-    // Diagnostics/telemetry only.
+    // diagnostics and telemetry only
     bool IsEncrypted { get; }
 
-    // Short transport name for diagnostics, e.g. "LNL", "Steam".
+    // short name for diagnostics, e.g. "LNL", "Steam"
     string TransportName { get; }
 
-    // Carried through a relay node, so its address is the node's and shared with every other relayed peer.
+    // via a relay node, so the address is the node's and shared with every other relayed peer
     bool ViaRelay => false;
+
+    // same 32 bytes at both ends of one link and different on each leg of anything sitting in the middle, the join
+    // signs it so a relay that reads traffic cant pass the handshake through. null until the link is up
+    byte[]? LinkBinding => null;
 
     event Action<IConnection> Closed;
 
@@ -64,12 +64,9 @@ public interface IConnection : IDisposable
 
     void Send(byte[] data, int length, bool reliable, bool background);
 
-    // Reliable, but free to arrive out of order with other bulk sends: for data that says where it goes,
-    // such as asset chunks. A transport with several reliable lanes spreads it over them.
+    // reliable, can arrive out of order with other bulk sends, for self-addressed data like asset chunks
     void SendBulk(byte[] data, int length) => Send(data, length, reliable: true, background: true);
 
-    // Drive the transport for this connection. May be a no-op for transports
-    // whose manager polls connections centrally (e.g. Steam). Called from the
-    // session manager's per-frame poll loop. - xlinka
+    // no-op for transports whose manager polls centrally like Steam. called from the session managers per-frame poll loop -xlinka
     void Poll();
 }

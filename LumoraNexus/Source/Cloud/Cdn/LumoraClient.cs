@@ -1,7 +1,6 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// handles all the cloud shit with compression and parallel uploads
 
 using System;
 using System.Buffers;
@@ -19,7 +18,7 @@ using System.Threading.Tasks;
 
 namespace Lumora.Nexus.Cloud.Cdn;
 
-public sealed class LumoraClient : IDisposable, IProtectionRoutes
+public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
 {
     private readonly HttpClient _api;
     private readonly HttpClient _content;
@@ -27,16 +26,15 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
     private readonly string _deviceId;
     private Session? _session;
 
-    // Per-login ACCOUNT keypair for join verification. Generated fresh each sign-in, private half
-    // stays in memory here, public half is published to the backend so a game host can fetch it and verify
-    // we are who we claim. Cleared on sign-out. -xlinka
+    // per-login account keypair for join verification. fresh every sign in, private half stays in memory
+    // public half goes to the backend so a host can fetch it and verify us. cleared on sign out -xlinka
     private RSA? _accountKey;
     private string? _accountUserId;
     private string? _accountSessionId;
-    // The build identity the account key went out with, so a host's fetch can be refused for another build's session.
+    // build identity the account key was published with, so a host's fetch gets refused for another build's session
     private string? _publishedBuild;
 
-    public const int DefaultChunkSize = 4 * 1024 * 1024; // 4MB chunks
+    public const int DefaultChunkSize = 4 * 1024 * 1024;
 
     public static TimeSpan ApiTimeout { get; set; } = TimeSpan.FromSeconds(30);
     public static TimeSpan ContentTimeout { get; set; } = TimeSpan.FromMinutes(10);
@@ -53,7 +51,7 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
     public byte[]? AccountPublicKey => _accountKey?.ExportSubjectPublicKeyInfo();
     public bool HasAccountIdentity => _accountKey != null && !string.IsNullOrEmpty(_accountUserId) && !string.IsNullOrEmpty(_accountSessionId);
 
-    // This game's build identity, reported with the account key; null until it is known. The engine sets it.
+    // build identity reported with the account key, null until known. set by the engine
     public Func<string?>? BuildProvider { get; set; }
 
     // signs a host's join challenge nonce
@@ -62,8 +60,10 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
 
     public event Action<Session>? Authenticated;
     public event Action? SignedOut;
-    // After a sign in has its account key published (or failed to), and after a sign out. Authenticated
-    // fires before the key exists, so anything that proves the account to a host waits for this one.
+    // runs before sign out while the token is still valid, so the last cloud variable writes go out
+    public Func<Task>? BeforeSignOut { get; set; }
+    // fires after sign in once the account key is published or failed, and after sign out
+    // Authenticated fires before the key even exists, annoyingly, so anything proving the account to a host waits for this
     public event Action? AccountIdentityChanged;
 
     public LumoraClient(string deviceId, string appName = "LumoraVR", string version = "0.1.0")
@@ -117,7 +117,13 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
 
         var result = await PostAsync<Session>($"{ServiceConfig.Current.ApiBase}/api/user/login", payload);
         if (result.Failed)
-            return ApiResponse<Session>.Fail(result.Status, SignInError(result.Status, !string.IsNullOrEmpty(twoFactorCode)));
+            return new ApiResponse<Session>
+            {
+                Status = result.Status,
+                Message = SignInError(result.Status, !string.IsNullOrEmpty(twoFactorCode)),
+                Error = result.Error,
+                RetryAfterSeconds = result.RetryAfterSeconds,
+            };
 
         if (result.Success && result.Data != null)
         {
@@ -128,8 +134,8 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         return result;
     }
 
-    // Login failures use fixed wording: neither response bodies nor account-specific details belong
-    // in the dialog. The login endpoint uses 403 to request a two-factor code after checking credentials.
+    // fixed wording for login failures, never response bodies or account details in the dialog
+    // login returns 403 after the credential check to ask for a 2FA code
     private static string SignInError(HttpStatusCode status, bool sentCode) => status switch
     {
         HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized => sentCode
@@ -166,6 +172,18 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         if (!IsAuthenticated)
             return ApiResponse.Ok();
 
+        if (BeforeSignOut is { } last)
+        {
+            try
+            {
+                await last();
+            }
+            catch (Exception)
+            {
+                // what did not go out in time is lost, never a reason to stay signed in
+            }
+        }
+
         if (!Connectivity.IsOnline)
         {
             ClearSession();
@@ -179,9 +197,7 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
 
     public void SetSession(Session session) => ApplySession(session);
 
-    // A sign in kept from before, applied without asking the accounts service: every service call checks
-    // the token anyway, so a stale one comes back as a refusal there. The account id comes with it, so
-    // nothing needs a round trip to know who is signed in. -xlinka
+    // no accounts service call, every service call checks the token so a stale one gets refused there -xlinka
     public void RestoreSession(string userId, string token)
     {
         _accountUserId = userId;
@@ -204,16 +220,14 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         _accountSessionId = null;
         _publishedBuild = null;
         _api.DefaultRequestHeaders.Authorization = null;
-        // Signing out takes the group card off this machine's nametag immediately rather than leaving the
-        // last account's group hanging over whoever plays next. -xlinka
         SetRepresentedGroup(null);
         SignedOut?.Invoke();
         AccountIdentityChanged?.Invoke();
     }
 
-    // Generate this login's account keypair and publish the public half so a game host can fetch it and
-    // verify our account when we join. Best-effort: if it can't complete (no session id, offline, etc.) we
-    // just have no account identity and join falls back to machine-key only (guest). -xlinka
+    // makes this logins account keypair and publishes the public half so a host can verify us on join
+    // best effort, on failure like no session id or offline theres no account identity and joins fall back to machine
+    // key only, guest -xlinka
     private async Task EstablishAccountIdentityAsync(Session session)
     {
         try
@@ -251,7 +265,7 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
 
             if (publish.Failed)
             {
-                // couldn't publish, so the key is useless to a host. Drop it so HasAccountIdentity is honest.
+                // couldnt publish so the key is useless to a host, drop it so HasAccountIdentity is honest
                 _accountKey?.Dispose();
                 _accountKey = null;
                 _accountUserId = null;
@@ -266,13 +280,14 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
             _accountSessionId = null;
         }
 
-        // Pick up the group this account wears, so the very first world we join already carries the card.
-        // Deliberately outside the try above: a failure here is not a reason to throw the account key away.
+        // load the represented group now so the first world we join already shows the card
+        // outside the try above on purpose, a failure here must not drop the account key
         try { await RefreshRepresentedGroupAsync(); } catch { /* no card is a fine outcome */ }
     }
 
-    // The build identity changed (it became known after the sign in, or something was loaded into the game): the same
-    // key goes out again with it. Nothing to do signed out or when the service already has this one.
+    // build identity changed, known after sign in or something got loaded into the game, so republish the same key
+    // with it
+    // no-op when signed out or the service already has this build
     public async Task RepublishBuildAsync()
     {
         var key = _accountKey;
@@ -291,16 +306,19 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         }
         catch
         {
-            // the next change tries again; a host's own handshake check still stands meanwhile
+            // next change retries, the host's handshake check still applies meanwhile
         }
     }
 
-    // DER SubjectPublicKeyInfo bytes, or null with the service's code for why when it gave one ("email_not_verified":
-    // it holds that account back from other people's worlds; "build_mismatch": the account reported other game files
-    // than worldSessionId was listed with).
-    public async Task<(byte[]? Key, string? Refusal)> GetSessionPublicKeyAsync(string userId, string sessionId, string? worldSessionId = null)
+    // DER SubjectPublicKeyInfo bytes, or null with the services code when given
+    // "email_not_verified" = account held back from other users worlds
+    // "build_mismatch" = account reported other game files than worldSessionId was listed with
+    // "age_not_verified" = session marked mature by the host or directory, account has no age flag
+    public async Task<(byte[]? Key, string? Refusal)> GetSessionPublicKeyAsync(string userId, string sessionId, string? worldSessionId = null, bool mature = false)
     {
         var query = string.IsNullOrEmpty(worldSessionId) ? string.Empty : "?world=" + Uri.EscapeDataString(worldSessionId);
+        if (mature)
+            query += (query.Length == 0 ? "?" : "&") + "mature=true";
         var result = await SendAsync<SessionKeyInfo>(_api, HttpMethod.Get,
             $"{ServiceConfig.Current.ApiBase}/api/user/{userId}/rsa/{sessionId}{query}", null, auth: false, CancellationToken.None);
         if (result.Failed || result.Data == null || string.IsNullOrEmpty(result.Data.PublicKey))
@@ -309,8 +327,8 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         catch { return (null, null); }
     }
 
-    // Fetch a user's public record, including PLATFORM moderation ban status, so a game host can gate a
-    // join. (World bans are separate and live host-side in BanManager.) Null if the call fails. -xlinka
+    // public user record incl platform ban status, for a host to gate a join
+    // world bans are separate, host side in BanManager. null if the call fails -xlinka
     public Task<ApiResponse<PublicUserInfo>> GetPlatformUserAsync(string userId)
         => GetAsync<PublicUserInfo>($"{ServiceConfig.Current.ApiBase}/api/user/{userId}");
 
@@ -321,19 +339,16 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
     public Task<ApiResponse<UserProfile>> GetCurrentUser()
         => GetAsync<UserProfile>($"{ServiceConfig.Current.ApiBase}/api/user/me");
 
-    // Fetch another user's public profile (bio, status, badges, ban status) by id. -xlinka
+    // public profile by id, bio, status, badges, ban status -xlinka
     public Task<ApiResponse<PublicUserInfo>> GetPublicUser(string userId)
         => GetAsync<PublicUserInfo>($"{ServiceConfig.Current.ApiBase}/api/user/{userId}");
 
-    // The settings that follow the account: all of them, and a merge that keeps the newer side of each key
-    // and answers with what the account holds afterwards.
     public Task<ApiResponse<AccountSettingsResponse>> GetAccountSettings()
         => GetAsync<AccountSettingsResponse>($"{ServiceConfig.Current.ApiBase}/api/user/settings");
 
     public Task<ApiResponse<AccountSettingsResponse>> MergeAccountSettings(IReadOnlyList<AccountSettingEntry> entries)
         => PostAsync<AccountSettingsResponse>($"{ServiceConfig.Current.ApiBase}/api/user/settings", new { entries });
 
-    // This client is running; the answer is how many are, by platform.
     public Task<ApiResponse<OnlineCounts>> ReportPresence(string clientId, string platform)
         => PostAsync<OnlineCounts>($"{ServiceConfig.Current.ApiBase}/api/presence", new { clientId, platform });
 
@@ -355,12 +370,23 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         return await PostAsync($"{ServiceConfig.Current.ApiBase}/api/user/reset-password", payload);
     }
 
-    public async Task<ApiResponse<TwoFactorSetup>> Enable2FA()
+    public async Task<ApiResponse<TwoFactorSetup>> Enable2FA(string password)
     {
         if (!IsAuthenticated)
             return ApiResponse<TwoFactorSetup>.Fail(HttpStatusCode.Unauthorized, "Not authenticated");
 
-        return await PostAsync<TwoFactorSetup>($"{ServiceConfig.Current.ApiBase}/api/user/enable2fa", null);
+        var payload = new { Password = password };
+        return await PostAsync<TwoFactorSetup>($"{ServiceConfig.Current.ApiBase}/api/user/enable2fa", payload);
+    }
+
+    // swaps the authenticator while 2FA is on. code can be empty right after a recovery code sign in
+    public async Task<ApiResponse<TwoFactorSetup>> Replace2FA(string password, string? code)
+    {
+        if (!IsAuthenticated)
+            return ApiResponse<TwoFactorSetup>.Fail(HttpStatusCode.Unauthorized, "Not authenticated");
+
+        var payload = new { Password = password, Code = code };
+        return await PostAsync<TwoFactorSetup>($"{ServiceConfig.Current.ApiBase}/api/user/replace2fa", payload);
     }
 
     public async Task<ApiResponse> Verify2FA(string code)
@@ -372,23 +398,13 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         return await PostAsync($"{ServiceConfig.Current.ApiBase}/api/user/verify2fa", payload);
     }
 
-    public async Task<ApiResponse> Disable2FA(string code)
-    {
-        if (!IsAuthenticated)
-            return ApiResponse.Fail(HttpStatusCode.Unauthorized, "Not authenticated");
-
-        var payload = new { Code = code };
-        return await PostAsync($"{ServiceConfig.Current.ApiBase}/api/user/disable2fa", payload);
-    }
-
-    // A new account. Nothing comes back to sign in with, so the caller signs in with what it sent. A refusal keeps the
-    // body, so a caller can tell which field it was about.
+    // no credentials come back, caller signs in with what it sent. a refusal keeps the body naming the field
     public Task<ApiResponse<UserProfile>> Register(string username, string email, string password)
         => SendAsync<UserProfile>(_api, HttpMethod.Post, $"{ServiceConfig.Current.ApiBase}/api/user/register",
             CreateJsonContent(new { Username = username, Email = email, Password = password }), auth: false, CancellationToken.None);
 
-    // The confirmation mail again, to the address the signed-in account has. A refusal names why in Error: too_soon (with
-    // retryAfter in the body), mail_unavailable or already_verified.
+    // resends the confirmation mail to the signed-in accounts address
+    // refusal in Error is too_soon (retryAfter in the body), mail_unavailable or already_verified
     public async Task<ApiResponse> ResendVerificationEmail()
     {
         var id = await ResolveUserIdAsync();
@@ -403,10 +419,6 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
 
     #region Inventory
 
-    // Resolve our own user id for the inventory/asset calls. We learn it once at sign-in (cached as
-    // _accountUserId), so normally this is free; only if that didn't run do we fall back to a single
-    // /api/user/me round-trip and cache the result - instead of paying for that round-trip on EVERY call
-    // like the old per-method copy-paste did. -xlinka
     private async Task<ApiResponse<string>> ResolveUserIdAsync()
     {
         if (!IsAuthenticated)
@@ -433,8 +445,6 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
 
         return await GetAsync<UserQuotaResponse>($"{ServiceConfig.Current.ContentBase}/api/inventory/users/{id.Data}/quota");
     }
-    // Makes the folder under the id this client chose, or renames it when it is there already, so asking
-    // twice never makes two.
     public async Task<ApiResponse<FolderSummary>> UpsertFolder(string folderId, string name, string? parentId, string? ownerId = null)
     {
         var id = await OwnerOrSelfAsync(ownerId);
@@ -448,16 +458,13 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         return answer.Success ? ApiResponse<FolderSummary>.Ok(Read<FolderSummary>(answer.Data)!) : Refused<FolderSummary>(answer);
     }
 
-    // The folder browsing shape the inventory screen works with: one folder's direct children, or a
-    // search across the whole tree. "root" names the top of the inventory.
+    // inventory browsing, one folders direct children or a search over the whole tree. "root" is the top
     public const string InventoryRoot = "root";
 
-    // The game's own library, a group the services keep under this id. Every signed-in account finds its top as one
-    // folder at the top of its own inventory; staff save into it.
+    // the game's own library, a group under this id. shows as a folder at the top of every signed-in inventory, staff
+    // save into it
     public const string InventoryLibrary = "G-00000000-0000-4000-8000-00000000f11b";
 
-    // Every inventory call names whose inventory it is: this account's own when ownerId is empty, else a group's
-    // or the account that shared something; the service decides what this account may do there.
     private async Task<ApiResponse<string>> OwnerOrSelfAsync(string? ownerId)
     {
         if (string.IsNullOrEmpty(ownerId))
@@ -487,17 +494,15 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         return await GetAsync<FolderContents>($"{InventoryOf(id.Data)}/search?q={Uri.EscapeDataString(query)}");
     }
 
-    // A group's storage as this member sees it: the group's use and their own slice of it.
     public Task<ApiResponse<GroupInventoryQuota>> GetGroupInventoryQuota(string groupId)
         => GetAsync<GroupInventoryQuota>($"{InventoryOf(groupId)}/quota");
 
-    // The item under the id this client chose, made or replaced whole, so sending it again after an answer
-    // that never arrived changes nothing. A folder that is gone comes back as 404 with Error "folder", an id
-    // another account holds as 409 with Error "id-taken", a save that does not fit as 413 with Error
-    // "quota", a folder this account may only look at as 403 "read-only". -xlinka
+    // upsert under the client-chosen id so a resend after a lost response changes nothing
+    // gone folder 404 Error "folder", foreign id 409 "id-taken", too big 413 "quota", view-only folder 403
+    // "read-only", item saved from another machine since baseVersion 409 "version-conflict" -xlinka
     public async Task<ApiResponse<InventoryItemInfo>> UpsertInventoryItem(string itemId, string fileHash, string name, string kind,
         string? folderId, string? thumbnailHash, long fileBytes, string? worldMode, IReadOnlyList<AssetManifestEntry> manifest,
-        CancellationToken ct = default, string? ownerId = null)
+        CancellationToken ct = default, string? ownerId = null, long? baseVersion = null)
     {
         var id = await OwnerOrSelfAsync(ownerId);
         if (id.Failed || id.Data == null)
@@ -512,6 +517,7 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
             ThumbnailHash = thumbnailHash,
             WorldMode = worldMode,
             Manifest = manifest,
+            BaseVersion = baseVersion,
         };
         var answer = await SendAsync<JsonElement>(_api, HttpMethod.Put,
             $"{InventoryOf(id.Data)}/items/{Uri.EscapeDataString(itemId)}",
@@ -528,7 +534,7 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         return result.Success ? ApiResponse.Ok() : ApiResponse.Fail(result.Status, result.Message);
     }
 
-    // A refusal keeps the service's code: "needs-approval" is a group builder, who asks instead.
+    // refusal keeps the services code. "needs-approval" = group builder, files a request
     public async Task<ApiResponse> DeleteInventoryItem(string itemId, string? ownerId = null)
     {
         var id = await OwnerOrSelfAsync(ownerId);
@@ -538,13 +544,13 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
             null, auth: true, CancellationToken.None);
     }
 
-    // One item of ownerId's, when this account reaches it; 403 whether it is hidden or missing.
+    // one of ownerId's items if this account can reach it. 403 for both hidden and missing
     public Task<ApiResponse<InventoryItemInfo>> GetInventoryItem(string ownerId, string itemId)
         => SendAsync<InventoryItemInfo>(_api, HttpMethod.Get, $"{InventoryOf(ownerId)}/items/{Uri.EscapeDataString(itemId)}",
             null, auth: true, CancellationToken.None);
 
-    // A name another folder beside it holds is 409 with Error "name-taken", the body naming that folder (folderId,
-    // name); the same goes for MoveFolder and for a new folder through UpsertFolder.
+    // sibling name clash is 409 Error "name-taken", body carries that folder (folderId, name)
+    // same for MoveFolder and a new folder through UpsertFolder
     public async Task<ApiResponse> RenameFolder(string folderId, string name, string? ownerId = null)
     {
         var id = await OwnerOrSelfAsync(ownerId);
@@ -564,10 +570,8 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
             CreateJsonContent(new { TargetFolderId = target }), auth: true, CancellationToken.None);
     }
 
-    // A move that merges the folder into the one of the same name in the target, or a plain move when there is none.
-    // Answers the folder that holds everything now and each folder that went into another. A folder that would go
-    // with a grant on it is 409 "shared", one with a delete request waiting 409 "delete-requested", either naming
-    // that folder (folderId, name). -xlinka
+    // with a grant 409 "shared", with a pending delete request 409 "delete-requested"
+    // both name it (folderId, name) -xlinka
     public async Task<ApiResponse<FolderMergeResult>> MergeFolder(string folderId, string? targetFolderId, string? ownerId = null)
     {
         var id = await OwnerOrSelfAsync(ownerId);
@@ -588,14 +592,14 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
             null, auth: true, CancellationToken.None);
     }
 
-    // DELETE REQUESTS: a group's builders ask, its moderators and up decide.
+    // DELETE REQUESTS
+    // group builders request, moderators and up decide
 
-    // kind is "item" or "folder". Asking again for the same thing answers the request already waiting.
     public Task<ApiResponse<InventoryDeleteRequest>> RequestInventoryDelete(string groupId, string kind, string targetId)
         => SendAsync<InventoryDeleteRequest>(_api, HttpMethod.Post, $"{InventoryOf(groupId)}/delete-requests",
             CreateJsonContent(new { Kind = kind, Id = targetId }), auth: true, CancellationToken.None);
 
-    // Every waiting request for a moderator and up; a builder's own for a builder.
+    // moderator+ gets every pending request, a builder only their own
     public Task<ApiResponse<List<InventoryDeleteRequest>>> GetInventoryDeleteRequests(string groupId)
         => SendAsync<List<InventoryDeleteRequest>>(_api, HttpMethod.Get, $"{InventoryOf(groupId)}/delete-requests",
             null, auth: true, CancellationToken.None);
@@ -604,7 +608,7 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         => SendAsync<JsonElement>(_api, HttpMethod.Post, $"{InventoryOf(groupId)}/delete-requests/{Uri.EscapeDataString(requestId)}/approve",
             CreateJsonContent(new { }), auth: true, CancellationToken.None);
 
-    // A moderator's deny, or the asker taking it back.
+    // moderator deny, or the requester withdrawing it
     public Task<ApiResponse<JsonElement>> DropInventoryDeleteRequest(string groupId, string requestId)
         => SendAsync<JsonElement>(_api, HttpMethod.Delete, $"{InventoryOf(groupId)}/delete-requests/{Uri.EscapeDataString(requestId)}",
             null, auth: true, CancellationToken.None);
@@ -621,18 +625,18 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
 
     // SHARING
 
-    // Who can reach one folder or item of ownerId's, for an account allowed to share it.
+    // who can reach one of ownerId's folders or items. caller must be allowed to share it
     public Task<ApiResponse<InventoryShareListing>> GetInventoryShares(string ownerId, string targetId)
         => SendAsync<InventoryShareListing>(_api, HttpMethod.Get, $"{InventoryOf(ownerId)}/shares/{Uri.EscapeDataString(targetId)}",
             null, auth: true, CancellationToken.None);
 
-    // kind "user" or "group" with that account's or group's id, or "public" for anyone holding the link; access
-    // "read" or "write" (the link is always read). Sharing again with the same one changes its access.
+    // kind "user" or "group" with that id, or "public" for any link holder. access "read" or "write" (link: read)
+    // re-sharing to the same target changes its access
     public Task<ApiResponse<InventoryShareListing>> SetInventoryShare(string ownerId, string targetId, string kind, string? granteeId, string access)
         => SendAsync<InventoryShareListing>(_api, HttpMethod.Put, $"{InventoryOf(ownerId)}/shares/{Uri.EscapeDataString(targetId)}",
             CreateJsonContent(new { Kind = kind, Id = granteeId ?? string.Empty, Access = access }), auth: true, CancellationToken.None);
 
-    // One grant taken back, or with no kind every grant on it.
+    // revokes one grant, or every grant on it when kind is null
     public Task<ApiResponse<InventoryShareListing>> RemoveInventoryShare(string ownerId, string targetId, string? kind = null, string? granteeId = null)
     {
         var url = $"{InventoryOf(ownerId)}/shares/{Uri.EscapeDataString(targetId)}";
@@ -641,7 +645,7 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         return SendAsync<InventoryShareListing>(_api, HttpMethod.Delete, url, null, auth: true, CancellationToken.None);
     }
 
-    // Something shared with this account by name, taken out of its inventory. Group shares stay.
+    // removes a direct share from this account's inventory. group shares stay
     public async Task<ApiResponse> DeclineInventoryShare(string shareId)
     {
         var id = await ResolveUserIdAsync();
@@ -650,7 +654,6 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         return await DeleteAsync($"{InventoryOf(id.Data)}/incoming/{Uri.EscapeDataString(shareId)}");
     }
 
-    // A link to someone's shared folder or item, kept in this account's own folder. kind is "folder" or "item".
     public async Task<ApiResponse> AddInventoryLink(string targetOwnerId, string kind, string targetId, string? folderId, string? name = null)
     {
         var id = await ResolveUserIdAsync();
@@ -668,7 +671,7 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         return answer.Success ? ApiResponse.Ok() : Refused<object>(answer);
     }
 
-    // A kept link renamed or moved; either may be null to leave it.
+    // rename or move a kept link, null leaves that part unchanged
     public async Task<ApiResponse> UpdateInventoryLink(string linkId, string? name, string? folderId)
     {
         var id = await ResolveUserIdAsync();
@@ -693,18 +696,22 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
 
     public const string WorkerKeyHeader = "X-Lumora-Worker-Key";
 
-    // Every variant registered for a blob; an empty list when there are none. Anyone may ask.
     public Task<ApiResponse<List<VariantInfo>>> ListVariants(string hash) => ListVariants(hash, CancellationToken.None);
 
     public async Task<ApiResponse<List<VariantInfo>>> ListVariants(string hash, CancellationToken ct)
     {
-        var listed = await SendAsync<List<VariantInfo>>(_content, HttpMethod.Get,
-            $"{ServiceConfig.Current.ContentBase}/api/variants/{Uri.EscapeDataString(hash)}", null, auth: false, ct);
+        var url = $"{ServiceConfig.Current.ContentBase}/api/variants/{Uri.EscapeDataString(hash)}";
+        var turns = ContentTurns.For(new Uri(url));
+        ApiResponse<List<VariantInfo>> listed;
+        using (await turns.WaitAsync(new ContentAsk(ContentUrgency.Lookup, ContentAsk.Current.Rank, 1), ct).ConfigureAwait(false))
+            listed = await SendAsync<List<VariantInfo>>(_content, HttpMethod.Get, url, null, auth: false, ct);
+        if (listed.Success || listed.Status is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+            turns.Eased();
+        else if ((int)listed.Status >= 500 || listed.Status is HttpStatusCode.TooManyRequests or HttpStatusCode.RequestTimeout)
+            turns.Strained();
         return listed.Success && listed.Data == null ? ApiResponse<List<VariantInfo>>.Ok(new List<VariantInfo>()) : listed;
     }
 
-    // Records that a variant of a blob is another stored blob, made by this client. Both blobs have to be
-    // stored, and only whoever first uploaded the base blob may say what its variants are.
     public Task<ApiResponse> RegisterVariant(string hash, string variantId, string resultHash, long size)
         => RegisterVariant(hash, variantId, resultHash, size, CancellationToken.None);
 
@@ -717,8 +724,7 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
             CreateJsonContent(new { ResultHash = resultHash, Size = size }), auth: true, ct);
     }
 
-    // A raw blob into the store under the system owner, by worker key. The publisher uses it for the
-    // engine's built-in assets.
+    // raw blob into the store under the system owner, auth by worker key. the publisher uses it for built-in assets
     public async Task<ApiResponse<string>> WorkerStoreBlob(string workerKey, byte[] bytes, string extension)
     {
         try
@@ -764,7 +770,7 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
 
     #region Groups
 
-    // biggest groups first; optional name search
+    // biggest groups first, optional name search
     public Task<ApiResponse<List<GroupInfo>>> GetGroups(string? query = null, int skip = 0, int take = 25)
     {
         var url = $"{ServiceConfig.Current.ApiBase}/api/groups?skip={skip}&take={take}";
@@ -780,7 +786,7 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
     public Task<ApiResponse<GroupInfo>> GetGroup(string groupId)
         => GetAsync<GroupInfo>($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}");
 
-    // visibility: Public | Private | Hidden; needs a free group allocation
+    // visibility = Public | Private | Hidden. needs a free group allocation
     public async Task<ApiResponse<GroupInfo>> CreateGroup(string name, string description = "", string visibility = "Public")
     {
         if (!IsAuthenticated)
@@ -789,9 +795,8 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         return await PostAsync<GroupInfo>($"{ServiceConfig.Current.ApiBase}/api/groups", payload);
     }
 
-    // Public joins outright, private files a request, hidden needs an invite. An invite to either lets the
-    // caller straight in, so the answer says which of the two happened rather than the page guessing from
-    // the group's visibility. Accepting an invite IS this call. -xlinka
+    // an invite to private or hidden admits directly, the result says which happened
+    // accepting an invite IS this call -xlinka
     public Task<ApiResponse<GroupJoinResult>> JoinGroup(string groupId)
         => PostAsync<GroupJoinResult>($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/join", null);
 
@@ -802,8 +807,8 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
     public Task<ApiResponse<List<GroupMemberInfo>>> GetGroupMembers(string groupId)
         => GetAsync<List<GroupMemberInfo>>($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/members");
 
-    // Admin+; role is one rung below the caller: Moderator | Builder | Member (the Owner may also set Admin).
-    // Owner is not settable here, transfer is its own route.
+    // admin+. role has to be below the caller, Moderator | Builder | Member, owner can also set Admin
+    // Owner isnt settable here, transfer has its own route
     public Task<ApiResponse> SetGroupRole(string groupId, string userId, string role)
         => PostAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/members/{userId}/role", new { Role = role });
 
@@ -823,16 +828,12 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
     public Task<ApiResponse> DenyGroupRequest(string groupId, string userId)
         => PostAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/requests/{userId}/deny", null);
 
-    // owner only
     public Task<ApiResponse> TransferGroup(string groupId, string newOwnerUserId)
         => PostAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/transfer/{newOwnerUserId}", null);
 
-    // owner only
     public Task<ApiResponse> DeleteGroup(string groupId)
         => DeleteAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}");
 
-    // Admin+. Send only what changed: every field is optional server-side and a null is left alone, so a
-    // patch built from the edit form never has to carry the values nobody touched. -xlinka
     public Task<ApiResponse<GroupInfo>> UpdateGroup(string groupId, GroupPatch patch)
         => PatchAsync<GroupInfo>($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}", patch);
 
@@ -840,7 +841,7 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
     public Task<ApiResponse<List<GroupBanInfo>>> GetGroupBans(string groupId)
         => GetAsync<List<GroupBanInfo>>($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/bans");
 
-    // Admin+; also drops the membership, the join request and any invite in the same call
+    // admin+, also drops the membership, join request and any invite in the same call
     public Task<ApiResponse> BanGroupMember(string groupId, string userId, string? reason = null)
         => PostAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/bans/{userId}", new { Reason = reason ?? "" });
 
@@ -848,17 +849,16 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
     public Task<ApiResponse> UnbanGroupMember(string groupId, string userId)
         => DeleteAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/bans/{userId}");
 
-    // Admin+; the sum of every slice has to stay inside the pool or this comes back 409
+    // admin+, all slices together must fit the pool or 409
     public Task<ApiResponse> SetGroupMemberStorage(string groupId, string userId, long bytes)
         => PutAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/members/{userId}/storage", new { Bytes = bytes });
 
-    // The caller's own pool as an owner, with every owned group's share of it. No tier and no groups is a
-    // total of 0 and an empty list, not a failure.
+    // callers owner pool with each owned groups share. no tier and no groups is total 0 and an empty list, not a failure
     public Task<ApiResponse<GroupStorageInfo>> GetGroupStorage()
         => GetAsync<GroupStorageInfo>($"{ServiceConfig.Current.ApiBase}/api/groups/storage");
 
-    // Owner only; null puts the group back on an even share. 409 when the pins would pass the pool, the share
-    // would drop under what members hold, or the pool is locked and this raises it.
+    // owner only, null puts the group back on an even share
+    // 409 if the pins exceed the pool, the share drops below what members hold, or the pool is locked and this raises it
     public Task<ApiResponse> SetGroupPool(string groupId, long? bytes)
         => PutAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/pool", new { Bytes = bytes });
 
@@ -870,16 +870,13 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
     public Task<ApiResponse> InviteToGroup(string groupId, string userId)
         => PostAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/invites/{userId}", null);
 
-    // Moderator+ withdrawing someone else's, or the invited user declining their own.
     public Task<ApiResponse> WithdrawGroupInvite(string groupId, string userId)
         => DeleteAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/invites/{userId}");
 
-    // A different shape from a group's own invite list: this one is about the groups, that one is about
-    // the people.
     public Task<ApiResponse<List<GroupInviteSummary>>> GetMyGroupInvites()
         => GetAsync<List<GroupInviteSummary>>($"{ServiceConfig.Current.ApiBase}/api/groups/invites/mine");
 
-    // members only; upcoming drops the ones that already ended
+    // members only, upcoming skips events that already ended
     public Task<ApiResponse<List<GroupEventInfo>>> GetGroupEvents(string groupId, bool upcoming = true)
         => GetAsync<List<GroupEventInfo>>($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/events?upcoming={(upcoming ? "true" : "false")}");
 
@@ -915,11 +912,9 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         => DeleteAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/announcements/{announcementId}");
 
     // REPRESENTATION
-    //
-    // The group a user wears. The account service stores one id per account; what the nametag needs is the
-    // resolved card (tag, colour, icon, the wearer's role), and the only place that comes back assembled is
-    // the caller's own public profile - so a successful represent call is followed by a profile read rather
-    // than by guessing the card from whatever list row was on screen. -xlinka
+    // account service stores one id and the resolved card only comes back on the callers own public profile, of
+    // course
+    // so a successful represent call is followed by a profile read -xlinka
 
     public RepresentedGroupInfo? RepresentedGroup { get; private set; }
 
@@ -946,8 +941,6 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         return result;
     }
 
-    // Re-read the card off our own public profile. Best effort: a failed read leaves the last known card
-    // alone rather than blanking somebody's nametag because one request timed out.
     public async Task RefreshRepresentedGroupAsync()
     {
         var id = await ResolveUserIdAsync();
@@ -976,33 +969,36 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
 
     #region Social
 
-    // Profiles, friends, requests, blocks, notes, presence and chat. Every route answers 400, 403, 404 or 409
-    // with { "message": "..." } for a refusal, which lands in Message. Lists are never null on success.
+    // refusals are 400, 403, 404 or 409 with { "message": "..." }, landing in Message
+    // lists are never null on success
 
-    // Anonymous callers get the public view; signed in, it says where the caller stands with the account.
     public Task<ApiResponse<ProfileInfo>> GetProfile(string userId)
         => GetAsync<ProfileInfo>($"{ServiceConfig.Current.ApiBase}/api/user/{Uri.EscapeDataString(userId)}/profile");
 
-    // A null field is left alone. The answer is the caller's own view, with their real StatusMode.
+    // null fields unchanged. response is the caller's own view, with real StatusMode
     public Task<ApiResponse<ProfileInfo>> UpdateMyProfile(ProfileUpdate update)
         => SendAsync<ProfileInfo>(_api, HttpMethod.Put, $"{ServiceConfig.Current.ApiBase}/api/user/me/profile",
             CreateJsonContent(update), auth: true, CancellationToken.None);
 
-    // A prefix of the username, two characters at least; take is 1 to 50.
+    // username prefix, min 2 chars. take is 1..50
     public Task<ApiResponse<List<UserSearchResult>>> SearchUsers(string query, int skip = 0, int take = 20)
         => GetAsync<List<UserSearchResult>>(
             $"{ServiceConfig.Current.ApiBase}/api/users/search?q={Uri.EscapeDataString(query ?? "")}&skip={skip}&take={take}");
 
-    // The caller's own private note on an account; empty or null clears it.
+    // caller's private note on an account, empty or null clears it
     public Task<ApiResponse> SetNote(string userId, string? text)
     {
         var url = $"{ServiceConfig.Current.ApiBase}/api/user/{Uri.EscapeDataString(userId)}/note";
         return string.IsNullOrWhiteSpace(text) ? DeleteAsync(url) : PutAsync(url, new { Text = text });
     }
 
-    // The badge catalogue, granted or not.
+    // full badge catalogue, granted or not
     public Task<ApiResponse<List<BadgeInfo>>> GetBadges()
         => GetAsync<List<BadgeInfo>>($"{ServiceConfig.Current.ApiBase}/api/badges");
+
+    // every active supporter, public and anonymous, top tier first. same order on every machine
+    public Task<ApiResponse<List<SupporterInfo>>> GetSupporters()
+        => GetAsync<List<SupporterInfo>>($"{ServiceConfig.Current.ApiBase}/api/patreon/supporters");
 
     // pinned first, then online, then by name
     public Task<ApiResponse<List<FriendInfo>>> GetFriends()
@@ -1040,17 +1036,15 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
     public Task<ApiResponse<List<BlockInfo>>> GetBlocks()
         => GetAsync<List<BlockInfo>>($"{ServiceConfig.Current.ApiBase}/api/blocks");
 
-    // Also ends the friendship both ways and any request between the two.
+    // also ends the friendship both ways and any pending request between them
     public Task<ApiResponse> BlockUser(string userId)
         => PutAsync($"{ServiceConfig.Current.ApiBase}/api/blocks/{Uri.EscapeDataString(userId)}", null);
 
     public Task<ApiResponse> UnblockUser(string userId)
         => DeleteAsync($"{ServiceConfig.Current.ApiBase}/api/blocks/{Uri.EscapeDataString(userId)}");
 
-    // An account reported to the moderators, as one multipart form with the picture as a file part. Sent
-    // through the content client for its long timeout: a 5 MB picture on a slow line outlasts the api
-    // client's 30 s. The bearer rides on the request itself. Answers 201 { reportId }; 400, 404 (no such
-    // account), 409 (yourself) and 429 (too many this hour) are refusals. -xlinka
+    // content client for its long timeout, a 5 MB picture on a slow line outlasts the api clients 30 s
+    // bearer on the request. 201 { reportId }. refusals 400, 404 no such account, 409 self, 429 too many this hour -xlinka
     public async Task<ApiResponse<ReportReceipt>> SubmitReport(ReportSubmission report, IProgress<float>? progress = null,
         CancellationToken ct = default)
     {
@@ -1081,8 +1075,7 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
             new UploadProgressContent(body, type, progress), auth: true, ct).ConfigureAwait(false);
     }
 
-    // Where the signed-in account is, for its friends. Lives about two and a half minutes on the service, so
-    // it is sent every minute as well as on a change.
+    // signed-in account's presence for friends. expires after ~2.5 min on the service, so send every minute and on change
     public Task<ApiResponse> ReportMyPresence(PresenceReportBody report)
         => PutAsync($"{ServiceConfig.Current.ApiBase}/api/presence/me", report);
 
@@ -1090,7 +1083,7 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
     public Task<ApiResponse<List<ChatSummaryInfo>>> GetChats()
         => GetAsync<List<ChatSummaryInfo>>($"{ServiceConfig.Current.ApiBase}/api/chats");
 
-    // Newest last; before is a message id to page back from, take is 1 to 100.
+    // newest last. before is a message id to page back from, take is 1..100
     public Task<ApiResponse<List<ChatMessageInfo>>> GetChatMessages(string userId, string? before = null, int take = 50)
     {
         var url = $"{ServiceConfig.Current.ApiBase}/api/chats/{Uri.EscapeDataString(userId)}/messages?take={take}";
@@ -1099,24 +1092,23 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         return GetAsync<List<ChatMessageInfo>>(url);
     }
 
-    // Friends only. Body for text, Item for an item, never both.
+    // friends only. Body for text, Item for an item, never both
     public Task<ApiResponse<ChatMessageInfo>> SendChatMessage(string userId, SendMessageBody message)
         => PostAsync<ChatMessageInfo>($"{ServiceConfig.Current.ApiBase}/api/chats/{Uri.EscapeDataString(userId)}/messages", message);
 
     public Task<ApiResponse> MarkChatRead(string userId)
         => PostAsync($"{ServiceConfig.Current.ApiBase}/api/chats/{Uri.EscapeDataString(userId)}/read", null);
 
-    // Hides every message so far, for the caller only.
+    // hides every message so far, caller side only
     public Task<ApiResponse> ClearChat(string userId)
         => DeleteAsync($"{ServiceConfig.Current.ApiBase}/api/chats/{Uri.EscapeDataString(userId)}");
 
-    // One message: hidden for the caller only, or with forBoth one of the caller's own taken back from both sides.
-    // One not in the chat or already gone answers as done.
+    // hides for the caller only, forBoth retracts the caller's own from both sides. a missing message returns done
     public Task<ApiResponse> DeleteChatMessage(string userId, string messageId, bool forBoth)
         => DeleteAsync($"{ServiceConfig.Current.ApiBase}/api/chats/{Uri.EscapeDataString(userId)}/messages"
             + $"?id={Uri.EscapeDataString(messageId)}&for={(forBoth ? "both" : "me")}");
 
-    // Whether the sessions some invites in the chat name still run: one answer per id, up to 20 at a time.
+    // one result per id, up to 20 at a time
     public Task<ApiResponse<List<ChatInviteStateInfo>>> GetChatInviteStates(string userId, IReadOnlyList<string> messageIds)
     {
         var escaped = new string[messageIds.Count];
@@ -1130,7 +1122,6 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
 
     #region Content
 
-    // Which of these blobs the store does not have, asked at most 512 at a time.
     public async Task<ApiResponse<List<string>>> MissingContent(IReadOnlyList<string> hashes, CancellationToken ct = default)
     {
         if (!IsAuthenticated)
@@ -1158,11 +1149,33 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         return fetched.Success ? ApiResponse<byte[]>.Ok(buffer.ToArray()) : ApiResponse<byte[]>.Fail(fetched.Status, fetched.Message);
     }
 
-    // A blob streamed into the caller's stream as it arrives, so a download bound for disk never sits in
-    // memory whole. Answers the length written. A body that stops short of the length the service declared
-    // is a failed fetch, not a smaller blob.
+    // returns the length written. a body short of the declared length is a failed fetch, not a smaller blob
+    // waits its turn on the content host first, see ContentTurns
     public async Task<ApiResponse<long>> FetchContentTo(string hash, Stream destination, IProgress<TransferProgress>? progress = null, CancellationToken ct = default)
     {
+        if (!Connectivity.IsOnline)
+            return ApiResponse<long>.Fail(HttpStatusCode.ServiceUnavailable, "Offline");
+        ContentTurns.Turn turn;
+        try
+        {
+            turn = await ContentTurns.For(ContentHost).WaitAsync(ContentAsk.Current, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            ReportDownload(progress, new TransferProgress { Hash = hash, State = TransferState.Cancelled });
+            return ApiResponse<long>.Fail(HttpStatusCode.RequestTimeout, "Cancelled");
+        }
+        using (turn)
+            return await FetchContentHeld(hash, destination, progress, ct).ConfigureAwait(false);
+    }
+
+    // where content blobs come from, the host their turns are counted against
+    internal static Uri ContentHost => new(ServiceConfig.Current.GetContentUrl(string.Empty));
+
+    // caller already holds a turn for the content host
+    internal async Task<ApiResponse<long>> FetchContentHeld(string hash, Stream destination, IProgress<TransferProgress>? progress, CancellationToken ct)
+    {
+        // a queued turn can outlast the connection
         if (!Connectivity.IsOnline)
             return ApiResponse<long>.Fail(HttpStatusCode.ServiceUnavailable, "Offline");
 
@@ -1176,6 +1189,8 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
             if (!response.IsSuccessStatusCode)
             {
                 ReportDownload(progress, state with { State = TransferState.Error });
+                if ((int)response.StatusCode >= 500 || response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.RequestTimeout)
+                    ContentTurns.For(ContentHost).Strained();
                 return ApiResponse<long>.Fail(response.StatusCode);
             }
 
@@ -1207,6 +1222,7 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
                 }
 
                 ReportDownload(progress, state with { TransferredBytes = received, State = TransferState.Completed });
+                ContentTurns.For(ContentHost).Eased();
                 return ApiResponse<long>.Ok(received);
             }
             finally
@@ -1222,20 +1238,19 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         catch (HttpRequestException)
         {
             Connectivity.ReportFailure();
+            ContentTurns.For(ContentHost).Strained();
             ReportDownload(progress, state with { State = TransferState.Error });
             return ApiResponse<long>.Fail(HttpStatusCode.ServiceUnavailable, "Network error");
         }
         catch (Exception ex)
         {
+            if (ex is IOException)
+                ContentTurns.For(ContentHost).Strained();
             ReportDownload(progress, state with { State = TransferState.Error });
             return ApiResponse<long>.FromException(ex);
         }
     }
 
-    // A blob into the store under the hash it was declared with: begin, then the chunks in order, then
-    // finish, which checks the whole against the hash. The service says at begin when it has the blob
-    // already and nothing is sent; a session it has forgotten, or chunks it lost, start the blob over once.
-    // Every request may take the content client's long timeout, a slow line included. -xlinka
     public async Task<ApiResponse<ContentInfo>> UploadContent(byte[] data, string hash, string? extension, string? contentType,
         IProgress<TransferProgress>? progress = null, CancellationToken ct = default)
     {
@@ -1323,9 +1338,8 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
             if (!response.IsSuccessStatusCode)
                 return ApiResponse<T>.Fail(response.StatusCode, ErrorMessage(body));
 
-            // A route that answers "done" with no payload (204, or a 200 with an empty body) is a success,
-            // not a parse failure: deserialising an empty string throws and used to come back as a 500.
-            // -xlinka
+            // no payload (204, or 200 with an empty body) is success not a parse failure, deserialising empty text
+            // throws ffs -xlinka
             if (string.IsNullOrWhiteSpace(body))
                 return ApiResponse<T>.Ok(default!);
 
@@ -1359,7 +1373,9 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
                 Success = response.IsSuccessStatusCode,
                 Status = response.StatusCode,
                 RawBody = body,
-                Message = response.IsSuccessStatusCode ? null : ErrorMessage(body)
+                Message = response.IsSuccessStatusCode ? null : ErrorMessage(body),
+                Error = response.IsSuccessStatusCode ? null : ErrorCode(body),
+                RetryAfterSeconds = response.IsSuccessStatusCode ? 0 : RetryAfter(body),
             };
         }
         catch (HttpRequestException)
@@ -1386,11 +1402,19 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
 
             var body = await response.Content.ReadAsStringAsync();
             if (!response.IsSuccessStatusCode)
-                return ApiResponse<T>.Fail(response.StatusCode, ErrorMessage(body));
+            {
+                return new ApiResponse<T>
+                {
+                    Status = response.StatusCode,
+                    Message = ErrorMessage(body),
+                    Error = ErrorCode(body),
+                    RetryAfterSeconds = RetryAfter(body),
+                    RawBody = body,
+                };
+            }
 
-            // A route that answers "done" with no payload (204, or a 200 with an empty body) is a success,
-            // not a parse failure: deserialising an empty string throws and used to come back as a 500.
-            // -xlinka
+            // no payload (204, or 200 with an empty body) is success not a parse failure, deserialising empty text
+            // throws ffs -xlinka
             if (string.IsNullOrWhiteSpace(body))
                 return ApiResponse<T>.Ok(default!);
 
@@ -1482,9 +1506,8 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
             if (!response.IsSuccessStatusCode)
                 return ApiResponse<T>.Fail(response.StatusCode, ErrorMessage(body));
 
-            // A route that answers "done" with no payload (204, or a 200 with an empty body) is a success,
-            // not a parse failure: deserialising an empty string throws and used to come back as a 500.
-            // -xlinka
+            // no payload (204, or 200 with an empty body) is success not a parse failure, deserialising empty text
+            // throws ffs -xlinka
             if (string.IsNullOrWhiteSpace(body))
                 return ApiResponse<T>.Ok(default!);
 
@@ -1502,8 +1525,8 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         }
     }
 
-    // Services return either { "message": "..." } or ProblemDetails { "title": "..." }.
-    // Unwrap the summary once for callers; leave diagnostic details out of the message. -xlinka
+    // services return { "message": "..." } or ProblemDetails { "title": "..." }
+    // unwrap the summary once for callers, diagnostic details stay out of the message -xlinka
     private static string? ErrorMessage(string? body)
     {
         if (string.IsNullOrWhiteSpace(body))
@@ -1532,7 +1555,24 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         return body;
     }
 
-    // The code half of a refusal, { "error": "quota", ... }, for a caller that acts on which one it was.
+    private static int RetryAfter(string? body)
+    {
+        var trimmed = body?.TrimStart();
+        if (string.IsNullOrEmpty(trimmed) || trimmed[0] != '{')
+            return 0;
+        try
+        {
+            using var document = JsonDocument.Parse(trimmed);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("retryAfter", out var wait) && wait.TryGetInt32(out int seconds) ? seconds : 0;
+        }
+        catch (JsonException)
+        {
+            return 0;
+        }
+    }
+
+    // error code of a refusal, { "error": "quota", ... }, for callers that branch on it
     private static string? ErrorCode(string? body)
     {
         var trimmed = body?.TrimStart();
@@ -1552,8 +1592,6 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         }
     }
 
-    // The body of a write that went through, when it reads as T. A shape this client does not know never
-    // turns a done write into a failure.
     private T? Read<T>(JsonElement body) where T : class
     {
         if (body.ValueKind != JsonValueKind.Object)
@@ -1577,10 +1615,8 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         RawBody = answer.RawBody,
     };
 
-    // One request with the answer read into T. An authenticated one carries the bearer on the request
-    // itself, so the content client, which anonymous reads share, never holds the token. A refusal keeps
-    // the service's code in Error; a request the caller called off comes back 408 "Cancelled", and one
-    // the timeout ended 408 "Timed out". -xlinka
+    // bearer goes on the request, the content client is shared with anonymous reads and never holds the token
+    // caller cancel = 408 "Cancelled", timeout = 408 "Timed out" -xlinka
     private async Task<ApiResponse<T>> SendAsync<T>(HttpClient http, HttpMethod method, string url, HttpContent? content, bool auth,
         CancellationToken ct)
     {
@@ -1659,8 +1695,6 @@ public sealed class LumoraClient : IDisposable, IProtectionRoutes
         return content;
     }
 
-    // Every step goes to the caller's reporter when it gave one, and to the registry always, so the
-    // Debug screen and the in-world readout see every transfer without anyone wiring them up. -xlinka
     private static void ReportDownload(IProgress<TransferProgress>? progress, TransferProgress state)
     {
         TransferRegistry.Report(state, upload: false);

@@ -8,8 +8,7 @@ using Lumora.Nexus.Transport.Framed;
 
 namespace Lumora.Nexus.Transport.LNT;
 
-// The hosting end of a TCP link: a joiner that dialled the listener, or one the node joined to us. A joiner
-// through the node shares the node's address with every other one, so it is told apart by its own identifier.
+// joiners through the node share its address, so each is keyed by its own identifier
 public sealed class LNTPeer : LNTLink
 {
     private readonly Socket _socket;

@@ -7,14 +7,9 @@ using System.Threading;
 
 namespace Lumora.Nexus.Transport.Framed;
 
-// How much a TCP link may have written that the other side has not yet confirmed. TCP itself fills every queue on
-// the way, the kernel's and the router's, before it slows down, and a fresh pose then waits behind all of it:
-// on a 50 Mbit/s path with 80 ms round trips a foreground message sat 225 ms at the 95th percentile under bulk.
-// So the receiver confirms what it has read every 32 KB, and the sender keeps what is unconfirmed at a quarter
-// more than what the path delivered in its shortest round trip (rate from the confirmations, round trip from the
-// pings): enough to keep the path full and still grow, too little for a standing queue. A round trip measured
-// under load would feed its own queue back in, so the shortest one only ever rises a quarter per ten seconds,
-// which still follows a route that really got longer. -xlinka
+// target unacked bytes at 1.25 times measured delivery over the shortest RTT, clamped to MinWindow and MaxWindow, receiver acks every 32 KB - xlinka
+// only let the minimum RTT estimate rise at most 25% per ten seconds or queue delay feeds back into the bloody estimate - xlinka
+// thats the RTT limit, measured delivery can still change the window sooner - xlinka
 internal sealed class FramedPacer
 {
     public const int AckEvery = 32 * 1024;
@@ -41,7 +36,6 @@ internal sealed class FramedPacer
 
     public long Window => Interlocked.Read(ref _window);
 
-    // What may still be written, given what has been written so far.
     public long Allowance(long written) => Window - (written - Acked);
 
     public void OnRtt(double ms)
@@ -65,7 +59,6 @@ internal sealed class FramedPacer
         }
     }
 
-    // False for a confirmation that says nothing new.
     public bool OnAck(long total)
     {
         long now = Stopwatch.GetTimestamp();

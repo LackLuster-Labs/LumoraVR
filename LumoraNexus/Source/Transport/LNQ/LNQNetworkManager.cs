@@ -7,9 +7,9 @@ using System.Runtime.Versioning;
 
 namespace Lumora.Nexus.Transport.LNQ;
 
-// Sessions over QUIC, straight to the host: lnq://<host>:<port>/<sessionId>. For a host reachable on a public
-// address, where QUIC's congestion control and per-lane streams carry more than LNL's fixed windows. Register
-// only where LNQSupport.IsAvailable. -xlinka
+// QUIC sessions direct to the host, lnq://<host>:<port>/<sessionId>
+// for hosts on a public address, QUIC's congestion control and per-lane streams carry more than LNL's fixed windows
+// only register where LNQSupport.IsAvailable -xlinka
 [SupportedOSPlatform("windows")]
 [SupportedOSPlatform("linux")]
 [SupportedOSPlatform("macos")]
@@ -66,8 +66,11 @@ public sealed class LNQNetworkManager : INetworkManager
         return result;
     }
 
+    // not only at the next join, a closed connection's handlers keep the world it joined alive
     public void Update()
     {
+        lock (_gate)
+            _connections.RemoveAll(static c => c.IsClosed);
     }
 
     public void Stop()

@@ -11,8 +11,8 @@ using System.Threading.Tasks;
 
 namespace Lumora.Nexus.Cloud.Cdn;
 
-// A body already in memory, written to the connection in slices so the caller can watch it go: progress is
-// the share written, 0 to 1. Its length is known up front, so the request never goes chunked.
+// in-memory body written in 64 KB slices for progress, 0..1 of bytes written
+// length known up front so the request never goes chunked
 internal sealed class UploadProgressContent : HttpContent
 {
     private const int Slice = 64 * 1024;

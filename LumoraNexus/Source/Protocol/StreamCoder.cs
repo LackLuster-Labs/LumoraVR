@@ -8,15 +8,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Nexus.Protocol;
 
-// Generic quantized + delta encode/decode for stream value types - the quantized counterpart to
-// SyncCoder's full-precision encoding. Each value is reduced to its float components; each component is
-// bit-packed to N bits within a range (absolute for quantized frames, or the change from the previous
-// value for delta frames). Quaternions renormalize on compose. Type-keyed, so any supported value type
-// works without a per-stream override. -xlinka
-//
-// The components go through a span on the stack. A table of boxing delegates did this before, and every value
-// coded was a box and a float array for it and for each end of its range: a crowd's bones made thousands of
-// them a second on the sync threads. The wire is the same. -xlinka
 public static class StreamCoder
 {
     private static readonly Dictionary<Type, int> Coded = new()
@@ -30,12 +21,12 @@ public static class StreamCoder
         [typeof(color)] = 4,
     };
 
-    // False means callers fall back to full precision.
+    // false = callers fall back to full precision
     public static bool SupportsQuantization(Type type) => Coded.ContainsKey(type);
 
     public static int ComponentCount(Type type) => Coded.TryGetValue(type, out var n) ? n : 0;
 
-    // Byte size of a quantized T at the given bit depth. No length prefix on the wire.
+    // no length prefix on the wire
     public static int QuantizedByteCount<T>(int bits) => (ComponentCount(typeof(T)) * bits + 7) / 8;
 
     public static void EncodeQuantized<T>(BitWriter bw, T value, T min, T max, int bits)
@@ -61,9 +52,8 @@ public static class StreamCoder
         return Compose<T>(v);
     }
 
-    // Delta: quantize (value - previous) componentwise within the (small) delta range, reconstructed as
-    // previous + dequantized delta. Lets slowly-changing values spend fewer bits than a full frame; the
-    // stream sends periodic full keyframes so a lost frame's drift is bounded. -xlinka
+    // quantizes (value - previous) per component in the small delta range, decoded as previous + delta
+    // slow values spend fewer bits than a full frame. periodic full keyframes bound the drift from a lost frame -xlinka
     public static void EncodeDelta<T>(BitWriter bw, T value, T previous, T deltaMin, T deltaMax, int bits)
     {
         int n = Components<T>();
@@ -117,7 +107,7 @@ public static class StreamCoder
         if (typeof(T) == typeof(float2)) { var v = new float2(c[0], c[1]); return Unsafe.As<float2, T>(ref v); }
         if (typeof(T) == typeof(float3)) { var v = new float3(c[0], c[1], c[2]); return Unsafe.As<float3, T>(ref v); }
         if (typeof(T) == typeof(float4)) { var v = new float4(c[0], c[1], c[2], c[3]); return Unsafe.As<float4, T>(ref v); }
-        // Quaternion: renormalize on compose so quantization/delta error doesn't leave it non-unit.
+        // renormalize so quantization or delta error can't leave the quat non-unit
         if (typeof(T) == typeof(floatQ)) { var v = new floatQ(c[0], c[1], c[2], c[3]).Normalized; return Unsafe.As<floatQ, T>(ref v); }
         if (typeof(T) == typeof(color)) { var v = new color(c[0], c[1], c[2], c[3]); return Unsafe.As<color, T>(ref v); }
         throw new KeyNotFoundException($"No quantized coder for {typeof(T)}.");

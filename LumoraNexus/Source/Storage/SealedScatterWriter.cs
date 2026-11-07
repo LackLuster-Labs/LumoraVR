@@ -8,15 +8,11 @@ using System.Security.Cryptography;
 
 namespace Lumora.Nexus.Storage;
 
-// A sealed file written in any order, for bytes that arrive scattered (a peer sends a file over several lanes
-// and a restart can repeat ranges). The length is known up front, so every chunk's place and whether it is the
-// last is known too. A chunk is sealed and written the moment all of it is here; until then its bytes wait in
-// memory, never on disk in the clear. The same offset always carries the same bytes, so a repeat is dropped.
-// -xlinka
+// a chunk is sealed and written once whole, until then it stays in memory, never on disk in the clear
+// same offset always carries the same bytes, so a repeat is dropped -xlinka
 public sealed class SealedScatterWriter : IDisposable
 {
-    // Chunks waiting for the rest of their bytes. A sender only has a window's worth in flight, so this is a
-    // ceiling against a peer that scatters slivers on purpose, not a working limit.
+    // a sender only has a window in flight so this is a ceiling against a peer scattering slivers, not a working limit
     public const int MaxPendingChunks = 1024;
 
     private readonly FileStream _file;
@@ -109,7 +105,7 @@ public sealed class SealedScatterWriter : IDisposable
         }
     }
 
-    // Flushes and closes; throws unless every chunk arrived.
+    // throws unless every chunk arrived
     public void Complete()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
