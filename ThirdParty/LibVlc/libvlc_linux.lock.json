@@ -1,0 +1,935 @@
+{
+ "suite": "bullseye",
+ "packages": [
+  {
+   "name": "liba52-0.7.4",
+   "version": "0.7.4-20",
+   "filename": "pool/main/a/a52dec/liba52-0.7.4_0.7.4-20_amd64.deb",
+   "sha256": "da214eaeeeca241ae0bf22e7ad180d8e47603c227583a3e136471df40218bff3",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libaom0",
+   "version": "1.0.0.errata1-3+deb11u2",
+   "filename": "pool/updates/main/a/aom/libaom0_1.0.0.errata1-3+deb11u2_amd64.deb",
+   "sha256": "2c7c152fe95586adaf6803e0d0317e55a1ed229269102e3dc134945e65372bca",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libaribb24-0",
+   "version": "1.0.3-2",
+   "filename": "pool/main/a/aribb24/libaribb24-0_1.0.3-2_amd64.deb",
+   "sha256": "95ffacd82674152e2255ed45118458fbd86712751de271f3e215ef449b58f4fc",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libavcodec-extra58",
+   "version": "7:4.3.9-0+deb11u2",
+   "filename": "pool/updates/main/f/ffmpeg/libavcodec-extra58_4.3.9-0+deb11u2_amd64.deb",
+   "sha256": "9c05f0d66f5b55ebcb5b9a9cbe76f8e6349c04fca18fb2670bc7e6eb868c91a9",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libavutil56",
+   "version": "7:4.3.9-0+deb11u2",
+   "filename": "pool/updates/main/f/ffmpeg/libavutil56_4.3.9-0+deb11u2_amd64.deb",
+   "sha256": "0edd3864bf77d32c03df600f24ff36e33865e73f8f21852511ed55c216addf4f",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libblkid1",
+   "version": "2.36.1-8+deb11u2",
+   "filename": "pool/updates/main/u/util-linux/libblkid1_2.36.1-8+deb11u2_amd64.deb",
+   "sha256": "be6ec9f14626174a34e27f8ca0c8be5531c07f22266fed4738c978af7f575ab2",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libbrotli1",
+   "version": "1.0.9-2+b2",
+   "filename": "pool/main/b/brotli/libbrotli1_1.0.9-2+b2_amd64.deb",
+   "sha256": "65ca7d8b03e9dac09c5d544a89dd52d1aeb74f6a19583d32e4ff5f0c77624c24",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libcairo-gobject2",
+   "version": "1.16.0-5",
+   "filename": "pool/main/c/cairo/libcairo-gobject2_1.16.0-5_amd64.deb",
+   "sha256": "a046d3ca805d4151029941fae736bfdf1c6f3dbcf1bd581102bd5ad844ea013e",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libcairo2",
+   "version": "1.16.0-5",
+   "filename": "pool/main/c/cairo/libcairo2_1.16.0-5_amd64.deb",
+   "sha256": "b27210c0cf7757120e871abeba7de12a5cf94727a2360ecca5eb8e50ca809d12",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libcodec2-0.9",
+   "version": "0.9.2-4",
+   "filename": "pool/main/c/codec2/libcodec2-0.9_0.9.2-4_amd64.deb",
+   "sha256": "27b8f890e7b614ea203826b8ecdff65d742993f1bccb15b22e7ae2683e76ec1e",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libdatrie1",
+   "version": "0.2.13-1",
+   "filename": "pool/main/libd/libdatrie/libdatrie1_0.2.13-1_amd64.deb",
+   "sha256": "3544f2cf26039fade9c7e7297dde1458b8386442c3b0fc26fdf10127433341c1",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libdav1d4",
+   "version": "0.7.1-3+deb11u1",
+   "filename": "pool/updates/main/d/dav1d/libdav1d4_0.7.1-3+deb11u1_amd64.deb",
+   "sha256": "421040561c52068acb17638b7b2cfc3ec328f56539f6cb947d746a36a742f60c",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libdvbpsi10",
+   "version": "1.3.3-1",
+   "filename": "pool/main/libd/libdvbpsi/libdvbpsi10_1.3.3-1_amd64.deb",
+   "sha256": "1dc81bf24591812d55343c477ff91da4f9eb59f94b5ca4ff7d8d09cafd488b9c",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libebml5",
+   "version": "1.4.2-1+deb11u1",
+   "filename": "pool/updates/main/libe/libebml/libebml5_1.4.2-1+deb11u1_amd64.deb",
+   "sha256": "46575eb2746d7c28af80ce4e405db1820c360c740d7009c043200900845e0d41",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libexpat1",
+   "version": "2.2.10-2+deb11u7",
+   "filename": "pool/updates/main/e/expat/libexpat1_2.2.10-2+deb11u7_amd64.deb",
+   "sha256": "2222da786f50af548dbd4080aaa72c91d79dd29911d76e077a0a2ceaf08a057d",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libfaad2",
+   "version": "2.10.0-1",
+   "filename": "pool/main/f/faad2/libfaad2_2.10.0-1_amd64.deb",
+   "sha256": "b6e9c9d97e4683a0c0173e43a32b682b8454b4b8e07282516c258664a33253e3",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libffi7",
+   "version": "3.3-6",
+   "filename": "pool/main/libf/libffi/libffi7_3.3-6_amd64.deb",
+   "sha256": "30ca89bfddae5fa6e0a2a044f22b6e50cd17c4bc6bc850c579819aeab7101f0f",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libflac8",
+   "version": "1.3.3-2+deb11u2",
+   "filename": "pool/updates/main/f/flac/libflac8_1.3.3-2+deb11u2_amd64.deb",
+   "sha256": "f8756742bfb88c641aadbb83860c41741d25efa6d8641f8e65c5347e70bd217b",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libfontconfig1",
+   "version": "2.13.1-4.2",
+   "filename": "pool/main/f/fontconfig/libfontconfig1_2.13.1-4.2_amd64.deb",
+   "sha256": "b92861827627a76e74d6f447a5577d039ef2f95da18af1f29aa98fb96baea4c1",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libfreetype6",
+   "version": "2.10.4+dfsg-1+deb11u2",
+   "filename": "pool/updates/main/f/freetype/libfreetype6_2.10.4+dfsg-1+deb11u2_amd64.deb",
+   "sha256": "85280a9859a98062b8216e8f27ecce3d19a46d9e95c990faeab396a054c8a634",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libfribidi0",
+   "version": "1.0.8-2+deb11u1",
+   "filename": "pool/main/f/fribidi/libfribidi0_1.0.8-2+deb11u1_amd64.deb",
+   "sha256": "690a889adfbe4e656e33b512dc1099cf29328632d684527dcfd4862810c5ee56",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libgcrypt20",
+   "version": "1.8.7-6",
+   "filename": "pool/main/libg/libgcrypt20/libgcrypt20_1.8.7-6_amd64.deb",
+   "sha256": "7a2e0eef8e0c37f03f3a5fcf7102a2e3dc70ba987f696ab71949f9abf36f35ef",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libgdk-pixbuf-2.0-0",
+   "version": "2.42.2+dfsg-1+deb11u5",
+   "filename": "pool/updates/main/g/gdk-pixbuf/libgdk-pixbuf-2.0-0_2.42.2+dfsg-1+deb11u5_amd64.deb",
+   "sha256": "46846ae80ce74e039687f9484e53d26095fd4e422a690154947a081e7b0c72e2",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libglib2.0-0",
+   "version": "2.66.8-1+deb11u8",
+   "filename": "pool/updates/main/g/glib2.0/libglib2.0-0_2.66.8-1+deb11u8_amd64.deb",
+   "sha256": "210ded05eb49e8ea1847011bdcb70d0ac8614138b030bb944fe78a1fcf46aca1",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libgmp10",
+   "version": "2:6.2.1+dfsg-1+deb11u1",
+   "filename": "pool/main/g/gmp/libgmp10_6.2.1+dfsg-1+deb11u1_amd64.deb",
+   "sha256": "fc117ccb084a98d25021f7e01e4dfedd414fa2118fdd1e27d2d801d7248aebbc",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libgnutls30",
+   "version": "3.7.1-5+deb11u10",
+   "filename": "pool/updates/main/g/gnutls28/libgnutls30_3.7.1-5+deb11u10_amd64.deb",
+   "sha256": "c768c85fb0d6625784c9e752ea0302d83a6f19a08b69968dcbd6460443a0b371",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libgomp1",
+   "version": "10.2.1-6",
+   "filename": "pool/main/g/gcc-10/libgomp1_10.2.1-6_amd64.deb",
+   "sha256": "4530c95aefa48e33fd8cf4acbe5c4b559dbe7bdf4c56469986c83a203982cef1",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libgpg-error0",
+   "version": "1.38-2",
+   "filename": "pool/main/libg/libgpg-error/libgpg-error0_1.38-2_amd64.deb",
+   "sha256": "16a507fb20cc58b5a524a0dc254a9cb1df02e1ce758a2d8abde0bc4a3c9b7c26",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libgraphite2-3",
+   "version": "1.3.14-1",
+   "filename": "pool/main/g/graphite2/libgraphite2-3_1.3.14-1_amd64.deb",
+   "sha256": "31113b9e20c89d3b923da0540d6f30535b8d14f32e5904de89e34537fa87d59a",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libgsm1",
+   "version": "1.0.18-2",
+   "filename": "pool/main/libg/libgsm/libgsm1_1.0.18-2_amd64.deb",
+   "sha256": "a763da85a8d66c222a74edeb0a58abca813eae02d5bf53b09159869c104817eb",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libharfbuzz0b",
+   "version": "2.7.4-1",
+   "filename": "pool/main/h/harfbuzz/libharfbuzz0b_2.7.4-1_amd64.deb",
+   "sha256": "c76825341b5877240ff2511a376844a50ffda19d9d019ae65a5b3a97f9a1a183",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libhogweed6",
+   "version": "3.7.3-1",
+   "filename": "pool/main/n/nettle/libhogweed6_3.7.3-1_amd64.deb",
+   "sha256": "6aab2e892cdb2dfba45707601bc6c3b19aa228f70ae5841017f14c3b0ca3d22f",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libicu67",
+   "version": "67.1-7+deb11u1",
+   "filename": "pool/updates/main/i/icu/libicu67_67.1-7+deb11u1_amd64.deb",
+   "sha256": "ecfff52234ff7c806073f42f1f1c7181f557fd2cd4e7313c8578aaf7e6c19146",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libidn11",
+   "version": "1.33-3",
+   "filename": "pool/main/libi/libidn/libidn11_1.33-3_amd64.deb",
+   "sha256": "0227af6e1e6d2aee6123f40ff8678e033ddf5165fcd8fa43a4851fd3832db5e2",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libidn2-0",
+   "version": "2.3.0-5",
+   "filename": "pool/main/libi/libidn2/libidn2-0_2.3.0-5_amd64.deb",
+   "sha256": "cb80cd769171537bafbb4a16c12ec427065795946b3415781bc9792e92d60b59",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "liblzma5",
+   "version": "5.2.5-2.1~deb11u2",
+   "filename": "pool/updates/main/x/xz-utils/liblzma5_5.2.5-2.1~deb11u2_amd64.deb",
+   "sha256": "6b6bacee48d637b86bb28e63a868831d2e7195926fc8bc4dcd060fd52e5e63d3",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libmatroska7",
+   "version": "1.6.2-1",
+   "filename": "pool/main/libm/libmatroska/libmatroska7_1.6.2-1_amd64.deb",
+   "sha256": "ed668cde8cf07858ca7070c7290b949c320aece42cacb9bc1637b62b408dba48",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libmfx1",
+   "version": "21.1.0-1",
+   "filename": "pool/main/i/intel-mediasdk/libmfx1_21.1.0-1_amd64.deb",
+   "sha256": "0303163e7fbdfb8e32b6322c6a7c32c01c2d4ad2035e4201b9cf375eeb0e5ef9",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libmount1",
+   "version": "2.36.1-8+deb11u2",
+   "filename": "pool/updates/main/u/util-linux/libmount1_2.36.1-8+deb11u2_amd64.deb",
+   "sha256": "43e68214dd58fefe97ec14b131285aadca94167cd7b8f7d765c60f93909eda6e",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libmp3lame0",
+   "version": "3.100-3",
+   "filename": "pool/main/l/lame/libmp3lame0_3.100-3_amd64.deb",
+   "sha256": "0931247b484e5e3444a3273c96d1e8b719325950610e6a018442843a0cdf56bc",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libmpg123-0",
+   "version": "1.26.4-1+deb11u1",
+   "filename": "pool/updates/main/m/mpg123/libmpg123-0_1.26.4-1+deb11u1_amd64.deb",
+   "sha256": "9e4aba002a62edbfe47d88bb672ccfd7f6243da829e105e20067aec80f796e62",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libnettle8",
+   "version": "3.7.3-1",
+   "filename": "pool/main/n/nettle/libnettle8_3.7.3-1_amd64.deb",
+   "sha256": "e4f8ec31ed14518b241eb7b423ad5ed3f4a4e8ac50aae72c9fd475c569582764",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libnuma1",
+   "version": "2.0.12-1+b1",
+   "filename": "pool/main/n/numactl/libnuma1_2.0.12-1+b1_amd64.deb",
+   "sha256": "5a0d21a96ec7a5d50e0c2352ac086dde7dd9cd6018f80f2a74ec6fd4dd47b4bf",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libogg0",
+   "version": "1.3.4-0.1",
+   "filename": "pool/main/libo/libogg/libogg0_1.3.4-0.1_amd64.deb",
+   "sha256": "008a385ccb755d85893bda7d3820408c1f92439ea112130d579025cadc0f58b1",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libopencore-amrnb0",
+   "version": "0.1.5-1",
+   "filename": "pool/main/o/opencore-amr/libopencore-amrnb0_0.1.5-1_amd64.deb",
+   "sha256": "798c77fb6cc44ff35d88b0113c37a01f40790a739b1b12dbd65a3c67f9b00422",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libopencore-amrwb0",
+   "version": "0.1.5-1",
+   "filename": "pool/main/o/opencore-amr/libopencore-amrwb0_0.1.5-1_amd64.deb",
+   "sha256": "7a13750aed7953d7c9230236d17b8bd560260b55a63583de099062952ccd8b1a",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libopenjp2-7",
+   "version": "2.4.0-3+deb11u3",
+   "filename": "pool/updates/main/o/openjpeg2/libopenjp2-7_2.4.0-3+deb11u3_amd64.deb",
+   "sha256": "7c10e5ef95bbdf3909790789b36849d7e68846682302087729cd1390a85513a7",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libopus0",
+   "version": "1.3.1-0.1",
+   "filename": "pool/main/o/opus/libopus0_1.3.1-0.1_amd64.deb",
+   "sha256": "f8249b9e88e01a2f8945ff3082d488b0b9470b25a1976ab409ed9aff118f9b6c",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libp11-kit0",
+   "version": "0.23.22-1",
+   "filename": "pool/main/p/p11-kit/libp11-kit0_0.23.22-1_amd64.deb",
+   "sha256": "bfef5f31ee1c730e56e16bb62cc5ff8372185106c75bf1ed1756c96703019457",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libpango-1.0-0",
+   "version": "1.46.2-3",
+   "filename": "pool/main/p/pango1.0/libpango-1.0-0_1.46.2-3_amd64.deb",
+   "sha256": "cfb3079a7397cc7d50eabe28ea70ce15ba371c84efafd8f8529ee047e667f523",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libpangocairo-1.0-0",
+   "version": "1.46.2-3",
+   "filename": "pool/main/p/pango1.0/libpangocairo-1.0-0_1.46.2-3_amd64.deb",
+   "sha256": "f0489372e4bcb153d750934eb3cddd9104bc3a46d564aa10bef320ba89681d37",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libpangoft2-1.0-0",
+   "version": "1.46.2-3",
+   "filename": "pool/main/p/pango1.0/libpangoft2-1.0-0_1.46.2-3_amd64.deb",
+   "sha256": "78067d7222459902e22da6b4c1ab8ee84940752d25a5f3dea1a43f846a8562e3",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libpcre2-8-0",
+   "version": "10.36-2+deb11u1",
+   "filename": "pool/main/p/pcre2/libpcre2-8-0_10.36-2+deb11u1_amd64.deb",
+   "sha256": "ee192c8d22624eb9d0a2ae95056bad7fb371e5abc17e23e16b1de3ddb17a1064",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libpcre3",
+   "version": "2:8.39-13",
+   "filename": "pool/main/p/pcre3/libpcre3_8.39-13_amd64.deb",
+   "sha256": "48efcf2348967c211cd9408539edf7ec3fa9d800b33041f6511ccaecc1ffa9d0",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libpixman-1-0",
+   "version": "0.40.0-1.1~deb11u1",
+   "filename": "pool/updates/main/p/pixman/libpixman-1-0_0.40.0-1.1~deb11u1_amd64.deb",
+   "sha256": "1d0b392aec96fc3dc9c9cffa1241f4abfa7be0282f3451fce72492a934477c3e",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libpng16-16",
+   "version": "1.6.37-3+deb11u4",
+   "filename": "pool/updates/main/libp/libpng1.6/libpng16-16_1.6.37-3+deb11u4_amd64.deb",
+   "sha256": "810c4e85476d834a93eadfe4709f42d29969d63d64f0ce1668db131798662a5f",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "librsvg2-2",
+   "version": "2.50.3+dfsg-1+deb11u1",
+   "filename": "pool/updates/main/libr/librsvg/librsvg2-2_2.50.3+dfsg-1+deb11u1_amd64.deb",
+   "sha256": "000ecca371e2ad5d045ce9407fa4d190ce5b609bb03e663a69b5888dc751e813",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libsamplerate0",
+   "version": "0.2.1+ds0-1",
+   "filename": "pool/main/libs/libsamplerate/libsamplerate0_0.2.1+ds0-1_amd64.deb",
+   "sha256": "be57259ee0a160557a9492ca001c6cfbd816af661409673ef431465a728bb746",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libselinux1",
+   "version": "3.1-3",
+   "filename": "pool/main/libs/libselinux/libselinux1_3.1-3_amd64.deb",
+   "sha256": "339f5ede10500c16dd7192d73169c31c4b27ab12130347275f23044ec8c7d897",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libshine3",
+   "version": "3.1.1-2",
+   "filename": "pool/main/s/shine/libshine3_3.1.1-2_amd64.deb",
+   "sha256": "6b09f0d577f515feffc071048218a26cdde5346d6e2661f861009897db0204d2",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libsnappy1v5",
+   "version": "1.1.8-1",
+   "filename": "pool/main/s/snappy/libsnappy1v5_1.1.8-1_amd64.deb",
+   "sha256": "7e34c4e1e3b85c51ed302af50d30d6ef88889d87e310d50dde2ad31dbae3f606",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libsoxr0",
+   "version": "0.1.3-4",
+   "filename": "pool/main/libs/libsoxr/libsoxr0_0.1.3-4_amd64.deb",
+   "sha256": "73a9f1a290da86562333430517c3f44282f17fcbeefcc2ba7f8abbc2e686f6f3",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libspeex1",
+   "version": "1.2~rc1.2-1.1",
+   "filename": "pool/main/s/speex/libspeex1_1.2~rc1.2-1.1_amd64.deb",
+   "sha256": "1e5eafc996486d89891897ac3bf0b947dacb5c211514222439b74bcaab6b95ea",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libspeexdsp1",
+   "version": "1.2~rc1.2-1.1",
+   "filename": "pool/main/s/speex/libspeexdsp1_1.2~rc1.2-1.1_amd64.deb",
+   "sha256": "c94cca517fc941343894b7b3d8c1469be14162458257724f383384193e97cfb9",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libswresample3",
+   "version": "7:4.3.9-0+deb11u2",
+   "filename": "pool/updates/main/f/ffmpeg/libswresample3_4.3.9-0+deb11u2_amd64.deb",
+   "sha256": "0d3d5335258389e5893a60d27c10814ee85ac94f000538727719ba202447934f",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libswscale5",
+   "version": "7:4.3.9-0+deb11u2",
+   "filename": "pool/updates/main/f/ffmpeg/libswscale5_4.3.9-0+deb11u2_amd64.deb",
+   "sha256": "7b0744ba9b881ec3291393b7999c3f2be010c90dee772f59034c7fb1a3ee5737",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libtasn1-6",
+   "version": "4.16.0-2+deb11u2",
+   "filename": "pool/updates/main/libt/libtasn1-6/libtasn1-6_4.16.0-2+deb11u2_amd64.deb",
+   "sha256": "7f9b6b8fb61e299d40e6755b9bf296dcf061cf6ce60633ecb035d4c2f6ede464",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libthai0",
+   "version": "0.1.28-3",
+   "filename": "pool/main/libt/libthai/libthai0_0.1.28-3_amd64.deb",
+   "sha256": "446e2b6e8e8a0f5f6c0de0a40c2aa4e1c2cf806efc450c37f5358c7ff1092d6a",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libtheora0",
+   "version": "1.1.1+dfsg.1-15",
+   "filename": "pool/main/libt/libtheora/libtheora0_1.1.1+dfsg.1-15_amd64.deb",
+   "sha256": "ca02e9d81aac51287601f7886db67f746fff83a8b744afc4647c34a09881aae2",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libtwolame0",
+   "version": "0.4.0-2",
+   "filename": "pool/main/t/twolame/libtwolame0_0.4.0-2_amd64.deb",
+   "sha256": "279802de79d682a671cdb11295abb5cd2d21da5bee6ceefa44324c70a29365b1",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libunistring2",
+   "version": "0.9.10-4",
+   "filename": "pool/main/libu/libunistring/libunistring2_0.9.10-4_amd64.deb",
+   "sha256": "654433ad02d3a8b05c1683c6c29a224500bf343039c34dcec4e5e9515345e3d4",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libuuid1",
+   "version": "2.36.1-8+deb11u2",
+   "filename": "pool/updates/main/u/util-linux/libuuid1_2.36.1-8+deb11u2_amd64.deb",
+   "sha256": "60d982ddfbc6f3cba122b26a887bec00722247e6c657968704daf93d93f5afe3",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libva-drm2",
+   "version": "2.10.0-1",
+   "filename": "pool/main/libv/libva/libva-drm2_2.10.0-1_amd64.deb",
+   "sha256": "b705c4186947d6c90682d5fcf777ba267d93058b1b50b541c29f8421f14782f5",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libva-x11-2",
+   "version": "2.10.0-1",
+   "filename": "pool/main/libv/libva/libva-x11-2_2.10.0-1_amd64.deb",
+   "sha256": "a51c8da767b49d78cd037b9da72eb26aff1f5a9cc2bc91b5eca4931d8d5649b0",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libva2",
+   "version": "2.10.0-1",
+   "filename": "pool/main/libv/libva/libva2_2.10.0-1_amd64.deb",
+   "sha256": "d0ffc213203186c84facb57463fe120a12d75c5a2fc360a469bd42c8c349f53a",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libvdpau1",
+   "version": "1.4-3",
+   "filename": "pool/main/libv/libvdpau/libvdpau1_1.4-3_amd64.deb",
+   "sha256": "056cf72eb36a22f462ce99caa7a7a97e1b5e54af23478192d25d4b007e8056c9",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libvlc5",
+   "version": "3.0.23-0+deb11u1",
+   "filename": "pool/updates/main/v/vlc/libvlc5_3.0.23-0+deb11u1_amd64.deb",
+   "sha256": "c09cf4fe4549f3dd6a00d808ead5468f2e9afd667dcf81ee1597a80f6abc010d",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libvlccore9",
+   "version": "3.0.23-0+deb11u1",
+   "filename": "pool/updates/main/v/vlc/libvlccore9_3.0.23-0+deb11u1_amd64.deb",
+   "sha256": "451b332068488b62d8187e5f614dc386a4d9497f60f2bc7a663187ffb59ea7b5",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libvo-amrwbenc0",
+   "version": "0.1.3-2",
+   "filename": "pool/main/v/vo-amrwbenc/libvo-amrwbenc0_0.1.3-2_amd64.deb",
+   "sha256": "815f2faad7f72ae6e405a7a33974a545babd194633263a7e63e02bbadff162ad",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libvorbis0a",
+   "version": "1.3.7-1",
+   "filename": "pool/main/libv/libvorbis/libvorbis0a_1.3.7-1_amd64.deb",
+   "sha256": "01c14f9d1109650077a4c5c337c285476a6932d4d448f5a190c2b845724dbf21",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libvorbisenc2",
+   "version": "1.3.7-1",
+   "filename": "pool/main/libv/libvorbis/libvorbisenc2_1.3.7-1_amd64.deb",
+   "sha256": "75dd4d6f904c7db82f5112e60d8efea9e81dfedf94e970c5da7af2b3d81643c0",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libvpx6",
+   "version": "1.9.0-1+deb11u5",
+   "filename": "pool/updates/main/libv/libvpx/libvpx6_1.9.0-1+deb11u5_amd64.deb",
+   "sha256": "5d7cd7363f8c3c02bef9026625466aa2b6a7e83dd5d67cf2c89ac639670b2667",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libwavpack1",
+   "version": "5.4.0-1",
+   "filename": "pool/main/w/wavpack/libwavpack1_5.4.0-1_amd64.deb",
+   "sha256": "51e52731f4a403bd7c11d93bc9c1ded3c02772cd0972c85641f3c555c215c400",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libwebp6",
+   "version": "0.6.1-2.1+deb11u2",
+   "filename": "pool/updates/main/libw/libwebp/libwebp6_0.6.1-2.1+deb11u2_amd64.deb",
+   "sha256": "8abc2b1ca77a458bbbcdeb6af5d85316260977370fa2518d017222b3584d9653",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libwebpmux3",
+   "version": "0.6.1-2.1+deb11u2",
+   "filename": "pool/updates/main/libw/libwebp/libwebpmux3_0.6.1-2.1+deb11u2_amd64.deb",
+   "sha256": "30954583ecba12e8715b7319c6c53f1196855dc1e1de89598fce2d7046306177",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libx264-160",
+   "version": "2:0.160.3011+gitcde9a93-2.1",
+   "filename": "pool/main/x/x264/libx264-160_0.160.3011+gitcde9a93-2.1_amd64.deb",
+   "sha256": "12c940c9755d26f73c225641f4d28aadcf55aeae211e933972e00ebfd42c700d",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libx265-192",
+   "version": "3.4-2",
+   "filename": "pool/main/x/x265/libx265-192_3.4-2_amd64.deb",
+   "sha256": "3ebd02002d226aef70e614676774f0c0828d21b22c0743af3b277865e05fcfe7",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libxml2",
+   "version": "2.9.10+dfsg-6.7+deb11u10",
+   "filename": "pool/updates/main/libx/libxml2/libxml2_2.9.10+dfsg-6.7+deb11u10_amd64.deb",
+   "sha256": "49cbe78b1d76b75a47824637507d7847c21203a1bf649e183aaace1de9cc836c",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "libxvidcore4",
+   "version": "2:1.3.7-1",
+   "filename": "pool/main/x/xvidcore/libxvidcore4_1.3.7-1_amd64.deb",
+   "sha256": "048e4d456992c7f593564e8ad1cecfc4be0464bfb1fc7a8908a643d59d9fbe81",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libzvbi0",
+   "version": "0.2.35-18+deb11u1",
+   "filename": "pool/updates/main/z/zvbi/libzvbi0_0.2.35-18+deb11u1_amd64.deb",
+   "sha256": "a0cde0b16243b366c83519ffbd5b32726061e214cdae914eaebbc46ed03038eb",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "ocl-icd-libopencl1",
+   "version": "2.2.14-2",
+   "filename": "pool/main/o/ocl-icd/ocl-icd-libopencl1_2.2.14-2_amd64.deb",
+   "sha256": "fb5624009f0f8015eef1d28c4f88046abc72f093a4a508894f5c043b3e16bcef",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "vlc-plugin-base",
+   "version": "3.0.23-0+deb11u1",
+   "filename": "pool/updates/main/v/vlc/vlc-plugin-base_3.0.23-0+deb11u1_amd64.deb",
+   "sha256": "4cc1d5f88dd5b7d8d791e8fc13adf5280771bf9f328ae4dafe2c70ae617e87d3",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  },
+  {
+   "name": "vlc-plugin-video-output",
+   "version": "3.0.23-0+deb11u1",
+   "filename": "pool/updates/main/v/vlc/vlc-plugin-video-output_3.0.23-0+deb11u1_amd64.deb",
+   "sha256": "97fe3387857d04df3e5ace960d05a7104364da78092deebc2297b1d50f4f01de",
+   "bases": [
+    "https://security.debian.org/debian-security",
+    "https://archive.debian.org/debian-security"
+   ]
+  }
+ ]
+}
