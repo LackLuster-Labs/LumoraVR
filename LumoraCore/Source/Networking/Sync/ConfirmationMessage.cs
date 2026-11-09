@@ -6,7 +6,7 @@ using Lumora.Nexus.Transport;
 
 namespace Lumora.Core.Networking.Sync;
 
-// Carries full state for conflicting elements.
+// carries full state for the conflicting elements
 public class ConfirmationMessage : BinaryMessageBatch
 {
     public override MessageType MessageType => MessageType.Confirmation;

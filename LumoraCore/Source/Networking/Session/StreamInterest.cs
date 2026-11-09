@@ -9,29 +9,15 @@ using Lumora.Nexus.Transport;
 
 namespace Lumora.Core.Networking.Session;
 
-// HOW OFTEN EACH PERSON NEEDS EACH OTHER PERSON'S TRACKING.
-//
-// Every head, hand and body sample went to everyone at the sender's full rate, so a room of thirty cost the host
-// thirty times twenty-nine streams a tick to pass on, most of them to somebody at the far end of the room or
-// looking the other way. Now a sample goes to a receiver only as often as that receiver can see the difference:
-// every one within ten metres in front of it (and anyone within arm's reach), thirty a second out to twenty-five,
-// fifteen out to fifty, eight past that or behind it. The receiver plays them back smoothly (ValueStream), so a
-// body sent less often still moves every frame.
-//
-// The host thins what it passes on per receiver, and its own samples the same way. A guest sends its own only as
-// often as the person who needs it most, the host included. Only groups made of nothing but absolute samples (body
-// tracking, and the face and fingers, which go out in a group of their own for this) are thinned: voice and
-// anything else that sends when it has something are never touched, so what is said, and who may say it, is
-// exactly as before. Time is the sender's own, so a sender already sending
-// less is thinned by the clock and never by counting messages. -xlinka
+// host thins per receiver, its own samples too. a guest sends at its neediest receivers rate, host included
+// only all-absolute groups thin like body, face, fingers, voice never. by sender clock, never message count -xlinka
 internal sealed class StreamInterest
 {
-    // The group the face and fingers go out in, apart from the voice in the default group, so they can be thinned.
     internal const string PoseGroup = "Pose";
 
     private const float InViewCos = 0.17f;   // 80 degrees, as AvatarViewLod
     private const float AlwaysNear = 3f;
-    // A sample is due once this share of its spacing has passed, so a steady sender is never skipped for jitter.
+    // a sample is due after 85% of its spacing, so jitter never skips a steady sender
     private const double Slack = 0.85;
 
     private struct View
@@ -42,12 +28,11 @@ internal sealed class StreamInterest
 
     private readonly World _world;
     private readonly Dictionary<User, View> _views = new();
-    // A camera somebody runs is a second pair of eyes for them: what it films goes onto a screen, a stream or the
-    // desktop window, so the people in front of it need their full rate whatever way its operator's head faces.
+    // operated camera counts as a second view, footage goes to a screen, stream or desktop window
+    // so users in frame keep full rate whatever the operators head faces
     private readonly Dictionary<User, View> _cameras = new();
     private readonly List<User> _users = new();
     private ulong _viewsTick = ulong.MaxValue;
-    private readonly Dictionary<(ulong Owner, ushort Group, IConnection Target), double> _sent = new();
     private readonly Dictionary<(ulong Owner, ushort Group), (uint Version, Kind Kind)> _groups = new();
 
     private enum Kind : byte
@@ -55,24 +40,272 @@ internal sealed class StreamInterest
         Kept,
         Body,
         Face,
+        Voice,
     }
     private readonly Dictionary<ushort, double> _ownSent = new();
-    private readonly List<(ulong, ushort, IConnection)> _stale = new();
     private ulong _prunedTick;
 
-    // Receivers left out of a sample they were not due, and given one, since the session began.
+    // cache each receivers lookup state once per sync tick before judging every stream sample - xlinka
+    private sealed class Receiver
+    {
+        public User User = null!;
+        public int Seat = -1;
+        public bool Camera;
+        public ulong Tick;
+        public readonly Dictionary<(ulong Owner, ushort Group), double> Sent = new();
+        public readonly Dictionary<ulong, double> Heard = new();
+    }
+
+    private readonly Dictionary<IConnection, Receiver> _receivers = new();
+    private readonly List<IConnection> _links = new();
+    private readonly List<IConnection> _goneLinks = new();
+    private ulong _receiversTick = ulong.MaxValue;
+    private readonly Receiver _here = new();
+
+    private void RefreshReceivers(SessionConnectionManager connections)
+    {
+        ulong tick = _viewsTick;
+        if (tick == _receiversTick)
+            return;
+        _receiversTick = tick;
+        connections.CopyAllConnections(_links);
+        foreach (var link in _links)
+        {
+            if (!connections.TryGetUser(link, out var user) || user == null)
+                continue;
+            if (!_receivers.TryGetValue(link, out var receiver))
+                _receivers[link] = receiver = new Receiver();
+            Place(receiver, user, tick);
+        }
+        _links.Clear();
+        foreach (var (link, receiver) in _receivers)
+        {
+            if (receiver.Tick != tick)
+                _goneLinks.Add(link);
+        }
+        foreach (var link in _goneLinks)
+            _receivers.Remove(link);
+        _goneLinks.Clear();
+        if (_world.LocalUser is { } self)
+            Place(_here, self, tick);
+    }
+
+    private void Place(Receiver receiver, User user, ulong tick)
+    {
+        if (!ReferenceEquals(receiver.User, user))
+        {
+            receiver.Sent.Clear();
+            receiver.Heard.Clear();
+        }
+        receiver.User = user;
+        receiver.Seat = _seat.TryGetValue(user, out int seat) ? seat : -1;
+        receiver.Camera = _cameras.ContainsKey(user);
+        receiver.Tick = tick;
+    }
+
+    // CROWDS
+    // past the nearest eight a receiver gets people by rank whatever the distance. nobody watches sixty bodies at
+    // full
+    // rate and sixty full-rate bodies to each of sixty people absolutely flattens the hosts upload. behind the
+    // receiver counts double. arrivals are smoothed so a lower rate plays late not jerky -xlinka
+    private const int FullRateRanks = 8;
+    private readonly Dictionary<User, int> _seat = new();
+    private readonly List<View> _seen = new();
+    private int[] _rank = System.Array.Empty<int>();
+    private float[] _keys = System.Array.Empty<float>();
+    private int[] _order = System.Array.Empty<int>();
+    private int _ranked;
+
+    private static float CrowdSpacing(int rank, Kind kind)
+    {
+        if (rank < FullRateRanks)
+            return 0f;
+        if (kind == Kind.Face)
+            return rank < 16 ? 1f / 10f : rank < 32 ? 1f / 6f : 1f / 4f;
+        return rank < 16 ? 1f / 30f : rank < 32 ? 1f / 15f : 1f / 10f;
+    }
+
+    private void RankViews()
+    {
+        int n = _seen.Count;
+        _ranked = 0;
+        if (n <= FullRateRanks + 1)
+            return;
+        if (_rank.Length < n * n)
+            _rank = new int[n * n];
+        if (_keys.Length < n)
+        {
+            _keys = new float[n];
+            _order = new int[n];
+        }
+        for (int r = 0; r < n; r++)
+        {
+            var receiver = _seen[r];
+            int m = 0;
+            for (int o = 0; o < n; o++)
+            {
+                if (o == r)
+                    continue;
+                var toward = _seen[o].Head - receiver.Head;
+                float distance = toward.Length;
+                float key = distance;
+                if (distance > AlwaysNear && float3.Dot(receiver.Forward, toward / distance) <= InViewCos)
+                    key *= 2f;
+                _keys[m] = key;
+                _order[m] = o;
+                m++;
+            }
+            System.Array.Sort(_keys, _order, 0, m);
+            int row = r * n;
+            _rank[row + r] = 0;
+            for (int k = 0; k < m; k++)
+                _rank[row + _order[k]] = k;
+        }
+        _ranked = n;
+    }
+
+    // by distance and view first, then by rank in the crowd
+    private float SpacingFor(in View ownerView, int ownerSeat, Receiver receiver, Kind kind)
+    {
+        var head = _seen[receiver.Seat];
+        float spacing = Spacing(ownerView, head, kind);
+        // footage from an operated camera keeps the plain distance rule, its frame isnt the operators crowd
+        if (receiver.Camera)
+        {
+            if (spacing > 0f && _cameras.TryGetValue(receiver.User, out var camera))
+                spacing = System.Math.Min(spacing, Spacing(ownerView, camera, kind));
+            return spacing;
+        }
+        if (_ranked > 0 && ownerSeat >= 0)
+            spacing = System.Math.Max(spacing, CrowdSpacing(_rank[receiver.Seat * _ranked + ownerSeat], kind));
+        return spacing;
+    }
+
+    // cap nearest audible talkers with hysteresis for active speech
+    // broadcasts bypass the cap and whispers remain range-limited - xlinka
+    private const int HeardVoices = 12;
+    private const double TalkingSeconds = 0.5;
+    private const double SpurtSeconds = 0.3;
+    private const float WhisperReach = 2f;
+    private readonly Dictionary<User, double> _voiceAt = new();
+    private readonly List<(int Seat, float Scale)> _talkers = new();
+    private float[] _reach = System.Array.Empty<float>();
+    private float[] _talkScratch = System.Array.Empty<float>();
+    private bool _reachActive;
+
+    public long VoicesHeld { get; private set; }
+
+    private static double Clock => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+
+    private static float VoiceScale(User user) => user.voiceMode.Value switch
+    {
+        Audio.VoiceMode.Broadcast => 0f,
+        Audio.VoiceMode.Shout => 1f / 3f,
+        _ => 1f,
+    };
+
+    // once a sync tick, each receiver's hearing reach is the distance of its nearest dozen talking
+    private void ReachVoices()
+    {
+        double now = Clock;
+        _talkers.Clear();
+        foreach (var (user, at) in _voiceAt)
+        {
+            if (now - at < TalkingSeconds && _seat.TryGetValue(user, out int seat))
+                _talkers.Add((seat, VoiceScale(user)));
+        }
+        _reachActive = _talkers.Count > HeardVoices;
+        if (!_reachActive)
+            return;
+        int n = _seen.Count;
+        if (_reach.Length < n)
+            _reach = new float[n];
+        if (_talkScratch.Length < _talkers.Count)
+            _talkScratch = new float[_talkers.Count];
+        for (int r = 0; r < n; r++)
+        {
+            int m = 0;
+            foreach (var (seat, scale) in _talkers)
+            {
+                if (seat == r)
+                    continue;
+                _talkScratch[m++] = (_seen[seat].Head - _seen[r].Head).Length * scale;
+            }
+            if (m <= HeardVoices)
+            {
+                _reach[r] = float.PositiveInfinity;
+                continue;
+            }
+            System.Array.Sort(_talkScratch, 0, m);
+            _reach[r] = _talkScratch[HeardVoices - 1];
+        }
+    }
+
+    private void PickListeners(StreamMessage message, User owner, in View ownerView)
+    {
+        double now = Clock;
+        _voiceAt[owner] = now;
+        var mode = owner.voiceMode.Value;
+        float scale = VoiceScale(owner);
+        var targets = message.Targets;
+        for (int i = targets.Count - 1; i >= 0; i--)
+        {
+            if (!_receivers.TryGetValue(targets[i], out var receiver) || Hears(message.UserID, receiver, ownerView, mode, scale, now))
+                continue;
+            targets.RemoveAt(i);
+            VoicesHeld++;
+        }
+        // host voice decode follows the same rule, what it wouldn't send itself it doesn't decode
+        if (_here.User != null && !ReferenceEquals(_here.User, owner) && VoiceOf(owner) is { } voice)
+            voice.Heard = Hears(message.UserID, _here, ownerView, mode, scale, now);
+    }
+
+    private bool Hears(ulong ownerId, Receiver receiver, in View ownerView, Audio.VoiceMode mode, float scale, double now)
+    {
+        if (mode == Audio.VoiceMode.Broadcast || receiver.Seat < 0)
+            return true;
+        float distance = (ownerView.Head - _seen[receiver.Seat].Head).Length;
+        bool heard;
+        if (mode == Audio.VoiceMode.Whisper)
+            heard = distance <= WhisperReach;
+        else if (!_reachActive)
+            heard = true;
+        else
+        {
+            float reach = _reach[receiver.Seat];
+            float near = distance * scale;
+            bool playing = receiver.Heard.TryGetValue(ownerId, out double last) && now - last < SpurtSeconds;
+            heard = near <= reach || (playing && near <= reach * 1.5f);
+        }
+        // stamp it even when every voice is heard, so a voice already playing keeps going once the room passes the cap
+        if (heard)
+            receiver.Heard[ownerId] = now;
+        return heard;
+    }
+
+    private readonly Dictionary<User, OpusStream> _voices = new();
+
+    private OpusStream? VoiceOf(User owner)
+    {
+        if (_voices.TryGetValue(owner, out var voice) && !voice.IsDestroyed)
+            return voice;
+        voice = owner.GetStream<OpusStream>(s => s.Name == Components.UserRoot.VoiceStreamName);
+        if (voice != null)
+            _voices[owner] = voice;
+        return voice;
+    }
+
     public long Skipped { get; private set; }
     public long Passed { get; private set; }
 
-    // What the stream samples handed out here weigh, sent and left out, roughly as they go on the wire.
     public long SentBytes { get; private set; }
     public long SkippedBytes { get; private set; }
     private const int HeaderBytes = 24;
 
     public StreamInterest(World world) => _world = world;
 
-    // Seconds between samples a receiver needs of somebody's tracking; 0 is every one. Fingers, eyes and mouth are
-    // a few pixels long before the body is: past five metres they ease off, and behind the viewer they barely move.
+    // seconds between tracking samples for a receiver, 0 = every one. fingers, eyes, mouth shrink to pixels first so
+    // ease off past 5 m and barely update behind the viewer
     private static float Spacing(in View owner, in View receiver, Kind kind)
     {
         var toward = owner.Head - receiver.Head;
@@ -91,7 +324,7 @@ internal sealed class StreamInterest
         return distance < 10f ? 1f / 20f : 1f / 8f;
     }
 
-    // What a receiver needs of an owner: by its head, or by its camera when that sees more.
+    // spacing for a receiver from its head, or its camera when that needs more
     private float Need(in View owner, User receiver, in View head, Kind kind)
     {
         float spacing = Spacing(owner, head, kind);
@@ -100,7 +333,7 @@ internal sealed class StreamInterest
         return spacing;
     }
 
-    // Once a sync tick, from the tracked heads (the sync thread holds the data model lock here).
+    // once a sync tick from the tracked heads, sync thread holds the data model lock here
     private void RefreshViews()
     {
         ulong tick = _world.SyncTick;
@@ -108,6 +341,8 @@ internal sealed class StreamInterest
             return;
         _viewsTick = tick;
         _views.Clear();
+        _seat.Clear();
+        _seen.Clear();
         _users.Clear();
         _world.GetAllUsers(_users);
         foreach (var user in _users)
@@ -115,7 +350,10 @@ internal sealed class StreamInterest
             var head = user?.Root?.HeadSlot;
             if (user == null || head == null || head.IsDestroyed)
                 continue;
-            _views[user] = new View { Head = head.GlobalPosition, Forward = head.GlobalRotation * float3.Backward };
+            var view = new View { Head = head.GlobalPosition, Forward = head.GlobalRotation * float3.Backward };
+            _views[user] = view;
+            _seat[user] = _seen.Count;
+            _seen.Add(view);
         }
         _users.Clear();
         _cameras.Clear();
@@ -125,10 +363,18 @@ internal sealed class StreamInterest
                 continue;
             _cameras[op] = new View { Head = body.GlobalPosition, Forward = body.GlobalRotation * float3.Backward };
         }
+        // only the host ranks what it relays, a guest just needs how often to send its own
+        _ranked = 0;
+        _reachActive = false;
+        if (_world.IsAuthority)
+        {
+            RankViews();
+            ReachVoices();
+        }
     }
 
-    // Only groups of absolute samples are ever thinned: any sample may then be left out and the next stands on its
-    // own. A group holding any array or flag is the face and fingers, the rest is the body.
+    // only all-absolute groups thin, any sample can be skipped since the next doesn't depend on it.
+    // a group with any array or flag is face/fingers, the rest is body
     private Kind Classify(User owner, ushort group)
     {
         var key = ((ulong)owner.ReferenceID, group);
@@ -137,7 +383,11 @@ internal sealed class StreamInterest
             return known.Kind;
         var kind = Kind.Kept;
         var streams = owner.StreamGroupManager?.GetGroup(group)?.Streams;
-        if (streams != null && streams.Count > 0)
+        if (streams != null && streams.Count == 1 && streams[0] is OpusStream { Name: Components.UserRoot.VoiceStreamName })
+        {
+            kind = Kind.Voice;
+        }
+        else if (streams != null && streams.Count > 0)
         {
             kind = Kind.Body;
             foreach (var stream in streams)
@@ -149,7 +399,7 @@ internal sealed class StreamInterest
                     Float3ValueStream f => f.Encoding != ValueEncoding.Delta,
                     FloatQValueStream q => q.Encoding != ValueEncoding.Delta,
                     BoolValueStream => true,
-                    // Arrays always go out whole, quantized or not.
+                    // arrays always go out whole, quantized or not
                     FloatQArrayValueStream or Float3ArrayValueStream or FloatArrayValueStream => true,
                     _ => false,
                 };
@@ -164,14 +414,14 @@ internal sealed class StreamInterest
         return kind;
     }
 
-    // A receiver whose link is behind gets bodies at most this often, faces and fingers at most that, whatever its
-    // view: on a thin link the samples it would have had queue in front of the world's changes and arrive late
-    // anyway, and played back smoothly the fewer still move. Voice is never thinned. -xlinka
+    // receiver on a behind link gets bodies at most 15/s, face and fingers at most 5/s, whatever its view
+    // on a thin link those samples queue in front of world changes and arrive late anyway, fewer still play back
+    // smooth. voice never thins -xlinka
     private const float BehindBodySpacing = 1f / 15f;
     private const float BehindFaceSpacing = 1f / 5f;
 
-    // AUTHORITY: takes out of a sample's targets every receiver it is not due for yet. For a relayed sample the
-    // owner is the guest who sent it, for the host's own the host's user. behind: whether a receiver's link is behind.
+    // AUTHORITY. drops every receiver the sample isnt due for yet from its targets
+    // owner is the sending guest for a relayed sample, the hosts user for its own. behind = is the receivers link behind
     public void ThinTargets(StreamMessage message, User owner, SessionConnectionManager connections, System.Func<IConnection, bool>? behind = null)
     {
         long weight = message.GetData().Length + HeaderBytes;
@@ -181,29 +431,71 @@ internal sealed class StreamInterest
         SkippedBytes += weight * (before - message.Targets.Count);
     }
 
+    // AUTHORITY. is the hosts own copy of a guests sample due, same rule as relay receivers
+    // applying all sixty bodies at full rate under the data model lock properly stalls the hosts world update -xlinka
+    public bool DueHere(StreamMessage message, User owner)
+    {
+        if (_here.User == null || owner == null || ReferenceEquals(_here.User, owner) || _here.Tick != _viewsTick || _here.Seat < 0)
+            return true;
+        var kind = Classify(owner, message.StreamGroup);
+        if (kind == Kind.Kept || kind == Kind.Voice || !_seat.TryGetValue(owner, out int ownerSeat))
+            return true;
+        float spacing = SpacingFor(_seen[ownerSeat], ownerSeat, _here, kind);
+        return Due(_here, message, spacing, counted: false);
+    }
+
+    public long HereSkipped { get; private set; }
+
+    private bool Due(Receiver receiver, StreamMessage message, float spacing, bool counted)
+    {
+        var key = (message.UserID, message.StreamGroup);
+        double time = message.StreamTime;
+        // older than the last sent is stale for a thinned receiver, otherwise a clock running backwards gets every sample
+        // through the thinning
+        if (spacing > 0f && receiver.Sent.TryGetValue(key, out double last) && (time < last || time - last < spacing * Slack))
+        {
+            if (counted)
+                Skipped++;
+            else
+                HereSkipped++;
+            return false;
+        }
+        receiver.Sent[key] = time;
+        if (counted)
+            Passed++;
+        return true;
+    }
+
     private void Thin(StreamMessage message, User owner, SessionConnectionManager connections, System.Func<IConnection, bool>? behind)
     {
-        if (owner == null || message.Targets.Count == 0)
+        if (owner == null)
             return;
         var kind = Classify(owner, message.StreamGroup);
         if (kind == Kind.Kept)
             return;
         RefreshViews();
-        bool ownerSeen = _views.TryGetValue(owner, out var ownerView);
-        if (!ownerSeen && behind == null)
+        RefreshReceivers(connections);
+        Prune();
+        int ownerSeat = _seat.TryGetValue(owner, out int seat) ? seat : -1;
+        if (kind == Kind.Voice)
+        {
+            if (ownerSeat >= 0)
+                PickListeners(message, owner, _seen[ownerSeat]);
+            return;
+        }
+        if (ownerSeat < 0 && behind == null)
             return;
         var targets = message.Targets;
-        double time = message.StreamTime;
         for (int i = targets.Count - 1; i >= 0; i--)
         {
             var target = targets[i];
-            if (!connections.TryGetUser(target, out var receiver) || receiver == null)
+            if (!_receivers.TryGetValue(target, out var receiver))
                 continue;
             float spacing = 0f;
             bool judged = false;
-            if (ownerSeen && _views.TryGetValue(receiver, out var receiverView))
+            if (ownerSeat >= 0 && receiver.Seat >= 0)
             {
-                spacing = Need(ownerView, receiver, receiverView, kind);
+                spacing = SpacingFor(_seen[ownerSeat], ownerSeat, receiver, kind);
                 judged = true;
             }
             if (behind != null && behind(target))
@@ -213,26 +505,18 @@ internal sealed class StreamInterest
             }
             if (!judged)
                 continue;
-            var key = (message.UserID, message.StreamGroup, target);
-            if (spacing > 0f && _sent.TryGetValue(key, out double last) && time >= last && time - last < spacing * Slack)
-            {
+            if (!Due(receiver, message, spacing, counted: true))
                 targets.RemoveAt(i);
-                Skipped++;
-                continue;
-            }
-            _sent[key] = time;
-            Passed++;
         }
-        Prune(connections);
     }
 
-    // A GUEST'S OWN: whether this group goes to the host this tick, at the rate the one who needs it most needs.
+    // A GUEST'S OWN, does this group go to the host this tick at the neediest receivers rate
     public bool OwnDue(User self, ushort group, double time)
     {
         if (self == null)
             return true;
         var kind = Classify(self, group);
-        if (kind == Kind.Kept)
+        if (kind == Kind.Kept || kind == Kind.Voice)
             return true;
         RefreshViews();
         if (!_views.TryGetValue(self, out var own))
@@ -258,21 +542,62 @@ internal sealed class StreamInterest
         return true;
     }
 
-    // Now and then, forget receivers that have gone.
-    private void Prune(SessionConnectionManager connections)
+    private void Prune()
     {
         ulong tick = _world.SyncTick;
         if (tick - _prunedTick < 600)
             return;
         _prunedTick = tick;
-        _stale.Clear();
-        foreach (var key in _sent.Keys)
+        double now = Clock;
+        _present.Clear();
+        foreach (var user in _seat.Keys)
+            _present.Add((ulong)user.ReferenceID);
+        PruneSent(_here);
+        foreach (var receiver in _receivers.Values)
+            PruneSent(receiver);
+        _staleTalkers.Clear();
+        foreach (var (user, at) in _voiceAt)
         {
-            if (!connections.TryGetUser(key.Target, out _))
-                _stale.Add(key);
+            if (now - at > 10.0 || user.IsDisposed)
+                _staleTalkers.Add(user);
         }
-        foreach (var key in _stale)
-            _sent.Remove(key);
-        _stale.Clear();
+        foreach (var user in _staleTalkers)
+            _voiceAt.Remove(user);
+        _staleTalkers.Clear();
+        foreach (var (user, voice) in _voices)
+        {
+            if (user.IsDisposed || voice.IsDestroyed)
+                _staleTalkers.Add(user);
+        }
+        foreach (var user in _staleTalkers)
+            _voices.Remove(user);
+        _staleTalkers.Clear();
     }
+
+    private void PruneSent(Receiver receiver)
+    {
+        _staleSent.Clear();
+        foreach (var key in receiver.Sent.Keys)
+        {
+            if (!_present.Contains(key.Owner))
+                _staleSent.Add(key);
+        }
+        foreach (var key in _staleSent)
+            receiver.Sent.Remove(key);
+        _staleSent.Clear();
+        _staleOwners.Clear();
+        foreach (var owner in receiver.Heard.Keys)
+        {
+            if (!_present.Contains(owner))
+                _staleOwners.Add(owner);
+        }
+        foreach (var owner in _staleOwners)
+            receiver.Heard.Remove(owner);
+        _staleOwners.Clear();
+    }
+
+    private readonly HashSet<ulong> _present = new();
+    private readonly List<(ulong, ushort)> _staleSent = new();
+    private readonly List<ulong> _staleOwners = new();
+    private readonly List<User> _staleTalkers = new();
 }

@@ -9,10 +9,6 @@ using Lumora.Core.Management;
 
 namespace Lumora.Core.Networking.Session;
 
-// How an invite to a world gets someone past its door.
-//   Open    the door lets them in already (anyone with an account, or anyone on the LAN); nothing to arrange
-//   Grant   the door would refuse them, so the host puts the account on its book first
-//   Closed  this user may not invite here (Bar says why)
 public enum InviteWay
 {
     Open,
@@ -26,11 +22,10 @@ public enum InviteBar
     NoSession,
     Home,
     SignedOut,
-    // Private and LAN worlds: only the host lets anyone in, and only the host can list the world for it
     HostOnly,
-    // Friends and members-only worlds: the host and co-hosts
+    // Friends and members-only worlds, the host and co-hosts
     HostTeam,
-    // Friends+: the host, co-hosts and the host's friends, since the level is meant to take friends of friends
+    // Friends+ = the host, co-hosts and the hosts friends, since the level is meant to take friends of friends
     HostsFriends,
 }
 
@@ -47,7 +42,7 @@ public readonly struct InviteRight
     public readonly InviteBar Bar;
     // the asker is the host itself, so a grant goes straight onto the book
     public readonly bool ByHost;
-    // a world no directory lists: its host lists it, hidden, before the first invite can name it
+    // a world no directory lists, its host lists it hidden before the first invite can name it
     public readonly bool NeedsListing;
 
     public InviteRight(InviteWay way, InviteBar bar, bool byHost, bool needsListing)
@@ -63,29 +58,18 @@ public readonly struct InviteRight
     public static InviteRight No(InviteBar bar) => new(InviteWay.Closed, bar, false, false);
 }
 
-// INVITES, AS THE SESSION KNOWS THEM
-//
-// Who may invite is the host's rule, worked out the same way on every machine from the world's access level,
-// the inviter's role and, for Friends+, the host's friends list. An inviter's own machine works it out to know
-// what to offer; the host works it out again for every ask and acts only on its own answer.
-//
-// The way an ask reaches the host is the inviter's own User.InviteAsks record, which only that machine may
-// write. The host answers on its own user's InviteBook: the account, until when (wall clock, unix seconds), who
-// asked and which ask, granted or refused. The door (SessionConnectionManager) reads the book on the host and
-// nothing else, so a joiner can never talk its way in by claiming it was invited, and an account on the book
-// gets in only until its line runs out. -xlinka
+// host revalidates every invite and the join gate reads only its book using wall-clock expiry - xlinka
 public static class SessionInvites
 {
-    // matches the service's SocialLimits.InviteMinutes, so the card and the door run out together
+    // matches the services SocialLimits.InviteMinutes so the card and the door run out together
     public const int GrantMinutes = 60;
     public const int AskDepth = 8;
     public const int BookDepth = 64;
-    // grants one asker may hold at once; past this the host turns their asks down
     public const int AsksPerUser = 16;
     private const int RefusedSeconds = 120;
     private const int MaxIdLength = 64;
     private const int MaxRecordChars = BookDepth * (MaxIdLength * 2 + 40);
-    // the role's identifier; screens call it Co-host
+    // the roles identifier, screens call it Co-host
     public const string CoHostRole = "Admin";
     private const string NoOne = "-";
 
@@ -112,7 +96,7 @@ public static class SessionInvites
         var config = world.Configuration;
         var level = config?.AccessLevel.Value ?? World.WorldAccessLevel.Private;
         bool host = user.IsHost;
-        bool coHost = !host && string.Equals(world.DataModelPermissions?.GetRole(user)?.Name, CoHostRole, StringComparison.Ordinal);
+        bool coHost = !host && IsCoHost(world, user);
         switch (level)
         {
             case World.WorldAccessLevel.Anyone:
@@ -130,12 +114,20 @@ public static class SessionInvites
             case World.WorldAccessLevel.LAN:
                 return host ? new InviteRight(InviteWay.Open, InviteBar.None, true, true) : InviteRight.No(InviteBar.HostOnly);
             default:
-                // Private has a door: the host's book is the way past it
+                // Private has a door and the hosts book is the way past it
                 return host ? new InviteRight(InviteWay.Grant, InviteBar.None, true, true) : InviteRight.No(InviteBar.HostOnly);
         }
     }
 
-    // On the host, from its own friends list; on the user's own machine, from theirs (a friendship is both ways).
+    // Co-host or a role the host made to act like it
+    public static bool IsCoHost(World? world, User? user)
+    {
+        var permissions = world?.DataModelPermissions;
+        var role = user == null || permissions == null ? null : permissions.GetRole(user);
+        return role != null && !ReferenceEquals(role, permissions!.HostRole) && ReferenceEquals(role.ActsLike, permissions.AdminRole);
+    }
+
+    // on the host its own friends list, on a users own machine that users. a friendship goes both ways
     private static bool IsHostsFriend(World world, User user)
     {
         var social = Engine.Current?.Social;
@@ -165,8 +157,8 @@ public static class SessionInvites
 
     // THE INVITER'S SIDE
 
-    // Puts accountId on this machine's ask record and answers its number, 0 when it could not. Call on the
-    // world's own update. On the host it goes straight onto the book and answers as granted at once.
+    // adds accountId to this machines request record, returns its number, 0 on failure
+    // call on the worlds own update. on the host it goes straight onto the book, granted at once
     public static int Ask(World world, string accountId)
     {
         var user = world?.LocalUser;
@@ -189,7 +181,7 @@ public static class SessionInvites
         return number;
     }
 
-    // How the host answered ask `number` of this machine's user; -1 is the host's own and always granted.
+    // hosts reply to request `number` of this machines user, -1 is the hosts own and always granted
     public static InviteAnswer AnswerFor(World world, int number)
     {
         if (number == -1)
@@ -209,7 +201,6 @@ public static class SessionInvites
 
     // THE HOST'S SIDE
 
-    // Every ask on asker's record it has not answered yet, answered by the host's own rule for that user now.
     public static void TakeAsks(World world, User asker)
     {
         if (world == null || !world.IsAuthority || asker == null || asker.IsDestroyed || ReferenceEquals(asker, world.LocalUser))
@@ -231,7 +222,7 @@ public static class SessionInvites
         }
     }
 
-    // Host only. Puts accountId on the book until GrantMinutes from now, over any line it already had.
+    // host only. replaces any existing line for the account
     public static void Grant(World world, string accountId, string? by, int number)
         => Write(world, accountId, by, number, Now() + GrantMinutes * 60L, true);
 
@@ -250,7 +241,6 @@ public static class SessionInvites
         {
             if (line.Until <= now)
                 continue;
-            // a fresh grant replaces the account's old one; an answer to an ask replaces nothing else
             if (granted && line.Granted && string.Equals(line.AccountId, accountId, StringComparison.Ordinal))
                 continue;
             lines.Add(line);
@@ -268,7 +258,24 @@ public static class SessionInvites
         host.InviteBook.Value = text.ToString();
     }
 
-    // The door: whether the host's book lets accountId in right now. Host only.
+    // host only. every granted line for the account goes, a kick or a ban closes the door their invite opened
+    public static void Revoke(World? world, string? accountId)
+    {
+        var host = world?.LocalUser;
+        if (world == null || !world.IsAuthority || host == null || host.IsDestroyed || !IsId(accountId))
+            return;
+        var lines = ReadBook(host.InviteBook.Value);
+        int removed = lines.RemoveAll(l => l.Granted && string.Equals(l.AccountId, accountId, StringComparison.Ordinal));
+        if (removed == 0)
+            return;
+        var text = new StringBuilder();
+        foreach (var line in lines)
+            text.Append(line.AccountId).Append(' ').Append(line.Until).Append(' ').Append(line.By).Append(' ')
+                .Append(line.Number).Append(' ').Append(line.Granted ? 'g' : 'r').Append('\n');
+        host.InviteBook.Value = text.ToString();
+    }
+
+    // host only
     public static bool Admits(World? world, string? accountId)
     {
         var host = world?.LocalUser;
@@ -295,7 +302,6 @@ public static class SessionInvites
         return count;
     }
 
-    // RECORDS
 
     private readonly record struct BookLine(string AccountId, long Until, string By, int Number, bool Granted);
 

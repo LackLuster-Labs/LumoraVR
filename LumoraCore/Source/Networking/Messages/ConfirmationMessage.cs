@@ -87,7 +87,7 @@ public class ConfirmationMessage
 
     public bool Accepted { get; set; }
 
-    // Set when rejected: the authority's corrected value.
+    // on reject, the authority's corrected value
     public byte[] CorrectedData { get; set; } = null!;
 
     public string RejectionReason { get; set; } = null!;

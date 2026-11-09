@@ -16,9 +16,8 @@ public class StreamMessage : SyncMessage
     public override MessageType MessageType => IsAsynchronous ? MessageType.AsyncStream : MessageType.Stream;
     public override bool Reliable => false;
 
-    // Streams (voice/tracking) are unreliable and latency-sensitive, so only compress the
-    // larger ones where the ratio outweighs the per-frame CPU; tiny tracking frames ship
-    // raw. - xlinka
+    // streams are latency-sensitive, only compress past 200 bytes where the ratio beats the per-frame CPU, tiny
+    // tracking frames go raw -xlinka
     public override int CompressionThreshold => 200;
 
     public bool IsAsynchronous { get; set; }
@@ -80,10 +79,11 @@ public class StreamMessage : SyncMessage
         var streamTime = reader.ReadDouble();
         var streamGroup = reader.ReadUInt16();
 
-        // Bounded: peer-declared payload size is capped before allocation.
+        // bounded, peer-declared size is capped before allocating
         var data = reader.ReadBoundedBytes7Bit(NetworkLimits.MaxStreamMessageData);
 
-        return new StreamMessage(new MemoryStream(data))
+        // readable underneath like a bundles block, the hosts owner check and its relay read the raw bytes
+        return new StreamMessage(new MemoryStream(data, 0, data.Length, writable: false, publiclyVisible: true))
         {
             UserID = userId,
             StreamStateVersion = streamStateVersion,
@@ -92,7 +92,35 @@ public class StreamMessage : SyncMessage
         };
     }
 
-    // A received message holds the bytes it came with; the empty stream the other constructor makes is not made.
+    // one users group inside a StreamBundle = who, which stream setup, when, which group, the entries
+    public void WriteBlock(BinaryWriter writer)
+    {
+        writer.Write7BitEncoded(UserID);
+        writer.Write7BitEncoded(StreamStateVersion);
+        writer.Write(StreamTime);
+        writer.Write7BitEncoded(StreamGroup);
+        int length = (int)_memoryStream.Length;
+        writer.Write7BitEncoded((ulong)length);
+        writer.Write(_memoryStream.GetBuffer(), 0, length);
+    }
+
+    public static StreamMessage ReadBlock(BinaryReader reader)
+    {
+        var userId = reader.Read7BitEncodedUInt64();
+        var streamStateVersion = (uint)reader.Read7BitEncodedUInt64();
+        var streamTime = reader.ReadDouble();
+        var streamGroup = (ushort)reader.Read7BitEncodedUInt64();
+        var data = reader.ReadBoundedBytes7Bit(NetworkLimits.MaxStreamMessageData);
+        return new StreamMessage(new MemoryStream(data, 0, data.Length, writable: false, publiclyVisible: true))
+        {
+            UserID = userId,
+            StreamStateVersion = streamStateVersion,
+            StreamTime = streamTime,
+            StreamGroup = streamGroup,
+        };
+    }
+
+    // a received message keeps the bytes it came with, skips the empty stream the other ctor makes
     private StreamMessage(MemoryStream data)
         : base(0, 0)
     {

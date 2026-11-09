@@ -10,16 +10,10 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Networking.Streams;
 
-/// <summary>
-/// Stream that carries a FIFO buffer of primitive values rather than one value per tick. The owner
-/// Writes elements; they're sent in batches when enough has accumulated, and receivers drain them with
-/// Read. Element bytes go on the wire raw (via a span reinterpret), so it's allocation-light and needs
-/// no per-type coder. Sends explicitly (Period 0) once at least MinimumLengthToTransmit is buffered. -xlinka
-/// </summary>
-/// <typeparam name="T">An unmanaged primitive element type (byte, int, float, ...).</typeparam>
+// element bytes go on the wire raw through a span reinterpret, no per-type coder. sends explicitly with Period 0 once
+// MinimumLengthToTransmit is buffered -xlinka
 public abstract class BufferStream<T> : Stream where T : unmanaged
 {
-    /// <summary>Hard safety cap on a single buffer's byte size (10 MiB).</summary>
     public const int MaxBufferBytes = 10 * 1024 * 1024;
 
     protected readonly Sync<int> _maxBufferSize = new();
@@ -28,30 +22,27 @@ public abstract class BufferStream<T> : Stream where T : unmanaged
 
     private readonly Queue<T> _buffer = new();
 
-    /// <summary>Number of elements currently buffered.</summary>
     public int Size => _buffer.Count;
 
     public override bool HasValidData => _buffer.Count > 0;
 
-    // Buffer streams transmit on demand (when enough is queued), not on a fixed period.
     public override uint Period => 0u;
     public override uint Phase => 0u;
 
-    /// <summary>Maximum buffered bytes before the oldest elements are dropped; 0 = the safety cap.</summary>
+    // bytes buffered before the oldest elements drop, 0 = the safety cap
     public int MaxBufferSize
     {
         get => _maxBufferSize.Value;
         set { CheckOwnership(); _maxBufferSize.Value = value; }
     }
 
-    /// <summary>How many elements must be buffered before a transmit is triggered.</summary>
     public int MinimumLengthToTransmit
     {
         get => _minimumLengthToTransmit.Value;
         set { CheckOwnership(); _minimumLengthToTransmit.Value = value; }
     }
 
-    /// <summary>Only whole multiples of this many elements are sent per tick (1 = no granularity).</summary>
+    // only whole multiples of this are sent per tick, 1 = no granularity
     public int TransmitGranularity
     {
         get => _transmitGranularity.Value;
@@ -66,7 +57,7 @@ public abstract class BufferStream<T> : Stream where T : unmanaged
         _transmitGranularity.Value = 1;
     }
 
-    /// <summary>Append elements for transmission. Oldest elements are dropped past the capacity.</summary>
+    // oldest elements drop past capacity
     public void Write(T[] data)
     {
         CheckOwnership();
@@ -82,7 +73,6 @@ public abstract class BufferStream<T> : Stream where T : unmanaged
         }
     }
 
-    /// <summary>Drain up to <paramref name="count"/> elements into <paramref name="destination"/>. Returns how many.</summary>
     public int Read(T[] destination, int count)
     {
         int n = System.Math.Min(count, _buffer.Count);
@@ -91,7 +81,6 @@ public abstract class BufferStream<T> : Stream where T : unmanaged
         return n;
     }
 
-    /// <summary>Drop all buffered elements.</summary>
     public void Clear() => _buffer.Clear();
 
     public override bool IsExplicitUpdatePoint(ulong timePoint)
@@ -108,7 +97,7 @@ public abstract class BufferStream<T> : Stream where T : unmanaged
         for (int i = 0; i < count; i++)
             elements[i] = _buffer.Dequeue();
 
-        // Raw element bytes, platform-endian. Peers share endianness in practice. -xlinka
+        // raw element bytes, platform-endian. peers share endianness in practice -xlinka
         var bytes = MemoryMarshal.AsBytes<T>(elements);
         writer.Write7BitEncodedInt(bytes.Length);
         writer.Write(bytes);
@@ -139,41 +128,28 @@ public abstract class BufferStream<T> : Stream where T : unmanaged
     }
 }
 
-/// <summary>Byte buffer stream (raw data).</summary>
 public class ByteBufferStream : BufferStream<byte> { }
 
-/// <summary>Signed byte buffer stream.</summary>
 public class SbyteBufferStream : BufferStream<sbyte> { }
 
-/// <summary>Short buffer stream.</summary>
 public class ShortBufferStream : BufferStream<short> { }
 
-/// <summary>Unsigned short buffer stream.</summary>
 public class UshortBufferStream : BufferStream<ushort> { }
 
-/// <summary>Int buffer stream.</summary>
 public class IntBufferStream : BufferStream<int> { }
 
-/// <summary>Unsigned int buffer stream.</summary>
 public class UintBufferStream : BufferStream<uint> { }
 
-/// <summary>Long buffer stream.</summary>
 public class LongBufferStream : BufferStream<long> { }
 
-/// <summary>Unsigned long buffer stream.</summary>
 public class UlongBufferStream : BufferStream<ulong> { }
 
-/// <summary>Float buffer stream (e.g. raw audio samples).</summary>
 public class FloatBufferStream : BufferStream<float> { }
 
-/// <summary>Double buffer stream.</summary>
 public class DoubleBufferStream : BufferStream<double> { }
 
-/// <summary>Char buffer stream.</summary>
 public class CharBufferStream : BufferStream<char> { }
 
-/// <summary>Bool buffer stream.</summary>
 public class BoolBufferStream : BufferStream<bool> { }
 
-/// <summary>Decimal buffer stream.</summary>
 public class DecimalBufferStream : BufferStream<decimal> { }

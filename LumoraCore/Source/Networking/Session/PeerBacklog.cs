@@ -6,28 +6,18 @@ using System.Diagnostics;
 
 namespace Lumora.Core.Networking.Session;
 
-// One peer's link as the authority's sync loop sees it: how far behind it is, and the values it was not sent while
-// behind. A link that could not drain what the host made (a thin uplink, a relay, thousands of moving bodies)
-// took every delta anyway, so its queue only grew: the peer saw the world later and later and, over a transport
-// with a bounded send buffer, was dropped every few seconds. A peer that is behind now gets what has to arrive in
-// order, structure and one-off edits, and owes the rest: values that change every few cycles, of which only the
-// newest matters. Those go out as the link makes room, newest value, longest owed first. -xlinka
 internal sealed class PeerBacklog
 {
-    // Behind once this much waits for the wire, or this long at the rate the link drains if that is more.
+    // behind once this many bytes are queued, or this many seconds at the drain rate if that's more
     private const long BehindFloorBytes = 96 * 1024;
     private const double BehindSeconds = 0.12;
-    // Caught up again under this, with nothing owed.
+    // caught up again below this with nothing owed
     private const long ClearFloorBytes = 24 * 1024;
     private const double ClearSeconds = 0.04;
-    // The least a cycle sends of what is owed once the queue is under the clear mark, so a link whose rate is
-    // not known yet still gets there.
+    // min bytes of owed values a cycle sends once under the clear mark, so a link with no known rate still catches up
     private const long MinFlushBytes = 8 * 1024;
-    // While behind, what is owed still goes out at a share of what the link drains, whatever waits in its queue:
-    // kept only to the room between the marks, a link held over them by changes that must arrive (a spawn, edits,
-    // everyone's voice) sent no moving value at all and everything in the world stood still for as long as that
-    // lasted, sixteen seconds and counting on a 1.5 MB/s uplink. The share grows with how long the oldest owed value
-    // has waited, so a moving thing on a thin link is late and coarse but never frozen. -xlinka
+    // while behind owed values keep this share of drain whatever is queued, or must-arrive traffic freezes motion
+    // share grows with the oldest owed values wait, late and coarse but never frozen -xlinka
     private const double MovingShare = 0.2;
     private const double MovingShareMax = 0.6;
     private const double OwedSecondsForMax = 1.0;
@@ -47,17 +37,17 @@ internal sealed class PeerBacklog
     public int OwedCount => _owed.Count;
     public int TimesBehind { get; private set; }
 
-    // This cycle's share of FlushRoom still unspent, and whether a numbered delta has reached the peer.
+    // unspent FlushRoom this cycle, and whether a numbered delta reached the peer
     public long CycleRoom { get; set; }
     public bool Served { get; set; }
 
-    // So much waits that more on top only ages in the queue.
+    // so much queued that more only ages in the queue
     public bool Full => Pending > BehindAt;
 
     private long BehindAt => System.Math.Max(BehindFloorBytes, (long)(_drainRate * BehindSeconds));
     private long ClearAt => System.Math.Max(ClearFloorBytes, (long)(_drainRate * ClearSeconds));
 
-    // Bytes of owed values this cycle may add: the queue is kept between the two marks.
+    // bytes of owed values this cycle may add, keeps the queue between the two marks
     public long FlushRoom
     {
         get
@@ -70,7 +60,7 @@ internal sealed class PeerBacklog
         }
     }
 
-    // sent: every byte handed to the link so far. pending: what of that has not left yet.
+    // sent = every byte handed to the link so far. pending = what of that hasnt left yet
     public void Update(ulong sent, long pending, long timestamp)
     {
         double cycleSeconds = 0;
@@ -79,7 +69,7 @@ internal sealed class PeerBacklog
             double seconds = (timestamp - _lastStamp) / (double)Stopwatch.Frequency;
             cycleSeconds = System.Math.Min(seconds, 0.1);
             long drained = (long)(sent - _lastSent) - (pending - _lastPending);
-            // A link with nothing waiting only drains what it is given, which says nothing of what it could take.
+            // an idle link only drains what its given, no signal of what it could take
             if (seconds > 0 && (pending > 0 || _lastPending > 0))
             {
                 double rate = System.Math.Max(0, drained) / seconds;
@@ -118,7 +108,7 @@ internal sealed class PeerBacklog
             _order.Enqueue((id, Stopwatch.GetTimestamp()));
     }
 
-    // The peer holds something newer than the host could send it: it made the change itself.
+    // peer already has something newer, it made the change itself
     public void Forgive(RefID id) => _owed.Remove(id);
 
     public bool TryTakeOwed(out RefID id)
@@ -133,7 +123,7 @@ internal sealed class PeerBacklog
         return false;
     }
 
-    // How long the value owed longest has waited.
+    // age of the oldest owed value
     private double OldestOwedSeconds(long timestamp)
     {
         while (_order.Count > 0 && !_owed.Contains(_order.Peek().Id))

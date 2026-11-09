@@ -4,18 +4,14 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Sync;
 using Lumora.Nexus.Protocol;
 
 namespace Lumora.Core.Networking.Streams;
 
-// One stream instead of N single-value streams when many related values move as a unit (finger bones,
-// blendshape weights, bone chains, ...).
-// Count is synced so both ends agree on the element count without a per-frame
-// length field. Quantized (bit-packed, length-prefixed because the packed size is
-// implied by Count+bits but the reader is shared) or full precision; optional
-// element-wise interpolation, deferred to concrete subtypes via InterpolateElement. -xlinka
+// quantized form is length-prefixed, size is implied by Count+bits but the reader is shared -xlinka
 public class ArrayValueStream<T> : ImplicitStream
 {
     protected readonly Sync<int> _count = new();
@@ -127,6 +123,9 @@ public class ArrayValueStream<T> : ImplicitStream
         int count = _count.Value;
         EnsureSize(count);
 
+        if (_encoding.Value == ValueEncoding.Bytes && EncodeBytes(writer, count))
+            return;
+
         bool quantized = _encoding.Value == ValueEncoding.Quantized && StreamCoder.SupportsQuantization(typeof(T));
         if (quantized)
         {
@@ -148,6 +147,16 @@ public class ArrayValueStream<T> : ImplicitStream
     {
         int count = _count.Value;
 
+        if (_encoding.Value == ValueEncoding.Bytes)
+        {
+            var sample = TakeSample(count);
+            if (DecodeBytes(reader, sample))
+                Publish(sample, message);
+            else
+                GiveBack(sample);
+            return;
+        }
+
         bool quantized = _encoding.Value == ValueEncoding.Quantized && StreamCoder.SupportsQuantization(typeof(T));
         int length = 0;
         if (quantized)
@@ -168,9 +177,20 @@ public class ArrayValueStream<T> : ImplicitStream
             for (int i = 0; i < count; i++)
                 temp[i] = SyncCoder.Decode<T>(reader);
         }
+        Publish(temp, message);
+    }
 
-        // HasValidData becomes true below. Publish the first sample immediately, so a tracking
-        // flag decoded in this batch cannot expose zero quaternions before the next Update.
+    // a byte per component, false where the type has no byte form and the plain encodings are used
+    protected virtual bool EncodeBytes(BinaryWriter writer, int count) => false;
+
+    protected virtual bool DecodeBytes(BinaryReader reader, T[] sample) => false;
+
+    // every encoding ends here, a decoded sample goes into the interpolation or straight in
+    protected void Publish(T[] temp, StreamMessage message)
+    {
+        int count = temp.Length;
+        // publish the first sample now, HasValidData flips below and a tracking flag from this batch would show zero
+        // quaternions until the next Update
         if (!_receivedFirstData && IsInterpolated)
             _values = (T[])temp.Clone();
 
@@ -189,12 +209,10 @@ public class ArrayValueStream<T> : ImplicitStream
         _receivedFirstData = true;
     }
 
-    // Samples go back here once interpolation is past them and come out again for the next decode: a pose a
-    // message for every avatar in the session made a new array each time. Decode and Update both run under the
-    // data model lock. -xlinka
+    // returned once interpolation has passed the sample. Decode and Update both run under the data model lock -xlinka
     private readonly Stack<T[]> _spareSamples = new();
 
-    private T[] TakeSample(int count)
+    protected T[] TakeSample(int count)
     {
         while (_spareSamples.Count > 0)
         {
@@ -205,7 +223,7 @@ public class ArrayValueStream<T> : ImplicitStream
         return new T[count];
     }
 
-    private void GiveBack(T[] sample)
+    protected void GiveBack(T[] sample)
     {
         if (_spareSamples.Count < 4)
             _spareSamples.Push(sample);
@@ -221,8 +239,8 @@ public class ArrayValueStream<T> : ImplicitStream
 
         if (_dataPoints.Count == 1)
         {
-            // InterpolateInto writes into _values. Do not alias the buffered sample or subsequent
-            // frames will interpolate from a pose we have already modified.
+            // InterpolateInto writes into _values, dont alias the buffered sample or later frames interpolate from a
+            // pose already fucked with
             var sample = _dataPoints[0].Value;
             EnsureSize(sample.Length);
             Array.Copy(sample, _values, sample.Length);
@@ -296,9 +314,10 @@ public class ArrayValueStream<T> : ImplicitStream
 
     protected virtual T InterpolateElement(T a, T b, float lerp) => lerp < 0.5f ? a : b;
 
-    // A sample's time is the sender's seconds since its world began, so in a world's first moments it sits
-    // closer to the start of the calendar than the interpolation offset, and stepping back by the offset
-    // ran off it: every such sample threw, and the decode dropped the rest of its message. -xlinka
+    // sample time is the senders seconds since its world began so early on its closer to DateTime zero than the
+    // interpolation offset
+    // stepping back past zero throws, cheers DateTime, and the decode drops the rest of the message, hence the clamp
+    // -xlinka
     private static DateTime Earlier(DateTime time, float seconds)
         => new DateTime(System.Math.Max(0L, time.Ticks - (long)(seconds * TimeSpan.TicksPerSecond)));
 
@@ -324,17 +343,129 @@ public class ArrayValueStream<T> : ImplicitStream
     }
 }
 
-// A run of plain floats. Viseme weights are fifteen of them and want quantizing to a few bits each,
-// which is what this exists for: at ten bits a frame of mouth shape is under twenty bytes. -xlinka
 public class FloatArrayValueStream : ArrayValueStream<float>
 {
     protected override float InterpolateElement(float a, float b, float lerp) => a + (b - a) * lerp;
+
+    protected override bool EncodeBytes(BinaryWriter writer, int count)
+    {
+        Span<float> lo = stackalloc float[1] { _fullFrameMin.Value };
+        Span<float> hi = stackalloc float[1] { _fullFrameMax.Value };
+        WeightBytes.Write(writer, _values.AsSpan(0, count), lo, hi);
+        return true;
+    }
+
+    protected override bool DecodeBytes(BinaryReader reader, float[] sample)
+    {
+        Span<float> lo = stackalloc float[1] { _fullFrameMin.Value };
+        Span<float> hi = stackalloc float[1] { _fullFrameMax.Value };
+        return WeightBytes.Read(reader, sample, lo, hi);
+    }
 }
 
 public class Float3ArrayValueStream : ArrayValueStream<float3>
 {
     protected override float3 InterpolateElement(float3 a, float3 b, float lerp)
         => new float3(a.x + (b.x - a.x) * lerp, a.y + (b.y - a.y) * lerp, a.z + (b.z - a.z) * lerp);
+
+    protected override bool EncodeBytes(BinaryWriter writer, int count)
+    {
+        var min = _fullFrameMin.Value;
+        var max = _fullFrameMax.Value;
+        Span<float> lo = stackalloc float[3] { min.x, min.y, min.z };
+        Span<float> hi = stackalloc float[3] { max.x, max.y, max.z };
+        WeightBytes.Write(writer, MemoryMarshal.Cast<float3, float>(_values.AsSpan(0, count)), lo, hi);
+        return true;
+    }
+
+    protected override bool DecodeBytes(BinaryReader reader, float3[] sample)
+    {
+        var min = _fullFrameMin.Value;
+        var max = _fullFrameMax.Value;
+        Span<float> lo = stackalloc float[3] { min.x, min.y, min.z };
+        Span<float> hi = stackalloc float[3] { max.x, max.y, max.z };
+        return WeightBytes.Read(reader, MemoryMarshal.Cast<float3, float>(sample.AsSpan()), lo, hi);
+    }
+}
+
+// quantize weights across the stream range; send only non-rest components when smaller, otherwise all components
+// every sample is independent so loss and thinning need no recovery - xlinka
+internal static class WeightBytes
+{
+    private static byte Quantize(float value, float min, float max)
+    {
+        if (!(max > min) || float.IsNaN(value))
+            return 0;
+        return (byte)System.Math.Clamp((int)MathF.Round((value - min) / (max - min) * 255f), 0, 255);
+    }
+
+    private static float Dequantize(byte value, float min, float max) => min + (max - min) * value / 255f;
+
+    // values are the components in order, lo and hi the range of each component of one element, repeating
+    public static void Write(BinaryWriter writer, ReadOnlySpan<float> values, ReadOnlySpan<float> lo, ReadOnlySpan<float> hi)
+    {
+        int stride = lo.Length;
+        int moved = 0;
+        for (int i = 0; i < values.Length; i++)
+        {
+            int c = i % stride;
+            if (Quantize(values[i], lo[c], hi[c]) != Quantize(0f, lo[c], hi[c]))
+                moved++;
+        }
+        bool every = moved * 2 >= values.Length;
+        writer.Write7BitEncodedInt((moved << 1) | (every ? 1 : 0));
+        int previous = -1;
+        for (int i = 0; i < values.Length; i++)
+        {
+            int c = i % stride;
+            byte q = Quantize(values[i], lo[c], hi[c]);
+            if (every)
+            {
+                writer.Write(q);
+                continue;
+            }
+            if (q == Quantize(0f, lo[c], hi[c]))
+                continue;
+            writer.Write7BitEncodedInt(i - previous - 1);
+            writer.Write(q);
+            previous = i;
+        }
+    }
+
+    public static bool Read(BinaryReader reader, Span<float> values, ReadOnlySpan<float> lo, ReadOnlySpan<float> hi)
+    {
+        int stride = lo.Length;
+        int header = reader.Read7BitEncodedInt();
+        int moved = header >> 1;
+        bool every = (header & 1) != 0;
+        if (moved < 0 || moved > values.Length)
+            return false;
+        if (every)
+        {
+            for (int i = 0; i < values.Length; i++)
+            {
+                int c = i % stride;
+                values[i] = Dequantize(reader.ReadByte(), lo[c], hi[c]);
+            }
+            return true;
+        }
+        for (int i = 0; i < values.Length; i++)
+        {
+            int c = i % stride;
+            values[i] = Dequantize(Quantize(0f, lo[c], hi[c]), lo[c], hi[c]);
+        }
+        int index = -1;
+        for (int k = 0; k < moved; k++)
+        {
+            index += reader.Read7BitEncodedInt() + 1;
+            byte q = reader.ReadByte();
+            if ((uint)index >= (uint)values.Length)
+                return false;
+            int c = index % stride;
+            values[index] = Dequantize(q, lo[c], hi[c]);
+        }
+        return true;
+    }
 }
 
 public class FloatQArrayValueStream : ArrayValueStream<floatQ>

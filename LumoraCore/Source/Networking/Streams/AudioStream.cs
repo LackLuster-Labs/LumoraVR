@@ -4,25 +4,13 @@
 using System;
 using Lumora.Audio;
 using Lumora.Core.Components.Audio;
+using Lumora.Script;
 
 namespace Lumora.Core.Networking.Streams;
 
-// A stream of audio that the mixer can read as a source. The local owner writes captured samples in
-// from the capture thread, the wire carries them, and every other peer's mixer reads them out on the
-// audio thread. One ring buffer sits in the middle and three different threads touch it, so every
-// entry point locks and none of them ever reads a sync member:
-//
-//   - world thread: WorldUpdate mirrors the sync members into plain fields and resizes the ring.
-//   - capture thread: Write.
-//   - sync thread: Encode and Decode (in the encoded subclasses).
-//   - audio thread: Read, IsActive.
-//
-// Playback does not start the instant a sample arrives. It waits for the target: how late frames have
-// been landing over the last two seconds (95th percentile) plus one mixer block, 20 to 120 ms, never
-// under MinimumBufferDelay. A fixed small buffer holes on the first bad second and a fixed big one is
-// latency forever. Running dry conceals a frame or two first, because a late frame is usually a few
-// milliseconds away, and only then goes back to waiting, for the target and nothing more. A ring that
-// sits well above the target plays a few percent fast until it is back. -xlinka
+// one ring, every entry point locks, none reads a sync member, WorldUpdate mirrors those into plain fields
+// threads = world WorldUpdate, capture Write, sync Encode and Decode, audio Read and IsActive
+// target = 95th percentile lateness over 2 s plus one mixer block, 20 to 120 ms, at least MinimumBufferDelay -xlinka
 public abstract class AudioStream : Stream, IWorldAudioDataSource
 {
     public const int DefaultBufferSize = 12000;
@@ -34,7 +22,7 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
 
     public const int MaxUnderrunConcealFrames = 2;
 
-    // Seconds.
+    // seconds
     private const double MinTargetDelay = 0.02;
     private const double MaxTargetDelay = 0.12;
     private const float InitialTargetDelay = 0.04f;
@@ -42,18 +30,18 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
     private const double JitterWindow = 2.0;
     private const int JitterHistory = 256;
     private const int MinJitterSamples = 10;
-    // Two messages whose sender clock moved this much further than the audio they carry had a pause
-    // between them, not a slow network: silence is never sent.
+    // sender clock moving this much past the audio between two messages = a pause, not a slow network. silence is never sent
     private const double SenderPause = 0.05;
     private const double SameBurst = 0.002;
     private const double CatchUpExcess = 0.03;
     private const double CatchUpHold = 0.2;
-    // Speed-up per second of excess: 2% at 40 ms over the target, 5% from 100 ms.
+    // speed-up per second of excess, 2% at 40 ms over target, 10% from 200 ms
     private const double CatchUpGain = 0.5;
     private const double MinCatchUpSpeed = 0.02;
-    private const double MaxCatchUpSpeed = 0.05;
+    private const double MaxCatchUpSpeed = 0.10;
 
     public readonly Sync<int> BufferSize = new();
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> MinimumBufferDelay = new();
 
     private readonly object _bufferLock = new object();
@@ -64,21 +52,20 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
     private bool _buffering = true;
     private bool _receivedData;
 
-    // Audio thread, under the buffer lock.
+    // audio thread, under the buffer lock
     private bool _catchingUp;
     private int _aboveTargetSamples;
-    private double _readFraction;
-    private StereoSample _readCarry;
+    private double _skipOwed;
     private long _playbackIndex;
 
-    // Mirrors of the sync members above, for the threads that are not allowed to touch them.
+    // mirrors of the sync members above for threads that can't touch them
     private volatile int _capacity = DefaultBufferSize;
     private volatile float _minimumDelaySeconds = DefaultMinimumBufferDelay;
     private volatile float _lastPeak;
     private volatile int _sampleRate = AudioSimulator.DefaultSampleRate;
     private volatile float _targetDelaySeconds = InitialTargetDelay;
 
-    // Decode thread only.
+    // decode thread only
     private double[]? _arrivalTimes;
     private double[]? _arrivalDelays;
     private int[]? _arrivalRuns;
@@ -90,30 +77,27 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
     private double _lastSenderLead;
     private double _lastArrival;
 
-    // Receiver side. Raised right after decoded or concealed samples land in the ring; firstIndex is the
-    // ring's global index of samples[0]. Usually on the sync thread, but concealing a late frame runs it
-    // on the mixer thread. Calls never overlap and indices only grow. The span is scratch: copy what is
-    // kept, and never block in here. -xlinka
+    // receiver side, raised after decoded or concealed samples land in the ring. firstIndex = ring global index of
+    // samples[0]
+    // usually sync thread, mixer thread when concealing a late frame. calls never overlap, indices only grow
+    // span is scratch, copy what you keep and never block in here -xlinka
     public delegate void DecodedAudioHandler(AudioStream stream, ReadOnlySpan<StereoSample> samples, long firstIndex);
 
     public event DecodedAudioHandler? SamplesDecoded;
 
     public override bool HasValidData => _receivedData || IsLocal;
 
-    // Deliberately NOT a periodic stream. A tracking stream has a value at every instant and sending
-    // it on a schedule is the right shape; audio does not. Silence is the common case, and a stream
-    // that ticks anyway pays a reference id and a zero every tick, per user, forever, to say nothing
-    // happened. So the send point is "a whole frame is ready", which the encoded subclass answers,
-    // and a quiet room costs nothing at all. -xlinka
+    // deliberately NOT periodic, ticking through silence pays a reference id and a zero per tick per user
+    // sends when a whole frame is ready, reported by the encoded subclass, so silence costs nothing -xlinka
     public override uint Period => 0;
 
     public override uint Phase => 0;
 
     public override bool IsExplicitUpdatePoint(ulong timePoint) => false;
 
-    public int ChannelCount => 2;
+    public virtual int ChannelCount => 2;
 
-    // Total samples ever written, which doubles as the write head's global index.
+    // total samples ever written, also the write head's global index
     public long Samples
     {
         get
@@ -132,8 +116,6 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
         }
     }
 
-    // Samples the mixer asked for and the buffer could not give it. Never reset, so it reads as a
-    // running count of how much of this voice was lost since it started.
     public long MissedSamples
     {
         get
@@ -152,14 +134,14 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
         }
     }
 
-    // Ring global index the mixer reads next. Any thread.
+    // ring global index the mixer reads next, any thread
     public long PlaybackIndex => System.Threading.Interlocked.Read(ref _playbackIndex);
 
-    // Rate the ring plays at, mirrored from the mixer; ring indices are samples at this rate.
+    // mirrored from the mixer, ring indices are samples at this rate
     public int SampleRate => _sampleRate;
 
-    // AUDIO THREAD. Locks, but only around a memcpy-shaped loop the other three threads also hold
-    // briefly; nothing under this lock waits on anything else.
+    // AUDIO THREAD. locks only around a memcpy-shaped loop the other three threads also hold briefly, nothing under
+    // it waits on anything
     public bool IsActive
     {
         get
@@ -184,7 +166,7 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
             _sampleRate = rate;
 
             int filled = ReadBuffered(target, rate);
-            // Outside the buffer lock: concealing raises SamplesDecoded.
+            // outside the buffer lock, concealing raises SamplesDecoded
             for (int i = 0; filled >= 0 && filled < target.Length && i < MaxUnderrunConcealFrames; i++)
             {
                 if (ConcealUnderrun() <= 0)
@@ -201,7 +183,7 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
         }
     }
 
-    // Samples read, or -1 while waiting for the target (target cleared).
+    // samples read, -1 while waiting for the target with target cleared
     private int ReadBuffered(Span<StereoSample> target, int rate)
     {
         lock (_bufferLock)
@@ -233,7 +215,7 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
 
             double speed = CatchUpSpeed(available, wanted, target.Length, rate);
             int read = speed > 0.0
-                ? buffer.Read(target, ref _readPosition, 1.0 + speed, ref _readFraction, ref _readCarry)
+                ? ReadCatchingUp(buffer, target, speed, available - wanted, rate)
                 : buffer.Read(target, ref _readPosition);
 
             PublishPlaybackIndex();
@@ -241,18 +223,30 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
         }
     }
 
-    // A ring that has sat well above the target is latency nobody asked for. Playing it a few percent
-    // fast moves the pitch by the same few percent, which nobody notices; a jump, everybody does. -xlinka
+    // a stall leaves the ring late so periods of the wave get left out till it isnt. reading faster would make a
+    // higher voice -xlinka
+    private int ReadCatchingUp(CircularAudioBuffer<StereoSample> buffer, Span<StereoSample> target, double speed, int excess, int rate)
+    {
+        _skipOwed += target.Length * speed;
+        if (_skipOwed >= PeriodSkip.ShortestSkip(rate)
+            && PeriodSkip.TryRead(buffer, target, ref _readPosition, rate, excess, out int read, out int skipped))
+        {
+            _skipOwed -= skipped;
+            return read;
+        }
+        return buffer.Read(target, ref _readPosition);
+    }
+
     private double CatchUpSpeed(int available, int wanted, int block, int rate)
     {
         double excess = (available - wanted) / (double)rate;
         if (_catchingUp)
         {
-            if (excess > 0.0)
+            if (available - wanted >= PeriodSkip.ShortestSkip(rate))
                 return System.Math.Clamp(excess * CatchUpGain, MinCatchUpSpeed, MaxCatchUpSpeed);
             _catchingUp = false;
             _aboveTargetSamples = 0;
-            _readFraction = 0.0;
+            _skipOwed = 0.0;
             return 0.0;
         }
 
@@ -267,7 +261,7 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
             return 0.0;
 
         _catchingUp = true;
-        _readFraction = 0.0;
+        _skipOwed = 0.0;
         return System.Math.Clamp(excess * CatchUpGain, MinCatchUpSpeed, MaxCatchUpSpeed);
     }
 
@@ -293,22 +287,22 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
             _buffering = true;
             _catchingUp = false;
             _aboveTargetSamples = 0;
-            _readFraction = 0.0;
+            _skipOwed = 0.0;
         }
     }
 
     private void PublishPlaybackIndex() => System.Threading.Interlocked.Exchange(ref _playbackIndex, _readPosition);
 
-    // AUDIO THREAD, no locks held. A receiver that can make up a late frame puts it in the ring and
-    // returns how many samples it put; it must not wait for anything.
+    // AUDIO THREAD, no locks held. a receiver that can conceal a late frame puts it in the ring and returns the
+    // sample count, mustnt wait on anything
     protected virtual int ConcealUnderrun() => 0;
 
-    // CAPTURE THREAD. The local owner's filtered microphone samples land here.
+    // CAPTURE THREAD, local owner's filtered mic samples
     public virtual void Write(ReadOnlySpan<StereoSample> samples) => PutSamples(samples);
 
     protected void PutSamples(ReadOnlySpan<StereoSample> samples) => PutAt(samples);
 
-    // Decoded or concealed receiver audio. The caller holds whatever keeps these calls from overlapping.
+    // decoded or concealed receiver audio, caller keeps these calls from overlapping
     protected void PutDecoded(ReadOnlySpan<StereoSample> samples)
     {
         long first = PutAt(samples);
@@ -320,11 +314,10 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
         }
         catch
         {
-            // A listener that throws loses its own copy, not everybody's audio.
         }
     }
 
-    // Ring global index of samples[0], or -1 when nothing was written.
+    // ring global index of samples[0], -1 when nothing was written
     private long PutAt(ReadOnlySpan<StereoSample> samples)
     {
         if (samples.IsEmpty || IsDestroyed)
@@ -349,13 +342,9 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
         }
     }
 
-    // DECODE THREAD, once per received message that carried audio. mediaStart is where its first sample
-    // sits in the sender's timeline (lost frames counted, nothing made up here counted); senderTime is the
-    // sender's clock when it went out. Wall clock on purpose: this measures the network, not the audio.
-    //
-    // Lateness is arrival minus media time, relative to the earliest message of its run. A run ends where
-    // the sender's clock jumped past its audio, which is a pause (or a sender hitch, which is not this
-    // network's fault either), so a pause never reads as one long late frame. -xlinka
+    // DECODE THREAD, once per message with audio. wall clock on purpose cos it measures the network not the audio
+    // lateness = arrival minus media time, relative to the runs earliest message
+    // sender clock jumping past its audio ends the run so a pause never reads as one long late frame -xlinka
     protected void NoteArrival(double senderTime, long mediaStart)
     {
         double now = System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
@@ -372,8 +361,8 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
             _arrivalRun++;
         _lastSenderLead = senderLead;
 
-        // Messages decoded back to back arrived as one burst, after a stall here or on the way: one late
-        // event, not several. The rest of the burst still sets how early a message can be.
+        // back-to-back decodes are one burst after a stall here or on the way, count it as one late event
+        // the rest of the burst still sets how early a message can be
         bool burstTail = _arrivalCount > 0 && now - _lastArrival < SameBurst;
         _lastArrival = now;
 
@@ -419,7 +408,7 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
         for (int j = runStart; j < n; j++)
             scratch[j] -= earliest;
 
-        // Too little recent evidence: a target set high by a stall long ago falls back to the start value.
+        // too few recent samples, a target pushed high by an old stall falls back to the start value
         if (n < MinJitterSamples)
         {
             if (_targetDelaySeconds > InitialTargetDelay)
@@ -432,9 +421,8 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
         _targetDelaySeconds = (float)System.Math.Clamp(late + TargetMargin, MinTargetDelay, MaxTargetDelay);
     }
 
-    // Loudest sample of the last batch written, whichever thread wrote it (capture for the owner, the
-    // decoder for a receiver). A plain volatile float so a level meter can read it from the world thread
-    // without reaching into the ring or touching a sync member. -xlinka
+    // peak of the last batch written, capture thread for the owner, decoder for a receiver
+    // plain volatile float so a level meter on the world thread reads it without the ring or a sync member -xlinka
     public float LastPeak => _lastPeak;
 
     protected long WriteHead
@@ -446,8 +434,7 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
         }
     }
 
-    // Pulls count samples from globalPosition for the encoder. Returns how many it actually got; the
-    // caller is expected to have checked there was a whole frame first.
+    // returns how many it got, caller checks there's a whole frame first
     protected int TakeSamples(Span<StereoSample> target, ref long globalPosition)
     {
         lock (_bufferLock)
@@ -468,10 +455,7 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
         }
     }
 
-    // WORLD THREAD. The engine's own stream tick (UpdateManager.UpdateStreams, from World.Update).
-    // This used to be driven by UserAudioStream's component update, which meant an audio stream with no
-    // component pointed at it - anything streamed into the world rather than spoken - never sized its
-    // ring at all. -xlinka
+    // WORLD THREAD. UpdateManager.UpdateStreams from World.Update, a stream with no component still sizes its ring -xlinka
     public override void Update()
     {
         base.Update();
@@ -487,8 +471,6 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
             lock (_bufferLock)
             {
                 _capacity = wanted;
-                // The old ring's contents carry into the new one, so a resize mid-sentence is not a
-                // dropout, and the global index carries with them so every cursor stays valid.
                 _buffer = new CircularAudioBuffer<StereoSample>(wanted, _buffer);
             }
         }
@@ -500,8 +482,7 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
     {
     }
 
-    // Throws away everything buffered and starts waiting again. Used when a voice goes quiet on
-    // purpose, so coming back does not play whatever was left in the ring first.
+    // for a voice going quiet on purpose so coming back doesnt play the rings leftovers first
     public void ResetBuffer()
     {
         lock (_bufferLock)
@@ -511,15 +492,14 @@ public abstract class AudioStream : Stream, IWorldAudioDataSource
             _buffering = true;
             _catchingUp = false;
             _aboveTargetSamples = 0;
-            _readFraction = 0.0;
+            _skipOwed = 0.0;
             PublishPlaybackIndex();
         }
     }
 
     private CircularAudioBuffer<StereoSample> EnsureBufferLocked()
     {
-        // No sync member read here: this can run on the capture thread, which only ever sees the
-        // mirrored capacity.
+        // no sync member read, this can run on the capture thread which only sees the mirrored capacity
         return _buffer ??= new CircularAudioBuffer<StereoSample>(_capacity <= 0 ? DefaultBufferSize : _capacity);
     }
 

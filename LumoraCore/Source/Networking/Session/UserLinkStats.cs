@@ -9,10 +9,6 @@ using Lumora.Nexus.Transport;
 
 namespace Lumora.Core.Networking.Session;
 
-// The host's figures for its link to each user, put on the user once a second: the share of packets it
-// had to send them again, packets' worth of data still queued for them, what arrived from them by kind, and
-// whether they have gone quiet. Only the host holds every link, so only the host writes these; every
-// machine reads them. -xlinka
 internal sealed class UserLinkStats
 {
     private const double RefreshSeconds = 1.0;
@@ -47,7 +43,7 @@ internal sealed class UserLinkStats
         world.GetAllUsers(_users);
         _seen.Clear();
         var utcNow = DateTime.UtcNow;
-        // The host writing a record that is not its own, as the engine and not as an edit.
+        // host writes records that aren't its own here, as the engine, not as an edit
         using (world.DataModelPermissions?.EnterSystemBypass())
         {
             foreach (var user in _users)
@@ -68,7 +64,6 @@ internal sealed class UserLinkStats
                     _seen.Add(link);
                     long sent = link.PacketsSent;
                     long lost = link.PacketsLost;
-                    // Nothing sent since the last look says nothing new about loss; the last figure stands.
                     if (_lastCounts.TryGetValue(link, out var last) && sent > last.Sent)
                         loss = System.Math.Clamp((lost - last.Lost) / (float)(sent - last.Sent), 0f, 1f);
                     _lastCounts[link] = (sent, lost);

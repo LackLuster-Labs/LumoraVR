@@ -17,7 +17,7 @@ public abstract class SyncMessage : IDisposable
     public ulong SenderSyncTick { get; set; }
     public double SenderTime { get; set; }
     public float SecondsSinceReceived { get; set; }
-    // Stopwatch ticks when the transport handed it over; zero for one made here.
+    // Stopwatch ticks at transport handoff, 0 for a locally made message
     public long Arrived { get; set; }
     public User SenderUser { get; set; } = null!;
     public IConnection Sender { get; set; }
@@ -27,14 +27,9 @@ public abstract class SyncMessage : IDisposable
     public virtual bool Reliable => true;
     public virtual bool Background => false;
 
-    // Reliable, and free to arrive out of order with other bulk messages. Only set on a message whose
-    // receiver has said it takes that.
+    // reliable, may arrive out of order with other bulk messages. only for a receiver that declared support
     public bool Bulk { get; set; }
 
-    // Minimum encoded size (bytes) at/above which this message's frame is worth compressing,
-    // or 0 to never compress. Small/latency-critical messages (Confirmation, Control, Ping,
-    // RawFrame) leave this at 0; batched and stream payloads override it. The encoder gates
-    // on the actual encoded length, so a message under its threshold always ships raw. -xlinka
     public virtual int CompressionThreshold => 0;
 
     protected SyncMessage(ulong stateVersion, ulong syncTick, IConnection sender = null!)
@@ -56,9 +51,8 @@ public abstract class SyncMessage : IDisposable
 
     public abstract byte[] Encode();
 
-    // The frame written into a stream the caller keeps, through the writer it keeps on it, from the start; how
-    // many bytes it came to. The encode thread sends from that stream's buffer, so a message costs no array of
-    // its own. A kind that writes no frame here hands over what Encode made. -xlinka
+    // writes the frame from the start of the callers stream through its writer, returns the byte count
+    // the encode thread sends from that buffer, no array per message. a kind with no frame of its own falls back to Encode -xlinka
     public virtual int EncodeInto(MemoryStream output, BinaryWriter writer)
     {
         var bytes = Encode();
@@ -69,13 +63,7 @@ public abstract class SyncMessage : IDisposable
 
     public static SyncMessage Decode(RawInMessage raw)
     {
-        // Transparently unwrap a compressed frame before anything reads it. For an
-        // uncompressed full-array frame this returns raw.Data unchanged (no copy), so the
-        // common path is identical to before; it also normalizes the frame to start at
-        // index 0, keeping the reader and the batch decoder consistent. - xlinka
-        // Unwrapped into this thread's own buffer and read through this thread's own reader: a copy, a stream
-        // and a reader or two a message were most of what decoding allocated besides what a message keeps.
-        // Every decoder reads all it keeps before it returns. -xlinka
+        // unwrapped into this threads own buffer and reader, every decoder reads all it keeps before it returns -xlinka
         int offset = raw.Offset, length = raw.Length;
         var frame = SyncFrameCodec.UnwrapInto(raw.Data, ref offset, ref length, ref t_unwrapped);
         try
@@ -94,7 +82,7 @@ public abstract class SyncMessage : IDisposable
     [ThreadStatic] private static FrameStream? t_frame;
     [ThreadStatic] private static BinaryReader? t_reader;
 
-    // This thread's reader, pointed at data[offset .. offset + length) from its start.
+    // this thread's reader over data[offset .. offset + length), from the start
     internal static BinaryReader ReaderOver(byte[] data, int offset, int length)
     {
         var stream = t_frame ??= new FrameStream();
@@ -117,6 +105,7 @@ public abstract class SyncMessage : IDisposable
             MessageType.Confirmation => BinaryMessageBatch.Decode(frame, offset, length) as ConfirmationMessage,
             MessageType.Control => ControlMessage.Decode(reader),
             MessageType.Stream => StreamMessage.Decode(reader),
+            MessageType.StreamBundle => StreamBundle.Decode(reader),
             MessageType.RawFrame => RawFrameMessage.Decode(reader),
             _ => throw new InvalidOperationException($"Unknown message type: {messageType}")
         })!;
@@ -133,7 +122,6 @@ public abstract class SyncMessage : IDisposable
         Targets.Clear();
     }
 
-    // A read-only view of part of an array that a reader can be pointed at again and again.
     private sealed class FrameStream : Stream
     {
         private byte[] _data = Array.Empty<byte>();

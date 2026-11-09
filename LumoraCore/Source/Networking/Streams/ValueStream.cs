@@ -16,9 +16,11 @@ public enum ValueEncoding
 
     Quantized,
 
-    // Quantized full keyframes with bit-packed deltas between - lower bandwidth for slow-changing
-    // values.
-    Delta
+    // quantized full keyframes with bit-packed deltas between, cheaper for slow-changing values
+    Delta,
+
+    // arrays of weights, a byte a component and only those off rest when that's shorter. every sample stands alone
+    Bytes
 }
 
 public class ValueStream<T> : ImplicitStream, IValue<T>
@@ -47,7 +49,7 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
     protected readonly Sync<T> _deltaFrameMin = new();
     protected readonly Sync<T> _deltaFrameMax = new();
 
-    // Delta-frame state: a periodic full keyframe then bit-packed deltas; bounds drift if a frame is lost.
+    // delta-frame state, full keyframe every 30 then bit-packed deltas, bounds drift from a lost frame
     private const int KeyframeInterval = 30;
     private T _lastEncodedValue = default!;
     private bool _hasLastEncoded;
@@ -62,13 +64,7 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
 
     private bool _receivedFirstData;
 
-    // SMOOTHING WHAT ARRIVES. A stream whose owner asks for no interpolation (tracking: head, hands, body) used to
-    // show each sample the moment it landed, so a remote body moved in steps of the sender's tick, and a sender
-    // further off that is sent fewer samples (StreamInterest) would step visibly. Here the last few samples are
-    // kept with the owner's own time and played back a little behind the newest, by about the gap they arrive at,
-    // so a body moves every frame at whatever rate it is sent. The delay follows the gap slowly, so a change of
-    // rate speeds or slows the playback a little instead of jumping it. Remote only; the owner sees its own value.
-    // -xlinka
+    // SMOOTHING WHAT ARRIVES. remote only, samples kept on the owners clock and played about one gap behind the newest -xlinka
     private const double SmoothMaxDelay = 0.3;
     private const double SmoothBreak = 0.6;
     private T _sample0 = default!, _sample1 = default!, _sample2 = default!;
@@ -78,18 +74,48 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
     private double _clockOffset;
     private double _smoothDelay;
     private double _smoothSteppedAt;
-    // How late samples land behind the earliest ones, as a peak that fades over a couple of seconds. The playback
-    // delay used to be only the gap between samples, but they land when this machine reads the network, once a
-    // frame, so a sample sent at 60 Hz arrives up to a frame late and two sometimes come together: the playback
-    // caught up with the newest sample on every other frame and held there, and a remote body stood still every
-    // second frame whenever nothing else moved. The delay now covers the gap plus that lateness. -xlinka
+    // peak lateness, fading over a couple of seconds. samples land once a frame when the network is read,
+    // so the delay needs gap + lateness or a remote body stalls every second frame -xlinka
     private double _latePeak;
     private double _lateAt;
 
-    // Whether samples are smoothed on arrival when the owner did not ask for interpolation.
     protected virtual bool SmoothsArrivals => false;
 
     private static double Now => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+
+    // hold direct field writes against owner samples at or before the write time
+    // NaN marks another user's write awaiting an owner resend; every hold expires at the cap - xlinka
+    private const double HoldMostSeconds = 1.0;
+    private bool _held;
+    private double _heldUntil;
+    private double _heldSince;
+
+    internal void HoldWritten(T value, double ownerTime)
+    {
+        _value = value;
+        _held = true;
+        _heldUntil = ownerTime;
+        _heldSince = Now;
+        // what came before the write is not played into what comes after it
+        _samples = 0;
+        _dataPoints.Clear();
+    }
+
+    // SYNC THREAD. false when the sample is from before the write and gets dropped
+    private bool PastHold(DateTime time)
+    {
+        if (!_held)
+            return true;
+        if (Now - _heldSince > HoldMostSeconds)
+        {
+            _held = false;
+            return true;
+        }
+        if (double.IsNaN(_heldUntil) || time.Ticks / (double)TimeSpan.TicksPerSecond <= _heldUntil)
+            return false;
+        _held = false;
+        return true;
+    }
 
     public ValueEncoding Encoding
     {
@@ -147,7 +173,7 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
         }
     }
 
-    // Seconds.
+    // seconds
     public float InterpolationOffset
     {
         get => _interpolationOffset.Value;
@@ -186,11 +212,24 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
     {
         base.OnInit();
 
-        // Members wire via the worker pipeline now; OnInit just seeds config defaults (in the init phase, no deltas). -xlinka
         _interpolationOffset.Value = 0.05f;
         _encoding.Value = ValueEncoding.Full;
         _fullFrameBits.Value = 16;
         _deltaFrameBits.Value = 8;
+    }
+
+    // called by the streams creator before its sent anywhere, like InitializeDefaults for active and group
+    // the host creates a joiners tracking streams and the joiners first sample has to already decode with the right encoding
+    internal void InitializeQuantized(int bits, T min, T max)
+    {
+        _encoding.SetValueSilently(ValueEncoding.Quantized, change: false);
+        _fullFrameBits.SetValueSilently(bits, change: false);
+        _fullFrameMin.SetValueSilently(min, change: false);
+        _fullFrameMax.SetValueSilently(max, change: false);
+        _encoding.InvalidateSyncElement();
+        _fullFrameBits.InvalidateSyncElement();
+        _fullFrameMin.InvalidateSyncElement();
+        _fullFrameMax.InvalidateSyncElement();
     }
 
     public void SetInterpolation()
@@ -202,6 +241,15 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
 
     public override void Update()
     {
+        if (_held && !IsLocal)
+        {
+            if (Now - _heldSince <= HoldMostSeconds)
+            {
+                Changed?.Invoke(this);
+                return;
+            }
+            _held = false;
+        }
         if (IsInterpolated && !IsLocal)
         {
             if (_dataPoints.Count == 0)
@@ -253,17 +301,16 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
         Changed?.Invoke(this);
     }
 
-    // SYNC THREAD, under the data model lock like every decode.
+    // SYNC THREAD, under the data model lock like every decode
     private void KeepSample(T value, double time)
     {
         double arrived = Now;
         if (_samples > 0)
         {
-            // A clock that went back by more than a moment started again; anything else older is a late packet.
+            // clock back by over 1s = sender restarted, anything else older is a late packet
             if (time <= _sampleTime2 && time > _sampleTime2 - 1.0)
                 return;
             double gap = time - _sampleTime2;
-            // A long silence is a new start, not a slow beat: the body goes straight to where it is now.
             if (gap > SmoothBreak || gap < 0.0)
                 _samples = 0;
         }
@@ -286,8 +333,8 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
         _sample2 = value;
         _sampleTime2 = time;
         _samples = System.Math.Min(_samples + 1, 3);
-        // How far the owner's clock runs behind ours plus the trip: an early arrival is believed at once, a late
-        // one only a little, so one slow packet does not pull everything after it back.
+        // owner clock offset plus trip time. early arrivals pull it fast at 0.3, late ones slow at 0.02, so one slow
+        // packet doesnt drag everything after it
         double offset = arrived - time;
         _clockOffset += (offset - _clockOffset) * (offset < _clockOffset ? 0.3 : 0.02);
         double late = System.Math.Max(0.0, offset - _clockOffset);
@@ -296,7 +343,7 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
         _lateAt = arrived;
     }
 
-    // WORLD THREAD.
+    // WORLD THREAD
     private void PlaySamples()
     {
         if (_samples < 2)
@@ -347,7 +394,7 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
         else if (enc == ValueEncoding.Delta && quantizable)
         {
             if (!TryDecodeDeltaFrame(reader, out value))
-                return; // a delta arrived before any keyframe - skip it, keep the current value
+                return; // a delta arrived before any keyframe, skip it, keep the current value
         }
         else
         {
@@ -363,8 +410,7 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
         var enc = _encoding.Value;
         bool quantizable = StreamCoder.SupportsQuantization(typeof(T));
 
-        // Quantized when requested AND the type has a quantized coder; otherwise full precision. Both sides
-        // know FullFrameBits (synced), so the quantized byte count is implied - no length prefix. -xlinka
+        // FullFrameBits is synced so the quantized byte count is implied, no length prefix -xlinka
         if (enc == ValueEncoding.Quantized && quantizable)
         {
             var bw = BitScratch.Writer();
@@ -381,10 +427,10 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
         }
     }
 
-    // Delta frame: a 1-bit full/delta flag then the bit-packed value (full = quantized absolute, delta =
-    // quantized change from the last value). Length-prefixed because full and delta frames differ in size.
-    // A full keyframe goes out every KeyframeInterval frames (and on the first), so a lost delta's drift is
-    // bounded and recovers at the next keyframe. -xlinka
+    // delta frame = 1-bit full/delta flag then the bit-packed value, full = quantized absolute, delta = quantized
+    // change from the last
+    // length-prefixed since full and delta differ in size. keyframe every KeyframeInterval frames and on the first
+    // so a lost deltas drift recovers at the next one -xlinka
     private void EncodeDeltaFrame(BinaryWriter writer)
     {
         bool full = !_hasLastEncoded || (_keyframeCounter % KeyframeInterval) == 0;
@@ -435,6 +481,8 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
 
     protected void WriteDataPoint(T value, DateTime time)
     {
+        if (!PastHold(time))
+            return;
         if (IsInterpolated)
         {
             if (_dataPoints.Count > 0 && time < _dataPoints[_dataPoints.Count - 1].Time)
@@ -471,9 +519,9 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
         return lerp < 0.5f ? a : b;
     }
 
-    // A sample's time is the sender's seconds since its world began, so in a world's first moments it sits
-    // closer to the start of the calendar than the interpolation offset, and stepping back by the offset
-    // ran off it: every such sample threw, and the decode dropped the rest of its message. -xlinka
+    // sample time is the senders seconds since its world began so early on its closer to DateTime zero than the
+    // interpolation offset
+    // stepping back past zero throws, cheers DateTime, and the decode drops the rest of the message, hence the clamp -xlinka
     private static DateTime Earlier(DateTime time, float seconds)
         => new DateTime(System.Math.Max(0L, time.Ticks - (long)(seconds * TimeSpan.TicksPerSecond)));
 
@@ -539,7 +587,7 @@ public class FloatQValueStream : ValueStream<Lumora.Core.Math.floatQ>
 {
     protected override bool SmoothsArrivals => true;
 
-    // A zero quaternion would NaN when normalized.
+    // a zero quaternion NaNs when normalized
     public override bool HasValidData
     {
         get
@@ -558,13 +606,16 @@ public class FloatQValueStream : ValueStream<Lumora.Core.Math.floatQ>
         Lumora.Core.Math.floatQ b,
         float lerp)
     {
-        // Proper spherical interpolation - constant angular velocity, no normalize-induced speed-up. -xlinka
+        // slerp for constant angular velocity, no normalize-induced speed-up -xlinka
         return Lumora.Core.Math.floatQ.Slerp(a, b, lerp);
     }
 }
 
-// Concrete subtype so it resolves by name on decode; the generic isn't directly instantiable over
-// the wire.
+// concrete subtype so it resolves by name on decode, the generic can't be instantiated over the wire
 public class BoolValueStream : ValueStream<bool>
+{
+}
+
+public class UShortValueStream : ValueStream<ushort>
 {
 }

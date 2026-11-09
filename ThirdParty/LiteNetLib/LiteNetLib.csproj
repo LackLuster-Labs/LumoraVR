@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- LiteNetLib 2.0.2: github.com/RevenantX/LiteNetLib, commit 90595d2ee804aaafce8a59d748fa339c362abf47, MIT (LICENSE.txt).
+       Local changes: WideWindowSize, WideChannels and ProtocolId. All configurations use the package defines. -xlinka -->
+  <PropertyGroup>
+    <AssemblyName>LiteNetLib</AssemblyName>
+    <RootNamespace>LiteNetLib</RootNamespace>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>8</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DisableImplicitConfigurationDefines>true</DisableImplicitConfigurationDefines>
+    <DefineConstants>TRACE;LITENETLIB_UNSAFE</DefineConstants>
+    <IsTrimmable>true</IsTrimmable>
+    <AssemblyVersion>2.0.2.0</AssemblyVersion>
+    <FileVersion>2.0.2</FileVersion>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);1701;1702;1705;1591</NoWarn>
+  </PropertyGroup>
+</Project>

@@ -15,25 +15,12 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Core.Networking.Web;
 
-// A LIVE CONNECTION A SCRIPT OPENED: text messages both ways until one side closes it.
-//
-// It opens the way a web request is sent. ws or wss only; this machine's user allows the host first,
-// through the same decisions HTTP Request asks; and the socket only ever connects to a public address,
-// through the web client's own connect step, so a name that resolves somewhere local gets nothing. The
-// handshake carries the script's headers minus the ones that belong to the connection, and says what it
-// is in its User-Agent. No proxy, no cookies, no credentials of this machine's.
-//
-// Open sockets count against their own per-requester and per-machine limits, the web request ones'
-// numbers, and a socket holds its place until it closes. What a script sends is capped like a request
-// body and what comes in like a response body: a message past that closes the socket, so a server
-// cannot stream a script out of memory. Binary messages are not text and are dropped.
-//
-// Messages and the close arrive on a reader thread, through the callbacks given at connect. Closing
-// sends a close frame and waits a little for the server's; the lifetime token closes it the same way,
-// which is how a script that stops takes its sockets with it. -xlinka
+// messages and close arrive on a reader thread, through the connect callbacks
+// public addresses only, through the web client's connect step, so a name resolving somewhere local gets nothing -xlinka
 public sealed class ScriptWebSocket
 {
     public const int MaxSendChars = ScriptWebClient.MaxRequestBodyChars;
+    public const int MaxSendBytes = ScriptWebClient.MaxRequestBodyChars;
     public const int MaxMessageChars = ScriptWebClient.MaxResponseBodyChars;
     public const int MaxMessageBytes = ScriptWebClient.MaxResponseBodyBytes;
 
@@ -44,7 +31,7 @@ public sealed class ScriptWebSocket
     private const int ReadChunk = 16 * 1024;
     private const int MaxReasonChars = 120;
 
-    // Bad bytes become U+FFFD rather than failing the message.
+    // only ever decodes valid text, the socket fails the connection on bad bytes in a text message
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
 
     private static readonly ScriptWebLimits Limits = new("websockets");
@@ -58,35 +45,43 @@ public sealed class ScriptWebSocket
     private readonly string _requester;
     private readonly Action<ScriptWebSocket, string> _received;
     private readonly Action<ScriptWebSocket, string> _closed;
+    private readonly Action<ScriptWebSocket, byte[]>? _receivedBinary;
     private CancellationTokenRegistration _lifetime;
+    private volatile bool _closedCleanly;
     private string? _closeReason;
     private int _closing;
     private int _finished;
 
     public Uri Url { get; }
 
+    public override string ToString() => $"{Url} ({(IsOpen ? "open" : "closed")})";
+
     public bool IsOpen
         => Volatile.Read(ref _finished) == 0 && Volatile.Read(ref _closing) == 0 && _socket.State == WebSocketState.Open;
 
-    // Why it closed, once it has; empty while it is open.
+    // close reason, empty while open
     public string ClosedBecause { get; private set; } = string.Empty;
 
-    // Sockets scripts hold open on this machine.
+    // closed from this side or by a normal server close, anything else is a failure
+    public bool ClosedCleanly => _closedCleanly;
+
+    // sockets scripts hold open on this machine
     internal static int OpenCount => Limits.Running;
 
     private ScriptWebSocket(Uri url, string requester, ScriptWebClient client, Action<ScriptWebSocket, string> received,
-        Action<ScriptWebSocket, string> closed)
+        Action<ScriptWebSocket, string> closed, Action<ScriptWebSocket, byte[]>? receivedBinary)
     {
         Url = url;
         _requester = requester;
         _received = received;
         _closed = closed;
+        _receivedBinary = receivedBinary;
         var handler = new SocketsHttpHandler
         {
             UseCookies = false,
             AllowAutoRedirect = false,
             ConnectTimeout = ConnectTimeout,
-            // A proxy would open the real connection itself, out of the address check's sight.
+            // a proxy opens the real connection itself, past the address check
             UseProxy = false,
             Credentials = null,
             DefaultProxyCredentials = null,
@@ -96,11 +91,13 @@ public sealed class ScriptWebSocket
         _invoker = new HttpMessageInvoker(handler, disposeHandler: true);
     }
 
-    // Never throws. The socket comes back open with its reader running, or not at all. requesterKey scopes
-    // the limits; askerName and worldName are what the prompt shows.
+    // never throws, returns the socket open with its reader running or nothing
+    // requesterKey scopes the limits, askerName and worldName go on the prompt, statedReason is the worlds own text
+    // binary messages drop without receivedBinary
     public static async Task<ScriptWebSocketResult> ConnectAsync(Uri? url, string? headers, string? protocols, float timeoutSeconds,
         string requesterKey, string askerName, string worldName, Action<ScriptWebSocket, string> received,
-        Action<ScriptWebSocket, string> closed, CancellationToken lifetime)
+        Action<ScriptWebSocket, string> closed, CancellationToken lifetime,
+        Action<ScriptWebSocket, byte[]>? receivedBinary = null, string? statedReason = null)
     {
         string shown = url == null ? string.Empty : url.IsAbsoluteUri ? url.AbsoluteUri : url.OriginalString;
         if (url == null || !url.IsAbsoluteUri || !IsSocketScheme(url))
@@ -126,7 +123,7 @@ public sealed class ScriptWebSocket
         try
         {
             string reason = "WebAccess.Reason.Socket".AsLocale("A script wants to open a live connection here.").Resolve();
-            var answer = await client.Access.AskAsync(host, askerName ?? string.Empty, worldName ?? string.Empty, reason, lifetime)
+            var answer = await client.Access.AskAsync(host, askerName ?? string.Empty, worldName ?? string.Empty, reason, lifetime, statedReason)
                 .ConfigureAwait(false);
             if (answer != WebAccessAnswer.Allowed)
             {
@@ -135,7 +132,7 @@ public sealed class ScriptWebSocket
                     : $"Web access to {host} was not answered");
             }
 
-            socket = new ScriptWebSocket(url, key, client, received, closed);
+            socket = new ScriptWebSocket(url, key, client, received, closed, receivedBinary);
             var error = await socket.OpenAsync(headers, protocols, ScriptWebClient.ClampTimeout(timeoutSeconds), host, lifetime)
                 .ConfigureAwait(false);
             if (error != null)
@@ -159,27 +156,42 @@ public sealed class ScriptWebSocket
         }
     }
 
-    // Null once the text went out, else why it did not. Sends go out in the order they were asked for.
-    public Task<string?> SendAsync(string? text, CancellationToken cancel)
+    public Task<string?> SendAsync(string? text, CancellationToken cancel) => InOrder(() => SendTextAsync(text, cancel));
+
+    public Task<string?> SendAsync(byte[]? data, CancellationToken cancel) => InOrder(() => SendBinaryAsync(data, cancel));
+
+    private Task<string?> InOrder(Func<Task<string?>> send)
     {
         lock (_queueLock)
         {
-            var next = _queue.ContinueWith(_ => SendNowAsync(text, cancel), CancellationToken.None,
+            var next = _queue.ContinueWith(_ => send(), CancellationToken.None,
                 TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
             _queue = next;
             return next;
         }
     }
 
-    private async Task<string?> SendNowAsync(string? text, CancellationToken cancel)
+    private Task<string?> SendTextAsync(string? text, CancellationToken cancel)
     {
         text ??= string.Empty;
         if (text.Length > MaxSendChars)
-            return $"The message is longer than {MaxSendChars} characters";
+            return Task.FromResult<string?>($"The message is longer than {MaxSendChars} characters");
+        return SendNowAsync(Utf8.GetBytes(text), WebSocketMessageType.Text, cancel);
+    }
+
+    private Task<string?> SendBinaryAsync(byte[]? data, CancellationToken cancel)
+    {
+        data ??= Array.Empty<byte>();
+        if (data.Length > MaxSendBytes)
+            return Task.FromResult<string?>($"The message is longer than {MaxSendBytes} bytes");
+        return SendNowAsync(data, WebSocketMessageType.Binary, cancel);
+    }
+
+    private async Task<string?> SendNowAsync(byte[] bytes, WebSocketMessageType type, CancellationToken cancel)
+    {
         if (!IsOpen)
             return "The websocket is not open";
 
-        var bytes = Utf8.GetBytes(text);
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         attempt.CancelAfter(SendTimeout);
         bool entered = false;
@@ -189,7 +201,7 @@ public sealed class ScriptWebSocket
             entered = true;
             if (!IsOpen)
                 return "The websocket is not open";
-            await _socket.SendAsync(bytes, WebSocketMessageType.Text, endOfMessage: true, attempt.Token).ConfigureAwait(false);
+            await _socket.SendAsync(bytes, type, endOfMessage: true, attempt.Token).ConfigureAwait(false);
             return null;
         }
         catch (Exception)
@@ -207,7 +219,7 @@ public sealed class ScriptWebSocket
         }
     }
 
-    // A close frame to the server, then the reader waits a little for the server's own and reports it closed.
+    // sends a close frame, the reader waits briefly for the server's close then reports closed
     public void Close() => BeginClose("closed by the script");
 
     public static bool IsSocketScheme(Uri url) => url.Scheme == Uri.UriSchemeWs || url.Scheme == Uri.UriSchemeWss;
@@ -221,7 +233,7 @@ public sealed class ScriptWebSocket
         options.SetRequestHeader("User-Agent", ScriptWebClient.UserAgent);
         foreach (var (name, value) in ScriptWebHeaders.Parse(headers))
         {
-            // The handshake's own headers belong to the client, like framing does for a request.
+            // Sec-WebSocket-* headers are the client's, like framing headers on a request
             if (name.StartsWith("Sec-WebSocket-", StringComparison.OrdinalIgnoreCase))
                 continue;
             try
@@ -295,6 +307,7 @@ public sealed class ScriptWebSocket
                 if (result.MessageType == WebSocketMessageType.Close)
                 {
                     reason = _closeReason ?? ClosedByServer();
+                    _closedCleanly = _closeReason != null || _socket.CloseStatus == WebSocketCloseStatus.NormalClosure;
                     if (_socket.State == WebSocketState.CloseReceived)
                         await SendCloseAsync(WebSocketCloseStatus.NormalClosure).ConfigureAwait(false);
                     break;
@@ -317,15 +330,17 @@ public sealed class ScriptWebSocket
                         await SendCloseAsync(WebSocketCloseStatus.MessageTooBig).ConfigureAwait(false);
                         break;
                     }
-                    // Once the script asked to close, what still comes in is not for it.
                     if (Volatile.Read(ref _closing) == 0)
                         _received(this, text);
                 }
+                else if (_receivedBinary != null && Volatile.Read(ref _closing) == 0)
+                    _receivedBinary(this, message.ToArray());
                 message.SetLength(0);
             }
         }
         catch (Exception)
         {
+            _closedCleanly |= _closeReason != null;
             reason ??= _closeReason ?? "the connection was lost";
         }
         Finish(reason ?? _closeReason ?? "the connection closed");
@@ -349,7 +364,7 @@ public sealed class ScriptWebSocket
         });
     }
 
-    // One send at a time on a websocket, a close frame included.
+    // one send at a time on a websocket, close frame included
     private async Task SendCloseAsync(WebSocketCloseStatus status)
     {
         Interlocked.Exchange(ref _closing, 1);
@@ -412,7 +427,6 @@ public sealed class ScriptWebSocket
         }
     }
 
-    // A socket that never opened: nothing was handed out and nobody hears of it.
     private void Discard()
     {
         Interlocked.Exchange(ref _finished, 1);

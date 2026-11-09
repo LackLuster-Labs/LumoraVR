@@ -18,15 +18,14 @@ using LegacyJoinRejectData = Lumora.Core.Networking.Messages.JoinRejectData;
 using LegacyJoinChallengeData = Lumora.Core.Networking.Messages.JoinChallengeData;
 using LegacyJoinAuthenticateData = Lumora.Core.Networking.Messages.JoinAuthenticateData;
 using LumoraLogger = Lumora.Core.Logging.Logger;
-// Aliased rather than a blanket System.IO import: this file also uses Lumora.Core.Networking.Streams.Stream
-// and the two Stream types collide.
+// aliased not a blanket System.IO import cos Lumora.Core.Networking.Streams.Stream collides with System.IO.Stream, ffs
 using MemoryStream = System.IO.MemoryStream;
 using BinaryReader = System.IO.BinaryReader;
 using BinaryWriter = System.IO.BinaryWriter;
 
 namespace Lumora.Core.Networking.Session;
 
-// Three dedicated threads: decode, encode, sync.
+// three dedicated threads for decode, encode and sync
 public class SessionSyncManager : IDisposable
 {
     public enum SyncLoopStage
@@ -61,32 +60,25 @@ public class SessionSyncManager : IDisposable
     private readonly ConcurrentQueue<RawInMessage> _rawInMessages = new();
     private readonly ConcurrentQueue<SyncMessage> _messagesToProcess = new();
     private readonly ConcurrentQueue<SyncMessage> _messagesToTransmit = new();
-    // Asset chunks, encoded and handed to the links on a thread of their own. In the one queue a window of
-    // them sat in front of the next pose, voice frame and world change for as long as copying them out took.
+    // separate thread for asset chunks, in the shared queue a chunk window holds up poses, voice and world changes
     private readonly ConcurrentQueue<SyncMessage> _bulkToTransmit = new();
-    // A LinkedList and not a Queue because the replay path has to be able to STOP at the head and leave
-    // the rest of the backlog untouched: order is the only thing that makes replaying ops correct, so a
-    // batch we can't apply yet must stay exactly where it is rather than going round to the back.
+    // LinkedList not Queue, replay has to stop at the head and leave the rest alone
+    // order is the whole point so a batch we cant apply yet stays put
     private readonly LinkedList<DeltaBatch> _pendingDeltaBatches = new();
 
-    // Reused every sync cycle for the released-drive corrections and stream gathering so we don't
-    // allocate a fresh list per tick. SYNC-THREAD ONLY: safe only while the sync cycle runs serially on
-    // one thread - if encode is ever parallelized, re-audit these for aliasing. -xlinka
+    // reused every sync cycle for released-drive corrections and stream gathering, no list per tick
+    // SYNC-THREAD ONLY, safe while the cycle runs serially on one thread. parallelize encode and these need a fucking
+    // re-audit for aliasing -xlinka
     private readonly List<SyncElement> _releasedDrivesScratch = new();
     private readonly List<StreamMessage> _streamsScratch = new();
     private readonly Queue<StreamMessage> _pendingStreamMessages = new();
-    // Deltas are reliable OPS, not values: dropping one leaves this peer permanently wrong about
-    // whatever it touched, with nothing to notice it. There is no batch count at which discarding is
-    // the right answer, so the backlog is accounted in BYTES - which is what a backlog actually costs -
-    // and the ceiling does not drop, it abandons the whole backlog and rebuilds from full state. One
-    // expensive round trip beats a world that is quietly incorrect, and unlike a drop it announces
-    // itself. -xlinka
+    // past the ceiling bin the whole backlog and rebuild from full state, never drop
+    // deltas are ops so dropping one leaves this peer wrong with nothing to notice it -xlinka
     private const long MaxPendingDeltaBytes = 64L * 1024 * 1024;
-    // Replay chunk per sync cycle. The sync cycle is gated on the world's refresh signal, so a
-    // backgrounded world throttled to 10 Hz drains at 10 x this - still several times the rate the
-    // authority can generate deltas, so a backgrounded world catches up instead of falling behind.
+    // replay chunk per sync cycle, the cycle is gated on the worlds refresh signal
+    // a background world at 10 Hz drains 10 x this, still several times what the authority generates so it catches up
     private const int PendingDeltaDrainChunk = 512;
-    // Streams are unreliable latest-value poses: a stale one is worthless, so this cap really can drop.
+    // streams are unreliable latest-value poses and a stale one is worthless so this cap can drop
     private const int MaxPendingStreamMessages = 512;
 
     private bool _running;
@@ -94,33 +86,27 @@ public class SessionSyncManager : IDisposable
     private bool _acceptDeltas;
     private long _pendingDeltaBytes;
 
-    // Per-link delta sequencing. The authority fans out to many peers and keeps one cursor per
-    // connection; a client has the single host link. Written from the sync thread and cleared from the
-    // transport's disconnect callback, hence the lock. A reconnect arrives as a brand new IConnection
-    // and therefore a brand new cursor, which is what forces it to start from full state instead of
-    // resuming a run whose middle it missed while it was gone. -xlinka
+    // written on the sync thread, cleared from the transports disconnect callback, hence the lock
+    // reconnect = new IConnection = new cursor which forces full state -xlinka
     private readonly Dictionary<IConnection, LinkSequenceState> _linkSequences = new();
     private readonly object _linkLock = new();
     private ulong _outSequence;
 
-    // Client side: set the moment a gap is seen, cleared when full world state lands. While set, every
-    // delta is queued instead of applied - a delta held is recoverable, a delta applied over a hole is
-    // not.
+    // client side, set on a gap and cleared when full world state lands
+    // while set every delta queues instead of applying. a held delta is recoverable, one applied over a hole isnt
     private bool _desynced;
     private ulong _lastFullStateRequestTick;
     private const int FullStateRequestCooldownTicks = 120;
 
-    // Elements whose incremental delta didn't line up with what we hold, and the tick we noticed. Their
-    // deltas are skipped until the authority sends a full record back, because every one of them is
-    // computed against a base we demonstrably don't have. The tick is there so an element the authority
-    // no longer has can't blackhole its own deltas forever. -xlinka
+    // deltas skipped till a full record arrives, theyre computed against a base this peer doesnt have
+    // tick so an element missing on the authority cant blackhole its deltas forever -xlinka
     private readonly Dictionary<RefID, ulong> _elementsAwaitingResync = new();
     private readonly List<RefID> _resyncRequestQueue = new();
     private const int MaxResyncRefIDsPerMessage = 256;
     private const int ElementResyncTimeoutTicks = 600;
 
-    // An unconfirmed change set whose confirmation never comes back (the authority refused the batch
-    // while we were resyncing) would otherwise sit in _changesToConfirm forever.
+    // a change set whose confirmation never comes back, like the authority refusing the batch while we resynced,
+    // would sit in _changesToConfirm forever
     private const int ChangeConfirmationMaxAgeTicks = 1200;
 
     private int _expectedComponents = 0;
@@ -130,14 +116,6 @@ public class SessionSyncManager : IDisposable
     private readonly object _progressLock = new();
     private bool _initialFullBatchReceived = false;
 
-    // Initial-state completeness gate: the client only enters the world
-    // (State -> Running) once the initial full batch has FULLY decoded - instead of flipping the
-    // moment the JoinStartDelta control message lands and silently dropping whatever hadn't decoded
-    // yet. We remember that JoinStartDelta arrived, keep retrying pending records, and transition the
-    // instant nothing is left unapplied. If it genuinely gets stuck (an orphaned field record whose
-    // owning slot/component never materialized) we log EXACTLY what's missing and enter anyway, so a
-    // join can't silently brick - it either lands a complete world or tells you precisely what it
-    // couldn't decode. -xlinka
     private bool _joinStartDeltaSeen = false;
     private int _lastInitialPendingCount = -1;
     private ulong _lastInitialProgressTick = 0;
@@ -145,16 +123,15 @@ public class SessionSyncManager : IDisposable
     private int _fullStateRequestBudget = 1;            // re-request the full state this many times if stuck
     private const int InitialStateMaxAgeTicks = 2000;   // retry far longer than the live delta path
     private const int InitialStateStuckTicks = 120;     // no progress this long -> recover, then enter anyway
-                                                        // (kept short so a stuck join becomes usable in
-                                                        // a couple seconds instead of stalling for ~30)
+                                                        // short so a stuck join is usable in a couple seconds, not ~30
 
-    // Client-side change confirmations (sync tick -> RefIDs)
+    // client-side change confirmations, sync tick -> RefIDs
     private readonly Dictionary<ulong, HashSet<RefID>> _changesToConfirm = new();
 
-    // Pending data records that couldn't decode yet (missing elements)
+    // pending data records that couldnt decode yet, missing elements
     private readonly Dictionary<RefID, PendingRecord> _pendingFullRecords = new();
-    // Deltas are operations against the previous value, not replacement snapshots. Keep every
-    // record for a late element in arrival order or list additions disappear while it is loading.
+    // deltas are ops on the previous value not snapshots. keep every record for a late element in arrival order or
+    // list adds bloody vanish while it loads
     private readonly Dictionary<RefID, Queue<PendingRecord>> _pendingDeltaRecords = new();
     private readonly object _pendingLock = new();
     private const int PendingRecordMaxAttempts = 20;
@@ -163,15 +140,8 @@ public class SessionSyncManager : IDisposable
     private readonly List<User> _newUsersToInitialize = new();
     private readonly object _newUsersLock = new();
 
-    // JOIN SLICES. A joiner used to get the whole world encoded in one go under the lock, which parked the
-    // host's world thread for all of it: 100 ms on a warm 10,000 slot world, 330 ms on the first join of a
-    // session. Now the elements are fixed when the send begins, in RefID order, and each cycle encodes the
-    // next few milliseconds of them straight after that cycle's deltas, in the same hold, so a slice and the
-    // deltas before it describe one moment. From the first slice on the joiner gets every numbered message,
-    // cut down to the elements it already holds or that no slice will carry: one whose slice is still to
-    // come is left out, since that slice carries it as it stands by then. Every element reaches the joiner
-    // once in full and every change after it in order, so the backlog it replays once running lands on the
-    // host's state. -xlinka
+    // snapshot elements in RefID order and stream later deltas only after each elements slice
+    // slow joiners split off without blocking other receivers - xlinka
     private sealed class FullStateSend
     {
         public readonly List<User> Users;
@@ -180,12 +150,26 @@ public class SessionSyncManager : IDisposable
         public int Next;
         public ulong Tag;
         public bool Started;
-        // Entries of the type table the joiners hold: none until the table's own record has gone out.
+        public bool Done;
+        // cycles some of its joiners links have been full
+        public int Waited;
+        // type table entries the joiners hold, 0 till the tables own record is out
         public int TypesHeld;
 
         public FullStateSend(List<User> users) => Users = users;
 
-        // Sent already, or never part of the send: a change to it reaches the joiner as a change.
+        // same snapshot and place, for joiners leaving this send
+        public FullStateSend SplitOff(List<User> users) => new(users)
+        {
+            Keys = Keys,
+            Elements = Elements,
+            Next = Next,
+            Tag = Tag,
+            Started = Started,
+            TypesHeld = TypesHeld,
+        };
+
+        // already sent or never in the send, so a change to it reaches the joiner as a delta
         public bool Holds(RefID id)
         {
             int at = Array.BinarySearch(Keys, (ulong)id);
@@ -195,16 +179,22 @@ public class SessionSyncManager : IDisposable
 
     private readonly Queue<FullStateSend> _queuedSends = new();
 
-    // Authority side: every peer's link, under _linkLock (the transport's close callback drops one).
+    // authority side, per peer link, under _linkLock cos the transports close callback drops entries
     private readonly Dictionary<IConnection, PeerBacklog> _backlogs = new();
     private readonly List<IConnection> _behindScratch = new();
     private const double OwedFlushBudgetMs = 1.5;
     private long _lastBacklogLog;
-    private FullStateSend? _send;
+    private readonly List<FullStateSend> _sends = new();
+    private readonly List<FullStateSend> _readySends = new();
+    private readonly List<(User User, IConnection Link)> _sendLinks = new();
     private readonly List<IConnection> _sendTargets = new();
+    // a cycles encode for every send together, shared by the ones whose link has room
     private const double SliceBudgetMs = 4.0;
+    private const double MinSliceBudgetMs = 0.5;
+    // a link full this many cycles in a row splits off, a shorter wait is a blip and the send waits as one
+    private const int SplitAfterCycles = 8;
 
-    // Local user pending initialization (wait for sync-created User)
+    // local user pending init, waits for the sync-created User
     internal RefID LocalUserRefIDToInit { get; private set; }
     private string? _pendingLocalUserName;
     private ulong _pendingAllocationStart;
@@ -231,22 +221,19 @@ public class SessionSyncManager : IDisposable
     public int TotalTargetedResyncs { get; private set; }
     public bool IsDesynced => _desynced;
 
-    // Link pacing on the authority: values a peer behind on its link skipped for a newer one, values sent to
-    // catch it up, and the worst peer right now.
     public long TotalCoalescedRecords { get; private set; }
     public long TotalOwedSent { get; private set; }
     public int PeersBehind { get; private set; }
     public long WorstPeerBacklog { get; private set; }
     public int WorstPeerOwed { get; private set; }
 
-    // Live queue depths for diagnostics (the Network debug tab). Reads of ConcurrentQueue.Count are safe
-    // from any thread; the plain Queue count is a benign racy read used for display only.
+    // for the Network debug tab. ConcurrentQueue.Count is safe from any thread, the plain Queue count is a racy read
+    // so display only
     public int MessagesToProcessCount => _messagesToProcess.Count;
     public int MessagesToTransmitCount => _messagesToTransmit.Count;
     public int IncomingRawCount => _rawInMessages.Count;
     public int PendingStreamCount => _pendingStreamMessages.Count;
 
-    // Tracking samples sent less often to whoever is far off or looking away (StreamInterest).
     private StreamInterest? _interest;
     private StreamInterest Interest => _interest ??= new StreamInterest(World);
     public long StreamTargetsSkipped => _interest?.Skipped ?? 0;
@@ -259,17 +246,71 @@ public class SessionSyncManager : IDisposable
     public Session Session { get; private set; }
     public World World => (Session?.World) ?? null!;
 
-    // Sync send/process rate in Hz. Owned by the SESSION (WorldSettings.NetworkTickRate, host-only), not
-    // by the local machine: the host sets it and it replicates, so every peer's loop runs at the same
-    // rate. Cached in a volatile int because the sync loop reads it off-thread before it takes the data
-    // model lock - resolving the component from there would race a main-thread attach. -xlinka
+    // Hz, from WorldSettings.NetworkTickRate, host-only. volatile cos the sync loop reads it off-thread before the lock -xlinka
     private volatile int _syncRate = WorldSettings.DefaultTickRate;
-    // How long one cycle may hold the data model lock applying incoming messages before letting the
-    // world thread have it back. Eight milliseconds keeps a joining client rendering at a playable rate
-    // while the session streams in, instead of freezing until it is done. The minimum bite stops a
-    // trickle of tiny deltas from paying for a timestamp each. -xlinka
     private const double MessageDrainBudgetMs = 8.0;
     private const int MessageDrainMinBite = 4;
+
+    // an avatar lands as delta batches of hundreds of records and four of those under the lock hold it ~36 ms
+    // with the world update stuck waiting, bloody awful. a batch this big checks the clock like a full batch does -xlinka
+    private const int HeavyBatchRecords = 64;
+    private const int HeavyBatchBytes = 16 * 1024;
+
+    private static bool Heavy(SyncMessage message)
+        => message is BinaryMessageBatch batch && (batch.DataRecordCount >= HeavyBatchRecords || batch.PayloadByteSize >= HeavyBatchBytes);
+
+    // slice validation, application and relay without reordering records
+    // relay each applied slice under its own number before host changes; send the origin an empty numbered delta and confirm only the last part
+    // hold startups, changes and actions until the complete batch arrives on every peer - xlinka
+    private sealed class SlicedApply
+    {
+        public readonly DeltaBatch Batch;
+        public readonly SyncController.ValidationPass Validation = new();
+        public bool Validated;
+        public int Next;
+        public int Remaining;
+        public int PassRemaining;
+        public int Passes;
+        public bool PartSent;
+        public readonly List<int> Taken = new();
+        public readonly List<RefID> Conflicting = new();
+
+        // which call of StepSlicedApply this is and the calls the up-front judging ran in. a record judged in an earlier
+        // call than the one applying it gets judged again first since the world ran in between
+        public int Steps;
+        public int JudgingFrom;
+        public int JudgingTo;
+        public int[]? JudgedIn;
+        public readonly List<ValidationGroup.Rule> Rules = new();
+
+        public bool JudgedThisStep(int i)
+        {
+            int judged = JudgedIn![i];
+            if (judged == 0 && JudgingFrom == JudgingTo)
+                judged = JudgingTo;
+            return judged == Steps;
+        }
+
+        public SlicedApply(DeltaBatch batch) => Batch = batch;
+    }
+
+    // bound dependency retry passes because adversarial ordering can otherwise cost records squared
+    // after the pass limit, remaining records count as never created - xlinka
+    internal static int MostApplyPasses = 32;
+
+    public int MostPassesSeen { get; private set; }
+    public long RecordsRefusedOnRejudge { get; private set; }
+
+    private const double ApplySliceBudgetMs = 3.0;
+    private static readonly long ApplySliceTicks = (long)(ApplySliceBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
+    private static readonly long DrainBudgetTicks = (long)(MessageDrainBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
+    // a peer still waiting for the last part this long lets go of what it held rather than keep it for good
+    private const int PartHoldMaxCycles = 900;
+
+    private SlicedApply? _sliced;
+    private long _sliceUntil = long.MaxValue;
+    private HeldReactions? _held;
+    private bool _heldForParts;
 
     public int SyncRate => _syncRate;
 
@@ -288,10 +329,6 @@ public class SessionSyncManager : IDisposable
         if (_syncThread != null)
             throw new InvalidOperationException("Sync threads already started");
 
-        // Seed from the world's configured rate before the loop exists. WorldSettings.OnStart pushes it
-        // too, but a world whose settings started before the session did would otherwise leave the loop
-        // on the default until the host next touched the slider. Main thread here, so the plain
-        // GetComponent is safe. -xlinka
         int configured = World?.RootSlot?.GetComponent<WorldSettings>()?.NetworkTickRate.Value ?? 0;
         if (configured > 0)
             SetSyncRate(configured);
@@ -331,9 +368,8 @@ public class SessionSyncManager : IDisposable
         _syncThread.Start();
         Session?.Connections?.TakeEarlyMessages(this);
 
-        // Wait for sync thread to initialize - BOUNDED so a stuck/failed sync thread can never permanently block
-        // the caller (the join handshake). The sync thread sets this almost immediately at the top of SyncLoop;
-        // 10s is purely a safety net. -xlinka
+        // BOUNDED wait for the sync thread init, a stuck sync thread mustnt ever block the join handshake for good
+        // SyncLoop sets it almost at once, 10 s is just a safety net -xlinka
         if (!_syncThreadInitEvent.WaitOne(10000))
         {
             LumoraLogger.Error("[Sync] SessionSyncManager: sync thread did not initialize within 10s - join may fail");
@@ -342,13 +378,13 @@ public class SessionSyncManager : IDisposable
         LumoraLogger.Debug("[Sync] SessionSyncManager: All threads started");
     }
 
-    // Called from main thread after World.Update(). Allows the sync thread to advance past the refresh wait.
+    // main thread, after World.Update(). lets the sync thread past the refresh wait
     public void SignalRefreshFinished()
     {
         _refreshFinished.Set();
     }
 
-    // Sync thread parks here while the main thread runs World.Update().
+    // sync thread parks on this while the main thread runs World.Update()
     public ManualResetEvent ProcessingStopped => _lastProcessingStopped;
 
     public WaitHandle RefreshFinished => _refreshFinished;
@@ -385,8 +421,8 @@ public class SessionSyncManager : IDisposable
     public void QueueUserForInitialization(User user)
     {
         LumoraLogger.Debug($"[Sync] QueueUserForInitialization: Queuing user '{user.UserName.Value}' (RefID: {user.ReferenceID})");
-        // Hold off all live fan-out to this user until its full state is on the wire (re-enabled once
-        // initialization finishes). The flag already defaults false, but a re-init of an existing user needs the reset. -xlinka
+        // no live fan-out to this user until its full state is on the wire, re-enabled when init finishes
+        // the flag defaults false, a re-init of an existing user needs the reset -xlinka
         user.StopTransmittingStreamData();
         lock (_newUsersLock)
         {
@@ -397,11 +433,8 @@ public class SessionSyncManager : IDisposable
 
     // DECODE THREAD
 
-    // The three loops are compiled optimized up front, never tiered. Each is a method that never returns, so
-    // the runtime starts it unoptimized and swaps in an optimized copy mid-loop once its loops have run about a
-    // thousand times, compiling that copy right there on this thread. For SyncLoop that landed inside the
-    // stream fan-out with the data model lock held: about 16 s into a hosted session the world thread sat 30
-    // to 46 ms waiting on the JIT, with nobody connected. -xlinka
+    // not tiered, a never-returning loop gets swapped mid-run and the fucking JIT runs right here
+    // for SyncLoop thats inside the stream fan-out with the data model lock held -xlinka
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void DecodeLoop()
     {
@@ -424,16 +457,25 @@ public class SessionSyncManager : IDisposable
                         case DeltaBatch: TotalReceivedDeltas++; break;
                         case FullBatch: TotalReceivedFulls++; break;
                         case StreamMessage: TotalReceivedStreams++; break;
+                        case StreamBundle: TotalReceivedStreams++; break;
                         case RawFrameMessage: TotalReceivedRawFrames++; break;
                     }
 
-                    // The host's count of what each user sends it, for their link figures.
                     if (World?.IsAuthority == true && rawMessage.Sender != null
                         && Session?.Connections?.TryGetUser(rawMessage.Sender, out var from) == true)
                         from.CountReceived(syncMessage);
 
-                    // File chunks and their acknowledgements do not touch the world. Waiting for its next
-                    // frame made asset throughput depend on rendering and put file I/O under its lock. -xlinka
+                    // raw frames skip the world too, a screen cast piece waiting on the sync loop waits a whole world
+                    // frame here and again at every viewer
+                    if (syncMessage is RawFrameMessage rawFrame)
+                    {
+                        RouteRawFrame(rawFrame);
+                        rawFrame.Dispose();
+                        continue;
+                    }
+
+                    // file chunks and acks skip the world, waiting on its frame ties throughput to rendering and file
+                    // I/O to its lock -xlinka
                     if (syncMessage is ControlMessage { IsAssetTransfer: true } assetMessage)
                     {
                         if (Session?.AssetTransferer is { } transferer)
@@ -476,6 +518,11 @@ public class SessionSyncManager : IDisposable
 
             while (_messagesToTransmit.TryDequeue(out var message))
             {
+                if (message is StreamRelayBatch relay)
+                {
+                    SendRelay(relay);
+                    continue;
+                }
                 if (message.Targets.Count == 0)
                 {
                     message.Dispose();
@@ -492,12 +539,8 @@ public class SessionSyncManager : IDisposable
                         case RawFrameMessage: TotalSentRawFrames++; break;
                     }
 
-                    // Encode and transmit. Compress the encoded frame when the message opts
-                    // in (Delta/Full/Stream) and it's actually big enough to be worth it - the
-                    // codec returns the frame unchanged if it wouldn't shrink, and the receiver
-                    // unwraps transparently. - xlinka
-                    // Written into this thread's own stream and compressed into its own buffer; every link
-                    // copies what it is handed before the next message is written. -xlinka
+                    // this threads own stream and buffer, every link copies what its handed before the next message
+                    // gets written -xlinka
                     var encodeWriter = _encodeWriter ??= new BinaryWriter(_encodeStream);
                     int length = message.EncodeInto(_encodeStream, encodeWriter);
                     var encoded = _encodeStream.GetBuffer();
@@ -505,7 +548,7 @@ public class SessionSyncManager : IDisposable
                     if (threshold > 0 && length >= threshold)
                         encoded = SyncFrameCodec.WrapCompressed(encoded, ref length, ref _compressBuffer);
                     Session.Connections.Broadcast(encoded, length, message.Targets, message.Reliable, message.Background, message.Bulk);
-                    // A world's worth of full state is not kept for the next pose.
+                    // don't keep a full-state sized buffer around for the next pose
                     if (_encodeStream.Capacity > MaxKeptEncodeBytes)
                     {
                         _encodeStream = new MemoryStream();
@@ -592,26 +635,10 @@ public class SessionSyncManager : IDisposable
                 lockHeld = true;
 
                 DEBUG_SyncLoopStage = SyncLoopStage.RunningMessageProcessing;
+                ForgetClosedLinks();
 
-                // Peek-then-conditional-dequeue: we only remove a message from the queue once it's been
-                // accepted. ProcessMessage returns false to DEFER (currently only the authority
-                // delta-staleness guard does this) - we leave that message at the front and stop draining
-                // this cycle, so it gets reprocessed next cycle after our StateVersion has advanced.
-                // Dequeuing only on success is what makes that requeue free. -xlinka
-                // THE JOIN HITCH LIVES HERE.
-                //
-                // This drain used to run until the queue was empty, and it runs while holding the data
-                // model lock - which is Monitor.Enter on the SAME object World.Update takes as the
-                // implementer lock (HookManager.cs:64 and :83). So the main thread is not slow during a
-                // join, it is PARKED: it asks for the lock and waits however long it takes this thread to
-                // apply the entire world. Backlog replay right below has been bounded per cycle since it
-                // was written; this loop never was.
-                //
-                // Bounded by TIME, and the lock is dropped between chunks so the world thread gets to run
-                // frames while the rest of the session streams in. The peek-then-dequeue pairing already
-                // supports stopping mid-drain (that is how a deferred message stays at the front), so
-                // stopping on budget costs nothing and loses nothing: whatever is left is still queued and
-                // is picked up on the very next cycle. -xlinka
+                // deferred messages stay at the front until StateVersion advances
+                // bound draining and release the model lock between chunks so world updates can run - xlinka
                 long drainStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 double drainTicksToMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                 int drained = 0;
@@ -619,11 +646,29 @@ public class SessionSyncManager : IDisposable
                 while (_messagesToProcess.TryPeek(out var message))
                 {
                     ProcessingSyncMessage = message;
+                    // read before applying, a processed batch may already be released
+                    bool heavy = Heavy(message);
+                    // a heavy batch gets this cycle's slice and no more, false from it below means it carries on next cycle
+                    _sliceUntil = System.Math.Min(drainStart + DrainBudgetTicks, System.Diagnostics.Stopwatch.GetTimestamp() + ApplySliceTicks);
 
-                    if (!ProcessMessage(message, lastDeltaSyncTime, controlMessagesToProcess))
+                    bool taken;
+                    try
                     {
-                        // Deferred - leave it at the front, stop draining. (If anyone adds another
-                        // `return false` to ProcessMessage, it stalls the drain here: false means defer.)
+                        taken = ProcessMessage(message, lastDeltaSyncTime, controlMessagesToProcess);
+                    }
+                    catch (Exception ex)
+                    {
+                        // left at the front a message that throws gets retried every cycle for good and nothing after
+                        // it ever runs
+                        // one old-style stream frame from a guest buggers the lot so it goes, once -xlinka
+                        DropThrown(message, ex);
+                        taken = true;
+                    }
+
+                    if (!taken)
+                    {
+                        // deferred, leave it at the front and stop draining. any other `return false` in
+                        // ProcessMessage stalls the bloody drain here
                         ProcessingSyncMessage = null!;
                         break;
                     }
@@ -634,17 +679,15 @@ public class SessionSyncManager : IDisposable
                     _messagesToProcess.TryDequeue(out var dequeued);
                     if (!ReferenceEquals(message, dequeued))
                     {
-                        // Only this thread dequeues from the front; a changed front means something else
-                        // is racing the queue and our peek/process pairing is unsound - fail loud. -xlinka
+                        // only this thread dequeues the front. a changed front means something is racing the queue
+                        // and peek/process is fucked, fail loud -xlinka
                         throw new InvalidOperationException("Sync message queue front was modified outside the sync loop");
                     }
 
-                    // A minimum bite so a steady trickle of small deltas never pays the cost of a clock
-                    // read per message, and so progress is guaranteed even if one message alone is over
-                    // budget. A full batch is never small, so it answers to the clock straight away: a
-                    // world handed over in slices takes one slice a cycle, not four. -xlinka
+                    // minimum bite, no clock read per small delta and progress even if one message is over budget
+                    // full batches check the clock at once so one slice a cycle -xlinka
                     drained++;
-                    if (drained < MessageDrainMinBite && message is not FullBatch)
+                    if (drained < MessageDrainMinBite && message is not FullBatch && !heavy)
                         continue;
                     if ((System.Diagnostics.Stopwatch.GetTimestamp() - drainStart) * drainTicksToMs >= MessageDrainBudgetMs)
                         break;
@@ -652,27 +695,25 @@ public class SessionSyncManager : IDisposable
 
                 DEBUG_SyncLoopStage = SyncLoopStage.ExitedMessageProcessing;
 
-                // Backlog replay, bounded per cycle. Nothing here ever discards to make room - the only
-                // way a queued delta dies is being superseded by a tagged full batch or the byte
-                // ceiling deliberately blowing the whole backlog away.
+                // what the drain relayed leaves now, one bundle per receiver, not at the end of the cycle
+                FlushRelay();
+
+                // backlog replay, bounded per cycle. never discards to make room
+                // a queued delta only dies to a tagged full batch superseding it or the byte ceiling blowing the
+                // whole backlog away
                 DrainPendingDeltas(PendingDeltaDrainChunk);
                 ExpireStaleElementResyncs();
 
                 ProcessPendingRecords();
 
-                // Drive the join completeness gate every tick (not only when records are pending), so a
-                // client awaiting initial state always advances toward Running and can never hang -
-                // ProcessPendingRecords early-returns when nothing is pending. Self-guards on state.
-                // -xlinka
+                // every tick not just with records pending, ProcessPendingRecords early-returns when empty and a
+                // joiner would hang -xlinka
                 TryEnterRunningWhenComplete();
 
-                // Everything this cycle decoded has applied, so the members of what it created stop
-                // loading, bar any still waiting on a pending record. Before the lock drops: the world
-                // thread must never see a member that is loading only because nobody let it go. A client
-                // still taking in its initial state keeps them held until the last slice is in: slices
-                // land over many cycles, and a member let go before its own record arrives dirties on the
-                // first write a decode handler makes, which a client that is not running refuses. -xlinka
-                if (World.IsAuthority || _joinStartDeltaSeen)
+                TimeOutPartHold();
+
+                // release loading before dropping the lock except while initial state or a batch still has pending records - xlinka
+                if ((World.IsAuthority || _joinStartDeltaSeen) && _held == null)
                     World.SyncController.ReleaseHeldLoading(IsPendingTarget);
 
                 if (World.IsAuthority)
@@ -686,9 +727,9 @@ public class SessionSyncManager : IDisposable
 
                 DEBUG_SyncLoopStage = SyncLoopStage.ProcessingStopped;
 
-                // A world that is not running has no frame to wait for: its Update returns at the first
-                // line and never signals, so this wait ran out its full second every cycle of a join,
-                // once for the challenge, once for the grant, once more behind the world state. -xlinka
+                // a world that isnt running never signals, its Update returns at the first line
+                // waiting anyway burns the full second every cycle of a join, challenge, grant, then again behind the
+                // world state, absolute pain -xlinka
                 if (World.State == World.WorldState.Running && !_refreshFinished.WaitOne(1000))
                 {
                     if (_newUsersToInitialize.Count > 0)
@@ -709,11 +750,11 @@ public class SessionSyncManager : IDisposable
 
                 DEBUG_SyncLoopStage = SyncLoopStage.GeneratingDeltaBatch;
 
-                // Null on an idle tick - nothing was dirty, so no batch was built at all. A host alone in its
-                // session has nobody to send to, and sorting and encoding every moving object's pose under the
-                // data model lock for a batch that is thrown away kept the world thread waiting for nothing.
+                // null on an idle tick, nothing dirty so no batch. host alone skips sorting and encoding poses under
+                // the
+                // data model lock for a batch that just gets binned
                 bool anyReceiver = !World.IsAuthority
-                    || Session.Connections.ConnectionCount > 0 || _send != null || _queuedSends.Count > 0;
+                    || Session.Connections.ConnectionCount > 0 || _sends.Count > 0 || _queuedSends.Count > 0;
                 if (World.IsAuthority)
                     UpdateBacklogs();
                 World.SyncController.DropFieldDeltas = !anyReceiver;
@@ -722,8 +763,12 @@ public class SessionSyncManager : IDisposable
 
                 if (deltaBatch != null && deltaBatch.DataRecordCount > 0)
                 {
+                    // stamped on the clock our stream samples carry, so a body sample from before a
+                    // write here gets refused over it
+                    deltaBatch.SetSenderTime(World.TotalTime);
                     if (World.IsAuthority)
                     {
+                        deltaBatch.WriterByte = World.LocalUser?.ReferenceID.GetUserByte() ?? RefIDConstants.RESERVED_BYTE;
                         AddAuthorityFanoutTargets(deltaBatch);
                     }
                     else
@@ -735,8 +780,8 @@ public class SessionSyncManager : IDisposable
                         }
                     }
 
-                    // A joiner being handed the world in slices takes this number too.
-                    bool toJoiners = World.IsAuthority && _send is { Started: true };
+                    // a joiner mid slice-send gets this numbered batch too
+                    bool toJoiners = World.IsAuthority && JoinersListening;
                     if (deltaBatch.Targets.Count > 0 || toJoiners)
                     {
                         if (!World.IsAuthority)
@@ -754,11 +799,6 @@ public class SessionSyncManager : IDisposable
                             }
                         }
 
-                        // Consume this link stream's next number. Every live peer is a target of this
-                        // message, so one counter keeps every one of their runs unbroken; the single
-                        // fan-out that does NOT reach everybody is the relay below, which pays for the
-                        // number it takes by carrying it to the excluded peer in that peer's
-                        // confirmation. -xlinka
                         deltaBatch.LinkSequence = NextOutSequence();
                         if (toJoiners)
                             ShareWithJoiners(deltaBatch);
@@ -774,46 +814,36 @@ public class SessionSyncManager : IDisposable
                     deltaBatch?.Dispose();
                 }
 
-                // The joiners' next slice, straight after the deltas and in the same hold, before
-                // anything else in this cycle can change the world under it.
+                // joiners next slice, right after the deltas in the same hold before anything else this cycle changes the world
                 if (World.IsAuthority)
                 {
-                    SendFullStateSlice();
+                    SendFullStateSlices();
                     CarryOwed();
                 }
 
                 DEBUG_SyncLoopStage = SyncLoopStage.GeneratingCorrections;
 
-                // A field that was being driven suppresses its deltas while the drive is active, so once
-                // the drive is released peers are stuck on the last value the drive pushed. The authority
-                // collects those just-freed fields here and re-sends their real current value as a small
-                // full-state batch so everyone snaps back to the truth. -xlinka
                 if (World.IsAuthority)
                 {
                     var released = _releasedDrivesScratch;
                     released.Clear();
                     World.LinkManager?.GetReleasedDrives(released);
 
-                    // With nobody connected there is nobody to correct: encoding the batch under the lock only to
-                    // throw it away is time the world thread waits for, and a later joiner gets these as they stand.
                     if (released.Count > 0 && anyReceiver)
                     {
-                        // A joiner mid-send never gets this batch. What it already holds, from a slice
-                        // encoded while the drive still had it, rides the next delta instead, in order
-                        // with the rest of its backlog; what it does not hold yet comes in a later slice
-                        // as it stands then. -xlinka
-                        if (_send is { Started: true } send)
+                        // joiner mid-send skips this batch, what it holds rides the next delta in order and the rest
+                        // comes in a later slice -xlinka
+                        if (JoinersListening)
                         {
                             foreach (var element in released)
                             {
-                                if (send.Holds(element.ReferenceID))
+                                if (AnySendHolds(element.ReferenceID))
                                     element.InvalidateSyncElement();
                             }
                         }
 
-                        // Partial full batch: LinkSequence stays 0 so it repairs the records it
-                        // carries without moving anyone's cursor past deltas still in flight for
-                        // everything else.
+                        // partial full batch so LinkSequence stays 0, repairs its records without moving a peers
+                        // cursor past deltas in flight
                         var corrections = World.SyncController.EncodeFullBatch(released);
 
                         AddAuthorityFanoutTargets(corrections);
@@ -841,8 +871,6 @@ public class SessionSyncManager : IDisposable
                     int sentCount = 0;
                     foreach (var stream in streams)
                     {
-                        // A guest's own tracking goes up as often as whoever needs it most; the host's own goes to
-                        // each receiver as often as that one does.
                         if (!World.IsAuthority && World.LocalUser is { } self && !Interest.OwnDue(self, stream.StreamGroup, stream.StreamTime))
                         {
                             stream.Dispose();
@@ -853,16 +881,15 @@ public class SessionSyncManager : IDisposable
                             Interest.ThinTargets(stream, host, Session.Connections, LinkBehindTest);
                         if (stream.Targets.Count > 0)
                         {
-                            EnqueueForTransmission(stream);
+                            QueueRelay(stream);
                             sentCount++;
                         }
-                        else
-                        {
-                            stream.Dispose();
-                        }
+                        stream.Dispose();
                     }
+                    // a guests groups go to the host in one send, the hosts own in one per receiver
+                    FlushRelay();
 
-                    // Log stream transmission summary periodically (every 60 ticks = ~1 sec at 60 fps)
+                    // stream send summary every 60 ticks, ~1s at 60 fps
                     if (streams.Count > 0 && World.SyncTick % 60 == 0)
                     {
                         LumoraLogger.Debug($"[Sync] [Stream] Gathered {streams.Count} messages, sent {sentCount} (LocalUser streams: {World.LocalUser?.StreamCount ?? 0})");
@@ -889,8 +916,8 @@ public class SessionSyncManager : IDisposable
                 SendPendingResyncRequests();
                 PruneStaleChangeConfirmations();
 
-                // Keep a deferred join advancing - OnFullStateReceived may have held Running back waiting for
-                // the local user, and every sync cycle is a chance to claim it. Cheap + idempotent. -xlinka
+                // OnFullStateReceived can hold Running back waiting for the local user so pump the join every cycle
+                // cheap and idempotent -xlinka
                 World.PumpJoinProgress();
 
                 DEBUG_SyncLoopStage = SyncLoopStage.InitializingNewUsers;
@@ -907,7 +934,6 @@ public class SessionSyncManager : IDisposable
                         }
                     }
 
-                    // Their world goes out a slice a cycle from the next cycle's deltas on.
                     if (usersToInit != null && usersToInit.Count > 0)
                     {
                         LumoraLogger.Debug($"[Sync] Stage 8: {usersToInit.Count} new user(s) queued for the world in slices");
@@ -920,16 +946,17 @@ public class SessionSyncManager : IDisposable
             catch (Exception ex)
             {
                 LumoraLogger.Error($"[Sync] SyncLoop: Exception: {ex.Message}\n{ex.StackTrace}");
-                if (World.HookManager?.Lock == HookManager.LockOwner.DataModel)
+                // the world can be gone by now on teardown, a throw out of here kills the process -xlinka
+                if (World?.HookManager?.Lock == HookManager.LockOwner.DataModel)
                 {
-                    World.HookManager?.DataModelUnlock();
+                    World?.HookManager?.DataModelUnlock();
                 }
             }
             finally
             {
                 if (lockHeld)
                 {
-                    World.HookManager?.DataModelUnlock();
+                    World?.HookManager?.DataModelUnlock();
                 }
             }
         }
@@ -941,6 +968,18 @@ public class SessionSyncManager : IDisposable
     {
         try
         {
+            // a batch begun in an earlier cycle carries on where it stopped, already sequenced and judged back then
+            if (_sliced != null && ReferenceEquals(_sliced.Batch, msg))
+            {
+                // sender left half way, what's in stays and nothing more of theirs is applied, same as their later messages
+                if (World.IsAuthority && !Session.Connections.TryGetUser(msg.Sender, out _))
+                {
+                    CutSlicedApplyShort();
+                    return true;
+                }
+                return StepSlicedApply();
+            }
+
             if (msg is not ControlMessage)
             {
                 if (World.IsAuthority)
@@ -963,11 +1002,8 @@ public class SessionSyncManager : IDisposable
                         break;
                     }
 
-                    // Authority defers a delta whose sender is at-or-ahead of where our state was at the
-                    // last sync-cycle boundary. Returning false (NOT disposing) leaves it at the queue
-                    // front; next cycle our StateVersion has advanced and lastDeltaSyncTime is re-captured,
-                    // so validate/retransmit runs against strictly-newer authority state. This is the ONLY
-                    // place ProcessMessage returns false - the drain treats false as "defer". -xlinka
+                    // authority defers a delta whose sender is at-or-ahead of our state at the last sync-cycle boundary. false keeps
+                    // it at the queue front, next cycle validates against newer state. false otherwise only for a batch taking cycles -xlinka
                     if (World.IsAuthority && deltaBatch.SenderStateVersion >= lastDeltaSyncTime)
                     {
                         return false;
@@ -981,20 +1017,23 @@ public class SessionSyncManager : IDisposable
 
                     if (!World.IsAuthority && _desynced)
                     {
-                        // Hole in front of this batch. Hold it in arrival order; the tagged full batch
-                        // decides which of the backlog is still worth replaying.
+                        // gap before this batch, queue it in arrival order. the tagged full batch sets which of the
+                        // backlog still gets replayed
                         EnqueuePendingDelta(deltaBatch, "awaiting full-state resync");
                         break;
                     }
 
-                    ApplySequencedDelta(deltaBatch);
+                    // applied in one go, heavy or not. sliced and the world runs on half a batch, a right mess, a
+                    // body reads bones
+                    // that arent placed yet and keeps that pose and everything queued behind waits -xlinka
+                    if (!ApplySequencedDelta(deltaBatch, mayTakeCycles: false))
+                        return false;
                     break;
 
                 case FullBatch fullBatch:
-                    // Full state and confirmations only ever flow out of the authority. A peer's copy
-                    // would skip validation entirely, and a confirmation's full decode throws on the
-                    // authority before the message leaves the queue, which parks this loop on it for
-                    // good. -xlinka
+                    // authority only, a peers copy skips validation and a confirmations full decode throws on the
+                    // authority
+                    // before the message leaves the queue, parking this loop for good -xlinka
                     if (World.IsAuthority)
                     {
                         fullBatch.Dispose();
@@ -1010,7 +1049,7 @@ public class SessionSyncManager : IDisposable
 
                     World.SetStateVersion(fullBatch.SenderStateVersion);
                     NoteFullStateApplied(fullBatch);
-                    // Transition happens on JoinStartDelta to avoid starting before deltas are allowed.
+                    // Running only on JoinStartDelta, not here, or we start before deltas are allowed
 
                     fullBatch.Dispose();
                     break;
@@ -1024,9 +1063,17 @@ public class SessionSyncManager : IDisposable
 
                     NoteLinkSequence(confirmation);
 
+                    // isolate correction failures per element or one bad record retries the entire message forever - xlinka
                     for (int i = 0; i < confirmation.DataRecordCount; i++)
                     {
-                        World.SyncController.DecodeCorrection(i, confirmation);
+                        try
+                        {
+                            World.SyncController.DecodeCorrection(i, confirmation);
+                        }
+                        catch (Exception ex)
+                        {
+                            LumoraLogger.Warn($"[Sync] Correction for {confirmation.GetDataRecord(i).TargetID} could not be applied - {ex.Message}");
+                        }
                     }
 
                     if (_changesToConfirm.TryGetValue(confirmation.ConfirmTime, out var confirmedIds))
@@ -1050,72 +1097,25 @@ public class SessionSyncManager : IDisposable
                     confirmation.Dispose();
                     break;
 
-                case StreamMessage streamMessage:
-                    if (World.IsAuthority)
+                case StreamBundle bundle:
+                    foreach (var block in bundle.Blocks)
                     {
-                        // Authority sees the original sender connection (no relay). A peer
-                        // can put any UserID in the StreamMessage, so we must reject the
-                        // message - and refuse to relay it - when the claimed UserID does
-                        // not belong to the connection it actually arrived on. Otherwise a
-                        // peer could claim another user's identity and we would relay that
-                        // stream data to everyone else in the session.
-                        if (!ValidateUserSender(streamMessage.Sender, streamMessage.UserID, "StreamMessage"))
-                        {
-                            streamMessage.Dispose();
-                            break;
-                        }
+                        block.Sender = bundle.Sender;
+                        block.Arrived = bundle.Arrived;
+                        block.SenderStateVersion = bundle.SenderStateVersion;
+                        block.SenderSyncTick = bundle.SenderSyncTick;
+                        ProcessStreamBlock(block);
+                    }
+                    bundle.Blocks.Clear();
+                    bundle.Dispose();
+                    break;
 
-                        var forwarded = CloneStreamMessage(streamMessage);
-                        AddStreamTargets(forwarded, excludeSender: true);
-                        if (Session.Connections.TryGetUser(streamMessage.Sender, out var owner) && owner != null)
-                            Interest.ThinTargets(forwarded, owner, Session.Connections, LinkBehindTest);
-                        if (forwarded.Targets.Count > 0)
-                        {
-                            EnqueueForTransmission(forwarded);
-                        }
-                        else
-                        {
-                            forwarded.Dispose();
-                        }
-                    }
-                    if (World.State != World.WorldState.Running)
-                    {
-                        // Streams are latest-value avatar poses. While we're still loading the world
-                        // there's nothing to apply them to yet, and the very next stream after we go
-                        // Running carries the current pose - so a queued backlog is useless and just
-                        // floods the log when the load takes a moment (a joiner shouldn't be sent
-                        // streams until it's ready). Drop them quietly until we're live.
-                        // -xlinka
-                        streamMessage.Dispose();
-                        break;
-                    }
-                    ApplyStreamMessage(streamMessage);
+                case StreamMessage streamMessage:
+                    ProcessStreamBlock(streamMessage);
                     break;
 
                 case RawFrameMessage rawFrame:
-                    if (World.IsAuthority)
-                    {
-                        // Same sender-identity check as StreamMessage: a peer cannot claim
-                        // another user's UserID and have us relay it to everyone.
-                        if (!ValidateUserSender(rawFrame.Sender, rawFrame.UserID, "RawFrameMessage"))
-                        {
-                            rawFrame.Dispose();
-                            break;
-                        }
-
-                        var forwarded = rawFrame.CloneForRelay();
-                        AddStreamTargets(forwarded, excludeSender: true);
-                        if (forwarded.Targets.Count > 0)
-                        {
-                            EnqueueForTransmission(forwarded);
-                        }
-                        else
-                        {
-                            forwarded.Dispose();
-                        }
-                    }
-
-                    DispatchRawFrame(rawFrame);
+                    RouteRawFrame(rawFrame);
                     rawFrame.Dispose();
                     break;
 
@@ -1138,9 +1138,46 @@ public class SessionSyncManager : IDisposable
         }
     }
 
+    // MESSAGES THAT THROW
+    // dropped, each logged once with who sent it and counted per sender. a guest whose messages keep throwing gets
+    // disconnected, an honest build sends none and each one is a full pass of work for nothing -xlinka
+    private const int MostThrowsPerSender = 5;
+    private readonly Dictionary<IConnection, int> _throwsBySender = new();
+
+    public int TotalDroppedThrown { get; private set; }
+
+    private void DropThrown(SyncMessage message, Exception ex)
+    {
+        TotalDroppedThrown++;
+        var sender = message.Sender;
+        int count = 1;
+        if (sender != null)
+        {
+            _throwsBySender.TryGetValue(sender, out count);
+            _throwsBySender[sender] = ++count;
+        }
+        LumoraLogger.Error($"[Sync] Dropped a {message.GetType().Name} from {LinkName(sender)} that could not be processed ({count} from them): {ex}");
+
+        // a batch going in over several cycles stops with it
+        if (_sliced != null && ReferenceEquals(_sliced.Batch, message))
+        {
+            _sliced = null;
+            if (!_heldForParts)
+                ReleaseHeld();
+        }
+        try { message.Dispose(); } catch { /* it threw once already */ }
+
+        if (World.IsAuthority && sender != null && count >= MostThrowsPerSender
+            && Session.Connections.TryGetUser(sender, out var user) && user != null)
+        {
+            _throwsBySender.Remove(sender);
+            Session.Connections.DisconnectUser(user, $"sent {count} messages that could not be processed");
+        }
+    }
+
     // LINK SEQUENCING
 
-    // Sync thread only.
+    // sync thread only
     private ulong NextOutSequence() => ++_outSequence;
 
     private LinkSequenceState? GetLinkState(IConnection? connection)
@@ -1163,9 +1200,8 @@ public class SessionSyncManager : IDisposable
 
     private static string LinkName(IConnection? connection) => connection?.Identifier ?? "<no sender>";
 
-    // Forget a link's cursor when its connection goes away, so a reconnect can never resume a delta run
-    // across the gap it was absent for - a fresh IConnection gets a fresh cursor, and the only thing
-    // that legitimately sets it is the tagged full batch the host sends on join. -xlinka
+    // drop the links cursor on close so a reconnect never resumes a delta run across the gap
+    // a fresh IConnection gets a fresh cursor, only the tagged full batch the host sends on join sets it -xlinka
     public void OnConnectionClosed(IConnection connection)
     {
         if (connection == null)
@@ -1178,37 +1214,34 @@ public class SessionSyncManager : IDisposable
             _linkSequences.Remove(connection);
             _backlogs.Remove(connection);
         }
+        _closedLinks.Enqueue(connection);
     }
 
-    // Applies it when it is exactly the next batch on its link, ignores it when it is at or behind the cursor,
-    // and treats anything further ahead as lost batches.
-    private void ApplySequencedDelta(DeltaBatch batch)
+    // next on the link applies, at or behind the cursor is ignored, further ahead means lost batches
+    // false while a heavy batch is still going in with mayTakeCycles, the cursor already moved and the rest comes
+    // over the next cycles
+    private bool ApplySequencedDelta(DeltaBatch batch, bool mayTakeCycles = false)
     {
         var state = GetLinkState(batch.Sender);
         if (state == null)
-        {
-            ApplyDeltaBatch(batch);
-            return;
-        }
+            return ApplyDeltaBatch(batch, mayTakeCycles);
 
         if (state.AwaitingResync)
         {
-            // Authority side: this peer is still sending deltas computed against state we already told
-            // it to throw away. Applying them puts back exactly the divergence we are repairing.
+            // authority, this peers deltas build on state it was told to discard so applying them brings the
+            // divergence back
             batch.Dispose();
-            return;
+            return true;
         }
 
         switch (state.Classify(batch.LinkSequence))
         {
             case LinkSequenceVerdict.Apply:
                 state.Advance(batch.LinkSequence);
-                ApplyDeltaBatch(batch);
-                return;
+                return ApplyDeltaBatch(batch, mayTakeCycles);
 
             case LinkSequenceVerdict.Unsequenced:
-                ApplyDeltaBatch(batch);
-                return;
+                return ApplyDeltaBatch(batch, mayTakeCycles);
 
             case LinkSequenceVerdict.Duplicate:
                 TotalDuplicateDeltas++;
@@ -1219,7 +1252,7 @@ public class SessionSyncManager : IDisposable
                     LumoraLogger.Warn($"[Sync] Duplicate delta on link {LinkName(batch.Sender)}: sequence {batch.LinkSequence} is at or behind cursor {state.LastApplied} - ignoring (further duplicates on this link are counted, not logged)");
                 }
                 batch.Dispose();
-                return;
+                return true;
 
             default:
                 TriggerDesync(state, batch.Sender, batch.LinkSequence, "delta sequence gap");
@@ -1229,17 +1262,12 @@ public class SessionSyncManager : IDisposable
                 }
                 else
                 {
-                    // Keep it: the tagged full batch decides whether it is still worth replaying.
                     EnqueuePendingDelta(batch, "delta sequence gap");
                 }
-                return;
+                return true;
         }
     }
 
-    // One link lost batches. On the authority that means a peer's own delta stream has holes in it, so
-    // we stop taking its deltas and push it authoritative state. On a client it means we are missing
-    // world state, so we stop applying and ask for it. Either way this logs exactly one line naming the
-    // counts. -xlinka
     private void TriggerDesync(LinkSequenceState state, IConnection? sender, ulong sequence, string reason)
     {
         TotalDesyncs++;
@@ -1262,9 +1290,7 @@ public class SessionSyncManager : IDisposable
         RequestFullStateFromHost(reason);
     }
 
-    // Advance (or trip) a link cursor for a message that carries a sequence but no ops we could hold
-    // back. That is the confirmation answering a relayed delta: it exists on this link precisely so the
-    // peer whose own delta was deliberately not echoed back still sees an unbroken run. -xlinka
+    // sequence but no ops, the confirmation for a relayed delta so the unechoed sender still sees an unbroken run -xlinka
     private void NoteLinkSequence(BinaryMessageBatch message)
     {
         var state = GetLinkState(message.Sender);
@@ -1287,13 +1313,12 @@ public class SessionSyncManager : IDisposable
         }
     }
 
-    // Full world state landed on a client: the cursor moves to its tag, everything queued at or below that tag
-    // is superseded, and the link is clean again.
+    // full state on a client, cursor moves to its tag and everything queued at or below the tag is superseded
     private void NoteFullStateApplied(FullBatch fullBatch)
     {
-        // Sequence 0 marks a PARTIAL full batch - drive corrections, a single-element resync. Those fix
-        // the records they carry and nothing else, so moving the cursor to "now" would make every delta
-        // still in flight for other elements read back as a duplicate and get thrown away. -xlinka
+        // sequence 0 = PARTIAL full batch for drive corrections or a single-element resync, only fixes the records it
+        // carries
+        // moving the cursor would drop in-flight deltas for other elements as duplicates -xlinka
         if (fullBatch.LinkSequence == 0)
         {
             return;
@@ -1308,6 +1333,13 @@ public class SessionSyncManager : IDisposable
         state.AcceptFull(fullBatch.LinkSequence);
         int discarded = DiscardSupersededPendingDeltas(state.LastApplied);
 
+        // full state supersedes a host batch still arriving in parts, its last part may be among the ones just discarded
+        if (_heldForParts && _sliced == null)
+        {
+            _heldForParts = false;
+            ReleaseHeld();
+        }
+
         if (_desynced)
         {
             _desynced = false;
@@ -1315,8 +1347,7 @@ public class SessionSyncManager : IDisposable
         }
     }
 
-    // Stops at the first batch past the tag - the rest are newer than the snapshot and still have to be
-    // replayed in order.
+    // stops at the first batch past the tag, the rest are newer than the snapshot and still replay in order
     private int DiscardSupersededPendingDeltas(ulong tag)
     {
         int discarded = 0;
@@ -1354,8 +1385,7 @@ public class SessionSyncManager : IDisposable
             return;
         }
 
-        // One request per cooldown window. Delivery is reliable, so the answer is already on its way -
-        // a request per gapped batch would ask the host to re-encode the whole world dozens of times.
+        // one request per cooldown, delivery is reliable and one per gapped batch re-encodes the world dozens of bloody times
         if (_lastFullStateRequestTick != 0 && World.SyncTick - _lastFullStateRequestTick < (ulong)FullStateRequestCooldownTicks)
         {
             return;
@@ -1368,8 +1398,7 @@ public class SessionSyncManager : IDisposable
         LumoraLogger.Warn($"[Sync] Requested full world state from host ({reason})");
     }
 
-    // The full batch is TAGGED with the current sequence rather than consuming a new one, so it can go to a
-    // single peer without punching a hole in everyone else's run.
+    // full batch TAGGED with the current sequence, consumes none so it goes to one peer with no gap in other peers runs
     private void SendFullWorldState(IConnection connection, User? user, string reason)
     {
         if (!World.IsAuthority || connection == null)
@@ -1377,7 +1406,6 @@ public class SessionSyncManager : IDisposable
             return;
         }
 
-        // The whole world in one batch supersedes any slices still on their way to this user.
         DropFromSends(user);
 
         var fullBatch = World.SyncController.EncodeFullBatch();
@@ -1389,57 +1417,115 @@ public class SessionSyncManager : IDisposable
         startDeltaMessage.Targets.Add(connection);
         EnqueueForTransmission(startDeltaMessage);
 
-        // This path does NOT go through the Stage-8 init queue, so it is the only place this user's
-        // fan-out gate gets opened. Miss it and the peer receives full state and then nothing ever
-        // moves again. Full batch is enqueued first, so live traffic still trails the state. -xlinka
+        // this path skips the Stage-8 init queue so its the only place this users fan-out gate opens
+        // miss it and the peer gets full state then nothing ever moves again, piss easy to break. full batch is
+        // queued first so
+        // live traffic still trails it -xlinka
         user?.StartTransmittingStreamData();
 
         LumoraLogger.Log($"[Sync] Sent full world state to {LinkName(connection)} ({reason}): {fullBatch.DataRecordCount} records tagged at sequence {fullBatch.LinkSequence}");
     }
 
-    // One cycle's slice of the world for the joiners being handed it.
-    private void SendFullStateSlice()
+    private void SendFullStateSlices()
     {
-        if (_send == null)
-        {
-            if (_queuedSends.Count == 0)
-                return;
-            _send = _queuedSends.Dequeue();
-        }
-
-        var send = _send;
-        if (!CollectSendTargets(send))
-        {
-            LumoraLogger.Log($"[Sync] Join slices: nobody left to send to, dropped at {send.Next}/{send.Elements.Length}");
-            _send = null;
+        while (_queuedSends.Count > 0)
+            _sends.Add(_queuedSends.Dequeue());
+        if (_sends.Count == 0)
             return;
+
+        _readySends.Clear();
+        int count = _sends.Count;
+        for (int i = 0; i < count; i++)
+        {
+            var send = _sends[i];
+            if (!CollectSendTargets(send))
+            {
+                LumoraLogger.Log($"[Sync] Join slices: nobody left to send to, dropped at {send.Next}/{send.Elements.Length}");
+                send.Done = true;
+                continue;
+            }
+            // link still holds the last slices so next slice goes later with current state. queued slices only go
+            // stale, records a joiner already holds get every change
+            if (send.Started && !ReadyAfterSplit(send))
+                continue;
+            _readySends.Add(send);
         }
 
-        // A joiner whose link still holds the last slices gets the next one later, as the world stands then:
-        // queued slices only go stale while they wait, and what a joiner holds already gets every change.
-        if (send.Started && AnyLinkFull(_sendTargets))
+        if (_readySends.Count > 0)
+        {
+            double budgetMs = System.Math.Max(MinSliceBudgetMs, SliceBudgetMs / _readySends.Count);
+            foreach (var send in _readySends)
+                SendFullStateSlice(send, budgetMs);
+            _readySends.Clear();
+        }
+        _sends.RemoveAll(static send => send.Done);
+    }
+
+    // true when the send takes a slice now. while some of its joiners links are full it waits a few cycles as one,
+    // then those split off with their own place in the snapshot and the rest carry on -xlinka
+    private bool ReadyAfterSplit(FullStateSend send)
+    {
+        var links = _sendLinks;
+        links.Clear();
+        foreach (var user in send.Users)
+        {
+            if (Session.Connections.TryGetConnection(user, out var connection))
+                links.Add((user, connection));
+        }
+        List<User>? full = null;
+        int ready = 0;
+        lock (_linkLock)
+        {
+            foreach (var (user, connection) in links)
+            {
+                if (_backlogs.TryGetValue(connection, out var backlog) && backlog.Full)
+                    (full ??= new List<User>()).Add(user);
+                else
+                    ready++;
+            }
+        }
+        links.Clear();
+        if (full == null)
+        {
+            send.Waited = 0;
+            return true;
+        }
+        if (++send.Waited < SplitAfterCycles || ready == 0)
+            return false;
+        send.Waited = 0;
+        foreach (var user in full)
+            send.Users.Remove(user);
+        _sends.Add(send.SplitOff(full));
+        LumoraLogger.Debug($"[Sync] Join slices: {full.Count} joiner(s) on a full link go on at their own pace from {send.Next}/{send.Elements.Length}");
+        return true;
+    }
+
+    private void SendFullStateSlice(FullStateSend send, double budgetMs)
+    {
+        if (!CollectSendTargets(send))
             return;
 
         if (!send.Started)
         {
             (send.Keys, send.Elements) = World.SyncController.SnapshotReplicated();
-            // Tag, not a consumed number: the slices supersede every delta issued so far, so the joiner's
-            // cursor starts here and the first live delta it sees is the next one we number.
+            // tag not a consumed number. the slices supersede every delta so far, the joiners cursor starts here
+            // and its first live delta is the next number
             send.Tag = _outSequence;
             send.Started = true;
             LumoraLogger.Debug($"[Sync] Join slices: {send.Elements.Length} records for {_sendTargets.Count} joiner(s) from sequence {send.Tag}");
         }
 
         var slice = new FullBatch(World.StateVersion, World.SyncTick) { ExpectedRecords = send.Elements.Length };
-        // Only the first slice moves the joiner's cursor; the rest are partial and leave it there.
+        // only the first slice moves the joiner's cursor, the rest are partial
         if (send.Next == 0)
             slice.LinkSequence = send.Tag;
 
         var elements = send.Elements;
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
-        long budget = (long)(SliceBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
-        // A component names its type by an index into the type table, and the joiners hold that table as it
-        // stood when its record went out, slices ago. Anything registered since goes by name in this slice.
+        long budget = (long)(budgetMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
+        // components carry a type table index and joiners hold the table as it was when their record went out, slices
+        // ago
+        // anything registered since goes by name in this slice
         var workers = World.Workers;
         var typeTable = workers?.TypeTable;
         if (workers != null)
@@ -1449,7 +1535,6 @@ public class SessionSyncManager : IDisposable
             while (send.Next < elements.Length)
             {
                 var element = elements[send.Next++];
-                // Gone since the send began: whatever owned it says so in a change the joiner gets.
                 if (!element.IsDisposed)
                 {
                     World.SyncController.EncodeFullRecord(element, slice);
@@ -1472,8 +1557,7 @@ public class SessionSyncManager : IDisposable
         if (send.Next < elements.Length)
             return;
 
-        // Every slice is on the wire. JoinStartDelta follows them, then the gate opens, so live traffic only
-        // ever trails full state, and from here the joiners get the same messages as everyone.
+        // all slices sent. JoinStartDelta follows then the gate opens, live traffic only ever trails full state
         var startDeltaMessage = new ControlMessage(ControlMessage.Message.JoinStartDelta);
         foreach (var user in send.Users)
         {
@@ -1485,32 +1569,60 @@ public class SessionSyncManager : IDisposable
         }
         LumoraLogger.Debug($"[Sync] Join slices: all {elements.Length} records sent, JoinStartDelta to {startDeltaMessage.Targets.Count} joiner(s)");
         EnqueueForTransmission(startDeltaMessage);
-        _send = null;
+        send.Done = true;
     }
 
-    // A numbered message every live peer got goes to the joiners being handed the world as well, under the
-    // same number, less the records of elements a slice still to come carries. Sent even with nothing left
-    // in it: it carries the number, and a number the joiner never sees reads as a hole. -xlinka
+    // every numbered message live peers got also goes to joiners under the same number, minus records for elements a
+    // later slice carries
+    // sent even when empty, a number the joiner never sees reads as a hole -xlinka
     private void ShareWithJoiners(DeltaBatch batch)
     {
-        var send = _send;
-        if (send == null || !send.Started || !CollectSendTargets(send))
-            return;
+        foreach (var send in _sends)
+        {
+            if (!send.Started || send.Done || !CollectSendTargets(send))
+                continue;
 
-        var copy = new DeltaBatch(batch.SenderStateVersion, batch.SenderSyncTick)
-        {
-            LinkSequence = batch.LinkSequence
-        };
-        for (int i = 0; i < batch.DataRecordCount; i++)
-        {
-            if (send.Holds(batch.GetDataRecord(i).TargetID))
-                batch.CopyDataRecordTo(i, copy);
+            var copy = new DeltaBatch(batch.SenderStateVersion, batch.SenderSyncTick)
+            {
+                LinkSequence = batch.LinkSequence,
+                WriterByte = batch.WriterByte,
+                Part = batch.Part,
+                SenderTime = batch.SenderTime
+            };
+            for (int i = 0; i < batch.DataRecordCount; i++)
+            {
+                if (send.Holds(batch.GetDataRecord(i).TargetID))
+                    batch.CopyDataRecordTo(i, copy);
+            }
+            copy.Targets.AddRange(_sendTargets);
+            EnqueueDelta(copy);
         }
-        copy.Targets.AddRange(_sendTargets);
-        EnqueueDelta(copy);
     }
 
-    // The joiners a send is for that are still connected, into _sendTargets.
+    private bool JoinersListening
+    {
+        get
+        {
+            foreach (var send in _sends)
+            {
+                if (send.Started && !send.Done)
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    private bool AnySendHolds(RefID id)
+    {
+        foreach (var send in _sends)
+        {
+            if (send.Started && !send.Done && send.Holds(id))
+                return true;
+        }
+        return false;
+    }
+
+    // fills _sendTargets with the send's joiners that are still connected
     private bool CollectSendTargets(FullStateSend send)
     {
         _sendTargets.Clear();
@@ -1526,7 +1638,8 @@ public class SessionSyncManager : IDisposable
     {
         if (user == null)
             return;
-        _send?.Users.Remove(user);
+        foreach (var send in _sends)
+            send.Users.Remove(user);
         foreach (var queued in _queuedSends)
             queued.Users.Remove(user);
     }
@@ -1584,7 +1697,6 @@ public class SessionSyncManager : IDisposable
         }
     }
 
-    // Asked by the stream thinning only while some link is behind; none is the usual case and costs nothing.
     private Func<IConnection, bool>? _isLinkBehind;
     private Func<IConnection, bool>? LinkBehindTest => PeersBehind > 0 ? _isLinkBehind ??= IsLinkBehind : null;
 
@@ -1607,9 +1719,9 @@ public class SessionSyncManager : IDisposable
         return false;
     }
 
-    // Sends a numbered delta to its targets. One that is behind gets a copy under the same number without the
-    // values a newer one will carry, and owes those elements instead. Everything else in it, creations,
-    // removals, list ops and one-off edits, still arrives in order. -xlinka
+    // a peer thats behind gets a copy under the same number minus values a newer delta will carry, those elements go
+    // on its owed list
+    // creations, removals, list ops and one-off edits still arrive in order -xlinka
     private void EnqueueDelta(DeltaBatch batch)
     {
         if (World.IsAuthority && PeersBehind > 0 && batch.Targets.Count > 0)
@@ -1640,7 +1752,10 @@ public class SessionSyncManager : IDisposable
                 var backlog = _backlogs[target];
                 var copy = new DeltaBatch(batch.SenderStateVersion, batch.SenderSyncTick)
                 {
-                    LinkSequence = batch.LinkSequence
+                    LinkSequence = batch.LinkSequence,
+                    WriterByte = batch.WriterByte,
+                    Part = batch.Part,
+                    SenderTime = batch.SenderTime
                 };
                 int skipped = 0;
                 for (int i = 0; i < batch.DataRecordCount; i++)
@@ -1657,17 +1772,21 @@ public class SessionSyncManager : IDisposable
                     }
                 }
                 TotalCoalescedRecords += skipped;
+                int ownBytes = copy.PayloadByteSize;
                 AppendOwed(copy, backlog);
+                // owed values have no single writer or time, so the writer byte goes reserved
+                if (copy.PayloadByteSize != ownBytes)
+                {
+                    copy.WriterByte = RefIDConstants.RESERVED_BYTE;
+                    copy.SenderTime = 0;
+                }
                 copy.Targets.Add(target);
                 EnqueueForTransmission(copy);
             }
         }
     }
 
-    // What a peer is owed rides its own copy of a numbered delta, as each value stands now, so it lands in
-    // order with everything else that peer is sent: a joiner still holding its deltas, or a peer replaying a
-    // backlog, applies it where it belongs instead of under older values. The delta of a plain value is the
-    // value whole, so the record reads the same as any other. -xlinka
+    // owed values ride a numbered delta so a joiner or backlog replay applies each in order, not under older values -xlinka
     private void AppendOwed(DeltaBatch copy, PeerBacklog backlog)
     {
         backlog.Served = true;
@@ -1702,8 +1821,8 @@ public class SessionSyncManager : IDisposable
         TotalOwedSent += appended;
     }
 
-    // A peer owed values that no numbered delta reached this cycle gets them on one made for the purpose. It
-    // takes the next number, so it goes to every peer, empty to those that are caught up.
+    // owed values with no numbered delta this cycle get a dedicated one
+    // it takes the next number, so it goes to every peer, empty to peers caught up
     private void CarryOwed()
     {
         if (PeersBehind == 0)
@@ -1725,7 +1844,7 @@ public class SessionSyncManager : IDisposable
 
         var carrier = new DeltaBatch(World.StateVersion, World.SyncTick);
         AddAuthorityFanoutTargets(carrier);
-        bool toJoiners = _send is { Started: true };
+        bool toJoiners = JoinersListening;
         if (carrier.Targets.Count == 0 && !toJoiners)
         {
             carrier.Dispose();
@@ -1737,8 +1856,6 @@ public class SessionSyncManager : IDisposable
         EnqueueDelta(carrier);
     }
 
-    // A peer's relayed changes: its own values are newer than anything it is owed for them, and the ones that
-    // keep changing may be skipped for peers that are behind, like the authority's own.
     private void NoteRelayedValues(DeltaBatch forward, IConnection? sender)
     {
         if (PeersBehind == 0)
@@ -1765,19 +1882,12 @@ public class SessionSyncManager : IDisposable
 
     private bool IsAwaitingElementResync(RefID id) => _elementsAwaitingResync.ContainsKey(id);
 
-    // An incremental collection refused its delta because the sender's pre-op count disagreed with
-    // ours. One bad collection costs one collection: we ask the authority for a full record of just
-    // that element and skip its deltas until it arrives, since every one of them is computed against a
-    // base we demonstrably don't have. -xlinka
     private void NoteElementNeedsResync(RefID id, string reason)
     {
         TotalListMismatches++;
 
         if (World.IsAuthority)
         {
-            // Validation rejects a mismatching peer record through the conflict path before it ever
-            // reaches decode, so reaching here on the authority means one slipped past. We ARE the
-            // state, so there is nobody to ask - drop the record and say so.
             LumoraLogger.Warn($"[Sync] Authority refused an out-of-sync collection delta for {id}: {reason}");
             return;
         }
@@ -1800,8 +1910,7 @@ public class SessionSyncManager : IDisposable
         }
     }
 
-    // Better to resume and let the next mismatch re-request than to ignore an element for the rest of the
-    // session.
+    // expire stale resyncs, better the next mismatch re-requests than the element gets ignored all session
     private void ExpireStaleElementResyncs()
     {
         if (_elementsAwaitingResync.Count == 0)
@@ -1869,8 +1978,8 @@ public class SessionSyncManager : IDisposable
         }
     }
 
-    // Sent as a PARTIAL full batch (sequence 0) so repairing one element never moves that peer's cursor past
-    // deltas still in flight for everything else.
+    // goes as a PARTIAL full batch, sequence 0, repairing one element mustnt move the peers cursor past deltas in
+    // flight for the rest
     private void HandleResyncElementsRequest(ControlMessage message)
     {
         if (!World.IsAuthority || message.Sender == null || message.Payload == null || message.Payload.Length == 0)
@@ -1919,8 +2028,7 @@ public class SessionSyncManager : IDisposable
         LumoraLogger.Debug($"[Sync] ResyncElements: re-encoded {elements.Count}/{requested} element(s) for {LinkName(message.Sender)}");
     }
 
-    // The authority refuses a peer's deltas outright while that peer is resyncing, so those ticks never get
-    // answered and would sit here for the rest of the session.
+    // authority refuses a resyncing peers deltas so those ticks never confirm and would sit here all session
     private void PruneStaleChangeConfirmations()
     {
         if (_changesToConfirm.Count == 0 || World.SyncTick < (ulong)ChangeConfirmationMaxAgeTicks)
@@ -1961,8 +2069,8 @@ public class SessionSyncManager : IDisposable
             return;
         }
 
-        // Ceiling. This is NOT a drop of one batch - a single missing op is exactly what we cannot
-        // recover from - it is abandoning the whole backlog on purpose so full state can rebuild it.
+        // ceiling. NOT dropping one batch, a single missing op is exactly what we cant recover from
+        // this bins the whole backlog on purpose so full state rebuilds it
         int abandoned = _pendingDeltaBatches.Count;
         long bytes = _pendingDeltaBytes;
         while (_pendingDeltaBatches.Count > 0)
@@ -1982,13 +2090,10 @@ public class SessionSyncManager : IDisposable
         }
     }
 
-    // Replay queued deltas, at most maxBatches per call. Stops at the head when the
-    // head still has a hole in front of it: order is the only thing that makes replaying ops correct,
-    // so the backlog is left exactly as it is rather than reordered or trimmed. Returns how many were
-    // consumed. -xlinka
     private int DrainPendingDeltas(int maxBatches)
     {
-        if (_pendingDeltaBatches.Count == 0 || World.State != World.WorldState.Running)
+        // never past a batch still going in, it came first
+        if (_pendingDeltaBatches.Count == 0 || World.State != World.WorldState.Running || _sliced != null)
         {
             return 0;
         }
@@ -2046,9 +2151,8 @@ public class SessionSyncManager : IDisposable
         if (World.State != World.WorldState.Running)
             return;
 
-        // A join backlog has to be replayed in full, not in chunks - the joiner is not live until it is
-        // caught up. It still goes through the sequence gate, so anything the join snapshot already
-        // superseded is skipped rather than re-applied.
+        // join backlog replays in full, the joiner isnt live till caught up
+        // still goes through the sequence gate so anything the join snapshot superseded gets skipped
         DrainPendingDeltas(int.MaxValue);
 
         while (_pendingStreamMessages.Count > 0)
@@ -2057,23 +2161,91 @@ public class SessionSyncManager : IDisposable
         }
     }
 
-    private void ApplyDeltaBatch(DeltaBatch deltaBatch)
+    private byte _applyingWriter = RefIDConstants.RESERVED_BYTE;
+
+    // writer of the delta being applied, as the host reports it. null for full state, corrections, records that
+    // waited for their target, and users who left
+    internal User? ApplyingWriter
     {
-        // Always validate before applying deltas; host will retransmit if needed.
+        get
+        {
+            if (_applyingWriter == RefIDConstants.RESERVED_BYTE)
+                return null;
+            foreach (var user in World.GetAllUsers())
+            {
+                if (user.ReferenceID.GetUserByte() == _applyingWriter)
+                    return user;
+            }
+            return null;
+        }
+    }
+
+    // same on the host, where a guests own batch has no writer byte and the link gives the user, plus the time on the
+    // writers clock
+    // a write on a streamed body uses this to refuse samples older than it
+    private byte _applyingAuthor = RefIDConstants.RESERVED_BYTE;
+    private double _applyingTime;
+
+    internal bool ApplyingWrite(out byte author, out double time)
+    {
+        author = _applyingAuthor;
+        time = _applyingTime;
+        return author != RefIDConstants.RESERVED_BYTE;
+    }
+
+    private void BeginApplying(DeltaBatch batch)
+    {
+        _applyingWriter = batch.WriterByte;
+        _applyingAuthor = World.IsAuthority
+            ? batch.SenderUser?.ReferenceID.GetUserByte() ?? RefIDConstants.RESERVED_BYTE
+            : batch.WriterByte;
+        _applyingTime = batch.SenderTime;
+    }
+
+    private void EndApplying()
+    {
+        _applyingWriter = RefIDConstants.RESERVED_BYTE;
+        _applyingAuthor = RefIDConstants.RESERVED_BYTE;
+        _applyingTime = 0;
+    }
+
+    // true once it's in, false while a heavy batch from the drain is still going in and StepSlicedApply does the rest
+    private bool ApplyDeltaBatch(DeltaBatch deltaBatch, bool mayTakeCycles = false)
+    {
+        if (mayTakeCycles && _sliced == null && Heavy(deltaBatch) && World.State == World.WorldState.Running)
+        {
+            _sliced = new SlicedApply(deltaBatch);
+            return StepSlicedApply();
+        }
+
+        // validate before applying, host retransmits if needed
         World.SyncController.ValidateDeltaMessages(deltaBatch);
 
         var conflicting = new List<RefID>();
         deltaBatch.GetConflictingDataRecords(conflicting);
         deltaBatch.RemoveInvalidRecords();
 
-        ApplyDataRecords(deltaBatch);
+        byte part = World.IsAuthority ? DeltaBatch.Whole : deltaBatch.Part;
+        bool held = BeginPart(part);
+        BeginApplying(deltaBatch);
+        if (held)
+            World.HoldReactions(_held!);
+        try
+        {
+            ApplyDataRecords(deltaBatch);
+        }
+        finally
+        {
+            if (held)
+                World.EndReactionHold();
+            EndApplying();
+        }
 
         if (World.IsAuthority)
         {
-            // The relay goes out after the apply, not before. A member of something this batch creates
-            // is only judged once it exists, which is during the apply, and a refusal there has to keep
-            // the record off every other peer too. Nothing else takes a link sequence number between
-            // here and the validation above, so the numbering is unchanged. -xlinka
+            // relay after the apply cos members of what this batch creates are judged during it, a refusal stays off
+            // peers
+            // nothing else takes a link sequence number between here and the validation above -xlinka
             deltaBatch.GetConflictingDataRecords(conflicting);
             deltaBatch.RemoveInvalidRecords();
             RetransmitDeltaBatch(deltaBatch, conflicting);
@@ -2084,6 +2256,360 @@ public class SessionSyncManager : IDisposable
         }
 
         deltaBatch.Dispose();
+        EndPart(part);
+        return true;
+    }
+
+    // one cycle's share of a heavy batch from where the last stopped, every record judged first then applied in the same
+    // order and passes as a one-go apply. true once it's all in
+    private bool StepSlicedApply()
+    {
+        var s = _sliced!;
+        var batch = s.Batch;
+        long until = _sliceUntil;
+        s.Steps++;
+
+        if (!s.Validated)
+        {
+            if (s.JudgingFrom == 0)
+                s.JudgingFrom = s.Steps;
+            if (!World.SyncController.ValidateDeltaMessages(batch, s.Validation, until))
+                return false;
+            s.JudgingTo = s.Steps;
+            s.Validated = true;
+            batch.GetConflictingDataRecords(s.Conflicting);
+            batch.RemoveInvalidRecords();
+            s.Remaining = batch.DataRecordCount;
+            s.JudgedIn = new int[batch.DataRecordCount];
+            if (s.Remaining > 0 && System.Diagnostics.Stopwatch.GetTimestamp() >= until)
+                return false;
+        }
+
+        byte part = World.IsAuthority ? DeltaBatch.Whole : batch.Part;
+        BeginPart(part);
+        var held = _held ??= new HeldReactions();
+        bool done;
+        BeginApplying(batch);
+        World.HoldReactions(held);
+        try
+        {
+            done = StepRecords(s, until);
+            if (done && s.Remaining > 0)
+                LeaveUndecoded(batch, s.Remaining, s.Passes, s.Taken);
+        }
+        finally
+        {
+            World.EndReactionHold();
+            EndApplying();
+        }
+
+        if (World.IsAuthority)
+            RelaySlice(s, done);
+        if (!done)
+            return false;
+
+        if (!World.IsAuthority)
+            World.SetStateVersion(batch.SenderStateVersion);
+        _sliced = null;
+        batch.Dispose();
+        EndPart(part);
+        if (!_heldForParts)
+            ReleaseHeld();
+        return true;
+    }
+
+    // what this slice took goes out at once as a part under its own number, a batch that went in one slice goes whole
+    private void RelaySlice(SlicedApply s, bool done)
+    {
+        var batch = s.Batch;
+        if (done && !s.PartSent)
+        {
+            batch.GetConflictingDataRecords(s.Conflicting);
+            batch.RemoveInvalidRecords();
+            RetransmitDeltaBatch(batch, s.Conflicting);
+            return;
+        }
+        if (!done && s.Taken.Count == 0)
+            return;
+        if (done)
+            batch.GetConflictingDataRecords(s.Conflicting);
+        RetransmitDeltaBatch(batch, s.Conflicting, s.Taken, done ? DeltaBatch.PartLast : DeltaBatch.PartMore);
+        s.Taken.Clear();
+        s.PartSent = true;
+    }
+
+    // keep the applied part of a departed sender's batch because peers already have it.
+    // drop the remainder and any root slots whose parent record never arrived - xlinka
+    private void CutSlicedApplyShort()
+    {
+        var s = _sliced!;
+        var batch = s.Batch;
+        _sliced = null;
+        if (s.PartSent)
+        {
+            var last = new DeltaBatch(World.StateVersion, World.SyncTick) { Part = DeltaBatch.PartLast, LinkSequence = NextOutSequence() };
+            AddAuthorityFanoutTargets(last, batch.Sender);
+            ShareWithJoiners(last);
+            EnqueueDelta(last);
+        }
+        if (_held is { } held)
+        {
+            var strays = new List<Slot>();
+            foreach (var slot in held.Slots)
+            {
+                if (!slot.IsDestroyed && !slot.IsRootSlot && slot.Parent == null)
+                    strays.Add(slot);
+            }
+            if (strays.Count > 0)
+            {
+                var world = World;
+                held.Actions.Insert(0, () =>
+                {
+                    using (world.DataModelPermissions?.EnterSystemBypass())
+                    {
+                        foreach (var slot in strays)
+                        {
+                            if (!slot.IsDestroyed && slot.Parent == null)
+                                slot.Destroy();
+                        }
+                    }
+                });
+            }
+        }
+        LumoraLogger.Log($"[Sync] A delta batch's sender left while it went in: {s.Remaining} of {batch.DataRecordCount} record(s) never applied");
+        batch.Dispose();
+        ReleaseHeld();
+    }
+
+    // a receiver applying one part of a hosts batch, what it sets off waits with the others for the last part
+    private bool BeginPart(byte part)
+    {
+        if (part == DeltaBatch.Whole)
+            return false;
+        _held ??= new HeldReactions();
+        _held.Cycles = 0;
+        _heldForParts = true;
+        return true;
+    }
+
+    private void EndPart(byte part)
+    {
+        if (part != DeltaBatch.PartLast)
+            return;
+        _heldForParts = false;
+        if (_sliced == null)
+            ReleaseHeld();
+    }
+
+    private void ReleaseHeld()
+    {
+        var held = _held;
+        if (held == null)
+            return;
+        _held = null;
+        World.ReleaseReactions(held);
+    }
+
+    private void TimeOutPartHold()
+    {
+        if (!_heldForParts || _sliced != null || _held == null)
+            return;
+        if (++_held.Cycles < PartHoldMaxCycles)
+            return;
+        LumoraLogger.Warn($"[Sync] A host batch sent in parts never sent its last within {PartHoldMaxCycles} cycles - letting go of what its parts held");
+        _heldForParts = false;
+        ReleaseHeld();
+    }
+
+    // one user's group. the host checks it, relays it into each receiver's bundle and applies it here when due, a guest
+    // just applies it
+    private void ProcessStreamBlock(StreamMessage streamMessage)
+    {
+        bool skipHere = false;
+        if (World.IsAuthority)
+        {
+            // sender UserID is peer-supplied so reject and dont relay unless it belongs to the connection it arrived on
+            if (!ValidateUserSender(streamMessage.Sender, streamMessage.UserID, "StreamMessage")
+                || !Session.Connections.TryGetUser(streamMessage.Sender, out var owner) || owner == null)
+            {
+                streamMessage.Dispose();
+                return;
+            }
+            if (!StreamBudgetAllows(owner, streamMessage))
+            {
+                streamMessage.Dispose();
+                return;
+            }
+            // every stream id in it, short on the wire, has to belong to the sender
+            if (!World.SyncController.EntriesOwnedBy(streamMessage, owner))
+            {
+                NoteForeignStream(owner);
+                streamMessage.Dispose();
+                return;
+            }
+
+            AddStreamTargets(streamMessage, excludeSender: true);
+            Interest.ThinTargets(streamMessage, owner, Session.Connections, LinkBehindTest);
+            QueueRelay(streamMessage);
+            // host gets interest-thinned too, a far body applies here as often as it would be sent -xlinka
+            skipHere = !Interest.DueHere(streamMessage, owner);
+        }
+        if (World.State != World.WorldState.Running || skipHere)
+        {
+            streamMessage.Dispose();
+            return;
+        }
+        ApplyStreamMessage(streamMessage);
+    }
+
+    // STREAM BUDGET
+    // cap each user's relay traffic above the expected tracker, face, finger, voice and device total.
+    // count empty groups too. Clamp future timestamps to the host's view of the user clock and drop NaNs
+    // so forged timestamps cannot bypass thinning - xlinka
+    internal static double StreamBytesPerSecond = 256 * 1024;
+    private const double StreamBurstBytes = 256 * 1024;
+    private const int StreamBlockOverhead = 24;
+    private const double StreamTimeSlack = 2.0;
+
+    private sealed class SenderStreams
+    {
+        public double Tokens = StreamBurstBytes;
+        public long Refilled;
+        public double LastTime = double.NaN;
+        public long LastArrival;
+        public bool Logged;
+    }
+
+    // keyed by link not user. a departed users entry goes with their link in OnConnectionClosed and holds nothing of
+    // theirs till then
+    private readonly Dictionary<IConnection, SenderStreams> _senderStreams = new();
+    private readonly ConcurrentQueue<IConnection> _closedLinks = new();
+
+    // sync thread, drops what was kept for links that closed
+    private void ForgetClosedLinks()
+    {
+        while (_closedLinks.TryDequeue(out var link))
+        {
+            _senderStreams.Remove(link);
+            _throwsBySender.Remove(link);
+        }
+    }
+
+    public long StreamGroupsOverBudget { get; private set; }
+    public long StreamTimesPulledBack { get; private set; }
+
+    private bool StreamBudgetAllows(User owner, StreamMessage block)
+    {
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        var link = block.Sender;
+        if (link == null)
+            return false;
+        ForgetClosedLinks();
+        if (!_senderStreams.TryGetValue(link, out var sender))
+            _senderStreams[link] = sender = new SenderStreams { Refilled = now, LastArrival = now };
+        sender.Tokens = System.Math.Min(StreamBurstBytes,
+            sender.Tokens + (now - sender.Refilled) * StreamBytesPerSecond / System.Diagnostics.Stopwatch.Frequency);
+        sender.Refilled = now;
+        long cost = block.GetData().Length + StreamBlockOverhead;
+        double time = block.StreamTime;
+        if (sender.Tokens < cost || !double.IsFinite(time))
+        {
+            StreamGroupsOverBudget++;
+            if (!sender.Logged)
+            {
+                sender.Logged = true;
+                LumoraLogger.Warn($"[Sync] {owner.UserName?.Value} streams past {StreamBytesPerSecond / 1024:0} KB/s or with a broken time; the rest is dropped at the host");
+            }
+            return false;
+        }
+        sender.Tokens -= cost;
+
+        if (!double.IsNaN(sender.LastTime))
+        {
+            double ran = (now - sender.LastArrival) / (double)System.Diagnostics.Stopwatch.Frequency;
+            double most = sender.LastTime + ran + StreamTimeSlack;
+            if (time > most)
+            {
+                block.StreamTime = time = sender.LastTime + ran;
+                StreamTimesPulledBack++;
+            }
+        }
+        if (double.IsNaN(sender.LastTime) || time > sender.LastTime)
+        {
+            sender.LastTime = time;
+            sender.LastArrival = now;
+        }
+        return true;
+    }
+
+    private long _foreignStreamLogged;
+
+    private void NoteForeignStream(User owner)
+    {
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (now - _foreignStreamLogged < 10 * System.Diagnostics.Stopwatch.Frequency)
+            return;
+        _foreignStreamLogged = now;
+        LumoraLogger.Warn($"[Sync] Stream group from {owner.UserName?.Value} names a stream that is not theirs; dropped");
+    }
+
+    // STREAM BUNDLES
+    // encode each due group once with its recipients. The encode thread builds one bundle per receiver.
+    // flush after draining remote groups and again after gathering local streams - xlinka
+    private readonly ConcurrentQueue<StreamRelayBatch> _spareRelays = new();
+    private StreamRelayBatch? _relay;
+    private Action<IConnection, byte[], int>? _sendBundle;
+
+    private void QueueRelay(StreamMessage group)
+    {
+        if (group.Targets.Count == 0)
+            return;
+        if (_relay == null)
+        {
+            if (!_spareRelays.TryDequeue(out _relay))
+                _relay = new StreamRelayBatch();
+            _relay.Begin(World.StateVersion, World.SyncTick);
+        }
+        _relay.Add(group);
+    }
+
+    private void FlushRelay()
+    {
+        var relay = _relay;
+        if (relay == null)
+            return;
+        _relay = null;
+        EnqueueForTransmission(relay);
+    }
+
+    // encode thread
+    private void SendRelay(StreamRelayBatch relay)
+    {
+        try
+        {
+            var writer = _encodeWriter ??= new BinaryWriter(_encodeStream);
+            TotalSentStreams += relay.Send(_encodeStream, writer, _sendBundle ??= SendBundle);
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Error($"[Sync] EncodeLoop: Exception sending stream bundles: {ex.Message}");
+        }
+        if (relay.Keep && !_isDisposed)
+            _spareRelays.Enqueue(relay);
+        else
+            relay.Dispose();
+    }
+
+    private static void SendBundle(IConnection receiver, byte[] data, int length)
+    {
+        try
+        {
+            receiver.Send(data, length, false, false);
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Warn($"[lnl] sending a {length} byte stream bundle to {receiver?.Identifier} failed: {ex.Message}");
+        }
     }
 
     private void ApplyStreamMessage(StreamMessage streamMessage)
@@ -2095,36 +2621,35 @@ public class SessionSyncManager : IDisposable
         streamMessage.Dispose();
     }
 
-    private void RetransmitDeltaBatch(DeltaBatch batch, List<RefID> conflicting)
+    // records is what a slice of a batch taking cycles applied, null for the whole batch. part is which part it is
+    private void RetransmitDeltaBatch(DeltaBatch batch, List<RefID> conflicting, List<int>? records = null, byte part = DeltaBatch.Whole)
     {
-        // ONE number covers this relay in both directions. Everyone else learns it from the
-        // forwarded copy; the peer that produced the delta - the one target deliberately left out -
-        // learns it from the confirmation it already gets back. That is what keeps every link's run
-        // unbroken even though no single message here reaches all of them, and it is why the
-        // forward goes out even when validation left it with zero records: it is the sequence
-        // carrier for every other peer, and a peer that never sees the number reads it as a hole
-        // and resyncs the whole world over nothing. -xlinka
+        // one number both ways, others from the forward, the producing peer from its confirmation
+        // forward even with zero records cos it carries the sequence, a missed number reads as a hole and resyncs the
+        // whole bloody world -xlinka
         ulong relaySequence = NextOutSequence();
 
-        var forward = CopyDeltaBatch(batch);
+        var forward = records == null ? CopyDeltaBatch(batch) : CopyDeltaRecords(batch, records);
         forward.LinkSequence = relaySequence;
+        forward.Part = part;
         NoteRelayedValues(forward, batch.Sender);
 
-        // Relay this peer's delta to everyone else who's live, but never echo it back to the
-        // sender that produced it. -xlinka
         AddAuthorityFanoutTargets(forward, batch.Sender);
         ShareWithJoiners(forward);
         EnqueueDelta(forward);
 
-        if (batch.Sender != null)
+        if (batch.Sender != null && part == DeltaBatch.PartMore)
         {
-            // Always confirm an accepted delta back to the client that sent it - even with ZERO
-            // conflicts. The client keys its own outgoing changes by this tick and only advances
-            // their confirmed state (and clears its pending-confirm set) when it hears back. An empty
-            // confirmation is exactly how a clean, non-conflicting change gets acknowledged; without
-            // it the client's _changesToConfirm for clean ticks leaks forever and those changes never
-            // register as confirmed. When there ARE conflicts we also carry the authoritative current
-            // values so the client corrects. -xlinka
+            // no forward for the sender, an empty delta under each part's number keeps its run unbroken and the confirmation
+            // comes with the last part
+            var carrier = new DeltaBatch(World.StateVersion, World.SyncTick) { LinkSequence = relaySequence };
+            carrier.Targets.Add(batch.Sender);
+            EnqueueForTransmission(carrier);
+        }
+        else if (batch.Sender != null)
+        {
+            // confirm even with zero conflicts, without it the clients _changesToConfirm for clean ticks leaks
+            // forever -xlinka
             var confirmation = new ConfirmationMessage(batch.SenderSyncTick, World.StateVersion, World.SyncTick)
             {
                 LinkSequence = relaySequence
@@ -2142,13 +2667,13 @@ public class SessionSyncManager : IDisposable
         }
     }
 
-    // Routes to the host on clients, fans out to all peers (including loopback to local handlers) on the
-    // authority. Returns false if the payload is over the cap or the stream isn't owned by the local user.
+    // client sends to the host, authority fans out to every other peer. any thread
+    // false if the payload is over the cap, the stream isnt the local users or nobody would get it
     public bool EnqueueRawFrame(Stream stream, ushort sequence, ReadOnlySpan<byte> payload)
     {
         if (stream == null) return false;
-        if (payload.Length > NetworkLimits.MaxRawFrameBytes) return false;
-        if (World == null) return false;
+        if (payload.Length > NetworkLimits.MaxRawFrameBytes || RawFrameRouter.IsToOwner(payload)) return false;
+        if (World == null || _isDisposed) return false;
 
         var owner = stream.Owner;
         if (owner == null || !owner.IsLocal) return false;
@@ -2161,7 +2686,11 @@ public class SessionSyncManager : IDisposable
         };
         msg.SetPayload(payload);
 
-        AddStreamTargets(msg, excludeSender: false);
+        // a host sharing skips the viewers its stream holds back, a guest only ever sends to the host
+        if (World.IsAuthority)
+            AddAuthorityFanoutTargets(msg, null, Session.RawFrames.TryGet(stream.ReferenceID, out var entry) ? entry.Sink : null);
+        else
+            AddStreamTargets(msg, excludeSender: false);
         if (msg.Targets.Count == 0)
         {
             msg.Dispose();
@@ -2172,23 +2701,161 @@ public class SessionSyncManager : IDisposable
         return true;
     }
 
-    // Runs on the sync thread; subscribers must not block (push to a lock-free queue and return).
-    private void DispatchRawFrame(RawFrameMessage rawFrame)
+    // a viewer talking back to the stream's owner. a guest hands it to the host, the host straight to the owner's
+    // link. any thread, payload must carry RawFrameRouter.ToOwner
+    public bool EnqueueRawFrameToOwner(Stream stream, ushort sequence, ReadOnlySpan<byte> payload)
     {
-        if (rawFrame == null || World == null) return;
+        if (stream == null || payload.Length > NetworkLimits.MaxRawFrameBytes || !RawFrameRouter.IsToOwner(payload)) return false;
+        var world = World;
+        var local = world?.LocalUser;
+        var owner = stream.Owner;
+        if (world == null || _isDisposed || local == null || owner == null || owner.IsLocal) return false;
 
-        var userElement = World.ReferenceController?.GetObjectOrNull(new RefID(rawFrame.UserID));
-        if (userElement is not User sender)
+        IConnection? target;
+        if (world.IsAuthority)
         {
-            LumoraLogger.Warn($"[Sync] RawFrame: user {rawFrame.UserID} not found; dropping.");
-            return;
+            if (!Session.Connections.TryGetConnection(owner, out var ownerLink))
+                return false;
+            target = ownerLink;
         }
+        else
+        {
+            target = Session.Connections.HostConnection;
+        }
+        if (target == null) return false;
 
-        Session.HandleIncomingRawFrame(sender, rawFrame.StreamRefID, rawFrame.Sequence, rawFrame.Payload);
+        var msg = new RawFrameMessage(world.StateVersion, world.SyncTick)
+        {
+            UserID = (ulong)local.ReferenceID,
+            StreamRefID = stream.ReferenceID,
+            Sequence = sequence,
+        };
+        msg.SetPayload(payload);
+        msg.Targets.Add(target);
+        EnqueueForTransmission(msg);
+        return true;
     }
 
-    // Authority-side use only - clients receive messages relayed via the host, whose Sender is the host
-    // connection rather than the original peer.
+    // raw frames dropped here, counted on the decode thread. the host checks who the link belongs to, that the stream
+    // belongs to that user and that the role lets it send, a guest takes a stream's frames from the host alone
+    private long _rawForwarded, _rawUnknown, _rawSpoofed, _rawRefused;
+    public long RawFramesForwarded => Interlocked.Read(ref _rawForwarded);
+    public long RawFramesUnknown => Interlocked.Read(ref _rawUnknown);
+    public long RawFramesSpoofed => Interlocked.Read(ref _rawSpoofed);
+    public long RawFramesRefused => Interlocked.Read(ref _rawRefused);
+    private readonly HashSet<IConnection> _rawSpoofLogged = new();
+
+    // DECODE THREAD. only thread safe reads: the connection map is locked, the router is concurrent
+    private void RouteRawFrame(RawFrameMessage raw)
+    {
+        var world = World;
+        var session = Session;
+        if (world == null || session == null || _isDisposed)
+            return;
+        try
+        {
+            var payload = raw.Payload.Span;
+            bool toOwner = RawFrameRouter.IsToOwner(payload);
+            if (!session.RawFrames.TryGet(raw.StreamRefID, out var entry))
+            {
+                Interlocked.Increment(ref _rawUnknown);
+                return;
+            }
+
+            if (world.IsAuthority)
+            {
+                // the link's own user and nobody else, a guest can never speak as the sharer
+                if (raw.Sender == null || !session.Connections.TryGetUser(raw.Sender, out var from) || from == null
+                    || (ulong)from.ReferenceID != raw.UserID)
+                {
+                    RawSpoofed(raw, "claims another user");
+                    return;
+                }
+                if (toOwner)
+                {
+                    if (raw.UserID == entry.OwnerId)
+                    {
+                        RawSpoofed(raw, "talks back to its own stream");
+                        return;
+                    }
+                    entry.Sink.OnPassing(raw.UserID, payload);
+                    if (entry.Owner.IsLocal)
+                    {
+                        entry.Sink.OnRawFrame(raw.UserID, raw.Sequence, payload);
+                        return;
+                    }
+                    if (!session.Connections.TryGetConnection(entry.Owner, out var ownerLink) || ownerLink == null)
+                        return;
+                    var back = raw.CloneForRelay();
+                    back.Targets.Add(ownerLink);
+                    EnqueueForTransmission(back);
+                    return;
+                }
+                if (raw.UserID != entry.OwnerId)
+                {
+                    RawSpoofed(raw, "sends on a stream it doesnt own");
+                    return;
+                }
+                if (!entry.Open)
+                {
+                    Interlocked.Increment(ref _rawRefused);
+                    return;
+                }
+                var forwarded = raw.CloneForRelay();
+                AddAuthorityFanoutTargets(forwarded, raw.Sender, entry.Sink);
+                if (forwarded.Targets.Count > 0)
+                {
+                    Interlocked.Increment(ref _rawForwarded);
+                    EnqueueForTransmission(forwarded);
+                }
+                else
+                {
+                    forwarded.Dispose();
+                }
+                entry.Sink.OnRawFrame(raw.UserID, raw.Sequence, payload);
+                return;
+            }
+
+            if (raw.Sender == null || !ReferenceEquals(raw.Sender, session.Connections.HostConnection))
+            {
+                RawSpoofed(raw, "came from a peer that isnt the host");
+                return;
+            }
+            if (toOwner)
+            {
+                if (entry.Owner.IsLocal)
+                    entry.Sink.OnRawFrame(raw.UserID, raw.Sequence, payload);
+                return;
+            }
+            if (raw.UserID != entry.OwnerId)
+            {
+                RawSpoofed(raw, "names a sender that isnt the stream's owner");
+                return;
+            }
+            entry.Sink.OnRawFrame(raw.UserID, raw.Sequence, payload);
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Warn($"[Sync] RawFrame for {raw.StreamRefID} threw in its handler: {ex.Message}");
+        }
+    }
+
+    // logged once per link, a flood never floods the log
+    private void RawSpoofed(RawFrameMessage raw, string why)
+    {
+        Interlocked.Increment(ref _rawSpoofed);
+        var sender = raw.Sender;
+        if (sender == null)
+            return;
+        lock (_rawSpoofLogged)
+        {
+            if (!_rawSpoofLogged.Add(sender))
+                return;
+        }
+        LumoraLogger.Warn($"[Sync] RawFrame from {sender.Identifier} {why}, dropped (stream {raw.StreamRefID}, claimed user {raw.UserID}). Further ones from this link are counted, not logged.");
+    }
+
+    // authority only. on clients relayed messages carry the host connection as Sender, not the original peer
     private bool ValidateUserSender(IConnection sender, ulong claimedUserID, string typeName)
     {
         if (sender == null)
@@ -2212,25 +2879,13 @@ public class SessionSyncManager : IDisposable
         return true;
     }
 
-    // Populate message.Targets with the appropriate fan-out for
-    // stream-class messages: on the authority, every other connection (optionally
-    // excluding the sender of a relayed message and any users still initializing);
-    // on a client, just the host. Used for both StreamMessage and
-    // RawFrameMessage.
-    // Adds every connection that should receive an authority-side replicated batch (delta, correction,
-    // or stream) as a target on message. A user becomes eligible only once it has
-    // been handed full world state - its ReceiveStreams flips true at the JoinStartDelta
-    // point - so until then we leave it out and let its initial full batch carry the state instead;
-    // sending it live traffic earlier would just race the join. A connection with no mapped user yet
-    // (mid-handshake) is always included so nothing is silently dropped. Pass the original sender as
-    // Single fan-out walk shared by the delta batch, released-drive corrections, the stream loop, and
-    // relayed-delta retransmit, instead of a separate per-tick `new HashSet<User>()` snapshot of the
-    // init queue for each: the ReceiveStreams flag already carries the "still initializing" state, so a
-    // dedicated snapshot per call site would just be per-message allocation and lock round-trip waste. -xlinka
-    // Every message asked for a new list of the session's links; each thread keeps one to copy them into.
+    // stream-class fan-out, authority targets every other connection, client just the host. a user qualifies once
+    // handed full world state when ReceiveStreams flips at JoinStartDelta, earlier traffic races the join
+    // mid-handshake connection with no mapped user is always included. per-thread list for session links
     [ThreadStatic] private static List<IConnection>? t_fanout;
 
-    private void AddAuthorityFanoutTargets(SyncMessage message, IConnection? excludeConnection = null)
+    // wants = a raw frame stream's sink, users it holds back get nothing
+    private void AddAuthorityFanoutTargets(SyncMessage message, IConnection? excludeConnection = null, IRawFrameSink? wants = null)
     {
         var connections = t_fanout ??= new List<IConnection>();
         Session.Connections.CopyAllConnections(connections);
@@ -2242,9 +2897,9 @@ public class SessionSyncManager : IDisposable
                 continue;
             }
 
-            // A mapped user that hasn't been handed full state yet (or opted out) is skipped. An unmapped
-            // connection still gets included to match the prior behavior. -xlinka
-            if (Session.Connections.TryGetUser(connection, out var user) && user != null && !user.ReceiveStreams)
+            // skip a mapped user without full state yet or opted out. unmapped connections still go in -xlinka
+            if (Session.Connections.TryGetUser(connection, out var user) && user != null
+                && (!user.ReceiveStreams || (wants != null && !wants.Wants((ulong)user.ReferenceID))))
             {
                 continue;
             }
@@ -2269,33 +2924,33 @@ public class SessionSyncManager : IDisposable
         }
     }
 
-    private static StreamMessage CloneStreamMessage(StreamMessage source)
-    {
-        var clone = new StreamMessage(source.SenderStateVersion, source.SenderSyncTick)
-        {
-            IsAsynchronous = source.IsAsynchronous,
-            UserID = source.UserID,
-            StreamStateVersion = source.StreamStateVersion,
-            StreamTime = source.StreamTime,
-            StreamGroup = source.StreamGroup
-        };
-
-        var sourceData = source.GetData();
-        sourceData.Position = 0;
-        var cloneData = clone.GetData();
-        sourceData.CopyTo(cloneData);
-
-        return clone;
-    }
 
     private DeltaBatch CopyDeltaBatch(DeltaBatch source)
     {
-        var copy = new DeltaBatch(World.StateVersion, World.SyncTick);
+        var copy = new DeltaBatch(World.StateVersion, World.SyncTick)
+        {
+            WriterByte = source.SenderUser?.ReferenceID.GetUserByte() ?? RefIDConstants.RESERVED_BYTE,
+            SenderTime = source.SenderTime
+        };
 
-        // Straight out of the source's buffer: a relayed delta made an array for every record in it.
         for (int i = 0; i < source.DataRecordCount; i++)
             source.CopyDataRecordTo(i, copy);
 
+        return copy;
+    }
+
+    private DeltaBatch CopyDeltaRecords(DeltaBatch source, List<int> records)
+    {
+        var copy = new DeltaBatch(World.StateVersion, World.SyncTick)
+        {
+            WriterByte = source.SenderUser?.ReferenceID.GetUserByte() ?? RefIDConstants.RESERVED_BYTE,
+            SenderTime = source.SenderTime
+        };
+        foreach (int i in records)
+        {
+            if (source.GetDataRecord(i).Validity == MessageValidity.Valid)
+                source.CopyDataRecordTo(i, copy);
+        }
         return copy;
     }
 
@@ -2307,104 +2962,11 @@ public class SessionSyncManager : IDisposable
         while (remaining > 0)
         {
             int startRemaining = remaining;
-            int decodedThisPass = 0;
 
             for (int i = 0; i < batch.DataRecordCount; i++)
             {
-                if (batch.IsProcessed(i))
-                    continue;
-
-                var targetID = batch.GetDataRecord(i).TargetID;
-
-                // This element's incremental deltas are meaningless until its full record lands, since
-                // every one of them is computed against a base we don't have. Consume the record so the
-                // pass still counts as progress, and wait.
-                if (batch is DeltaBatch && IsAwaitingElementResync(targetID))
-                {
-                    batch.MarkDataRecordAsProcessed(i);
+                if (!batch.IsProcessed(i) && ApplyRecord(batch, i))
                     remaining--;
-                    decodedThisPass++;
-                    continue;
-                }
-
-                // The batch pass could not judge this one, its target did not exist yet. Judge it the
-                // moment the target does, before a byte of it decodes. -xlinka
-                if (batch is DeltaBatch lateBatch && World.IsAuthority && !lateBatch.GetDataRecord(i).Validated)
-                {
-                    if (!World.SyncController.TryGetElement(targetID, out _))
-                        continue;
-
-                    var validity = World.SyncController.ValidateLateRecord(lateBatch, i);
-                    if (validity != MessageValidity.Valid)
-                    {
-                        lateBatch.InvalidateDataRecord(i, validity == MessageValidity.Conflict);
-                        lateBatch.MarkDataRecordAsProcessed(i);
-                        remaining--;
-                        decodedThisPass++;
-                        continue;
-                    }
-                    lateBatch.MarkDataRecordValidated(i);
-                }
-
-                bool decoded = false;
-                if (batch is DeltaBatch && IsPendingTarget(targetID))
-                {
-                    QueuePendingRecord(batch, i);
-                    batch.MarkDataRecordAsProcessed(i);
-                    remaining--;
-                    decodedThisPass++;
-                    continue;
-                }
-                try
-                {
-                    decoded = batch switch
-                    {
-                        DeltaBatch delta => World.SyncController.DecodeDeltaMessage(i, delta),
-                        FullBatch full => World.SyncController.DecodeFullMessage(i, full),
-                        _ => false
-                    };
-
-                    if (decoded)
-                    {
-                        batch.MarkDataRecordAsProcessed(i);
-                        remaining--;
-                        decodedThisPass++;
-
-                        if (batch is FullBatch)
-                        {
-                            // Full records replace the state represented by all earlier operations
-                            // for this element. Replaying an older deferred record would undo the repair.
-                            lock (_pendingLock)
-                            {
-                                _pendingFullRecords.Remove(targetID);
-                                _pendingDeltaRecords.Remove(targetID);
-                            }
-                            ClearElementResync(targetID);
-                        }
-                        // Count records that actually MATERIALIZED, so the loading bar reflects real
-                        // progress (this counter used to be declared but never incremented). -xlinka
-                        if (batch is FullBatch && !World.IsAuthority)
-                        {
-                            lock (_progressLock) { _initializedComponents++; }
-                        }
-                    }
-                }
-                catch (ElementResyncRequiredException ex)
-                {
-                    // The collection refused its own delta: the sender's pre-op count didn't match what
-                    // we hold, so nothing was applied. Retrying is pointless - the base is wrong, not
-                    // the timing - so consume the record and go get the element in full.
-                    batch.MarkDataRecordAsProcessed(i);
-                    remaining--;
-                    decodedThisPass++;
-                    NoteElementNeedsResync(ex.TargetID, ex.Message);
-                }
-                catch (Exception ex)
-                {
-                    // Log but don't retry immediately - might succeed in next pass
-                    var dataRecord = batch.GetDataRecord(i);
-                    LumoraLogger.Debug($"[Sync] ApplyDataRecords: Decode failed for {dataRecord.TargetID}: {ex.Message}");
-                }
             }
 
             if (remaining == startRemaining)
@@ -2413,34 +2975,182 @@ public class SessionSyncManager : IDisposable
             }
 
             passes++;
+            if (passes > MostPassesSeen)
+                MostPassesSeen = passes;
+            if (passes >= MostApplyPasses)
+                break;
         }
 
         if (remaining > 0)
-        {
-            LumoraLogger.Debug($"[Sync] ApplyDataRecords: {remaining} records could not be decoded after {passes} passes");
-            for (int i = 0; i < batch.DataRecordCount; i++)
-            {
-                if (!batch.IsProcessed(i))
-                {
-                    var record = batch.GetDataRecord(i);
-                    var obj = World.ReferenceController?.GetObjectOrNull(record.TargetID);
-                    LumoraLogger.Debug($"[Sync]   FAILED RefID={record.TargetID} Type={obj?.GetType().Name ?? "NOT_FOUND"}");
-
-                    // An unjudged record never waits on the authority: its target was not created by
-                    // this batch, so its write permission could not be established before relay.
-                    // Mark it invalid so the relay leaves it out as well. -xlinka
-                    if (batch is DeltaBatch && World.IsAuthority && !record.Validated)
-                    {
-                        batch.InvalidateDataRecord(i, conflict: false);
-                        continue;
-                    }
-
-                    QueuePendingRecord(batch, i);
-                }
-            }
-        }
+            LeaveUndecoded(batch, remaining, passes, null);
 
         return remaining;
+    }
+
+    // a heavy batch's records from where its last slice stopped, same passes in the same order as a one-go apply. false
+    // once the clock passes until with records left, taken gets every record the slice consumed
+    private bool StepRecords(SlicedApply s, long until)
+    {
+        var batch = s.Batch;
+        int count = batch.DataRecordCount;
+        int ran = 0;
+        while (s.Remaining > 0)
+        {
+            if (s.Next == 0)
+                s.PassRemaining = s.Remaining;
+            while (s.Next < count)
+            {
+                int i = s.Next++;
+                if (batch.IsProcessed(i))
+                    continue;
+                if (Rejudged(s, i))
+                    s.Remaining--;
+                else if (ApplyRecord(batch, i))
+                {
+                    s.Remaining--;
+                    s.Taken.Add(i);
+                }
+                if ((++ran & 7) == 0 && s.Remaining > 0 && System.Diagnostics.Stopwatch.GetTimestamp() >= until)
+                    return false;
+            }
+            s.Next = 0;
+            if (s.Remaining == s.PassRemaining)
+                break;
+            s.Passes++;
+            if (s.Passes > MostPassesSeen)
+                MostPassesSeen = s.Passes;
+            if (s.Passes >= MostApplyPasses)
+                break;
+        }
+        return true;
+    }
+
+    // HOST. a record judged before the world last ran gets judged again right before it goes in, same as the up-front
+    // pass, so a slice only applies what judging it now would let in. something grabbed into a users hands, a role
+    // taken away or a consent ended between two slices holds for the rest of the batch. true when its refused -xlinka
+    private bool Rejudged(SlicedApply s, int i)
+    {
+        if (!World.IsAuthority || s.Batch.GetDataRecord(i).Validated == false || s.JudgedThisStep(i))
+            return false;
+        s.JudgedIn![i] = s.Steps;
+        var judged = World.SyncController.ValidateLateRecord(s.Batch, i, s.Rules);
+        if (judged == MessageValidity.Valid)
+            return false;
+        s.Batch.InvalidateDataRecord(i, judged == MessageValidity.Conflict);
+        s.Batch.MarkDataRecordAsProcessed(i);
+        RecordsRefusedOnRejudge++;
+        return true;
+    }
+
+    // true when the record is consumed, applied, refused or handed to the pending queue. false leaves it for the next
+    // pass since its target isnt there yet
+    private bool ApplyRecord(BinaryMessageBatch batch, int i)
+    {
+        var targetID = batch.GetDataRecord(i).TargetID;
+
+        // deltas need the full record's base. consume the record so the pass counts as progress, then wait
+        if (batch is DeltaBatch && IsAwaitingElementResync(targetID))
+        {
+            batch.MarkDataRecordAsProcessed(i);
+            return true;
+        }
+
+        // batch pass couldn't judge this one, its target didn't exist yet. judge it once the target exists, before a
+        // byte decodes -xlinka
+        if (batch is DeltaBatch lateBatch && World.IsAuthority && !lateBatch.GetDataRecord(i).Validated)
+        {
+            if (!World.SyncController.TryGetElement(targetID, out _))
+                return false;
+
+            var validity = World.SyncController.ValidateLateRecord(lateBatch, i);
+            if (validity != MessageValidity.Valid)
+            {
+                lateBatch.InvalidateDataRecord(i, validity == MessageValidity.Conflict);
+                lateBatch.MarkDataRecordAsProcessed(i);
+                return true;
+            }
+            lateBatch.MarkDataRecordValidated(i);
+        }
+
+        if (batch is DeltaBatch && IsPendingTarget(targetID))
+        {
+            QueuePendingRecord(batch, i);
+            batch.MarkDataRecordAsProcessed(i);
+            return true;
+        }
+        try
+        {
+            bool decoded = batch switch
+            {
+                DeltaBatch delta => World.SyncController.DecodeDeltaMessage(i, delta),
+                FullBatch full => World.SyncController.DecodeFullMessage(i, full),
+                _ => false
+            };
+
+            if (decoded)
+            {
+                batch.MarkDataRecordAsProcessed(i);
+
+                if (batch is FullBatch)
+                {
+                    // a full record replaces every earlier op for this element, replaying an older deferred one would
+                    // undo the repair
+                    lock (_pendingLock)
+                    {
+                        _pendingFullRecords.Remove(targetID);
+                        _pendingDeltaRecords.Remove(targetID);
+                    }
+                    ClearElementResync(targetID);
+                }
+                if (batch is FullBatch && !World.IsAuthority)
+                {
+                    lock (_progressLock) { _initializedComponents++; }
+                }
+                return true;
+            }
+        }
+        catch (ElementResyncRequiredException ex)
+        {
+            // collection refused the delta, senders pre-op count didnt match ours so nothing applied
+            // retrying wont help, the base is wrong not the timing. consume it and resync the element in full
+            batch.MarkDataRecordAsProcessed(i);
+            NoteElementNeedsResync(ex.TargetID, ex.Message);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            // no immediate retry, may succeed next pass
+            var dataRecord = batch.GetDataRecord(i);
+            LumoraLogger.Debug($"[Sync] ApplyDataRecords: Decode failed for {dataRecord.TargetID}: {ex.Message}");
+        }
+        return false;
+    }
+
+    // what no pass could decode waits for its target, taken gets the waiting ones for a slice's relay
+    private void LeaveUndecoded(BinaryMessageBatch batch, int remaining, int passes, List<int>? taken)
+    {
+        LumoraLogger.Debug($"[Sync] ApplyDataRecords: {remaining} records could not be decoded after {passes} passes");
+        for (int i = 0; i < batch.DataRecordCount; i++)
+        {
+            if (!batch.IsProcessed(i))
+            {
+                var record = batch.GetDataRecord(i);
+                var obj = World.ReferenceController?.GetObjectOrNull(record.TargetID);
+                LumoraLogger.Debug($"[Sync]   FAILED RefID={record.TargetID} Type={obj?.GetType().Name ?? "NOT_FOUND"}");
+
+                // authority never parks an unjudged record, its target wasnt created by this batch so write
+                // permission couldnt be checked before relay
+                // invalidate it so the relay drops it too -xlinka
+                if (batch is DeltaBatch && World.IsAuthority && !record.Validated)
+                {
+                    batch.InvalidateDataRecord(i, conflict: false);
+                    continue;
+                }
+
+                QueuePendingRecord(batch, i);
+                taken?.Add(i);
+            }
+        }
     }
 
     private bool IsPendingTarget(RefID id)
@@ -2480,8 +3190,7 @@ public class SessionSyncManager : IDisposable
                     _pendingDeltaRecords[record.TargetID] = queue = new Queue<PendingRecord>();
                 if (queue.Count >= MaxPendingRecordsPerElement)
                 {
-                    // An element that never arrives must not accumulate an unlimited operation log.
-                    // Repair its full value instead of trimming operations out of the middle.
+                    // op log cap for an element that never arrives. resync the full value, never trim ops out of the middle
                     NoteElementNeedsResync(record.TargetID, "pending operation limit reached");
                     DropPendingRecord(record.TargetID, isFull: false, "pending operation limit reached");
                     return;
@@ -2496,9 +3205,8 @@ public class SessionSyncManager : IDisposable
                     return;
             }
             _pendingFullRecords[record.TargetID] = pending;
-            // Reliable messages are processed in arrival order. This snapshot includes earlier
-            // deltas; only operations arriving AFTER it may replay when its target becomes ready.
-            // Do this now, not during replay, or those newer operations would also be discarded.
+            // snapshot includes earlier deltas, only ops arriving AFTER it may replay
+            // clear here not during replay or newer ops get fucking binned too
             _pendingDeltaRecords.Remove(record.TargetID);
             ClearElementResync(record.TargetID);
         }
@@ -2526,15 +3234,13 @@ public class SessionSyncManager : IDisposable
             ProcessPendingRecord(record, isFull: true);
         }
 
-        // Initial-state records just got a retry pass; see if the snapshot is now complete enough to
-        // enter the world (or stuck long enough that we should enter anyway and say what's missing).
         TryEnterRunningWhenComplete();
 
         if (World.State == World.WorldState.Running && (_acceptDeltas || World.IsAuthority))
         {
             foreach (var id in deltaTargets)
             {
-                // Keep a single late element from monopolizing the sync cycle as its backlog clears.
+                // cap at 32 so one late element can't hog the sync cycle while its backlog clears
                 for (int replayed = 0; replayed < 32; replayed++)
                 {
                     PendingRecord record;
@@ -2544,7 +3250,7 @@ public class SessionSyncManager : IDisposable
                             break;
                         record = queue.Peek();
                     }
-                    // A blocked predecessor must stay ahead of all later operations on this element.
+                    // a blocked earlier op stays ahead of every later op on this element
                     if (!ProcessPendingRecord(record, isFull: false))
                         break;
                 }
@@ -2552,11 +3258,6 @@ public class SessionSyncManager : IDisposable
         }
     }
 
-    // Flip the joined world to Running only after every record of the initial full state has been
-    // applied: hold until the pending-full-record set drains to empty, then transition. If progress stalls for a long stretch (an orphaned record whose owner
-    // never decoded - e.g. a component whose type couldn't resolve), we log exactly what's stuck and
-    // enter anyway, so a join surfaces the problem loudly instead of either bricking or silently
-    // showing a half-world. -xlinka
     private void TryEnterRunningWhenComplete()
     {
         if (World == null || World.IsAuthority) return;
@@ -2569,7 +3270,7 @@ public class SessionSyncManager : IDisposable
             pending = _pendingFullRecords.Count;
         }
 
-        // Clean case: the batch was tracked and everything applied - enter right away.
+        // clean case, batch tracked and fully applied, enter now
         if (pending == 0 && _initialFullBatchReceived)
         {
             LumoraLogger.Log("[Sync] Initial full state fully applied - entering world (Running)");
@@ -2577,11 +3278,10 @@ public class SessionSyncManager : IDisposable
             return;
         }
 
-        // Otherwise fall through to the stall detector below, which always force-enters after a short
-        // window. Crucially we do NOT hard-require _initialFullBatchReceived here: if that flag never
-        // got set the join must still become usable rather than hang forever. -xlinka
+        // else the stall detector below force-enters after a short window
+        // do NOT hard-require _initialFullBatchReceived here, if it never got set the join still has to become usable
+        // not hang forever -xlinka
 
-        // Still applying. Track progress so we can tell "slowly resolving" from "genuinely stuck".
         if (pending != _lastInitialPendingCount)
         {
             _lastInitialPendingCount = pending;
@@ -2592,10 +3292,6 @@ public class SessionSyncManager : IDisposable
         if (World.SyncTick - _lastInitialProgressTick < (ulong)InitialStateStuckTicks)
             return;
 
-        // Stuck. Before giving up, ask the host to resend the full
-        // state - missing records often just need another delivery. A deterministic failure (a type
-        // that won't resolve) won't recover, so we cap the retries and then enter with diagnostics
-        // rather than loop forever. -xlinka
         if (_fullStateRequestBudget > 0)
         {
             _fullStateRequestBudget--;
@@ -2607,7 +3303,7 @@ public class SessionSyncManager : IDisposable
                 request.Targets.Add(host);
                 EnqueueForTransmission(request);
             }
-            // Reset the stall detector so we wait for the resent batch instead of re-firing every tick.
+            // reset the stall detector to wait for the resent batch, or it re-fires every tick
             _lastInitialProgressTick = World.SyncTick;
             _lastInitialPendingCount = -1;
             return;
@@ -2636,10 +3332,7 @@ public class SessionSyncManager : IDisposable
         if (World == null || World.ReferenceController == null || World.SyncController == null)
             return false;
 
-        // During the initial join we keep retrying instead of giving
-        // up after a few frames - a record is usually only pending because its owner hasn't decoded
-        // yet, and dropping it is permanent lost world content. We use a much longer ceiling here and,
-        // if we ever do drop, we say loudly that it cost world content. -xlinka
+        // initial join gets a longer ceiling. a record usually waits on its owner and dropping it loses world content -xlinka
         bool initialState = isFull && !World.IsAuthority
             && World.InitState == World.InitializationState.InitializingDataModel;
         ulong maxAge = (ulong)(initialState ? InitialStateMaxAgeTicks : PendingRecordMaxAgeTicks);
@@ -2675,7 +3368,7 @@ public class SessionSyncManager : IDisposable
             var syncElement = World.ReferenceController.GetObjectOrNull(record.TargetID) as SyncElement;
             if (syncElement != null && syncElement.IsSyncDirty)
             {
-                // Defer pending delta while local changes are still dirty.
+                // defer while local changes are still dirty
                 return false;
             }
         }
@@ -2704,8 +3397,8 @@ public class SessionSyncManager : IDisposable
         }
 
         record.Attempts++;
-        // No per-attempt drop during initial state - the age ceiling above is the only give-up there,
-        // so a record whose owner is still on its way isn't discarded early. -xlinka
+        // no per-attempt drop during initial state, only the age ceiling above, so a record whose owner hasn't
+        // arrived yet isn't dropped early -xlinka
         int maxAttempts = initialState ? int.MaxValue : PendingRecordMaxAttempts;
         if (record.Attempts >= maxAttempts)
         {
@@ -2739,23 +3432,24 @@ public class SessionSyncManager : IDisposable
         }
         catch (ElementResyncRequiredException ex)
         {
-            // Same as the batch path: a base-count mismatch never resolves by waiting, so stop retrying
-            // this record and ask for the element in full instead.
+            // base-count mismatch never resolves by waiting, stop retrying and request the element in full
             NoteElementNeedsResync(ex.TargetID, ex.Message);
             DropPendingRecord(record.TargetID, isFull, "collection base-count mismatch");
             return false;
         }
         catch (InvalidOperationException ex)
         {
-            // Common case: delta applied to a locally dirty element. Keep pending for later.
+            // common case, delta on a locally dirty element, keep it pending
             LumoraLogger.Debug($"[Sync] TryDecodePendingRecord: Deferred {record.TargetID} ({(isFull ? "full" : "delta")}) - {ex.Message}");
             return false;
         }
         catch (Exception ex)
         {
-            // Anything else a decode throws stays this record's problem. Out of here it stopped the sync loop at
-            // this record every cycle: control messages, the join gate and the tick that ages pending records out
-            // all stopped with it, and the world never moved again. It retries and ages out like any other. -xlinka
+            // anything else a decode throws stays this records problem. let it escape and the sync loop sticks on
+            // this record every cycle
+            // control messages, the join gate and pending-record ageing all stop and the whole bloody world never
+            // moves again
+            // it retries and ages out like any other -xlinka
             if (record.Attempts == 0)
                 LumoraLogger.Warn($"[Sync] TryDecodePendingRecord: {record.TargetID} ({(isFull ? "full" : "delta")}) threw, keeping it pending - {ex.Message}");
             return false;
@@ -2773,9 +3467,8 @@ public class SessionSyncManager : IDisposable
             bool removed = isFull ? _pendingFullRecords.Remove(targetId) : _pendingDeltaRecords.Remove(targetId);
             if (removed && !string.IsNullOrEmpty(reason))
             {
-                // Per-record, at Debug: a joiner can pend+drop dozens of records (e.g. its own avatar
-                // echoed back before its local copy exists), and a Warn-per-record buries the console.
-                // The real avatar-on-join sync gap is tracked separately. -xlinka
+                // Debug not Warn, a joiner can pend+drop dozens of records like its own avatar echoed back before the
+                // local copy exists, and a Warn each buries the console in shit -xlinka
                 LumoraLogger.Debug($"[Sync] Pending record dropped for {targetId}: {reason}");
             }
         }
@@ -2800,7 +3493,7 @@ public class SessionSyncManager : IDisposable
             if (!_initialFullBatchReceived)
             {
                 _initialFullBatchReceived = true;
-                // A slice names the size of the whole world it is part of.
+                // ExpectedRecords on a slice is the whole world's record count
                 _expectedComponents = fullBatch.ExpectedRecords > 0 ? fullBatch.ExpectedRecords : fullBatch.DataRecordCount;
                 LumoraLogger.Debug($"[Sync] TrackFullBatchProgress: Expecting {_expectedComponents} components from initial FullBatch");
             }
@@ -2819,8 +3512,7 @@ public class SessionSyncManager : IDisposable
         }
     }
 
-    // The world goes to Running when JoinStartDelta arrives,
-    // not based on percentage of components synchronized.
+    // Running comes from JoinStartDelta, not from this percentage
 
     public float GetInitializationProgress()
     {
@@ -2860,9 +3552,7 @@ public class SessionSyncManager : IDisposable
         }
     }
 
-    // Ask the authority what time it is, on the schedule the clock itself decides. Sent from the sync
-    // loop so the probe leaves and its reply is read on the same thread, and so the cadence rides the
-    // network tick rather than the render frame rate.
+    // sync loop only, probe and reply stay on one thread and cadence rides the network tick not the render rate
     private void SendClockProbe()
     {
         if (World.IsAuthority || World.State != World.WorldState.Running)
@@ -2900,7 +3590,6 @@ public class SessionSyncManager : IDisposable
                 break;
 
             case ControlMessage.Message.JoinChallenge:
-                // Client side only: the host wants us to sign a nonce to prove our machine identity.
                 if (!World.IsAuthority)
                 {
                     if (message.Payload == null || message.Payload.Length == 0)
@@ -2914,7 +3603,6 @@ public class SessionSyncManager : IDisposable
                 break;
 
             case ControlMessage.Message.JoinAuthenticate:
-                // Host side only: the joiner answered our challenge; verify it before granting.
                 if (World.IsAuthority)
                 {
                     if (message.Payload == null || message.Payload.Length == 0)
@@ -2923,8 +3611,9 @@ public class SessionSyncManager : IDisposable
                         return;
                     }
                     var authData = LegacyJoinAuthenticateData.Decode(message.Payload);
-                    // Fire-and-forget: account verification may hit the backend (async), and the handler
-                    // grants or rejects internally, so we don't block the control-message loop on it. -xlinka
+                    // fire and forget, account verification can hit the backend and the handler grants or rejects
+                    // itself
+                    // dont block the control-message loop on it -xlinka
                     _ = Session.Connections.HandleJoinAuthenticate(message.Sender, authData);
                 }
                 break;
@@ -2941,8 +3630,7 @@ public class SessionSyncManager : IDisposable
 
                 var assignedRefID = new RefID(grantData.AssignedUserID);
 
-                // Store the assigned RefID and wait for the User to sync from host.
-                // When User syncs and its RefID matches, it will call SetLocalUser(this).
+                // wait for the User to sync from the host, the one matching this RefID calls SetLocalUser(this)
                 LocalUserRefIDToInit = assignedRefID;
                 _pendingLocalUserName = Environment.MachineName;
                 _pendingAllocationStart = grantData.AllocationIDStart;
@@ -2952,27 +3640,14 @@ public class SessionSyncManager : IDisposable
 
                 Session.World.SetStateVersion(grantData.StateVersion);
 
-                // Scope new client-side allocations (the local user's tracking streams + the rigs that
-                // InteractionLaser/HandTool/ControllerHandVisual/LocomotionController build at OnStart) into the
-                // joining user's OWN byte. Without this they allocate in authority byte 0 and collide with the
-                // host's objects there -> "Exception during initializing Worker of type Slot" and the laser/hands/
-                // locomotion never build.
-                //
-                // AllocationIDStart is a PACKED RefID (the start of the range the host reserved for us), so its
-                // POSITION is what an allocation context wants - the raw value is that position shifted up by a
-                // byte plus the byte itself. Feeding the raw value in "worked" only because a fresh byte packs to
-                // ~256 and that happened to clear the User object; once the host started resuming a recycled byte
-                // above its previous high-water mark, the same mistake would re-pack a real position and multiply
-                // it by 256 on every reuse, overflowing the 56-bit position space in a handful of rejoins.
-                //
-                // Add the shared headroom the host reserves for the User object it builds at the range start and
-                // that object's own members, then seed the owned-block high-water to match. -xlinka
+                // AllocationIDStart is packed so use its position and add reserved join headroom
+                // allocate within the joining users byte rather than the host byte - xlinka
                 var userByte = assignedRefID.GetUserByte();
                 var grantedStart = new RefID(grantData.AllocationIDStart);
                 var startPos = System.Math.Max(grantedStart.GetPosition(), 1UL) + RefIDConstants.USER_JOIN_HEADROOM;
                 World.ReferenceController.SetAllocationContext(userByte, startPos);
                 World.ReferenceController.SetOwnedStartPosition(userByte, startPos);
-                // Where the host mints for this user's scripts; nothing minted here goes that far.
+                // host mints this user's script ids from here, local allocation never reaches it
                 World.ReferenceController.SetScriptFence(userByte, RefIDConstants.ScriptRangeStart(grantedStart.GetPosition()));
                 LumoraLogger.Debug($"[Sync] Scoped allocation to user namespace: byte={userByte}, startPos={startPos}");
 
@@ -2995,25 +3670,20 @@ public class SessionSyncManager : IDisposable
 
             case ControlMessage.Message.JoinStartDelta:
             {
-                // Seeing this a SECOND time means the host re-sent full state because our delta stream
-                // (as it saw it) had a hole - not that we are joining.
+                // a SECOND JoinStartDelta means the host re-sent full state because it saw a hole in our deltas, not a join
                 bool isResync = _joinStartDeltaSeen && !World.IsAuthority;
 
                 LumoraLogger.Debug("[Sync] ProcessControlMessage: JoinStartDelta received - can now accept delta updates");
                 _acceptDeltas = true;
                 _joinStartDeltaSeen = true;
-                // The last slice is in. What the initial state created stops loading before the world can
-                // run a frame, or the first writes its components make would never replicate.
+                // last slice is in. release loading on what the initial state created before the world runs a frame
+                // or its components first writes never replicate
                 World.SyncController.ReleaseHeldLoading(IsPendingTarget);
                 if (!World.IsAuthority && World.InitState == World.InitializationState.InitializingDataModel)
                 {
-                    // Enter the world now. The host considers us initialized once it has sent the full
-                    // batch, so it starts pushing deltas immediately - staying out of Running just piles
-                    // them up in the backlog, and a backlog big enough to hit the byte ceiling costs a
-                    // whole extra full-state round trip. Records that didn't decode yet keep retrying in
-                    // the background; if any
-                    // never resolve the WorkerManager/decoder logs say exactly which type/element. We
-                    // surface that here instead of blocking the whole join on it. -xlinka
+                    // host pushes deltas right after the full batch so staying out of Running can hit the byte
+                    // ceiling
+                    // and cost a second full-state round trip. undecoded records keep retrying in the background -xlinka
                     int stillPending;
                     lock (_pendingLock) { stillPending = _pendingFullRecords.Count; }
                     if (stillPending > 0)
@@ -3025,10 +3695,8 @@ public class SessionSyncManager : IDisposable
                 }
                 if (isResync)
                 {
-                    // The host refuses our deltas until we say we are standing on the state it just
-                    // pushed. It cannot infer that: our own outgoing counter keeps running straight
-                    // through the repair, so the acknowledgement is the only signal that separates
-                    // "rebased" from "still sending pre-repair ops". -xlinka
+                    // host refuses deltas until this ack of the pushed state. outgoing counter runs through the repair, so the
+                    // ack alone separates rebased from still sending pre-repair ops -xlinka
                     _desynced = false;
                     var host = Session.Connections.HostConnection;
                     if (host != null)
@@ -3052,8 +3720,8 @@ public class SessionSyncManager : IDisposable
                 if (World.IsAuthority && message.Sender != null)
                 {
                     var ackState = GetLinkState(message.Sender);
-                    // Rebase rather than clear the flag alone: the peer's counter never restarted, so
-                    // the cursor has to be re-established from whatever it sends next.
+                    // rebase dont just clear the flag. the peers counter never restarted so the cursor resets from
+                    // its next batch
                     ackState?.Rebase();
                     LumoraLogger.Log($"[Sync] {LinkName(message.Sender)} acknowledged its resync - accepting its deltas again from its next batch");
                 }
@@ -3067,9 +3735,8 @@ public class SessionSyncManager : IDisposable
                     LumoraLogger.Debug($"[Sync] ProcessControlMessage: Sending full world state to user {requestingUser.UserName.Value}");
                     SendFullWorldState(message.Sender, requestingUser, "peer requested full state");
 
-                    // Our cursor for ITS deltas is deliberately left alone: the peer lost OUR traffic,
-                    // its own outgoing run never broke, so rebasing here would only throw away the
-                    // baseline that would catch a real hole in its stream later.
+                    // leave our cursor for ITS deltas alone. the peer lost OUR traffic, its own run never broke,
+                    // rebasing would throw away the baseline that catches a real hole in its stream later
                 }
                 else if (!World.IsAuthority)
                 {
@@ -3078,8 +3745,7 @@ public class SessionSyncManager : IDisposable
                 break;
 
             case ControlMessage.Message.ClockRequest:
-                // Answer with our own reading and echo the asker's stamp back untouched, so the round
-                // trip is measured entirely on their side and we keep no per-peer clock state.
+                // echo the probers stamp untouched, round trip gets measured on that side so no per-peer clock state here
                 if (World.IsAuthority && SessionClock.TryDecodeProbe(message.Payload, out var probeStamp))
                 {
                     var clockReply = new ControlMessage(ControlMessage.Message.ClockReply)
@@ -3110,7 +3776,7 @@ public class SessionSyncManager : IDisposable
                 break;
 
             case ControlMessage.Message.AccountProof:
-                // Off the message loop: the check asks the accounts service twice.
+                // off the message loop cos the check makes two accounts service calls
                 if (World.IsAuthority)
                     _ = Session.Connections.HandleAccountProof(message.Sender, message.Payload);
                 break;

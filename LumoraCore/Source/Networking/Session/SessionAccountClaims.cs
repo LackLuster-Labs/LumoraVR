@@ -12,13 +12,8 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Networking.Session;
 
-// SIGNING IN OR OUT INSIDE A SESSION
-//
-// The same proof the join asks for, run again on a live connection: the peer names the account and login
-// session it now holds, the host hands it a fresh nonce, the peer signs it with that login's account key,
-// and the host checks the signature against the key the accounts service published for that login before
-// it writes a single field. Signing out needs no proof, since it only ever takes a name away. Everything
-// lands on the user the CONNECTION belongs to, so nobody can rename anyone but themselves. -xlinka
+// Signing in requires a fresh host nonce verified against the service-published login key; signing out requires no proof.
+// Apply changes only to the connection's own user. - xlinka
 public partial class SessionConnectionManager
 {
     private const string AccountClaimContext = "lumora-session-account-claim";
@@ -35,11 +30,9 @@ public partial class SessionConnectionManager
     }
 
     private readonly Dictionary<IConnection, PendingClaim> _pendingClaims = new();
-    // Sign ins asked for and not yet decided, from the claim until its proof is checked or turned down.
     private readonly Dictionary<IConnection, DateTime> _settling = new();
     private readonly Dictionary<IConnection, DateTime> _lastClaimAt = new();
 
-    // Peer side: tell the host which account this machine holds now. Empty for signed out.
     public void SendAccountChange()
     {
         var world = World;
@@ -54,7 +47,7 @@ public partial class SessionConnectionManager
         LumoraLogger.Log($"[lnl] Account change sent to host ({(hasAccount ? "signed in" : "signed out")})");
     }
 
-    // Host side.
+    // host side
     internal void HandleAccountChange(IConnection connection, byte[]? payload)
     {
         if (connection == null || World == null || !World.IsAuthority)
@@ -79,16 +72,18 @@ public partial class SessionConnectionManager
             _pendingClaims.Remove(connection);
         }
 
-        if (accountId.Length == 0)
+        if (accountId.Length == 0 || sessionId.Length == 0)
         {
+            // guests can't be in a mature world and signing out makes you a guest
+            if (IsMature)
+            {
+                DisconnectUser(user, AgeJoinGate.GuestRefusal);
+                return;
+            }
             user.ApplyAccount(null, user.MachineID.Value);
-            LumoraLogger.Log($"[lnl] {connection.Identifier} signed out, now '{user.UserName.Value}'");
-            return;
-        }
-
-        if (sessionId.Length == 0)
-        {
-            user.ApplyAccount(null, user.MachineID.Value);
+            ForgetLogin(connection);
+            if (accountId.Length == 0)
+                LumoraLogger.Log($"[lnl] {connection.Identifier} signed out, now '{user.UserName.Value}'");
             return;
         }
 
@@ -101,8 +96,6 @@ public partial class SessionConnectionManager
         SendControl(connection, ControlMessage.Message.AccountChallenge, nonce);
     }
 
-    // Host side: whether a sign in this user asked for is still being proved, so its account id may yet change. A
-    // claim nobody answers counts for twice its lifetime at most.
     internal bool IsAccountSettling(User user)
     {
         if (user == null)
@@ -121,7 +114,7 @@ public partial class SessionConnectionManager
         return false;
     }
 
-    // Peer side: sign the host's nonce with the account key this login holds.
+    // peer side, signs the host's nonce with this login's account key
     internal void HandleAccountChallenge(IConnection connection, byte[]? nonce)
     {
         if (World == null || World.IsAuthority || nonce == null || nonce.Length != 32)
@@ -133,7 +126,8 @@ public partial class SessionConnectionManager
         byte[]? signature;
         try
         {
-            signature = cdn.SignWithAccountKey(Lumora.Core.Security.MachineIdentity.BuildJoinPayload(nonce, AccountClaimContext));
+            signature = cdn.SignWithAccountKey(Lumora.Core.Security.MachineIdentity.BuildJoinPayload(nonce, AccountClaimContext,
+                (connection ?? HostConnection)?.LinkBinding));
         }
         catch (Exception ex)
         {
@@ -148,8 +142,6 @@ public partial class SessionConnectionManager
             SendControl(target, ControlMessage.Message.AccountProof, signature);
     }
 
-    // Host side. A claim that does not verify leaves a guest: whoever sent it no longer holds the account
-    // the user was showing, or it would have proved that one.
     internal async Task HandleAccountProof(IConnection connection, byte[]? signature)
     {
         if (connection == null || World == null || !World.IsAuthority)
@@ -174,7 +166,7 @@ public partial class SessionConnectionManager
         try
         {
             verified = await VerifyAccountAsync(claim.AccountId, claim.SessionId, claim.Nonce,
-                signature ?? Array.Empty<byte>(), AccountClaimContext);
+                signature ?? Array.Empty<byte>(), AccountClaimContext, connection.LinkBinding);
         }
         catch (Exception ex)
         {
@@ -194,13 +186,19 @@ public partial class SessionConnectionManager
 
             if (verified == null)
             {
+                if (IsMature)
+                {
+                    DisconnectUser(user, AgeJoinGate.Refusal);
+                    return;
+                }
                 user.ApplyAccount(null, user.MachineID.Value);
+                ForgetLogin(connection);
                 LumoraLogger.Warn($"[lnl] {connection.Identifier} claimed account '{claim.AccountId}' and could not prove it; shown as '{user.UserName.Value}'");
                 return;
             }
 
             var (card, forceSilenced) = verified.Value;
-            if (Lumora.Core.Security.BanManager.IsBanned(card.AccountId, user.MachineID.Value, world.WorldName?.Value))
+            if (Lumora.Core.Security.BanManager.IsBanned(card.AccountId, user.MachineID.Value, world))
             {
                 DisconnectUser(user, "signed in as an account banned from this world");
                 return;
@@ -213,6 +211,7 @@ public partial class SessionConnectionManager
             }
 
             user.ApplyAccount(card, user.MachineID.Value);
+            RememberLogin(connection, card.AccountId, claim.SessionId);
             if (forceSilenced)
                 user.IsSilenced.Value = true;
             LumoraLogger.Log($"[lnl] {connection.Identifier} proved account {card.AccountId}, now '{user.UserName.Value}'");

@@ -12,16 +12,10 @@ public class ReplicatedSlotCollection : ReplicatedObjectCollection<Slot>
 {
     public ReplicatedSlotCollection()
     {
-        // Hook into element added to initialize slots
         OnElementAdded += HandleSlotAdded;
         OnElementRemoved += HandleSlotRemoved;
     }
 
-    // A removal that arrived by decode is another peer's destroy, and the slot goes here too. It used to
-    // leave the registry and nothing else, so the object stayed alive and registered on every other peer.
-    // A local removal is this peer's own destroy, already under way. On the world thread, where a slot's
-    // hook may be torn down. The sender rides along: on the host, whatever that destroy sets off is judged
-    // as the peer who asked for it. -xlinka
     private void HandleSlotRemoved(ReplicatedDictionary<RefID, Slot> dict, RefID key, Slot slot)
     {
         if (!IsLoading || World == null || slot == null || slot.IsDestroyed)
@@ -32,13 +26,12 @@ public class ReplicatedSlotCollection : ReplicatedObjectCollection<Slot>
 
     protected override void EncodeElement(BinaryWriter writer, Slot element)
     {
-        // Intentionally empty - slot structure is encoded in the key list,
-        // slot VALUES (name, position, etc.) are synced as separate SyncElements
+        // empty on purpose, slot structure is the key list and slot VALUES like name, position etc sync as separate SyncElements
     }
 
     protected override Slot DecodeElement(BinaryReader reader)
     {
-        // Create a new slot - it will be initialized in HandleSlotAdded
+        // initialized in HandleSlotAdded
         return new Slot();
     }
 
@@ -46,17 +39,13 @@ public class ReplicatedSlotCollection : ReplicatedObjectCollection<Slot>
     {
         if (World == null) return;
 
-        // Only initialize if this slot doesn't already have a world
         if (slot.World == null)
         {
             Lumora.Core.Logging.Logger.Debug($"SlotCollection.HandleSlotAdded: Creating slot RefID={key}, isNew={isNew}");
 
-            // Initialize with the world using the network-assigned RefID
             slot.InitializeFromReplicator(World, key);
 
-            // Keep sync members in loading state until their values
-            // are decoded from FullBatch. This prevents them from being marked dirty
-            // if the world transitions to Running before all values are decoded.
+            // members stay loading until FullBatch decodes their values, or they go dirty if the world hits Running first
             foreach (var member in slot.SyncMembers)
             {
                 if (member is SyncElement syncElement)
@@ -67,18 +56,13 @@ public class ReplicatedSlotCollection : ReplicatedObjectCollection<Slot>
 
             Lumora.Core.Logging.Logger.Debug($"SlotCollection.HandleSlotAdded: Slot initialized - Name='{slot.Name?.Value}', NameRefID={slot.Name?.ReferenceID}");
 
-            // Register with the world's slot tracking
             World.RegisterSlot(slot);
         }
     }
 
-    // SPAWN. Without the Spawn domain a user may still build under their own things, which is how every
-    // user stands up their own hands and laser, but may not put a new slot anywhere else. The client asks
-    // this before it spawns; the host asks it again here, of the sender, or a peer that skipped the
-    // question lands its slot wherever it likes. A new slot's parent arrives as its ParentSlotRef record
-    // in the same batch, at a fixed offset from the slot's id since every slot lays its members out in
-    // the same order. A parent that is itself new in this batch is followed up to the first slot that
-    // already exists. -xlinka
+    // SPAWN. client checks before spawning, host re-checks the sender, without Spawn only under own things
+    // parent is the ParentSlotRef record in the same batch at a fixed offset from the slot id
+    // parent new in this batch, follow up to the first existing slot -xlinka
     public override MessageValidity Validate(BinaryMessageBatch syncMessage, BinaryReader reader, List<ValidationGroup.Rule> rules)
     {
         var validity = base.Validate(syncMessage, reader, rules);
@@ -100,16 +84,13 @@ public class ReplicatedSlotCollection : ReplicatedObjectCollection<Slot>
                 SkipElement(reader);
             }
 
-            // A protected slot never leaves the registry from the wire: the root, user roots and anything
-            // else marked protected refuses a local destroy, and a remote one would otherwise take the
-            // registry entry and leave the slot behind.
+            // protected slots never leave the registry from the wire, a remote destroy would take the entry and leave the slot
             uint removeCount = (uint)reader.Read7BitEncoded();
             for (int i = 0; i < removeCount; i++)
             {
                 var id = DecodeKey(reader);
                 if (World.ReferenceController?.GetObjectOrNull(in id) is Slot { IsProtected: true })
                 {
-                    permissions?.ReportDenial(sender, DataModelDenialKind.Ownership, "removal of a protected slot");
                     return MessageValidity.Conflict;
                 }
             }
@@ -122,15 +103,12 @@ public class ReplicatedSlotCollection : ReplicatedObjectCollection<Slot>
             foreach (var id in added)
             {
                 var landing = LandingParent(id, added, syncMessage, landings);
-                // The person boundary: nothing new grows on somebody who has not said yes to the sender. -xlinka
                 if (landing != null && !permissions.AllowsPlacingUnder(null, landing, sender))
                 {
-                    permissions.ReportDenial(sender, DataModelDenialKind.ForeignWrite, "slot spawned under another person");
                     return MessageValidity.Conflict;
                 }
                 if (!spawns && !LandsUnderSendersOwn(landing, sender))
                 {
-                    permissions.ReportDenial(sender, DataModelDenialKind.Ownership, "slot spawned outside the sender's own hierarchy without Spawn");
                     return MessageValidity.Conflict;
                 }
             }
@@ -147,9 +125,7 @@ public class ReplicatedSlotCollection : ReplicatedObjectCollection<Slot>
         }
     }
 
-    // The first slot that already exists above a new one, following parents that are new in the same batch; null when
-    // the batch does not say. Every new slot walked on the way lands where this one does, so a big spawn walks each
-    // branch once. Seeks the batch's shared reader; the caller puts it back.
+    // seeks the batchs shared reader, caller puts it back. new slots walked land here too so each branch gets walked once
     private Slot? LandingParent(RefID slotId, HashSet<RefID> added, BinaryMessageBatch batch, Dictionary<RefID, Slot?> landings)
     {
         var root = World?.RootSlot;

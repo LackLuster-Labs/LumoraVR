@@ -8,15 +8,11 @@ using System.Text;
 
 namespace Lumora.Core.Networking.Session;
 
-// A link to a session that works outside the game: the launch address the game registers for itself on a
-// computer it runs on, carrying one of the session's addresses. Opening it starts the game, or hands it to the
-// one already running, which looks the session up by the id in it for its other addresses and joins. The
-// launch side lives with the presence integration (DiscordJoinLink), which parses exactly this. -xlinka
 public static class SessionJoinLinks
 {
     public const string AppId = "1330400493054464092";
     public const string Scheme = "discord-" + AppId;
-    // what the launch side takes from a link: longer, and it is not read at all
+    // what the launch side takes from a link, anything longer isnt read at all
     public const int MaxAddressBytes = 128;
 
     public static string? For(IEnumerable<string>? addresses)
@@ -25,8 +21,6 @@ public static class SessionJoinLinks
         return best == null ? null : Scheme + "://join/" + Uri.EscapeDataString(best.AbsoluteUri);
     }
 
-    // Through the NAT node first, which reaches across networks and relays when it must; then over its TCP gate;
-    // then Steam; then a public address; a private one last, since it only answers on the host's own network.
     public static Uri? Best(IEnumerable<string>? addresses)
     {
         Uri? best = null;
@@ -51,7 +45,6 @@ public static class SessionJoinLinks
         return best;
     }
 
-    // Every address an invite carries that the joiner can dial, in the host's order; the join orders them itself.
     public static List<Uri> Dialable(IEnumerable<string>? addresses)
     {
         var list = new List<Uri>();

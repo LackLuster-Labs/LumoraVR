@@ -3,33 +3,36 @@
 
 namespace Lumora.Core.Networking.Web;
 
-// One prompt: may scripts reach Host? AskerName is the script's author and Reason is one line the
-// client wrote about what the script is doing, never text a script supplied.
+// Reason is client text, never from a script. StatedReason is the worlds own text and has to be shown marked as such
 public sealed class WebAccessQuestion
 {
     private readonly WebAccess _owner;
 
-    public string Host { get; }
+    public AccessTarget Target { get; }
+    public AccessScope Scope => Target.Scope;
+    // empty for a port on this machine
+    public string Host => Target.Host;
+    public int Port => Target.Port;
     public string AskerName { get; }
     public string WorldName { get; }
     public string Reason { get; }
+    public string StatedReason { get; }
 
-    internal WebAccessQuestion(WebAccess owner, string host, string askerName, string worldName, string reason)
+    internal WebAccessQuestion(WebAccess owner, AccessTarget target, string askerName, string worldName, string reason, string statedReason)
     {
         _owner = owner;
-        Host = host;
+        Target = target;
         AskerName = askerName;
         WorldName = worldName;
         Reason = reason;
+        StatedReason = statedReason;
     }
 
-    // True while this is the question on screen and nothing has answered it yet. A prompt that finds
-    // it false has been timed out or withdrawn and shows nothing.
     public bool IsOpen => _owner.IsShowing(this);
 
-    // Allowed and Denied are remembered; Ignored is not. A stale answer is dropped.
+    // Allowed and Denied are remembered, Ignored isn't. stale answers drop
     public void Answer(WebAccessAnswer answer) => _owner.Answer(this, answer, remember: true);
 
-    // The surface it was handed to is gone. Counts as a no and is not remembered.
+    // the prompt surface is gone, counts as Denied and isn't remembered
     public void CannotShow() => _owner.Answer(this, WebAccessAnswer.Denied, remember: false);
 }

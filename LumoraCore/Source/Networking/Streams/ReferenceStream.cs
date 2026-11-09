@@ -6,11 +6,7 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Networking.Streams;
 
-/// <summary>
-/// Stream that syncs a reference to a world element by RefID. The owner writes the target; receivers
-/// resolve the RefID to the live object, retrying each frame until it exists (a high-frequency stream
-/// can arrive before the element it points at does). -xlinka
-/// </summary>
+// receivers retry the RefID each frame until it resolves, a high-frequency stream can arrive before the element it points at -xlinka
 public class ReferenceStream<T> : ImplicitStream where T : class, IWorldElement
 {
     private RefID _targetRefID = RefID.Null;
@@ -18,9 +14,7 @@ public class ReferenceStream<T> : ImplicitStream where T : class, IWorldElement
     private bool _receivedFirstData;
     private bool _updateTarget;
 
-    /// <summary>
-    /// The referenced element. Set on the owner; resolved from the synced RefID on receivers.
-    /// </summary>
+    // set on the owner, resolved from the synced RefID on receivers
     public T? Target
     {
         get => _target;
@@ -38,7 +32,7 @@ public class ReferenceStream<T> : ImplicitStream where T : class, IWorldElement
     {
         base.Update();
 
-        // Only receivers resolve; the owner already holds the live target.
+        // only receivers resolve, the owner already holds the target
         if (IsLocal || !_updateTarget)
             return;
 
@@ -51,7 +45,7 @@ public class ReferenceStream<T> : ImplicitStream where T : class, IWorldElement
 
         _target = World.ReferenceController.GetObjectOrNull(in _targetRefID) as T;
         if (_target != null)
-            _updateTarget = false; // resolved - stop retrying
+            _updateTarget = false; // resolved, stop retrying
     }
 
     public override void Encode(BinaryWriter writer)

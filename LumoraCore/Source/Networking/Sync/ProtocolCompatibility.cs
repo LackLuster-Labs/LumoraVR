@@ -9,45 +9,18 @@ using System.Text;
 
 namespace Lumora.Core.Networking.Sync;
 
-// Datamodel compatibility proof for the join handshake.
-//
-// Hashes the datamodel SCHEMA - every registered synced component type and its sync-member layout (member
-// names and field types, in canonical order) plus a protocol version - rather than any binary, so peers
-// built from the same source agree on the value across platforms. The per-join response salts this schema
-// hash with the host's random join nonce so each join produces a distinct value. The host confirms a
-// joiner reports the same schema before granting the join. -xlinka
+// hashes the schema not a binary so same-source builds match across platforms
+// per-join response salts it with the hosts random nonce so each join gives a distinct value -xlinka
 public static class ProtocolCompatibility
 {
-    // Bump when the wire protocol changes in a way the component schema doesn't capture (message formats,
-    // handshake steps, encoders). -xlinka
-    // 2: batch headers carry a per-link delta sequence and incremental collection deltas carry the
-    //    sender's pre-op element count. Both sit before data an older build expects, so a v1 peer reads
-    //    every batch off by a field; the handshake has to reject it instead of letting it try.
-    // 3: User lost a member. A user is not a component, so the schema hash never sees its layout and a
-    //    v2 peer would read every later user field one member off.
-    // 4: User gained its peak rates, versions, dash and view flags and the host's link figures.
-    // 5: a full batch header carries the record count of the world it is a slice of, and Rect, float4x4
-    //    and float3? fields carry their values instead of an empty marker.
-    // 6: int? fields carry their values instead of an empty marker.
-    // 7: User gained its chat record and typing flag.
-    // 8: int2, int3, bool2-4, float2x2, spherical harmonics, char, decimal and DateTime fields carry their
-    //    values instead of an empty marker.
-    // 9: User gained its invite asks and the host's invite book.
-    // 10: User gained its account kind.
-    // 11: the join challenge carries the host's build identity and the answer proves the joiner's (release, schema
-    //     and whether its game files are the ones that release shipped), not the schema alone.
-    // 12: an array delta can carry only the values appended since the last one (mode 2), which a v11 peer
-    //     would read as a sparse update.
-    // 13: colliders gained Friction and Bounce, squishy bodies their Mass, and the fluid module's types joined
-    //     the schema.
-    // 14: a person's machine carries what a script on the host asks of them in a relay under their user root.
-    // 15: the item seal component is AvatarProtection now.
-    private const int ProtocolVersion = 15;
+    // bump when wire formats, handshakes or encoders change outside the component schema.
+    // User members and nested row layouts are not covered by the schema hash - xlinka
+    private const int ProtocolVersion = 24;
 
     private static byte[]? _baseHash;
     private static readonly object _lock = new();
 
-    // Identical across platforms for the same source; cached after first use.
+    // same on every platform for the same source, cached after first use
     public static byte[] BaseHash
     {
         get
@@ -67,7 +40,7 @@ public static class ProtocolCompatibility
     private static byte[] ComputeBaseHash()
     {
         var types = new List<Type>(ComponentTypeRegistry.GetRegisteredTypes());
-        // Order-independent: sort by full name so both peers serialize the schema identically. -xlinka
+        // sort by full name so both peers serialize the schema identically -xlinka
         types.Sort((a, b) => string.CompareOrdinal(a.FullName ?? a.Name, b.FullName ?? b.Name));
 
         using var ms = new MemoryStream();
@@ -87,7 +60,7 @@ public static class ProtocolCompatibility
                 }
                 catch
                 {
-                    writer.Write(-1); // unreadable layout - still part of the digest, deterministically
+                    writer.Write(-1); // unreadable layout, still part of the digest, deterministically
                     continue;
                 }
 
@@ -108,9 +81,7 @@ public static class ProtocolCompatibility
         return sha.ComputeHash(ms);
     }
 
-    // The per-join proof: SHA-256(build identity || nonce). The identity folds in BaseHash along with the release and
-    // the integrity verdict, so a joiner on the same schema but other game files answers differently. The joiner
-    // computes this over the host's challenge nonce; the host checks it against its own with Verify.
+    // SHA-256 of build identity then host's challenge nonce. identity folds in BaseHash, release, integrity verdict
     public static byte[] ComputeChallengeResponse(byte[] nonce)
     {
         var baseHash = Lumora.Core.Security.Integrity.BuildIdentity.Bytes;
@@ -125,7 +96,7 @@ public static class ProtocolCompatibility
         return sha.ComputeHash(buffer);
     }
 
-    // Constant-time check against our own build identity for the given nonce.
+    // constant-time compare against our build identity for this nonce
     public static bool Verify(byte[] nonce, byte[]? response)
     {
         if (response == null || response.Length == 0)

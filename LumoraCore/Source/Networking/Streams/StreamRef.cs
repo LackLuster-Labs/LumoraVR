@@ -21,7 +21,7 @@ public class StreamRef<T> : SyncElement where T : Stream
                 return;
 
             _targetID = value;
-            _target = null!; // Will be resolved on next access
+            _target = null!; // resolved on next access
             InvalidateSyncElement();
         }
     }
@@ -60,7 +60,7 @@ public class StreamRef<T> : SyncElement where T : Stream
     protected override void InternalDecodeFull(BinaryReader reader, BinaryMessageBatch inboundMessage)
     {
         _targetID = new RefID(reader.ReadUInt64());
-        _target = null!; // Will be resolved on next access
+        _target = null!; // resolved on next access
     }
 
     protected override void InternalEncodeDelta(BinaryWriter writer, BinaryMessageBatch outboundMessage)

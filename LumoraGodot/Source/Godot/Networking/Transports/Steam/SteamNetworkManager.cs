@@ -1,9 +1,6 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
-// Steam is a desktop-only transport. The Steamworks binding has no Android build, and a type that
-// merely MENTIONS a Steamworks type cannot be loaded there: the whole engine init failed on a Pico 4
-// with 'Could not load type of field SteamNetworkManager:_listenerMap', long before any runtime
-// 'is this Android' check could run. Compile the transport out on mobile entirely. -xlinka
+// compile out on mobile: no Steamworks on Android, a type merely mentioning a Steamworks type can't load -xlinka
 #if GODOT_PC
 
 using System;
@@ -19,28 +16,22 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Godot.Networking.Transports.Steam;
 
-// Top-level Steam relay transport. One instance per engine: owns the global
-// SteamNetConnectionStatusChangedCallback_t callback, allocates channel-group indices, and pumps
-// every owned SteamListener / SteamConnection from a thread of its own.
-//
-// URI scheme is steam://{hostSteamID}/{channelGroup}/{sessionId}; channel group is doubled to
-// virtual ports (foreground/background) inside the listener and connection. - xlinka
 public sealed class SteamNetworkManager : INetworkManager
 {
     public const string SCHEME = "steam";
     private const int MessageBufferSize = 256;
-    // Batches read per poll group per pump. The cap only bounds one pass's work if a peer is flooded. -xlinka
+    // batches read per poll group per pump. the cap only bounds one pass's work if a peer floods -xlinka
     internal const int MaxReceiveBatchesPerFrame = 64;
-    // A buffer this full is not fatal: what does not fit waits in the connection's own queue (SteamSendQueue)
-    // and the sync loop sends a peer that far behind only what it cannot do without. -xlinka
+    // a full buffer isnt fatal, overflow waits in the connections own queue, SteamSendQueue
+    // and the sync loop only sends a peer that far behind what it cant do without -xlinka
     private const int SendBufferSize = 8 * 1024 * 1024;
-    // The background connection carries asset transfers. What actually goes out is held by the transferer's
-    // window, which backs off as soon as anything queues; its buffer holds the largest window with room over.
-    // The rate of both is SteamPace's. -xlinka
+    // background connection carries asset transfers. the transferers window limits what goes out and backs off once
+    // anything queues
+    // this buffer holds the largest window with room to spare. SteamPace sets the rate of both -xlinka
     private const int BulkSendBufferSize = 32 * 1024 * 1024;
-    // What arrived and nobody has taken yet. The library's own limit is 1 MB and 1000 messages, past which it
-    // drops packets, and a dropped reliable packet costs its whole channel a resend round trip. At 16 MB/s
-    // 1 MB is 60 ms, one long frame or one GC on this side. -xlinka
+    // received and not consumed yet. library default is a piddly 1 MB and 1000 messages then it drops packets, and a
+    // dropped reliable packet costs its channel a resend round trip
+    // at 16 MB/s 1 MB is 60 ms, one long frame or one GC -xlinka
     private const int RecvBufferSize = 32 * 1024 * 1024;
     private const int RecvBufferMessages = 65536;
     private const int InitialTimeoutMs = 15000;
@@ -55,8 +46,8 @@ public sealed class SteamNetworkManager : INetworkManager
     private readonly List<SteamListener> _listeners = new();
     private readonly List<SteamConnection> _connections = new();
     private readonly Queue<IDisposable> _toDispose = new();
-    // Taken off the poll groups under the lock, handed on after it: a session handler that closes a
-    // connection or answers on one must not do it inside the transport's lock.
+    // taken off under the lock and handed on after, a session handler that closes or sends on a connection must not
+    // run inside the transports lock
     private readonly List<(SteamConnection Connection, byte[] Data, int Length)> _arrived = new();
 
     private Callback<SteamNetConnectionStatusChangedCallback_t> _statusCallback = null!;
@@ -82,17 +73,16 @@ public sealed class SteamNetworkManager : INetworkManager
 
     public int Priority => 100;
 
-    // Steam relay has no host port - addressing is identity-based.
+    // steam relay has no host port, addressing is identity-based
     public bool UsesPort => false;
 
-    // True once Initialize has succeeded. Bootstrap should skip the manager (and not register it)
-    // if Steam isn't running. - xlinka
+    // true once Initialize succeeded. bootstrap should skip the manager and not register it if Steam isnt running -xlinka
     public bool IsInitialized => _initialized;
 
     public CSteamID LocalUser => _localUser;
 
-    // Wires up the relay callback and reads the local CSteamID. Must be called after
-    // SteamAPI.Init() (or returns false silently if Steam is unavailable). - xlinka
+    // wires up the relay callback and reads the local CSteamID. call after SteamAPI.Init(), returns false silently if
+    // Steam is unavailable -xlinka
     public bool Initialize()
     {
         if (_initialized) return true;
@@ -167,10 +157,9 @@ public sealed class SteamNetworkManager : INetworkManager
         return result;
     }
 
-    // The pump thread drives the link, so what arrives comes off the wire within a millisecond or two whatever
-    // the world thread is doing. Driven from the frame, a long frame left everything sitting in the library,
-    // and at a few MB/s its receive buffer fills and drops. Update only pumps when that thread could not
-    // start. -xlinka
+    // pump thread drives the link cos driven from the frame a long frame fills the librarys receive buffer and it
+    // drops
+    // Update only pumps when that thread couldnt start -xlinka
     public void Update()
     {
         if (!_initialized || _pump != null) return;
@@ -199,8 +188,8 @@ public sealed class SteamNetworkManager : INetworkManager
         _pump = null;
     }
 
-    // Optimized up front: a loop that never returns is otherwise swapped for an optimized copy mid-run, compiled
-    // on this thread while every peer waits on it.
+    // optimized up front, otherwise a loop that never returns gets swapped for an optimized copy mid-run, compiled on
+    // this thread while every peer waits on it. cheers .NET
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void PumpLoop()
     {
@@ -224,8 +213,9 @@ public sealed class SteamNetworkManager : INetworkManager
         {
             while (_toTransmit.TryDequeue(out var msg)) TransmitInternal(msg);
             while (_toDispose.Count > 0) _toDispose.Dequeue().Dispose();
-            // What a full send buffer held back goes on first, ahead of anything new. By index from the end: a
-            // flush or a receive that finds a connection dead closes it, which takes it out of the list.
+            // what a full send buffer held back goes first, ahead of anything new
+            // index from the end cos a flush or receive that finds a connection dead closes it and that removes it
+            // from the list
             for (int i = _listeners.Count - 1; i >= 0; i--) _listeners[i].FlushWaiting();
             for (int i = _connections.Count - 1; i >= 0; i--) _connections[i].FlushWaiting();
             for (int i = _listeners.Count - 1; i >= 0; i--) _listeners[i].Update(_messageBuffer);
@@ -262,7 +252,7 @@ public sealed class SteamNetworkManager : INetworkManager
         _arrived.Clear();
     }
 
-    // Under the lock, from a receive.
+    // under the lock, from a receive
     internal void Arrived(SteamConnection connection, byte[] data, int length) => _arrived.Add((connection, data, length));
 
     public void Stop()
@@ -310,7 +300,7 @@ public sealed class SteamNetworkManager : INetworkManager
 
     internal int AllocateChannelGroup() => _channelPool++;
 
-    // Stored in session metadata for clients to dial back through the relay. - xlinka
+    // stored in session metadata for clients to dial back through the relay -xlinka
     public static Uri BuildUri(CSteamID host, int channelGroup, string sessionId)
         => new($"{SCHEME}://{host.m_SteamID}/{channelGroup}/{sessionId}");
 
@@ -323,8 +313,7 @@ public sealed class SteamNetworkManager : INetworkManager
         sessionId = uri.Segments.Length > 2 ? uri.Segments[2].Trim('/') : string.Empty;
     }
 
-    // Every connection starts at SteamPace's opening rate and is paced from there. The receive limits are
-    // only set where this Steam client knows them: an option it does not know fails the whole connect.
+    // receive limits only where this Steam client supports them, an unknown option fails the whole bloody connect
     private static SteamNetworkingConfigValue_t[] BuildConfig(int sendBuffer)
     {
         int startRate = (int)SteamPace.StartRate;
@@ -394,8 +383,7 @@ public sealed class SteamNetworkManager : INetworkManager
             foreach (var target in msg.Targets)
             {
                 if (target is SteamConnection sc) sc.Send(msg.Data, msg.Length, msg.UseReliable, msg.Background);
-                // Non-Steam targets are routed via their own IConnection.Send;
-                // we ignore them here to avoid double-sending. - xlinka
+                // non-Steam targets go through their own IConnection.Send, skipped here to avoid double-sending -xlinka
                 _ = ptr;
             }
         }
@@ -474,8 +462,6 @@ public sealed class SteamNetworkManager : INetworkManager
             }
             finally
             {
-                // Every message taken off the poll group is released, whatever the handler did with it; one
-                // that threw used to leave the rest of the batch held by Steam for good. -xlinka
                 SteamNetworkingMessage_t.Release(msgPtr);
             }
         }

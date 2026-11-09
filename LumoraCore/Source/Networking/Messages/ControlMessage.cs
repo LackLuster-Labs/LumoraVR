@@ -13,7 +13,7 @@ public enum ControlMessageType : byte
 {
     JoinRequest = 0,
 
-    // Carries UserID, MaxUsers, WorldTime, StateVersion.
+    // carries UserID, MaxUsers, WorldTime, StateVersion
     JoinGrant = 1,
 
     JoinStartDelta = 2,
@@ -63,8 +63,7 @@ public class ControlMessage
             SubType = (ControlMessageType)reader.ReadByte()
         };
 
-        // Bounded read: a peer cannot make us allocate >MaxControlMessagePayload
-        // by declaring a huge length. Empty payloads are allowed (length == 0).
+        // bounded so a peer cant make us allocate past MaxControlMessagePayload with a huge length. empty payload, 0, is fine
         message.Data = reader.ReadBoundedBytesInt32(NetworkLimits.MaxControlMessagePayload);
         return message;
     }
@@ -77,21 +76,18 @@ public struct JoinRequestData
     public string UserID;
     public byte HeadDevice;
 
-    // DER SubjectPublicKeyInfo for this client's machine key. MachineID must be the hash of this, and
-    // the joiner has to sign the host's challenge nonce with the matching private key to get in. This
-    // is what makes MachineID actually mean something instead of being free text. -xlinka
+    // DER SubjectPublicKeyInfo of the machine key. MachineID must hash to this
+    // the joiner signs the host's challenge nonce with the matching private key to get in, that's what makes
+    // MachineID more than free text -xlinka
     public byte[] MachinePublicKey;
 
-    // Optional account identity. When the joiner is signed into an account, these name the
-    // account and the login session whose public key it published to the backend. The host fetches that
-    // key from the cloud and verifies the account signature (in JoinAuthenticate). Empty = guest, machine
-    // key only. We do NOT send the account public key itself, the host gets the trusted one from the
-    // cloud so a joiner can't present a key of their choosing. -xlinka
+    // empty = guest, machine key only
+    // account public key never sent, host fetches the trusted one from the cloud so a joiner cant pick its own -xlinka
     public string AccountUserId;
     public string AccountSessionId;
 
-    // A random nonce the joiner generates so the HOST can prove ITS identity back: the host signs this in
-    // JoinChallenge and the joiner verifies it before trusting the host. -xlinka
+    // random nonce from the joiner so the HOST proves ITS identity back
+    // host signs it in JoinChallenge, joiner verifies before trusting the host -xlinka
     public byte[] HostVerificationToken;
 
     public byte[] Encode()
@@ -132,8 +128,8 @@ public struct JoinRequestData
             HostVerificationToken = Array.Empty<byte>()
         };
 
-        // Everything past HeadDevice is appended and read tolerantly so a short/legacy payload still
-        // decodes. Lengths are bounded so a hostile peer can't make us allocate off a declared size. -xlinka
+        // everything past HeadDevice is appended, read tolerantly so short/legacy payloads still decode
+        // lengths bounded so a hostile peer can't make us allocate off a declared size -xlinka
         if (ms.Position < ms.Length)
         {
             int keyLen = reader.ReadInt32();
@@ -222,24 +218,27 @@ public struct JoinRejectData
     }
 }
 
-// Host -> joiner: a random nonce the joiner must sign with its machine private key to prove it holds
-// the key behind the MachineID it claimed. Fresh per join, so a captured signature can't be replayed
-// to another join (different nonce). -xlinka
+// host -> joiner, random nonce the joiner signs with its machine private key to prove it holds the key behind its
+// MachineID
+// fresh per join so a captured signature cant be replayed -xlinka
 public struct JoinChallengeData
 {
     public byte[] Nonce;
 
-    // Host's own identity, so the joiner can verify the host before answering. HostMachineId
-    // must hash to HostMachinePublicKey, and HostMachineSignature is the host signing the joiner's
-    // HostVerificationToken with its machine key. -xlinka
+    // HostMachineId must hash to HostMachinePublicKey
+    // HostMachineSignature = host signs the joiners HostVerificationToken with its machine key -xlinka
     public string HostMachineId;
     public byte[] HostMachinePublicKey;
     public byte[] HostMachineSignature;
 
-    // The host's build identity and whether its own game files are modified, so a joiner on other files can stop
-    // here and say which side differs instead of answering into a refusal. -xlinka
     public string HostBuild;
     public bool HostModified;
+
+    // signed-in host only, the same token signed with its account key, the joiner checks it against the key the
+    // accounts service published for that login. empty = guest host
+    public string HostAccountUserId;
+    public string HostAccountSessionId;
+    public byte[] HostAccountSignature;
 
     public byte[] Encode()
     {
@@ -258,6 +257,11 @@ public struct JoinChallengeData
             writer.Write(HostMachineSignature);
         writer.Write(HostBuild ?? "");
         writer.Write(HostModified);
+        writer.Write(HostAccountUserId ?? "");
+        writer.Write(HostAccountSessionId ?? "");
+        writer.Write(HostAccountSignature?.Length ?? 0);
+        if (HostAccountSignature != null && HostAccountSignature.Length > 0)
+            writer.Write(HostAccountSignature);
 
         return ms.ToArray();
     }
@@ -273,12 +277,15 @@ public struct JoinChallengeData
             HostMachineId = "",
             HostMachinePublicKey = Array.Empty<byte>(),
             HostMachineSignature = Array.Empty<byte>(),
-            HostBuild = ""
+            HostBuild = "",
+            HostAccountUserId = "",
+            HostAccountSessionId = "",
+            HostAccountSignature = Array.Empty<byte>()
         };
         int len = reader.ReadInt32();
         if (len > 0 && len <= 1024)
             result.Nonce = reader.ReadBytes(len);
-        // Host identity fields are appended; tolerate their absence for a short/legacy payload. -xlinka
+        // host identity fields are appended, may be missing on short/legacy payloads -xlinka
         if (ms.Position < ms.Length)
             result.HostMachineId = reader.ReadString();
         if (ms.Position < ms.Length)
@@ -297,18 +304,28 @@ public struct JoinChallengeData
             result.HostBuild = reader.ReadString();
         if (ms.Position < ms.Length)
             result.HostModified = reader.ReadBoolean();
+        if (ms.Position < ms.Length)
+            result.HostAccountUserId = reader.ReadString();
+        if (ms.Position < ms.Length)
+            result.HostAccountSessionId = reader.ReadString();
+        if (ms.Position < ms.Length)
+        {
+            int accountLen = reader.ReadInt32();
+            if (accountLen > 0 && accountLen <= 4096)
+                result.HostAccountSignature = reader.ReadBytes(accountLen);
+        }
         return result;
     }
 }
 
-// Joiner -> host: the joiner's signature over the challenge nonce, made with its machine private key.
-// The host verifies it against the public key from the JoinRequest. -xlinka
+// joiner -> host, signature over the challenge nonce with the machine private key
+// host checks it against the public key from the JoinRequest -xlinka
 public struct JoinAuthenticateData
 {
     public byte[] Signature;          // machine-key signature over the challenge nonce
     public byte[] AccountSignature;   // optional account-key signature over the same nonce, when signed in
-    public byte[] CompatHash;         // salted build proof: hash(build identity || challenge nonce)
-    public bool Modified;             // the joiner's own game files are modified, so a refusal can say which side
+    public byte[] CompatHash;         // salted build proof = hash(build identity || challenge nonce)
+    public bool Modified;
 
     public byte[] Encode()
     {
@@ -343,14 +360,14 @@ public struct JoinAuthenticateData
         int len = reader.ReadInt32();
         if (len > 0 && len <= 4096)
             result.Signature = reader.ReadBytes(len);
-        // Account signature is appended; tolerate its absence (guest / legacy). -xlinka
+        // account signature appended, absent for guest/legacy -xlinka
         if (ms.Position < ms.Length)
         {
             int accLen = reader.ReadInt32();
             if (accLen > 0 && accLen <= 4096)
                 result.AccountSignature = reader.ReadBytes(accLen);
         }
-        // Compat hash is appended last; tolerate its absence so the host can fail-closed on its own terms. -xlinka
+        // compat hash appended last, may be absent, the host decides fail-closed itself -xlinka
         if (ms.Position < ms.Length)
         {
             int hashLen = reader.ReadInt32();

@@ -1,9 +1,6 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
-// Steam is a desktop-only transport. The Steamworks binding has no Android build, and a type that
-// merely MENTIONS a Steamworks type cannot be loaded there: the whole engine init failed on a Pico 4
-// with 'Could not load type of field SteamNetworkManager:_listenerMap', long before any runtime
-// 'is this Android' check could run. Compile the transport out on mobile entirely. -xlinka
+// compile out on mobile: no Steamworks on Android, a type merely mentioning a Steamworks type can't load -xlinka
 #if GODOT_PC
 
 using System;
@@ -18,24 +15,20 @@ using System.Threading;
 
 namespace Lumora.Godot.Networking.Transports.Steam;
 
-// One peer connection over SteamNetworkingSockets. Maintains two channels (foreground +
-// background) so high-priority frames don't queue behind bulk asset transfers - same shape as the
-// LNL transport's reliable/sequenced channel split. Handles >512KB reliable payloads via
-// length-prefix + fragment reassembly; small frames go straight through. - xlinka
 public sealed class SteamConnection : IConnection
 {
     private const int ChannelCount = 2;
-    // About what one of Steam's packets carries, for counting a backlog in packets.
+    // roughly one steam packet's payload, for counting a backlog in packets
     private const int SteamPacketBytes = 1200;
-    // The live channel's changes go the moment they are handed over: Nagle held each one back up to 5 ms for
-    // company that is a whole sync cycle away. Bulk fills its packets anyway and keeps it. -xlinka
+    // no Nagle on the live channel, it holds each change up to 5 ms and the next data is a whole sync cycle away
+    // bulk fills its packets anyway and keeps it -xlinka
     private static readonly int[] SendFlagsReliable =
     {
         Constants.k_nSteamNetworkingSend_ReliableNoNagle,
         Constants.k_nSteamNetworkingSend_Reliable,
     };
-    // Unreliable is streams: voice and tracking. A pose or a voice frame that cannot go out soon is worth
-    // nothing by the time it would, so the library drops it instead of queueing it behind the rest.
+    // unreliable = streams, voice and tracking. a pose or voice frame that can't go out soon is worthless by then, so
+    // the library drops it instead of queueing
     private const int SendFlagsUnreliable = Constants.k_nSteamNetworkingSend_UnreliableNoDelay;
 
     private enum State { Connecting, Open, Closed }
@@ -48,23 +41,21 @@ public sealed class SteamConnection : IConnection
     private readonly HSteamNetConnection[] _connections = new HSteamNetConnection[ChannelCount];
     private readonly bool[] _connectionsConnected = new bool[ChannelCount];
     private readonly ReassemblyState[] _reassembly = new ReassemblyState[ChannelCount];
-    // Where a message from a handle this connection does not hold is collected: never delivered, and
-    // started over for every such message. -xlinka
+    // collects messages from a handle this connection doesnt hold, never delivered, reset for every such message -xlinka
     private ReassemblyState _stray;
-    // A frame's length and its pieces leave as one run. The encode thread and the join handshake both send
-    // on a connection, and a reliable message from one landing between another's pieces would be taken for
-    // a piece. -xlinka
+    // a frames length and pieces go out as one run. the encode thread and the join handshake both send on a
+    // connection
+    // and a reliable message from one landing between anothers pieces would get read as a piece, fucking nightmare -xlinka
     private readonly object _sendLock = new();
-    // Reliable data that found a channel's send buffer full, waiting its turn on that channel.
+    // reliable data that hit a full channel send buffer, queued per channel
     private readonly SteamSendQueue[] _waiting = { new(), new() };
     private readonly SteamSendQueue.Transmit[] _transmit = new SteamSendQueue.Transmit[ChannelCount];
     private long _droppedUnreliable;
     private DateTime _lastBehindLog;
     private HSteamNetPollGroup _pollGroup;
-    // Why a send found the connection gone, for the close that follows it.
+    // why a send found the connection gone, for the close that follows
     private SteamCloseReason _sendFailure = SteamCloseReason.TransmissionError;
 
-    // Bytes Steam took on each channel, reliable and unreliable apart; what of them got through paces the link.
     private readonly long[] _reliableHanded = new long[ChannelCount];
     private readonly long[] _unreliableHanded = new long[ChannelCount];
     private readonly SteamPace _pace = new();
@@ -88,14 +79,11 @@ public sealed class SteamConnection : IConnection
     public ulong ReceivedBytes => _receivedBytes;
     private long _sentBytes;
     public ulong SentBytes => (ulong)Interlocked.Read(ref _sentBytes);
-    // m_nPing is refreshed every transport Update via UpdateStats. Steam Datagram Relay is always
-    // end-to-end encrypted, so IsEncrypted is unconditionally true once open. -xlinka
+    // m_nPing is refreshed every transport Update via UpdateStats. Steam Datagram Relay is always end-to-end
+    // encrypted, so IsEncrypted is always true once open -xlinka
     public int Ping => IsOpen ? _lastMainStatus.m_nPing : -1;
 
-    // What waits here plus what Steam holds unsent on the live channel: what the next change sent waits behind.
-    // The bulk channel is paced under the live one and only gets what it leaves, so asset chunks queued there
-    // hold up nothing the world sends. Counted, every transfer read as a peer far behind and the host withheld
-    // that peer's moving values for as long as it ran. -xlinka
+    // excludes the bulk channel, counted every transfer reads as a peer far behind and host withholds moving values -xlinka
     public long PendingSendBytes
     {
         get
@@ -112,11 +100,11 @@ public sealed class SteamConnection : IConnection
 
     public long DroppedUnreliable => Interlocked.Read(ref _droppedUnreliable);
 
-    // Steam counts no resends; it reports the share of our packets the far end got, which is the same loss.
+    // steam counts no resends, it reports the share of our packets the far end got, which is the same loss
     public long PacketsSent => (long)_packetsSent;
     public long PacketsLost => (long)_packetsLost;
 
-    // What waits here and what Steam holds unsent, both channels, in packets of its size.
+    // queued here plus held unsent by steam, both channels, in steam-sized packets
     public int QueuedPackets
     {
         get
@@ -130,6 +118,26 @@ public sealed class SteamConnection : IConnection
     }
     public bool IsEncrypted => IsOpen;
     public string TransportName => "Steam";
+
+    // steam vouches for both ids, so anything sitting between two players shows up as a different pair at each end
+    public byte[]? LinkBinding
+    {
+        get
+        {
+            if (!IsOpen)
+                return null;
+            ulong local = _manager.LocalUser.m_SteamID, remote = _remoteId.m_SteamID;
+            var pair = new byte[16];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(pair.AsSpan(0, 8), Math.Min(local, remote));
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(pair.AsSpan(8, 8), Math.Max(local, remote));
+            using var sha = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+            sha.AppendData(SteamBindingLabel);
+            sha.AppendData(pair);
+            return sha.GetHashAndReset();
+        }
+    }
+
+    private static readonly byte[] SteamBindingLabel = System.Text.Encoding.UTF8.GetBytes("Lumora steam link binding v1");
 
     public CSteamID RemoteId => _remoteId;
 
@@ -203,13 +211,13 @@ public sealed class SteamConnection : IConnection
         bool alive;
         lock (_sendLock)
             alive = TransmitInternal(data, length, reliable, background);
-        // Closed outside the send lock: Close takes the manager's lock, and the pump holds that one while it
-        // flushes, where it only ever tries this lock.
+        // close outside the send lock, Close takes the managers lock and the pump holds that while flushing, where it
+        // only ever tries this lock. dont fuck with it
         if (!alive)
             Close(_sendFailure);
     }
 
-    // Hands on what waits, from the manager's pump. A send under way on another thread flushes for itself.
+    // flushes the queue, from the manager's pump. a send in progress on another thread flushes for itself
     internal void FlushWaiting()
     {
         if (!IsOpen || (_waiting[0].Count == 0 && _waiting[1].Count == 0)) return;
@@ -231,7 +239,7 @@ public sealed class SteamConnection : IConnection
             Close(_sendFailure);
     }
 
-    // From the manager's pump, a few times a second: the link's rate from what got through.
+    // from the manager's pump a few times a second, sets the link rate from what got through
     internal void Pace(double nowMs)
     {
         if (!IsOpen) return;
@@ -257,7 +265,7 @@ public sealed class SteamConnection : IConnection
 
     private void SetRate(int channel, int rate)
     {
-        // A change under a couple of percent is not worth a call into the library.
+        // a change under a couple of percent isn't worth a call into the library
         int applied = _appliedRate[channel];
         if (System.Math.Abs(rate - applied) <= applied / 64) return;
         if (_rateScratch == IntPtr.Zero) _rateScratch = Marshal.AllocHGlobal(sizeof(int));
@@ -298,8 +306,8 @@ public sealed class SteamConnection : IConnection
             _waiting[0].Clear();
             _waiting[1].Clear();
         }
-        // A close of our own lingers until what is already queued is through, so the last thing said (a
-        // kick, a leave) still arrives; one the peer or a failure caused has nobody left to hear it.
+        // own close lingers till the queue drains so a final kick or leave still arrives
+        // peer or failure close = no receiver left
         bool linger = CloseReason == SteamCloseReason.ClosedLocally;
         for (int i = 0; i < _connections.Length; i++)
         {
@@ -322,8 +330,8 @@ public sealed class SteamConnection : IConnection
         }
     }
 
-    // Listener calls this after AcceptConnection to bind a channel handle to this peer. Returns
-    // false if the handle/channel combination is invalid. - xlinka
+    // listener calls this after AcceptConnection to bind a channel handle to this peer. false if the handle/channel
+    // combo is invalid -xlinka
     internal bool AssignConnection(HSteamNetConnection connection, int channel)
     {
         if (_state != State.Connecting) return false;
@@ -357,9 +365,8 @@ public sealed class SteamConnection : IConnection
     internal void UpdateStats()
     {
         if (!IsOpen) return;
-        // nLanes=0 so we skip per-lane status; we only care about overall ping
-        // / send rate / pending bytes. pLanes still has to be a valid ref  - 
-        // pass a stack-local sentinel. - xlinka
+        // nLanes=0 skips per-lane status, only overall ping, send rate and pending bytes matter. pLanes still has to
+        // be a valid ref ffs so pass a stack-local sentinel -xlinka
         SteamNetConnectionRealTimeLaneStatus_t lanes = default;
         SteamNetworkingSockets.GetConnectionRealTimeStatus(_connections[0], ref _lastMainStatus, 0, ref lanes);
         SteamNetworkingSockets.GetConnectionRealTimeStatus(_connections[1], ref _lastBackgroundStatus, 0, ref lanes);
@@ -376,7 +383,7 @@ public sealed class SteamConnection : IConnection
 
     private void CountLoss(in SteamNetConnectionRealTimeStatus_t status, double seconds)
     {
-        // Quality is unknown (below zero) until the far end has reported.
+        // quality is unknown, below zero, till the far end has reported
         if (status.m_flConnectionQualityRemote < 0 || status.m_flOutPacketsPerSec <= 0)
             return;
         double sent = status.m_flOutPacketsPerSec * seconds;
@@ -390,8 +397,8 @@ public sealed class SteamConnection : IConnection
         {
             if (_connections[i].m_HSteamNetConnection == connectionHandle) return ref _reassembly[i];
         }
-        // Throwing here left the rest of the poll batch unreleased and closed the connection over a message
-        // that is dropped anyway. -xlinka
+        // dont throw here, it leaves the rest of the poll batch unreleased and closes the connection over a message
+        // thats dropped anyway -xlinka
         SteamFraming.Reset(ref _stray);
         return ref _stray;
     }
@@ -420,7 +427,7 @@ public sealed class SteamConnection : IConnection
         _manager.Arrived(this, data, length);
     }
 
-    // The pump, after it lets go of the manager's lock.
+    // called by the pump after it releases the manager's lock
     internal void Deliver(byte[] data, int length)
     {
         if (IsOpen)
@@ -481,10 +488,8 @@ public sealed class SteamConnection : IConnection
         return -1;
     }
 
-    // False once the connection is gone. A full buffer is not that: the link is behind, so reliable data waits
-    // in order and unreliable data, the latest of something sent again soon, is let go. An unreliable frame
-    // bigger than the library sends unreliably would go reliably anyway, so it goes as a reliable frame of ours,
-    // behind whatever waits on the channel instead of between a held frame's pieces.
+    // false only once the connection is gone. full buffer means reliable waits in order and unreliable gets let go
+    // oversized unreliable goes as our reliable frame behind the channels queue, not between a held frames pieces
     private bool TransmitInternal(byte[] data, int count, bool reliable, bool background)
     {
         int channel = background ? 1 : 0;
@@ -501,8 +506,8 @@ public sealed class SteamConnection : IConnection
         bool wasWaiting = queue.Count > 0;
         if (SteamFraming.NeedsPrefix(count, true))
         {
-            // The 4-byte total length first, so the receiver can allocate one contiguous buffer, then the
-            // payload in message-sized pieces. The pieces wait in the same queue, so no other frame splits them.
+            // 4-byte total length first so the receiver allocates one contiguous buffer. pieces wait in the same queue,
+            // so no other frame splits them
             var sizeBytes = BitConverter.GetBytes((uint)count);
             if (queue.Send(sizeBytes, 0, sizeBytes.Length, transmit) == SteamSendQueue.Outcome.Dead)
                 return false;
@@ -554,8 +559,8 @@ public sealed class SteamConnection : IConnection
                 return SteamSendQueue.Outcome.Full;
             default:
                 SteamNetworkingSockets.GetConnectionInfo(handle, out var info);
-                // A peer that hung up shows up here first when a send beats its status callback, which only
-                // arrives with the next frame's callbacks. That is a close, not a fault.
+                // a peer that hung up shows here first when a send beats its status callback, which only comes with
+                // next frames callbacks. a close not a fault
                 if (info.m_eState == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_ClosedByPeer)
                 {
                     _sendFailure = SteamCloseReason.ClosedRemotely;

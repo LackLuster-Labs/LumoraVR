@@ -27,8 +27,8 @@ public class Session : IDisposable
     public bool IsDisposed { get; private set; }
     public TimeSpan Latency { get; set; }
 
-    // The session's directory id: the host's own, for a joiner the one the address it came in on carried,
-    // and otherwise (a punched or typed address) the one the host seeds into the world's settings.
+    // directory id, the hosts own, for a joiner the one its join address carried
+    // else, punched or typed address, the one the host seeds into world settings
     public string? SessionId => Metadata?.SessionId ?? _joinedSessionId ?? SeededId();
 
     private string? SeededId()
@@ -43,30 +43,22 @@ public class Session : IDisposable
     private BackendSessionDirectoryClient? _directoryClient;
     private LNLListener? _natListener;
 
-    // The listener holding this session on a NAT node, while it is listed; null otherwise.
+    // listener keeping this session on a NAT node while listed, else null
     public LNLListener? NatListener => _natListener;
 
     public event Action OnDisconnected = null!;
 
-    // Runs on the sync thread - keep the callback fast (push to a lock-free queue and return). The
-    public delegate void RawFrameHandler(User sender, RefID streamRefID, ushort sequence, ReadOnlyMemory<byte> payload);
+    // who takes each stream's raw frames on this machine, read on the network decode thread
+    public RawFrameRouter RawFrames { get; } = new();
 
-    public event RawFrameHandler? RawFrameReceived;
-
-    // Guid.Empty when not hosting or not announcing.
+    // Guid.Empty when not hosting or announcing
     public Guid LANAnnouncerId => _lanAnnouncer?.AnnouncerId ?? Guid.Empty;
 
-    // Deployment endpoints are sourced from the config store (Settings) so a build can point at another
-    // server without code edits; unset, they follow ServiceConfig. An explicit setter still wins (host
-    // bootstrap / tests). -xlinka
+    // endpoint order = explicit setter from host bootstrap, config store Settings, then ServiceConfig -xlinka
     private const string KeyBackendUrl = "Network.BackendDirectory.Url";
 
     private static string? _backendSessionDirectoryUrl;
 
-    // Read from config key Network.BackendDirectory.Url. The fallback follows the SERVICE CONFIG rather
-    // than a hardcoded localhost: everything else in the client already talks to the configured API host,
-    // and a directory client that quietly points somewhere else means a shipped build registers with a
-    // dev box that is not there and nobody's session is ever listed. -xlinka
     public static string BackendSessionDirectoryUrl
     {
         get => _backendSessionDirectoryUrl ??= Settings.ReadValue(KeyBackendUrl,
@@ -74,10 +66,6 @@ public class Session : IDisposable
         set => _backendSessionDirectoryUrl = value;
     }
 
-    // Provides the current backend auth token for host-owned session registration. Nothing assigned this,
-    // so every backend directory registration bailed at the null check below and no session ever reached
-    // the internet listing. It now falls back to the signed-in account's token, which is the only token
-    // that exists; the setter stays for host bootstrap and tests. -xlinka
     public static Func<string?> BackendAuthTokenProvider { get; set; } = DefaultBackendAuthToken;
 
     private static string? DefaultBackendAuthToken()
@@ -87,9 +75,6 @@ public class Session : IDisposable
     {
         World = world;
         Connections = new SessionConnectionManager(this);
-        // Wired here, for a joined session as much as a hosted one. Only the hosting path used to wire it,
-        // and that is the one side whose host link never closes: a guest heard its host go and stayed in
-        // the dead world, because nothing passed the word on to the world manager. -xlinka
         Connections.OnHostDisconnected += () => OnDisconnected?.Invoke();
     }
 
@@ -117,7 +102,6 @@ public class Session : IDisposable
         session.Metadata.LastUpdate = DateTime.UtcNow;
         session.Metadata.HostUsername ??= Environment.UserName;
         session.Metadata.ActiveUsers = 1;
-        // What browsers match against their own build before they list it.
         session.Metadata.VersionHash = Lumora.Core.Security.Integrity.BuildIdentity.Hash;
 
         LumoraLogger.Debug($"[lnl] Creating new session '{metadata!.Name}' on port {port}");
@@ -128,17 +112,15 @@ public class Session : IDisposable
             throw new Exception($"Failed to start listener on port {port}");
         }
 
-        // Advertise a URL per transport now that the listeners are up. The LAN/direct lnl:// URLs (one per local
-        // interface IP) come from the URL builder, because the LNL listener's own URI is a 0.0.0.0 wildcard; every
-        // OTHER transport (e.g. Steam) contributes its concrete dialable GlobalUri (steam://<id>/...). LAN URLs go
-        // first so same-subnet joiners use cheap UDP and discovery's source-IP match still finds an lnl URL. -xlinka
+        // lnl listener's own URI is a 0.0.0.0 wildcard, so LAN URLs come from the builder
+        // LAN URLs first: same-subnet joiners use UDP and discovery's source-IP match needs an lnl URL -xlinka
         var urls = new List<Uri>(SessionUrlBuilder.GetLocalSessionUrls(port, session.Metadata.SessionId));
         foreach (var listener in session.Connections.StartedListeners)
         {
             var globalUri = listener.GlobalUri;
             if (globalUri == null)
                 continue;
-            // The concrete LAN IPs are already added above; skip the LNL wildcard (lnl://0.0.0.0:port).
+            // LAN IPs are already in, skip the lnl wildcard lnl://0.0.0.0:port
             if (string.Equals(globalUri.Scheme, "lnl", StringComparison.OrdinalIgnoreCase))
                 continue;
             urls.Add(globalUri);
@@ -151,16 +133,13 @@ public class Session : IDisposable
         if (Engine.Current is { } e)
             e.ActiveSessionTransferer = session.AssetTransferer;
 
-        if (metadata.Visibility == SessionVisibility.LAN ||
-            metadata.Visibility == SessionVisibility.Public)
-        {
+        if (session.Announces(metadata.Visibility))
             session.StartLANAnnouncer();
-        }
 
         if (ShouldList(metadata.Visibility))
         {
-            // Detached on purpose - don't stall host creation on a public-server round-trip. The method
-            // logs its own failures; the continuation catches anything that escapes so it can't go silent.
+            // detached on purpose, don't stall host creation on a public-server round-trip
+            // it logs its own failures, the continuation catches anything that escapes
             _ = session.StartPublicServerRegistration().ContinueWith(t =>
             {
                 if (t.IsFaulted)
@@ -199,10 +178,6 @@ public class Session : IDisposable
 
         LumoraLogger.Debug($"[lnl] Joining session at {string.Join(", ", addresses)}");
 
-        // Run the ENTIRE join - socket connect, handshake, and starting the sync threads - on a background
-        // thread, never the main/update thread. Our network is polled from the engine update loop, so doing
-        // ANY of this on the main thread (even the synchronous connect call) risks freezing the client mid-join.
-        // ConfigureAwait(false) keeps every continuation off the main thread too. -xlinka
         return await Task.Run(async () =>
         {
             bool connected;
@@ -233,10 +208,37 @@ public class Session : IDisposable
         }).ConfigureAwait(false);
     }
 
+    private bool Announces(SessionVisibility visibility)
+        => (visibility == SessionVisibility.LAN || visibility == SessionVisibility.Public) && !Metadata.HideFromListing;
+
+    internal void RefreshWorldClaim()
+    {
+        var metadata = Metadata;
+        var world = World;
+        if (metadata == null || world == null || !world.IsAuthority || IsDisposed)
+            return;
+        var id = world.ListingWorldId;
+        bool mature = world.SessionMature;
+        bool turnedMature = mature && !metadata.Mature;
+        bool changed = metadata.WorldId != id || metadata.WorldTicket != world.PublishedWorldTicket || metadata.Mature != mature;
+        metadata.WorldId = id;
+        metadata.WorldTicket = world.PublishedWorldTicket;
+        metadata.Mature = mature;
+        if (mature)
+            StopLANAnnouncer();
+        else if (Announces(metadata.Visibility))
+            StartLANAnnouncer();
+        if (changed)
+            _directoryClient?.PushListing();
+        // 18+ turned on mid-session, users the door would now refuse get removed -xlinka
+        if (turnedMature)
+            Connections.RecheckAge();
+    }
+
     private void StartLANAnnouncer()
     {
-        // Turned off in the network settings: nothing goes out on this network about the session.
-        if (_lanAnnouncer != null || !EngineSettings.LanDiscovery)
+        // LAN discovery off or the session is 18+, no beacon on this network
+        if (_lanAnnouncer != null || !EngineSettings.LanDiscovery || Metadata?.Mature == true)
             return;
 
         _lanAnnouncer = new LANAnnouncer();
@@ -250,8 +252,7 @@ public class Session : IDisposable
         _lanAnnouncer = null!;
     }
 
-    // Returns a Task so callers can observe faults; it runs detached (callers must not block session setup on a
-    // network round-trip).
+    // Task so callers can observe faults. runs detached, never block session setup on a network round-trip
     private async Task StartPublicServerRegistration()
     {
         await StartDirectoryAsync(StartNatNode());
@@ -259,17 +260,13 @@ public class Session : IDisposable
 
     private static readonly TimeSpan NatAddressWait = TimeSpan.FromSeconds(3);
 
-    // Listed for others to find. The cloud directory takes Public sessions, and Friends ones so the host's
-    // friends can find and join them, which needs a signed-in host to have any friends at all. Whatever is
-    // listed is held on a NAT node too, so it can be reached from outside this network. -xlinka
+    // directory takes Public and Friends, Friends needs a signed-in host. anything listed is also held on a NAT node -xlinka
     private static bool ShouldList(SessionVisibility visibility)
         => visibility == SessionVisibility.Public
            || (visibility == SessionVisibility.Contacts && !string.IsNullOrWhiteSpace(BackendAuthTokenProvider?.Invoke()));
 
-    // A Private or LAN world is listed nowhere until its host invites someone. Then it goes on the directory
-    // hidden, with its NAT node: the service only carries an invite to a session it knows, and the node is the
-    // way in for an invited account outside this network. Nobody browsing ever sees it, and it stays listed that
-    // way for the rest of the session. -xlinka
+    // Private or LAN, listed only after the first invite, hidden, with its NAT node, and stays so for the session
+    // service only carries an invite to a known session, and the node is the way in from outside this network -xlinka
     private volatile bool _listedForInvites;
 
     private bool CanList(SessionVisibility visibility)
@@ -277,11 +274,8 @@ public class Session : IDisposable
            || (_listedForInvites && visibility is SessionVisibility.Private or SessionVisibility.LAN
                && !string.IsNullOrWhiteSpace(BackendAuthTokenProvider?.Invoke()));
 
-    // Whether the directory has this session now.
     public bool IsListed => _directoryClient?.IsRegistered == true;
 
-    // Host side: list this session for invites if nothing has listed it yet. Answers at once; IsListed says
-    // when the directory has it.
     public void ListForInvites()
     {
         if (IsDisposed || Metadata == null || World == null || !World.IsAuthority)
@@ -296,9 +290,6 @@ public class Session : IDisposable
         }, TaskScheduler.Default);
     }
 
-    // The session's own LNL listener registers on the nearest official NAT node, so a joiner punches to, or is
-    // relayed into, the socket this session already accepts on, and comes in as any other peer. The same
-    // listener asks the router to forward its port, which lets people outside connect to it directly.
     private LNLListener? StartNatNode()
     {
         var listener = Connections.StartedListeners.OfType<LNLListener>().FirstOrDefault();
@@ -332,7 +323,6 @@ public class Session : IDisposable
         RebuildReachUrls(listener);
     }
 
-    // TCP and QUIC reach of a listed session: through a node over TCP, and their router forwards.
     private SessionStreamReach? _streamReach;
     private List<Uri> _streamUrls = new();
 
@@ -340,8 +330,7 @@ public class Session : IDisposable
 
     private bool _ipv6Listed;
 
-    // Turning router forwarding or IPv6 on or off reaches a listed session at once. Taking a forward back
-    // waits on the router, so it runs off the thread the setting was changed on.
+    // taking a forward back waits on the bloody router so it runs off the settings thread
     private void OnNetworkSettingsChanged()
     {
         var listener = _natListener;
@@ -368,10 +357,7 @@ public class Session : IDisposable
 
     private void RebuildReachUrls() => RebuildReachUrls(_natListener);
 
-    // Off the main thread. The address list is swapped whole, never edited where someone may be reading it.
-    // What can change while the session runs is put back in place each time: IPv6 direct addresses as the
-    // setting stands, the router-forwarded address, and the node addresses, after the direct ones and ahead
-    // of Steam.
+    // off main thread. list swapped whole, never edited in place. node addresses go after direct, ahead of Steam
     private void RebuildReachUrls(LNLListener? listener)
     {
         var metadata = Metadata;
@@ -430,7 +416,7 @@ public class Session : IDisposable
         try
         {
             var backendUrl = BackendSessionDirectoryUrl;
-            // Auth tokens ride this URL; warn on plain http unless it's an explicit loopback dev target.
+            // auth tokens go over this URL, warn on plain http unless it's loopback
             if (backendUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
                 && !backendUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase)
                 && !backendUrl.Contains("127.0.0.1", StringComparison.Ordinal))
@@ -438,8 +424,7 @@ public class Session : IDisposable
                 LumoraLogger.Warn($"[lnl] Session: backend directory URL '{backendUrl}' is plain http; use https in deployment.");
             }
 
-            // Listed as a guest when nobody is signed in, and it stays a guest's listing for the life of the
-            // session: signing in halfway would present a different owner for a listing the guest key holds.
+            // guest listing stays guest for the session, a sign in mid-session presents a different owner for that listing
             bool asGuest = string.IsNullOrWhiteSpace(BackendAuthTokenProvider?.Invoke());
             client = new BackendSessionDirectoryClient(
                 backendUrl,
@@ -448,16 +433,17 @@ public class Session : IDisposable
             if (asGuest)
                 LumoraLogger.Log("[lnl] Session: not signed in, listing the session as a guest");
 
-            // The NAT node's address is what lets a joiner outside this network in, so the first listing waits
-            // a moment for it. A node that answers later joins the listing on a heartbeat.
             var waited = System.Diagnostics.Stopwatch.StartNew();
             while (nat != null && nat.NatUris.Count == 0 && _natListener == nat && waited.Elapsed < NatAddressWait)
                 await Task.Delay(100);
             if (_directoryClient != client)
                 return;
 
-            // True means the publisher is running, not that the first register succeeded - it keeps retrying
-            // and re-registers itself if the directory expires us. Only a missing token gives up here.
+            RefreshWorldClaim();
+
+            // true = publisher running, not that the first register worked. it retries and re-registers if the
+            // directory expires us
+            // only a missing token gives up here
             if (await client.StartAsync(Metadata, GetUserList, GetUserIds))
             {
                 LumoraLogger.Log($"[lnl] Session publishing to backend directory at {BackendSessionDirectoryUrl}");
@@ -470,7 +456,7 @@ public class Session : IDisposable
         }
         if (client == null)
             return;
-        // only our own: a flip to Private and back may already have handed the slot to a newer client
+        // only our own, a flip to Private and back can already have handed the slot to a newer client
         if (Interlocked.CompareExchange(ref _directoryClient, null, client) == client)
             client.Dispose();
     }
@@ -495,8 +481,6 @@ public class Session : IDisposable
         return usernames.Count > 0 ? usernames.ToArray() : new[] { Metadata?.HostUsername ?? "Host" };
     }
 
-    // The account ids of the signed-in users here, which is how the directory tells a friend where someone is.
-    // Guests have none and are left out.
     private string[] GetUserIds()
     {
         var world = World;
@@ -522,10 +506,6 @@ public class Session : IDisposable
         if (directory == null)
             return;
 
-        // Taking the session OUT of the directory is a network round-trip, and this runs on the world thread
-        // (world close, or flipping visibility off Public). Hand it off so a slow or dead backend cannot
-        // stall teardown; the client stays alive until its own task disposes it. Skipping the unregister
-        // entirely would leave a dead session in everyone's browser for a full expiry window. -xlinka
         _ = Task.Run(async () =>
         {
             try
@@ -548,19 +528,20 @@ public class Session : IDisposable
         Connections.Poll();
     }
 
-    // The frame is routed through the same authority/relay path as StreamMessage, so sender-identity validation
-    // still applies. Sequence is opaque to the framework; use it for jitter buffering downstream. Returns false
-    // if the stream is not local, the payload is over the cap, or there are no eligible targets.
+    // the owner's frames out through the host to everyone, any thread. the host checks the stream is the sender's
+    // sequence is opaque here, the stream counts its own
+    // false if the stream isnt local, the payload is over the cap or theres no targets
     public bool SendRawFrame(Stream stream, ushort sequence, ReadOnlySpan<byte> payload)
     {
         if (Sync == null || IsDisposed) return false;
         return Sync.EnqueueRawFrame(stream, sequence, payload);
     }
 
-    // Called by SessionSyncManager on the sync thread.
-    internal void HandleIncomingRawFrame(User sender, RefID streamRefID, ushort sequence, ReadOnlyMemory<byte> payload)
+    // a viewer's answer to the stream's owner alone, any thread
+    public bool SendRawFrameToOwner(Stream stream, ushort sequence, ReadOnlySpan<byte> payload)
     {
-        RawFrameReceived?.Invoke(sender, streamRefID, sequence, payload);
+        if (Sync == null || IsDisposed) return false;
+        return Sync.EnqueueRawFrameToOwner(stream, sequence, payload);
     }
 
     public void UpdateMetadata(Action<SessionMetadata> update)
@@ -591,7 +572,6 @@ public class Session : IDisposable
     {
         if (Metadata == null)
             return;
-        // The home is never listed or announced, whoever asks. -xlinka
         if (visibility != SessionVisibility.Private && Lumora.Core.Management.WorldManager.IsLocalHome(World))
         {
             LumoraLogger.Warn($"Session: the local world stays private, visibility {visibility} refused");
@@ -602,11 +582,8 @@ public class Session : IDisposable
         Metadata.Visibility = visibility;
         Metadata.LastUpdate = DateTime.UtcNow;
 
-        bool shouldAnnounceLAN = visibility == SessionVisibility.LAN ||
-                                 visibility == SessionVisibility.Public;
-
-        bool wasAnnouncingLAN = oldVisibility == SessionVisibility.LAN ||
-                                oldVisibility == SessionVisibility.Public;
+        bool shouldAnnounceLAN = Announces(visibility);
+        bool wasAnnouncingLAN = Announces(oldVisibility);
 
         if (shouldAnnounceLAN && !wasAnnouncingLAN)
         {
@@ -638,15 +615,28 @@ public class Session : IDisposable
             return;
         }
 
-        // Still listed, Anyone to Friends or back: the directory entry takes the new level where it stands, and
-        // the NAT node keeps holding the session either way.
         if (oldVisibility != visibility)
             _directoryClient.PushListing();
         StartNatNode();
     }
 
-    // The game's build identity changed while hosting (something was loaded into it): listings take the new one,
-    // so browsers on the old build drop the session and ones on the new build can find it.
+    // hidden from lists = no LAN beacon and the directory keeps the session where browsers dont read it
+    // invites, orbs and portals still reach it
+    public void SetHiddenFromLists(bool hidden)
+    {
+        if (Metadata == null || Metadata.HideFromListing == hidden)
+            return;
+        Metadata.HideFromListing = hidden;
+        Metadata.LastUpdate = DateTime.UtcNow;
+        if (Announces(Metadata.Visibility))
+            StartLANAnnouncer();
+        else
+            StopLANAnnouncer();
+        _directoryClient?.PushListing();
+    }
+
+    // build identity changed while hosting cos something got loaded into it, listings take the new one
+    // browsers on the old build drop the session, the new build finds it
     public void RefreshBuild()
     {
         if (Metadata == null || IsDisposed)
@@ -672,6 +662,7 @@ public class Session : IDisposable
         if (Engine.Current?.ActiveSessionTransferer == AssetTransferer)
             Engine.Current!.ActiveSessionTransferer = null!;
 
+        RawFrames.Clear();
         Sync?.Dispose();
         Connections?.Dispose();
 

@@ -16,11 +16,12 @@ public class SyncController
 	private List<SyncElement> dirtySyncElements;
 	private readonly object _dirtyLock = new object();
 
-	// Scratch buffers for the sync loop, which is the only caller of the methods that use them and always
-	// runs on one thread. Cleared per use, kept so the per-tick copies stop allocating. -xlinka
+	// sync loop only, always one thread. cleared per use -xlinka
 	private readonly List<SyncElement> _dirtyScratch = new List<SyncElement>();
 	private readonly MemoryStream _streamScratch = new MemoryStream();
 	private readonly BinaryWriter _streamScratchWriter;
+	private readonly MemoryStream _entryScratch = new MemoryStream();
+	private readonly BinaryWriter _entryWriter;
 
 	public World Owner { get; private set; }
 
@@ -30,14 +31,15 @@ public class SyncController
 		syncElements = new RefIdMap<SyncElement>();
 		dirtySyncElements = new List<SyncElement>();
 		_streamScratchWriter = new BinaryWriter(_streamScratch);
+		_entryWriter = new BinaryWriter(_entryScratch);
 	}
 
 	public void RegisterSyncElement(SyncElement element)
 	{
 		syncElements.Add(element.ReferenceID, element);
 
-		// Guarded up front: this runs for every sync member ever created, and even the type probes
-		// plus the interpolated string add up to real join-time cost when debug is off. -xlinka
+		// guard first, this runs for every sync member ever created and the type probes plus the interpolated string cost
+		// real join time with debug off -xlinka
 		if (LumoraLogger.EnableDebug && element.Parent is Slot parentSlot && element is SyncField<string> sf)
 		{
 			var memberName = ((ISyncMember)sf).Name;
@@ -48,8 +50,7 @@ public class SyncController
 		}
 	}
 
-	// Look up a registered sync element by RefID. Used by the targeted-resync path, which is handed RefIDs off
-	// the wire and needs the elements to hand to EncodeFullBatch.
+	// for targeted resync, RefIDs off the wire to elements for EncodeFullBatch
 	public bool TryGetElement(RefID id, out SyncElement element)
 	{
 		return syncElements.TryGetValue(id, out element!);
@@ -60,7 +61,6 @@ public class SyncController
 		syncElements.Remove(element.ReferenceID);
 	}
 
-	// Set by the sync loop while this world hosts nobody, cleared the moment a peer connects.
 	internal volatile bool DropFieldDeltas;
 
 	public void AddDirtySyncElement(SyncElement element)
@@ -75,10 +75,6 @@ public class SyncController
 		}
 	}
 
-	// Null when nothing is dirty: an idle tick used to build (and immediately dispose) a batch, and a
-	// DeltaBatch carries a MemoryStream and a BinaryWriter. That is per tick, per world, forever. -xlinka
-	// anyReceiver false: nobody is connected to take the batch, so a plain value's delta is let go unencoded
-	// (DropDelta) and only what keeps state between deltas is encoded, for that state to move on.
 	public DeltaBatch? CollectDeltaMessages(bool anyReceiver = true)
 	{
 		var elementsToSend = _dirtyScratch;
@@ -107,7 +103,6 @@ public class SyncController
 				continue;
 			}
 
-			// Skip invalid or disposed elements - they'll be retried once valid
 			if (!dirtySyncElement.IsValid || dirtySyncElement.IsDisposed)
 			{
 				if (!dirtySyncElement.IsDisposed)
@@ -127,11 +122,6 @@ public class SyncController
 			}
 			catch (Exception ex)
 			{
-				// One element that can't be serialized - e.g. a guest whose local change touched a slot
-				// collection it isn't allowed to replicate - must NOT throw out of here and take the whole
-				// delta batch (every other user's pending changes) down with it / stall the sync loop. Drop
-				// just this record and keep going. The permission layer already logged the reason (deduped),
-				// so this stays at Debug. -xlinka
 				deltaBatch.CancelDataRecord();
 				LumoraLogger.Debug($"SyncController.CollectDeltaMessages: skipped {dirtySyncElement.GetType().Name} RefID={dirtySyncElement.ReferenceID} - {ex.Message}");
 			}
@@ -159,13 +149,8 @@ public class SyncController
 
 		foreach (SyncElement element in list)
 		{
-			// Local elements (LOCAL_BYTE RefIDs) live on one machine only and never replicate. They
-			// must NOT go into a full batch: a joining peer has no way to resolve a Local RefID from
-			// our machine, so it logs NOT_FOUND and, worse, the half-written record knocks the rest of
-			// the stream out of alignment and the whole world fails to decode. The delta path already
-			// skips them (InvalidateSyncElement), but this full-state path never did. A slot subtree
-			// built with AddLocalSlot (e.g. a per-viewer pointer cursor) is exactly the kind of thing
-			// that used to slip through here. -xlinka
+			// never in a full batch, a joiner cant resolve a Local RefID and the half-written record misaligns the stream
+			// so the whole fucking world fails to decode -xlinka
 			if (element.IsLocalElement)
 				continue;
 
@@ -203,16 +188,15 @@ public class SyncController
 		}
 		catch (Exception ex)
 		{
-			// One element that throws while encoding must not abort the entire world's full state
-			// for every joiner. Drop just this record (rewinds the stream) and keep going. -xlinka
+			// one element throwing on encode mustnt kill the whole full state for every joiner. drop this record, which
+			// rewinds
+			// the stream, and carry on -xlinka
 			fullBatch.CancelDataRecord();
 			LumoraLogger.Error($"SyncController.EncodeFullBatch: skipped {element.GetType().Name} RefID={element.ReferenceID} - encode threw: {ex.Message}");
 		}
 	}
 
-	// Every element a joiner gets, as the world stands now, in RefID order: the order a full batch has
-	// always gone out in, owners ahead of what they own. Sorted on the raw ids, a primitive sort instead of
-	// a comparison call per pair over tens of thousands of elements. -xlinka
+	// RefID order like a full batch goes out, owners ahead of what each owns. raw id sort so no per-pair comparison -xlinka
 	internal (ulong[] Keys, SyncElement[] Elements) SnapshotReplicated()
 	{
 		int count = 0;
@@ -239,22 +223,34 @@ public class SyncController
 	public void EncodeFull(RefID id, BinaryMessageBatch syncMessage)
 	{
 		BinaryWriter writer = syncMessage.BeginNewDataRecord(id);
-		// Use forFullBatch: true to allow encoding dirty elements when sending corrections.
-		// The authority's current state (even if dirty) is the correct state to send.
+		// forFullBatch lets dirty elements encode for corrections, the authority's current state is right even when dirty
 		syncElements[id].EncodeFull(writer, syncMessage, forFullBatch: true);
 		syncMessage.FinishDataRecord(id);
 	}
 
 	public void ValidateDeltaMessages(DeltaBatch batch)
+		=> ValidateDeltaMessages(batch, new ValidationPass(), long.MaxValue);
+
+	// validate the entire batch before any record decodes, then run group rules after the last validation slice - xlinka
+	internal sealed class ValidationPass
 	{
-		// Scoped for the whole pass so a validator can ask what ELSE this batch carries. The grab rule needs
-		// it: a pickup authors the holder claim and the reparent as one batch, and every record is judged
-		// before any is decoded, so the reparent has to be able to see the claim sitting next to it. Cleared
-		// in a finally - a stale batch here would let the next pass read a disposed stream. -xlinka
+		internal int Next;
+		internal List<ValidationGroup.Rule> Rules = new List<ValidationGroup.Rule>();
+		internal readonly List<ValidationGroup> Groups = new List<ValidationGroup>();
+	}
+
+	// false while records are left to judge
+	internal bool ValidateDeltaMessages(DeltaBatch batch, ValidationPass pass, long until)
+	{
+		// scoped to the pass, a pickups reparent has to see the holder claim in its batch, all judged before decode
+		// cleared in a finally cos a stale batch lets the next pass read a disposed stream -xlinka
 		Owner.ValidatingBatch = batch;
 		try
 		{
-			ValidateDeltaRecords(batch);
+			if (!ValidateDeltaRecords(batch, pass, until))
+				return false;
+			ResolveValidationGroups(batch, pass.Groups);
+			return true;
 		}
 		finally
 		{
@@ -262,12 +258,20 @@ public class SyncController
 		}
 	}
 
-	private void ValidateDeltaRecords(DeltaBatch batch)
+	private bool ValidateDeltaRecords(DeltaBatch batch, ValidationPass pass, long until)
 	{
-		List<ValidationGroup.Rule> list = new List<ValidationGroup.Rule>();
-		List<ValidationGroup> list2 = new List<ValidationGroup>();
-		for (int i = 0; i < batch.DataRecordCount; i++)
+		List<ValidationGroup.Rule> list = pass.Rules;
+		List<ValidationGroup> list2 = pass.Groups;
+		int judged = 0;
+		while (pass.Next < batch.DataRecordCount)
 		{
+			int i = pass.Next++;
+			if (until != long.MaxValue && (++judged & 15) == 0 && System.Diagnostics.Stopwatch.GetTimestamp() >= until)
+			{
+				pass.Next--;
+				pass.Rules = list;
+				return false;
+			}
 			DataRecord dataRecord = batch.GetDataRecord(i);
 			if (syncElements.TryGetValue(dataRecord.TargetID, out var value))
 			{
@@ -279,10 +283,6 @@ public class SyncController
 				}
 				catch (Exception ex)
 				{
-					// A validator reads the inbound record to decide, so a truncated or hostile record can
-					// make it throw. That must cost the sender its one record, not the whole batch and
-					// everyone else's changes in it. Treat it as a conflict: the record is dropped and the
-					// authority answers with its own current value. -xlinka
 					messageValidity = MessageValidity.Conflict;
 					list.Clear();
 					LumoraLogger.Debug($"SyncController.ValidateDeltaMessages: {value.GetType().Name} RefID={dataRecord.TargetID} validator threw, refusing record - {ex.Message}");
@@ -302,13 +302,17 @@ public class SyncController
 			}
 			else if (Owner.IsAuthority && !InSendersByte(batch, dataRecord.TargetID))
 			{
-				// Nothing to judge it against, and nothing in this batch can create it: the sender only
-				// creates in its own byte. A write aimed at an id the authority or someone else has not
-				// minted yet would otherwise wait in the pending queue and land unjudged the moment that
-				// id is born. Invalid, not Conflict, there is no element to answer with. -xlinka
+				// sender only creates in its own byte, a write at an unminted id would pend and land unjudged once minted
+				// Invalid not Conflict, theres no element to reply with -xlinka
 				batch.InvalidateDataRecord(i, conflict: false);
 			}
 		}
+		pass.Rules = list;
+		return true;
+	}
+
+	private void ResolveValidationGroups(DeltaBatch batch, List<ValidationGroup> list2)
+	{
 		Dictionary<RefID, int> dictionary = new Dictionary<RefID, int>();
 		foreach (ValidationGroup item2 in list2)
 		{
@@ -369,12 +373,8 @@ public class SyncController
 		}
 	}
 
-	// Members of an element a network decode just created. They load until the batch that created them
-	// has applied, so the receiver's own initialisation neither dirties them nor asks the gate about them,
-	// and are then released, except any whose record is still pending. The flag used to clear only when a
-	// record for that exact member decoded, and a member the creator never touched after init never gets
-	// one: it stayed loading for good, and a loading member skips the gate on a local write and never
-	// replicates. Every user record on the host was stuck that way. -xlinka
+	// loading till the creating batch applies so init neither dirties members nor hits the gate
+	// has to release then, a member with no record would stay loading and never replicate -xlinka
 	private readonly List<SyncElement> _heldLoading = new();
 	private readonly object _heldLoadingLock = new();
 
@@ -406,21 +406,22 @@ public class SyncController
 		}
 	}
 
-	// Where the sender may have minted it: its own byte, below that byte's script fence.
+	// sender may only mint in its own byte, below that byte's script fence
 	private bool InSendersByte(BinaryMessageBatch batch, in RefID id)
 		=> batch.SenderUser != null && id.GetUserByte() == batch.SenderUser.AllocationID.Value
 			&& Owner.ReferenceController?.BelowScriptFence(id) != false;
 
-	// Judges a record the batch pass could not, a member of something the same batch creates, once its
-	// target exists and before it decodes. Same validator, same cross-record rules, same sender. A rule
-	// that fails refuses this record alone: whatever it points at may already have been applied. -xlinka
-	public MessageValidity ValidateLateRecord(DeltaBatch batch, int index)
+	// target created by the same batch, judged before decode. a failed rule refuses this record alone cos
+	// what it points at might already be applied -xlinka
+	// rules is a scratch list to reuse when judging many records in a row
+	public MessageValidity ValidateLateRecord(DeltaBatch batch, int index, List<ValidationGroup.Rule>? rules = null)
 	{
 		var record = batch.GetDataRecord(index);
 		if (!syncElements.TryGetValue(record.TargetID, out var element))
 			return MessageValidity.Invalid;
 
-		var rules = new List<ValidationGroup.Rule>();
+		rules ??= new List<ValidationGroup.Rule>();
+		rules.Clear();
 		Owner.ValidatingBatch = batch;
 		try
 		{
@@ -512,7 +513,29 @@ public class SyncController
 		return false;
 	}
 
-	// Called by SessionSyncManager during the sync loop.
+	// STREAM TICKS
+	// poses at the worlds network rate, not once a sync cycle. a busy session runs a cycle every frame so a 144 Hz
+	// guest would send its body 144 times a bloody second to the host and the host on to everyone. audio goes as soon as
+	// its ready -xlinka
+	private ulong _streamTick;
+	private long _nextStreamTick;
+
+	private bool StreamTickDue()
+	{
+		int rate = Owner.Session?.Sync?.SyncRate ?? WorldSettings.DefaultTickRate;
+		long step = System.Diagnostics.Stopwatch.Frequency / System.Math.Max(1, rate);
+		long now = System.Diagnostics.Stopwatch.GetTimestamp();
+		// an eighth early still counts, frames land either side of the step
+		if (now < _nextStreamTick - step / 8)
+			return false;
+		// the schedule keeps its place, cycles that come unevenly like 10 ms, 21 ms still send every one while they average
+		// under the rate. only a real stall restarts it or the catch-up would go out as a burst
+		_nextStreamTick = now - _nextStreamTick > 4 * step ? now + step : _nextStreamTick + step;
+		_streamTick++;
+		return true;
+	}
+
+	// called from the SessionSyncManager sync loop
 	public void GatherStreams(List<StreamMessage> messages)
 	{
 		if (Owner == null)
@@ -523,6 +546,7 @@ public class SyncController
 			return;
 
 		var syncTick = Owner.SyncTick;
+		bool tick = StreamTickDue();
 
 		foreach (var stream in localUser.Streams)
 		{
@@ -535,29 +559,33 @@ public class SyncController
 		foreach (var group in localUser.StreamGroupManager.Groups)
 		{
 			bool hasData = false;
-			// One scratch stream for every group, every tick. It used to be a fresh MemoryStream +
-			// BinaryWriter per group, copied into the message through CopyTo (which rents its own 80KB
-			// buffer). Now the encoded bytes go straight from the scratch buffer into the message. -xlinka
 			var dataStream = _streamScratch;
 			var writer = _streamScratchWriter;
 			dataStream.SetLength(0);
 			dataStream.Position = 0;
+			ulong previous = (ulong)localUser.ReferenceID;
 
 			foreach (var stream in group.Streams)
 			{
 				if (!stream.Active)
 					continue;
 
-				bool shouldSend = stream.IsImplicitUpdatePoint(syncTick) ||
-				                  stream.IsExplicitUpdatePoint(syncTick);
+				// a periodic stream counts stream ticks, one forced between them waits for the next
+				bool shouldSend = stream.IsImplicit
+					? tick && (stream.IsImplicitUpdatePoint(_streamTick) || stream.IsExplicitUpdatePoint(_streamTick))
+					: stream.IsExplicitUpdatePoint(syncTick);
 
-				// For local streams (sending), we always send if shouldSend is true.
-				// HasValidData is for RECEIVING to filter out invalid remote data.
-				// Local streams should send their current value regardless.
+				// HasValidData is for RECEIVING only, local streams send regardless
 				if (shouldSend)
 				{
-					writer.Write((ulong)stream.ReferenceID);
-					stream.Encode(writer);
+					// each entry carries its length so a reader steps over one it cant place and reads on
+					var entry = _entryScratch;
+					entry.SetLength(0);
+					stream.Encode(_entryWriter);
+					_entryWriter.Flush();
+					StreamEntryCodec.WriteId(writer, ref previous, (ulong)stream.ReferenceID);
+					writer.Write7BitEncodedInt((int)entry.Length);
+					writer.Write(entry.GetBuffer(), 0, (int)entry.Length);
 					hasData = true;
 				}
 			}
@@ -587,7 +615,6 @@ public class SyncController
 		_streamScratch.SetLength(0);
 	}
 
-	// Called by SessionSyncManager when a StreamMessage arrives.
 	public void ApplyStreams(StreamMessage message)
 	{
 		if (message == null || message.IsOutdated)
@@ -600,7 +627,6 @@ public class SyncController
 			return;
 		}
 
-		// Don't apply streams to local user
 		if (user.IsLocal)
 			return;
 
@@ -611,20 +637,24 @@ public class SyncController
 
 		var data = message.GetData();
 		using var reader = new BinaryReader(data);
+		ulong previous = message.UserID;
 
 		while (data.Position < data.Length)
 		{
 			try
 			{
-				var streamRefID = new RefID(reader.ReadUInt64());
+				if (!StreamEntryCodec.Next(reader, ref previous, out ulong id, out int length))
+				{
+					LumoraLogger.Warn($"ApplyStreams: malformed entry from {user.UserName?.Value}; dropping rest of message.");
+					break;
+				}
+				long next = data.Position + length;
+				var streamRefID = new RefID(id);
 
 				var streamElement = Owner?.ReferenceController?.GetObjectOrNull(streamRefID);
 				if (streamElement is IStream stream && stream.Active)
 				{
-					// Defense in depth: every stream's actual Owner must equal the user the
-					// message claims to be from. A peer could otherwise embed RefIDs of
-					// streams owned by a different user - even if the sender check upstream
-					// passes for *their own* UserID - and inject data attributed to others.
+					// sender check upstream only covers the claimed UserID, a peer could embed another users stream RefIDs
 					if (stream.Owner != user)
 					{
 						LumoraLogger.Warn($"ApplyStreams: stream {streamRefID} is owned by {stream.Owner?.UserName?.Value} but message claims user {user.UserName?.Value} ({message.UserID}); dropping rest of message.");
@@ -635,15 +665,15 @@ public class SyncController
 				}
 				else
 				{
-					// A sender whose streams changed after the last change we hold is ahead of us: the
-					// delta that adds or activates this stream is still on its way, and the next sample
-					// replaces this one anyway. -xlinka
+					// sender's stream config is ahead of ours, the delta that adds or activates this stream is still in flight and
+					// the next sample replaces this one anyway -xlinka
 					if (message.StreamStateVersion > user.StreamConfigurationVersion)
 						LumoraLogger.Debug($"ApplyStreams: Stream {streamRefID} not here yet");
 					else
 						LumoraLogger.Warn($"ApplyStreams: Stream {streamRefID} not found or inactive");
-					break; // Can't continue if we don't know the stream's data format
 				}
+				// next entry starts where this one's length puts it, whatever its reader took
+				data.Position = next;
 			}
 			catch (EndOfStreamException)
 			{
@@ -657,6 +687,27 @@ public class SyncController
 		}
 	}
 
+	// reject known foreign streams and malformed data without throwing
+	// receivers recheck unknown stream ownership after resolution - xlinka
+	public bool EntriesOwnedBy(StreamMessage message, User user)
+	{
+		var data = message.GetData();
+		if (!data.TryGetBuffer(out var buffer))
+			return false;
+		var bytes = buffer.AsSpan(0, (int)data.Length);
+		ulong previous = message.UserID;
+		int position = 0;
+		while (position < bytes.Length)
+		{
+			if (!StreamEntryCodec.Next(bytes, ref position, ref previous, out ulong id, out int length))
+				return false;
+			if (Owner?.ReferenceController?.GetObjectOrNull(new RefID(id)) is IStream stream && stream.Owner != user)
+				return false;
+			position += length;
+		}
+		return true;
+	}
+
 	public void Dispose()
 	{
 		syncElements.Clear();
@@ -665,8 +716,8 @@ public class SyncController
 			dirtySyncElements.Clear();
 		}
 		_dirtyScratch.Clear();
-		// Left undisposed on purpose: the sync thread can still be mid-GatherStreams when a world tears
-		// down, and an ObjectDisposedException there is worse than letting the GC take a MemoryStream.
+		// left undisposed on purpose, the sync thread can still be mid-GatherStreams at teardown and an
+		// ObjectDisposedException there is worse than GC eating a MemoryStream
 		_streamScratch.SetLength(0);
 	}
 }

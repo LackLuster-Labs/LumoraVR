@@ -7,23 +7,20 @@ using System.Diagnostics;
 
 namespace Lumora.Core.Networking.Web;
 
-// How many requests may run at once, per requester and per client, and how fast one requester may start
-// them. A request past a limit is refused on the spot with the reason; nothing queues behind a limit, so
-// nothing can wait forever on one.
 internal sealed class ScriptWebLimits
 {
     public const int PerRequester = 4;
     public const int PerMachine = 32;
     public const int StartsPerSecond = 10;
 
-    // Idle requesters are swept once there are more of these than this.
+    // sweep idle requesters past this many
     private const int SweepAbove = 64;
 
     private readonly object _lock = new();
     private readonly Dictionary<string, Requester> _requesters = new(StringComparer.Ordinal);
     private int _running;
 
-    // What the refusals call the things counted: requests here, open sockets for the websocket limits.
+    // noun for refusal messages, requests here, open sockets for the websocket limits
     private readonly string _what;
 
     public ScriptWebLimits(string what = "web requests")
@@ -40,7 +37,7 @@ internal sealed class ScriptWebLimits
         }
     }
 
-    // Null when the request may start, else why it may not.
+    // null when the request may start, else the reason
     public string? TryEnter(string key)
     {
         long now = Stopwatch.GetTimestamp();
@@ -107,7 +104,7 @@ internal sealed class ScriptWebLimits
     private sealed class Requester
     {
         public int Running;
-        // Stopwatch timestamps of the starts inside the last second.
+        // Stopwatch timestamps of starts in the last second
         public readonly Queue<long> Starts = new();
 
         public bool IsIdle => Running == 0 && Starts.Count == 0;

@@ -8,65 +8,42 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Networking.Streams;
 
-// An audio stream that goes over the wire as compressed frames instead of raw samples.
-//
-// The transport does not run at the codec's rate and never will: the sync loop ticks at the world's
-// tick rate and calls Encode once per tick per stream, while a codec frame is a fixed slice of time.
-// So Encode does not encode "the current frame", it drains whole frames out of the capture ring and
-// writes every one that is ready, count first. At a 70 Hz tick and 20 ms frames that is usually one
-// packet, sometimes two, occasionally none, and the receiver does not care which because it is
-// reassembling a timeline, not a per-tick value.
-//
-// Every transmitted packet carries an index. Indices count packets SENT, not frames of wall clock, so
-// going quiet does not look like packet loss: the gap in indices is what loss looks like, and silence
-// leaves no gap because silence is never sent. A gap of up to MaxConcealedFrames is filled by the
-// codec's own concealment before the packet that did arrive is decoded; anything larger is treated as
-// a new start rather than a minute of invented audio. -xlinka
+// sequence counts transmitted packets only so gaps mean loss rather than silence
+// conceal short gaps and restart decoding past the concealment cap - xlinka
 public abstract class EncodedAudioStream : AudioStream
 {
-    // Longer than this and concealment is making up audio nobody said. At 20 ms frames this is a third
-    // of a second, which is already generous for a hole to paper over.
+    // past this concealment just makes up speech. at 20 ms frames thats a third of a second, already generous
     public const int MaxConcealedFrames = 16;
 
-    // A tick that produced more than this is a stall somewhere upstream, not speech. Encoding the
-    // whole backlog would just push the latency it created onto everybody listening. Not lower:
-    // capture arrives once per frame, so a 10 fps frame already brings five, and what does get
-    // through is played a few percent fast on the other end until it is gone.
+    // more in one tick is a stall, encoding it all just pushes the latency onto listeners
+    // not lower cos capture arrives per frame and a 10 fps frame already brings five
     public const int MaxFramesPerEncode = 8;
 
-    // What a single message is allowed to claim it carries, so a hostile or corrupt frame cannot make
-    // the decoder walk a buffer it does not have.
+    // cap on what one message can claim to carry so a hostile or corrupt frame cant walk the decoder off its buffer
     public const int MaxPacketsPerMessage = 32;
 
     public const float DefaultMinimumVolume = 0.005f;
 
     public readonly Sync<float> MinimumVolume = new();
 
-    // Owner side.
+    // owner side
     private long _encodePosition;
     private int _packetIndex;
     private bool _encodePositionValid;
 
-    // ENCODING DOES NOT BELONG ON THE SYNC THREAD.
-    //
-    // It used to run inside Encode, which is called by the sync loop while it is building the tick's
-    // outbound message - the same thread, and the same moment, that encodes the delta for the entire
-    // datamodel. A stereo frame at full complexity is real arithmetic, and paying for it there means
-    // every voice in the room adds its codec time to the interval between one tick being sent and the
-    // next, which arrives at the other end as jitter on everything, not just on audio.
-    //
-    // So frames are encoded on a pool thread as they finish, and the sync thread's job shrinks to
-    // copying ready bytes into the writer. One encode is ever in flight; the flag is the whole
-    // scheduling policy, because a second one could only produce packets out of order. -xlinka
+    // ENCODING DOES NOT BELONG ON THE SYNC THREAD
+    // codec time there turns into jitter on fucking everything, not just audio. pool thread encodes, sync thread
+    // copies bytes
+    // one encode in flight, a second could only produce packets out of order -xlinka
     private readonly System.Collections.Concurrent.ConcurrentQueue<EncodedPacket> _ready = new();
     private readonly System.Collections.Concurrent.ConcurrentQueue<byte[]> _bufferPool = new();
     private int _encodeInFlight;
     private volatile int _readyCount;
     private volatile bool _encodeStopped;
 
-    // The codec is one object and cannot be inside two threads at once. This guards every use of it
-    // and every rebuild of it, which is the pool thread encoding against the world thread swapping a
-    // bitrate or a channel count underneath.
+    // codec isnt bloody thread safe. guards every use and rebuild, pool thread encoding vs world thread swapping
+    // bitrate or
+    // channel count underneath
     protected readonly object CodecLock = new();
 
     private readonly struct EncodedPacket
@@ -83,52 +60,52 @@ public abstract class EncodedAudioStream : AudioStream
         }
     }
 
-    // Receiver side.
+    // receiver side
     private int _expectedIndex;
     private bool _hasExpectedIndex;
-    // Sender timeline in samples: decoded audio plus lost frames, never concealment made up here.
+    // sender timeline in samples, decoded audio plus lost frames, never local concealment
     private long _mediaSamples;
-    // Frames the mixer concealed since the last decoded one. Under CodecLock.
+    // frames the mixer concealed since the last decoded one, under CodecLock
     private int _concealedAhead;
     private volatile bool _receiving;
 
+    // off while this machine isnt a receiver of this voice. the host gets every packet but only decodes what it
+    // would be sent at its own spot
+    // skipped packets are read past, never decoded, and turning back on starts fresh -xlinka
+    public volatile bool Heard = true;
+    private bool _skipping;
+
     private byte[] _packetScratch = Array.Empty<byte>();
     private StereoSample[] _frameScratch = Array.Empty<StereoSample>();
-    // Owned by the encode worker alone, which is why it is not the one above.
+    // encode worker only, separate from the one above
     private StereoSample[] _encodeFrameScratch = Array.Empty<StereoSample>();
     private StereoSample[] _decodeScratch = Array.Empty<StereoSample>();
-    // The mixer's, sized on the sync thread so the audio thread never sizes it.
+    // mixer's scratch, sized on the sync thread so the audio thread never resizes it
     private StereoSample[] _concealScratch = Array.Empty<StereoSample>();
 
-    // Mirror of MinimumVolume, because the gate is applied on the capture thread.
+    // MinimumVolume mirror, the gate runs on the capture thread
     private volatile float _minimumVolume = DefaultMinimumVolume;
 
-    // Quiet blocks still go out for this long after the last loud one, so a dip inside a word is not
-    // cut out of it. Seconds.
+    // seconds quiet blocks keep going after the last loud one, so a dip inside a word isn't cut
     private const float SilenceHangover = 0.1f;
 
-    // Capture thread. Starts past the hangover: an open microphone sends nothing until something is said.
+    // capture thread. starts past the hangover so an open microphone sends nothing till speech
     private int _quietSamples = int.MaxValue / 2;
 
-    // Samples per channel in one codec frame. Plain, not a sync read: both the capture thread and the
-    // sync thread need it. The subclass mirrors it from its own settings on the world thread.
+    // samples per channel per codec frame. plain field not a sync read, capture and sync threads both need it
+    // subclass mirrors it from its settings on the world thread
     protected int FrameSizeSamples { get; set; } = 960;
 
     protected abstract int MaxPacketBytes { get; }
 
-    // All four are called under CodecLock: encode on the pool thread, decode on the sync thread,
-    // concealment on the sync thread or the mixer's.
+    // all four run under CodecLock. encode on the pool thread, decode on sync, concealment on sync or the mixer's
     protected abstract int EncodeFrame(ReadOnlySpan<StereoSample> frame, Span<byte> packet);
     protected abstract int DecodeFrame(ReadOnlySpan<byte> packet, Span<StereoSample> samples);
     protected abstract int ConcealFrame(int frameSize, Span<StereoSample> samples);
     protected abstract void ResetCodecs();
 
-    // CAPTURE THREAD. Silence is dropped before it reaches the ring, so it is never encoded and never
-    // sent. It is decided by level: once nothing has reached MinimumVolume for the hangover, the
-    // part-built frame is finished from the head of the block and the rest goes nowhere. Finishing it
-    // matters, or its first half would sit in the ring until the next word and arrive as a stale fragment
-    // of the last one. Waiting for a write to land exactly on a frame boundary instead kept silence going
-    // out for seconds whenever capture blocks were not frame multiples. -xlinka
+    // CAPTURE THREAD. after the hangover the part-built frame gets finished from the blocks head or its first half
+    // sits in the ring and turns up as a stale fragment. a frame-boundary wait keeps silence going out for seconds, ffs -xlinka
     public override void Write(ReadOnlySpan<StereoSample> samples)
     {
         if (samples.IsEmpty)
@@ -162,13 +139,12 @@ public abstract class EncodedAudioStream : AudioStream
 
         PutSamples(samples);
 
-        // Captured on this thread, encoded on another, sent on a third. The trigger is here because
-        // this is the moment new audio exists and nothing else has to poll for it.
+        // captured here, encoded on a pool thread, sent on the sync thread. trigger here since new audio exists now
+        // and nothing has to poll
         TriggerEncode();
     }
 
-    // Kick a pool thread if one is not already working. Cheap enough to call on every captured block:
-    // the common case is a single interlocked compare that finds an encode already running.
+    // cheap enough per captured block, common case is one interlocked compare that finds an encode already running
     private void TriggerEncode()
     {
         if (!IsLocal || !HasWholeFrame)
@@ -190,7 +166,7 @@ public abstract class EncodedAudioStream : AudioStream
         }
     }
 
-    // POOL THREAD.
+    // POOL THREAD
     private void RunEncode()
     {
         try
@@ -198,8 +174,8 @@ public abstract class EncodedAudioStream : AudioStream
             int guard = 0;
             while (IsLocal && !_encodeStopped && HasWholeFrame && guard++ < MaxFramesPerEncode * 4)
             {
-                // Anything already waiting to be sent is a backlog, and adding to it only makes the
-                // voice arrive later. Stop and let the sync thread catch up.
+                // anything still waiting to send is backlog, adding to it only delays the voice. stop and let the
+                // sync thread catch up
                 if (_readyCount >= MaxFramesPerEncode)
                     break;
 
@@ -211,7 +187,6 @@ public abstract class EncodedAudioStream : AudioStream
                 if (_encodePosition < oldest)
                     _encodePosition = oldest;
 
-                // Behind by more than anybody wants to hear: skip forward rather than ship a backlog.
                 long pendingFrames = (WriteHead - _encodePosition) / frameSize;
                 if (pendingFrames > MaxFramesPerEncode)
                     _encodePosition += (pendingFrames - MaxFramesPerEncode) * frameSize;
@@ -238,8 +213,8 @@ public abstract class EncodedAudioStream : AudioStream
                 if (length < 0 || length > buffer.Length)
                     length = 0;
 
-                // Queued even when it failed: the receiver sees the index, sees no payload and counts
-                // one lost frame, rather than losing sync with everything after it.
+                // queued even on failure, receiver sees the index with no payload and counts one lost frame or
+                // everything after it loses sync
                 _ready.Enqueue(new EncodedPacket(_packetIndex++, buffer, length));
                 System.Threading.Interlocked.Increment(ref _readyCount);
             }
@@ -251,8 +226,7 @@ public abstract class EncodedAudioStream : AudioStream
         finally
         {
             System.Threading.Volatile.Write(ref _encodeInFlight, 0);
-            // A block that arrived while this was finishing would have seen the flag set and gone
-            // home, so check once more rather than wait for the next one.
+            // a block that arrived while this finished saw the flag still set and skipped the trigger, so check once more here
             if (HasWholeFrame && _readyCount < MaxFramesPerEncode)
                 TriggerEncode();
         }
@@ -267,12 +241,12 @@ public abstract class EncodedAudioStream : AudioStream
 
     private void ReturnBuffer(byte[] buffer)
     {
-        // A handful is plenty: the queue is bounded at MaxFramesPerEncode.
+        // queue is bounded at MaxFramesPerEncode, a few spare buffers is plenty
         if (_bufferPool.Count < MaxFramesPerEncode * 2)
             _bufferPool.Enqueue(buffer);
     }
 
-    // Samples the part-built frame still needs; 0 when the ring ends on a frame boundary.
+    // samples the part-built frame still needs, 0 when the ring ends on a frame boundary
     private int SamplesToFinishFrame
     {
         get
@@ -288,15 +262,11 @@ public abstract class EncodedAudioStream : AudioStream
         }
     }
 
-    // Drops whatever has been captured but not yet encoded and restarts the codec state. Called when a
-    // voice is muted, so unmuting does not open with the tail of what was being said when it went off.
     public void FlushEncoder()
     {
         _encodePosition = WriteHead;
         _encodePositionValid = true;
         _quietSamples = int.MaxValue / 2;
-        // Whatever was encoded and not yet sent is the tail of what was being said when the voice
-        // went off, and sending it after the fact is the bug this exists to prevent.
         while (_ready.TryDequeue(out var stale))
         {
             System.Threading.Interlocked.Decrement(ref _readyCount);
@@ -306,7 +276,7 @@ public abstract class EncodedAudioStream : AudioStream
             ResetCodecs();
     }
 
-    // SYNC THREAD. The send point, asked once per tick per stream: is there a whole frame waiting.
+    // SYNC THREAD. once per tick per stream
     public override bool IsExplicitUpdatePoint(ulong timePoint)
     {
         if (!IsLocal)
@@ -324,8 +294,8 @@ public abstract class EncodedAudioStream : AudioStream
             return false;
         }
 
-        // A packet already encoded is a packet to send. Captured-but-not-yet-encoded audio counts
-        // too, but only to get a worker started: the send itself carries whatever is ready by then.
+        // send if a packet is encoded. captured but unencoded audio counts too, only to start a worker, the send
+        // carries whatever is ready by then
         if (_readyCount > 0)
             return true;
 
@@ -338,8 +308,7 @@ public abstract class EncodedAudioStream : AudioStream
         return false;
     }
 
-    // SYNC THREAD. Nothing but a copy: the packets were built on a pool thread while this one was
-    // busy with the rest of the tick.
+    // SYNC THREAD. copy only, the packets were built on a pool thread during the rest of the tick
     public override void Encode(BinaryWriter writer)
     {
         if (!_encodePositionValid)
@@ -352,9 +321,8 @@ public abstract class EncodedAudioStream : AudioStream
         if (count <= 0)
         {
             writer.Write7BitEncodedInt(0);
-            // Audio arrived but nothing has encoded it yet: the worker may have finished between the
-            // send check and here, so make sure one is on its way rather than wait for a capture
-            // block that might not come for a while.
+            // audio here but not encoded, the worker might have finished between the send check and now
+            // kick one, the next capture block could be a while
             TriggerEncode();
             return;
         }
@@ -375,12 +343,12 @@ public abstract class EncodedAudioStream : AudioStream
             ReturnBuffer(packet.Data);
         }
 
-        // More audio may have landed while this ran.
+        // more audio may have landed meanwhile
         TriggerEncode();
     }
 
-    // SYNC THREAD. Must consume exactly what Encode wrote: several streams share one message and the
-    // reader walks straight on to the next one.
+    // SYNC THREAD. consume exactly what Encode wrote, several streams share one message and the reader goes
+    // straight on to the next, piss easy to break
     public override void Decode(BinaryReader reader, StreamMessage message)
     {
         int count = reader.Read7BitEncodedInt();
@@ -406,12 +374,26 @@ public abstract class EncodedAudioStream : AudioStream
             if (read < length)
                 throw new InvalidDataException("Audio packet ended early.");
 
-            // The local owner's own stream is written by capture, not by the wire. Bytes still have to
-            // be consumed so the rest of the group decodes, but they are not played back.
+            // local owners stream is fed by capture not the wire. still consume the bytes so the rest of the group
+            // decodes, just dont play them
             if (IsLocal)
                 continue;
+            if (!Heard)
+            {
+                _skipping = true;
+                continue;
+            }
+            if (_skipping)
+            {
+                _skipping = false;
+                lock (CodecLock)
+                {
+                    ResetCodecs();
+                    _hasExpectedIndex = false;
+                }
+            }
 
-            // The mixer conceals under the same lock, and decoder state is one timeline.
+            // mixer conceals under the same lock, decoder state is one timeline
             lock (CodecLock)
             {
                 EnsureCapacity(ref _concealScratch, OpusVoiceDecoder.MaxFrameSize);
@@ -462,14 +444,13 @@ public abstract class EncodedAudioStream : AudioStream
         {
             if (gap < 0)
             {
-                // Out of order or a restarted sender. Nothing sensible to conceal toward, so pick the
-                // new index up as the truth and let the codec resettle on the next packet.
+                // out of order or a restarted sender, nothing to conceal toward. take the new index and let the codec
+                // resettle on the next packet
                 ResetCodecs();
             }
             return;
         }
 
-        // Lost frames are the sender's time whoever fills them in.
         _mediaSamples += (long)gap * frameSize;
 
         if (gap > MaxConcealedFrames)
@@ -478,7 +459,7 @@ public abstract class EncodedAudioStream : AudioStream
             return;
         }
 
-        // The mixer may already have covered some of them while it waited.
+        // the mixer may have concealed some of these already
         for (int i = _concealedAhead; i < gap; i++)
         {
             int produced;
@@ -488,7 +469,7 @@ public abstract class EncodedAudioStream : AudioStream
             }
             catch
             {
-                // Concealment that will not run is one more frame of silence, not a failed decode.
+                // concealment that won't run counts as a frame of silence, not a failed decode
                 return;
             }
             if (produced > 0)
@@ -496,10 +477,8 @@ public abstract class EncodedAudioStream : AudioStream
         }
     }
 
-    // AUDIO THREAD. Never waits for the codec: if the sync thread has it, the frame being waited for is
-    // being decoded right now. A sender only stops after a stretch under MinimumVolume, so running dry
-    // right after a quiet frame is the end of a sentence, not a late frame, and is left alone (2x for
-    // codec noise).
+    // AUDIO THREAD. never waits for the codec
+    // sender stops after a stretch under MinimumVolume so dry after a quiet frame, 2x for codec noise, isnt late
     protected override int ConcealUnderrun()
     {
         if (!_receiving || LastPeak < _minimumVolume * 2f || !System.Threading.Monitor.TryEnter(CodecLock))
@@ -559,8 +538,7 @@ public abstract class EncodedAudioStream : AudioStream
 
     public override void Dispose()
     {
-        // The encode worker holds a reference to this stream, so it is told to stop before the codec
-        // under it is torn down. Under the lock for the same reason: it may be inside the encoder now.
+        // encode worker holds this stream so stop it before codec teardown. under the lock cos it might be inside the encoder
         _encodeStopped = true;
         while (_ready.TryDequeue(out _))
             System.Threading.Interlocked.Decrement(ref _readyCount);

@@ -53,8 +53,8 @@ public class ReplicatedComponentCollection<C> : ReplicatedObjectCollection<C> wh
             return null!;
         }
 
-        // Personal components are never accepted from replication, including a forged host
-        // snapshot. Skip just this entry so ordinary components in the same batch still load.
+        // userspace-only components are never accepted from replication, forged host snapshot included
+        // skip just this entry so the rest of the batch still loads
         if (ComponentExecutionPolicy.IsUserspaceOnly(type))
         {
             LumoraLogger.Warn($"WorkerCollection: refused userspace-only component {type.Name} for {key}");

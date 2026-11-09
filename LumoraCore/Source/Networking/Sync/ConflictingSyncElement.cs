@@ -11,7 +11,6 @@ namespace Lumora.Core.Networking.Sync;
 
 public abstract class ConflictingSyncElement : SyncElement
 {
-    // Dynamic by default; override in concrete classes.
     public override SyncMemberType MemberType => SyncMemberType.Dynamic;
     protected new enum InternalFlags
     {
@@ -19,6 +18,7 @@ public abstract class ConflictingSyncElement : SyncElement
         IsHostOnly = 14,
         DirectAccessOnly = 15,
         OwnUserOnly = 22,
+        CorrectedWhileDriven = 24,
         END = 16
     }
 
@@ -28,7 +28,7 @@ public abstract class ConflictingSyncElement : SyncElement
         set => SetFlag((int)InternalFlags.IsValid, value);
     }
 
-    // Invalid elements have hit conflicts and await resync.
+    // invalid = hit a conflict, waiting on resync
     public override bool IsValid => _isValid;
 
     public bool IsHostOnly
@@ -45,14 +45,17 @@ public abstract class ConflictingSyncElement : SyncElement
 
     public ulong LastHostVersion { get; private set; }
 
-    // Host tick on the server, sync tick on the client.
+    // host tick on the host, sync tick on a client
     public ulong LastVersion { get; private set; }
 
     public ulong LastConfirmedTime { get; private set; }
 
     public User LastModifyingUser { get; private set; } = null!;
 
-    // The authority is always confirmed; guests need confirmation from the host.
+    // writer of what's being decoded now. host knows the sender, a guest reads it from the batch
+    internal User? DecodingWriter => World is { IsAuthority: false } world ? world.Session?.Sync?.ApplyingWriter : LastModifyingUser;
+
+    // authority is always confirmed, guests wait on the host
     public virtual bool IsConfirmed
     {
         get
@@ -93,9 +96,8 @@ public abstract class ConflictingSyncElement : SyncElement
         DirectAccessOnly = true;
     }
 
-    // A member of a user's record that only that user's own machine may write from the wire: what it says
-    // about itself, like being live. Anyone else's write is refused on the host whatever their role. The
-    // host writing on its own machine is not the wire and stays as free as on any other member.
+    // only the users own machine may write this from the wire, self-reported state like being live
+    // other writes get refused on the host whatever the role. host writes on its own machine stay free
     public bool IsOwnUserOnly
     {
         get => GetFlag((int)InternalFlags.OwnUserOnly);
@@ -120,9 +122,7 @@ public abstract class ConflictingSyncElement : SyncElement
 
         if (World?.IsAuthority == true)
         {
-            // Per-member rules first: they are the specific reason a write is illegal, and running them
-            // ahead of the ordering check means a hostile record is refused on its own merits rather
-            // than accidentally passing because it happened to arrive with a newer tick. -xlinka
+            // per-member rules before ordering, a hostile record cant pass just by turning up with a newer tick -xlinka
             var ruled = RunInboundRules(inboundMessage, reader, rules);
             if (ruled != MessageValidity.Valid)
                 return ruled;
@@ -162,27 +162,37 @@ public abstract class ConflictingSyncElement : SyncElement
         return MessageValidity.Valid;
     }
 
-    // Host-only members refuse every remote write. Expressed as an inbound rule rather than an inline
-    // branch so the shared path carries exactly one member-specific check, and so a subclass that adds
-    // its own rules composes with this one instead of racing it.
+    // host-side check on the value a peer writes here, for a member whose owner sets a range like a users own root
+    // scale
+    // kept off the element so a plain member pays nothing. the reader sits at the value and can read freely
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ConflictingSyncElement, Func<BinaryReader, MessageValidity>> InboundValueChecks = new();
+
+    public void CheckInboundValues(Func<BinaryReader, MessageValidity> check)
+    {
+        InboundValueChecks.AddOrUpdate(this, check);
+        MarkInboundRules();
+    }
+
     protected override MessageValidity ValidateInboundWrite(
         BinaryMessageBatch inboundMessage, BinaryReader reader, List<ValidationGroup.Rule> rules)
     {
+        if (InboundValueChecks.TryGetValue(this, out var check))
+        {
+            MessageValidity judged;
+            try { judged = check(reader); }
+            catch (Exception) { judged = MessageValidity.Conflict; }
+            if (judged != MessageValidity.Valid)
+                return judged;
+        }
+
         if (!IsHostOnly && !IsConfigLocked)
         {
             var sender = inboundMessage?.SenderUser;
-            if (!IsOwnUserOnly || (Parent is User owner && ReferenceEquals(sender, owner)))
+            var owner = Parent as User ?? (Parent as UserComponent)?.User;
+            if (!IsOwnUserOnly || (owner != null && ReferenceEquals(sender, owner)))
                 return MessageValidity.Valid;
-            World?.DataModelPermissions?.ReportDenial(sender, DataModelDenialKind.ForeignWrite, $"{Name} on another user's record");
             return MessageValidity.Conflict;
         }
-
-        // Worth reporting, and worth the highest weight there is: these members are identity, allocation
-        // bytes and permission config. A correct client never sends one, so a peer that does is not
-        // confused about the rules, it is testing them. -xlinka
-        World?.DataModelPermissions?.ReportDenial(
-            inboundMessage?.SenderUser, DataModelDenialKind.HostOnly,
-            IsHostOnly ? $"host-only member {Name}" : $"config-locked member {Name}");
 
         return MessageValidity.Conflict;
     }
@@ -198,7 +208,7 @@ public abstract class ConflictingSyncElement : SyncElement
             return false;
         if (!((IPermissionWorldFacts)World).BatchClaimsGrab((IPermissionGrabSurface)slot, batch.SenderUser))
             return false;
-        // Physics may advance before the claim arrives; its parent and relative pose must follow the accepted claim. -xlinka
+        // physics can advance before the claim arrives so parent and relative pose have to follow the accepted claim -xlinka
         rules.Add(new ValidationGroup.Rule(holder.GrabHolderRefId, mustExist: true));
         return LastModifyingUser == World.LocalUser && batch.SenderUser != LastModifyingUser;
     }
@@ -210,6 +220,31 @@ public abstract class ConflictingSyncElement : SyncElement
             _isValid = false;
             Invalidated?.Invoke();
         }
+    }
+
+    // updates a guest waits for the host's value on a field a drive released
+    private const int CorrectionWaitUpdates = 300;
+
+    // driven values never cross the wire so a guest takes the hosts value once the drive releases, only if ones
+    // coming
+    // a drive only this machine has tells the host nothing, and the hosts value can land before the links removal
+    // does
+    // anything else that leaves it waiting times out, a field never goes dead -xlinka
+    protected override void DriveLetGo(ILinkRef link)
+    {
+        if (World?.IsAuthority != false || link is IWorldElement { ReferenceID.IsLocalID: true })
+            return;
+        if (GetFlag((int)InternalFlags.CorrectedWhileDriven))
+        {
+            SetFlag((int)InternalFlags.CorrectedWhileDriven, false);
+            return;
+        }
+        Invalidate();
+        World.RunInUpdates(CorrectionWaitUpdates, () =>
+        {
+            if (!IsDisposed && !IsDriven)
+                _isValid = true;
+        });
     }
 
     public override void Confirm(ulong confirmSyncTime)
@@ -232,6 +267,7 @@ public abstract class ConflictingSyncElement : SyncElement
     {
         base.DecodeFull(reader, inboundMessage);
         _isValid = true;
+        SetFlag((int)InternalFlags.CorrectedWhileDriven, IsDriven);
         LastHostVersion = inboundMessage.SenderStateVersion;
     }
 

@@ -33,43 +33,34 @@ public partial class SessionConnectionManager : IDisposable
     private readonly HashSet<IConnection> _pendingConnections = new(); // Connections waiting for JoinRequest
     private readonly Dictionary<string, int> _pendingByIp = new();     // IP -> count of pending connections
 
-    // Connections that sent a valid JoinRequest and got a challenge, now waiting on the signed answer.
-    // Holds the original request + the nonce we asked them to sign. Cleaned on grant, reject, or
-    // disconnect, and counted against the pending cap so it can't be used to dodge the DoS limit. -xlinka
     private readonly Dictionary<IConnection, PendingJoin> _pendingAuth = new();
 
     private sealed class PendingJoin
     {
         public LegacyJoinRequestData Request;
         public byte[] Nonce = null!;
-        // When we sent the challenge. If they never sign it, we reap the entry after a TTL so it can't sit
-        // forever holding a pending slot. -xlinka
         public DateTime CreatedAt = DateTime.UtcNow;
     }
 
-    // Domain-separation labels so a signature made for one step of the handshake can't be replayed as
-    // another (host-proving vs joiner-proving vs account-proving). Both sides build payloads with these. -xlinka
+    // domain separation so a signature from one handshake step cant be replayed as another, host vs joiner vs account
+    // proof
+    // both sides build payloads with these -xlinka
     private const string JoinContextHost = "lumora-join-host";
+    private const string JoinContextHostAccount = "lumora-join-host-account";
     private const string JoinContextUserMachine = "lumora-join-user-machine";
     private const string JoinContextUserAccount = "lumora-join-user-account";
 
-    // Client side: the nonce we sent in our JoinRequest for the host to sign, so we can verify the host is
-    // who it claims before we hand over our own signature. -xlinka
+    // client side, nonce from our JoinRequest for the host to sign. verify the host before sending our own signature -xlinka
     private byte[]? _hostVerificationToken;
 
     public Session Session { get; private set; }
     public World World => (Session?.World) ?? null!;
 
-    // A host listens on EVERY available transport at once (LNL for LAN/direct, Steam for friends, ...), so a world
-    // is reachable over all of them and advertises a URL per transport. All listeners are polled + disposed
-    // together. 'Listener' stays as a back-compat shim returning the first. -xlinka
     private readonly List<IListener> _listeners = new();
     public IListener Listener => _listeners.Count > 0 ? _listeners[0] : null!;
     public IReadOnlyList<IListener> StartedListeners => _listeners;
     public IConnection HostConnection { get; private set; } = null!;
 
-    // This machine's traffic in the session, wire bytes both ways: a guest's one connection to the host, or
-    // the host's connections to every guest it has now.
     public (ulong Received, ulong Sent) TrafficTotals()
     {
         lock (_lock)
@@ -86,7 +77,7 @@ public partial class SessionConnectionManager : IDisposable
         }
     }
 
-    // The round trip to the host in milliseconds: 0 on the host itself, -1 while a guest's is not known yet.
+    // ms round trip to the host, 0 on the host, -1 until a guest's is known
     public int PingToHost => HostConnection?.Ping ?? 0;
 
     public event Action OnHostDisconnected = null!;
@@ -96,10 +87,6 @@ public partial class SessionConnectionManager : IDisposable
         Session = session;
     }
 
-    // Start listening for connections (host only). Picks the
-    // highest-priority registered INetworkManager as the
-    // transport. Override the scheme with preferredScheme
-    // to pin a specific transport (e.g. "lnl" for direct UDP). - xlinka
     public bool StartListener(ushort port, string preferredScheme = null!)
     {
         if (_listeners.Count > 0)
@@ -109,12 +96,9 @@ public partial class SessionConnectionManager : IDisposable
 
         var sessionId = Session?.Metadata?.SessionId;
 
-        // Open a listener on EVERY registered transport (LNL for LAN/direct, Steam for friends, ...) so the world
-        // is reachable over all of them and can advertise a URL for each (Session.NewSession aggregates them).
-        // This replaced a "pick the highest-priority manager" selection, which made a Steam-enabled host listen
-        // ONLY on Steam while still advertising an lnl:// LAN URL - so LAN joiners hit a dead port. A transport
-        // that can't start (e.g. Steam not initialized) is skipped, never fatal: LAN keeps working regardless.
-        // preferredScheme, when given, restricts to that single transport. -xlinka
+        // listen on EVERY registered transport, each one advertises a URL. listen on just one and an advertised
+        // lnl:// URL
+        // is a dead port. a transport that cant start gets skipped, never fatal. preferredScheme restricts to that one -xlinka
         IEnumerable<INetworkManager> managers;
         if (preferredScheme != null)
         {
@@ -163,8 +147,8 @@ public partial class SessionConnectionManager : IDisposable
 
     public async Task<bool> ConnectToAsync(IEnumerable<Uri> addresses)
     {
-        // Try every advertised address, nearest first (see SessionAddressOrder), falling through to the next
-        // on failure instead of giving up after the first. Returns on the first that connects. -xlinka
+        // every advertised address nearest first, see SessionAddressOrder. falls through on failure, returns on the
+        // first that connects -xlinka
         int attempts = 0;
         foreach (var address in SessionAddressOrder.Order(addresses))
         {
@@ -185,12 +169,8 @@ public partial class SessionConnectionManager : IDisposable
 
     private async Task<bool> TryConnectAsync(Uri uri)
     {
-        // Same-machine join ("two clients on one PC"): if the host address is one of THIS machine's own IPs,
-        // dial it over loopback (127.0.0.1) instead. Connecting to the host's LAN IP egresses the OS
-        // default-route interface, which on a dev box is often a Hyper-V/WSL/VPN virtual adapter - so the packet
-        // leaves the box and never reaches the host process running on the same machine (the "it just won't
-        // connect" case). 127.0.0.1 is always delivered locally, and the host listens on 0.0.0.0 so it accepts
-        // it. Untouched for real two-machine joins (the target isn't a local IP there). -xlinka
+        // same-machine join, host address is one of this machines IPs so dial 127.0.0.1. the LAN IP goes out the
+        // default-route interface, often some bloody Hyper-V/WSL/VPN adapter, and misses the local host process -xlinka
         if (IsLocalAddress(uri.Host))
         {
             var loopback = new UriBuilder(uri) { Host = "127.0.0.1" }.Uri;
@@ -209,11 +189,8 @@ public partial class SessionConnectionManager : IDisposable
 
         var connection = manager.CreateConnection(uri);
 
-        // RunContinuationsAsynchronously: the Connected/Failed/Closed callbacks fire from inside PollEvents on the
-        // MAIN thread (network is polled from the engine update loop). Without this, everything awaiting this TCS -
-        // the rest of the join handshake AND Sync.Start()'s blocking init wait - runs INLINE on the main thread,
-        // right inside the poll, which freezes the joining client. This pushes the post-connect continuation onto
-        // the thread pool so the main thread stays free to keep pumping the network. -xlinka
+        // callbacks fire inside PollEvents on the MAIN thread, inline awaiters would run the join handshake and the
+        // Sync.Start() blocking init wait right in the poll and the joining client freezes solid -xlinka
         var taskCompletionSource = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         connection.Connected += (c) =>
@@ -263,11 +240,11 @@ public partial class SessionConnectionManager : IDisposable
         return false;
     }
 
-    // True if the given host string is an IPv4 address that belongs to THIS machine (loopback or any of its
-    // own interface addresses) - i.e. the join target is a session hosted on the same PC. -xlinka
+    // true if host is an IPv4 address of THIS machine, loopback or own interfaces, so the join target is a session on
+    // the same PC -xlinka
     private static bool IsLocalAddress(string host)
     {
-        // IPv4 only: an IPv6 address is dialled as it is, so a join over IPv6 stays one.
+        // IPv4 only, IPv6 is dialled as is so an IPv6 join stays IPv6
         if (string.IsNullOrEmpty(host) || !IPAddress.TryParse(host, out var target) || target.AddressFamily != AddressFamily.InterNetwork)
             return false;
 
@@ -289,7 +266,7 @@ public partial class SessionConnectionManager : IDisposable
         }
         catch
         {
-            // Interface enumeration failing just means we don't redirect - the normal LAN-IP dial still runs.
+            // enumeration failing means no redirect, the normal LAN-IP dial still runs
         }
 
         return false;
@@ -307,23 +284,19 @@ public partial class SessionConnectionManager : IDisposable
         var cdn = Engine.Current?.CDNClient;
         bool hasAccount = cdn != null && cdn.HasAccountIdentity;
 
-        // Our challenge to the host: it must sign this so we know we're talking to the real host. We hold
-        // onto it to check the host's signature in HandleJoinChallenge. -xlinka
         var hostVerificationToken = RandomNumberGenerator.GetBytes(32);
         _hostVerificationToken = hostVerificationToken;
 
         var requestData = new LegacyJoinRequestData
         {
-            // Only for the host's log: the host names us from what we prove, never from this.
+            // host log only, the host names us from what we prove, never this
             UserName = Engine.Current?.LocalUserName ?? Environment.MachineName,
-            // MachineID is now the self-certifying hash of our public key, not a free-text string. We
-            // prove we hold the matching private key when the host challenges us. -xlinka
             MachineID = identity.MachineId,
             MachinePublicKey = identity.PublicKey,
             UserID = "",
             HeadDevice = (byte)(Engine.Current?.InputInterface?.CurrentHeadOutputDevice ?? HeadOutputDevice.Screen),
-            // If we're signed into an account, name it + the login session so the host can fetch our
-            // cloud-published key and verify we own it. Empty = guest (machine key only). -xlinka
+            // signed in = account + login session so the host can fetch our cloud-published key and verify it
+            // empty = guest, machine key only -xlinka
             AccountUserId = hasAccount ? cdn!.AccountUserId! : "",
             AccountSessionId = hasAccount ? cdn!.AccountSessionId! : "",
             HostVerificationToken = hostVerificationToken
@@ -342,31 +315,26 @@ public partial class SessionConnectionManager : IDisposable
 
     private void OnPeerConnected(IConnection peer)
     {
-        // From here on what changes may have to go to someone: the sync loop decides again on its next cycle.
         if (World?.SyncController is { } sync)
             sync.DropFieldDeltas = false;
         var ip = GetIpKey(peer);
 
-        // Cap both total pending connections and pending per source IP, so a flood of
-        // connections that never send a JoinRequest can't exhaust host memory/sockets.
+        // cap total pending and pending per IP so connections that never send a JoinRequest cant exhaust host memory/sockets
         bool admit;
         List<IConnection>? reclaimed;
         lock (_lock)
         {
-            // A peer this session already has, told again: a second handler on it would run every message
-            // twice, and a second count against its address would never be paid back. -xlinka
+            // known peer, a second handler would run every message twice and a second address count would never get
+            // paid back -xlinka
             if (_pendingConnections.Contains(peer) || _pendingAuth.ContainsKey(peer) || _connectionToUser.ContainsKey(peer))
             {
                 LumoraLogger.Debug($"[lnl] Peer {peer.Identifier} announced again; already known");
                 return;
             }
 
-            // First reclaim any join challenges that timed out, so a flood of unanswered ones can't be what's
-            // holding the cap against a legit peer trying to connect right now. -xlinka
             reclaimed = ReclaimStalePendingAuthLocked();
 
-            // Count connections still mid-handshake (waiting to authenticate) too, so the pending slot
-            // can't be freed and reused to slip past the cap. -xlinka
+            // mid-handshake connections count too, or a freed pending slot could be reused to slip past the cap -xlinka
             if (_pendingConnections.Count + _pendingAuth.Count >= NetworkLimits.MaxPendingConnections)
             {
                 admit = false;
@@ -402,17 +370,17 @@ public partial class SessionConnectionManager : IDisposable
         LumoraLogger.Log($"[lnl] Peer disconnected: {peer.Identifier}");
 
         Session.AssetTransferer?.ConnectionClosed(peer);
-        // Drop this link's delta cursor. A reconnect arrives as a new IConnection and therefore a new
-        // cursor, which is what stops it resuming a delta run across the stretch it was gone for - it
-        // has to start from the tagged full batch the join path sends. -xlinka
+        // drops this links delta cursor. a reconnect is a new IConnection with a new cursor
+        // so it cant resume a delta run across the gap, it starts from the tagged full batch the join path sends -xlinka
         Session.Sync?.OnConnectionClosed(peer);
 
         lock (_lock)
         {
             RemovePendingLocked(peer);
-            _pendingAuth.Remove(peer); // drop any half-finished handshake so it can't leak. -xlinka
+            _pendingAuth.Remove(peer); // drop half-finished handshakes so they can't leak -xlinka
             _pendingClaims.Remove(peer);
             _lastClaimAt.Remove(peer);
+            _logins.Remove(peer);
             if (_connectionToUser.TryGetValue(peer, out var user))
             {
                 _connectionToUser.Remove(peer);
@@ -422,7 +390,7 @@ public partial class SessionConnectionManager : IDisposable
         }
     }
 
-    // Caller must hold _lock.
+    // caller holds _lock
     private bool RemovePendingLocked(IConnection connection)
     {
         if (!_pendingConnections.Remove(connection))
@@ -437,14 +405,10 @@ public partial class SessionConnectionManager : IDisposable
         return true;
     }
 
-    // How long a joiner has to answer the signed challenge before we give up on them. -xlinka
     private static readonly TimeSpan PendingAuthTtl = TimeSpan.FromSeconds(20);
 
-    // Caller must hold _lock. Pulls out any pending-auth entries that have sat past the challenge TTL without
-    // answering. Those slots count against MaxPendingConnections (and the joiner already freed its per-IP slot
-    // when it left _pendingConnections), so without this a single source can open valid join requests, never
-    // sign the challenge, and park every pending slot - locking real players out. Returns the dropped
-    // connections so the caller can reject + close them AFTER releasing the lock. -xlinka
+    // caller holds _lock and rejects and closes the returned connections AFTER releasing it
+    // unsigned challenges count against MaxPendingConnections, without this one source can park every slot -xlinka
     private List<IConnection>? ReclaimStalePendingAuthLocked()
     {
         var cutoff = DateTime.UtcNow - PendingAuthTtl;
@@ -473,7 +437,7 @@ public partial class SessionConnectionManager : IDisposable
         }
     }
 
-    // A relayed peer shares the node's address with every other relayed peer, so it counts by its own endpoint.
+    // relayed peers all share the nodes address so count them by their own endpoint
     private static string GetIpKey(IConnection connection)
         => (connection?.ViaRelay == true ? connection.Identifier : connection?.IP?.ToString())
            ?? connection?.Identifier ?? "<unknown>";
@@ -502,9 +466,9 @@ public partial class SessionConnectionManager : IDisposable
             return;
         }
 
-        // The request checks out (machine id matches its key, not banned, room to join). Don't grant yet:
-        // make them prove they actually hold the private key by signing a fresh random nonce. Only after
-        // that signature verifies do we mint a User. This is what stops someone just claiming an id. -xlinka
+        // request valid, id matches key, not banned, room left. no grant yet, joiner signs a fresh nonce to prove the
+        // key
+        // User only minted after it verifies, otherwise an id could just be claimed -xlinka
         var nonce = RandomNumberGenerator.GetBytes(32);
         lock (_lock)
         {
@@ -540,22 +504,21 @@ public partial class SessionConnectionManager : IDisposable
         if (!string.IsNullOrWhiteSpace(requestData.MachineID) && requestData.MachineID.Length > 128)
             return "Machine identifier is too long";
 
-        // The MachineID has to be the self-certifying hash of the public key the client sent. Ownership
-        // of the matching PRIVATE key is proven a step later via the signed challenge; this just rejects a
-        // mismatched/forged id up front, so the ban check below keys on something that can't be faked. -xlinka
+        // MachineID has to be the self-certifying hash of the sent public key. owning the private key gets proven a
+        // step
+        // later by the signed challenge
+        // this bins forged ids up front so the ban check below keys on something that cant be faked -xlinka
         if (requestData.MachinePublicKey == null || requestData.MachinePublicKey.Length == 0)
             return "Missing machine public key";
         if (!Lumora.Core.Security.MachineIdentity.IsMachineIdForKey(requestData.MachineID, requestData.MachinePublicKey))
             return "Machine identity does not match its key";
 
-        // Bounce banned identities HERE, before we mint a User or sync anything. The ban check used to
-        // only fire later in AddUser, by which point the user was already in the collection and synced,
-        // so a banned user ended up half-joined with the connection still open. This is the gate, so the
-        // ban belongs at the gate. Caveat: it's only as strong as what it keys on, and right now MachineID
-        // is client-supplied and the account UserID isn't verified, so it can still be evaded until we have
-        // full join verification. Still beats leaving the door open. -xlinka
-        if (Lumora.Core.Security.BanManager.IsBanned(requestData.UserID, requestData.MachineID, World.WorldName?.Value))
-            return "You are banned from this world";
+        // before any User exists, any later and a banned user is already half-joined and synced
+        // only as strong as its keys, MachineID is client-supplied and account UserID is unverified here -xlinka
+        if (Lumora.Core.Security.BanManager.IsHeldOut(World, requestData.UserID, requestData.MachineID))
+            return SessionModeration.KickedRefusal;
+        if (Lumora.Core.Security.BanManager.IsBanned(requestData.UserID, requestData.MachineID, World))
+            return SessionModeration.BannedRefusal;
 
         if (!string.IsNullOrWhiteSpace(requestData.UserID))
         {
@@ -596,8 +559,8 @@ public partial class SessionConnectionManager : IDisposable
         var encoded = controlMessage.Encode();
         connection.Send(encoded, encoded.Length, reliable: true, background: false);
 
-        // Give the reject message time to flush before we tear the connection down. Run detached, but
-        // log faults instead of letting them vanish - Close() can throw on an already-disposed peer. -xlinka
+        // let the reject message flush before teardown. detached, faults logged, Close() can bloody throw on a
+        // disposed peer -xlinka
         _ = Task.Run(async () =>
         {
             try
@@ -621,17 +584,27 @@ public partial class SessionConnectionManager : IDisposable
             return;
         }
 
-        var (allocStart, allocEnd) = World.RefIDAllocator.AllocateUserIDRange();
+        // a byte follows its holder for the session, a rejoin gets its own back and never another holders -xlinka
+        var holder = RefIDAllocator.HolderKey(account?.AccountId, machineId);
+        RefIDRange granted;
+        try
+        {
+            granted = World.RefIDAllocator.AllocateUserIDRange(null, holder);
+        }
+        catch (InvalidOperationException ex)
+        {
+            LumoraLogger.Warn($"[lnl] SendJoinGrant: no user byte left for '{userName}' - rejecting ({ex.Message})");
+            SendJoinReject(connection, OutOfRoomRefusal);
+            return;
+        }
+        var (allocStart, allocEnd) = granted;
 
-        // Defensively clear any stale objects still sitting on this byte BEFORE we build the new user on it.
-        // A recycled byte SHOULD already be clean (RemoveUser purges on leave), but if a disconnect was missed
-        // or raced a fast leave->rejoin, leftovers here would collide during user init and the join would be
-        // rejected ("fails to authenticate"). Purging first makes rejoin bulletproof - a genuinely fresh byte
-        // has nothing to purge. -xlinka
+        // purge this byte before building the user, a missed disconnect or fast rejoin leaves shit behind that
+        // collides
+        // during user init and rejects the join -xlinka
         World.ReferenceController?.PurgeUserByte(allocStart.GetUserByte());
         World.ReferenceController?.SetScriptFence(allocStart.GetUserByte(), RefIDConstants.ScriptRangeStart(allocStart.GetPosition()));
 
-        // Use the start of the range as the user's RefID
         RefID userRefID = allocStart;
         ulong userID = (ulong)userRefID;
 
@@ -655,33 +628,38 @@ public partial class SessionConnectionManager : IDisposable
 
         LumoraLogger.Debug($"[lnl] Sent JoinGrant to {connection.Identifier} - UserID: {userID}, UserName: '{userName}'");
 
-        // Create user instance, populate fields, then add to the user collection for initialization.
-        // Wrapped: if initializing the user worker throws (e.g. a RefID collision), tear the half-built user
-        // back down so its byte recycles CLEAN (RemoveUser now purges the whole byte + hands it back), then
-        // rethrow so the caller rejects. Without this, every failed attempt left this byte's objects
-        // registered and the next attempt collided ("RefID collision! User[NNN]:... already registered"). -xlinka
+        // init throws, like a RefID collision, tear down the half-built user so the byte recycles clean then rethrow
+        // otherwise the bytes objects stay registered and the next attempt collides -xlinka
         var user = new User();
         user.UserID.Value = userID.ToString();
         user.MachineID.Value = machineId ?? "";
-        // The name, colour, supporter and staff marks and the group card all come from the account the
-        // joiner proved, or from its proven machine key for a guest. Nothing the joiner says about itself is
-        // read. -xlinka
+        // name, colour, supporter and staff marks, group card all from the proven account or the proven machine key
+        // for a guest
+        // joiner claims are never read -xlinka
         user.ApplyAccount(account, machineId);
-        user.IsSilenced.Value = forceSilenced; // platform mute/spectator ban forces silence on entry. -xlinka
+        user.IsSilenced.Value = forceSilenced; // platform mute/spectator ban forces silence on entry -xlinka
         user.AllocationIDStart.Value = (ulong)allocStart;
         user.AllocationIDEnd.Value = (ulong)allocEnd;
         user.AllocationID.Value = userRefID.GetUserByte();
+        // a second byte this holder had earlier in the session stays theirs too as the item byte
+        byte spare = World.RefIDAllocator.TakeSpareOf(holder);
+        if (spare != 0)
+        {
+            World.ReferenceController?.PurgeUserByte(spare);
+            user.ItemAllocationID.Value = spare;
+        }
         user.IsPresent.Value = true;
         user.PresentInWorld.Value = true;
 
         lock (_lock)
         {
-            // Gone while its grant waited for the world: its disconnect has been and found no user to take down,
-            // so one made now would stand in the world for good.
+            // gone while the grant waited, its disconnect found no user so a user made here would stick around for good
             if (!connection.IsOpen)
             {
                 LumoraLogger.Log($"[lnl] SendJoinGrant: {connection.Identifier} left before its grant - not adding '{userName}'");
                 World.RefIDAllocator?.ReleaseUserAllocation(userRefID.GetUserByte());
+                if (spare != 0)
+                    World.RefIDAllocator?.ReleaseUserAllocation(spare);
                 return;
             }
             _connectionToUser[connection] = user;
@@ -702,10 +680,12 @@ public partial class SessionConnectionManager : IDisposable
                 _userToConnection.Remove(user);
             }
             try { World.RemoveUser(user); } catch { /* best-effort teardown */ }
-            // Belt and suspenders: purge + release directly too, in case the user never reached the lists
-            // RemoveUser cleans. Both are idempotent. -xlinka
+            // purge + release directly too, the user might never have reached the lists RemoveUser cleans. both
+            // idempotent -xlinka
             World.ReferenceController?.PurgeUserByte(userRefID.GetUserByte());
             World.RefIDAllocator?.ReleaseUserAllocation(userRefID.GetUserByte());
+            if (spare != 0)
+                World.RefIDAllocator?.ReleaseUserAllocation(spare);
             throw;
         }
         LumoraLogger.Log($"[lnl] SendJoinGrant: User '{userName}' added to world");
@@ -726,18 +706,37 @@ public partial class SessionConnectionManager : IDisposable
     private void SendJoinChallenge(IConnection connection, byte[] nonce, byte[] hostVerificationToken)
     {
         var hostIdentity = Lumora.Core.Security.MachineIdentity.Local;
+        var binding = connection.LinkBinding;
 
-        // Prove WE are the real host by signing the joiner's token with our machine key. The joiner checks
-        // this before handing over its own signature, so nothing in between can pose as the host. -xlinka
+        // prove WE are the host, sign the joiners token over this links binding with our machine key and our account
+        // key when signed in. a relay reading the link has a different binding on each leg so it cant pass ours on -xlinka
         byte[] hostSignature = Array.Empty<byte>();
+        byte[] accountSignature = Array.Empty<byte>();
+        string accountUserId = "", accountSessionId = "";
         if (hostVerificationToken != null && hostVerificationToken.Length > 0)
         {
             try
             {
                 hostSignature = hostIdentity.SignChallenge(
-                    Lumora.Core.Security.MachineIdentity.BuildJoinPayload(hostVerificationToken, JoinContextHost));
+                    Lumora.Core.Security.MachineIdentity.BuildJoinPayload(hostVerificationToken, JoinContextHost, binding));
             }
             catch (Exception ex) { LumoraLogger.Warn($"[lnl] SendJoinChallenge: host self-sign failed ({ex.Message})"); }
+
+            var cdn = Engine.Current?.CDNClient;
+            if (cdn != null && cdn.HasAccountIdentity)
+            {
+                try
+                {
+                    accountSignature = cdn.SignWithAccountKey(
+                        Lumora.Core.Security.MachineIdentity.BuildJoinPayload(hostVerificationToken, JoinContextHostAccount, binding)) ?? Array.Empty<byte>();
+                    if (accountSignature.Length > 0)
+                    {
+                        accountUserId = cdn.AccountUserId ?? "";
+                        accountSessionId = cdn.AccountSessionId ?? "";
+                    }
+                }
+                catch (Exception ex) { LumoraLogger.Warn($"[lnl] SendJoinChallenge: host account sign failed ({ex.Message})"); }
+            }
         }
 
         var challenge = new LegacyJoinChallengeData
@@ -747,7 +746,10 @@ public partial class SessionConnectionManager : IDisposable
             HostMachinePublicKey = hostIdentity.PublicKey,
             HostMachineSignature = hostSignature,
             HostBuild = BuildIdentity.Hash,
-            HostModified = BuildIdentity.IsModified
+            HostModified = BuildIdentity.IsModified,
+            HostAccountUserId = accountUserId,
+            HostAccountSessionId = accountSessionId,
+            HostAccountSignature = accountSignature
         };
         var controlMessage = new ControlMessage(ControlMessage.Message.JoinChallenge)
         {
@@ -767,28 +769,13 @@ public partial class SessionConnectionManager : IDisposable
             return;
         }
 
-        // Verify the HOST first: its MachineId has to hash to the key it sent, and it has to have signed
-        // the token we put in our JoinRequest. If that doesn't check out we're not talking to the real host,
-        // so bail without ever handing over our own signature. -xlinka
+        var link = connection ?? HostConnection;
         var token = _hostVerificationToken;
-        bool hostOk =
-            token != null && token.Length > 0
-            && Lumora.Core.Security.MachineIdentity.IsMachineIdForKey(challenge.HostMachineId, challenge.HostMachinePublicKey)
-            && Lumora.Core.Security.MachineIdentity.VerifyRsaSignature(
-                challenge.HostMachinePublicKey,
-                Lumora.Core.Security.MachineIdentity.BuildJoinPayload(token, JoinContextHost),
-                challenge.HostMachineSignature);
+        _hostVerificationToken = null; // one-shot, done with this join's host challenge -xlinka
 
-        if (!hostOk)
-        {
-            LumoraLogger.Error("[lnl] HandleJoinChallenge: host identity verification FAILED - aborting join");
-            (connection ?? HostConnection)?.Close();
-            _hostVerificationToken = null;
-            return;
-        }
-
-        // Other game files on either side: stop here and say which, rather than answering into the host's refusal.
-        // An older host sends no build and gets the answer; its own check turns us away. -xlinka
+        // other game files on either side, stop here and report which. ahead of the host check so an older build
+        // signing the old way still hears which side differs, a refusal either way
+        // older host sends no build and gets a reply, its own check rejects this joiner -xlinka
         if (!string.IsNullOrEmpty(challenge.HostBuild) && !BuildIdentity.Matches(challenge.HostBuild))
         {
             string refusal = BuildIdentity.IsModified ? BuildRefusals.Modified
@@ -796,17 +783,106 @@ public partial class SessionConnectionManager : IDisposable
                 : BuildRefusals.OtherVersion;
             LumoraLogger.Warn($"[lnl] HandleJoinChallenge: the host runs build {BuildIdentity.Short(challenge.HostBuild)}{(challenge.HostModified ? " (modified)" : string.Empty)}, "
                 + $"this game {BuildIdentity.Short(BuildIdentity.Hash)}{(BuildIdentity.IsModified ? " (modified: " + GameIntegrity.Describe() + ")" : string.Empty)} - not joining");
-            _hostVerificationToken = null;
             World?.InitializationFailed(refusal);
-            (connection ?? HostConnection)?.Close();
+            link?.Close();
             return;
         }
 
+        // verify the HOST first, its MachineId has to hash to the key it sent and it has to have signed our token
+        // over this links binding. something reading the link in the middle has a different binding on our leg so the
+        // real hosts signature fails here, and its own key cant stand in for a host the directory listed -xlinka
+        var binding = link?.LinkBinding;
+        bool hostOk =
+            token != null && token.Length > 0
+            && Lumora.Core.Security.MachineIdentity.IsMachineIdForKey(challenge.HostMachineId, challenge.HostMachinePublicKey)
+            && Lumora.Core.Security.MachineIdentity.VerifyRsaSignature(
+                challenge.HostMachinePublicKey,
+                Lumora.Core.Security.MachineIdentity.BuildJoinPayload(token, JoinContextHost, binding),
+                challenge.HostMachineSignature);
+
+        if (!hostOk)
+        {
+            LumoraLogger.Error("[lnl] HandleJoinChallenge: host identity verification FAILED - aborting join");
+            RefuseHost(link);
+            return;
+        }
+
+        var listed = Lumora.Nexus.Cloud.ListedSessionHosts.HostOf(Session?.SessionId);
+        string offered = challenge.HostAccountUserId ?? "";
+        if (listed != null && !string.Equals(listed, offered, StringComparison.Ordinal))
+        {
+            LumoraLogger.Error($"[lnl] HandleJoinChallenge: the directory lists {listed} as host but the link offered '{offered}' - aborting join");
+            RefuseHost(link);
+            return;
+        }
+        if (offered.Length == 0)
+        {
+            SendJoinAuthenticate(link!, challenge.Nonce, binding);
+            return;
+        }
+        _ = CheckHostAccountAsync(link!, challenge, token!, binding, required: listed != null);
+    }
+
+    // account the host named has to have signed our token too. a listed host has to prove it, an unlisted one that
+    // cant be looked up right now joins on its machine proof alone, a signature that fails is a refusal either way
+    private async Task CheckHostAccountAsync(IConnection link, LegacyJoinChallengeData challenge, byte[] token, byte[]? binding, bool required)
+    {
+        try
+        {
+            var cdn = Engine.Current?.CDNClient;
+            byte[]? key = null;
+            string? refusal = null;
+            if (cdn != null && challenge.HostAccountUserId.Length <= 128 && (challenge.HostAccountSessionId?.Length ?? 0) is > 0 and <= 128)
+            {
+                // a LAN with no way out shouldnt hold the join for the whole api timeout when the proof is optional
+                var lookup = cdn.GetSessionPublicKeyAsync(challenge.HostAccountUserId, challenge.HostAccountSessionId!);
+                if (await Task.WhenAny(lookup, Task.Delay(required ? HostKeyWaitListed : HostKeyWait)).ConfigureAwait(false) == lookup)
+                    (key, refusal) = await lookup.ConfigureAwait(false);
+            }
+            if (key == null)
+            {
+                if (required)
+                {
+                    LumoraLogger.Error($"[lnl] HandleJoinChallenge: no published key for the listed host {challenge.HostAccountUserId}{(refusal != null ? " (" + refusal + ")" : string.Empty)} - aborting join");
+                    RefuseHost(link);
+                    return;
+                }
+                LumoraLogger.Warn($"[lnl] HandleJoinChallenge: host account {challenge.HostAccountUserId} could not be looked up, joining on its machine proof");
+                SendJoinAuthenticate(link, challenge.Nonce, binding);
+                return;
+            }
+            if (!Lumora.Core.Security.MachineIdentity.VerifyRsaSignature(key,
+                    Lumora.Core.Security.MachineIdentity.BuildJoinPayload(token, JoinContextHostAccount, binding), challenge.HostAccountSignature))
+            {
+                LumoraLogger.Error($"[lnl] HandleJoinChallenge: host account {challenge.HostAccountUserId} did not sign this link - aborting join");
+                RefuseHost(link);
+                return;
+            }
+            SendJoinAuthenticate(link, challenge.Nonce, binding);
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Error($"[lnl] HandleJoinChallenge: checking the host account threw ({ex.GetBaseException().Message}) - aborting join");
+            RefuseHost(link);
+        }
+    }
+
+    private static readonly TimeSpan HostKeyWait = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan HostKeyWaitListed = TimeSpan.FromSeconds(15);
+
+    private void RefuseHost(IConnection? link)
+    {
+        World?.InitializationFailed(JoinProof.HostUnproven);
+        link?.Close();
+    }
+
+    private void SendJoinAuthenticate(IConnection target, byte[] nonce, byte[]? binding)
+    {
         byte[] signature;
         try
         {
             signature = Lumora.Core.Security.MachineIdentity.Local.SignChallenge(
-                Lumora.Core.Security.MachineIdentity.BuildJoinPayload(challenge.Nonce, JoinContextUserMachine));
+                Lumora.Core.Security.MachineIdentity.BuildJoinPayload(nonce, JoinContextUserMachine, binding));
         }
         catch (Exception ex)
         {
@@ -814,8 +890,9 @@ public partial class SessionConnectionManager : IDisposable
             return;
         }
 
-        // If signed into an account, also sign the nonce (account context) with our account key so the host
-        // can verify our account against the key we published to the cloud. Best-effort, guests skip. -xlinka
+        // signed in, also sign the nonce under the account context with the account key, host checks it against our
+        // cloud-published key
+        // best-effort, guests skip -xlinka
         byte[] accountSignature = Array.Empty<byte>();
         var cdn = Engine.Current?.CDNClient;
         if (cdn != null && cdn.HasAccountIdentity)
@@ -823,17 +900,17 @@ public partial class SessionConnectionManager : IDisposable
             try
             {
                 accountSignature = cdn.SignWithAccountKey(
-                    Lumora.Core.Security.MachineIdentity.BuildJoinPayload(challenge.Nonce, JoinContextUserAccount)) ?? Array.Empty<byte>();
+                    Lumora.Core.Security.MachineIdentity.BuildJoinPayload(nonce, JoinContextUserAccount, binding)) ?? Array.Empty<byte>();
             }
             catch (Exception ex) { LumoraLogger.Warn($"[lnl] HandleJoinChallenge: account sign failed ({ex.Message})"); }
         }
 
-        // Hash our build identity with the host's nonce so the host can confirm we run the same build, files
-        // included, before granting the join. -xlinka
+        // build identity hashed with the hosts nonce so the host can confirm the same build, files included, before
+        // granting -xlinka
         byte[] compatHash;
         try
         {
-            compatHash = Lumora.Core.Networking.Sync.ProtocolCompatibility.ComputeChallengeResponse(challenge.Nonce);
+            compatHash = Lumora.Core.Networking.Sync.ProtocolCompatibility.ComputeChallengeResponse(nonce);
         }
         catch (Exception ex)
         {
@@ -854,14 +931,10 @@ public partial class SessionConnectionManager : IDisposable
         };
 
         byte[] encoded = controlMessage.Encode();
-        var target = connection ?? HostConnection;
         target.Send(encoded, encoded.Length, reliable: true, background: false);
-        _hostVerificationToken = null; // one-shot; done with this join's host challenge. -xlinka
         LumoraLogger.Debug("[lnl] Sent JoinAuthenticate to host");
     }
 
-    // Host side: verify the joiner's signed challenge. Only if the signature proves they hold the
-    // private key behind their claimed MachineID do we actually grant the join. Otherwise reject. -xlinka
     public async Task HandleJoinAuthenticate(IConnection connection, LegacyJoinAuthenticateData auth)
     {
         if (connection == null || !World.IsAuthority)
@@ -884,20 +957,7 @@ public partial class SessionConnectionManager : IDisposable
 
         try
         {
-            // The machine key is always required: prove ownership of the claimed MachineID.
-            if (!Lumora.Core.Security.MachineIdentity.VerifyChallenge(
-                    pending.Request.MachineID, pending.Request.MachinePublicKey,
-                    Lumora.Core.Security.MachineIdentity.BuildJoinPayload(pending.Nonce, JoinContextUserMachine),
-                    auth.Signature))
-            {
-                LumoraLogger.Warn($"[lnl] HandleJoinAuthenticate: machine signature FAILED for {connection.Identifier} - rejecting");
-                SendJoinReject(connection, "Machine authentication failed");
-                return;
-            }
-
-            // Build compatibility: the joiner must report the same build identity we do (release, schema and
-            // whether the game files are the shipped ones, salted with this join's nonce). A mismatch is another
-            // release or modified files on one side, so reject before attempting a doomed join, saying which. -xlinka
+            // build first so an older joiner signing the old way hears which side differs, a refusal either way
             if (!Lumora.Core.Networking.Sync.ProtocolCompatibility.Verify(pending.Nonce, auth.CompatHash))
             {
                 string refusal = auth.Modified ? BuildRefusals.Modified
@@ -909,15 +969,26 @@ public partial class SessionConnectionManager : IDisposable
                 return;
             }
 
-            // The account check only runs when the joiner CLAIMS an account. We fail closed: if
-            // they claim one and we can't verify it (no key published, bad signature, platform-banned, or
-            // the backend is unreachable), reject. A guest just doesn't claim an account. -xlinka
+            // machine key always required, proves ownership of the claimed MachineID, signed over this links binding
+            // so a signature made for a relay that reads the traffic doesnt count here
+            var binding = connection.LinkBinding;
+            if (!Lumora.Core.Security.MachineIdentity.VerifyChallenge(
+                    pending.Request.MachineID, pending.Request.MachinePublicKey,
+                    Lumora.Core.Security.MachineIdentity.BuildJoinPayload(pending.Nonce, JoinContextUserMachine, binding),
+                    auth.Signature))
+            {
+                LumoraLogger.Warn($"[lnl] HandleJoinAuthenticate: machine signature FAILED for {connection.Identifier} - rejecting");
+                SendJoinReject(connection, "Machine authentication failed");
+                return;
+            }
+
+            // only runs on a CLAIMED account. fail closed, no key, bad signature, platform ban or backend down all reject -xlinka
             var claimedAccount = pending.Request.AccountUserId;
             if (!string.IsNullOrEmpty(claimedAccount))
             {
                 string? refusal = null;
                 var verified = await VerifyAccountAsync(
-                    claimedAccount, pending.Request.AccountSessionId, pending.Nonce, auth.AccountSignature, JoinContextUserAccount,
+                    claimedAccount, pending.Request.AccountSessionId, pending.Nonce, auth.AccountSignature, JoinContextUserAccount, binding,
                     said => refusal = said);
 
                 if (verified == null)
@@ -930,9 +1001,8 @@ public partial class SessionConnectionManager : IDisposable
                 var (verifiedCard, forceSilenced) = verified.Value;
                 var verifiedAccountId = verifiedCard.AccountId;
 
-                // We're on a threadpool continuation after the HTTP await, so marshal the grant (which
-                // mutates world state: creates + registers the User) back onto the world's sync thread.
-                // The guest path below skips this because it never awaited and is still on-thread. -xlinka
+                // threadpool continuation after the HTTP await so the grant, which creates + registers the User, goes
+                // back to the worlds sync thread -xlinka
                 var world = World;
                 if (world == null)
                 {
@@ -942,20 +1012,17 @@ public partial class SessionConnectionManager : IDisposable
                 var conn = connection;
                 var req = pending.Request;
 
-                // Now that the account is actually verified, re-check world bans keyed on the ACCOUNT id. The
-                // gate in ValidateJoinRequest only had the (client-supplied) machine id to go on - the account
-                // wasn't proven yet - so a host's account-scoped ban would otherwise slip straight through to a
-                // grant. This is the point where we finally know who they really are. -xlinka
-                if (Lumora.Core.Security.BanManager.IsBanned(verifiedAccountId, req.MachineID, world.WorldName?.Value))
+                // account-scoped bans, ValidateJoinRequest only had the client-supplied machine id -xlinka
+                if (Lumora.Core.Security.BanManager.IsBanned(verifiedAccountId, req.MachineID, world))
                 {
-                    LumoraLogger.Warn($"[lnl] HandleJoinAuthenticate: {connection.Identifier} (account '{verifiedAccountId}') is banned from this world - rejecting");
-                    SendJoinReject(connection, "You are banned from this world");
+                    bool held = Lumora.Core.Security.BanManager.IsHeldOut(world, verifiedAccountId, req.MachineID);
+                    LumoraLogger.Warn($"[lnl] HandleJoinAuthenticate: {connection.Identifier} (account '{verifiedAccountId}') is {(held ? "held out after a kick" : "banned from this world")} - rejecting");
+                    SendJoinReject(connection, held ? SessionModeration.KickedRefusal : SessionModeration.BannedRefusal);
                     return;
                 }
 
-                // The group door, on the VERIFIED id and nowhere earlier. ValidateJoinRequest runs before
-                // anyone has proved anything, so a group check there would be keyed on a name the joiner
-                // typed. -xlinka
+                // group check on the VERIFIED id only. ValidateJoinRequest runs before any proof so a check there
+                // keys on a name the joiner typed -xlinka
                 var groupRefusal = CheckGroupDoor(verifiedAccountId);
                 if (groupRefusal != null)
                 {
@@ -978,7 +1045,7 @@ public partial class SessionConnectionManager : IDisposable
                     return;
                 }
 
-                // Last, the world's own join checks, which the host switched on for this session if any. -xlinka
+                // last, the worlds own join checks if the host turned any on for this session -xlinka
                 var verdict = await Lumora.Core.Scripting.ScriptJoinChecks.AskAsync(world, verifiedAccountId, verifiedCard.Username,
                     req.MachineID, Engine.Current?.Social?.IsFriend(verifiedAccountId) == true, forceSilenced);
                 if (verdict.Refused)
@@ -989,13 +1056,13 @@ public partial class SessionConnectionManager : IDisposable
                 }
 
                 LumoraLogger.Log($"[lnl] HandleJoinAuthenticate: {connection.Identifier} authenticated (account='{verifiedAccountId}', silenced={forceSilenced}) - granting");
+                RememberLogin(conn, verifiedAccountId, req.AccountSessionId);
                 world.RunSynchronously(() => SendJoinGrant(conn, verifiedCard, req.MachineID, forceSilenced, verdict.Role));
                 return;
             }
 
-            // Guest path. A guest carries no account, so a members-only group world has nothing to check them against
-            // and the answer is no. A group-public one lets them in like anyone else.
-            var guestRefusal = CheckGroupDoor(string.Empty) ?? CheckFriendsDoor(string.Empty) ?? CheckPrivateDoor(string.Empty);
+            var guestRefusal = CheckGroupDoor(string.Empty) ?? CheckFriendsDoor(string.Empty) ?? CheckPrivateDoor(string.Empty)
+                ?? (IsMature ? AgeJoinGate.GuestRefusal : null);
             if (guestRefusal != null)
             {
                 LumoraLogger.Warn($"[lnl] HandleJoinAuthenticate: {connection.Identifier} (guest) refused at the door - {guestRefusal}");
@@ -1003,8 +1070,7 @@ public partial class SessionConnectionManager : IDisposable
                 return;
             }
 
-            // The world's join checks hear guests too. Asking them waits, so the grant then goes back onto the
-            // world's thread as the account path's does.
+            // world join checks run for guests too. those wait so the grant goes back to the world thread like the account path
             var guestWorld = World;
             var guestMachine = pending.Request.MachineID;
             var guestVerdict = await Lumora.Core.Scripting.ScriptJoinChecks.AskAsync(guestWorld, string.Empty,
@@ -1022,27 +1088,15 @@ public partial class SessionConnectionManager : IDisposable
         }
         catch (Exception ex)
         {
-            // Log the ROOT cause, not just the outer wrapper - worker init rethrows as a generic "Exception
-            // during initializing Worker of type X" that hides the real reason (e.g. a RefID collision). -xlinka
             LumoraLogger.Error($"[lnl] HandleJoinAuthenticate: unexpected error for {connection.Identifier} ({ex.GetBaseException().Message}) - rejecting");
             SendJoinReject(connection, "Authentication error");
         }
     }
 
     // THE GROUP DOOR
-    //
-    // Runs on a VERIFIED account id, or on an empty string for a guest, and answers a refusal sentence or
-    // null. Both facts it reads are the host's own: HostGroupId is host-only on WorldSettings, and the
-    // roster came off the host's fetch through the permission gate. Nothing the joiner sent about itself
-    // is consulted, so there is no claim a client can make that opens this.
-    //
-    // Order matters. A group ban refuses whatever tier the world is on, because being banned from the
-    // group is about the person and not about this world's access setting. Membership is only asked once
-    // the world is actually members-only. And an empty roster - the first seconds of a session, or a
-    // fetch that has never succeeded - refuses, which is the whole point of holding it empty.
-    //
-    // The host never reaches here: this is the joining side of the handshake and the host does not join
-    // its own session. -xlinka
+    // reads only host-held facts like HostGroupId and roster, nothing the joiner sent. null = pass, else the refusal
+    // text
+    // ban beats every tier, membership only on members-only. empty roster refuses, thats why its held empty -xlinka
     private string? CheckGroupDoor(string verifiedAccountId)
     {
         var world = World;
@@ -1062,24 +1116,17 @@ public partial class SessionConnectionManager : IDisposable
 
         if (permissions != null && haveAccount && permissions.IsGroupMember(verifiedAccountId))
             return null;
-        // on the host's invite book, written by the host alone (SessionInvites)
+        // on the hosts invite book, only the host writes it, see SessionInvites
         if (haveAccount && SessionInvites.Admits(world, verifiedAccountId))
             return null;
 
-        // The short tag if the host published one, else the id: a refusal that names nothing tells the
-        // person nothing about which door they are standing at.
         GroupSessionTags.TryRead(world.Session?.Metadata?.Tags, out _, out var shortTag);
         return $"This world is for members of {(shortTag.Length > 0 ? shortTag : groupId)}";
     }
 
     // THE FRIENDS DOOR
-    //
-    // Same rules of evidence as the group door: a verified account id or an empty string for a guest, read
-    // against the host's own lists off its signed-in social service. Someone the host blocked stays out
-    // whatever the tier. A Friends world takes the host's friends and the host's own account on another
-    // machine. Friends+ waits on friends of friends, so until then it takes friends only. Lists that have
-    // not arrived, or a host signed out, take nobody: there is no list to be on. An account on the host's
-    // invite book gets in for as long as its line lasts, whatever the lists say. -xlinka
+    // Friends+ takes friends only until friends of friends exist. missing lists or a signed-out host admit none
+    // invite book line overrides the lists while it lasts -xlinka
     private string? CheckFriendsDoor(string verifiedAccountId)
     {
         var config = World?.Configuration;
@@ -1088,7 +1135,7 @@ public partial class SessionConnectionManager : IDisposable
         var social = Engine.Current?.Social;
         bool haveAccount = !string.IsNullOrEmpty(verifiedAccountId);
 
-        // worded like any closed door, so a refusal never tells anyone they were blocked
+        // same wording as any closed door so a refusal never gives away a block
         if (haveAccount && social != null && social.IsBlocked(verifiedAccountId))
             return "You can't join this world";
 
@@ -1106,21 +1153,21 @@ public partial class SessionConnectionManager : IDisposable
         return "This world is for the host's friends";
     }
 
+    // mature world, no age flag read here. account service withholds the key of an account without one
+    // and VerifyAccountAsync refuses. a guest has no account to check
+    private bool IsMature => World?.Session?.Metadata?.Mature == true;
+
     public const string PrivateRefusal = "This world is private. Ask the host for an invite.";
+    public const string OutOfRoomRefusal = "This session has no room left for someone new. The host can start it again.";
     public const string LocalRefusal = "This is the host's local world. Nobody else can join it.";
 
     // THE PRIVATE DOOR
-    //
-    // A Private world takes the host's own account on another machine, its co-hosts (an Admin role pinned to
-    // their account in the host's permission config) and accounts with a live line on the host's invite book.
-    // Nobody else: no guest, and nobody who only has its address. Every fact is the host's: its own user, its
-    // config, its book. LAN is not this door's business; it stays open to whoever reaches it on the network.
-    // -xlinka
+    // takes the hosts own account, co-hosts with Admin pinned to account in config, live invite-book lines. no guests
+    // an address alone isnt enough. all facts are host-side, own user, config, book. LAN stays open to the network -xlinka
     private string? CheckPrivateDoor(string verifiedAccountId)
     {
         var world = World;
         var config = world?.Configuration;
-        // The home answers as Private whatever its config says, and only to the host's own account. -xlinka
         bool home = Lumora.Core.Management.WorldManager.IsLocalHome(world);
         if (world == null || config == null || (!home && config.AccessLevel.Value != Lumora.Core.World.WorldAccessLevel.Private))
             return null;
@@ -1131,21 +1178,15 @@ public partial class SessionConnectionManager : IDisposable
             return null;
         if (home)
             return LocalRefusal;
-        // found, never made: this runs off the world's thread, and asking World.PermissionConfig would attach one
+        // found never made, this runs off the worlds thread and asking World.PermissionConfig would attach one
         var permissions = world.RootSlot?.GetComponent<WorldPermissionConfig>();
-        if (permissions?.FindAssignment(null, verifiedAccountId) is { } assigned
-            && string.Equals(assigned.Role.Value, SessionInvites.CoHostRole, StringComparison.Ordinal))
+        if (permissions?.FindAssignment(null, verifiedAccountId) is { } assigned && permissions.IsCoHostRole(assigned.Role.Value))
             return null;
         return SessionInvites.Admits(world, verifiedAccountId) ? null : PrivateRefusal;
     }
 
-    // Verify a joiner's CLAIMED account: fetch the public key that account published to the cloud for the
-    // given login session, verify the account signature over the challenge nonce against THAT key (so the
-    // joiner can't present a key of their choosing), then check platform moderation ban status. Returns
-    // the verified account id, or null if anything fails. World bans are a separate, host-side check. refused hears
-    // the words to turn the joiner away with when the service held the account back on purpose. -xlinka
     private async Task<(AccountCard card, bool forceSilenced)?> VerifyAccountAsync(string accountUserId, string accountSessionId, byte[] nonce, byte[] accountSignature, string context,
-        Action<string>? refused = null)
+        byte[]? linkBinding, Action<string>? refused = null)
     {
         var cdn = Engine.Current?.CDNClient;
         if (cdn == null)
@@ -1156,9 +1197,9 @@ public partial class SessionConnectionManager : IDisposable
         if (string.IsNullOrEmpty(accountSessionId) || accountSignature == null || accountSignature.Length == 0)
             return null;
 
-        // The session's own id lets the account service hold the key back from a session registered under another
-        // build than the one this login reported.
-        var (publishedKey, keyRefusal) = await cdn.GetSessionPublicKeyAsync(accountUserId, accountSessionId, World?.Session?.Metadata?.SessionId);
+        // session id lets the account service withhold the key from a session registered under a different build than
+        // this login reported
+        var (publishedKey, keyRefusal) = await cdn.GetSessionPublicKeyAsync(accountUserId, accountSessionId, World?.Session?.Metadata?.SessionId, IsMature);
         if (publishedKey == null)
         {
             if (keyRefusal == AccountEmail.NotVerifiedCode)
@@ -1171,6 +1212,11 @@ public partial class SessionConnectionManager : IDisposable
                 LumoraLogger.Warn($"[lnl] VerifyAccount: the account service says {accountUserId} reported other game files than this session was listed with.");
                 refused?.Invoke(BuildRefusals.Modified);
             }
+            else if (keyRefusal == AgeJoinGate.ServiceCode)
+            {
+                LumoraLogger.Warn($"[lnl] VerifyAccount: the account service holds {accountUserId} back from this mature world.");
+                refused?.Invoke(AgeJoinGate.Refusal);
+            }
             else
             {
                 LumoraLogger.Warn($"[lnl] VerifyAccount: no published key for {accountUserId}/{accountSessionId}.");
@@ -1180,23 +1226,19 @@ public partial class SessionConnectionManager : IDisposable
 
         if (!Lumora.Core.Security.MachineIdentity.VerifyRsaSignature(
                 publishedKey,
-                Lumora.Core.Security.MachineIdentity.BuildJoinPayload(nonce, context),
+                Lumora.Core.Security.MachineIdentity.BuildJoinPayload(nonce, context, linkBinding),
                 accountSignature))
         {
             LumoraLogger.Warn($"[lnl] VerifyAccount: account signature did not verify for {accountUserId}.");
             return null;
         }
 
-        // Platform moderation bans. Public/account ban blocks the join outright. Mute/spectator are softer:
-        // they restrict rather than block. We force-silence a mute-banned user; spectator-ban should force
-        // spectator-only, but there's no spectator mode yet, so we silence + flag the gap. -xlinka
+        // public or account ban blocks the join
+        // mute ban force-silences. spectator ban, theres no spectator mode yet so silence + flag the gap -xlinka
         bool forceSilenced = false;
         var userInfo = await cdn.GetPlatformUserAsync(accountUserId);
 
-        // Fail CLOSED. If we can't reach the moderation backend (offline / timeout / non-2xx), we cannot
-        // confirm this account isn't banned, so we refuse the join. The old code only checked bans when the
-        // fetch SUCCEEDED, which meant a platform-banned account sailed in during any backend outage. The
-        // machine signature is already verified by this point; this gate is purely about ban status. -xlinka
+        // fail closed, backend unreachable means ban status unknown so refuse the join -xlinka
         if (!userInfo.Success || userInfo.Data == null)
         {
             LumoraLogger.Warn($"[lnl] VerifyAccount: could not fetch platform status for {accountUserId} (backend unreachable?); failing closed and rejecting.");
@@ -1217,8 +1259,7 @@ public partial class SessionConnectionManager : IDisposable
             LumoraLogger.Warn($"[lnl] VerifyAccount: {accountUserId} is spectator-banned, but there's no spectator mode yet, so silencing as a partial measure. -xlinka");
         }
 
-        // The card is built from the service's record for the id the key was published under, and that
-        // record has to be the same account: a reply about anybody else names nobody. -xlinka
+        // card from the service record for the keys id, a reply about any other account gets ignored -xlinka
         var card = AccountCard.From(info);
         if (card == null || !string.Equals(card.AccountId, accountUserId, StringComparison.Ordinal))
         {
@@ -1229,10 +1270,8 @@ public partial class SessionConnectionManager : IDisposable
         return (card, forceSilenced);
     }
 
-    // A user leaves on the world's own thread, inside its update, whichever thread lost the link. Every transport
-    // raises its disconnects on a network thread of its own, and the removal from there wrote the user list, the
-    // reference registry and the leave events while the world's update or a sync cycle was in the middle of them.
-    // -xlinka
+    // removal runs inside the world update cos transports raise disconnects on network threads
+    // and removal writes the user list, reference registry and leave events
     private void RemoveUser(User user)
     {
         var world = World;
@@ -1245,11 +1284,6 @@ public partial class SessionConnectionManager : IDisposable
         });
     }
 
-    // Cut a peer off and take their user down with them. Host only; the host cannot remove itself. Used by
-    // the permission gate's violation escalation, which decides WHETHER someone goes and leaves the HOW
-    // here - the gate has no idea what a connection is, by design. Closing the socket is the part that
-    // matters: dropping the user without it leaves the peer connected and re-authoring itself back in.
-    // -xlinka
     public void DisconnectUser(User user, string reason)
     {
         if (user == null || World == null || !World.IsAuthority || user.IsHost)
@@ -1274,9 +1308,9 @@ public partial class SessionConnectionManager : IDisposable
         RemoveUser(user);
     }
 
-    // What arrived before the session's sync manager was there to take it. A joiner sends its join request the moment
-    // its link is up and starts its sync manager after, and a host quick enough to challenge in between had its
-    // challenge dropped and the join waiting for good. Kept here in order until the sync manager starts. -xlinka
+    // messages that arrive before the sync manager exists, kept in order till it starts
+    // a joiner sends its join request as soon as the link is up and starts its sync manager after, a fast hosts
+    // challenge in between gets dropped and the join hangs forever, fucking lovely -xlinka
     private readonly Queue<RawInMessage> _early = new();
     private volatile bool _earlyTaken;
     private const int MaxEarlyMessages = 256;
@@ -1308,7 +1342,7 @@ public partial class SessionConnectionManager : IDisposable
         Session?.Sync?.QueueRawIncoming(raw);
     }
 
-    // The sync manager, as it starts: everything held so far, then everything as it arrives.
+    // sync manager calls this on start, replays everything held then passes the rest through as it arrives
     internal void TakeEarlyMessages(SessionSyncManager sync)
     {
         lock (_early)
@@ -1358,7 +1392,6 @@ public partial class SessionConnectionManager : IDisposable
         }
     }
 
-    // The same list written into one the caller keeps, so a sender asking per message makes none.
     public void CopyAllConnections(List<IConnection> into)
     {
         into.Clear();
@@ -1380,11 +1413,10 @@ public partial class SessionConnectionManager : IDisposable
     public void Broadcast(byte[] data, List<IConnection> targets, bool reliable, bool background = false, bool bulk = false)
         => Broadcast(data, data.Length, targets, reliable, background, bulk);
 
-    // The first length bytes of data. Every link copies what it is handed before it returns, so the caller may
-    // write its next frame into the same buffer.
+    // sends the first length bytes. every link copies before it returns, so the caller can reuse the buffer for its next frame
     public void Broadcast(byte[] data, int length, List<IConnection> targets, bool reliable, bool background = false, bool bulk = false)
     {
-        // One link refusing a send must not cost every target after it the same message. -xlinka
+        // one link refusing a send mustnt cost every target after it the message -xlinka
         foreach (var target in targets)
         {
             try
@@ -1401,11 +1433,9 @@ public partial class SessionConnectionManager : IDisposable
         }
     }
 
-    // Must be called every frame by the world update loop.
+    // call every frame from the world update loop
     public void Poll()
     {
-        // Periodic reap of join challenges nobody answered (host side; no-op for a client). The contention
-        // path in OnPeerConnected reclaims too, so this still works even if Poll runs irregularly. -xlinka
         List<IConnection>? reclaimed;
         lock (_lock)
         {
@@ -1413,9 +1443,8 @@ public partial class SessionConnectionManager : IDisposable
         }
         RejectStalePendingAuth(reclaimed);
 
-        // Per-session poll. Most transports also have a global poll driven by
-        // NetworkManagerRegistry.UpdateAll() from the engine update loop, which
-        // covers any listeners/connections created outside the session. - xlinka
+        // per-session poll. most transports also get a global poll from NetworkManagerRegistry.UpdateAll() in the
+        // engine loop, for listeners/connections made outside the session -xlinka
         foreach (var l in _listeners)
         {
             if (l is LNLListener lnlListener) lnlListener.Poll();
@@ -1425,8 +1454,9 @@ public partial class SessionConnectionManager : IDisposable
 
     public void Dispose()
     {
-        // Close + unsubscribe EVERY listener (LNL, Steam, ...). Unsubscribe before Close so a disposed listener's
-        // callback can't fire into the cleared maps, and so Steam channel sockets don't leak. -xlinka
+        // close + unsubscribe EVERY listener, LNL, Steam, all of them. unsubscribe first so a disposed listeners
+        // callback
+        // cant hit the cleared maps and Steam channel sockets dont fucking leak -xlinka
         foreach (var l in _listeners)
         {
             try

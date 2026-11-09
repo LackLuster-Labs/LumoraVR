@@ -9,59 +9,38 @@ using System.Text;
 
 namespace Lumora.Core.Networking.Session;
 
-// Where an asker stands with a person, as any machine reads it off the two records.
 public enum EditAskState
 {
-    // nothing asked, or the last answer has run out
+    // no request, or the last reply has run out
     None,
-    // asked, no answer yet
     Pending,
-    // they said yes, for this session
     Granted,
-    // they said no: no new ask until the wait is over
     Denied,
-    // no answer, or a yes taken back: a short wait before asking again
+    // no reply or a yes taken back, short wait before the next request
     Waiting,
 }
 
-// Puts what someone asked in front of this machine's user, and tells them how their own asks went. The engine's is
-// the dashboard one; with no dashboard (a headless run) asks wait in PendingAskers until answered there.
 public interface IEditConsentPrompter
 {
     void Show(World world, User asker);
 
-    // That ask is over: answered, timed out, or the asker left.
     void Withdraw(World world, User asker);
 
-    // How this machine's user stands with owner changed from was to state: a yes, a no, no answer, or a yes taken back.
     void Answered(World world, User owner, EditAskState was, EditAskState state);
 }
 
-// EDITING SOMEBODY ELSE, AS THE SESSION KNOWS IT
-//
-// What hangs under a user's root is theirs and the gate refuses everyone else (PermissionEngine's person boundary).
-// The way past it is that person's own yes, and this is where the yes lives and how it is asked for.
-//
-// The asker's machine puts a numbered line on its own User.EditAsks naming whom it asks and when. The person's machine
-// reads it, holds back anything that looks like spam (one open ask per asker, a wait after a no, a few askers at once,
-// one ask per asker every few seconds) and asks its own user. The answer goes on the person's own User.EditGrants:
-// "g" yes, "d" no until a time, "w" a short wait (no answer, held back, or a yes taken back), each carrying the number
-// of the ask it answers. Only that machine writes it, the host passes it on like any member, and every gate reads it,
-// the host's included, so what the asker claims counts for nothing. A yes names the asker's user record of this
-// session, so it ends when either leaves: the person's record goes with them, and someone who comes back is a new
-// record nobody said yes to. -xlinka
+// only the target writes consent replies with g=grant d=timed denial and w=temporary wait
+// grants identify the asking user record and expire when either user leaves - xlinka
 public static class SessionEditConsent
 {
     public const int AskDepth = 4;
     public const int RecordDepth = 24;
-    // how long a no holds, a wait holds, and an ask stays up on the person's screen
     public const int DeniedSeconds = 180;
     public const int WaitSeconds = 60;
     public const int OpenSeconds = 60;
-    // distinct askers waiting on one person at once; past this the rest are held back
+    // distinct askers waiting on one user at once, past this the rest get held back
     public const int MaxOpenAsks = 3;
     private const int AskGapSeconds = 10;
-    // an ask nobody answered stops reading as pending after this, whatever happened to it
     private const int PendingSeconds = OpenSeconds + 30;
     private const int MaxRecordChars = RecordDepth * 64;
     private const int MaxAsksChars = AskDepth * 48;
@@ -74,14 +53,13 @@ public static class SessionEditConsent
         set => s_prompter = value;
     }
 
-    // Raised on a world's own thread when either record changed: screens showing who may edit whom look again.
+    // fires on the worlds thread when either record changes so edit-permission screens refresh
     public static event Action<World, User>? Changed;
 
     public static long Now() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
     private static ulong IdOf(User user) => user.ReferenceID.RawValue;
 
-    // RECORDS
 
     private readonly record struct Reply(char Kind, ulong Id, long Until, int Number);
 
@@ -135,10 +113,7 @@ public static class SessionEditConsent
         return asks;
     }
 
-    // THE GATE'S QUESTION
-    //
-    // Asked on every refused-looking write into someone else, on whatever thread validates it, so the parsed record
-    // is kept per person and swapped whole when the text changes.
+    // replace parsed consent records atomically because validation reads them from multiple threads - xlinka
     private sealed class Parsed
     {
         public readonly string Text;
@@ -188,26 +163,24 @@ public static class SessionEditConsent
 
     public static bool Allows(User? owner, User? actor) => actor != null && Allows(owner, IdOf(actor));
 
-    // The person whose body a slot is part of, when that is not viewer: their body, their worn avatar, what they hold.
     public static User? PersonOf(Slot? slot, User? viewer)
     {
         var person = slot?.ActiveUserRoot?.ActiveUser;
         return person == null || person.IsDestroyed || ReferenceEquals(person, viewer) ? null : person;
     }
 
-    // Whether viewer may not change slot because it is part of somebody who has not said yes to them. A person's
-    // root slot itself stays theirs even with a yes.
+    // slot is part of a user without consent for viewer
     public static bool Refuses(Slot? slot, User? viewer)
     {
         var person = PersonOf(slot, viewer);
         if (person == null)
             return false;
-        return ReferenceEquals(slot, person.Root?.Slot) || viewer == null || !Allows(person, viewer);
+        return viewer == null || !Allows(person, viewer);
     }
 
     // THE ASKER'S SIDE
 
-    // Where asker stands with owner, read off both records the same way on every machine.
+    // askers state with owner read off both records, same result on every machine
     public static EditAskState StateOf(User? asker, User? owner)
     {
         if (asker == null || owner == null || asker.IsDestroyed || owner.IsDestroyed || ReferenceEquals(asker, owner))
@@ -234,7 +207,7 @@ public static class SessionEditConsent
         }
         if (latest is not { } open || open.Number <= (answer?.Number ?? 0) || now - open.At > PendingSeconds)
             return EditAskState.None;
-        // asked while a no or a wait still stood: that ask was never put to them
+        // opened while a no or a wait still stood so its never put to this user
         if (answer is { } old && open.At < old.Until)
             return EditAskState.None;
         return EditAskState.Pending;
@@ -242,7 +215,7 @@ public static class SessionEditConsent
 
     public static EditAskState StateOf(World? world, User? owner) => StateOf(world?.LocalUser, owner);
 
-    // Seconds until a no or a wait runs out, 0 when none stands.
+    // seconds until a deny or wait expires, 0 when none
     public static long SecondsLeft(User? asker, User? owner)
     {
         if (asker == null || owner == null)
@@ -257,8 +230,7 @@ public static class SessionEditConsent
         return 0;
     }
 
-    // Puts an ask for owner on this machine's own record. Call on the world's own update. False when this user may not
-    // ask now: it is their own body, the answer is already yes, an ask is open, or a no or a wait still stands.
+    // call on the world's own update
     public static bool Ask(World? world, User? owner)
     {
         var me = world?.LocalUser;
@@ -281,10 +253,7 @@ public static class SessionEditConsent
         return true;
     }
 
-    // THE PERSON'S SIDE
 
-    // What this machine keeps per session world: as the person asked, who has an ask up and what was last seen of each
-    // asker's record; as the asker, how each person stood last time, so an answer is told once.
     private sealed class Side
     {
         public readonly Dictionary<ulong, int> LastSeen = new();
@@ -297,7 +266,6 @@ public static class SessionEditConsent
 
     private static Side SideOf(World world) => Sides.GetValue(world, static _ => new Side());
 
-    // Who is waiting on this machine's user for an answer, oldest first.
     public static IReadOnlyList<User> PendingAskers(World? world)
     {
         var list = new List<User>();
@@ -308,7 +276,6 @@ public static class SessionEditConsent
         return list;
     }
 
-    // The people this person said yes to who are still here.
     public static List<User> GrantedBy(User? owner)
     {
         var list = new List<User>();
@@ -342,7 +309,7 @@ public static class SessionEditConsent
         var world = owner?.World;
         if (world == null || world.IsDestroyed || world.IsDisposed || world.IsUserspace)
             return;
-        // A yes taken back takes with it the drives and scripts that leaned on it.
+        // revoking a grant also drops the drives and scripts that relied on it
         world.DataModelPermissions?.RightsChanged();
         world.RunSynchronously(() =>
         {
@@ -353,7 +320,6 @@ public static class SessionEditConsent
         });
     }
 
-    // Every new ask on asker's record that names this machine's user, held to the spam rules and put to them.
     private static void TakeAsks(World world, User asker)
     {
         var me = world.LocalUser;
@@ -385,7 +351,6 @@ public static class SessionEditConsent
             return;
         foreach (var line in ReadAnswers(me.EditGrants.Value))
         {
-            // a no or a wait still stands: the ask is not put to them, and the asker already reads why
             if (line.Id == them && line.Kind != 'g' && line.Until > now)
                 return;
         }
@@ -405,7 +370,7 @@ public static class SessionEditConsent
         Prompter.Show(world, asker);
     }
 
-    // This machine's user answers asker. Call on the world's own update.
+    // call on the world's own update
     public static bool Answer(World? world, User? asker, bool allow, bool remember = false)
     {
         var me = world?.LocalUser;
@@ -422,7 +387,6 @@ public static class SessionEditConsent
         return true;
     }
 
-    // The ask went unanswered: closed without a choice, or up too long.
     public static void Unanswered(World? world, User? asker)
     {
         var me = world?.LocalUser;
@@ -434,7 +398,6 @@ public static class SessionEditConsent
         Put(world, me, IdOf(asker), 'w', Now() + WaitSeconds, number);
     }
 
-    // This machine's user takes their yes to grantee back.
     public static bool Revoke(World? world, User? grantee)
     {
         var me = world?.LocalUser;
@@ -445,8 +408,7 @@ public static class SessionEditConsent
         return true;
     }
 
-    // Signing out or switching accounts stops restored grants without deleting the former account's
-    // remembered choices. The next owner of this device session starts with their own choices. -xlinka
+    // sign-out or account switch stops restored grants but keeps the former accounts remembered choices -xlinka
     internal static void RevokeRememberedSession(World world, User grantee)
     {
         var me = world.LocalUser;
@@ -483,8 +445,6 @@ public static class SessionEditConsent
         return number;
     }
 
-    // Rewrites this machine's own record with one answer for id in place of any it had, dropping waits that ran out
-    // and yeses to people who are gone.
     private static void Put(World world, User me, ulong id, char kind, long until, int number)
     {
         if (!ReferenceEquals(me, world.LocalUser))
@@ -520,8 +480,6 @@ public static class SessionEditConsent
         return ids;
     }
 
-    // Twice a second on every machine in a session: asks up too long go unanswered, asks from people who left are
-    // taken down, and this user's yeses to people who left come off the record.
     internal static void Upkeep(World world)
     {
         var me = world.LocalUser;
@@ -566,7 +524,6 @@ public static class SessionEditConsent
         }
     }
 
-    // On the asker's machine: an answer from owner came in, or a yes went away.
     private static void TellAsker(World world, User owner)
     {
         var me = world.LocalUser;

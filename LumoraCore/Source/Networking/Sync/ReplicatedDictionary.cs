@@ -9,8 +9,7 @@ using Lumora.Core;
 
 namespace Lumora.Core.Networking.Sync;
 
-// Decode CREATES elements: a client receiving a FullBatch gets the slots, users and the rest it
-// doesn't have yet built here.
+// Decode CREATES elements, a client's FullBatch builds the slots, users etc it doesn't have yet here
 public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumerable<KeyValuePair<TKey, TValue>>
     where TKey : notnull
     where TValue : class, IWorldElement
@@ -87,26 +86,23 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
 
     protected abstract void EncodeKey(BinaryWriter writer, TKey key);
 
-    // May write nothing: the slot collection's slot data travels separately.
+    // may write nothing, the slot collection's slot data goes separately
     protected abstract void EncodeElement(BinaryWriter writer, TValue element);
 
     protected abstract TKey DecodeKey(BinaryReader reader);
 
-    // Builds a new element, not just reads one. When construction needs the key, override
-    // CreateElementWithKey instead.
+    // builds a new element, not only reads one. override CreateElementWithKey when construction needs the key
     protected abstract TValue DecodeElement(BinaryReader reader);
 
-    // For elements built around their key, like a User taking its RefID in the constructor.
     protected virtual TValue CreateElementWithKey(TKey key, BinaryReader reader)
     {
         return DecodeElement(reader);
     }
 
-    // Reads past the payload of an element that already exists. A derived class that writes a payload
-    // must override it, or the stream falls out of step.
+    // skips the payload of an existing element. override it if the derived class writes one or the stream fucking desyncs
     protected virtual void SkipElement(BinaryReader reader)
     {
-        // Default is no-op because some replicators encode no element data.
+        // no-op, some replicators encode no element data
     }
 
     #endregion
@@ -123,14 +119,12 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
         return InternalRemove(key, sync: true, triggerChanged: true);
     }
 
-    // A removal this peer applies without sending: the effect of a destroy every peer applies from the
-    // same records, where sending it again would only echo.
+    // local-only removal, for a destroy every peer applies from the same records. sending it would only echo
     internal bool RemoveWithoutSync(TKey key)
     {
         return InternalRemove(key, sync: false, triggerChanged: true);
     }
 
-    // Whether the current actor may remove this key, asked the way Remove asks it, without removing.
     internal bool MayRemove(TKey key)
     {
         return AuthorizeDataModelMutation(
@@ -140,8 +134,6 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
             throwOnError: false);
     }
 
-    // The same, asked quietly: for an offer drawn before anyone presses it, or (unscoped) whether that actor
-    // could remove the key itself with no scope open on this thread.
     internal bool MayRemoveQuietly(TKey key, User? actor = null, bool unscoped = false)
     {
         return AllowsDataModelMutation(
@@ -152,7 +144,6 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
             unscoped);
     }
 
-    // Who sent the removals being decoded right now; null outside that, and for removals of this peer's own.
     protected User? RemovalSender { get; private set; }
 
     internal User? DecodingRemovalSender => RemovalSender;
@@ -218,7 +209,8 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
         _cachedLastKey = key;
         _cachedLastValue = element;
 
-        if (!IsInInitPhase && sync)
+        // a local collection never sends, so what came and went was only ever piling up on it -xlinka
+        if (!IsInInitPhase && sync && !IsLocalElement)
         {
             _pendingAdditions.Add(new AdditionRecord
             {
@@ -255,7 +247,9 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
                 _cachedLastValue = null!;
             }
 
-            if (sync)
+            // same, and on a pack every dying card slot got a fresh list here that each young collection then scanned,
+            // a quarter second stop by the end of a table's teardown -xlinka
+            if (sync && !IsLocalElement)
             {
                 _pendingRemovals.Add(key);
                 InvalidateSyncElement();
@@ -287,7 +281,6 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
 
     protected override void InternalEncodeFull(BinaryWriter writer, BinaryMessageBatch outboundMessage)
     {
-        // Write count using 7-bit encoding for efficiency
         writer.Write7BitEncoded((ulong)_elements.Count);
 
         foreach (var kvp in _elements)
@@ -303,7 +296,7 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
 
         Lumora.Core.Logging.Logger.Debug($"ReplicatedDictionary<{typeof(TKey).Name},{typeof(TValue).Name}>.DecodeFull: count={count}");
 
-        // Signal batch decode start - prevents premature parent fallbacks and init
+        // batch decode start, stops early parent fallbacks and init
         var refController = World?.ReferenceController;
         refController?.BeginBatchDecode();
 
@@ -313,18 +306,15 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
             {
                 TKey key = DecodeKey(reader);
 
-                // Check if already in our elements - skip creation
                 if (_elements.ContainsKey(key))
                 {
                     SkipElement(reader);
                     continue;
                 }
 
-                // Check if already registered in world (e.g., local user from JoinGrant)
-                // This prevents RefID collision when FullBatch contains elements we already created
+                // already registered in the world, eg local user from JoinGrant, creating it again collides RefIDs
                 if (key is RefID refId && refController?.ContainsObject(refId) == true)
                 {
-                    // Get existing element and add to our tracking
                     var existing = refController.GetObjectOrNull(refId);
                     if (existing is TValue existingElement)
                     {
@@ -334,7 +324,6 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
                     }
                 }
 
-                // Only create if not already registered
                 TValue element = CreateElementWithKey(key, reader);
                 if (element != null)
                 {
@@ -344,14 +333,13 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
         }
         finally
         {
-            // Signal batch decode end - allows deferred initialization to proceed
+            // batch decode end, deferred init runs from here
             refController?.EndBatchDecode();
         }
     }
 
     protected override void InternalEncodeDelta(BinaryWriter writer, BinaryMessageBatch outboundMessage)
     {
-        // Encode additions
         writer.Write7BitEncoded((ulong)_pendingAdditions.Count);
         foreach (var addition in _pendingAdditions)
         {
@@ -360,7 +348,6 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
             EncodeElement(writer, addition.Value);
         }
 
-        // Encode removals
         writer.Write7BitEncoded((ulong)_pendingRemovals.Count);
         foreach (var key in _pendingRemovals)
         {
@@ -370,21 +357,19 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
 
     protected override void InternalDecodeDelta(BinaryReader reader, BinaryMessageBatch inboundMessage)
     {
-        // Decode additions
         uint addCount = (uint)reader.Read7BitEncoded();
         for (int i = 0; i < addCount; i++)
         {
             bool isNewlyCreated = reader.ReadBoolean();
             TKey key = DecodeKey(reader);
 
-            // Check if already in our elements - skip creation
             if (_elements.ContainsKey(key))
             {
                 SkipElement(reader);
                 continue;
             }
 
-            // Check if already registered in world (e.g., local user from JoinGrant)
+            // already registered in the world, eg local user from JoinGrant
             if (key is RefID refId && World?.ReferenceController?.ContainsObject(refId) == true)
             {
                 var existing = World.ReferenceController.GetObjectOrNull(refId);
@@ -396,7 +381,6 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
                 }
             }
 
-            // Only create if not already registered
             TValue element = CreateElementWithKey(key, reader);
             if (element != null)
             {
@@ -404,7 +388,6 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
             }
         }
 
-        // Decode removals
         uint removeCount = (uint)reader.Read7BitEncoded();
         RemovalSender = inboundMessage?.SenderUser;
         try

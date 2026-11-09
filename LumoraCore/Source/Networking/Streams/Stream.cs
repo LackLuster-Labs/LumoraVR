@@ -7,8 +7,6 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Networking.Streams;
 
-// Base class for all network streams. Streams provide high-frequency, unreliable data synchronization.
-// Derives from Worker, so sync members wire automatically; the payload itself rides Encode/Decode. -xlinka
 public abstract class Stream : Worker, IStream
 {
     protected readonly Sync<bool> _active = new();
@@ -50,8 +48,6 @@ public abstract class Stream : Worker, IStream
         }
     }
 
-    // Name of this stream. Replicates, so every peer agrees - this is what name-based lookup
-    // (User.GetStreamOrAdd) keys on, e.g. a per-user "Voice" stream. -xlinka
     public string Name
     {
         get => _name.Value;
@@ -64,13 +60,13 @@ public abstract class Stream : Worker, IStream
 
     public bool IsImplicit => Period != 0;
 
-    // In sync ticks.
+    // sync ticks
     public abstract uint Period { get; }
 
     public abstract uint Phase { get; }
 
-    // Initialize this stream with its owning user via the standard worker pipeline (which wires every
-    // sync member), then OnInit, then ends the init phase. Called inside User.OnStreamAdded's allocation block. -xlinka
+    // worker pipeline wires every sync member, then OnInit, then the init phase ends. runs inside
+    // User.OnStreamAdded's allocation block -xlinka
     internal void Initialize(User user)
     {
         Owner = user;
@@ -79,7 +75,7 @@ public abstract class Stream : Worker, IStream
         EndInitializationStageForMembers();
     }
 
-    // No ownership checks, for setup during user init. Runs after Initialize, so the members are already wired.
+    // no ownership checks, for setup during user init. after Initialize so members are wired
     internal void InitializeDefaults(bool active, string groupName)
     {
         _active.SetValueSilently(active, change: false);
@@ -93,13 +89,12 @@ public abstract class Stream : Worker, IStream
             _groupAssigned = true;
         }
 
-        // Silent, so no ownership check and no change handlers, but still sent: a peer already in the
-        // session meets this stream by delta and drops the data of an inactive one. -xlinka
+        // silent, no ownership check, no change handlers, but still sent. a peer already in the session gets this
+        // stream by delta and drops data from an inactive one -xlinka
         _active.InvalidateSyncElement();
         _group.InvalidateSyncElement();
     }
 
-    // Group reassignment rides the worker's member-change hook now, not a manual _group.Changed sub. -xlinka
     protected override void SyncMemberChanged(IChangeable member)
     {
         if (member != _group)
@@ -141,27 +136,22 @@ public abstract class Stream : Worker, IStream
 
     public abstract void Decode(BinaryReader reader, StreamMessage message);
 
-    // Every frame.
+    // every frame
     public virtual void Update()
     {
     }
 
-    // Members are wired by now; their init phase has not ended yet.
+    // members are wired, their init phase hasn't ended yet
     protected virtual void OnInit()
     {
     }
-
-    // NOTE: there is no off-world-thread codec seam here. SyncController encodes/decodes streams
-    // synchronously on the sync thread. An earlier async-encode/decode scaffold lived here but was never
-    // wired into the send/receive path, so it was removed to avoid implying a capability that didn't
-    // exist. A real heavy codec (e.g. voice) would add that seam together with the codec itself. -xlinka
 
     public override string ParentHierarchyToString() => $"Stream:{GetType().Name}@{Owner?.UserName?.Value ?? "?"}";
 
     public override void Dispose()
     {
-        // A removed stream must leave its send group before its fields are disposed. Otherwise the
-        // sender keeps encoding its dead RefID and receivers cannot decode the rest of that group.
+        // leave the send group before the fields dispose or the sender keeps encoding a dead RefID and receivers
+        // cant decode the rest of the bloody group
         Owner?.StreamGroupManager?.RemoveStream(this);
         Owner = null!;
         base.Dispose();

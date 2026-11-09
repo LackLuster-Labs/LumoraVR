@@ -9,26 +9,9 @@ using Lumora.Nexus.Transport;
 
 namespace Lumora.Core.Networking.Sync;
 
-// Sibling of StreamMessage but skips its per-tick
-// gather/batch/copy pipeline:
-//   - Encode writes once into a single right-sized byte[].
-//   - Decode reads the payload into a pooled buffer; receivers
-//     either consume it during the dispatch callback or copy it into their own
-//     storage before the message is disposed (which returns the buffer to the
-//     pool).
-//
-// Dispatch flows through the same authority/sender-validation path as
-// StreamMessage, so the sender-identity check (issue #80) applies here too.
-//
-// Wire format (the leading MessageType byte and sender state
-// version / sync tick are written by this class' Encode and
-// consumed by Decode before this class' Decode runs):
-//
-//   UserID         varint   claimed origin (validated against sender connection)
-//   StreamRefID    u64      routes to a per-user stream consumer
-//   Sequence       u16      caller-managed; useful for jitter buffers
-//   PayloadLength  varint   capped at NetworkLimits.MaxRawFrameBytes
-//   Payload        bytes
+// receivers consume the pooled payload during dispatch or copy it, dispose returns the buffer to the pool
+// wire: UserID varint (validated against sender connection), StreamRefID u64, Sequence u16 (caller-managed),
+// PayloadLength varint (capped at NetworkLimits.MaxRawFrameBytes), Payload bytes
 public class RawFrameMessage : SyncMessage
 {
     public override MessageType MessageType => Networking.Sync.MessageType.RawFrame;
@@ -38,14 +21,14 @@ public class RawFrameMessage : SyncMessage
 
     public RefID StreamRefID { get; set; }
 
-    // Caller-managed; the framework does not interpret it.
+    // caller-managed, never interpreted here
     public ushort Sequence { get; set; }
 
     private byte[] _payloadBuffer = null!;
     private int _payloadLength;
     private bool _payloadPooled;
 
-    // Valid only until Dispose.
+    // valid only until Dispose
     public ReadOnlyMemory<byte> Payload => new(_payloadBuffer, 0, _payloadLength);
 
     public int PayloadLength => _payloadLength;
@@ -55,7 +38,7 @@ public class RawFrameMessage : SyncMessage
     {
     }
 
-    // Copies; the caller's span can be reused after this returns.
+    // copies, the caller can reuse the span after this returns
     public void SetPayload(ReadOnlySpan<byte> source)
     {
         if (source.Length > NetworkLimits.MaxRawFrameBytes)
@@ -76,9 +59,26 @@ public class RawFrameMessage : SyncMessage
         source.CopyTo(_payloadBuffer);
     }
 
+    // straight into the encode thread's stream, a screen cast sends a thousand of these a second
+    public override int EncodeInto(MemoryStream output, BinaryWriter writer)
+    {
+        output.SetLength(0);
+        writer.Write((byte)MessageType);
+        writer.Write7BitEncoded(SenderStateVersion);
+        writer.Write7BitEncoded(SenderSyncTick);
+        writer.Write7BitEncoded(UserID);
+        writer.Write((ulong)StreamRefID);
+        writer.Write(Sequence);
+        writer.Write7BitEncoded((ulong)_payloadLength);
+        if (_payloadLength > 0)
+            writer.Write(_payloadBuffer, 0, _payloadLength);
+        writer.Flush();
+        return (int)output.Length;
+    }
+
     public override byte[] Encode()
     {
-        // Upper bound: type(1) + 3xvarint64(10) + RefID(8) + seq(2) + payloadLen varint(10).
+        // upper bound = type(1) + 3xvarint64(10) + RefID(8) + seq(2) + payloadLen varint(10)
         const int HeaderUpperBound = 1 + 10 + 10 + 10 + 8 + 2 + 10;
         int upper = HeaderUpperBound + _payloadLength;
         var buf = new byte[upper];
@@ -144,7 +144,7 @@ public class RawFrameMessage : SyncMessage
         return msg;
     }
 
-    // The clone owns its own non-pooled payload copy.
+    // clone gets its own non-pooled payload copy
     public RawFrameMessage CloneForRelay()
     {
         var clone = new RawFrameMessage(SenderStateVersion, SenderSyncTick)

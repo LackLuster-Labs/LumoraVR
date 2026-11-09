@@ -55,7 +55,7 @@ public static class SyncMemberDiscovery
         return syncMembers;
     }
 
-    // Each sync member gets its own RefID from the world's ReferenceController.
+    // each sync member gets its own RefID from the world's ReferenceController
     public static List<ISyncMember> DiscoverAndInitializeSyncMembers(object target, World world, IWorldElement parent)
     {
         var syncMembers = new List<ISyncMember>();
@@ -134,7 +134,7 @@ public static class SyncMemberDiscovery
 
                         HookUpChangedEvent(syncMember, parent);
 
-                        // Only add if not already in the list (avoid duplicates from backing fields)
+                        // backing fields can surface the same member twice
                         if (!syncMembers.Contains(syncMember))
                         {
                             syncMembers.Add(syncMember);
@@ -188,7 +188,7 @@ public static class SyncMemberDiscovery
         return dirty;
     }
 
-    // Called after successful sync.
+    // after a successful sync
     public static void ClearDirtyFlags(List<ISyncMember> members)
     {
         foreach (var member in members)
@@ -207,7 +207,6 @@ public static class SyncMemberDiscovery
 
     private static void HookUpChangedEvent(ISyncMember syncMember, IWorldElement parent)
     {
-        // Only hook if the sync member is IChangeable and parent is a Component
         if (syncMember is IChangeable changeable && parent is Component component)
         {
             changeable.Changed += (member) =>

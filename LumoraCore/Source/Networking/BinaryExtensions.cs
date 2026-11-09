@@ -7,14 +7,8 @@ using Lumora.Core;
 
 namespace Lumora.Core.Networking;
 
-/// <summary>
-/// Extensions for BinaryReader/Writer to support 7-bit encoded values
-/// </summary>
 public static class BinaryExtensions
 {
-    /// <summary>
-    /// Write a ulong value using 7-bit encoding (variable length)
-    /// </summary>
     public static void Write7BitEncoded(this BinaryWriter writer, ulong value)
     {
         while (value >= 0x80)
@@ -25,9 +19,6 @@ public static class BinaryExtensions
         writer.Write((byte)value);
     }
 
-    /// <summary>
-    /// Read a ulong value using 7-bit encoding (variable length)
-    /// </summary>
     public static ulong Read7BitEncoded(this BinaryReader reader)
     {
         ulong result = 0;
@@ -48,47 +39,28 @@ public static class BinaryExtensions
         return result;
     }
 
-    /// <summary>
-    /// Alias for Read7BitEncoded for compatibility
-    /// </summary>
     public static ulong Read7BitEncodedUInt64(this BinaryReader reader)
     {
         return reader.Read7BitEncoded();
     }
 
-    /// <summary>
-    /// Write a RefID to binary stream
-    /// </summary>
     public static void WriteRefID(this BinaryWriter writer, RefID refID)
     {
         writer.Write((ulong)refID);
     }
 
-    /// <summary>
-    /// Read a RefID from binary stream
-    /// </summary>
     public static RefID ReadRefID(this BinaryReader reader)
     {
         return new RefID(reader.ReadUInt64());
     }
 
-    /// <summary>
-    /// Read a length-prefixed byte array (Int32 prefix) from peer-controlled input.
-    /// Throws InvalidDataException if the declared length is negative or exceeds
-    /// <paramref name="maxBytes"/>. Use this on every untrusted ReadInt32-then-ReadBytes
-    /// pattern in network decoders to prevent OOM-via-huge-length DoS.
-    /// </summary>
+    // use on every untrusted ReadInt32-then-ReadBytes in network decoders, a huge declared length is an OOM DoS
     public static byte[] ReadBoundedBytesInt32(this BinaryReader reader, int maxBytes)
     {
         int length = reader.ReadInt32();
         return ReadBoundedBytesCore(reader, length, maxBytes);
     }
 
-    /// <summary>
-    /// Read a length-prefixed byte array (7-bit-encoded prefix) from peer-controlled input.
-    /// Throws InvalidDataException if the declared length is negative or exceeds
-    /// <paramref name="maxBytes"/>.
-    /// </summary>
     public static byte[] ReadBoundedBytes7Bit(this BinaryReader reader, int maxBytes)
     {
         ulong length = reader.Read7BitEncoded();
@@ -97,11 +69,7 @@ public static class BinaryExtensions
         return ReadBoundedBytesCore(reader, (int)length, maxBytes);
     }
 
-    /// <summary>
-    /// Read exactly <paramref name="length"/> bytes after validating against <paramref name="maxBytes"/>.
-    /// Use this when the length has already been read from the stream. Throws on bound
-    /// violations and on short reads (peer claimed N bytes but stream had fewer).
-    /// </summary>
+    // throws on bound violations and short reads
     public static byte[] ReadBoundedBytes(this BinaryReader reader, int length, int maxBytes)
     {
         return ReadBoundedBytesCore(reader, length, maxBytes);
@@ -122,12 +90,7 @@ public static class BinaryExtensions
         return buffer;
     }
 
-    /// <summary>
-    /// Read a length-prefixed string written by <see cref="BinaryWriter.Write(string)"/>
-    /// with a hard byte-length cap. The wire format is a 7-bit-encoded byte count
-    /// followed by UTF-8 bytes; this matches what BinaryReader.ReadString consumes
-    /// but refuses to allocate when the peer declares more than <paramref name="maxBytes"/>.
-    /// </summary>
+    // 7-bit byte count then UTF-8, same as BinaryReader.ReadString, but refuses to allocate past maxBytes
     public static string ReadBoundedString(this BinaryReader reader, int maxBytes)
     {
         var bytes = reader.ReadBoundedBytes7Bit(maxBytes);

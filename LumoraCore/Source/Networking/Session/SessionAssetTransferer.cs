@@ -16,52 +16,10 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Networking.Session;
 
-// Handles peer-to-peer asset transfer over the control message channel.
-//
-// Protocol:
-//   Client -> AssetRequest(uri) -> Host/Owner
-//   Host -> AssetTransmissionStart(id, uri, totalBytes, format, totalBytes64) -> Client
-//   Client -> AssetNextChunkRequest(id, -1) -> Host   (ready for chunks)
-//   Host -> AssetChunk(id, offset, data, offset64) as many as the link's window holds -> Client
-//   Client -> AssetNextChunkRequest(id, offset64) for every chunk that lands -> Host
-//   ...until done...
-//   Host -> AssetNotAvailable(uri) -> Client  (if it can't serve the file)
-//
-// Host relay: a client always asks the host for an asset, but the host might not own it - another
-// peer may have imported it (its URI carries that peer's machine id). When the host can't serve a
-// local:// asset from its own store, instead of giving up it forwards the request to the owning peer,
-// receives the bytes, and streams them on to the original requester. Several requesters waiting on the
-// same asset are coalesced onto one fetch. This is what lets "B imports content, C joins" work when
-// the host is neither B nor C.
-//
-// Nothing here waits on an answer forever. A receiver that goes quiet holds only its own slots, and
-// the sender retries until it answers again; a requester that hears nothing asks again,
-// and the sender folds a repeated ask into the job it already has. The first three-player session
-// over Steam sat at four uploads of 0 B for good: one guest stopped answering, the pool of four
-// slots was shared by everyone, and the least-recently-served pick kept handing that guest every
-// slot that came free until it held all four and nobody else got a byte. -xlinka
-//
-// Files go from disk to the wire and from the wire to disk a chunk at a time, so neither end holds a
-// whole file, and sizes and offsets are 64-bit. Both travel twice: the 32-bit fields a build without
-// them reads, then the 64-bit ones after everything such a build looks at, so either build reads the
-// other's messages. A file over 2 GB is only ever sent to a build that reads the wide fields, because
-// an older one refuses anything over its own cap well before that. -xlinka
-//
-// A receiver on this build names the chunk each ack answers and takes chunks in any order, so the sender
-// spreads its chunks over the transport's bulk lanes. A build before that asks once per chunk with no
-// offset, one ask fewer than it gets chunks, and needs them in order: it gets them in order on the
-// background channel. -xlinka
-//
-// Each active file gets a share of the peer's window, capped by its own fixed limit. This used to steer its own
-// window off round trips and receiver hold times, stacked on top of the transport, which already paces
-// every link and keeps bulk under voice, poses and world changes. The two read each other's queues as
-// congestion: a receiver busy loading or a link carrying an avatar shrank the window to two chunks and a
-// big file crawled or sat at 0 % until the stall timer started it over. Now the transport alone decides
-// what crosses the link, and this only keeps enough out to fill it. -xlinka
-//
-// None of it runs on a world thread or under the data model lock. Messages are handled on this
-// transferer's own thread, files are read and written on the disk threads, and answers to whoever
-// asked go out through the thread pool. -xlinka
+// Request -> Start -> NextChunk(-1) -> acknowledged chunk windows; unservable assets return AssetNotAvailable
+// deduplicate requests and relay missing assets once; bound waits and each quiet receiver's occupied slots
+// append 64-bit sizes after legacy fields and send files over 2 GB only to wide-capable peers
+// run outside the world thread and model lock - xlinka
 public class SessionAssetTransferer : IDisposable
 {
 
@@ -76,20 +34,19 @@ public class SessionAssetTransferer : IDisposable
         public override int GetHashCode() => HashCode.Combine(Connection, ID);
     }
 
-    // A chunk goes onto the wire as one burst, and live data sent behind it waits for all of it at a thin
-    // link's bottleneck: 64 KB is 21 ms at 3 MB/s, 32 KB half that. -xlinka
+    // a chunk goes out as one burst and live data behind it waits for the whole thing at a thin links bottleneck
+    // 64 KB is 21 ms at 3 MB/s, 32 KB half that -xlinka
     private const int ChunkSize = 32 * 1024;
     private const int MaxReceiveRuns = 4096;
-    // Out and not acked yet, per file and per peer. 64 chunks is 2 MB, 20 MB/s on a 100 ms path for one file;
-    // a peer's whole window covers a fast long link with several files going. -xlinka
+    // unacked bytes per file and per peer. 64 chunks is 2 MB, 20 MB/s on a 100 ms path for one file
+    // a peers whole window covers a fast long link with several files going -xlinka
     private const long JobWindow = 64L * ChunkSize;
     private const long PeerWindow = 16L * 1024 * 1024;
-    // Read ahead of the window, one disk read at a time per file.
+    // read ahead of the window, one disk read at a time per file
     private const int ReadAheadChunks = 16;
-    // Chunks one disk write takes from a file's backlog.
+    // chunks per disk write from a file's backlog
     private const int WriteBatchChunks = 32;
 
-    // Outbound (we are sending)
 
     private sealed class FileTransmitJob : IDisposable
     {
@@ -112,7 +69,7 @@ public class SessionAssetTransferer : IDisposable
         public bool Reading;
         public bool Busy => Loading || Reading;
         public int Generation;
-        // Chunks read and waiting for room in the window, in file order from SentBytes on.
+        // chunks read and waiting for window room, file order from SentBytes on
         public readonly Queue<ControlMessage> Prepared = new();
         public long ReadTo;
 
@@ -133,13 +90,11 @@ public class SessionAssetTransferer : IDisposable
                 stale.Dispose();
         }
 
-        // When the receiver last asked for a chunk, or the start last went out, and how many starts
-        // have gone. Read by the stall sweep.
         public double LastHeard;
         public int Starts;
         public double StartSentAt;
 
-        // When the oldest chunk still waiting for its ack went out, or 0 with none out.
+        // send time of the oldest unacked chunk, 0 with none out
         public double OldestOut()
         {
             double oldest = 0;
@@ -151,13 +106,11 @@ public class SessionAssetTransferer : IDisposable
             return oldest;
         }
 
-        // The receiver asked for this start's first chunk, and whether it acks each chunk by offset and
-        // takes them in any order.
         public bool Ready;
         public bool Lanes;
 
-        // Chunks out and not acked yet, with when each went: by offset for a receiver that names them, in
-        // order for one that does not. The last chunk to an older receiver is not here, as it never acks it.
+        // unacked chunks, by offset for a receiver that names offsets, in order otherwise
+        // last chunk to an older receiver isnt tracked cos it never gets acked
         private readonly Dictionary<long, (double At, int Size)> _byOffset = new();
         private readonly Queue<(double At, int Size)> _inOrder = new();
         public long OutBytes { get; private set; }
@@ -172,7 +125,6 @@ public class SessionAssetTransferer : IDisposable
             OutBytes += size;
         }
 
-        // The chunk an ack answers; a size of zero when it answers nothing still out.
         public (double At, int Size) Acked(long? offset)
         {
             (double At, int Size) hit;
@@ -204,10 +156,7 @@ public class SessionAssetTransferer : IDisposable
             ID = id;
             AssetUri = assetUri;
             _filePath = filePath;
-            // A local:// URI is a content hash and carries no format. The only machine that still knows
-            // what these bytes are is the one holding the file, and it knows because its record kept the
-            // extension, so send it. Without it the receiver has a nameless blob and every decoder that
-            // dispatches on extension - the mesh decoder above all - has nothing to dispatch on. -xlinka
+            // local:// is a content hash with no format so send the records extension, decoders dispatch on it -xlinka
             var db = Engine.Current?.LocalDB;
             var filed = db?.GetExtension(assetUri.OriginalString);
             _format = !string.IsNullOrEmpty(filed) ? filed! : Path.GetExtension(filePath) ?? string.Empty;
@@ -221,11 +170,10 @@ public class SessionAssetTransferer : IDisposable
             }
         }
 
-        // A queued job holds the path, not the bytes, and a started one reads its file as it goes. Reading
-        // whole files at queue time put every file an avatar has into memory at once, read on the sync
-        // thread under the data model lock in a single cycle, for jobs that would wait minutes for a slot.
-        // A file the store keeps sealed is read through a decrypting stream, a chunk at a time, so the peer
-        // gets exactly the plaintext it always got and the hash in the address still holds. -xlinka
+        // queued job holds the path never the bytes, reading at queue time would run on the sync thread under the
+        // lock
+        // sealed file goes through a decrypting stream a chunk at a time so the peer gets plaintext and the address
+        // hash holds -xlinka
         public bool Load(LocalDB? db)
         {
             if (_source != null)
@@ -258,7 +206,7 @@ public class SessionAssetTransferer : IDisposable
             }
         }
 
-        // A new start defaults to offset zero; a receiver with retained ranges supplies its resume offset.
+        // new start defaults to offset 0, a receiver with retained ranges sends its resume offset
         public ControlMessage Initialize()
         {
             Generation++;
@@ -273,16 +221,14 @@ public class SessionAssetTransferer : IDisposable
             w.Write(ID);
             w.Write(AssetUri.OriginalString);
             w.Write((int)System.Math.Min(TotalBytes, int.MaxValue));
-            // Appended after the fields a build without it wrote, so its reader stops cleanly at the
-            // length and simply gets no format.
+            // appended after the old fields, an older reader stops cleanly at the length and gets no format
             w.Write(_format);
             w.Write(TotalBytes);
             msg.Payload = ms.ToArray();
             return msg;
         }
 
-        // Up to count chunks from offset on, in one pass over the file. Runs on a disk thread, never two at once
-        // for one job.
+        // up to count chunks from offset, one pass over the file. disk thread, never two at once per job
         public List<ControlMessage> ReadChunks(long offset, int count)
         {
             var chunks = new List<ControlMessage>(count);
@@ -332,7 +278,6 @@ public class SessionAssetTransferer : IDisposable
         }
     }
 
-    // Inbound (we are receiving)
 
     private sealed class FileReceiveJob : IDisposable
     {
@@ -342,14 +287,14 @@ public class SessionAssetTransferer : IDisposable
 
         private readonly long _totalSize;
         private long _received;
-        // What has landed, as sorted runs of [start, end). Chunks come in any order: a sender on this build
-        // spreads them over lanes, and a start sent again can have chunks of the one before still on the
-        // way. The address is the content, so the bytes at an offset are the same whichever pass sent them.
+        // sorted runs of [start, end). chunks land in any order, re-sends included
+        // address is the content so bytes at an offset are the same from any pass
         private readonly List<(long Start, long End)> _runs = new();
         private readonly string _tempPath;
         private FileStream? _sink;
-        // With a store to adopt into, the bytes land sealed from the first chunk, under a key that goes into
-        // the store's record with the file. Only a run with no store keeps a plain temp file.
+        // with a store to adopt into bytes land sealed from the first chunk and the key goes into the store record
+        // with the file
+        // only a run with no store keeps a plain temp file
         private Lumora.Nexus.Storage.SealedScatterWriter? _sealed;
         private bool _finished;
 
@@ -365,21 +310,20 @@ public class SessionAssetTransferer : IDisposable
         public bool Writing;
         public bool RestartPending;
 
-        // tempPathFor is handed the sender's declared format so the file we land on disk keeps the
-        // extension the asset actually has. The temp name is what the local database then adopts, and
-        // the extension on that cache file is the only thing an extension-dispatching decoder has to go
-        // on later, so losing it here quietly breaks every load of that asset from then on. -xlinka
+        // tempPathFor gets the declared format cos the local database adopts the temp name and an
+        // extension-dispatching
+        // decoder has only that extension to go on. lose it and every later load of the asset is fucked -xlinka
         public byte[]? SealKey { get; }
 
         public FileReceiveJob(IConnection source, BinaryReader reader, Func<string, string> tempPathFor, bool seal)
         {
             Source = source;
             ID = reader.ReadInt32();
-            // Bound the URI string before constructing Uri (which itself has work to do).
+            // bound the URI string before new Uri does its parsing
             AssetUri = new Uri(reader.ReadBoundedString(NetworkLimits.MaxAssetUriBytes));
             long total = reader.ReadInt32();
 
-            // Absent on a build that predates the format field, which leaves the stream exactly here.
+            // absent from builds before the format field, the stream ends exactly here then
             string? declaredFormat = null;
             if (HasMore(reader))
                 declaredFormat = reader.ReadBoundedString(NetworkLimits.MaxAssetFormatBytes);
@@ -387,8 +331,7 @@ public class SessionAssetTransferer : IDisposable
                 total = reader.ReadInt64();
             Format = SanitizeFormat(declaredFormat);
 
-            // The size is the peer's word, and the file it names is made on our disk as the bytes arrive,
-            // so it is held to a ceiling before anything is opened.
+            // size is peer-supplied and the file gets written to our disk as bytes arrive, cap it before opening anything
             if (total < 0 || total > NetworkLimits.MaxAssetTransferTotalBytes)
                 throw new InvalidDataException($"Asset transfer total size {total} out of bounds (cap {NetworkLimits.MaxAssetTransferTotalBytes}).");
             _totalSize = total;
@@ -413,15 +356,13 @@ public class SessionAssetTransferer : IDisposable
             return stream.CanSeek && stream.Position < stream.Length;
         }
 
-        // Writes the chunk where it goes and returns its offset, for the ack. One wholly here already is a
-        // repeat and passed over.
+        // writes the chunk at its offset and returns the offset for the ack. a chunk already fully here is a repeat, skipped
         public long ApplyChunk(BinaryReader reader)
         {
             long offset = reader.ReadInt32();
             int size = reader.ReadInt32();
 
-            // Bound the chunk size, reject negative offsets, and ensure the chunk lands
-            // inside the pre-declared length.
+            // bound chunk size, reject negative offsets, chunk must land inside the declared length
             if (size < 0 || size > NetworkLimits.MaxAssetChunkBytes)
                 throw new InvalidDataException($"Asset chunk size {size} out of bounds (cap {NetworkLimits.MaxAssetChunkBytes}).");
 
@@ -433,8 +374,8 @@ public class SessionAssetTransferer : IDisposable
 
             if (size == 0 || Covers(offset, offset + size))
                 return offset;
-            // A sender scatters no further than its window, a few hundred runs at most. A peer laying down
-            // slivers to grow the list without end is not sending a file.
+            // a sender scatters no further than its window, a few hundred runs at most
+            // a peer laying slivers to grow the list forever isnt sending a file, its taking the piss
             if (_runs.Count >= MaxReceiveRuns)
                 throw new InvalidDataException($"Asset chunks scattered over more than {MaxReceiveRuns} runs.");
             if (_sealed != null)
@@ -456,7 +397,7 @@ public class SessionAssetTransferer : IDisposable
             return i >= 0 && _runs[i].End >= end;
         }
 
-        // Index of the last run starting at or before `at`, or -1.
+        // index of the last run starting at or before `at`, or -1
         private int RunAtOrBefore(long at)
         {
             int lo = 0, hi = _runs.Count - 1, found = -1;
@@ -488,9 +429,9 @@ public class SessionAssetTransferer : IDisposable
             _received += end - start - had;
         }
 
-        // An ack: the offset of the chunk that landed, or -1 for ready, then how long in microseconds the
-        // chunk sat here between coming off the wire and this going out. A build that predates offsets
-        // reads the id and stops.
+        // ack = offset of the chunk that landed, -1 for ready, then microseconds it sat here between the wire and
+        // this ack
+        // older builds without offsets read the id and stop
         public ControlMessage NextChunkRequest(IConnection target, long offset, int heldMicros = 0)
         {
             var msg = new ControlMessage(ControlMessage.Message.AssetNextChunkRequest);
@@ -523,7 +464,7 @@ public class SessionAssetTransferer : IDisposable
             return _tempPath;
         }
 
-        // A job let go of before it finished takes its partial file with it.
+        // disposing an unfinished job deletes its partial file
         public void Dispose()
         {
             if (_sealed != null)
@@ -543,20 +484,16 @@ public class SessionAssetTransferer : IDisposable
         }
     }
 
-    // Uploads in flight per peer, and in all. Byte budgets are spent on chunks, not on opening files:
-    // charging each large file a megabyte here limited every peer to four active files. A file in flight
-    // costs one start and a small window, so a body of a few hundred small parts goes many at a time.
-    // -xlinka
     private const int MaxTransmitJobsPerPeer = 32;
     private const int MaxTransmitJobs = 128;
 
-    // One peer's uploads: whose turn is next, and how far its acks have got.
     private sealed class PeerSend
     {
         public readonly List<FileTransmitJob> Jobs = new();
         public int Next;
-        // The latest send time of any chunk this peer has acked. Past what a file is waiting on, the link
-        // carried newer data than it, so the file's own chunks or start went missing on the far side.
+        // latest send time of any chunk this peer acked
+        // once its past what a file waits on the link carried newer data, so that files chunks or start got lost on
+        // the far side
         public double AckedSentAt;
 
     }
@@ -571,43 +508,29 @@ public class SessionAssetTransferer : IDisposable
     }
 
     // SENDER STALLS
-    //
-    // A file is only started over when its receiver has said nothing about it for StallSeconds while acking
-    // chunks this machine sent after the ones the file waits on: the link carried newer data, so the far side
-    // lost the job. A fresh start lets it resume. A link that is merely slow or full acks nothing newer, and
-    // starting its files over only put the same chunks on it twice and threw the receiver back to 0 %. A file
-    // that stays lost through MaxStarts starts, or that hears nothing at all for DropSeconds, is let go with
-    // an explicit no, so the slot frees and whoever asked hears why. Fields, not constants, so a test can
-    // shorten them. -xlinka
+    // restart only if silent for StallSeconds while acking newer chunks, a slow or full link acks nothing newer
+    // past MaxStarts or DropSeconds the file gets dropped with an explicit no and the slot frees up -xlinka
     internal static double StallSeconds = 15;
     internal static double DropSeconds = 300;
     private const int MaxStarts = 3;
     private const double OvertakeSlackSeconds = 2;
 
     // REQUESTER RETRIES
-    //
-    // A request that has heard nothing back is asked again after RequestRetrySeconds, doubling to four times
-    // that. A request still waiting its turn at the sender costs one small message per ask. One whose sender
-    // has sent this machine no asset traffic at all for GiveUpSeconds fails, so a load shows an error instead
-    // of a bar at 0 % for the rest of the session; one stuck behind other files from a sender that is
-    // still sending waits its turn. -xlinka
+    // retry after RequestRetrySeconds, doubling to 4x
+    // fail after GiveUpSeconds of no asset traffic from the sender. stuck behind a live senders other files just wait -xlinka
     internal static double RequestRetrySeconds = 10;
     internal static double GiveUpSeconds = 300;
-    // A receive buffer nothing has touched for this long is let go. Anything still wanted is asked for
-    // again by its request and resumes or starts over.
     internal static double ReceiveIdleSeconds = 120;
     private const double SweepIntervalSeconds = 0.5;
 
-    // When each peer last sent this machine a start or a chunk, read by the give-up rule.
+    // last start or chunk time per peer, for the give-up rule
     private readonly Dictionary<IConnection, double> _heardFrom = new();
 
-    // What an incoming asset is called when the sender declared no format, or declared one we refuse.
     private const string UnknownFormat = ".asset";
 
-    // The declared format ends up in a filename, so it is a peer-controlled path fragment and gets no
-    // benefit of the doubt: a leading dot and a short run of ASCII alphanumerics, nothing else. That
-    // rules out separators, "..", drive letters and every unicode lookalike in one pass, and a refusal
-    // costs only the neutral extension plus the decoder's content sniff. -xlinka
+    // peer-controlled path fragment that ends up in a filename so only a leading dot plus a short ASCII alphanumeric
+    // run
+    // a refusal only costs the neutral extension plus the decoders content sniff -xlinka
     private static string SanitizeFormat(string? format)
     {
         if (string.IsNullOrEmpty(format) || format![0] != '.' || format.Length < 2 || format.Length > 12)
@@ -624,26 +547,38 @@ public class SessionAssetTransferer : IDisposable
         return format;
     }
 
-    // How many distinct assets the host fetches from owning peers at once to relay. Past that they wait
-    // their turn rather than being refused: refusing them is what left most of a joiner's avatar grey for
-    // everyone else, one request in eight answered and the rest told the asset did not exist. The queue
-    // behind them is bounded too, against a peer asking for a flood of addresses. -xlinka
+    // distinct assets the host fetches from owners at once. excess queues, refusing would leave a joiners avatar grey
+    // queue is bounded too, a peer could request a flood of addresses -xlinka
     private const int MaxConcurrentRelays = 16;
     private const int MaxQueuedRelays = 8192;
 
-    // Uri.ToString() LOWERCASES the authority, and our machine ids are case-sensitive, so keying a
-    // request on it makes a client-imported asset unfindable while a host-imported one works. That is
-    // the same class of bug that once stopped peer meshes transferring at all; OriginalString is the
-    // spelling the sender actually replicated. -xlinka
+    // Uri.ToString() fucking LOWERCASES the authority and machine ids are case-sensitive, key on OriginalString -xlinka
     private static string UriKey(Uri uri) => uri.OriginalString;
 
     private static double Now => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
 
-    // A derived address (a texture's sidecar or a smaller rung) is asked for on the chance its owner made
-    // it, so a no is routine and not worth a warning.
+    // derived address like a texture sidecar or smaller rung is speculative, a miss is routine so no warning
     private static bool IsDerived(string uriStr) => uriStr.IndexOf('~') >= 0;
 
-    // Holds the completion callback plus an optional per-chunk progress callback for an in-flight fetch. -xlinka
+    // verify bare SHA-256 local asset names before storage, callbacks or relay because aliases share the cached file
+    // derived names contain no source hash to verify - xlinka
+    private static bool HoldsWhatItNames(string uriStr, string path, byte[]? sealKey)
+    {
+        if (!uriStr.StartsWith("local://", StringComparison.Ordinal))
+            return true;
+        var parts = uriStr.Substring(8).Split('/');
+        if (parts.Length < 2 || parts[1].Length != 64)
+            return true;
+        foreach (var c in parts[1])
+        {
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+                return true;
+        }
+        using var stream = AssetFiles.Open(path, sealKey);
+        var actual = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)).ToLowerInvariant();
+        return actual == parts[1];
+    }
+
     private sealed class GatherCallbacks
     {
         public readonly Action<Uri, string> OnGathered;
@@ -656,8 +591,8 @@ public class SessionAssetTransferer : IDisposable
 
         private Task _notifications = Task.CompletedTask;
 
-        // Callbacks run in order for this consumer, outside every transfer lock. A decoder or consumer
-        // that blocks must not stop the other files or sessions. -xlinka
+        // callbacks run in order per consumer outside every transfer lock, a blocking decoder or consumer mustnt
+        // stall other files or sessions -xlinka
         public void Gathered(Uri uri, string path) => Notify(() => OnGathered(uri, path));
         public void Progress(Uri uri, long total, long received)
         {
@@ -675,13 +610,11 @@ public class SessionAssetTransferer : IDisposable
         }
     }
 
-    // One asset we asked a peer for: who we asked, everyone here waiting on it (none when the host only
-    // relays it), and when we last heard anything about it.
     private sealed class PendingFetch
     {
-        // A LIST of waiters, not one. Nine meshes of one avatar routinely resolve to the same asset, and
-        // dropping the second requester's callback left its gather task awaiting a completion that could
-        // never arrive - a permanent hang, not a slow load. Every waiter is answered from the one transfer.
+        // a LIST cos nine meshes of one avatar routinely resolve to the same asset. drop a callback and its gather
+        // task
+        // waits forever, permanent fucking hang. every waiter completes from the one transfer
         public readonly List<GatherCallbacks> Waiters = new();
         public readonly IConnection Target;
         public readonly double Since = Now;
@@ -704,17 +637,14 @@ public class SessionAssetTransferer : IDisposable
     private readonly Dictionary<JobID, FileReceiveJob> _receiveJobs = new();
     private readonly Dictionary<string, PendingFetch> _fetches = new();
 
-    // Pending outbound transfers awaiting an initialize slot. Not a FIFO: RefreshJobs picks the job whose
-    // target connection was served least recently, so one peer flooding requests can't starve another. -xlinka
+    // outbound transfers waiting for an initialize slot. not a FIFO, RefreshJobs picks the least recently served
+    // target so one peer flooding requests cant starve another -xlinka
     private readonly List<FileTransmitJob> _transmitJobsToInitialize = new();
-    // Last-served ordinal per connection; lower = waited longer (absent = never served = -1). -xlinka
+    // last-served ordinal per connection, lower = waited longer, absent = never served = -1 -xlinka
     private readonly Dictionary<IConnection, int> _connectionIndexes = new();
     private int _globalConnectionIndex;
 
-    // uriStr -> the connections waiting for the host to relay that asset to them. The host fetches the
-    // bytes from the owning peer once and fans them out to everyone in the list when they arrive. -xlinka
     private readonly Dictionary<string, List<IConnection>> _pendingRelays = new();
-    // Relays being fetched from their owners now, and the ones waiting for one of those to finish.
     private readonly HashSet<string> _relaysStarted = new();
     private readonly Queue<string> _relayBacklog = new();
 
@@ -723,7 +653,7 @@ public class SessionAssetTransferer : IDisposable
 
     public Session Session { get; }
 
-    // Live transfer counts for diagnostics (the Network debug tab), guarded by the jobs' own lock.
+    // for the Network debug tab, under the jobs' own lock
     public int UploadJobCount { get { lock (_lock) { return _transmitJobs.Count + _transmitJobsToInitialize.Count; } } }
     public int DownloadJobCount { get { lock (_lock) { return _receiveJobs.Count; } } }
     public int PendingAssetRequestCount { get { lock (_lock) { return _fetches.Count; } } }
@@ -747,7 +677,7 @@ public class SessionAssetTransferer : IDisposable
         public float Fraction => Total > 0 ? (float)Transferred / Total : 0f;
     }
 
-    // Safe to call from the render/UI thread.
+    // safe from the render/UI thread
     public List<AssetTransfer> GetActiveTransfers()
     {
         var list = new List<AssetTransfer>();
@@ -761,9 +691,6 @@ public class SessionAssetTransferer : IDisposable
         return list;
     }
 
-    // What this machine is waiting to receive, by address as it was asked for: bytes in so far and the
-    // size, or both zero for one asked for whose first chunk has not come. Into the caller's list, so a
-    // readout asking a few times a second allocates nothing.
     public void CollectDownloads(List<(string Address, long Received, long Total)> into)
     {
         lock (_lock)
@@ -775,12 +702,10 @@ public class SessionAssetTransferer : IDisposable
         }
     }
 
-    // Every transferer of a session this machine is in, newest last. A machine can be in several at once
-    // (its own home is hosted too), and a fetch has to go to the session whose people can answer it.
+    // one per session, newest last. a machine can be in several since its home is hosted too
+    // so a fetch has to go to the session whose peers can serve it
     private static readonly List<SessionAssetTransferer> _live = new();
 
-    // Every machine id seen among this session's people, kept after they leave: an asset whose owner was
-    // here and went is waited on, one whose owner never was is not.
     private readonly HashSet<string> _seenMachines = new();
 
     private void NoteMachines()
@@ -805,7 +730,6 @@ public class SessionAssetTransferer : IDisposable
             return _live.Where(t => t.Session?.World is { IsDisposed: false } && !t.Session.IsDisposed).ToList();
     }
 
-    // Whether a machine owning this local:// address is in any session this machine is in now.
     public static bool IsOwnerPresent(string uri)
     {
         if (!uri.StartsWith("local://", StringComparison.Ordinal))
@@ -836,8 +760,8 @@ public class SessionAssetTransferer : IDisposable
         _worker.Start();
     }
 
-    // One reader preserves start/chunk ordering without tying disk work to a frame or the decode thread.
-    // Ownership of the message passes to this queue, including when the session is closing. -xlinka
+    // one reader keeps start/chunk order without tying disk work to a frame or the decode thread
+    // the queue owns the message from here, also while the session closes -xlinka
     internal void EnqueueMessage(ControlMessage message)
     {
         if (_disposed)
@@ -849,8 +773,7 @@ public class SessionAssetTransferer : IDisposable
         _incomingSignal.Set();
     }
 
-    // Its own thread, not the pool's: an avatar load fills every pool thread with decodes for seconds, and a
-    // chunk or an ack waiting behind them for a thread held the whole link up. -xlinka
+    // own thread not the pool cos an avatar load eats every bloody pool thread for seconds and would stall chunks and acks -xlinka
     private void ProcessIncoming()
     {
         double nextSweep = Now + SweepIntervalSeconds;
@@ -891,8 +814,7 @@ public class SessionAssetTransferer : IDisposable
             left.Dispose();
     }
 
-    // File reads and writes, on threads of their own for the same reason. Two, so one file on a stalled disk
-    // does not stop the others. Shared by every session's transferer. -xlinka
+    // use two dedicated disk threads so one stalled file cannot block all session transfers - xlinka
     private static class Disk
     {
         private static readonly System.Collections.Concurrent.BlockingCollection<Action> _work = Start();
@@ -922,11 +844,6 @@ public class SessionAssetTransferer : IDisposable
         public static void Run(Action action) => _work.Add(action);
     }
 
-    // The session to ask for a local:// asset this machine does not hold. A single "active" transferer used
-    // to answer this, whichever session started last, and it was cleared when that session closed even with
-    // others still open: a guest who had joined a world and then opened another asked the wrong host for
-    // everything in the first, and one who left the second asked nobody. In order: a session the owning
-    // machine is in; a session we joined (its host may hold a copy); the focused world's; the newest. -xlinka
     public static SessionAssetTransferer? ForLocalAsset(string uri)
     {
         var live = Live();
@@ -961,8 +878,11 @@ public class SessionAssetTransferer : IDisposable
         return joined ?? focused ?? live[^1];
     }
 
-    // Request an asset by URI. Sends AssetRequest to the host (clients) or to the asset owner's connection (if
-    // we are the authority).
+    // download turns for this session's peer requests, see AssetFetcher.RequestInTurn
+    internal string TurnsKey => _turnsKey ??= "session:" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
+    private string? _turnsKey;
+
+    // AssetRequest goes to the host on clients, to the owners connection on the authority
     public void RequestAsset(Uri assetUri, Action<Uri, string> onGathered, Action<Uri, long, long>? onProgress = null)
     {
         lock (_lock)
@@ -975,7 +895,7 @@ public class SessionAssetTransferer : IDisposable
             var uriStr = UriKey(assetUri);
             if (_fetches.TryGetValue(uriStr, out var waiting))
             {
-                // Already in flight: join the queue rather than being forgotten.
+                // already in flight, add to its waiters
                 waiting.Waiters.Add(new GatherCallbacks(onGathered, onProgress));
                 return;
             }
@@ -1013,9 +933,6 @@ public class SessionAssetTransferer : IDisposable
         }
     }
 
-    // Send a bare AssetRequest control message to target. Does NOT register a
-    // completion callback - callers that want one register in _fetches themselves
-    // (a client fetch) or track their own pending list (the host relay). -xlinka
     private void SendAssetRequest(Uri assetUri, IConnection target)
     {
         var msg = new ControlMessage(ControlMessage.Message.AssetRequest);
@@ -1027,7 +944,7 @@ public class SessionAssetTransferer : IDisposable
         Session.Sync.EnqueueForTransmission(msg);
     }
 
-    // Why an asset could not be had. Sent after the address, where a build that does not read it stops.
+    // reason byte, sent after the address. older builds stop reading before it
     private const byte NotHeld = 0;
     private const byte OwnerGone = 1;
 
@@ -1046,14 +963,13 @@ public class SessionAssetTransferer : IDisposable
         Session.Sync.EnqueueForTransmission(msg);
     }
 
-    // Addresses that just failed because their owner left, not because the owner said no. Read once by
-    // whoever was waiting on the fetch, to tell "wait for them to come back" from "it does not exist".
-    // Lock-free: it is read from inside another transferer's callback, and taking this one's lock there
-    // would order two sessions' locks against each other. -xlinka
+    // addresses that failed cos the owner left, not a refusal. read once by the fetch waiter to pick wait vs missing
+    // lock-free cos its read inside another transferers callback and this lock there would order two sessions locks -xlinka
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, double> _ownerGone = new();
 
-    // True when this machine just lost a fetch of this address to its owner leaving, and the owner is one
-    // this machine saw in the session: worth waiting for. Consumes the note.
+    // true when a fetch of this address just failed cos its owner left and we saw that owner in the session, worth
+    // waiting
+    // consumes the note
     public static bool OwnerLeft(string uri)
     {
         if (!uri.StartsWith("local://", StringComparison.Ordinal))
@@ -1080,9 +996,6 @@ public class SessionAssetTransferer : IDisposable
         {
             if (_disposed || message.Sender?.IsOpen != true)
                 return;
-            // Per-message try/catch so a malformed payload from one peer doesn't take
-            // down the asset transfer system for everyone. Bounds-check failures from
-            // the decoders surface here as InvalidDataException.
             try
             {
                 switch (message.ControlMessageType)
@@ -1102,7 +1015,7 @@ public class SessionAssetTransferer : IDisposable
         }
     }
 
-    // Runs independently of world frames. Retries silent peers, expires idle receives and fills free slots.
+    // independent of world frames. retries silent peers, expires idle receives, fills free slots
     public void Update()
     {
         lock (_lock)
@@ -1131,14 +1044,15 @@ public class SessionAssetTransferer : IDisposable
                     var key = new JobID(job.Target, job.ID);
                     if (silent >= StallSeconds && _transmitJobsToInitialize.Any(pending => pending.Target == job.Target))
                     {
-                        // Waiting files get a turn even when every active file is silent. Waiting for a newer
-                        // ack here would deadlock the queue: none of those files can start to send one.
+                        // waiting files get a turn even when every active file is silent
+                        // waiting for a newer ack here deadlocks the whole bloody queue, none of those files can
+                        // start to produce one
                         DropTransmit(key, dispose: false);
                         _transmitJobsToInitialize.Add(job);
                         continue;
                     }
-                    // Nothing newer than what this file waits on has been acked: it is queued behind the rest of
-                    // a full link, or the receiver froze, not a lost job.
+                    // nothing newer than this files wait got acked so its queued behind a full link or the receiver
+                    // froze, not lost
                     double waitingOn = job.Ready ? job.OldestOut() : job.StartSentAt;
                     if (waitingOn <= 0 || peer.AckedSentAt <= waitingOn + OvertakeSlackSeconds)
                     {
@@ -1156,7 +1070,6 @@ public class SessionAssetTransferer : IDisposable
                     Restart(job, now, $"no answer for {silent:0}s");
                 }
 
-                // A long queue at the sender asks again for every asset in it at once, so one line per sweep.
                 int asked = 0;
                 string? firstAsked = null;
                 List<string>? givenUp = null;
@@ -1213,7 +1126,7 @@ public class SessionAssetTransferer : IDisposable
         }
     }
 
-    // A fresh start under the same id lets the receiver resume retained ranges or request the whole file.
+    // fresh start under the same id, the receiver resumes retained ranges or asks for the whole file
     private void Restart(FileTransmitJob job, double now, string why)
     {
         job.Starts++;
@@ -1225,7 +1138,6 @@ public class SessionAssetTransferer : IDisposable
         Session.Sync.EnqueueForTransmission(job.Initialize());
     }
 
-    // Let go of an upload nobody is taking, with a no to the receiver so its fetch ends instead of waiting.
     private void GiveUpTransmit(JobID key, FileTransmitJob job, string why)
     {
         LumoraLogger.Warn($"AssetTransferer: dropping upload of {UriKey(job.AssetUri)} (job {job.ID}): {why}");
@@ -1277,18 +1189,12 @@ public class SessionAssetTransferer : IDisposable
             foreach (var key in _receiveJobs.Keys.Where(k => k.Connection == connection).ToList())
                 DropReceive(key);
 
-            // Everything we were fetching FROM the peer that just dropped fails, waiters and relays alike.
-            // Keyed on who we asked rather than on receive jobs, which also catches a request the peer
-            // never got round to starting. -xlinka
-            // On the authority those are owners, and an owner leaving is not the asset ceasing to exist. A
-            // joiner's only target is its host, and losing that is losing the session.
+            // keyed on target not receive jobs, to catch a request the peer never started
+            // on the authority a target is an owner and an owner leaving doesnt mean the asset is gone
             var asked = _fetches.Where(kv => kv.Value.Target == connection).Select(kv => kv.Key).ToList();
             foreach (var uriStr in asked)
                 FailFetch(uriStr, ownerGone: Session.World?.IsAuthority == true);
 
-            // A downstream requester dropped - stop tracking it so we don't relay into a dead connection.
-            // If that leaves a relay with nobody waiting, drop the whole entry; a fetch already under way
-            // for it still finishes into this machine's store. -xlinka
             var emptiedRelays = new List<string>();
             foreach (var kvp in _pendingRelays)
             {
@@ -1299,7 +1205,6 @@ public class SessionAssetTransferer : IDisposable
             foreach (var uriStr in emptiedRelays)
                 _pendingRelays.Remove(uriStr);
 
-            // Drop any pending outbound transfers aimed at the dead peer + forget its served-index. -xlinka
             _transmitJobsToInitialize.RemoveAll(j => j.Target == connection);
             _connectionIndexes.Remove(connection);
 
@@ -1317,10 +1222,6 @@ public class SessionAssetTransferer : IDisposable
 
         var assetUri = new Uri(uriStr);
 
-        // The same peer asking again for what we already have for it: it heard nothing for a while. A job
-        // still waiting for a slot stays in line, and so does one whose chunks are still being acked: they
-        // are on their way behind the rest of the link. One its receiver has gone quiet on is started over,
-        // and the receiver resumes from what it holds. -xlinka
         var existing = FindTransmitJob(message.Sender, uriStr);
         if (existing != null)
         {
@@ -1343,10 +1244,6 @@ public class SessionAssetTransferer : IDisposable
             return;
         }
 
-        // We don't have it ourselves. If we're the authority and this is a peer-owned local:// asset,
-        // we can still get it: forward the request to the owning peer and relay the bytes back. That's
-        // how an asset one user imported reaches another user who joined later, even when neither of
-        // them is us. -xlinka
         var ourMachineId = localDB?.MachineId;
         var assetMachineId = ExtractMachineId(assetUri);
         bool canRelay = Session.World.IsAuthority
@@ -1382,16 +1279,10 @@ public class SessionAssetTransferer : IDisposable
         return null;
     }
 
-    // Host-as-relay: fetch a peer-owned asset from its owner and forward it to requester.
-    // Coalesces multiple requesters of the same asset onto a single fetch; the bytes are handed to all of
-    // them when they arrive (see ServePendingRelays). -xlinka
     private void RelayFromOwner(Uri assetUri, IConnection requester)
     {
         var uriStr = UriKey(assetUri);
 
-        // Already gathering this exact asset - either another requester's relay, one waiting its turn, or
-        // our own in-flight client fetch. Pile this requester on and let the one completion serve everyone.
-        // This is also what stops a second request from opening a duplicate receive job. -xlinka
         bool alreadyInFlight = _pendingRelays.ContainsKey(uriStr) || _fetches.ContainsKey(uriStr);
         AddPendingRelay(uriStr, requester);
         if (alreadyInFlight)
@@ -1437,15 +1328,12 @@ public class SessionAssetTransferer : IDisposable
             return;
         }
         _relaysStarted.Add(uriStr);
-        // Tracked like any request of ours, waiters or not, so a quiet owner is asked again and a
-        // departed one fails everyone waiting instead of leaving the relay open for good.
         _fetches[uriStr] = new PendingFetch(ownerConn);
         SendAssetRequest(new Uri(uriStr), ownerConn);
         LumoraLogger.Debug($"AssetTransferer: relaying {uriStr} from {ownerConn.Identifier}");
     }
 
-    // Starts the relays that were waiting, as far as the cap allows. One whose requesters all left, or
-    // that something else is already fetching, is passed over.
+    // starts waiting relays up to the cap. skips ones whose requesters all left or that are already being fetched
     private void PumpRelayBacklog()
     {
         while (_relaysStarted.Count < MaxConcurrentRelays && _relayBacklog.Count > 0)
@@ -1481,8 +1369,7 @@ public class SessionAssetTransferer : IDisposable
         {
             _pendingRelays.Remove(uriStr);
 
-            // Each requester gets its own job (its own send cursor); the job reads the file as it sends.
-            // -xlinka
+            // one job per requester with its own send cursor, the job reads the file as it sends -xlinka
             foreach (var requester in requesters)
             {
                 if (requester == null || FindTransmitJob(requester, uriStr) != null)
@@ -1507,8 +1394,6 @@ public class SessionAssetTransferer : IDisposable
         PumpRelayBacklog();
     }
 
-    // A fetch that cannot finish: everyone here waiting on it hears so, and so does everyone the host was
-    // going to relay it to.
     private void FailFetch(string uriStr, bool ownerGone = false)
     {
         if (ownerGone)
@@ -1532,9 +1417,18 @@ public class SessionAssetTransferer : IDisposable
 
     private void HandleTransmissionStart(ControlMessage message)
     {
-        // The temp name is chosen from the format the sender declares, which is only known once the
-        // header is read, so the path is produced by callback rather than up front.
+        // temp name comes from the senders declared format which is only known after the header, so the path is a callback
         var localDB = Engine.Current?.LocalDB;
+
+        // a file is only taken from the peer it was requested from. a start from anyone else would land in the store
+        // under
+        // whatever address it names, even another users, and go to whoever waits on that address -xlinka
+        using (var peek = new BinaryReader(new MemoryStream(message.Payload)))
+        {
+            peek.ReadInt32();
+            if (!_fetches.TryGetValue(peek.ReadBoundedString(NetworkLimits.MaxAssetUriBytes), out var asked) || asked.Target != message.Sender)
+                return;
+        }
 
         using var ms = new MemoryStream(message.Payload);
         using var r = new BinaryReader(ms);
@@ -1543,7 +1437,7 @@ public class SessionAssetTransferer : IDisposable
         double now = Now;
         job.LastProgress = now;
         _heardFrom[message.Sender] = now;
-        // A repeated start keeps verified ranges for the same content instead of throwing progress away.
+        // a repeated start for the same content keeps its verified ranges
         var key = new JobID(message.Sender, job.ID);
         if (_receiveJobs.TryGetValue(key, out var previous)
             && UriKey(previous.AssetUri) == UriKey(job.AssetUri) && previous.TotalBytes == job.TotalBytes
@@ -1567,7 +1461,7 @@ public class SessionAssetTransferer : IDisposable
         }
         if (job.IsDone)
         {
-            // Nothing to pull: an empty file is whole the moment it starts.
+            // empty file is complete at start
             WriteChunk(key, job);
             return;
         }
@@ -1595,9 +1489,8 @@ public class SessionAssetTransferer : IDisposable
         WriteChunk(key, job);
     }
 
-    // Each file has at most one write running, on a disk thread, taking whatever chunks have piled up for it
-    // since the last. Its disk wait and final flush hold no session lock, so a slow destination cannot delay
-    // another download's acknowledgements. -xlinka
+    // one write at a time per file on a disk thread, taking whatever chunks piled up since the last
+    // disk wait and final flush hold no session lock so a slow destination cant hold up another downloads acks -xlinka
     private void WriteChunk(JobID key, FileReceiveJob job)
     {
         if (job.Writing || (job.PendingChunks.Count == 0 && !job.IsDone))
@@ -1614,6 +1507,7 @@ public class SessionAssetTransferer : IDisposable
             var offsets = new List<long>(batch.Count);
             string? path = null;
             Exception? failure = null;
+            bool wrongBytes = false;
             try
             {
                 foreach (var chunk in batch)
@@ -1625,8 +1519,14 @@ public class SessionAssetTransferer : IDisposable
                 if (job.IsDone)
                 {
                     path = job.FinalizeAndGetFile();
+                    if (!HoldsWhatItNames(UriKey(job.AssetUri), path, job.SealKey))
+                    {
+                        wrongBytes = true;
+                        try { File.Delete(path); } catch { /* temp sweep gets it */ }
+                        throw new InvalidDataException("the bytes are not the ones its address names");
+                    }
                     var db = Engine.Current?.LocalDB;
-                    // Adopt once before either a local waiter or a relay uses the same file.
+                    // adopt once, before a local waiter or a relay uses the file
                     if (db != null)
                         path = db.AdoptGatheredAsset(UriKey(job.AssetUri), path, job.Format, job.SealKey)
                             ?? throw new IOException("Could not store the received asset.");
@@ -1645,6 +1545,9 @@ public class SessionAssetTransferer : IDisposable
                 {
                     DropReceive(key);
                     LumoraLogger.Warn($"AssetTransferer: receiving {UriKey(job.AssetUri)} failed: {failure.Message}");
+                    // the same peer would send the same bytes again, so fail now and let whoever waits try another address
+                    if (wrongBytes)
+                        FailFetch(UriKey(job.AssetUri));
                     return;
                 }
                 double now = Now;
@@ -1701,8 +1604,8 @@ public class SessionAssetTransferer : IDisposable
 
         if (!job.Ready)
         {
-            // The first ask of this start. A receiver that names chunks says ready with -1, so an ack it
-            // sent for the start this one replaced is not taken for it.
+            // first request of this start. a chunk-naming receiver sends ready with -1 so an ack for the replaced
+            // start doesnt count
             if (offset is long named && named != -1)
                 return;
             if (offset == -1)
@@ -1725,10 +1628,8 @@ public class SessionAssetTransferer : IDisposable
         Pump(peer);
     }
 
-    // Round the peer's files a chunk at a time, with a window share reserved for each. Shares shrink when
-    // files join, but bytes already sent keep draining: they cannot spend a new file's allowance. Otherwise
-    // silent files can fill the peer's entire window and prevent a healthy file from sending its first chunk.
-    // -xlinka
+    // window share per file, bytes already sent cant spend a new files allowance
+    // otherwise silent files fill the peers window and block a healthy files first chunk -xlinka
     private void Pump(PeerSend peer)
     {
         var jobs = peer.Jobs;
@@ -1828,8 +1729,8 @@ public class SessionAssetTransferer : IDisposable
                 ownerGone = r.ReadByte() == OwnerGone;
         }
 
-        // Only the peer we asked can turn us down. Anyone else saying it would fail a fetch that is going
-        // fine, and on the host every relay waiting on it.
+        // only the queried peer can refuse. a refusal from another peer would fail a healthy fetch and on the host
+        // every relay waiting on it
         if (!_fetches.TryGetValue(uriStr, out var failed) || (failed.Target != null && failed.Target != message.Sender))
             return;
 
@@ -1840,9 +1741,8 @@ public class SessionAssetTransferer : IDisposable
         FailFetch(uriStr, ownerGone);
     }
 
-    // Pull the owner machine id out of a local://{machineId}/{hash} URI. Read from the ORIGINAL string,
-    // not Uri.Host - Uri.Host lowercases the authority, which would mangle the case-sensitive id stamped on
-    // User.MachineID and break owner resolution. -xlinka
+    // read the ORIGINAL string, Uri.Host lowercases the authority, cheers .NET, mangling the case-sensitive id on
+    // User.MachineID and breaking owner resolution -xlinka
     private static string ExtractMachineId(Uri assetUri)
     {
         var s = assetUri.OriginalString;
@@ -1862,10 +1762,6 @@ public class SessionAssetTransferer : IDisposable
 
     private void RefreshJobs()
     {
-        // Least-recently-served selection among the peers with room: of all pending transfers, start the
-        // one whose target connection has waited longest (a never-served connection sorts first). This
-        // stops a single peer that floods requests from monopolizing the outbound slots, and the per-peer
-        // caps stop a peer that has gone quiet from collecting them. -xlinka
         Dictionary<IConnection, int>? active = null;
         while (_transmitJobs.Count < MaxTransmitJobs && _transmitJobsToInitialize.Count > 0)
         {
@@ -1949,10 +1845,7 @@ public class SessionAssetTransferer : IDisposable
         });
     }
 
-    // Leaving a session answers everything still asked of it. Clearing the asks without a word left every
-    // gather waiting on them waiting for good: an asset half way over when its world closed never failed,
-    // so nothing that wanted it ever fell back. The answers go out after the lock, since a waiter may
-    // turn straight round and ask another session. -xlinka
+    // fail pending requests on leave or gathers hang. reply after the lock, a waiter might retry another session -xlinka
     public void Dispose()
     {
         lock (_live)

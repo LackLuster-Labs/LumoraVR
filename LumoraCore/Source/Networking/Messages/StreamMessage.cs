@@ -9,13 +9,12 @@ using Lumora.Nexus.Transport;
 
 namespace Lumora.Core.Networking.Messages;
 
-// Sent at 60+ Hz for transforms, audio, etc. Separate from delta batching system.
 public class StreamMessage
 {
     public List<StreamEntry> Entries = new();
 
     public MessageType Type => MessageType.Stream;
-    public bool Reliable => false; // Streams use unreliable for low latency
+    public bool Reliable => false; // streams go unreliable for low latency
 
     public byte[] Encode()
     {
@@ -38,8 +37,7 @@ public class StreamMessage
         var message = new StreamMessage();
         int count = reader.ReadInt32();
 
-        // Cap entry count so a malformed or oversized message can't walk us off the
-        // end of the stream or force a giant allocation.
+        // capped so a malformed message can't walk off the end of the stream or force a giant allocation
         if (count < 0 || count > NetworkLimits.MaxStreamEntriesPerMessage)
             throw new InvalidDataException($"StreamMessage entry count {count} out of bounds (cap {NetworkLimits.MaxStreamEntriesPerMessage}).");
 
@@ -74,8 +72,8 @@ public struct StreamEntry
         {
             UserID = reader.ReadUInt64(),
             StreamID = reader.ReadInt32(),
-            // Bounded: stream entries are high-frequency tracking/audio payloads;
-            // anything past MaxStreamEntryData is malformed or a bug.
+            // bounded, entries are high-rate tracking/audio payloads, anything past MaxStreamEntryData is malformed
+            // or a bug
             Data = reader.ReadBoundedBytesInt32(NetworkLimits.MaxStreamEntryData)
         };
     }

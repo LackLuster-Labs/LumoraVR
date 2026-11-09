@@ -11,7 +11,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Networking.Sync;
 
-// Assembly-qualified names, for deterministic round-tripping.
+// assembly-qualified names so round-trips are deterministic
 public static class ComponentTypeRegistry
 {
 	private static readonly object _lock = new();

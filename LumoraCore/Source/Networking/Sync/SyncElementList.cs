@@ -280,8 +280,7 @@ public abstract class SyncElementList<T> : ConflictingSyncElement, ISyncList whe
             return 0;
 
         BeginModification();
-        // The predicate and the removal path are both caller code; a throw out of either used to leave the
-        // list one modification level deep for good, and every later write to it was refused. -xlinka
+        // caller code can throw and that mustnt leave the list a modification level deep or later writes get refused -xlinka
         int count = 0;
         try
         {
@@ -306,9 +305,9 @@ public abstract class SyncElementList<T> : ConflictingSyncElement, ISyncList whe
         InternalClear();
     }
 
-    // PERSISTENCE - a list saves as a DataTreeList of its elements (each an ISyncMember that
-    // serializes itself); on load it rebuilds element-by-element. Covers SyncList/SyncFieldList/
-    // SyncAssetList/SyncIntList via this base.
+    // PERSISTENCE
+    // DataTreeList of the elements, each saves itself, load rebuilds them one by one. covers
+    // SyncList/SyncFieldList/SyncAssetList/SyncIntList
 
     public override DataTreeNode Save(SaveControl control)
     {
@@ -390,7 +389,7 @@ public abstract class SyncElementList<T> : ConflictingSyncElement, ISyncList whe
 
     protected T InternalInsert(RefID id, int index, bool sync = true, bool change = true)
     {
-        // Checked before anything is allocated so a refusal leaves the list byte-identical. -xlinka
+        // checked before any allocation so a refusal leaves the list byte-identical -xlinka
         if (ConfigLockRefuses("collection add"))
             return null!;
 
@@ -484,7 +483,7 @@ public abstract class SyncElementList<T> : ConflictingSyncElement, ISyncList whe
 
         if (!IsLoading)
         {
-            // Keyed with the entry going, so the gate can tell somebody taking out an entry they added.
+            // keyed with the removed entry so the gate can spot removal of the actor's own entry
             AuthorizeDataModelMutation(DataModelPermissionAction.Write | DataModelPermissionAction.Destroy | DataModelPermissionAction.CollectionRemove,
                 DataModelPermissionSurface.List, index: index, key: EntryIdAt(index));
         }
@@ -492,8 +491,8 @@ public abstract class SyncElementList<T> : ConflictingSyncElement, ISyncList whe
         BeginModification();
         try
         {
-            // Before the removal: the base count is what the receiver must be holding to make sense of the
-            // index ops in this batch, not what we are left with afterwards.
+            // capture before removing, the base count is what the receiver has to hold for this batchs index ops not
+            // the count after
             if (sync && GenerateSyncData)
             {
                 CaptureDeltaBase(_records.Count);
@@ -552,7 +551,9 @@ public abstract class SyncElementList<T> : ConflictingSyncElement, ISyncList whe
                 else
                 {
                     GetDeltaRecords().Add(DeltaRecord.Remove(index));
-                    moveToTrash = true;
+                    // only clients need reversible removal trash
+                    // the authority must destroy removed entries or their drives remain held forever - xlinka
+                    moveToTrash = !World.IsAuthority;
                 }
                 InvalidateSyncElement();
             }
@@ -613,7 +614,8 @@ public abstract class SyncElementList<T> : ConflictingSyncElement, ISyncList whe
 
             foreach (var record in _records)
             {
-                if (sync || forceTrash)
+                // same as a remove, nothing ever comes back out of the authoritys trash
+                if (forceTrash || (sync && !World.IsAuthority))
                 {
                     World.ReferenceController.MoveToTrash((record.Node as IWorldElement)!, World.SyncTick);
                 }
@@ -761,9 +763,8 @@ public abstract class SyncElementList<T> : ConflictingSyncElement, ISyncList whe
 
     protected override void InternalDecodeDelta(BinaryReader reader, BinaryMessageBatch inboundMessage)
     {
-        // Throws before anything is touched when our count disagrees with the sender's. Index ops
-        // against a list of a different length are not recoverable by clamping - the answer is a full
-        // re-encode of this list, which the session layer requests off the back of this. -xlinka
+        // throws untouched on a count mismatch, clamping cant recover index ops so the session layer requests a
+        // re-encode -xlinka
         ReadAndCheckDeltaBaseCount(reader, _records.Count);
 
         var count = (uint)reader.Read7BitEncoded();
@@ -790,7 +791,7 @@ public abstract class SyncElementList<T> : ConflictingSyncElement, ISyncList whe
         }
     }
 
-    // The id of the entry at an index, or nothing when there is none.
+    // entry id at index, null when there isn't one
     private object? EntryIdAt(int index)
         => index >= 0 && index < _records.Count && _records[index].Node is { } node ? node.ReferenceID : null;
 
@@ -805,9 +806,8 @@ public abstract class SyncElementList<T> : ConflictingSyncElement, ISyncList whe
         long position = reader.BaseStream.CanSeek ? reader.BaseStream.Position : -1;
         try
         {
-            // A client whose list is a different length than ours computed these index ops against
-            // state we never had. Reject as a conflict so the correction path hands it our real list
-            // back, instead of letting the indices land on whatever happens to sit there.
+            // reject a mismatched list length as Conflict so correction sends the actual list.
+            // the client's indices describe a different state and can target unrelated entries - xlinka
             if (!ReadDeltaBaseCountMatches(reader, _records.Count))
             {
                 return MessageValidity.Conflict;
@@ -816,9 +816,7 @@ public abstract class SyncElementList<T> : ConflictingSyncElement, ISyncList whe
             var count = (uint)reader.Read7BitEncoded();
             var offset = new RefID(reader.Read7BitEncoded());
 
-            // The batch read whole first. When it takes anything out, the ids are followed op by op as the batch
-            // leaves them, so a removal is keyed with the entry it really takes out and not with whatever sits at
-            // that index before the batch's earlier adds and removes land.
+            // batch read whole first so a removal keys on the entry it really removes, after earlier adds and removes land
             var batch = new List<DeltaRecord>();
             for (uint i = 0; i < count; i++)
                 batch.Add(DeltaRecord.Decode(reader, offset));
