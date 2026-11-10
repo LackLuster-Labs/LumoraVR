@@ -15,15 +15,15 @@ using System.Runtime.Intrinsics.X86;
 
 namespace Lumora.Audio;
 
-// A dense float layer: conv1, dense_out and vad_dense. Each output is summed over the inputs in
-// order with a multiply then an add, the order RNNoise's sgemv keeps in every lane, so running
-// four outputs per vector changes nothing in the result.
+// dense float layer for conv1, dense_out, vad_dense
+// each output sums its inputs in order, multiply then add, same order RNNoise's sgemv keeps per lane so four outputs
+// per vector gives the same result
 internal sealed class FloatLinearLayer
 {
     internal readonly int Inputs;
     internal readonly int Outputs;
 
-    // Input-major: weight of input j for output i at [j * Outputs + i].
+    // input-major, weight of input j for output i at [j * Outputs + i]
     private readonly float[] _weights;
     private readonly float[] _bias;
 
@@ -87,7 +87,7 @@ internal sealed class FloatLinearLayer
         }
     }
 
-    // Four outputs per pass, each still its own chain over the inputs in order.
+    // four outputs per pass, each still its own chain over the inputs in order
     private void MultiplyScalar(ReadOnlySpan<float> input, Span<float> output)
     {
         int n = Outputs;
@@ -121,11 +121,8 @@ internal sealed class FloatLinearLayer
     }
 }
 
-// An int8 layer: conv2 and the GRU input and recurrent matrices, dense or block sparse. RNNoise's
-// x86 build quantizes the input to unsigned bytes, 127 + floor(0.5 + 127 * x), takes an exact
-// integer dot product per output, converts it to float, multiplies by the output's scale and adds
-// subias (USE_SU_BIAS). Every path here produces that same integer, so the float that follows is
-// bit identical whichever kernel ran. -xlinka
+// x86 build quantizes input to unsigned bytes, 127 + floor(0.5 + 127 * x), exact integer dot product per output
+// every path produces that same integer so the float after is bit identical whichever kernel ran -xlinka
 internal sealed class Int8LinearLayer
 {
     private const int BlockSize = 32;
@@ -140,17 +137,17 @@ internal sealed class Int8LinearLayer
     private readonly float[] _subias;
     private readonly float[]? _diag;
 
-    // RNNoise's layout: 8 outputs by 4 inputs per block, output-major, for maddubs.
+    // RNNoise layout, 8 outputs x 4 inputs per block, output-major, for maddubs
     private readonly sbyte[] _blocks;
 
-    // The same blocks input-major, 8 outputs per input, for the portable and scalar kernels.
+    // same blocks input-major, 8 outputs per input, for the portable and scalar kernels
     private readonly sbyte[] _columns;
 
-    // 127 times the sum of each output's weights: the portable kernels multiply by the signed
-    // input q, and the unsigned product the C code takes is that plus 127 times the weight sum.
+    // 127 * sum of each output's weights
+    // portable kernels multiply by signed q, the C code's unsigned product is that plus 127 * weight sum
     private readonly int[] _offset;
 
-    // True when no pair of adjacent weights can push maddubs past 16 bits with inputs up to 254.
+    // true when no adjacent weight pair can push maddubs past 16 bits with inputs up to 254
     private readonly bool _pairSafe;
 
     private Int8LinearLayer(sbyte[] blocks, int[] groupEnd, int[] blockInput, float[] scale, float[] subias, float[]? diag, int inputs, int outputs)
@@ -197,7 +194,7 @@ internal sealed class Int8LinearLayer
         return 254 * Math.Max(pos, neg);
     }
 
-    // cgemv8x4 weights: groups of 8 outputs, every group holding inputs / 4 blocks in input order.
+    // cgemv8x4 weights, groups of 8 outputs each holding inputs / 4 blocks in input order
     internal static Int8LinearLayer Dense(sbyte[] weights, float[] scale, float[] subias, int inputs, int outputs)
     {
         int perGroup = inputs / 4;
@@ -215,8 +212,8 @@ internal sealed class Int8LinearLayer
         return new Int8LinearLayer(weights, groupEnd, blockInput, scale, subias, null, inputs, outputs);
     }
 
-    // sparse_cgemv8x4 weights: idx lists per group of 8 outputs a block count, then the first input
-    // of each block. Validated the way find_idx_check does.
+    // sparse_cgemv8x4 weights, idx lists per group of 8 outputs a block count then each blocks first input
+    // validated like find_idx_check
     internal static Int8LinearLayer Sparse(sbyte[] weights, int[] idx, float[] scale, float[] subias, float[]? diag, int inputs, int outputs)
     {
         int groups = outputs / 8;
@@ -256,8 +253,8 @@ internal sealed class Int8LinearLayer
         return new Int8LinearLayer(weights, groupEnd, blockInput, scale, subias, diag, inputs, outputs);
     }
 
-    // output = scale * (int8 weights . quantized input) + subias, then the GRU diagonal term.
-    // signedScratch and unsignedScratch need Inputs entries.
+    // output = scale * (int8 weights . quantized input) + subias, then the GRU diagonal term
+    // signedScratch and unsignedScratch need Inputs entries
     internal unsafe void Compute(ReadOnlySpan<float> input, Span<float> output, Span<short> signedScratch, Span<byte> unsignedScratch)
     {
         input = input.Slice(0, Inputs);
@@ -299,7 +296,7 @@ internal sealed class Int8LinearLayer
             AddDiagonal(input, output);
     }
 
-    // Recurrent matrices keep their diagonal in float: out[i + k * M] += diag[i + k * M] * in[i].
+    // recurrent matrices keep their diagonal in float, out[i + k * M] += diag[i + k * M] * in[i]
     private void AddDiagonal(ReadOnlySpan<float> input, Span<float> output)
     {
         float[] diag = _diag!;
@@ -328,9 +325,9 @@ internal sealed class Int8LinearLayer
         }
     }
 
-    // q = floor(0.5 + t) with t = 127 * x in float, which RNNoise evaluates in double. In float,
-    // t - floor(t) is exact except for t in (-0.5, 0), where it rounds but cannot drop below 0.5,
-    // so testing it against 0.5 picks the same integer.
+    // q = floor(0.5 + t), t = 127 * x in float, RNNoise does it in double
+    // in float t - floor(t) is exact except for t in (-0.5, 0) where it rounds but cant drop below 0.5, so testing
+    // against 0.5 picks the same integer
     private static Vector128<int> RoundHalfUp(Vector128<float> x)
     {
         Vector128<float> t = Vector128.Create(127f) * x;
@@ -379,8 +376,8 @@ internal sealed class Int8LinearLayer
             q[i] = (byte)(127 + (int)Math.Floor(0.5 + 127f * input[i]));
     }
 
-    // _mm256_maddubs_epi16 then _mm256_madd_epi16 with ones, as RNNoise's AVX2 build does. Only
-    // taken when _pairSafe, so the 16-bit pair sums are exact and match the SSE2 build.
+    // _mm256_maddubs_epi16 then _mm256_madd_epi16 with ones, like RNNoise's AVX2 build
+    // only taken when _pairSafe so the 16-bit pair sums are exact and match the SSE2 build
     private unsafe void DotAvx2(byte* x, float* y)
     {
         Vector256<short> ones = Vector256.Create((short)1);
@@ -416,8 +413,8 @@ internal sealed class Int8LinearLayer
         }
     }
 
-    // Portable kernel on the input-major copy: 16-bit products of weights and signed inputs, two
-    // inputs summed per step (at most 2 * 128 * 127, no overflow), widened into 32-bit sums.
+    // portable kernel on the input-major copy, 16-bit products of weights and signed inputs, two inputs summed per
+    // step, max 2 * 128 * 127 so no overflow, widened to 32-bit sums
     private unsafe void DotVector(short* x, float* y)
     {
         fixed (sbyte* blocks = _columns)

@@ -5,10 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// Stereo width in mid and side: mid = (L + R) / 2 is left alone, side = (L - R) / 2 is scaled, and the two are put
-// back together. Whatever the width, L + R comes out as it went in, so the effect vanishes when the result is
-// summed to mono instead of cancelling anything. Width glides per sample, and resting at exactly 1 the buffer is
-// handed back untouched.
 public sealed class StereoWidthFilter : IAudioDspFilter
 {
     private const double GainSeconds = 0.015;

@@ -5,15 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// A filter shape followed without a click: up to a handful of sections, a corner that glides in octaves, a Q
-// that glides in octaves of Q and a gain that glides in decibels, all at control rate, with every section
-// ramping straight to its new design across the block.
-//
-// A change of shape (the type, or how many sections a slope takes) cannot glide, so it crossfades: for a short
-// while every section runs a blend of its design under the old shape and under the new one, and because the
-// designs share their integrator states, a low-pass turning into a high-pass is the same two states read out
-// through a mix that moves. A section switching on starts from identity, a section switching off ends there.
-// One crossfade runs at a time; a shape asked for during one is taken up as soon as it is done. -xlinka
 internal sealed class SvfChain
 {
     private const double OctaveTolerance = 1e-5;
@@ -72,14 +63,14 @@ internal sealed class SvfChain
         _settled = false;
     }
 
-    // Switches every section off (0) or back on without touching the shape it fades out of or into.
+    // turns every section off at 0 or back on without touching the shape it fades out of or into
     public void SetCount(int count)
     {
         _nextCount = Math.Clamp(count, 0, _stages.Length);
         _settled = false;
     }
 
-    // Straight to the targets from silence.
+    // jump straight to targets, from silence
     public void Snap(double sampleRate)
     {
         _octave = _octaveTarget;
@@ -164,8 +155,8 @@ internal sealed class SvfChain
             return SvfDesign.Identity;
         if (type == BiquadFilterType.LowPass || type == BiquadFilterType.HighPass)
         {
-            // Butterworth sections in rising Q, with the asked-for Q folded into the sharpest one: at a Q of
-            // 1/sqrt(2) every slope is a true Butterworth, 3 dB down at the corner.
+            // butterworth sections in rising Q, requested Q folded into the sharpest
+            // at Q = 1/sqrt(2) every slope is true Butterworth, 3 dB down at the corner
             double sectionQ = 1.0 / (2.0 * Math.Cos((2 * index + 1) * Math.PI / (4.0 * count)));
             if (index == count - 1)
                 sectionQ *= q * Math.Sqrt(2.0);

@@ -2,13 +2,10 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Audio;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Audio;
 
-// Evens out loud and quiet: above the threshold the level rises only 1/ratio as fast, with a soft corner Knee
-// decibels wide. Attack and release are time constants in milliseconds; Makeup lifts the result back up. Lookahead
-// runs the sound behind the detector so a transient is already under control when it arrives, at the cost of that
-// much latency.
 [ComponentCategory("Audio")]
 public class CompressorEffect : AudioEffect
 {
@@ -22,9 +19,11 @@ public class CompressorEffect : AudioEffect
     public readonly Sync<float> Knee;
 
     [Range(CompressorSettings.MinAttack, CompressorSettings.MaxAttack, "0.00", exponential: true)]
+    [Quantity(typeof(TimeKind), "ms", Stored = "ms")]
     public readonly Sync<float> Attack;
 
     [Range(CompressorSettings.MinRelease, CompressorSettings.MaxRelease, "0", exponential: true)]
+    [Quantity(typeof(TimeKind), "ms", Stored = "ms")]
     public readonly Sync<float> Release;
 
     [Range(CompressorSettings.MinMakeup, CompressorSettings.MaxMakeup, "0.0")]
@@ -33,6 +32,7 @@ public class CompressorEffect : AudioEffect
     public readonly Sync<CompressorDetector> Detector;
 
     [Range(CompressorSettings.MinLookahead, CompressorSettings.MaxLookahead, "0.0")]
+    [Quantity(typeof(TimeKind), "ms", Stored = "ms")]
     public readonly Sync<float> Lookahead;
 
     public CompressorEffect()
@@ -47,7 +47,7 @@ public class CompressorEffect : AudioEffect
         Lookahead = new Sync<float>(this, CompressorSettings.DefaultLookahead);
     }
 
-    // The fields as stored; the filter clamps what it is given.
+    // raw field values, the filter clamps them
     public CompressorSettings Settings => new()
     {
         Threshold = Threshold.Value,

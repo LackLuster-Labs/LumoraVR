@@ -5,15 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// Window shapes and what they do to a spectrum.
-//
-// Periodic is the one to transform with: it is the symmetric window one sample longer with the last sample
-// dropped, so its DFT has exactly the lobes the shape is known for and it overlap-adds to a flat line at the
-// hops that shape allows. Symmetric peaks at the middle and is the filter-design convention.
-//
-// Every cosine shape here is a sum of cos(2 pi k n / D) terms with alternating signs; a hop of D / R makes
-// all of them cancel across the overlap once R is past the highest k, which is why Hann and Hamming are
-// flat at a half-frame hop, Blackman at a third, Blackman-Harris at a quarter and the flat-top at a fifth.
 public static class SpectralWindow
 {
     public const float DefaultKaiserBeta = 8.6f;
@@ -70,7 +61,7 @@ public static class SpectralWindow
         }
     }
 
-    // The mean of the window: a sine centred on a bin comes out at half its amplitude times the window's sum.
+    // window mean. a sine centred on a bin comes out at half its amplitude times the window sum
     public static double CoherentGain(ReadOnlySpan<float> window)
     {
         double sum = 0.0;
@@ -79,7 +70,7 @@ public static class SpectralWindow
         return window.Length == 0 ? 0.0 : sum / window.Length;
     }
 
-    // In bins: how wide a rectangle passes the same noise power as the window at the same peak gain.
+    // in bins, width of a rectangle passing the same noise power as the window at the same peak gain
     public static double NoiseBandwidth(ReadOnlySpan<float> window)
     {
         double sum = 0.0;
@@ -92,8 +83,7 @@ public static class SpectralWindow
         return sum == 0.0 ? 0.0 : window.Length * squares / (sum * sum);
     }
 
-    // What overlap-adding analysis times synthesis at a hop sums to, at each of the hop's positions. An empty
-    // synthesis window is plain overlap-add.
+    // overlap-add sum of analysis * synthesis at each hop position. empty synthesis = plain overlap-add
     public static void OverlapSum(ReadOnlySpan<float> analysis, ReadOnlySpan<float> synthesis, int hop, Span<float> sum)
     {
         if (hop < 1 || sum.Length < hop)
@@ -110,8 +100,8 @@ public static class SpectralWindow
         }
     }
 
-    // Constant overlap-add: the window's overlap sum at this hop is flat to within tolerance of its mean,
-    // which is the gain plain overlap-add puts on the signal.
+    // COLA = overlap sum at this hop is flat within tolerance of its mean, and that mean is the gain plain
+    // overlap-add puts on the signal
     public static bool IsCola(ReadOnlySpan<float> window, int hop, out float gain, float tolerance = 1e-5f)
     {
         Span<float> sum = hop <= 4096 ? stackalloc float[hop] : new float[hop];
@@ -131,7 +121,7 @@ public static class SpectralWindow
         return true;
     }
 
-    // I0, the modified Bessel function of order zero, by its power series.
+    // modified Bessel I0, power series
     public static double BesselI0(double x)
     {
         double quarter = x * x * 0.25;

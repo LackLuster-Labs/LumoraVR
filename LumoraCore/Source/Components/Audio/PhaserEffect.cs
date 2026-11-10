@@ -2,23 +2,24 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Audio;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Audio;
 
-// The swirl: a chain of all-pass stages whose corners sweep between MinFrequency and MaxFrequency (hertz) Rate
-// times a second, mixed against the dry sound so notches slide through the spectrum, one for every two stages.
-// Feedback (either sign) deepens them, Spread turns the two sides' sweeps apart, and Mix crossfades from dry (0)
-// through equal parts (0.5, the deepest notches) to the phase-shifted copy alone (1).
+// frequencies in hertz, Rate per second. Mix 0 dry, 0.5 deepest notches, 1 shifted copy alone
 [ComponentCategory("Audio")]
 public class PhaserEffect : AudioEffect
 {
     [Range(PhaserSettings.MinRate, PhaserSettings.MaxRate, "0.00", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> Rate;
 
     [Range(PhaserSettings.MinSweepFrequency, PhaserSettings.MaxSweepFrequency, "0", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> MinFrequency;
 
     [Range(PhaserSettings.MinSweepFrequency, PhaserSettings.MaxSweepFrequency, "0", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> MaxFrequency;
 
     [Range(PhaserSettings.MinStages, PhaserSettings.MaxStages)]
@@ -44,7 +45,7 @@ public class PhaserEffect : AudioEffect
         Mix = new Sync<float>(this, PhaserSettings.DefaultMix);
     }
 
-    // The fields as stored; the filter clamps what it is given.
+    // raw field values, the filter clamps them
     public PhaserSettings Settings => new()
     {
         Rate = Rate.Value,

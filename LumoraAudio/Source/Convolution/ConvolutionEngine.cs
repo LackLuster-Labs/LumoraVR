@@ -8,23 +8,7 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Audio;
 
-// Uniformly partitioned overlap-save convolution of a stereo stream with one ImpulseResponse.
-//
-// Input is taken in blocks of B. Each block and the one before it (2B samples) are transformed once and the
-// spectrum goes into a ring of the last P spectra, the frequency-domain delay line. The output block is the
-// inverse transform of the sum over p of partition p's spectrum times the input spectrum p blocks old; its
-// second half is the linear convolution for the new block, the half before it is wrap-around and is thrown
-// away. The work per block is the same every block however long the room: two transforms and P complex
-// multiply-adds a channel, never a spike.
-//
-// Calls that come in whole blocks (the mixer's frame is a multiple of B, which BlockSizeFor arranges) are
-// convolved as they arrive and come out with no delay. A call that does not moves the engine to buffered
-// framing for good, with a block of latency from then on. Input spectra of silence are marked dead and
-// skipped, so a quiet room costs nothing and a room whose input stopped costs less every block until its
-// tail is out.
-//
-// Everything it holds is allocated when it is built, which is a worker's job; Process allocates nothing.
-// -xlinka
+// a call not in whole blocks moves the engine to buffered framing for good, with a block of latency -xlinka
 internal sealed class ConvolutionEngine
 {
     private const float QuietFloor = 1e-20f;
@@ -84,7 +68,7 @@ internal sealed class ConvolutionEngine
 
     public int Latency => _buffered ? _block : 0;
 
-    // Some input still in the delay line, or output not yet handed out.
+    // input still in the delay line or output not yet handed out
     public bool HasTail => _liveSlots > 0 || _queueCount > 0 && QueueHasSound();
 
     public void Reset()
@@ -106,9 +90,6 @@ internal sealed class ConvolutionEngine
         _previousRightLive = false;
     }
 
-    // Takes over another engine's input history, framing and pending output so the swap to this room loses
-    // nothing: the new room answers as if it had been listening all along. Only between engines of one block
-    // size; the most recent spectra that fit are kept.
     public void CopyStateFrom(ConvolutionEngine other)
     {
         if (other._block != _block)
@@ -144,13 +125,13 @@ internal sealed class ConvolutionEngine
         _previousRightLive = other._previousRightLive;
     }
 
-    // Wet output for the input, one sample out for every sample in.
+    // wet only, one sample out per sample in
     public void Process(ReadOnlySpan<float> inLeft, ReadOnlySpan<float> inRight, Span<float> outLeft, Span<float> outRight)
     {
         int count = inLeft.Length;
         if (!_buffered && (count % _block != 0 || _fill != 0))
         {
-            // From here on every sample waits for its block: a block of silence goes out ahead of them.
+            // each sample waits for its block from here on so one block of silence goes out first
             _buffered = true;
             for (int i = 0; i < _block; i++)
                 Enqueue(0f, 0f);
@@ -197,8 +178,6 @@ internal sealed class ConvolutionEngine
         _queueCount += _block;
     }
 
-    // Slides the window on by a block, transforms it into the delay line's newest slot and says whether that
-    // slot holds anything.
     private bool Transform(float[] window, int channel, ref bool previousLive)
     {
         bool live = false;
@@ -259,7 +238,7 @@ internal sealed class ConvolutionEngine
             queue[(write + i) % length] = _time[_block + i];
     }
 
-    // sum += h * x over count bins, as complex numbers.
+    // complex sum += h * x over count bins
     private static void MultiplyAdd(float[] hr, float[] hi, int hAt, float[] xr, float[] xi, int xAt, float[] sr, float[] si, int count)
     {
         ref float h0 = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(hr), hAt);

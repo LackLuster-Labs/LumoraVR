@@ -4,83 +4,83 @@
 using System;
 using Lumora.Audio;
 using Lumora.Core.Assets;
+using Lumora.Core.Media;
 
 namespace Lumora.Core.Components.Audio;
 
-// A sound that answers to something else: switched on, it plays from the top; switched off, it stops. Point an
-// AudioOutput at it and it is heard from its slot.
-//
-// Each machine plays it on its own clock. What starts it (a switch, a gesture, an animator state, a touch)
-// already reaches every machine, so every machine starts it the moment that happens there, and nothing about
-// the playback itself is sent or written. AudioClipPlayer is the other kind: one shared playhead everybody
-// follows, for music and recordings that have to line up between people.
-//
-// Cue and the Cue* values are this machine's own and never sync: they are how something running on every
-// machine at once (an animator, a script) picks a clip, a volume and a pitch for one play. The clips in Clips
-// are kept loaded for that.
-//
-// Nothing on the audio thread touches a sync member: the world frame copies what to play into plain fields
-// under a lock, and the mixer reads those. -xlinka
+// Cue state and transport are local. Position uses the local clock since cue start.
+// The world thread copies fields under a lock; the audio thread never accesses sync members.
 [ComponentCategory("Audio")]
-public sealed class AudioCuePlayer : Component, IWorldAudioDataSource
+public sealed class AudioCuePlayer : Component, IWorldAudioDataSource, IPlayable
 {
     public readonly AssetRef<AudioClip> Clip;
 
-    // More clips a cue may play. Listed so every machine has them decoded before they are wanted.
     public readonly SyncAssetList<AudioClip> Clips;
 
     [Range(0f, 1f, "0.00")]
     public readonly Sync<float> Volume;
 
-    // Playback rate: 2 is an octave up and twice as fast.
+    // playback rate, 2 = an octave up and twice as fast
     [Range(0.05f, 4f, "0.00")]
     public readonly Sync<float> Pitch;
 
     public readonly Sync<bool> Loop;
 
-    // Plays from the top whenever it comes on: the component switched on, or its slot made active.
+    // plays from the top on enable or slot activation
     public readonly Sync<bool> PlayOnEnable;
 
-    // Frames of fade at a start and a stop, so neither clicks.
+    // fade frames at start and stop so neither clicks
     private const int EdgeFrames = 96;
 
-    // A cue still waiting for its clip to load after this long is dropped rather than played late.
+    // a cue still waiting on its clip after this many seconds is dropped, not played late
     private const double CueWaitSeconds = 1.5;
 
-    // Past this much silence from the world thread the snapshot is stale: go quiet rather than play on.
-    private const double SnapshotStaleAfter = 0.5;
+    // a streamed clip's tap is a decoder and an open file, kept while a cue plays and this many seconds after
+    private const double TapIdleSeconds = 30.0;
 
     private readonly object _lock = new();
 
-    // Audio-thread snapshot, written under the lock once per world frame.
+    // audio-thread snapshot, written under the lock once per world frame
     private AudioClipData? _data;
+    private ClipTap? _tap;
     private bool _loop;
     private float _gain;
     private double _rate;
     private int _generation;
     private bool _playing;
-    private double _stamp;
+    private double _from;
 
-    // Audio thread only.
+    // audio thread only
     private int _heardGeneration = -1;
     private double _cursor;
     private int _fadeIn;
     private int _fadeOut;
     private bool _wasPlaying;
     private AudioClipData? _lastData;
+    private ClipTap? _lastTap;
+    private ClipInterpolator<StereoSample>? _stereoReader;
+    private ClipInterpolator<WideSample>? _wideReader;
 
-    // Set by the audio thread when a clip that does not loop has run out.
+    // audio thread sets this when a non-looping clip runs out
     private volatile int _finishedGeneration = -1;
     private volatile bool _isActive;
 
-    // World thread.
+    // the clip's channels for the mixer, written by the world frame and read before every pull
+    private volatile int _channels = 2;
+    private volatile uint _channelMask;
+
+    // world thread
     private ulong _lastUpdate;
     private bool _cued;
     private int _cueGeneration;
     private double _cueAt;
     private double _cueRequested;
     private bool _started;
+    private double _cueFrom;
+    private double _startedAt;
+    private double _heldAt = double.NaN;
     private int _lastPick = -1;
+    private double _lastCued = double.NegativeInfinity;
     private int _nextInOrder;
     private readonly Random _random = new();
 
@@ -96,26 +96,31 @@ public sealed class AudioCuePlayer : Component, IWorldAudioDataSource
 
     // THIS MACHINE'S CUE
 
-    // The clip the next cue plays; null plays Clip.
+    // clip for the next cue, null = Clip
     public IAssetProvider<AudioClip>? CueClip { get; set; }
 
-    // Times Volume, for the next cues.
+    // multiplies Volume for the next cues
     public float CueVolume { get; set; } = 1f;
 
-    // Times Pitch, for the next cues.
+    // multiplies Pitch for the next cues
     public float CuePitch { get; set; } = 1f;
 
-    // Null follows Loop.
+    // null = follow Loop
     public bool? CueLoop { get; set; }
 
-    // Playing here, or waiting to start.
+    // playing here or waiting to start
     public bool IsCuePlaying => _cued && _finishedGeneration != _cueGeneration;
 
-    // The clip a cue plays here.
     public IAssetProvider<AudioClip>? CurrentClip => CueClip ?? Clip.Target;
 
-    // From the top, after a delay in seconds. A player that is switched off plays nothing.
+    // from the top after delay seconds, a disabled player plays nothing
     public void Cue(float delay = 0f)
+    {
+        _heldAt = double.NaN;
+        CueFrom(delay, 0.0);
+    }
+
+    private void CueFrom(float delay, double from)
     {
         var world = World;
         if (world == null || IsDestroyed || !Enabled.Value || Slot?.IsActive != true)
@@ -126,6 +131,7 @@ public sealed class AudioCuePlayer : Component, IWorldAudioDataSource
         _cueGeneration++;
         _cueRequested = now;
         _cueAt = now + (float.IsFinite(delay) && delay > 0f ? delay : 0f);
+        _cueFrom = double.IsFinite(from) && from > 0.0 ? from : 0.0;
         Push();
     }
 
@@ -147,8 +153,129 @@ public sealed class AudioCuePlayer : Component, IWorldAudioDataSource
         Push();
     }
 
-    // One of Clips (Clip when the list is empty) by the order given; index is for ByIndex. The choice is this
-    // machine's own.
+    // TRANSPORT
+    // seconds into the clip by this machine's world clock, the mixer's cursor belongs to the audio thread alone
+
+    private double Rate
+    {
+        get
+        {
+            double rate = Sanitize(Pitch.Value) * Sanitize(CuePitch);
+            return rate < 0.01 ? 0.01 : rate;
+        }
+    }
+
+    private bool LoopsNow => CueLoop ?? Loop.Value;
+
+    public double ClipLength
+    {
+        get
+        {
+            var provider = CurrentClip;
+            double length = provider is { IsDestroyed: false } ? provider.Asset?.Duration ?? 0.0 : 0.0;
+            return length > 0.0 ? length : -1.0;
+        }
+    }
+
+    public bool IsStreaming => false;
+
+    public bool IsPlaying => IsCuePlaying;
+
+    public bool IsFinished => _cueGeneration > 0 && _finishedGeneration == _cueGeneration;
+
+    public float Position
+    {
+        get
+        {
+            if (!double.IsNaN(_heldAt))
+                return (float)_heldAt;
+            if (!_cued)
+                return 0f;
+            double length = ClipLength;
+            if (IsFinished)
+                return length > 0.0 ? (float)length : 0f;
+            if (!_started)
+                return (float)_cueFrom;
+            double at = _cueFrom + ((World?.Time.TotalTime ?? _startedAt) - _startedAt) * Rate;
+            if (length > 0.0)
+                at = LoopsNow ? at % length : System.Math.Min(at, length);
+            return (float)at;
+        }
+        set
+        {
+            double at = float.IsFinite(value) && value > 0f ? value : 0.0;
+            if (IsCuePlaying)
+                CueFrom(0f, at);
+            else
+                _heldAt = at;
+        }
+    }
+
+    public float NormalizedPosition
+    {
+        get
+        {
+            double length = ClipLength;
+            return length > 0.0 ? (float)(Position / length) : -1f;
+        }
+        set
+        {
+            double length = ClipLength;
+            if (length > 0.0 && float.IsFinite(value))
+                Position = (float)(value * length);
+        }
+    }
+
+    // a multiple on top of Pitch, local like the rest of the cue
+    public float Speed
+    {
+        get => (float)Rate;
+        set
+        {
+            if (!float.IsFinite(value))
+                return;
+            if (IsCuePlaying && _started)
+            {
+                _cueFrom = Position;
+                _startedAt = World?.Time.TotalTime ?? _startedAt;
+            }
+            float pitch = Sanitize(Pitch.Value);
+            CuePitch = pitch > 0f ? value / pitch : value;
+        }
+    }
+
+    bool IPlayable.Loop
+    {
+        get => LoopsNow;
+        set => CueLoop = value;
+    }
+
+    public void Play() => Cue();
+
+    public void Stop()
+    {
+        _heldAt = double.NaN;
+        StopCue();
+    }
+
+    public void Pause()
+    {
+        if (!IsCuePlaying)
+            return;
+        _heldAt = Position;
+        StopCue();
+    }
+
+    public void Resume()
+    {
+        if (IsCuePlaying)
+            return;
+        double from = double.IsNaN(_heldAt) ? 0.0 : _heldAt;
+        _heldAt = double.NaN;
+        CueFrom(0f, from);
+    }
+
+    // picks from Clips, or Clip if empty, by order. index only for ByIndex. local choice
     public IAssetProvider<AudioClip>? PickClip(AudioCueOrder order, int index = 0)
     {
         int count = Clips.Count;
@@ -177,7 +304,7 @@ public sealed class AudioCuePlayer : Component, IWorldAudioDataSource
         if (world == null)
             return;
 
-        // Updates stop while the component is off or its slot is inactive, so a gap means it just came back on.
+        // updates stop while disabled or the slot is inactive, so a gap in UpdateIndex means it just came back on
         ulong now = world.Time.UpdateIndex;
         bool cameOn = _lastUpdate == 0 || now > _lastUpdate + 1;
         _lastUpdate = now;
@@ -206,12 +333,15 @@ public sealed class AudioCuePlayer : Component, IWorldAudioDataSource
             Slot.OnActiveChanged -= HandleActiveChanged;
         Silence();
         lock (_lock)
+        {
             _data = null;
+            _tap?.Dispose();
+            _tap = null;
+        }
         base.OnDestroy();
     }
 
-    // A slot made inactive stops its updates at once; without this the sound would ring on until the snapshot
-    // went stale.
+    // an inactive slot stops its updates at once, without this the sound rings on
     private void HandleActiveChanged(Slot slot, bool active)
     {
         if (!active || !(Slot?.IsActive ?? false))
@@ -224,7 +354,16 @@ public sealed class AudioCuePlayer : Component, IWorldAudioDataSource
         _started = false;
         _lastUpdate = 0;
         lock (_lock)
+        {
             _playing = false;
+            // updates stop while switched off, so the idle timer would never let go of a streamed tap
+            if (_tap is { IsStreamed: true })
+            {
+                _tap.Dispose();
+                _tap = null;
+            }
+        }
+        _lastCued = double.NegativeInfinity;
     }
 
     private void Push()
@@ -241,7 +380,10 @@ public sealed class AudioCuePlayer : Component, IWorldAudioDataSource
             if (time - _cueRequested > CueWaitSeconds + System.Math.Max(0.0, _cueAt - _cueRequested))
                 _cued = false;
             else if (time >= _cueAt && data != null)
+            {
                 _started = true;
+                _startedAt = time;
+            }
         }
 
         bool playing = _cued && _started && data != null && !background && Enabled.Value
@@ -250,70 +392,105 @@ public sealed class AudioCuePlayer : Component, IWorldAudioDataSource
         double rate = Sanitize(Pitch.Value) * Sanitize(CuePitch);
         if (rate < 0.01)
             rate = 0.01;
+        // a cue that ran out stays cued until stopped, and that is not a reason to keep a file open
+        if (_cued && _finishedGeneration != _cueGeneration)
+            _lastCued = time;
+        bool keepTap = data != null && (!data.IsStreamed || time - _lastCued < TapIdleSeconds);
 
         lock (_lock)
         {
+            if (!ReferenceEquals(_data, data) || !keepTap)
+            {
+                _tap?.Dispose();
+                _tap = null;
+            }
+            if (keepTap && _tap == null)
+                _tap = data!.OpenTap();
             _data = data;
             _loop = CueLoop ?? Loop.Value;
             _gain = gain;
             _rate = rate;
             _generation = _cueGeneration;
             _playing = playing;
-            _stamp = Engine.Current?.AudioSystem?.Simulator.DspTime ?? 0.0;
+            _from = _cueFrom;
         }
         _isActive = playing || _wasPlaying;
+        // a fade out still reads the old clip, so only update the count when there's a clip
+        if (data != null)
+        {
+            _channels = data.PlayedChannels;
+            _channelMask = data.ChannelMask;
+        }
     }
 
     private static float Sanitize(float value) => float.IsFinite(value) && value > 0f ? value : 0f;
 
     // AUDIO THREAD
 
-    public int ChannelCount => 2;
+    public int ChannelCount => _channels;
+
+    public uint ChannelMask => _channelMask;
 
     public bool IsActive => _isActive;
 
-    public void Read(Span<StereoSample> buffer, AudioSimulator simulator)
+    public void Read(Span<StereoSample> buffer, AudioSimulator simulator) => ReadFrames(buffer, simulator);
+
+    // a clip of more than two channels, every one of them
+    public void Read(Span<WideSample> buffer, AudioSimulator simulator) => ReadFrames(buffer, simulator);
+
+    private ClipInterpolator<S> Reader<S>() where S : unmanaged, IAudioSample<S>
+        => typeof(S) == typeof(StereoSample)
+            ? (ClipInterpolator<S>)(object)(_stereoReader ??= new ClipInterpolator<StereoSample>())
+            : (ClipInterpolator<S>)(object)(_wideReader ??= new ClipInterpolator<WideSample>());
+
+    // one body for stereo and wide frames, same steps on the same numbers, only the frame type differs
+    private void ReadFrames<S>(Span<S> buffer, AudioSimulator simulator) where S : unmanaged, IAudioSample<S>
     {
         AudioClipData? data;
+        ClipTap? tap;
         bool loop, playing;
         float gain;
         double rate;
         int generation;
+        double from;
         lock (_lock)
         {
             data = _data;
+            tap = _tap;
             loop = _loop;
             gain = _gain;
             rate = _rate;
             generation = _generation;
+            from = _from;
+            // a stalled world thread leaves the last snapshot playing, stops come from the world side and never from a
+            // timeout
             playing = _playing;
-            double elapsed = simulator.DspTime - _stamp;
-            if (elapsed > SnapshotStaleAfter)
-                playing = false;
         }
 
         if (generation != _heardGeneration && playing)
         {
             _heardGeneration = generation;
-            _cursor = 0.0;
+            _cursor = data != null ? from * data.SampleRate : 0.0;
             _fadeIn = EdgeFrames;
             _fadeOut = 0;
         }
 
         if (!playing && _wasPlaying)
         {
-            // Fade out what was sounding instead of cutting it off mid-wave.
+            // fade out what was playing, don't cut it mid-wave
             _fadeOut = EdgeFrames;
             _wasPlaying = false;
             data = _lastData;
+            tap = _lastTap;
         }
         else if (playing)
         {
             _wasPlaying = true;
             _lastData = data;
+            _lastTap = tap;
         }
 
-        if (data == null || data.FrameCount == 0 || (!playing && _fadeOut <= 0))
+        if (data == null || tap == null || data.FrameCount == 0 || (!playing && _fadeOut <= 0))
         {
             buffer.Clear();
             _isActive = playing;
@@ -324,6 +501,23 @@ public sealed class AudioCuePlayer : Component, IWorldAudioDataSource
         double step = rate * data.SampleRate / simulator.SampleRate;
         if (!double.IsFinite(step) || step <= 0.0)
             step = 0.0;
+        // at the clip's own rate every read is a whole frame played as it is
+        if (step == 1.0)
+            _cursor = System.Math.Round(_cursor);
+        var reader = Reader<S>();
+        int channels = typeof(S) == typeof(StereoSample) ? 2 : data.PlayedChannels;
+
+        if (tap.IsStreamed && playing)
+        {
+            // a cue runs on this machine's own clock, so it waits for its first block rather than skip ahead
+            int at = (int)System.Math.Clamp(loop ? _cursor % frames : _cursor, 0.0, frames - 1);
+            tap.Expect(at, loop);
+            if (!tap.Ready(at))
+            {
+                buffer.Clear();
+                return;
+            }
+        }
 
         for (int i = 0; i < buffer.Length; i++)
         {
@@ -354,11 +548,7 @@ public sealed class AudioCuePlayer : Component, IWorldAudioDataSource
                 }
             }
 
-            int index = (int)position;
-            int next = index + 1;
-            if (next >= frames)
-                next = loop ? 0 : frames - 1;
-            var sample = data.FrameAt(index).LerpTo(data.FrameAt(next), (float)(position - index));
+            var sample = reader.At(tap, position, step, frames, loop, channels);
 
             float edge = 1f;
             if (_fadeIn > 0)

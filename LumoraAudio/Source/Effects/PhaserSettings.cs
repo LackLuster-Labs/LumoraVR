@@ -5,11 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// A phaser as plain numbers: the all-pass corners sweep between MinFrequency and MaxFrequency (hertz, evenly in
-// octaves) Rate times a second. Every two stages make one notch, Feedback (either sign) sharpens them, Spread
-// moves the right side's sweep up to half a cycle along, and Mix crossfades from the dry signal (0) through equal
-// parts (0.5, where the notches go all the way down) to the phase-shifted copy alone (1). Clamped pulls anything
-// outside the limits in, and a NaN falls back to that number's default.
 public struct PhaserSettings : IEquatable<PhaserSettings>
 {
     public const float MinRate = 0.01f;

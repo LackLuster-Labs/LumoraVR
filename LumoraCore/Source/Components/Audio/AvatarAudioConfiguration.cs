@@ -9,11 +9,7 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components.Audio;
 
-// What an avatar wants its owner's voice to sound like. Optional: an avatar without one falls back to
-// the manager's own presets, which is why every getter here can answer null.
-//
-// Whisper is deliberately absent. A whisper is a promise about how far the words travel and letting an
-// avatar retune it would turn that promise into a suggestion. -xlinka
+// whisper absent on purpose, an avatar doesnt get to retune how far a whisper travels -xlinka
 [ComponentCategory("Audio")]
 public class AvatarAudioConfiguration : UserRootComponent
 {
@@ -23,9 +19,8 @@ public class AvatarAudioConfiguration : UserRootComponent
 
     private bool _seeded;
 
-    // The presets are seeded on the machine that MADE the component: everyone else gets the values with it.
-    // Seeding in OnAwake ran on every machine that decoded one, so each joiner wrote the presets over the
-    // owner's voice settings, refused, and would have wiped any retuning had it been let through. -xlinka
+    // seed presets only on the machine that MADE the component, peers get the values with it
+    // OnAwake runs on every decode so each joiner would stomp all over the owners voice settings -xlinka
     public override void OnInit()
     {
         base.OnInit();
@@ -33,7 +28,7 @@ public class AvatarAudioConfiguration : UserRootComponent
             SeedPresets();
     }
 
-    // A save written before a mode existed leaves it at the plain field defaults; that mode gets its preset.
+    // a save from before a mode existed leaves it at the plain field defaults, that mode gets its preset
     public override void Load(DataTreeNode node, LoadControl control)
     {
         base.Load(node, control);

@@ -5,17 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// Where sounds start: a drum hit, a plucked note, a clap.
-//
-// Every 10 ms a short frame's power is gathered into mel bands and put in decibels, floored well below
-// anything audible so silence reads as a flat line. The onset strength is spectral flux: how many decibels
-// the bands rose since the last frame, averaged, with falls counted as nothing. A frame is an onset when its
-// flux is the highest within 30 ms before and 10 ms after it, clears an adaptive threshold (1.5 times the
-// median flux of the last half second plus 1.5 dB, so a busy passage has to rise further than a quiet one),
-// and comes at least 50 ms after the last onset. The 10 ms look-ahead is the detector's whole latency on
-// top of its frame.
-//
-// The flux of every frame goes to a TempoEstimator, if one is given. Allocation free once built. -xlinka
 public sealed class OnsetDetector
 {
     private const int MelBands = 40;
@@ -74,13 +63,12 @@ public sealed class OnsetDetector
 
     public long Onsets { get; private set; }
 
-    // Stream time of the latest onset in seconds, counted from the start of the stream, and how far its flux
-    // cleared the threshold, in dB.
+    // latest onset in seconds from stream start, and how far its flux cleared the threshold in dB
     public double LastOnsetSeconds { get; private set; } = double.NegativeInfinity;
 
     public float LastStrength { get; private set; }
 
-    // The latest frame's flux, in dB.
+    // latest frame's flux, dB
     public float Flux { get; private set; }
 
     public void Reset()
@@ -98,7 +86,7 @@ public sealed class OnsetDetector
         _tempo?.Reset();
     }
 
-    // Returns how many onsets this write found.
+    // returns onsets found in this write
     public int Write(ReadOnlySpan<float> samples)
     {
         int found = 0;
@@ -135,7 +123,7 @@ public sealed class OnsetDetector
         return Pick(frame);
     }
 
-    // Judges the frame PostFrames back, once the frames after it are in.
+    // judges the frame PostFrames back, once the frames after it are in
     private bool Pick(long newest)
     {
         long candidate = newest - PostFrames;
@@ -167,7 +155,7 @@ public sealed class OnsetDetector
         _lastOnset = candidate;
         Onsets++;
         LastStrength = value - threshold;
-        // The flux jumps when the new sound reaches the newest hop of the frame; that hop's middle is the time.
+        // flux jumps when the new sound reaches the newest hop of the frame, that hop's middle is the onset time
         LastOnsetSeconds = (_spectrum.FftSize + candidate * _spectrum.Hop - 0.5 * _spectrum.Hop) / SampleRate;
         return true;
     }

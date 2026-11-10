@@ -3,11 +3,11 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Lumora.Audio;
 
 namespace Lumora.Core.Audio;
 
-// What a sound is for, so one slider can turn all of a kind up or down.
 public enum AudioTypeGroup
 {
     SoundEffect,
@@ -16,16 +16,13 @@ public enum AudioTypeGroup
     UI,
 }
 
-// Whether an output's distances are in its slot's scale or in world metres.
+// output distances in the slot's scale or in world metres
 public enum AudioDistanceSpace
 {
     Local,
     Global,
 }
 
-// Engine-wide audio: the one mixer, the device it renders into, and the volumes that sit above any
-// world. The platform hands over a device after engine init (null = headless: time still advances,
-// nothing is heard). Worlds get their own space through World.Audio. -xlinka
 public sealed class AudioSystem : IDisposable
 {
     public AudioSimulator Simulator { get; } = new AudioSimulator();
@@ -36,16 +33,14 @@ public sealed class AudioSystem : IDisposable
 
     private readonly List<AudioInput> _inputs = new List<AudioInput>();
 
-    // Read from the settings once a frame and held here, because an output folds its group volume in
-    // while it builds its params and a hundred outputs must not be a hundred settings reads.
+    // cached from settings once a frame. outputs fold group volume into their params, 100 outputs can't mean 100 settings reads
     private float _master = 1f;
     private float _soundEffect = 1f;
     private float _multimedia = 1f;
     private float _voice = 1f;
     private float _ui = 1f;
 
-    // Seconds from a source being read by the mixer to that sound reaching the ear, live: it follows the
-    // device's queue as it grows and shrinks. Zero headless.
+    // seconds from mixer read to the ear, live, follows the device queue as it grows and shrinks. 0 headless
     public double OutputLatencySeconds => Simulator.PrimaryOutput.LatencySeconds;
 
     public void Initialize(IAudioDeviceOutput? device)
@@ -53,20 +48,18 @@ public sealed class AudioSystem : IDisposable
         if (IsInitialized || _shutdown)
             return;
 
+        _platformOutput = device;
         Simulator.PrimaryOutput.Device = device;
         Simulator.Start();
         IsInitialized = true;
     }
 
     // CAPTURE
-    //
-    // Inputs are registered by the platform at startup. There is no hot-plug rescan yet: a device that
-    // appears after boot is not noticed until the next run.
+    // registered by the platform at startup, ones plugged in later join when the device watch sees the lists change
 
     public IReadOnlyList<AudioInput> AudioInputs => _inputs;
 
-    // The platform's own default if it named one, otherwise whatever came first. Null when the build
-    // has no capture at all (headless, or a machine with no input device).
+    // platform default if it named one, else the first. null with no capture at all, headless or no input device
     public AudioInput? DefaultAudioInput
     {
         get
@@ -86,9 +79,6 @@ public sealed class AudioSystem : IDisposable
     }
 
     // DEVICE SELECTION
-    //
-    // Null in a headless build and until the platform hands one over, which is why every caller here
-    // goes through the null check rather than assuming a machine has audio hardware at all.
 
     public IAudioDevicePlatform? DevicePlatform { get; set; }
 
@@ -100,9 +90,7 @@ public sealed class AudioSystem : IDisposable
 
     public string CurrentOutputDeviceName => DevicePlatform?.CurrentOutputDevice ?? string.Empty;
 
-    // Points both directions at what the settings ask for. Empty is the system default. The platform
-    // drops a name it no longer has, so a device that was unplugged since the setting was saved falls
-    // back to the system default rather than leaving the engine pointed at nothing.
+    // empty = system default. platform drops an unknown name, so an unplugged device falls back to system default
     public void ApplyDeviceSelection()
     {
         var platform = DevicePlatform;
@@ -120,13 +108,15 @@ public sealed class AudioSystem : IDisposable
         }
     }
 
-    // Re-enumerate and point at the selection again. What the settings screen's reload button runs, and
-    // the only way a device plugged in after boot is noticed.
-    public void RefreshDevices()
+    // returns before the refresh finishes; done runs off the world thread after device selection is applied - xlinka
+    public void RefreshDevices(Action? done = null)
     {
         var platform = DevicePlatform;
         if (platform == null)
+        {
+            done?.Invoke();
             return;
+        }
 
         try
         {
@@ -135,10 +125,149 @@ public sealed class AudioSystem : IDisposable
         catch (Exception ex)
         {
             Logging.Logger.Warn($"AudioSystem: could not re-enumerate the audio devices: {ex.Message}");
+            done?.Invoke();
             return;
         }
 
         ApplyDeviceSelection();
+        if (done != null)
+            platform.Settled(done);
+    }
+
+    // DEVICE WATCH
+    // the platform lists its devices again every few seconds, on its own thread. a device arriving or leaving
+    // re-applies the choice, so a picked headset plugged back in is taken again and one pulled out falls back to
+    // system default. while system default is what plays the platform follows it moving itself -xlinka
+    private const long DeviceWatchEveryMs = 3000;
+    private long _nextDeviceWatchAt;
+    private bool _deviceWatchInFlight;
+    private volatile bool _deviceWatchSettled;
+    private bool _devicesSeen;
+    private string[] _seenInputs = Array.Empty<string>();
+    private string[] _seenOutputs = Array.Empty<string>();
+    private Task<IReadOnlyList<IAudioEndpointInput>>? _endpointScan;
+
+    private void WatchDevices()
+    {
+        var platform = DevicePlatform;
+        if (platform == null || _shutdown)
+            return;
+        TakeEndpointScan();
+        if (_deviceWatchInFlight)
+        {
+            if (!_deviceWatchSettled)
+                return;
+            _deviceWatchInFlight = false;
+            CompareDevices(platform);
+            return;
+        }
+        long now = Environment.TickCount64;
+        if (now < _nextDeviceWatchAt)
+            return;
+        _nextDeviceWatchAt = now + DeviceWatchEveryMs;
+        _deviceWatchSettled = false;
+        _deviceWatchInFlight = true;
+        try
+        {
+            platform.Refresh();
+            platform.Settled(() => _deviceWatchSettled = true);
+        }
+        catch (Exception ex)
+        {
+            _deviceWatchInFlight = false;
+            Logging.Logger.Warn($"AudioSystem: the device watch could not list the audio devices: {ex.Message}");
+        }
+    }
+
+    private void CompareDevices(IAudioDevicePlatform platform)
+    {
+        var inputs = Snapshot(platform.InputDevices);
+        var outputs = Snapshot(platform.OutputDevices);
+        if (!_devicesSeen)
+        {
+            _devicesSeen = true;
+            _seenInputs = inputs;
+            _seenOutputs = outputs;
+            return;
+        }
+        bool inputsChanged = !Same(inputs, _seenInputs);
+        bool outputsChanged = !Same(outputs, _seenOutputs);
+        if (!inputsChanged && !outputsChanged)
+            return;
+        Logging.Logger.Log($"AudioSystem: audio devices changed{Difference("input", _seenInputs, inputs)}{Difference("output", _seenOutputs, outputs)}");
+        _seenInputs = inputs;
+        _seenOutputs = outputs;
+        ApplyDeviceSelection();
+        ScanEndpoints();
+    }
+
+    private static string[] Snapshot(IReadOnlyList<string> names)
+    {
+        var copy = new string[names.Count];
+        for (int i = 0; i < copy.Length; i++)
+            copy[i] = names[i];
+        Array.Sort(copy, StringComparer.Ordinal);
+        return copy;
+    }
+
+    private static bool Same(string[] a, string[] b)
+    {
+        if (a.Length != b.Length)
+            return false;
+        for (int i = 0; i < a.Length; i++)
+        {
+            if (!string.Equals(a[i], b[i], StringComparison.Ordinal))
+                return false;
+        }
+        return true;
+    }
+
+    private static string Difference(string kind, string[] before, string[] now)
+    {
+        var text = new System.Text.StringBuilder();
+        foreach (var name in now)
+            if (Array.BinarySearch(before, name, StringComparer.Ordinal) < 0)
+                text.Append($", {kind} in: {name}");
+        foreach (var name in before)
+            if (Array.BinarySearch(now, name, StringComparer.Ordinal) < 0)
+                text.Append($", {kind} gone: {name}");
+        return text.ToString();
+    }
+
+    private void ScanEndpoints()
+    {
+        if (_endpointScan != null)
+            return;
+        if (OperatingSystem.IsWindows())
+            _endpointScan = Task.Run(Lumora.Audio.Wasapi.WasapiEndpoints.Enumerate);
+        else if (OperatingSystem.IsLinux() && !Engine.IsMobilePlatform)
+            _endpointScan = Task.Run(Lumora.Audio.Pulse.PulseEndpoints.Enumerate);
+    }
+
+    private void TakeEndpointScan()
+    {
+        var scan = _endpointScan;
+        if (scan == null || !scan.IsCompleted)
+            return;
+        _endpointScan = null;
+        if (!scan.IsCompletedSuccessfully)
+            return;
+        foreach (var endpoint in scan.Result)
+        {
+            bool known = false;
+            for (int i = 0; i < _inputs.Count && !known; i++)
+            {
+                known = _inputs[i].Device is IAudioEndpointInput had && had.Kind == endpoint.Kind
+                    && string.Equals(had.DeviceId, endpoint.DeviceId, StringComparison.Ordinal);
+            }
+            if (known || _shutdown)
+            {
+                (endpoint as IDisposable)?.Dispose();
+                continue;
+            }
+            Logging.Logger.Log($"AudioSystem: {endpoint.Name} can be captured now");
+            RegisterAudioInput(new AudioInput(endpoint));
+        }
     }
 
     public event Action<AudioInput>? AudioInputAdded;
@@ -156,18 +285,177 @@ public sealed class AudioSystem : IDisposable
 
     private VoiceFilterSettings _voiceFilter = VoiceFilterSettings.Default;
 
-    // PER-CATEGORY VOLUMES
-    //
-    // A second, open-ended layer above the four fixed groups: one gain per arbitrary key, which is how a
-    // single user gets turned down without touching the Voice group everybody else rides. Keyed by
-    // whatever the caller considers stable (User.LocalVolume keys on account/user id, falling back to
-    // machine id), so nothing here has to know what a user is. -xlinka
+    // CHANNEL VIEWS
+    // a pick out of an input wider than stereo is an input of its own over the same device, made once per pick and
+    // kept
+    // so a stream flipping its pick back and forth isnt a new device thread every time -xlinka
+    private readonly Dictionary<(AudioInput Input, int First, int Count), AudioInput> _channelViews = new();
+
+    // channels of an input wider than stereo, count of them from first where 0 runs to the last, as an input of its
+    // own
+    // null for an input thats stereo or less, pick from its frames instead
+    public AudioInput? ChannelView(AudioInput input, int first, int count)
+    {
+        if (input == null || _shutdown || input.ChannelCount <= 2 || input.Device is not IAudioChannelCapture)
+            return null;
+        var key = (input, System.Math.Max(0, first), System.Math.Max(0, count));
+        if (_channelViews.TryGetValue(key, out var view))
+            return view;
+        view = new AudioInput(new AudioChannelPick(input.Device, key.Item2, key.Item3))
+        {
+            TargetSampleRate = Simulator.SampleRate,
+        };
+        view.ApplySettings(_voiceFilter);
+        _channelViews[key] = view;
+        return view;
+    }
+
+    // on Windows, wider-than-stereo devices use a native-layout stream while platform output is stopped; stereo keeps platform output
+    // reprobe device changes, system-default movement and failures - xlinka
+    private const long ProbeEveryMs = 5000;
+    private const long ProbeFailedEveryMs = 1000;
+
+    private IAudioDeviceOutput? _platformOutput;
+    private Lumora.Audio.Wasapi.WasapiEndpointOutput? _speakerOutput;
+    private Task<SpeakerProbe>? _probe;
+    private long _nextProbeAt;
+    private long _nextFailedProbeAt;
+    private bool _probed;
+    private AudioSpeakerSetup _probedSetup;
+    private string _probedDevice = string.Empty;
+
+    private readonly record struct SpeakerProbe(string? EndpointId, string? Name, uint Mask, AudioSpeakerSetup Setup, string Device);
+
+    // what is playing now
+    public AudioSpeakerLayout SpeakerLayout => Simulator.PrimaryOutput.Layout;
+
+    // layout the output device reports, null before the probe or where it can't be read
+    public AudioSpeakerLayout? DeviceSpeakers { get; private set; }
+
+    // only Windows can be fed past stereo, everything else plays stereo
+    public static bool CanPlaySurround => OperatingSystem.IsWindows();
+
+    private void ApplySpeakers()
+    {
+        if (_platformOutput == null || !CanPlaySurround)
+            return;
+
+        if (_probe != null)
+        {
+            if (!_probe.IsCompleted)
+                return;
+            var result = _probe.IsCompletedSuccessfully ? _probe.Result : default;
+            _probe = null;
+            Route(result);
+        }
+
+        var setup = EngineSettings.SpeakerLayout;
+        string device = EngineSettings.AudioOutputDevice;
+        long now = Environment.TickCount64;
+        bool changed = !_probed || setup != _probedSetup || !string.Equals(device, _probedDevice, StringComparison.Ordinal);
+        bool failed = _speakerOutput != null && (_speakerOutput.HasFailed || !_speakerOutput.IsPlaying);
+        bool due = now >= _nextProbeAt || (failed && now >= _nextFailedProbeAt);
+        if (!changed && !due)
+            return;
+
+        _probed = true;
+        _probedSetup = setup;
+        _probedDevice = device;
+        if (setup == AudioSpeakerSetup.Stereo)
+        {
+            UsePlatformOutput();
+            _nextProbeAt = long.MaxValue;
+            return;
+        }
+        _nextFailedProbeAt = now + ProbeFailedEveryMs;
+        _nextProbeAt = device.Length == 0 ? now + ProbeEveryMs : long.MaxValue;
+        _probe = Task.Run(() => Probe(setup, device));
+    }
+
+    // worker thread. finds the endpoint for the picker's device name and its speaker setup
+    private static SpeakerProbe Probe(AudioSpeakerSetup setup, string device)
+    {
+        var endpoint = Lumora.Audio.Wasapi.WasapiEndpoints.FindOutput(device);
+        if (endpoint is not { } found)
+            return new SpeakerProbe(null, null, 0, setup, device);
+        uint mask = Lumora.Audio.Wasapi.WasapiEndpoints.ProbeSpeakerMask(found.Id);
+        return new SpeakerProbe(found.Id, found.Name, mask, setup, device);
+    }
+
+    private void Route(SpeakerProbe probe)
+    {
+        // choice changed during the probe, it gets probed again separately
+        if (probe.Setup != EngineSettings.SpeakerLayout || !string.Equals(probe.Device, EngineSettings.AudioOutputDevice, StringComparison.Ordinal))
+            return;
+        DeviceSpeakers = probe.Mask != 0 ? AudioSpeakerLayout.FromMask(probe.Mask & FloorSpeakers) : null;
+        var layout = Choose(probe.Setup, probe.Mask);
+        if (probe.EndpointId == null || !layout.IsSurround)
+        {
+            UsePlatformOutput();
+            return;
+        }
+        var current = _speakerOutput;
+        if (current != null && current.IsPlaying && !current.HasFailed
+            && string.Equals(current.EndpointId, probe.EndpointId, StringComparison.Ordinal) && ReferenceEquals(current.Layout, layout))
+            return;
+
+        var next = new Lumora.Audio.Wasapi.WasapiEndpointOutput(probe.EndpointId, probe.Name, layout, Engine.IsMobilePlatform ? 3072 : 1536);
+        _speakerOutput = next;
+        // the setter stops whatever played before and starts this one, on this thread
+        Simulator.PrimaryOutput.Device = next;
+        if (!next.IsPlaying)
+        {
+            Logging.Logger.Warn($"AudioSystem: {probe.Name} would not open in {layout.Name}, staying on stereo");
+            _speakerOutput = null;
+            Simulator.PrimaryOutput.Device = _platformOutput;
+            next.Dispose();
+        }
+        else
+        {
+            Logging.Logger.Log($"AudioSystem: playing {layout.Name} on {probe.Name}");
+        }
+        current?.Dispose();
+    }
+
+    private void UsePlatformOutput()
+    {
+        var speakers = _speakerOutput;
+        if (speakers == null)
+            return;
+        _speakerOutput = null;
+        Simulator.PrimaryOutput.Device = _platformOutput;
+        speakers.Dispose();
+        Logging.Logger.Log("AudioSystem: playing stereo on the platform device");
+    }
+
+    // floor speakers only, the mixer has nothing for ceiling ones and Windows folds them away
+    private const uint FloorSpeakers = 0x7FF;
+
+    private static AudioSpeakerLayout Choose(AudioSpeakerSetup setup, uint deviceMask)
+    {
+        switch (setup)
+        {
+            case AudioSpeakerSetup.Stereo:
+                return AudioSpeakerLayout.Stereo;
+            case AudioSpeakerSetup.Quad:
+                return AudioSpeakerLayout.Quad;
+            case AudioSpeakerSetup.Surround51:
+                // whichever 5.1 the device is, else the side one Windows sets up by default
+                return deviceMask == AudioSpeakerLayout.Surround51Mask ? AudioSpeakerLayout.Surround51 : AudioSpeakerLayout.Surround51Side;
+            case AudioSpeakerSetup.Surround71:
+                return AudioSpeakerLayout.Surround71;
+            default:
+                if (deviceMask == 0)
+                    return AudioSpeakerLayout.Stereo;
+                var device = AudioSpeakerLayout.FromMask(deviceMask & FloorSpeakers);
+                return device.IsSurround ? device : AudioSpeakerLayout.Stereo;
+        }
+    }
+
+    // PER-CATEGORY VOLUMES -xlinka
     private readonly Dictionary<string, float> _categoryVolumes = new(StringComparer.Ordinal);
 
-    // Users this machine has muted for itself. NOT persisted: EngineSettings has no collection shape at
-    // all (every setting in it is a scalar or a single string), and inventing a delimited-string setting
-    // to hold a set would be a new persistence pattern smuggled in sideways. A block lasts the session.
-    // -xlinka
+    // not persisted, EngineSettings has no collection shape, annoyingly. a block lasts the session -xlinka
     private readonly HashSet<string> _blockedAudioUsers = new(StringComparer.Ordinal);
 
     public float WhisperAttenuationVolume => Clamp01(EngineSettings.WhisperAttenuationVolume);
@@ -205,11 +493,6 @@ public sealed class AudioSystem : IDisposable
             _blockedAudioUsers.Remove(key);
     }
 
-    // Per engine frame, on the world thread: folds settings into group volumes and the master gain,
-    // and pushes the voice filter settings down to every capture input so the capture thread never
-    // has to read them itself.
-    // The stream's device follows the setting; a device that fails is tried again whenever the setting is
-    // written, and on the next start.
     private string _streamDeviceId = string.Empty;
     private IAudioDeviceOutput? _streamDevice;
 
@@ -227,7 +510,7 @@ public sealed class AudioSystem : IDisposable
         (previous as IDisposable)?.Dispose();
     }
 
-    // Ears sending to the stream device; while any does, the machine's own ears stay off it.
+    // ears sending to the stream device, while any do the machine's own ears stay off it
     internal readonly HashSet<Lumora.Core.Components.Audio.AudioListener> StreamingEars = new();
 
     public void Update()
@@ -238,10 +521,6 @@ public sealed class AudioSystem : IDisposable
         _voice = Clamp01(EngineSettings.VoiceVolume);
         _ui = Clamp01(EngineSettings.UIVolume);
 
-        // Whispering quiets the room you are whispering in. Voice is deliberately left alone: the whole
-        // point of leaning in is to hear the person you leaned in to, and their voice rides the Voice
-        // group. The emitter side of the same idea (a distant whisperer attenuated for everyone else)
-        // lives on AvatarAudioOutputManager. -xlinka
         if (IsLocalUserWhispering())
         {
             float attenuation = WhisperAttenuationVolume;
@@ -253,6 +532,8 @@ public sealed class AudioSystem : IDisposable
         Simulator.PrimaryOutput.Volume = _master;
         Simulator.StreamOutput.Volume = _master;
         ApplyStreamOutput();
+        ApplySpeakers();
+        WatchDevices();
         StreamingEars.RemoveWhere(static ear => ear.IsDestroyed || ear.Voice == null);
 
         if (_inputs.Count > 0)
@@ -297,6 +578,9 @@ public sealed class AudioSystem : IDisposable
         for (int i = 0; i < _inputs.Count; i++)
             _inputs[i].Dispose();
         _inputs.Clear();
+        foreach (var view in _channelViews.Values)
+            view.Dispose();
+        _channelViews.Clear();
         AudioInputAdded = null;
         _categoryVolumes.Clear();
         _blockedAudioUsers.Clear();
@@ -305,6 +589,8 @@ public sealed class AudioSystem : IDisposable
         Simulator.Dispose();
         (_streamDevice as IDisposable)?.Dispose();
         _streamDevice = null;
+        _speakerOutput?.Dispose();
+        _speakerOutput = null;
     }
 
     public void Dispose() => Shutdown();

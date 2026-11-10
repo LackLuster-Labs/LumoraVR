@@ -5,11 +5,7 @@ using System;
 
 namespace Lumora.Audio;
 
-// A bitcrusher: a sample-and-hold at a lower rate, rounding each held sample to a grid of 2^(bits - 1) levels per
-// side of zero. At a whole number of bits the spacing is a power of two, so every sample out is exactly on the
-// grid. The aliasing is the point, so nothing is filtered. Bits glide in bits and the rate in octaves, both at
-// control rate; a glide from 16 bits down to 4 makes the grid coarser a little at a time rather than all at once.
-// Mix glides per sample.
+// aliasing is the whole point, nothing gets filtered
 public sealed class BitcrusherFilter : IAudioDspFilter
 {
     private const int ControlBlock = 32;
@@ -123,8 +119,9 @@ public sealed class BitcrusherFilter : IAudioDspFilter
         for (int i = 0; i < buffer.Length; i++)
         {
             StereoSample x = buffer[i];
-            // The allowance lets a rate that divides the mixer's evenly hold for exactly that many samples every
-            // time, instead of one sample more whenever the sum of the increments rounds under 1.
+            // the 1e-9 allowance lets a rate that divides the mixer's evenly hold exactly that many samples every
+            // time
+            // without it you get one extra sample whenever the summed increments round under 1
             phase += increment;
             if (phase >= 1.0 - 1e-9)
             {
@@ -193,7 +190,7 @@ public sealed class BitcrusherFilter : IAudioDspFilter
         ClearState();
     }
 
-    // A cleared crusher takes the next sample in straight away.
+    // a cleared crusher takes the next sample straight away
     private void ClearState()
     {
         _phase = 1.0;

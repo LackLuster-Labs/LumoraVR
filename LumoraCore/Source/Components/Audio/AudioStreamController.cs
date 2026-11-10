@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Helio.UI;
 using Lumora.Core.Assets;
 using Lumora.Core.Audio;
@@ -10,26 +11,20 @@ using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.Import;
 using Lumora.Core.Components.Meshes;
 using Lumora.Core.Components.UI;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Streams;
+using Lumora.Script;
+using EndpointKind = Lumora.Audio.AudioEndpointKind;
 using GroupKind = Lumora.Core.Audio.AudioTypeGroup;
+using LumoraLogger = Lumora.Core.Logging.Logger;
 using WorldAudioOutput = Lumora.Core.Components.Audio.AudioOutput;
 
 namespace Lumora.Core.Components.Audio;
 
-// An input device streamed into the world as an object you can pick up and put down. The stream is the
-// speaker's (only a stream's owner may create one), the item is ordinary world content, and the panel
-// is the handle everybody in the room gets on it.
-//
-// The capture is deliberately NOT the voice path: it takes the raw device samples, because a noise gate
-// and a normalizer are shaped for speech and would eat the quiet half of anything else.
-//
-// What the room hears (live or paused, how loud, from the panel or everywhere, how far) is synced and
-// only the owner writes it. The panel itself is LOCAL and every peer builds its own: the owner's has
-// working controls, everybody else's shows the same state with the controls locked, plus the one thing
-// that is theirs, whether they hear it at all. A replicated panel meant a guest's press was a write to
-// somebody else's object, and every peer agreeing on which buttons are greyed out is not possible when
-// the answer is different for each of them. -xlinka
+// capture is raw device samples not the voice path, the noise gate and normalizer eat the quiet half of non-speech
+// owner alone creates the stream and writes synced state. panel is LOCAL per peer, locked for non-owners
+// a replicated panel falls over, a guest press writes another users object and lock state differs per peer -xlinka
 [ComponentCategory("Audio")]
 public sealed class AudioStreamController : Component
 {
@@ -37,38 +32,51 @@ public sealed class AudioStreamController : Component
 
     public readonly SyncRef<WorldAudioOutput> AudioOutput;
 
-    // The adapter between the two: an AudioOutput points at a component, and a stream is not one.
+    // adapter, AudioOutput points at a component and a stream isn't one
     public readonly SyncRef<UserAudioStream> Source;
 
-    // Metres across. The panel is authored in canvas units and scaled to this.
+    // metres across, panel is authored in canvas units and scaled to this
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> PanelWidth;
 
-    // Which device is going out, and what kind of thing it is. Replicated, because everybody in the room
-    // should be able to see what they are listening to rather than only the person who started it.
-    public readonly Sync<string> DeviceName;
     public readonly Sync<AudioInputType> DeviceKind;
+
+    // the streamers now-playing. written by the streamers machine alone and only while the stream is live and carries
+    // what that machine plays
+    // a microphone stream never fills them -xlinka
+    public readonly Sync<string> NowPlayingTitle;
+    public readonly Sync<string> NowPlayingArtist;
+    public readonly Sync<Uri> NowPlayingArt;
 
     public const float DefaultReach = 25f;
     public const float MinReach = 2f;
     public const float MaxReach = 60f;
+    public const int MaxNowPlayingLength = 120;
 
     private const float CanvasWidth = 660f;
     private const float CanvasHeight = 300f;
 
-    // The glass sits this far behind the face, and its collider further back still. A collider level
-    // with the face, or in front of it, is what the beam meets first, and the beam then belongs to the
-    // grab and never to a button: that is what left every control on this item dead. -xlinka
+    // glass sits this far behind the face, its collider further back. a collider level with or in front of the face
+    // catches the beam first
+    // the beam then goes to the grab, never a button, and every control on the panel is fucking dead -xlinka
     private const float BackingMargin = 0.012f;
     private const float BackingDepth = 0.004f;
     private const float ColliderThickness = 0.012f;
 
-    // The gauge reads peak level over this many dB below full scale.
+    // gauge range, dB below full scale
     private const float GaugeRangeDb = 48f;
     private const float GaugeSweep = 270f;
     private const float GaugeStart = 135f;
-    // Gauge travel per second on the way down; up is instant, a peak you missed is a peak you cannot see.
+    // gauge fall per second, rise is instant so no peak gets missed
     private const float GaugeRelease = 1.2f;
     private const float SignalHold = 0.5f;
+
+    // the square fits inside the rings inner edge, its half diagonal is 59.4 against a radius of 60
+    private const float CoverSide = 84f;
+    private const float StatusTop = 156f;
+    private const float StatusTopPlaying = 194f;
+    private const float StatusHeight = 20f;
+    private const float DeckWidth = 160f;
 
     private bool _built;
     private Slot? _panel;
@@ -95,12 +103,26 @@ public sealed class AudioStreamController : Component
     private Slot? _pauseGlyph;
     private ArcSegment? _gaugeLevel;
 
+    private Slot? _cover;
+    private Slot? _coverPicture;
+    private ImageProvider? _coverArt;
+    private ColorDriver? _shadeDriver;
+    private readonly List<ColorDriver> _holdDrivers = new(2);
+    private Text? _track;
+    private Text? _artist;
+    private Slot? _transport;
+    private Image? _playIcon;
+    private Image? _pauseIcon;
+
     private Control? _live;
     private Control? _room;
     private Control? _everywhere;
     private Control? _listen;
     private RoundedPanel? _listenDot;
     private Control? _end;
+    private Control? _previous;
+    private Control? _playPause;
+    private Control? _next;
     private Slider? _volume;
     private Slider? _reach;
 
@@ -112,10 +134,17 @@ public sealed class AudioStreamController : Component
     private long _lastSamples = -1;
     private float _sinceSignal = float.PositiveInfinity;
 
-    // Mine alone, and never sent: whether the owner hears their own stream back, and whether anybody
-    // else hears it at all. Off and on by default respectively.
     private bool _hearMyself;
+    private bool _listenDecided;
+    private bool _listenTouched;
     private bool _mutedHere;
+    private float _listenVolume = 1f;
+
+    private MediaSessionWatch? _watch;
+    private bool _watchTried;
+    private NowPlaying? _shown;
+    private string? _coverHash;
+    private int _coverSave;
 
     private readonly List<AudioListener> _listeners = new();
 
@@ -124,7 +153,39 @@ public sealed class AudioStreamController : Component
         public Slot Slot = null!;
         public RoundedPanel Plate = null!;
         public Button Button = null!;
+        public ColorDriver Driver = null!;
         public Text? Text;
+        public Image? Icon;
+    }
+
+    private static class Words
+    {
+        public static readonly LocaleText Title = "AudioStream.Title".AsLocale("{0}'s stream");
+        public static readonly LocaleText Untitled = "AudioStream.Untitled".AsLocale("Audio stream");
+        public static readonly LocaleText Yours = "AudioStream.Yours".AsLocale("Yours");
+        public static readonly LocaleText ViewOnly = "AudioStream.ViewOnly".AsLocale("View only");
+        public static readonly LocaleText Paused = "AudioStream.Paused".AsLocale("PAUSED");
+        public static readonly LocaleText OnAir = "AudioStream.OnAir".AsLocale("ON AIR");
+        public static readonly LocaleText NoSignal = "AudioStream.NoSignal".AsLocale("NO SIGNAL");
+        public static readonly LocaleText HearMyself = "AudioStream.HearMyself".AsLocale("Hear it myself");
+        public static readonly LocaleText MutedForMe = "AudioStream.MutedForMe".AsLocale("Muted for me");
+        public static readonly LocaleText MuteForMe = "AudioStream.MuteForMe".AsLocale("Mute for me");
+        public static readonly LocaleText Volume = "AudioStream.Volume".AsLocale("Volume");
+        public static readonly LocaleText Heard = "AudioStream.Heard".AsLocale("Heard");
+        public static readonly LocaleText Reach = "AudioStream.Reach".AsLocale("Reach");
+        public static readonly LocaleText InTheRoom = "AudioStream.InTheRoom".AsLocale("In the room");
+        public static readonly LocaleText Everywhere = "AudioStream.Everywhere".AsLocale("Everywhere");
+        public static readonly LocaleText End = "AudioStream.End".AsLocale("End stream");
+        public static readonly LocaleText Stereo = "AudioStream.Stereo".AsLocale("{0} kbps stereo");
+        public static readonly LocaleText Mono = "AudioStream.Mono".AsLocale("{0} kbps mono");
+        public static readonly LocaleText HintMuted = "AudioStream.Hint.Muted".AsLocale("You muted this stream for yourself. Nobody else is affected.");
+        public static readonly LocaleText HintListener = "AudioStream.Hint.Listener".AsLocale("{0} runs this stream. Volume and Mute for me only change what you hear.");
+        public static readonly LocaleText HintListenerNoOwner = "AudioStream.Hint.ListenerNoOwner".AsLocale("Its owner runs this stream. Volume and Mute for me only change what you hear.");
+        public static readonly LocaleText HintPaused = "AudioStream.Hint.Paused".AsLocale("Paused: nothing is being sent. Press the button to go back on air.");
+        public static readonly LocaleText HintNowPlaying = "AudioStream.Hint.NowPlaying".AsLocale("Everyone here sees the song. The buttons under it work your player; press the cover to pause the stream.");
+        public static readonly LocaleText HintLoopback = "AudioStream.Hint.Loopback".AsLocale("Hear it myself plays the stream back here. Use a separate output to keep it out of the capture.");
+        public static readonly LocaleText HintEverywhere = "AudioStream.Hint.Everywhere".AsLocale("Everyone in the world hears this at the same level. Volume only sets yours.");
+        public static readonly LocaleText HintRoom = "AudioStream.Hint.Room".AsLocale("Heard from this panel, fading out by {0} m. Volume only sets yours.");
     }
 
     public AudioStreamController()
@@ -133,40 +194,47 @@ public sealed class AudioStreamController : Component
         AudioOutput = new SyncRef<WorldAudioOutput>(this);
         Source = new SyncRef<UserAudioStream>(this);
         PanelWidth = new Sync<float>(this, 0.44f);
-        DeviceName = new Sync<string>(this, string.Empty);
         DeviceKind = new Sync<AudioInputType>(this, AudioInputType.Unknown);
+        NowPlayingTitle = new Sync<string>(this, string.Empty);
+        NowPlayingArtist = new Sync<string>(this, string.Empty);
+        NowPlayingArt = new Sync<Uri>(this, null!);
     }
 
     public User? Owner => Stream.Target?.Owner;
 
     public bool IsOwnedByLocalUser => Owner != null && ReferenceEquals(Owner, World?.LocalUser);
 
-    // A source that has not reached this peer yet is not paused, it is unknown, and reads as live until it
-    // says otherwise.
     public bool IsLive => Source.Target is not { IsDestroyed: false } source || !source.Paused.Value;
 
     public bool IsEverywhere => AudioOutput.Target is { IsDestroyed: false } output && (output.Global.Value || !output.Spatialize.Value);
 
     public float Reach => AudioOutput.Target is { IsDestroyed: false } output ? output.MaxDistance.Value : DefaultReach;
 
-    // The slider's travel, 0 to 1. Volume is heard, not measured: a linear fader spends most of its
-    // travel in a range nobody can tell apart, so the travel is squared into the gain.
-    public float VolumeTravel => AudioOutput.Target is { IsDestroyed: false } output ? MathF.Sqrt(Clamp01(output.Volume.Value)) : 1f;
+    // this machine's own level for the stream, 0 to 1, kept per streamer and stream like a user's volume. the
+    // output's replicated Volume is never touched, so nobody else hears a change -xlinka
+    public float ListenVolume => Owner is { } owner && StreamKey is { } key ? owner.GetLocalStreamVolume(key) : 1f;
 
-    // What the owner's machine is capturing from, as far as this machine knows. The owner knows the device
-    // itself; everybody else has the replicated kind.
+    public float VolumeTravel => MathF.Sqrt(Clamp01(ListenVolume));
+
+    private string? StreamKey => Stream.Target?.Name;
+
     public AudioInputType CapturedKind
         => IsOwnedByLocalUser && Source.Target?.PreferredInput is { } input ? input.InputType : DeviceKind.Value;
 
-    // Monitoring stays off until the owner asks for it. A loopback device can be a muted monitor
-    // or a separate audio route, so its device type cannot decide whether the owner may listen. -xlinka
+    // system or app audio, the one kind of stream allowed to carry what the machine is playing
+    public bool SharesMachineAudio => AudioInputTypes.IsLoopback(CapturedKind);
+
+    public bool HasNowPlaying => !string.IsNullOrEmpty(NowPlayingTitle.Value);
+
+    // the transport works the media app on the streamer's machine, so it is on the streamer's own panel alone
+    public bool HasMediaControls => IsOwnedByLocalUser && HasNowPlaying && _watch != null;
+
     public bool CanHearMyself => IsOwnedByLocalUser;
 
     public bool HearsHere => IsOwnedByLocalUser ? _hearMyself && CanHearMyself : !_mutedHere;
 
     // SETUP
 
-    // The synced half of the item, made once by whoever spawned it.
     public void Configure()
     {
         var root = Slot;
@@ -194,7 +262,6 @@ public sealed class AudioStreamController : Component
         ApplyHeard(output, everywhere: false);
         output.MinDistance.Value = 1f;
         output.MaxDistance.Value = DefaultReach;
-        // An item somebody carries across the room must not pitch-shift while they walk.
         output.DopplerLevel.Value = 0f;
     }
 
@@ -205,9 +272,8 @@ public sealed class AudioStreamController : Component
         output.Global.Value = everywhere;
     }
 
-    // OWNER ACTIONS. Every one of them answers only on the owner's machine. Anywhere else the control is
-    // locked before it can be pressed, and these refuse anyway, quietly, rather than write at an object
-    // that is not ours and be refused by the world.
+    // OWNER ACTIONS
+    // owner's machine only, elsewhere these return silently, no write for the world to refuse
 
     public bool SetLive(bool live)
     {
@@ -216,16 +282,6 @@ public sealed class AudioStreamController : Component
         if (source.Paused.Value == !live)
             return true;
         source.Paused.Value = !live;
-        Repaint();
-        return true;
-    }
-
-    public bool SetVolumeTravel(float travel)
-    {
-        if (!IsOwnedByLocalUser || AudioOutput.Target is not { IsDestroyed: false } output)
-            return false;
-        float t = Clamp01(travel);
-        output.Volume.Value = t * t;
         Repaint();
         return true;
     }
@@ -250,6 +306,14 @@ public sealed class AudioStreamController : Component
         return true;
     }
 
+    public bool SendMediaCommand(MediaCommand command)
+    {
+        if (!HasMediaControls)
+            return false;
+        _watch!.Send(command);
+        return true;
+    }
+
     public bool EndStream()
     {
         if (!IsOwnedByLocalUser || Slot is not { IsDestroyed: false } slot || slot.IsRootSlot)
@@ -265,13 +329,27 @@ public sealed class AudioStreamController : Component
         return true;
     }
 
-    // LOCAL ACTIONS. Nothing about these leaves the machine.
+    // LOCAL ACTIONS
+    // nothing here leaves the machine
+
+    public bool SetVolumeTravel(float travel)
+    {
+        if (Owner is not { } owner || StreamKey is not { } key)
+            return false;
+        float t = Clamp01(travel);
+        owner.SetLocalStreamVolume(key, t * t);
+        _listenVolume = owner.GetLocalStreamVolume(key);
+        PushListenVolume();
+        Repaint();
+        return true;
+    }
 
     public bool SetHearMyself(bool on)
     {
         if (!CanHearMyself)
             return false;
         _hearMyself = on;
+        _listenTouched = true;
         Repaint();
         return true;
     }
@@ -293,8 +371,7 @@ public sealed class AudioStreamController : Component
             SetMutedHere(!_mutedHere);
     }
 
-    // Reach runs along the slider exponentially, so the first half of it is the room you are in and the
-    // second half is the building.
+    // reach is exponential along the slider, first half is the room, second half the building
     private static float ReachToTravel(float metres)
         => Clamp01(MathF.Log(System.Math.Clamp(metres, MinReach, MaxReach) / MinReach) / MathF.Log(MaxReach / MinReach));
 
@@ -317,12 +394,14 @@ public sealed class AudioStreamController : Component
             BuildPanel();
 
         UpdateSurfaces();
+        DecideListening();
 
-        // Re-asserted every frame rather than set once: an ear can appear late (the local user's head is
-        // built after their root) or be replaced, and a one-shot exclusion would miss it.
+        // every frame cos an ear can turn up late, head is built after root, or be replaced and a one-shot would miss it
         var output = AudioOutput.Target;
         if (output != null && !output.IsDestroyed)
             ExcludeLocalListeners(output, !HearsHere);
+        PushListenVolume();
+        UpdateNowPlaying();
 
         float delta = World?.Time?.Delta ?? 0f;
         UpdateGauge(delta);
@@ -336,9 +415,13 @@ public sealed class AudioStreamController : Component
 
     public override void OnDestroy()
     {
+        StopWatch();
         var output = AudioOutput.Target;
         if (output != null && !output.IsDestroyed)
+        {
             ExcludeLocalListeners(output, false);
+            output.LocalGain = 1f;
+        }
         DestroyLocal(_panel);
         DestroyLocal(_backing);
         DestroyLocal(_font?.Slot);
@@ -353,8 +436,6 @@ public sealed class AudioStreamController : Component
             slot.Destroy();
     }
 
-    // Local exclusion, not the replicated list: whether I hear this is mine to decide, and writing it into
-    // the item would decide it for everybody and be a write to somebody else's object besides.
     private void ExcludeLocalListeners(WorldAudioOutput output, bool excluded)
     {
         var manager = World?.Audio;
@@ -368,11 +449,212 @@ public sealed class AudioStreamController : Component
         _listeners.Clear();
     }
 
+    private void PushListenVolume()
+    {
+        var output = AudioOutput.Target;
+        if (output != null && !output.IsDestroyed && output.LocalGain != _listenVolume)
+            output.LocalGain = _listenVolume;
+    }
+
+    // HEARING IT HERE
+    // on for a new stream unless the capture reads back the very output this machine plays out of, then the stream
+    // gets fed its own playback and rings for good
+    // quiet till decided, the output list is a device walk off this thread -xlinka
+
+    private void DecideListening()
+    {
+        if (_listenDecided || !IsOwnedByLocalUser || World is not { } world)
+            return;
+        _listenDecided = true;
+        var input = Source.Target?.PreferredInput;
+        if (input == null)
+        {
+            _hearMyself = true;
+            return;
+        }
+        var kind = input.EndpointKind;
+        string name = input.Name ?? string.Empty;
+        string id = input.DeviceId ?? string.Empty;
+        string? readsBack = input.ReadsBackOutput;
+        string playing = EngineSettings.AudioOutputDevice ?? string.Empty;
+        _ = Task.Run(() =>
+        {
+            bool loops;
+            try
+            {
+                loops = ReadsOwnPlayback(kind, name, id, playing, readsBack);
+            }
+            catch (Exception ex)
+            {
+                LumoraLogger.Warn($"AudioStreamController: could not tell where this machine plays: {ex.Message}");
+                loops = false;
+            }
+            world.RunSynchronously(() =>
+            {
+                if (IsDestroyed || _listenTouched)
+                    return;
+                _hearMyself = !loops;
+                Repaint();
+            });
+        });
+    }
+
+    private static bool ReadsOwnPlayback(EndpointKind? kind, string name, string id, string playing, string? readsBack)
+    {
+        bool onDefault = playing.Length == 0 || string.Equals(playing, "Default", StringComparison.OrdinalIgnoreCase);
+        if (kind == EndpointKind.OutputLoopback && readsBack != null)
+            return ReadsBack(readsBack, onDefault ? DefaultOutput() : playing);
+        if (kind == EndpointKind.OutputLoopback)
+        {
+            if (!onDefault)
+                return string.Equals(playing, name, StringComparison.OrdinalIgnoreCase);
+            if (!OperatingSystem.IsWindows())
+                return false;
+            foreach (var output in Lumora.Audio.Wasapi.WasapiEndpoints.EnumerateOutputs())
+            {
+                if (output.IsDefault)
+                    return string.Equals("wasapi:" + output.Id, id, StringComparison.Ordinal);
+            }
+            return false;
+        }
+        // a monitor reads back a sink, and with the game on the default sink it is that one near enough every time
+        const string Monitor = "Monitor of ";
+        if (kind == null && name.StartsWith(Monitor, StringComparison.OrdinalIgnoreCase))
+            return onDefault || string.Equals(name.Substring(Monitor.Length), playing, StringComparison.OrdinalIgnoreCase);
+        return false;
+    }
+
+    // the platform's device name for the output read back vs the one the game plays out of. not knowing counts as the
+    // same, a feedback ring is worse than a monitor the owner turns on by hand -xlinka
+    internal static bool ReadsBack(string readsBack, string? playingOn)
+        => string.IsNullOrEmpty(playingOn) || string.Equals(readsBack, playingOn, StringComparison.Ordinal);
+
+    private static string? DefaultOutput()
+        => OperatingSystem.IsLinux() ? Lumora.Audio.Pulse.PulseEndpoints.DefaultSinkName() : null;
+
+    // NOW PLAYING
+    // the streamers machine alone reads its media app and only while its live and sending what the machine plays
+    // paused, a microphone, or the app gone and the watch stops and the synced fields are cleared -xlinka
+
+    private void UpdateNowPlaying()
+    {
+        if (!IsOwnedByLocalUser)
+            return;
+        if (!IsLive || !SharesMachineAudio)
+        {
+            StopWatch();
+            ClearNowPlaying();
+            return;
+        }
+        if (_watch == null)
+        {
+            if (_watchTried)
+                return;
+            _watchTried = true;
+            _watch = MediaSessionWatch.Start();
+            if (_watch == null)
+                return;
+        }
+
+        var latest = _watch.Latest;
+        if (ReferenceEquals(latest, _shown))
+            return;
+        _shown = latest;
+        if (latest == null)
+        {
+            ClearNowPlaying();
+            return;
+        }
+        SetField(NowPlayingTitle, Cap(latest.Title));
+        SetField(NowPlayingArtist, Cap(latest.Artist));
+        ApplyCover(latest);
+    }
+
+    private void StopWatch()
+    {
+        _watchTried = false;
+        var watch = _watch;
+        _watch = null;
+        watch?.Dispose();
+    }
+
+    private void ClearNowPlaying()
+    {
+        _shown = null;
+        _coverHash = null;
+        _coverSave++;
+        SetField(NowPlayingTitle, string.Empty);
+        SetField(NowPlayingArtist, string.Empty);
+        if (NowPlayingArt.Value != null)
+            NowPlayingArt.Value = null!;
+    }
+
+    // the old cover comes down at once, a new song under the last ones art is worse than a moment with none
+    private void ApplyCover(NowPlaying latest)
+    {
+        if (latest.Cover == null || latest.CoverHash == null)
+        {
+            _coverHash = null;
+            _coverSave++;
+            if (NowPlayingArt.Value != null)
+                NowPlayingArt.Value = null!;
+            return;
+        }
+        if (string.Equals(latest.CoverHash, _coverHash, StringComparison.Ordinal))
+            return;
+        _coverHash = latest.CoverHash;
+        int save = ++_coverSave;
+        if (NowPlayingArt.Value != null)
+            NowPlayingArt.Value = null!;
+        var db = Engine.Current?.LocalDB;
+        var world = World;
+        if (db == null || world == null)
+            return;
+        _ = SaveCover(db, world, latest.Cover, latest.CoverEncoding.Extension(), save);
+    }
+
+    private async Task SaveCover(LocalDB db, World world, byte[] cover, string extension, int save)
+    {
+        string? address;
+        try
+        {
+            address = await db.SaveAssetAsync(cover, extension).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Warn($"AudioStreamController: could not keep the cover: {ex.Message}");
+            return;
+        }
+        if (string.IsNullOrEmpty(address) || !Uri.TryCreate(address, UriKind.Absolute, out var uri))
+            return;
+        world.RunSynchronously(() =>
+        {
+            if (IsDestroyed || save != _coverSave || !IsOwnedByLocalUser || !IsLive)
+                return;
+            NowPlayingArt.Value = uri;
+        });
+    }
+
+    private static string Cap(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return string.Empty;
+        text = text.Trim();
+        if (text.Length <= MaxNowPlayingLength)
+            return text;
+        int cut = char.IsHighSurrogate(text[MaxNowPlayingLength - 1]) ? MaxNowPlayingLength - 1 : MaxNowPlayingLength;
+        return text.Substring(0, cut);
+    }
+
+    private static void SetField(Sync<string> field, string value)
+    {
+        if (!string.Equals(field.Value, value, StringComparison.Ordinal))
+            field.Value = value;
+    }
+
     // LEVEL
 
-    // The stream's own last peak: the capture's on the owner's machine, the decoder's everywhere else. A
-    // ring that took no samples since the last frame is silent, whatever its last peak said, because quiet
-    // stretches are never written and a paused stream writes nothing at all.
+    // ring with no new samples is silent whatever its last peak, quiet stretches and paused streams write nothing
     private void UpdateGauge(float delta)
     {
         var stream = Stream.Target;
@@ -440,9 +722,7 @@ public sealed class AudioStreamController : Component
     }
 
     // BUILD
-    //
-    // Local slots under the item, built on every peer that has the item, the owner's included. Nothing
-    // here is saved or sent; a late joiner builds its own the moment the item reaches it.
+    // local slots on every peer, owner included. not saved or sent, a late joiner builds its own
 
     private void BuildPanel()
     {
@@ -478,7 +758,7 @@ public sealed class AudioStreamController : Component
         canvas.MaxViewDistance.Value = 30f;
         SettingsUI.Panel(_panel, DashTheme.GlassBackdrop, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
 
-        // Its own chunk, or the content batches into the root's and draws underneath the backdrop.
+        // own chunk, or the content batches into the root's and draws under the backdrop
         var content = SettingsUI.Fill(_panel, "Content");
         content.AttachComponent<GraphicChunkRoot>();
 
@@ -500,18 +780,19 @@ public sealed class AudioStreamController : Component
         return font;
     }
 
-    // THE DECK, on the left: the on-air button inside its level ring, what state the stream is in, how
-    // loud it is, and whether this machine plays it.
+    // THE DECK on the left
+    // on-air button in its level ring, stream state, level, whether this machine plays it
+    // with a song on the cover takes the ring and the song the status lines, media buttons under it on the streamers panel
     private void BuildDeck(Slot content)
     {
-        var deck = Box(content, "Deck", 14f, 14f, 160f, 272f);
+        var deck = Box(content, "Deck", 14f, 14f, DeckWidth, 272f);
         SettingsUI.Panel(deck, DashTheme.Field.WithAlpha(0.6f), DashTheme.Outline, DashTheme.RadiusCard);
 
         var dial = Box(deck, "Dial", 10f, 12f, 140f, 140f);
         var track = SettingsUI.Fill(dial, "Track").AttachComponent<ArcSegment>();
         Gauge(track, DashTheme.TextMuted.WithAlpha(0.22f));
         track.ArcLength.Value = GaugeSweep;
-        // Its own chunk: it moves every frame the music does, and that should cost one ring, not the panel.
+        // own chunk cos it moves every frame with the music, that should cost one ring not the whole panel
         var levelSlot = SettingsUI.Fill(dial, "Gauge");
         levelSlot.AttachComponent<GraphicChunkRoot>();
         _gaugeLevel = levelSlot.AttachComponent<ArcSegment>();
@@ -527,15 +808,75 @@ public sealed class AudioStreamController : Component
         _pauseGlyph = SettingsUI.Fill(liveSlot, "Pause");
         PauseBar(_pauseGlyph, -10f);
         PauseBar(_pauseGlyph, 4f);
+        BuildCover(liveSlot, _live);
 
-        _status = Label(deck, "Status", _strong, DashTheme.FontLabel, DashTheme.Positive, TextHorizontalAlignment.Center, 0f, 156f, 160f, 20f);
-        _levelText = Label(deck, "Level", _glyphs, DashTheme.FontLabel, DashTheme.TextMuted, TextHorizontalAlignment.Center, 0f, 176f, 160f, 18f);
+        _status = Label(deck, "Status", _strong, DashTheme.FontLabel, DashTheme.Positive, TextHorizontalAlignment.Center, 0f, StatusTop, DeckWidth, StatusHeight);
+        _levelText = Label(deck, "Level", _glyphs, DashTheme.FontLabel, DashTheme.TextMuted, TextHorizontalAlignment.Center, 0f, 176f, DeckWidth, 18f);
+
+        _track = Label(deck, "Song", _strong, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Center, 8f, 152f, 144f, 18f);
+        _artist = Label(deck, "Artist", _font, DashTheme.FontLabel, DashTheme.TextDim, TextHorizontalAlignment.Center, 8f, 170f, 144f, 16f);
+        _track.Slot.ActiveSelf.Value = false;
+        _artist.Slot.ActiveSelf.Value = false;
+
+        _transport = Box(deck, "Transport", 0f, 190f, DeckWidth, 30f);
+        _previous = TransportButton(_transport, "Previous", 22f, 34f, "media-previous", MediaCommand.Previous);
+        _playPause = TransportButton(_transport, "PlayPause", 61f, 38f, null, MediaCommand.PlayPause);
+        _playIcon = Icon(_playPause.Slot, "media-play", 14f, DashTheme.Text);
+        _pauseIcon = Icon(_playPause.Slot, "media-pause", 14f, DashTheme.Text);
+        _next = TransportButton(_transport, "Next", 104f, 34f, "media-next", MediaCommand.Next);
+        _transport.ActiveSelf.Value = false;
 
         var listenSlot = Box(deck, "Listen", 10f, 226f, 140f, 36f);
         _listen = NewControl(listenSlot, 18f, ToggleListen);
         var dot = Box(listenSlot, "Dot", 12f, 12f, 12f, 12f);
         _listenDot = SettingsUI.Panel(dot, DashTheme.TextMuted, color.Transparent, 6f);
         _listen.Text = Label(listenSlot, "Text", _font, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Left, 30f, 0f, 104f, 36f, shrink: true);
+    }
+
+    // the cover sits where the on-air glyph was and a press on it still pauses the stream, a shade and the pause bars
+    // light under the pointer
+    // the drivers are the live buttons so a listeners locked button lights neither -xlinka
+    private void BuildCover(Slot live, Control control)
+    {
+        float half = CoverSide * 0.5f;
+        _cover = SettingsUI.Child(live, "Cover", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
+            new float2(-half, -half), new float2(half, half));
+        SettingsUI.Panel(_cover, DashTheme.Field, DashTheme.Outline, DashTheme.RadiusChip);
+        Icon(_cover, "stream-audio", 30f, DashTheme.TextMuted);
+
+        _coverPicture = SettingsUI.Fill(_cover, "Picture");
+        _coverArt = _coverPicture.AttachComponent<ImageProvider>();
+        _coverArt.GenerateMipmaps.Value = false;
+        _coverArt.AllowCompression.Value = false;
+        _coverArt.MaxSizeOverride.Value = -1;
+        var picture = _coverPicture.AttachComponent<Image>();
+        picture.Texture.Target = _coverArt;
+        picture.PreserveAspect.Value = true;
+        _coverPicture.ActiveSelf.Value = false;
+
+        var shade = SettingsUI.Fill(_cover, "Shade");
+        var shadePanel = SettingsUI.Panel(shade, color.Transparent, color.Transparent, DashTheme.RadiusChip);
+        _shadeDriver = control.Button.AddColorDriver(shadePanel.Color, color.Transparent, InteractionColorMode.Direct);
+        HoldBar(shade, control, -10f);
+        HoldBar(shade, control, 4f);
+        _cover.ActiveSelf.Value = false;
+    }
+
+    private void HoldBar(Slot parent, Control control, float x)
+    {
+        var bar = SettingsUI.Child(parent, "Bar", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
+            new float2(x, -14f), new float2(x + 6f, 14f));
+        var panel = SettingsUI.Panel(bar, color.Transparent, color.Transparent, 3f);
+        _holdDrivers.Add(control.Button.AddColorDriver(panel.Color, color.Transparent, InteractionColorMode.Direct));
+    }
+
+    private Control TransportButton(Slot parent, string name, float x, float width, string? icon, MediaCommand command)
+    {
+        var slot = Box(parent, name, x, 0f, width, 30f);
+        var control = NewControl(slot, DashTheme.RadiusControl, () => SendMediaCommand(command));
+        if (icon != null)
+            control.Icon = Icon(slot, icon, 14f, DashTheme.Text);
+        return control;
     }
 
     private static void Gauge(ArcSegment arc, in color tint)
@@ -574,17 +915,17 @@ public sealed class AudioStreamController : Component
 
     private void BuildRows(Slot content)
     {
-        _volumeLabel = RowLabel(content, "VolumeLabel", "Volume", 88f);
+        _volumeLabel = RowLabel(content, "VolumeLabel", 88f);
         _volume = RowSlider(content, "Volume", 88f, VolumeTravel, (_, value) => SetVolumeTravel(value));
         _volumeValue = Label(content, "VolumeValue", _glyphs, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Right, 590f, 88f, 56f, 34f);
 
-        _heardLabel = RowLabel(content, "HeardLabel", "Heard", 134f);
+        _heardLabel = RowLabel(content, "HeardLabel", 134f);
         var strip = Box(content, "Heard", 272f, 134f, 374f, 34f);
         SettingsUI.Panel(strip, DashTheme.Field.WithAlpha(0.7f), DashTheme.Outline, DashTheme.RadiusControl + 1f);
-        _room = Segment(strip, "Room", "In the room", 0, () => SetEverywhere(false));
-        _everywhere = Segment(strip, "Everywhere", "Everywhere", 1, () => SetEverywhere(true));
+        _room = Segment(strip, "Room", 0, () => SetEverywhere(false));
+        _everywhere = Segment(strip, "Everywhere", 1, () => SetEverywhere(true));
 
-        _reachLabel = RowLabel(content, "ReachLabel", "Reach", 180f);
+        _reachLabel = RowLabel(content, "ReachLabel", 180f);
         _reach = RowSlider(content, "Reach", 180f, ReachToTravel(Reach), (_, value) => SetReach(TravelToReach(value)));
         _reachValue = Label(content, "ReachValue", _glyphs, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Right, 590f, 180f, 56f, 34f);
     }
@@ -598,17 +939,12 @@ public sealed class AudioStreamController : Component
         var endSlot = Box(content, "End", 506f, 238f, 140f, 36f);
         _end = NewControl(endSlot, DashTheme.RadiusControl, () => EndStream());
         _end.Text = SettingsUI.FillLabel(endSlot, "Text", _strong, DashTheme.FontSmall, DashTheme.Negative);
-        _end.Text.Content.Value = "End stream";
-        // Ending removes the item for good, so it goes on release: a press that slides off is not a yes.
+        // ending deletes the item, so it acts on release, a press that slides off doesn't count
         _end.Button.ActOnRelease.Value = true;
     }
 
-    private Text RowLabel(Slot content, string name, string text, float top)
-    {
-        var label = Label(content, name, _font, DashTheme.FontBody, DashTheme.TextDim, TextHorizontalAlignment.Left, 190f, top, 76f, 34f);
-        label.Content.Value = text;
-        return label;
-    }
+    private Text RowLabel(Slot content, string name, float top)
+        => Label(content, name, _font, DashTheme.FontBody, DashTheme.TextDim, TextHorizontalAlignment.Left, 190f, top, 76f, 34f);
 
     private Slider RowSlider(Slot content, string name, float top, float initial, Action<Slider, float> changed)
     {
@@ -625,18 +961,16 @@ public sealed class AudioStreamController : Component
         return slider;
     }
 
-    private Control Segment(Slot strip, string name, string label, int index, Action onClick)
+    private Control Segment(Slot strip, string name, int index, Action onClick)
     {
         var slot = SettingsUI.Child(strip, name, new float2(index * 0.5f, 0f), new float2(index * 0.5f + 0.5f, 1f),
             new float2(index == 0 ? 3f : 1.5f, 3f), new float2(index == 0 ? -1.5f : -3f, -3f));
         var control = NewControl(slot, DashTheme.RadiusControl - 1f, onClick);
         control.Text = SettingsUI.FillLabel(slot, "Text", _font, DashTheme.FontSmall, DashTheme.TextDim, shrinkToFit: true);
-        control.Text.Content.Value = label;
         return control;
     }
 
-    // A plate that lights under the pointer. The plate goes on before the button so the button does not
-    // adopt it as an Image; its colours are then the driver's, set in Paint.
+    // plate goes on before the button so the button doesn't adopt it as its Image, colours come from the driver set in Paint
     private Control NewControl(Slot slot, float radius, Action onClick)
     {
         var plate = SettingsUI.Panel(slot, DashTheme.Surface, DashTheme.Outline, radius);
@@ -646,8 +980,8 @@ public sealed class AudioStreamController : Component
             if (context.Actor == null || ReferenceEquals(context.Actor, World?.LocalUser))
                 onClick();
         };
-        button.AddColorDriver(plate.Color, DashTheme.Surface, InteractionColorMode.Direct);
-        return new Control { Slot = slot, Plate = plate, Button = button };
+        var driver = button.AddColorDriver(plate.Color, DashTheme.Surface, InteractionColorMode.Direct);
+        return new Control { Slot = slot, Plate = plate, Button = button, Driver = driver };
     }
 
     private static Image Icon(Slot host, string icon, float size, in color tint)
@@ -678,42 +1012,59 @@ public sealed class AudioStreamController : Component
         bool everywhere = IsEverywhere;
         float reach = Reach;
         string ownerName = owner?.UserName.Value ?? string.Empty;
+        _listenVolume = ListenVolume;
+        float travel = MathF.Sqrt(Clamp01(_listenVolume));
+        bool playing = HasNowPlaying;
+        bool controls = HasMediaControls;
 
-        SetText(_title, ownerName.Length > 0 ? $"{ownerName}'s stream" : "Audio stream");
-        SetText(_device, DeviceLine());
+        SetText(_title, ownerName.Length > 0 ? Words.Title.WithArgs(ownerName).Resolve() : Words.Untitled.Resolve());
+        SetText(_device, SourceLine());
 
-        SetText(_rolePill, mine ? "Yours" : "View only");
+        SetText(_rolePill, (mine ? Words.Yours : Words.ViewOnly).Resolve());
         SetColor(_rolePill, mine ? DashTheme.Accent : DashTheme.TextDim);
         if (_rolePlate is { IsDestroyed: false })
             SettingsUI.SetFill(_rolePlate, mine ? DashTheme.AccentSoft : DashTheme.Surface.WithAlpha(0.8f));
 
         bool signal = live && _sinceSignal <= SignalHold;
-        SetText(_status, !live ? "PAUSED" : signal ? "ON AIR" : "NO SIGNAL");
+        SetText(_status, (!live ? Words.Paused : signal ? Words.OnAir : Words.NoSignal).Resolve());
         SetColor(_status, !live ? DashTheme.Warning : signal ? DashTheme.Positive : DashTheme.TextMuted);
+        SetActive(_status?.Slot, !controls);
+        if (_status is { IsDestroyed: false })
+        {
+            float top = playing ? StatusTopPlaying : StatusTop;
+            SettingsUI.SetOffsets(SettingsUI.Rect(_status.Slot), new float2(0f, -(top + StatusHeight)), new float2(DeckWidth, -top));
+        }
+        SetActive(_levelText?.Slot, !playing);
         SetText(_levelText, signal && _peak > 0.0001f ? $"{20f * MathF.Log10(_peak):0} dB" : "-");
 
-        PaintRound(_live, live, mine);
-        SetActive(_playGlyph?.Slot, !live);
-        SetActive(_pauseGlyph, live);
+        PaintLive(live, mine, playing);
+        SetActive(_playGlyph?.Slot, !playing && !live);
+        SetActive(_pauseGlyph, !playing && live);
         SetColor(_playGlyph, mine ? DashTheme.Accent : DashTheme.TextMuted);
+        PaintNowPlaying(playing, controls);
 
+        SetText(_volumeLabel, Words.Volume.Resolve());
+        SetText(_heardLabel, Words.Heard.Resolve());
+        SetText(_reachLabel, Words.Reach.Resolve());
+        SetText(_room?.Text, Words.InTheRoom.Resolve());
+        SetText(_everywhere?.Text, Words.Everywhere.Resolve());
         Paint(_room, !everywhere, mine);
         Paint(_everywhere, everywhere, mine);
 
-        PaintSlider(_volume, VolumeTravel, mine);
+        PaintSlider(_volume, travel, true);
         PaintSlider(_reach, ReachToTravel(reach), mine && !everywhere);
-        SetText(_volumeValue, $"{MathF.Round(VolumeTravel * 100f)}%");
+        SetText(_volumeValue, $"{MathF.Round(travel * 100f)}%");
         SetText(_reachValue, $"{MathF.Round(reach)} m");
-        SetColor(_volumeLabel, mine ? DashTheme.TextDim : DashTheme.TextMuted);
+        SetColor(_volumeLabel, DashTheme.TextDim);
         SetColor(_heardLabel, mine ? DashTheme.TextDim : DashTheme.TextMuted);
         SetColor(_reachLabel, mine && !everywhere ? DashTheme.TextDim : DashTheme.TextMuted);
-        SetColor(_volumeValue, mine ? DashTheme.TextDim : DashTheme.TextMuted);
+        SetColor(_volumeValue, DashTheme.TextDim);
         SetColor(_reachValue, !everywhere ? DashTheme.TextDim : DashTheme.TextMuted);
 
         bool hears = HearsHere;
         bool canListen = mine ? CanHearMyself : true;
         Paint(_listen, mine ? hears : _mutedHere, canListen);
-        SetText(_listen?.Text, mine ? "Hear it myself" : _mutedHere ? "Muted for me" : "Mute for me");
+        SetText(_listen?.Text, (mine ? Words.HearMyself : _mutedHere ? Words.MutedForMe : Words.MuteForMe).Resolve());
         if (_listenDot is { IsDestroyed: false })
         {
             bool lit = mine ? hears : _mutedHere;
@@ -722,7 +1073,10 @@ public sealed class AudioStreamController : Component
 
         SetActive(_end?.Slot, mine);
         if (_end != null)
+        {
+            SetText(_end.Text, Words.End.Resolve());
             PaintEnd(_end);
+        }
         if (_hint is { IsDestroyed: false })
         {
             var rect = SettingsUI.Rect(_hint.Slot);
@@ -731,39 +1085,76 @@ public sealed class AudioStreamController : Component
         SetText(_hint, Hint(mine, everywhere, reach, ownerName));
     }
 
-    private string DeviceLine()
+    private void PaintNowPlaying(bool playing, bool controls)
     {
-        string device = DeviceName.Value ?? string.Empty;
-        string kind = AudioInputTypes.Describe(DeviceKind.Value);
-        string detail = string.Empty;
-        if (Stream.Target is OpusStream opus)
-            detail = $"{opus.BitRate.Value / 1000} kbps {(opus.Channels.Value == 2 ? "stereo" : "mono")}";
-        var parts = new List<string>(3);
-        if (device.Length > 0)
-            parts.Add(device);
-        if (DeviceKind.Value != AudioInputType.Unknown && !string.Equals(kind, device, StringComparison.OrdinalIgnoreCase))
-            parts.Add(kind);
-        if (detail.Length > 0)
-            parts.Add(detail);
-        return string.Join("  ·  ", parts);
+        SetActive(_cover, playing);
+        SetActive(_track?.Slot, playing);
+        SetActive(_artist?.Slot, playing);
+        SetActive(_transport, controls);
+
+        var art = playing ? CoverAddress() : null;
+        if (_coverArt is { IsDestroyed: false })
+        {
+            if (!Equals(_coverArt.URL.Value, art))
+                _coverArt.URL.Value = art!;
+            SetActive(_coverPicture, art != null && _coverArt.Asset != null);
+        }
+        if (!playing)
+            return;
+
+        SetText(_track, NowPlayingTitle.Value ?? string.Empty);
+        SetText(_artist, NowPlayingArtist.Value ?? string.Empty);
+        if (!controls)
+            return;
+
+        var shown = _shown;
+        PaintTransport(_previous, shown?.CanPrevious == true);
+        PaintTransport(_playPause, shown?.CanPlayPause == true);
+        PaintTransport(_next, shown?.CanNext == true);
+        bool going = shown?.Playing == true;
+        SetActive(_playIcon?.Slot, !going);
+        SetActive(_pauseIcon?.Slot, going);
+        var tint = shown?.CanPlayPause == true ? DashTheme.Text : DashTheme.TextMuted;
+        if (_playIcon is { IsDestroyed: false })
+            SettingsUI.SetTint(_playIcon, tint);
+        if (_pauseIcon is { IsDestroyed: false })
+            SettingsUI.SetTint(_pauseIcon, tint);
+    }
+
+    // a session asset or nothing, a link to some server in the field is never fetched or a modified client could make
+    // every listeners machine call out to it. no chance -xlinka
+    private Uri? CoverAddress()
+    {
+        var art = NowPlayingArt.Value;
+        return art != null && art.IsAbsoluteUri && art.Scheme == "local" ? art : null;
+    }
+
+    private string SourceLine()
+    {
+        string kind = DeviceKind.Value != AudioInputType.Unknown ? AudioInputTypes.Describe(DeviceKind.Value) : string.Empty;
+        string detail = Stream.Target is OpusStream opus
+            ? (opus.Channels.Value == 2 ? Words.Stereo : Words.Mono).WithArgs(opus.BitRate.Value / 1000).Resolve()
+            : string.Empty;
+        if (kind.Length == 0)
+            return detail;
+        return detail.Length == 0 ? kind : kind + "  ·  " + detail;
     }
 
     private string Hint(bool mine, bool everywhere, float reach, string ownerName)
     {
         if (!mine)
         {
-            string who = ownerName.Length > 0 ? ownerName : "Its owner";
-            return _mutedHere
-                ? "You muted this stream for yourself. Nobody else is affected."
-                : $"{who} sets how this stream plays. Mute for me only changes what you hear.";
+            if (_mutedHere)
+                return Words.HintMuted.Resolve();
+            return ownerName.Length > 0 ? Words.HintListener.WithArgs(ownerName).Resolve() : Words.HintListenerNoOwner.Resolve();
         }
         if (!IsLive)
-            return "Paused: nothing is being sent. Press the button to go back on air.";
-        if (CapturedKind == AudioInputType.Loopback)
-            return "Hear it myself monitors this device here. Use a separate output to keep playback out of the capture.";
-        return everywhere
-            ? "Everyone in the world hears this at the same level."
-            : $"Heard from this panel, fading out by {MathF.Round(reach)} m.";
+            return Words.HintPaused.Resolve();
+        if (HasMediaControls)
+            return Words.HintNowPlaying.Resolve();
+        if (CapturedKind == AudioInputType.Loopback && Source.Target?.PreferredInput?.EndpointKind != EndpointKind.SystemLoopback)
+            return Words.HintLoopback.Resolve();
+        return everywhere ? Words.HintEverywhere.Resolve() : Words.HintRoom.WithArgs(MathF.Round(reach)).Resolve();
     }
 
     private static void Paint(Control? control, bool on, bool enabled)
@@ -773,29 +1164,53 @@ public sealed class AudioStreamController : Component
         color normal = on ? DashTheme.AccentSoft : DashTheme.Surface.WithAlpha(0.55f);
         color hover = on ? DashTheme.Accent.WithAlpha(0.28f) : DashTheme.SurfaceHover;
         color disabled = on ? DashTheme.Accent.WithAlpha(0.12f) : DashTheme.Field.WithAlpha(0.5f);
-        Drive(control.Button, normal, hover, DashTheme.Accent.WithAlpha(0.34f), disabled);
+        Drive(control.Driver, normal, hover, DashTheme.Accent.WithAlpha(0.34f), disabled);
         Interactable(control.Button, enabled);
         SettingsUI.SetPaint(control.Plate, control.Plate.Color.Value, on ? (enabled ? DashTheme.Accent : DashTheme.Accent.WithAlpha(0.45f)) : DashTheme.Outline, on ? 2f : DashTheme.OutlineWidth);
         SetColor(control.Text, !enabled ? (on ? DashTheme.TextDim : DashTheme.TextMuted) : on ? DashTheme.Text : DashTheme.TextDim);
     }
 
-    private static void PaintRound(Control? control, bool live, bool enabled)
+    private void PaintLive(bool live, bool enabled, bool covered)
+    {
+        var control = _live;
+        if (control == null || control.Button.IsDestroyed)
+            return;
+        if (covered)
+        {
+            Drive(control.Driver, color.Transparent, color.Transparent, color.Transparent, color.Transparent);
+            Drive(_shadeDriver, color.Transparent, color.Black.WithAlpha(0.45f), color.Black.WithAlpha(0.6f), color.Transparent);
+            for (int i = 0; i < _holdDrivers.Count; i++)
+                Drive(_holdDrivers[i], color.Transparent, DashTheme.OnAccent, DashTheme.OnAccent, color.Transparent);
+            Interactable(control.Button, enabled);
+            SettingsUI.SetPaint(control.Plate, control.Plate.Color.Value, color.Transparent, DashTheme.OutlineWidth);
+            return;
+        }
+        Drive(_shadeDriver, color.Transparent, color.Transparent, color.Transparent, color.Transparent);
+        for (int i = 0; i < _holdDrivers.Count; i++)
+            Drive(_holdDrivers[i], color.Transparent, color.Transparent, color.Transparent, color.Transparent);
+        if (live)
+            Drive(control.Driver, DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed, DashTheme.Accent.WithAlpha(0.5f));
+        else
+            Drive(control.Driver, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.Surface.WithAlpha(0.6f));
+        Interactable(control.Button, enabled);
+        SettingsUI.SetPaint(control.Plate, control.Plate.Color.Value, live ? color.Transparent : DashTheme.OutlineStrong, DashTheme.OutlineWidth);
+    }
+
+    private static void PaintTransport(Control? control, bool enabled)
     {
         if (control == null || control.Button.IsDestroyed)
             return;
-        if (live)
-            Drive(control.Button, DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed, DashTheme.Accent.WithAlpha(0.5f));
-        else
-            Drive(control.Button, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.Surface.WithAlpha(0.6f));
+        Drive(control.Driver, DashTheme.Surface.WithAlpha(0.55f), DashTheme.SurfaceHover, DashTheme.Accent.WithAlpha(0.34f), DashTheme.Field.WithAlpha(0.5f));
         Interactable(control.Button, enabled);
-        SettingsUI.SetPaint(control.Plate, control.Plate.Color.Value, live ? color.Transparent : DashTheme.OutlineStrong, DashTheme.OutlineWidth);
+        if (control.Icon is { IsDestroyed: false } icon)
+            SettingsUI.SetTint(icon, enabled ? DashTheme.Text : DashTheme.TextMuted);
     }
 
     private static void PaintEnd(Control control)
     {
         if (control.Button.IsDestroyed)
             return;
-        Drive(control.Button, DashTheme.Negative.WithAlpha(0.1f), DashTheme.Negative.WithAlpha(0.22f), DashTheme.Negative.WithAlpha(0.32f), DashTheme.Field);
+        Drive(control.Driver, DashTheme.Negative.WithAlpha(0.1f), DashTheme.Negative.WithAlpha(0.22f), DashTheme.Negative.WithAlpha(0.32f), DashTheme.Field);
         SettingsUI.SetPaint(control.Plate, control.Plate.Color.Value, DashTheme.Negative.WithAlpha(0.45f), DashTheme.OutlineWidth);
     }
 
@@ -804,7 +1219,6 @@ public sealed class AudioStreamController : Component
         if (slider == null || slider.IsDestroyed)
             return;
         Interactable(slider, enabled);
-        // Pushed only while nobody is dragging it, or the knob fights the hand.
         if (!slider.IsPressed.Value && MathF.Abs(slider.Value.Value - travel) > 0.005f)
         {
             slider.Value.Value = travel;
@@ -815,21 +1229,18 @@ public sealed class AudioStreamController : Component
             SettingsUI.SetTint(fill, enabled ? DashTheme.Accent : DashTheme.TextMuted.WithAlpha(0.7f));
     }
 
-    private static void Drive(Button button, in color normal, in color hover, in color pressed, in color disabled)
+    private static void Drive(ColorDriver? driver, in color normal, in color hover, in color pressed, in color disabled)
     {
-        foreach (var driver in button.ColorDrivers)
-        {
-            if (driver == null || driver.IsDestroyed)
-                continue;
-            if (driver.NormalColor.Value.Equals(normal) && driver.HighlightColor.Value.Equals(hover)
-                && driver.PressedColor.Value.Equals(pressed) && driver.DisabledColor.Value.Equals(disabled))
-                continue;
-            driver.NormalColor.Value = normal;
-            driver.HighlightColor.Value = hover;
-            driver.PressedColor.Value = pressed;
-            driver.DisabledColor.Value = disabled;
-            driver.Apply();
-        }
+        if (driver == null || driver.IsDestroyed)
+            return;
+        if (driver.NormalColor.Value.Equals(normal) && driver.HighlightColor.Value.Equals(hover)
+            && driver.PressedColor.Value.Equals(pressed) && driver.DisabledColor.Value.Equals(disabled))
+            return;
+        driver.NormalColor.Value = normal;
+        driver.HighlightColor.Value = hover;
+        driver.PressedColor.Value = pressed;
+        driver.DisabledColor.Value = disabled;
+        driver.Apply();
     }
 
     private static void Interactable(InteractionElement element, bool value)

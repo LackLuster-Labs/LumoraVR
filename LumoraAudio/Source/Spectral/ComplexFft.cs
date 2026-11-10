@@ -10,29 +10,12 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Audio;
 
-// A complex FFT of any length, planned once per length and shared.
-//
-// Mixed radix in Stockham order: every stage reads one buffer and writes the other, so the result comes
-// out in natural order with no bit-reversal pass and every inner loop walks contiguous memory. Radix 4,
-// 2, 3 and 5 have dedicated butterflies; any other prime goes through a general one that pairs j with
-// r - j to halve its multiplies. That one costs r multiplies a point, so a prime too big for it is done as
-// Bluestein's chirp convolution over a smooth length at least twice as long, which keeps a prime length at
-// n log n instead of n squared. Where the line sits depends on whether the prime's stage runs on vectors:
-// measured, a scalar general stage loses to the chirp from about 40 up, a vector one only past a few
-// hundred.
-//
-// Radix 4 stages run earliest and odd primes latest. The stride a stage walks is the product of the radices
-// before it, and once that stride is a whole number of SIMD lanes the stage runs on Vector<float>, so only
-// the opening stage or two of any plan run scalar. The inverse is the forward transform with real and
-// imaginary swapped on the way in and out, which leaves one set of butterflies to get right.
-//
-// A plan is immutable once built. Scratch comes from the caller (ScratchLength floats), which is what
-// makes one plan safe on any number of threads at once; the overloads without it use scratch kept per
-// thread. Nothing allocates while a transform runs. -xlinka
+// radix 4 first, odd primes last, a stage whose stride is a whole number of SIMD lanes runs on Vector<float>
+// big primes go Bluestein, scalar general stage loses to the chirp from about 40, vector one past a few hundred
+// immutable plan + caller scratch of ScratchLength floats is safe on any thread count. otherwise per-thread scratch -xlinka
 public sealed class ComplexFft
 {
-    // The largest prime the general butterfly takes on a stage that runs scalar, and on one whose stride
-    // fills whole vectors.
+    // largest prime the general butterfly takes on a scalar stage, and on one whose stride fills whole vectors
     public const int MaxScalarRadix = 40;
     public const int MaxVectorRadix = 256;
     private const int VectorStride = 8;
@@ -57,11 +40,11 @@ public sealed class ComplexFft
         public readonly int Stride;
         public readonly int Span;
 
-        // W(n)^(p k) for p below Span and k from 1 to Radix - 1, at [p (Radix - 1) + k - 1].
+        // W(n)^(p k) for p below Span and k from 1 to Radix - 1, at [p (Radix - 1) + k - 1]
         public readonly float[] TwiddleRe;
         public readonly float[] TwiddleIm;
 
-        // cos and sin of 2 pi j / Radix, for the general butterfly.
+        // cos and sin of 2 pi j / Radix, for the general butterfly
         public readonly float[] RootCos;
         public readonly float[] RootSin;
 
@@ -101,9 +84,9 @@ public sealed class ComplexFft
         }
     }
 
-    // X[k] = c[k] sum a[n] b[k - n] with a[n] = x[n] c[n], c[n] = exp(-i pi n^2 / N) and b = conj(c), the
-    // convolution done circularly over Length. B holds the transform of b with the 1/Length of the inverse
-    // folded in.
+    // X[k] = c[k] sum a[n] b[k - n] with a[n] = x[n] c[n], c[n] = exp(-i pi n^2 / N), b = conj(c), convolution done
+    // circularly over Length
+    // B holds the transform of b with the inverse's 1/Length folded in
     private sealed class Chirp
     {
         public readonly int Length;
@@ -221,14 +204,13 @@ public sealed class ComplexFft
 
     public int Size { get; }
 
-    // Floats of scratch a transform needs beside its data.
+    // floats of scratch a transform needs beside its data
     public int ScratchLength { get; }
 
-    // True when the length has a prime factor too big for the general butterfly and runs as a chirp
-    // convolution.
+    // true if the length has a prime factor too big for the general butterfly, runs as a chirp convolution
     public bool UsesChirp => _chirp != null;
 
-    // The radices in the order the stages run, empty for a chirp plan.
+    // in stage order, empty for a chirp plan
     public int[] Radices
     {
         get
@@ -247,14 +229,14 @@ public sealed class ComplexFft
         return Plans.GetOrAdd(size, static n => new ComplexFft(n));
     }
 
-    // In place, unscaled: X[k] = sum x[n] exp(-2 pi i n k / N).
+    // in place, unscaled, X[k] = sum x[n] exp(-2 pi i n k / N)
     public void Forward(Span<float> real, Span<float> imaginary, Span<float> scratch)
     {
         Check(real, imaginary, scratch);
         Run(real, imaginary, scratch);
     }
 
-    // In place. Scaled by 1/N unless told otherwise, so Forward then Inverse gives back the input.
+    // in place. scaled by 1/N by default so Forward then Inverse gives back the input
     public void Inverse(Span<float> real, Span<float> imaginary, Span<float> scratch, bool scale = true)
     {
         Check(real, imaginary, scratch);
@@ -296,7 +278,7 @@ public sealed class ComplexFft
             values[i] *= factor;
     }
 
-    // a *= b, element by element as complex numbers.
+    // complex a *= b, element-wise
     internal static void MultiplyInPlace(Span<float> ar, Span<float> ai, ReadOnlySpan<float> br, ReadOnlySpan<float> bi)
     {
         int count = ar.Length;
@@ -337,7 +319,7 @@ public sealed class ComplexFft
             throw new ArgumentException($"a {Size}-point transform needs {ScratchLength} floats of scratch");
     }
 
-    // Forward, unchecked. Swapping real and imaginary around it gives the unscaled inverse.
+    // forward, unchecked. swap re and im around it for the unscaled inverse
     internal void Run(Span<float> re, Span<float> im, Span<float> scratch)
     {
         if (_chirp != null)
@@ -354,8 +336,8 @@ public sealed class ComplexFft
         ref float spareRe = ref MemoryMarshal.GetReference(scratch);
         ref float spareIm = ref Unsafe.Add(ref spareRe, Size);
 
-        // An odd count runs its last stage in place: that stage has a span of one, so every group it reads
-        // is the group it writes, and the ping-pong before it has left the data where it started.
+        // odd stage count runs the last stage in place, span 1 so every group it reads is the group it writes
+        // and the ping-pong before it left the data where it started
         bool inData = true;
         for (int i = 0; i < count; i++)
         {
@@ -395,7 +377,7 @@ public sealed class ComplexFft
         }
     }
 
-    // How many of a stage's stride positions the vector loop covers; the rest run scalar.
+    // stride positions the vector loop covers, the rest run scalar
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int VectorSpan(int stride)
     {
@@ -411,7 +393,7 @@ public sealed class ComplexFft
     internal static void Store(ref float origin, int index, Vector<float> value)
         => Unsafe.WriteUnaligned(ref Unsafe.As<float, byte>(ref Unsafe.Add(ref origin, index)), value);
 
-    // Reads x[q + s (p + j m)], writes y[q + s (r p + k)] times W(n)^(p k).
+    // reads x[q + s (p + j m)], writes y[q + s (r p + k)] times W(n)^(p k)
     private static void Radix2(Stage stage, ref float xr, ref float xi, ref float yr, ref float yi)
     {
         int s = stage.Stride;
@@ -764,9 +746,9 @@ public sealed class ComplexFft
         }
     }
 
-    // Any odd prime r. Inputs j and r - j go in as sum and difference: output k takes the sums
-    // through cos(2 pi j k / r) and the differences through sin, and output r - k is the same two sums
-    // with the sine half negated.
+    // any odd prime r. inputs j and r - j go in as sum and difference
+    // output k takes the sums through cos(2 pi j k / r) and the differences through sin, output r - k is the same
+    // with the sine half negated
     private static void RadixOdd(Stage stage, ref float xr, ref float xi, ref float yr, ref float yi)
     {
         int r = stage.Radix;
@@ -903,7 +885,7 @@ public sealed class ComplexFft
         }
     }
 
-    // Stage order: fours, then a two, then odd primes from smallest to largest.
+    // stage order is fours, then a two, then odd primes smallest first
     private static List<int> Factor(int size)
     {
         var factors = new List<int>();

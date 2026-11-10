@@ -6,22 +6,10 @@ using System.Threading;
 
 namespace Lumora.Audio;
 
-// Every block an output voice plays, in order, for a reader on another thread.
-//
-// A voice's monitor only ever holds its last block, and a reader polling it from the world thread sees
-// whichever block happened to be there: at 60 frames a second against 94 renders a second it misses a third
-// of them, and at 144 it reads some twice. Nothing that keeps time (loudness, onsets, tempo) survives that.
-// So the copy is taken where the blocks are made, at the top of every render, when the monitor holds exactly
-// the block the render before produced, and goes into a ring the reader drains at its own pace.
-//
-// The top of a render is before any voice is pulled, so the voice's peak still describes the previous
-// render: zero means it made nothing that render (its source was stopped, it was culled, or it was silent),
-// and that render is written as silence rather than as the stale block still in the monitor. A voice whose
-// world was in the background for that render made nothing either; whether it was is remembered from the
-// render before, since a world coming back to the foreground flips its space on between renders while the
-// monitor still holds a block from before it left. The copy costs one block of memcpy per render on the
-// audio thread and never waits; a reader that falls a whole ring behind loses the oldest blocks and is told
-// how many samples went. One writer, one reader. -xlinka
+// one writer one reader. copied at top of render because a world-thread poll of the monitor misses or repeats blocks
+// at top of render peak still describes the previous render. zero peak writes silence not the stale block
+// background state comes from the render before, a returning world flips its space on between renders, ordering here
+// is a right pain -xlinka
 public sealed class OutputMonitorTap : IDisposable
 {
     public const int DefaultCapacity = 16384;
@@ -57,21 +45,19 @@ public sealed class OutputMonitorTap : IDisposable
 
     public int Capacity => _ring.Length;
 
-    // Written from the reader's thread; the audio thread takes it up at the next render.
+    // set from the reader's thread, the audio thread picks it up next render
     public AudioOutputVoice? Voice
     {
         get => Volatile.Read(ref _voice);
         set => Volatile.Write(ref _voice, value);
     }
 
-    // Samples the reader never saw because it fell a whole ring behind.
+    // samples the reader missed by falling a whole ring behind
     public long Dropped => Interlocked.Read(ref _dropped);
 
-    // Samples written and not yet read.
     public int Pending => (int)Math.Min(_ring.Length, Volatile.Read(ref _written) - _read);
 
-    // Reader's thread: moves up to destination.Length samples out in the order they were played, and returns
-    // how many.
+    // reader's thread
     public int Read(Span<StereoSample> destination)
     {
         long written = Volatile.Read(ref _written);
@@ -85,7 +71,7 @@ public sealed class OutputMonitorTap : IDisposable
         for (int i = 0; i < count; i++)
             destination[i] = _ring[(int)((start + i) & _mask)];
 
-        // Whatever the writer lapped while this copied may be half old and half new: dropped, not handed on.
+        // anything the writer lapped during the copy may be half old half new, drop it
         long safe = Volatile.Read(ref _written) - _ring.Length;
         if (safe > start)
         {
@@ -99,7 +85,7 @@ public sealed class OutputMonitorTap : IDisposable
         return count;
     }
 
-    // Reader's thread: forgets everything not yet read.
+    // reader's thread, drops everything unread
     public void Skip() => _read = Volatile.Read(ref _written);
 
     public void Dispose()
@@ -141,7 +127,7 @@ public sealed class OutputMonitorTap : IDisposable
         }
         catch
         {
-            // A handler that throws stops every handler after it; this one never does.
+            // a throwing handler stops every handler after it, this one never throws
         }
     }
 

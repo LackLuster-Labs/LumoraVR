@@ -9,17 +9,20 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Audio;
 
-// One world's ears and sounds. The world side of the mixer lives here: components register, this
-// hands them voices in the world's own AudioSpace, and once a frame it pushes the transforms and
-// volumes the mixer reads on its own thread.
-//
-// A world nobody is in has its space deactivated rather than its voices torn down, so walking back
-// into a room does not restart every sound in it. -xlinka
 public sealed class WorldAudioManager : IDisposable
 {
-    // Metres per second past which a position delta is a teleport rather than motion. Doppler on a
-    // teleport is a siren going off in somebody's ear.
+    // m/s past which a position delta is a teleport. doppler on a teleport is a siren in the ear
     private const float MaxVelocity = 50f;
+
+    // VELOCITY FOR DOPPLER
+    // a hitch must not reach pitch. a frames movement over a frames length is a shit noisy reading of the speed
+    // transforms land in lumps and poses get read at uneven points in a frame, so it only nudges a settled velocity -xlinka
+    private const float VelocitySettleSeconds = 0.25f;
+    // m/s per second. what one bad reading can do to the velocity, whatever it reads
+    private const float MaxVelocityChange = 25f;
+    // seconds: retain the previous velocity when a frame is too long to estimate current motion - xlinka
+    private const float LongestVelocityFrame = 0.15f;
+    private const float StillSpeed = 0.02f;
 
     private readonly World _world;
     private readonly List<AudioListener> _listeners = new();
@@ -34,21 +37,21 @@ public sealed class WorldAudioManager : IDisposable
     private readonly List<IAudioDspFilter> _chain = new();
     private readonly List<IAudioDspFilter> _dropped = new();
     private readonly HashSet<IAudioDspFilter> _claimed = new(ReferenceEqualityComparer.Instance);
+    private readonly List<AudioEffect> _claimedEffects = new();
+    private readonly List<IAudioDspFilter> _pairChain = new();
 
-    // Deeper than this a blend of a blend of a blend is refused rather than walked.
+    // blends nested deeper than this are refused, not walked
     private const int MaxEffectNesting = 8;
 
-    // The local microphone setting as of the last frame this world saw it. A CHANGE is what pushes into
-    // User.IsMuted; the raw value is not, because IsMuted also carries the host's mute and pushing the
-    // setting every frame would lift a host mute the instant it landed. -xlinka
+    // local mic setting as of the last frame. only a CHANGE pushes into User.IsMuted
+    // IsMuted also carries the host's mute, pushing every frame would lift a host mute the moment it lands -xlinka
     private bool _lastMicrophoneSetting;
     private bool _hasMicrophoneSetting;
 
     private AudioSpace? _space;
     private bool _disposed;
 
-    // A listener appearing or going away invalidates every output's exclusion list, because those hold
-    // listener voices rather than components.
+    // a listener added or removed invalidates every output's exclusion list, those hold listener voices, not components
     private bool _listenersChanged;
 
     public WorldAudioManager(World world)
@@ -58,14 +61,11 @@ public sealed class WorldAudioManager : IDisposable
 
     public AudioSpace? Space => _space;
 
-    // Where this peer's ears were on the last update. Anything that wants "how far is this from the
-    // user" without walking the user root can read it.
     public float3 LastPrimaryEarPosition { get; private set; }
 
     public floatQ LastPrimaryEarRotation { get; private set; } = floatQ.Identity;
 
-    // Whether that position is a real ear this frame or just the last one we saw. A world with nobody
-    // listening would otherwise measure every distance from the origin.
+    // real ear this frame vs last seen. a world with no listener would measure distances from the origin
     public bool HasPrimaryEar { get; private set; }
 
     // REGISTRATION
@@ -116,7 +116,7 @@ public sealed class WorldAudioManager : IDisposable
         _zones.Add(zone);
     }
 
-    // The zone's reverbs are not dropped here: each listener carrying one keeps it until its tail is out.
+    // zone reverbs aren't dropped here, each listener keeps its copy until the tail is out
     internal void UnregisterZone(ReverbZone zone)
     {
         if (zone == null || !zone.InManager)
@@ -139,12 +139,9 @@ public sealed class WorldAudioManager : IDisposable
         _voicePermissions.Remove(permission);
     }
 
-    // Recomputed in the same pass as the caps, so a reader never has to walk the permissions itself.
+    // recomputed with the caps so readers never walk the permissions
     public bool VoicePermissionsAllowChangingOtherUsers { get; private set; } = true;
 
-    // Every ear in this world that belongs to the person at this machine. Whatever wants to exclude
-    // itself from being heard by them (their own voice, their own monitor) needs all of them, not just
-    // the head's.
     public void CollectLocalUserListeners(List<AudioListener> target)
     {
         if (target == null)
@@ -182,9 +179,8 @@ public sealed class WorldAudioManager : IDisposable
         _outputsToAddOrRemove.Add(output);
     }
 
-    // UPDATE
 
-    public void Update(double delta)
+    public void Update()
     {
         if (_disposed)
             return;
@@ -195,26 +191,21 @@ public sealed class WorldAudioManager : IDisposable
 
         EnsureActive(space);
 
-        float step = (float)delta;
+        float step = _world.Time.WallDelta;
         UpdateListeners(space, step);
-        // After the listeners, because a zone's weight is measured from where each ear is this frame.
+        // after listeners, zone weight is measured from this frame's ear positions
         UpdateEffectChains(space);
-        // After the listeners, because the distance every user is measured at is the ear position this
-        // pass just wrote, and before the outputs, because the manager on each avatar reads the mode and
-        // the distance while it drives its emitter.
+        // after listeners, user distances use the ear positions just written
+        // before outputs, each avatars manager reads mode and distance while driving its emitter
         UpdateUsers();
         ProcessOutputQueues(space);
         RefreshExclusions();
-        // Builds each output's own chain after the ears have claimed theirs.
+        // ear chains first, then output chains
         UpdateOutputs(step);
         ReleaseDroppedFilters();
     }
 
     // PER-USER VOICE STATE
-    //
-    // One pass, once a frame, for every user in the world: what their voice is allowed to be, how far
-    // away they are from my ear, and - for me only - whether my microphone setting has changed since the
-    // last frame.
     private void UpdateUsers()
     {
         PruneVoicePermissions();
@@ -241,10 +232,7 @@ public sealed class WorldAudioManager : IDisposable
             if (isLocal)
                 ApplyLocalMicrophoneSetting(user);
 
-            // Only the person speaking or the host may write the mode, so only they may clamp it. A guest
-            // watching someone over the cap just reads the capped value through ActiveVoiceMode's caller.
-            // The host enforcing a voice cap on someone else's record is policy, not an edit, so it takes
-            // the system scope the social freeze would otherwise refuse it.
+            // only the speaker or host can write this mode; host caps use system scope so social freeze cannot reject policy - xlinka
             if ((authority || isLocal) && user.VoiceMode > cap)
             {
                 using (authority && !isLocal ? _world.DataModelPermissions?.EnterSystemBypass() : null)
@@ -272,9 +260,8 @@ public sealed class WorldAudioManager : IDisposable
         return float.IsNaN(distance) ? float.PositiveInfinity : distance;
     }
 
-    // The setting is the local half of "muted by anyone": a change to it writes through, and a setting
-    // left ON keeps writing through so nothing can quietly unmute this machine's microphone. A host mute
-    // arriving while the setting is off is left exactly where the host put it.
+    // local half of the mute. changes write through, a setting left ON keeps writing so nothing can unmute this mic
+    // host mute arriving while the setting is off stays as the host set it
     private void ApplyLocalMicrophoneSetting(User user)
     {
         bool setting = EngineSettings.MicrophoneMuted;
@@ -294,7 +281,7 @@ public sealed class WorldAudioManager : IDisposable
 
     private VoiceMode MaxAllowedFor(User user)
     {
-        var cap = VoiceMode.Broadcast;
+        var cap = VoicePermission.RoleCeiling(_world, user);
         for (int i = 0; i < _voicePermissions.Count; i++)
         {
             var permission = _voicePermissions[i];
@@ -337,8 +324,7 @@ public sealed class WorldAudioManager : IDisposable
         return _space;
     }
 
-    // PrivateOverlay counts as heard: userspace (the dashboard and everything it plays) runs in a world
-    // with that focus, and a silent dashboard is not a design decision anybody made.
+    // PrivateOverlay counts as audible, userspace with the dashboard and its audio runs in a world with that focus
     private void EnsureActive(AudioSpace space)
     {
         var focus = _world.Focus;
@@ -355,7 +341,7 @@ public sealed class WorldAudioManager : IDisposable
             space.Simulator.DeactivateSpace(space);
     }
 
-    private void UpdateListeners(AudioSpace space, float delta)
+    private void UpdateListeners(AudioSpace space, float seconds)
     {
         var audio = Engine.Current?.AudioSystem;
         var device = audio?.Simulator.PrimaryOutput;
@@ -403,13 +389,12 @@ public sealed class WorldAudioManager : IDisposable
             {
                 Position = position,
                 Rotation = rotation,
-                Velocity = VelocityOf(listener.LastPosition, position, delta, listener.HasLastPosition),
+                Velocity = TrackVelocity(ref listener.Velocity, ref listener.StillFor, listener.LastPosition, position, seconds, listener.HasLastPosition),
             });
             listener.LastPosition = position;
             listener.HasLastPosition = true;
 
-            // Only the local user's ear is the one at the machine, so it is the only one the device
-            // renders. Everything else mixes for its own sake and stays unbound.
+            // only the local user's ear goes to the device, every other listener mixes unbound
             bool streaming = listener.Streaming.Value;
             bool bind = listener.IsLocalUserOutput && !streaming;
             if (bind != listener.BoundToDevice)
@@ -418,7 +403,6 @@ public sealed class WorldAudioManager : IDisposable
                 listener.BoundToDevice = bind;
             }
 
-            // The stream hears an ear that asks for it, else what this machine's own ears hear.
             if (streaming)
                 audio?.StreamingEars.Add(listener);
             else
@@ -441,21 +425,9 @@ public sealed class WorldAudioManager : IDisposable
         HasPrimaryEar = sawEar;
     }
 
-    // EFFECT CHAINS
-    //
-    // Rebuilt for every rendering ear and every sounding output every frame and handed to the voice only
-    // when it differs from what the voice already has. An ear's chain is the listener's own effects in list
-    // order, then the reverb of every zone the ear stands in, highest priority leading; an output's is its
-    // own effects in list order, run on its sound before any ear hears it. Rebuilding is a walk over a
-    // handful of references, and it is what makes an entry that was switched off, destroyed or retargeted
-    // drop out without any of them having to say so.
-    //
-    // A filter holds one room's state, so it can run in one place per frame, and the claims are shared by
-    // every chain in the world: the ear at the machine is served ahead of the other ears, and every ear
-    // ahead of the outputs. An effect already claimed is skipped everywhere after, and a blend whose nested
-    // effect is taken (or leads back to itself) runs dry. A filter that drops out of every chain is cleared
-    // once all of them are built, so switching an effect back on starts a fresh room instead of the tail it
-    // was cut off in. -xlinka
+    // claim each room-state filter once per frame: this machine's ear, other ears, then outputs
+    // skip already claimed effects; self-referencing blends or blends with a claimed nested effect run dry
+    // reset unused filters only after every chain is built - xlinka
     private void UpdateEffectChains(AudioSpace space)
     {
         PruneZones();
@@ -488,12 +460,16 @@ public sealed class WorldAudioManager : IDisposable
     private void BuildChain(AudioListener listener, AudioListenerVoice voice, int sampleRate)
     {
         _chain.Clear();
+        _claimedEffects.Clear();
         var effects = listener.Effects;
         for (int i = 0; i < effects.Count; i++)
         {
             var effect = effects[i];
             if (effect != null && Claim(effect, 0))
+            {
                 _chain.Add(effect.Filter);
+                _claimedEffects.Add(effect);
+            }
         }
 
         UpdateZoneVoices(listener, sampleRate);
@@ -501,41 +477,119 @@ public sealed class WorldAudioManager : IDisposable
         for (int i = 0; i < zones.Count; i++)
             _chain.Add(zones[i].Blend);
 
-        if (Swap(listener.PushedEffects))
+        if (Swap(listener.PushedEffects, _chain))
             voice.SetEffects(_chain);
+
+        int pairs = voice.EffectPairCount;
+        if (pairs > 1 || listener.PushedPairs != null)
+        {
+            var pushed = listener.PushedPairs ??= new List<IAudioDspFilter>?[WideSample.MaxChannels];
+            for (int p = 1; p < pushed.Length; p++)
+            {
+                BuildPairChain(p, p < pairs, zones, sampleRate);
+                var list = pushed[p] ??= new List<IAudioDspFilter>();
+                if (Swap(list, _pairChain))
+                    voice.SetPairEffects(p, _pairChain);
+            }
+            if (pairs <= 1)
+                listener.PushedPairs = null;
+        }
     }
 
     private void BuildOutputChain(AudioOutput output, AudioOutputVoice voice)
     {
         _chain.Clear();
+        _claimedEffects.Clear();
         var effects = output.Effects;
         for (int i = 0; i < effects.Count; i++)
         {
             var effect = effects[i];
             if (effect != null && Claim(effect, 0))
+            {
                 _chain.Add(effect.Filter);
+                _claimedEffects.Add(effect);
+            }
         }
 
-        if (Swap(output.PushedEffects))
+        if (Swap(output.PushedEffects, _chain))
             voice.SetEffects(_chain);
+
+        int pairs = _claimedEffects.Count > 0 ? output.EffectPairs : 1;
+        if (pairs > 1 || output.PushedPairs != null)
+        {
+            var pushed = output.PushedPairs ??= new List<IAudioDspFilter>?[WideSample.MaxChannels];
+            for (int p = 1; p < pushed.Length; p++)
+            {
+                BuildPairChain(p, p < pairs, null, 0);
+                var list = pushed[p] ??= new List<IAudioDspFilter>();
+                if (Swap(list, _pairChain))
+                    voice.SetPairEffects(p, _pairChain);
+            }
+            if (pairs <= 1)
+                output.PushedPairs = null;
+        }
     }
 
-    // False when _chain is what the voice already has. Otherwise records it as handed over and queues every
-    // filter it no longer holds.
-    private bool Swap(List<IAudioDspFilter> pushed)
+    // PAIRS
+    // past stereo the chain runs once per speaker or channel pair, each pair on its own filters. pair 0 is the chain
+    // itself
+    // later pairs run copies of what this ear or output claimed for pair 0, so claims still decide who runs an effect
+    // a blend's copy binds its nested effect's copy -xlinka
+    private void BuildPairChain(int pair, bool used, List<ZoneVoice>? zones, int sampleRate)
     {
-        bool same = pushed.Count == _chain.Count;
+        _pairChain.Clear();
+        if (!used)
+            return;
+        for (int i = 0; i < _claimedEffects.Count; i++)
+        {
+            var effect = _claimedEffects[i];
+            BindPair(effect, pair, 0);
+            var filter = effect.PairFilter(pair);
+            _claimed.Add(filter);
+            _pairChain.Add(filter);
+        }
+        if (zones == null)
+            return;
+        for (int i = 0; i < zones.Count; i++)
+        {
+            var blend = zones[i].PairBlend(pair, sampleRate);
+            _claimed.Add(blend);
+            _pairChain.Add(blend);
+        }
+    }
+
+    private void BindPair(AudioEffect effect, int pair, int depth)
+    {
+        if (effect is not AudioEffectBlend blend)
+            return;
+        var nested = blend.HasNested ? blend.Effect.Target : null;
+        if (nested != null && depth < MaxEffectNesting)
+        {
+            BindPair(nested, pair, depth + 1);
+            var filter = nested.PairFilter(pair);
+            _claimed.Add(filter);
+            blend.BindNested(pair, filter);
+        }
+        else
+        {
+            blend.BindNested(pair, null);
+        }
+    }
+
+    private bool Swap(List<IAudioDspFilter> pushed, List<IAudioDspFilter> chain)
+    {
+        bool same = pushed.Count == chain.Count;
         for (int i = 0; same && i < pushed.Count; i++)
-            same = ReferenceEquals(pushed[i], _chain[i]);
+            same = ReferenceEquals(pushed[i], chain[i]);
         if (same)
             return false;
         for (int i = 0; i < pushed.Count; i++)
         {
-            if (!_chain.Contains(pushed[i]))
+            if (!chain.Contains(pushed[i]))
                 _dropped.Add(pushed[i]);
         }
         pushed.Clear();
-        pushed.AddRange(_chain);
+        pushed.AddRange(chain);
         return true;
     }
 
@@ -556,14 +610,8 @@ public sealed class WorldAudioManager : IDisposable
     }
 
     // ZONES
-    //
-    // Each ear weighs every zone from where it stands (ReverbZone.WeightAt), then the weights are shared
-    // out by priority so they never add up to more than 1: the highest priority takes what it asks for,
-    // each lower one gets at most what is left, and zones of one priority that ask for more than is left
-    // are scaled down together in proportion. So a booth inside a hall is the booth alone once you are in
-    // it, the two crossfade across the booth's blend band, and two equal rooms overlapping share the
-    // overlap instead of doubling it. A reverb whose weight has gone to 0 stays in the chain until its
-    // blend reports the tail has died, so leaving a room never cuts one off. -xlinka
+    // weights share by priority, total at most 1. equal priorities over the remainder scale down together
+    // a weight 0 reverb stays in the chain until its blend reports the tail has died -xlinka
     private void UpdateZoneVoices(AudioListener listener, int sampleRate)
     {
         var voices = listener.ZoneVoices;
@@ -611,9 +659,8 @@ public sealed class WorldAudioManager : IDisposable
         for (int v = voices.Count - 1; v >= 0; v--)
         {
             var voice = voices[v];
-            // Idle speaks for the weight last written, so a voice is only dropped once it has sat at 0
-            // for a whole render with nothing left ringing.
-            if (voice.Weight == 0f && voice.Blend.Weight == 0f && voice.Blend.IsIdle)
+            // IsIdle reflects the last written weight, so a voice drops only after a whole render at 0 with nothing ringing
+            if (voice.Weight == 0f && voice.Blend.Weight == 0f && voice.IsIdle)
             {
                 voices.RemoveAt(v);
                 continue;
@@ -625,13 +672,13 @@ public sealed class WorldAudioManager : IDisposable
                 if (voice.SettingsVersion != zone.SettingsVersion)
                 {
                     voice.SettingsVersion = zone.SettingsVersion;
-                    voice.Reverb.Settings = zone.Settings;
+                    voice.SetSettings(zone.Settings);
                 }
             }
-            voice.Blend.Weight = voice.Weight;
+            voice.SetWeight(voice.Weight);
         }
 
-        // Highest priority leading, then by id, so one zone always sits in the same place in the chain.
+        // highest priority first, then id, so a zone keeps a stable spot in the chain
         for (int i = 1; i < voices.Count; i++)
         {
             var moving = voices[i];
@@ -701,7 +748,6 @@ public sealed class WorldAudioManager : IDisposable
         }
     }
 
-    // How strongly one zone applies to one ear this frame.
     private struct ZoneWeight
     {
         public readonly ReverbZone Zone;
@@ -718,8 +764,6 @@ public sealed class WorldAudioManager : IDisposable
         }
     }
 
-    // One zone's reverb as one ear hears it: that ear's own copy of the room, behind a blend at the
-    // weight the ear is at. A zone destroyed while its tail rings keeps the priority and place it had.
     internal sealed class ZoneVoice
     {
         public readonly ReverbZone Zone;
@@ -730,6 +774,10 @@ public sealed class WorldAudioManager : IDisposable
         public int Priority;
         public float Weight;
 
+        // the same room for each speaker pair past the front one, made when an ear first plays past stereo
+        private ReverbFilter?[]? _pairReverbs;
+        private BlendFilter?[]? _pairBlends;
+
         public ZoneVoice(ReverbZone zone, int sampleRate)
         {
             Zone = zone;
@@ -738,6 +786,64 @@ public sealed class WorldAudioManager : IDisposable
             Order = zone.ReferenceID.RawValue;
             SettingsVersion = zone.SettingsVersion;
             Priority = zone.Priority.Value;
+        }
+
+        public BlendFilter PairBlend(int pair, int sampleRate)
+        {
+            if (pair <= 0)
+                return Blend;
+            _pairReverbs ??= new ReverbFilter?[WideSample.MaxChannels];
+            _pairBlends ??= new BlendFilter?[WideSample.MaxChannels];
+            var blend = _pairBlends[pair];
+            if (blend == null)
+            {
+                var reverb = new ReverbFilter(sampleRate, Reverb.Settings);
+                blend = new BlendFilter(reverb) { Weight = Blend.Weight };
+                _pairReverbs[pair] = reverb;
+                _pairBlends[pair] = blend;
+            }
+            return blend;
+        }
+
+        public void SetWeight(float weight)
+        {
+            Blend.Weight = weight;
+            if (_pairBlends == null)
+                return;
+            for (int i = 1; i < _pairBlends.Length; i++)
+            {
+                if (_pairBlends[i] is { } blend)
+                    blend.Weight = weight;
+            }
+        }
+
+        public void SetSettings(in ReverbSettings settings)
+        {
+            Reverb.Settings = settings;
+            if (_pairReverbs == null)
+                return;
+            for (int i = 1; i < _pairReverbs.Length; i++)
+            {
+                if (_pairReverbs[i] is { } reverb)
+                    reverb.Settings = settings;
+            }
+        }
+
+        public bool IsIdle
+        {
+            get
+            {
+                if (!Blend.IsIdle)
+                    return false;
+                if (_pairBlends == null)
+                    return true;
+                for (int i = 1; i < _pairBlends.Length; i++)
+                {
+                    if (_pairBlends[i] is { IsIdle: false })
+                        return false;
+                }
+                return true;
+            }
         }
     }
 
@@ -763,6 +869,10 @@ public sealed class WorldAudioManager : IDisposable
                 output.ClearPushedSource();
                 output.HasLastPosition = false;
                 output.ExclusionsDirty = true;
+                // the mixer can grab the voice before this frames output pass gets to it so where it is goes in ahead
+                // of what it plays
+                // or that block plays from the world origin at full fucking volume -xlinka
+                output.Voice.Update(output.BuildParams(0f));
                 output.PushSource();
             }
             else if (!wanted && output.Voice != null)
@@ -805,10 +915,8 @@ public sealed class WorldAudioManager : IDisposable
         }
     }
 
-    // Every live voice gets its parameters every frame, queued or not: a grabbed sound emitter moves
-    // without any of its own members changing, so waiting for a change pass would leave it playing from
-    // where it used to be. -xlinka
-    private void UpdateOutputs(float delta)
+    // every voice every frame, a grabbed emitter moves with no member change so a change pass would miss it -xlinka
+    private void UpdateOutputs(float seconds)
     {
         for (int i = _outputs.Count - 1; i >= 0; i--)
         {
@@ -826,22 +934,20 @@ public sealed class WorldAudioManager : IDisposable
 
             if (output.Voice == null)
             {
-                // The way back is the same: a slot coming active again or a user unblocked raises no change
-                // pass either, so an output without a voice is asked every frame whether it should have one.
+                // slot reactivation or a user unblock raises no change pass either, so a voiceless output polls every frame
                 if (output.ShouldBeEnabled)
                     QueueAddOrRemove(output);
                 continue;
             }
 
-            // A slot deactivating (or a source dropping) does not raise a change pass on this component,
-            // so the enabled test is re-read here rather than only when something is queued.
+            // slot deactivating or a source dropping raises no change pass here, so re-read the enabled test every frame
             if (!output.ShouldBeEnabled)
             {
                 DropOutputVoice(output);
                 continue;
             }
 
-            output.Voice.Update(output.BuildParams(delta));
+            output.Voice.Update(output.BuildParams(seconds));
             BuildOutputChain(output, output.Voice);
         }
     }
@@ -855,6 +961,7 @@ public sealed class WorldAudioManager : IDisposable
         for (int i = 0; i < listener.PushedEffects.Count; i++)
             listener.PushedEffects[i].Reset();
         listener.PushedEffects.Clear();
+        ResetPairs(ref listener.PushedPairs);
         listener.ZoneVoices.Clear();
         listener.BoundToStream = false;
         Engine.Current?.AudioSystem?.StreamingEars.Remove(listener);
@@ -874,6 +981,7 @@ public sealed class WorldAudioManager : IDisposable
         for (int i = 0; i < output.PushedEffects.Count; i++)
             output.PushedEffects[i].Reset();
         output.PushedEffects.Clear();
+        ResetPairs(ref output.PushedPairs);
         if (voice == null || _space == null)
             return;
         voice.SetEffects(null);
@@ -881,15 +989,63 @@ public sealed class WorldAudioManager : IDisposable
         _space.RemoveOutput(voice);
     }
 
-    internal static float3 VelocityOf(float3 last, float3 now, float delta, bool hasLast)
+    private static void ResetPairs(ref List<IAudioDspFilter>?[]? pairs)
     {
-        if (!hasLast || delta <= 0.0001f)
-            return float3.Zero;
+        if (pairs == null)
+            return;
+        for (int p = 0; p < pairs.Length; p++)
+        {
+            var list = pairs[p];
+            if (list == null)
+                continue;
+            for (int i = 0; i < list.Count; i++)
+                list[i].Reset();
+        }
+        pairs = null;
+    }
 
-        var velocity = (now - last) / delta;
-        float lengthSquared = velocity.LengthSquared;
-        if (float.IsNaN(lengthSquared) || lengthSquared > MaxVelocity * MaxVelocity)
-            return float3.Zero;
+    // keep velocity through teleports and long frames; measure the next move over the whole gap, then clear it at the stop timeout - xlinka
+    internal static float3 TrackVelocity(ref float3 velocity, ref float stillFor, float3 last, float3 now, float seconds, bool hasLast)
+    {
+        if (!hasLast)
+        {
+            velocity = float3.Zero;
+            stillFor = 0f;
+            return velocity;
+        }
+        if (seconds <= 0.0001f)
+            return velocity;
+
+        float3 reading;
+        float span;
+        if (now == last)
+        {
+            stillFor += seconds;
+            if (stillFor <= LongestVelocityFrame)
+                return velocity;
+            reading = float3.Zero;
+            span = seconds;
+        }
+        else
+        {
+            span = stillFor + seconds;
+            stillFor = 0f;
+            if (span > LongestVelocityFrame)
+                return velocity;
+            reading = (now - last) / span;
+            float speedSquared = reading.LengthSquared;
+            if (float.IsNaN(speedSquared) || speedSquared > MaxVelocity * MaxVelocity)
+                return velocity;
+        }
+
+        var nudge = (reading - velocity) * (1f - MathF.Exp(-span / VelocitySettleSeconds));
+        float most = MaxVelocityChange * span;
+        float size = nudge.Length;
+        if (size > most)
+            nudge *= most / size;
+        velocity += nudge;
+        if (velocity.LengthSquared < StillSpeed * StillSpeed)
+            velocity = float3.Zero;
         return velocity;
     }
 

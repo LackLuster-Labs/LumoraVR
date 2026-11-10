@@ -6,19 +6,8 @@ using System.Runtime.CompilerServices;
 
 namespace Lumora.Audio;
 
-// The engine under the chorus and the flanger: per side, a delay line read at a delay swept by a sine, with some
-// of what is read fed back in, crossfaded against the dry signal.
-//
-// The read is 4-point cubic Hermite (Catmull-Rom). Linear interpolation dulls the top octave and makes the dulling
-// come and go with the sweep, which is audible as a flutter on cymbals; the Hermite kernel is flat much further up
-// and, unlike the 4-point Lagrange one, continuous in its slope, so the read head crossing a sample boundary makes
-// no small click of its own. The sine is worked out exactly once per control block and followed in straight lines
-// between, which at a 32-sample block stays within 0.03 percent of the curve even at the fastest rate. The right
-// side runs the same sine a fraction of a cycle along (Spread), so a mono source comes out wide.
-//
-// The centre and the width of the sweep glide per sample, which bends the pitch a little as a change lands
-// rather than clicking; feedback and mix glide per sample; the spread, and the rate in octaves, at control rate,
-// so not even the slope of the sweep jumps. -xlinka
+// cubic Hermite read, linear dulls the top octave with the sweep and cymbals flutter like shit
+// unlike 4-point Lagrange its slope is continuous so a read head crossing a sample boundary makes no click -xlinka
 internal sealed class ModulatedDelay
 {
     private const int ControlBlock = 32;
@@ -68,7 +57,7 @@ internal sealed class ModulatedDelay
 
     public bool HasTail => (_wet > 0f || _wetTarget > 0f) && Ringing;
 
-    // Something at or above the floor went into a line recently enough that it has not all come out.
+    // something at or above the floor went into a line and hasn't all come out yet
     private bool Ringing => _writtenQuiet < (int)_maxDelay + ControlBlock;
 
     public void Configure(int sampleRate, float maxDelayMs)
@@ -85,8 +74,8 @@ internal sealed class ModulatedDelay
         Clear();
     }
 
-    // Centre and swing in milliseconds (the delay runs from centre - swing to centre + swing), spread as a
-    // fraction of a cycle, mix as a crossfade.
+    // centre and swing in ms (the delay runs from centre, swing to centre + swing), spread as a fraction of a cycle,
+    // mix as a crossfade
     public void SetTargets(double rate, double centerMs, double swingMs, float feedback, double spread, float mix)
     {
         double toSamples = 0.001 * _sampleRate;
@@ -134,7 +123,6 @@ internal sealed class ModulatedDelay
     {
         if (_wetTarget == 0f && _wet == 0f && Settled)
         {
-            // Nothing of the effect is heard; what the lines hold is stale by the time it is.
             _linesStale = true;
             ApplyDry(buffer);
             return;
@@ -249,8 +237,8 @@ internal sealed class ModulatedDelay
         _writtenQuiet = writtenQuiet;
     }
 
-    // Catmull-Rom through the four samples around the point `delay` samples before the one about to be written.
-    // A delay of at least 2 keeps all four in the past.
+    // Catmull-Rom through the four samples around `delay` samples before the write head
+    // delay >= 2 keeps all four in the past
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static float Read(float[] line, int mask, int write, float delay)
     {

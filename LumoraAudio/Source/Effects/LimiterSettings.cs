@@ -5,9 +5,9 @@ using System;
 
 namespace Lumora.Audio;
 
-// A limiter as plain numbers: the ceiling in decibels below full scale, the release in milliseconds (a time
-// constant), and a gain in decibels applied before the limiting, to push a quiet source up against the ceiling.
-// Clamped pulls anything outside the limits in, and a NaN falls back to that number's default.
+// ceiling in dB below full scale, release in ms as a time constant, gain in dB before limiting to push a quiet source
+// up to the ceiling
+// Clamped pulls anything out of range in, a NaN falls back to that fields default
 public struct LimiterSettings : IEquatable<LimiterSettings>
 {
     public const float MinCeiling = -30f;

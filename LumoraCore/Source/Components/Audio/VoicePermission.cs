@@ -5,22 +5,11 @@ using Lumora.Core.Audio;
 
 namespace Lumora.Core.Components.Audio;
 
-// A ceiling on how far a voice may carry. Not a gate component in the data-model sense: the permission
-// engine in Warden guards who may WRITE what, and this guards how loud the result is allowed to be,
-// which is a world rule rather than an ownership one. So it follows the shape the rest of the
-// world-level permission surface already uses - a plain component the world finds and reads - instead
-// of inventing a validator interface for one field.
-//
-// Scope is where it sits. Under a user root it caps that user; anywhere else it caps everybody in the
-// world. The lowest cap in scope wins, because a permission that could be widened by adding another
-// one of these is not a permission. -xlinka
 [ComponentCategory("Audio")]
 public class VoicePermission : Component
 {
     public readonly Sync<VoiceMode> MaxAllowedVoiceMode;
 
-    // Whether holding this permission lets you change somebody ELSE's mode, which is what a moderator
-    // needs to push a shouting guest back down to Normal without silencing them outright.
     public readonly Sync<bool> AllowChangeOtherUsers;
 
     public VoicePermission()
@@ -29,8 +18,7 @@ public class VoicePermission : Component
         AllowChangeOtherUsers = new Sync<bool>(this, true);
     }
 
-    // Null means world-wide. Resolved per read rather than cached: the slot can be reparented under a
-    // user root at any point and a cached answer would outlive the move.
+    // null = world-wide. not cached since the slot can move under a user root at any time
     public User? ScopedUser => Slot?.ActiveUserRoot?.ActiveUser;
 
     public bool AppliesTo(User user)
@@ -53,11 +41,14 @@ public class VoicePermission : Component
         base.OnDestroy();
     }
 
-    // Whether the local user may retune somebody else's mode in this world. False the moment any
-    // permission in scope says so: same "lowest wins" rule as the cap.
     public static bool AllowsChangingOtherUsers(World? world)
     {
         var manager = world?.Audio;
         return manager == null || manager.VoicePermissionsAllowChangingOtherUsers;
     }
+
+    // the loudest a users role lets them go, where every components cap starts from. the host clamps the record by
+    // it, the speakers own machine by its own view of the same role
+    public static VoiceMode RoleCeiling(World? world, User? user)
+        => world?.DataModelPermissions?.VoiceCeilingFor(user) ?? VoiceMode.Broadcast;
 }

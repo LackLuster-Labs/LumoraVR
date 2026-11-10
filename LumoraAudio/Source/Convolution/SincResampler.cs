@@ -5,10 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// Offline rate conversion by windowed sinc: 32 zero crossings a side under a Kaiser window (beta 8.6), the
-// cutoff at 95% of the lower of the two Nyquists so going down in rate filters out what would fold back.
-// The kernel is tabulated at 512 points per zero crossing and read by straight-line interpolation, which
-// keeps it about 100 dB clean. For preparing a sound once, off the audio thread; it allocates its output.
 internal static class SincResampler
 {
     private const int ZeroCrossings = 32;
@@ -43,7 +39,7 @@ internal static class SincResampler
         return output;
     }
 
-    // sinc(x) under the window, for x in zero crossings.
+    // windowed sinc(x), x in zero crossings
     private static double Kernel(double x)
     {
         double at = Math.Abs(x) * TableResolution;

@@ -2,13 +2,10 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Audio;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Audio;
 
-// Grit: Drive decibels into a curve (soft clip, hard clip, an asymmetric tube-like one, or foldback), a low-pass at
-// Tone hertz to take the fizz off, then Level decibels. Mix crossfades from dry (0) to fully distorted (1). The
-// curve runs oversampled so the harmonics it makes do not fold back down as noise; None turns that off for the
-// lo-fi sound it has. Always 42 samples of latency, whatever the oversampling.
 [ComponentCategory("Audio")]
 public class DistortionEffect : AudioEffect
 {
@@ -18,6 +15,7 @@ public class DistortionEffect : AudioEffect
     public readonly Sync<float> Drive;
 
     [Range(DistortionSettings.MinTone, DistortionSettings.MaxTone, "0", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> Tone;
 
     [Range(DistortionSettings.MinLevel, DistortionSettings.MaxLevel, "0.0")]
@@ -38,7 +36,7 @@ public class DistortionEffect : AudioEffect
         Oversampling = new Sync<DistortionOversampling>(this, DistortionSettings.DefaultOversampling);
     }
 
-    // The fields as stored; the filter clamps what it is given.
+    // raw field values, the filter clamps them
     public DistortionSettings Settings => new()
     {
         Curve = Curve.Value,

@@ -6,8 +6,8 @@ using System.Text;
 
 namespace Lumora.Audio;
 
-// A parametric equalizer as one value: up to eight bands in order, then a gain on the whole output in decibels.
-// Bands past BandCount are ignored and compare as nothing.
+// up to eight bands in order, then an output gain in dB
+// bands past BandCount are ignored, Equals too
 public struct EqualizerSettings : IEquatable<EqualizerSettings>
 {
     public const int MaxBands = 8;

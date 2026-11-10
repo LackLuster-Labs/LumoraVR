@@ -5,9 +5,9 @@ using System;
 
 namespace Lumora.Audio;
 
-// RMS and peak over a sliding window, both channels together, in linear amplitude: a full-scale sine in both
-// channels reads 0.707 RMS and 1 peak. The window moves in slices, so a reading is at most one slice old and
-// costs nothing to take. Allocation free once built.
+// RMS and peak over a sliding window, both channels together, linear amplitude so a full-scale sine in both reads
+// 0.707 RMS, 1 peak
+// window moves in slices so a reading is at most one slice old and free to take. no allocation once built
 public sealed class LevelMeter
 {
     private readonly double[] _sliceSquares;

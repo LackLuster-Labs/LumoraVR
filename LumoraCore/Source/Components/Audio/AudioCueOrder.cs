@@ -3,15 +3,12 @@
 
 namespace Lumora.Core.Components.Audio;
 
-// How AudioCuePlayer.PickClip chooses among its clips.
 public enum AudioCueOrder
 {
-    // Any clip, each time.
     Random,
-    // Any clip but the one picked last.
     RandomNoRepeat,
-    // One after another, wrapping at the end.
+    // wraps at the end
     InOrder,
-    // The clip at the index given, wrapped into the list.
+    // index wraps into the list
     ByIndex,
 }

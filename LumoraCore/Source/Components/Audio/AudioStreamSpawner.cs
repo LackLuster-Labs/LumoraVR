@@ -8,15 +8,9 @@ using Lumora.Core.Networking.Streams;
 
 namespace Lumora.Core.Components.Audio;
 
-// Puts one of the local user's input devices into the world as an item.
-//
-// One per person: spawning again destroys whatever they had out. The stream itself is reused rather
-// than re-minted, because a stream belongs to its owner for the life of the session and churning them
-// would leave a trail of dead entries in the user's stream table. -xlinka
 public static class AudioStreamSpawner
 {
-    // Distinct from the voice stream's name on purpose: name-based lookup is how peers agree which
-    // stream is which, and a device stream is not a voice.
+    // must differ from the voice streams name, peers find streams by name
     public const string StreamName = "AudioStream";
 
     public static AudioStreamController? SpawnForLocalUser(World world, int bitrate, AudioInput? input)
@@ -30,15 +24,13 @@ public static class AudioStreamSpawner
 
         DestroyExisting(world, localUser);
 
-        var stream = localUser.GetStreamOrAdd<OpusStream>(StreamName);
+        // a group of its own not the bodys, audio is never thinned, poses are
+        var stream = localUser.GetStreamOrAdd<OpusStream>(StreamName, s => s.Group = StreamName);
         if (stream == null)
             return null;
 
-        // Stereo, because what goes into this is a device and not a mouth.
+        // stereo, it's device audio not a voice
         stream.Channels.Value = 2;
-        // A spawned stream is somebody sharing what their machine is playing. Stereo at 128 kbit was
-        // already right; the codec was still in speech mode underneath it, which is what made shared
-        // music sound thin and smeared however high the bitrate went. -xlinka
         stream.Content.Value = Lumora.Audio.OpusContent.Music;
         stream.BitRate.Value = SettingsCatalog.DefaultStreamBitrateKbps.ClampInt(bitrate) * 1000;
 
@@ -47,7 +39,7 @@ public static class AudioStreamSpawner
         var userRoot = localUser.Root;
         if (userRoot?.HeadSlot != null)
         {
-            // -Z (Backward) is the view direction in our head convention; +Z is behind the user.
+            // -Z (Backward) is the view direction in our head convention, +Z is behind the user
             position = userRoot.HeadPosition + userRoot.HeadRotation * (float3.Backward * 1.0f);
             rotation = userRoot.HeadRotation;
         }
@@ -61,16 +53,13 @@ public static class AudioStreamSpawner
         var slot = world.RootSlot.AddSlot("Audio Stream");
         slot.GlobalPosition = position;
         slot.GlobalRotation = rotation;
-        // A live feed off one person's machine: it means nothing in a saved world, and it goes when they do.
         slot.Persistent.Value = false;
         slot.AttachComponent<Lumora.Core.Components.Utility.DestroyWhenUserLeaves>().TargetUser.Target = localUser;
 
-        // An item, like everything else somebody puts in a room: it has a root, it has a name, and a
-        // hand can take hold of it and move it. It had none of that, so it sat wherever it spawned and
-        // could not be picked up or put anywhere. -xlinka
+        // the kind and never the device, a devices name is this machines hardware and none of the rooms business -xlinka
         var root = slot.GetOrAttachComponent<ObjectRoot>();
         root.ObjectName.Value = input != null
-            ? $"{localUser.UserName.Value} - {input.Name}"
+            ? $"{localUser.UserName.Value} - {AudioInputTypes.Describe(input.InputType)}"
             : $"{localUser.UserName.Value} Audio Stream";
 
         var grab = slot.GetOrAttachComponent<Lumora.Core.Components.Grabbable>();
@@ -79,16 +68,15 @@ public static class AudioStreamSpawner
 
         var source = slot.AttachComponent<UserAudioStream>();
         source.Stream.Target = stream;
-        // Raw, not filtered: the gate and the normalizer are shaped for speech.
+        // raw, the gate and normalizer are tuned for speech
         source.UseFilteredData.Value = false;
-        // Not a voice, so the microphone mute and the host's silencing do not reach it.
+        // not a voice, so mic mute and host silencing don't apply
         source.IsVoiceCapture.Value = false;
         source.PreferredInput = input;
 
         var controller = slot.AttachComponent<AudioStreamController>();
         controller.Stream.Target = stream;
         controller.Source.Target = source;
-        controller.DeviceName.Value = input?.Name ?? string.Empty;
         controller.DeviceKind.Value = input?.InputType ?? AudioInputType.Unknown;
         controller.Configure();
         return controller;

@@ -8,42 +8,65 @@ using System.Threading;
 
 namespace Lumora.Audio.Wasapi;
 
-// One Windows output device as a second way out: a camera's sound played into a virtual cable that a
-// streaming program captures, while the headset keeps hearing the room. No thread of its own; whoever
-// feeds it polls FramesWritable and calls Write the way the mixer feeds its main device, and the shared
-// engine converts the float stereo it is handed into whatever the device mixes in.
-//
-// Start and Stop come from the main thread while Write runs on the audio thread, so the stream sits
-// behind one lock. The client is opened and closed on a multithreaded apartment: a COM object belongs to
-// the apartment that made it, and the main thread may be a single-threaded one the audio thread cannot
-// call into. -xlinka
+// Start/Stop on main thread, Write on audio thread, stream behind one lock
+// client opened and closed on an MTA because COM objects stay in the creating apartment and audio cant call an STA
+// main, fucking COM
+// past stereo WriteChannels takes the speaker layouts order. with a fill target only that much stays queued like the
+// main output needs, not the whole device buffer -xlinka
 public sealed class WasapiEndpointOutput : IAudioDeviceOutput, IDisposable
 {
     private const int MixRate = 48000;
 
-    // 100 ns units. A tenth of a second: a hitch on the audio thread costs latency rather than a hole,
-    // and the sound stays close to the picture it belongs to.
+    // 100 ns units, 100 ms. an audio thread hitch costs latency not a gap, and audio stays close to the picture
     private const long BufferDuration = 1_000_000;
+
+    // FILL TARGET, frames at MixRate. raised on a dry device, lowered again after a quiet while
+    private const int TargetCeiling = 4096;
+    private const int TargetFloor = 1024;
+    private const int TargetRaise = 512;
+    private const int TargetLower = 256;
+    private const long LowerAfterMs = 20_000;
 
     private readonly object _control = new();
     private readonly object _gate = new();
+    private readonly AudioSpeakerLayout _layout;
     private IAudioClient? _client;
     private IAudioRenderClient? _render;
     private uint _bufferFrames;
     private bool _failed;
     private volatile bool _playing;
     private double _latency = BufferDuration / 10_000_000.0;
+    private double _period;
+    private int _target;
+    private bool _wrote;
+    private int _underruns;
+    private long _lastDryAt;
 
     public string Name { get; }
     public string EndpointId { get; }
     public int SampleRate => MixRate;
     public bool IsPlaying => _playing;
     public double LatencySeconds => Volatile.Read(ref _latency);
+    public AudioSpeakerLayout Layout => _layout;
+    public int Underruns => Volatile.Read(ref _underruns);
 
-    public WasapiEndpointOutput(string endpointId, string? name = null)
+    // playback failed since the last Start, the device went away
+    public bool HasFailed
+    {
+        get
+        {
+            lock (_gate)
+                return _failed;
+        }
+    }
+
+    public WasapiEndpointOutput(string endpointId, string? name = null, AudioSpeakerLayout? layout = null, int fillTarget = 0)
     {
         EndpointId = endpointId;
         Name = string.IsNullOrEmpty(name) ? endpointId : name;
+        _layout = layout is { IsSurround: true } ? layout : AudioSpeakerLayout.Stereo;
+        _target = fillTarget;
+        _lastDryAt = Environment.TickCount64;
     }
 
     public int FramesWritable
@@ -55,8 +78,8 @@ public sealed class WasapiEndpointOutput : IAudioDeviceOutput, IDisposable
         }
     }
 
-    // Never more than the device has room for and never a wait for more: what does not fit is dropped,
-    // because the thread calling this is also the one feeding the headset.
+    // never writes past the device's free space and never waits, overflow is dropped
+    // the calling thread is also the one feeding the headset
     public unsafe void Write(ReadOnlySpan<StereoSample> frames)
     {
         if (frames.IsEmpty)
@@ -72,16 +95,41 @@ public sealed class WasapiEndpointOutput : IAudioDeviceOutput, IDisposable
                 FailLocked(result);
                 return;
             }
-            // Opened as float stereo, which is a StereoSample laid end to end.
+            // opened as float stereo, same layout as StereoSample[]
             frames.Slice(0, count).CopyTo(new Span<StereoSample>((void*)data, count));
             result = _render.ReleaseBuffer((uint)count, 0);
             if (result < 0)
                 FailLocked(result);
+            _wrote = true;
         }
     }
 
-    // Opens on the first call and again on any call after a failure, so a device that went away and came
-    // back is picked up by starting it once more.
+    // interleaved in Layout's channel order, which is the order the stream was opened in
+    public unsafe void WriteChannels(ReadOnlySpan<float> interleaved)
+    {
+        int channels = _layout.ChannelCount;
+        if (interleaved.IsEmpty || !_layout.IsSurround)
+            return;
+        lock (_gate)
+        {
+            int count = Math.Min(interleaved.Length / channels, WritableLocked());
+            if (count <= 0 || _render == null)
+                return;
+            int result = _render.GetBuffer((uint)count, out IntPtr data);
+            if (result < 0)
+            {
+                FailLocked(result);
+                return;
+            }
+            interleaved.Slice(0, count * channels).CopyTo(new Span<float>((void*)data, count * channels));
+            result = _render.ReleaseBuffer((uint)count, 0);
+            if (result < 0)
+                FailLocked(result);
+            _wrote = true;
+        }
+    }
+
+    // opens on first call and again after a failure, so a device that came back gets picked up by calling Start again
     public void Start()
     {
         if (!OperatingSystem.IsWindows())
@@ -115,11 +163,29 @@ public sealed class WasapiEndpointOutput : IAudioDeviceOutput, IDisposable
             FailLocked(result);
             return 0;
         }
-        return padding >= _bufferFrames ? 0 : (int)(_bufferFrames - padding);
+        int room = padding >= _bufferFrames ? 0 : (int)(_bufferFrames - padding);
+        if (_target <= 0)
+            return room;
+
+        long now = Environment.TickCount64;
+        if (padding == 0 && _wrote)
+        {
+            // device ran dry since the last check, it played silence
+            Interlocked.Increment(ref _underruns);
+            _target = Math.Min(TargetCeiling, _target + TargetRaise);
+            _lastDryAt = now;
+            _wrote = false;
+        }
+        else if (now - _lastDryAt >= LowerAfterMs && _target > TargetFloor)
+        {
+            _target = Math.Max(TargetFloor, _target - TargetLower);
+            _lastDryAt = now;
+        }
+        Volatile.Write(ref _latency, (double)padding / MixRate + _period);
+        return Math.Max(0, Math.Min(room, _target - (int)padding));
     }
 
-    // Said once per failure. The dead client is left for Stop or the next Start to let go, so teardown
-    // has one path and it is never on the audio thread.
+    // reported once per failure. dead client stays for Stop or next Start, teardown never on the audio thread
     private void FailLocked(int result)
     {
         if (_failed)
@@ -136,20 +202,22 @@ public sealed class WasapiEndpointOutput : IAudioDeviceOutput, IDisposable
     {
         IAudioClient? client = null;
         IAudioRenderClient? render = null;
-        IntPtr format = WasapiEndpoints.AllocateFloatStereo(MixRate);
+        IntPtr format = _layout.IsSurround
+            ? WasapiEndpoints.AllocateFloatLayout(MixRate, _layout)
+            : WasapiEndpoints.AllocateFloatStereo(MixRate);
         try
         {
             client = WasapiEndpoints.ActivateEndpoint(EndpointId);
             if (client == null)
                 return;
-            // The mixer's own rate whatever the device runs at; the engine resamples on its side.
+            // mixer rate whatever the device runs at, the audio engine resamples on its side
             client.Initialize(WasapiConstants.ShareModeShared,
                 WasapiConstants.StreamFlagsAutoConvertPcm | WasapiConstants.StreamFlagsSrcDefaultQuality,
                 BufferDuration, 0, format, IntPtr.Zero);
             client.GetBufferSize(out uint bufferFrames);
             client.GetStreamLatency(out long streamLatency);
-            // Shared streams answer zero here on every device tried, yet the engine still holds each
-            // buffer for one of its periods before the device sees it.
+            // shared streams report 0 here on every device tried, cheers Windows, but the engine still holds each
+            // buffer one period so fall back to the device period
             if (streamLatency <= 0)
                 client.GetDevicePeriod(out streamLatency, out _);
             var iid = WasapiConstants.IidAudioRenderClient;
@@ -164,8 +232,10 @@ public sealed class WasapiEndpointOutput : IAudioDeviceOutput, IDisposable
                 _bufferFrames = bufferFrames;
                 _failed = false;
                 _playing = true;
+                _wrote = false;
+                _period = streamLatency / 10_000_000.0;
             }
-            Volatile.Write(ref _latency, (double)bufferFrames / MixRate + streamLatency / 10_000_000.0);
+            Volatile.Write(ref _latency, (double)(_target > 0 ? 0 : bufferFrames) / MixRate + streamLatency / 10_000_000.0);
             client = null;
             render = null;
         }
@@ -200,7 +270,7 @@ public sealed class WasapiEndpointOutput : IAudioDeviceOutput, IDisposable
             WasapiEndpoints.OnMtaThread(() => Shut(client, render));
     }
 
-    // A device that is already gone refuses the Stop and has nothing left to stop.
+    // a device that's already gone fails Stop, nothing left to stop anyway
     [SupportedOSPlatform("windows")]
     private static void Shut(IAudioClient client, IAudioRenderClient? render)
     {

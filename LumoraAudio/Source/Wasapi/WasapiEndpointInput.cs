@@ -8,16 +8,11 @@ using System.Threading;
 
 namespace Lumora.Audio.Wasapi;
 
-// One Windows audio endpoint as a capture source: a microphone read directly, an output device read back
-// through loopback, or everything the machine plays except this process. Each runs its own thread with
-// its own client, so streaming one never takes the voice input off the microphone it is on.
-//
-// Nothing opens until Start, and the engine only starts an input somebody is listening to, so listing
-// every endpoint the machine has costs a name and a sample rate each. -xlinka
+// Start/Stop drive the stereo fold, channel readers keep the same thread alive on their own count -xlinka
 [SupportedOSPlatform("windows")]
-public sealed class WasapiEndpointInput : IAudioEndpointInput, IDisposable
+public sealed class WasapiEndpointInput : IAudioEndpointInput, IAudioChannelCapture, IDisposable
 {
-    // 100 ns units. Enough that a hitch on the capture thread costs latency rather than a hole.
+    // 100 ns units so 200 ms, big enough that a capture thread hitch costs latency not a gap
     private const long BufferDuration = 2_000_000;
 
     private readonly string _endpointId;
@@ -25,23 +20,31 @@ public sealed class WasapiEndpointInput : IAudioEndpointInput, IDisposable
     private Thread? _thread;
     private volatile bool _stopRequested;
     private volatile bool _running;
+    private volatile bool _stereoWanted;
+    private int _readers;
     private StereoSample[] _buffer = Array.Empty<StereoSample>();
+    private float[] _channels = Array.Empty<float>();
 
     public string Name { get; }
     public string DeviceId { get; }
     public int SampleRate { get; }
     public bool IsSystemDefault => false;
-    public bool IsCapturing => _running;
+    public bool IsCapturing => _running && _stereoWanted;
     public AudioEndpointKind Kind { get; }
+    public int ChannelCount { get; }
+    public uint ChannelMask { get; }
 
     public event AudioSamplesHandler? SamplesCaptured;
+    public event ChannelSamplesHandler? ChannelsCaptured;
 
-    internal WasapiEndpointInput(string endpointId, string name, AudioEndpointKind kind, int sampleRate)
+    internal WasapiEndpointInput(string endpointId, string name, AudioEndpointKind kind, int sampleRate, int channels = 2, uint channelMask = 0)
     {
         _endpointId = endpointId;
         Name = name;
         Kind = kind;
         SampleRate = sampleRate;
+        ChannelCount = Math.Max(1, channels);
+        ChannelMask = channelMask;
         DeviceId = kind == AudioEndpointKind.SystemLoopback ? "wasapi:system" : "wasapi:" + endpointId;
     }
 
@@ -49,12 +52,8 @@ public sealed class WasapiEndpointInput : IAudioEndpointInput, IDisposable
     {
         lock (_gate)
         {
-            if (_thread != null)
-                return;
-            _stopRequested = false;
-            _running = true;
-            _thread = new Thread(Run) { IsBackground = true, Name = "Capture: " + Name };
-            _thread.Start();
+            _stereoWanted = true;
+            EnsureLocked();
         }
     }
 
@@ -63,15 +62,75 @@ public sealed class WasapiEndpointInput : IAudioEndpointInput, IDisposable
         Thread? thread;
         lock (_gate)
         {
-            thread = _thread;
-            _thread = null;
-            _stopRequested = true;
+            _stereoWanted = false;
+            thread = EnsureLocked();
         }
-        thread?.Join(1000);
-        _running = false;
+        Finish(thread);
     }
 
-    public void Dispose() => Stop();
+    public void AddChannelReader()
+    {
+        lock (_gate)
+        {
+            _readers++;
+            EnsureLocked();
+        }
+    }
+
+    public void RemoveChannelReader()
+    {
+        Thread? thread;
+        lock (_gate)
+        {
+            if (_readers > 0)
+                _readers--;
+            thread = EnsureLocked();
+        }
+        Finish(thread);
+    }
+
+    public void Dispose()
+    {
+        Thread? thread;
+        lock (_gate)
+        {
+            _stereoWanted = false;
+            _readers = 0;
+            thread = EnsureLocked();
+        }
+        Finish(thread);
+    }
+
+    // returns the thread to stop when neither stereo nor any reader needs the device, else null
+    // a thread that died with its device gets restarted by the next request
+    private Thread? EnsureLocked()
+    {
+        bool wanted = _stereoWanted || _readers > 0;
+        if (wanted && (_thread == null || !_thread.IsAlive))
+        {
+            _stopRequested = false;
+            _running = true;
+            _thread = new Thread(Run) { IsBackground = true, Name = "Capture: " + Name };
+            _thread.Start();
+            return null;
+        }
+        if (!wanted && _thread != null)
+        {
+            Thread stopping = _thread;
+            _thread = null;
+            _stopRequested = true;
+            return stopping;
+        }
+        return null;
+    }
+
+    private void Finish(Thread? thread)
+    {
+        if (thread == null)
+            return;
+        thread.Join(1000);
+        _running = false;
+    }
 
     private void Run()
     {
@@ -88,8 +147,8 @@ public sealed class WasapiEndpointInput : IAudioEndpointInput, IDisposable
                 client = WasapiEndpoints.ActivateSystemLoopback();
                 if (client == null)
                     return;
-                // Process loopback has no mix format to ask for: the format is ours to name and the
-                // engine converts into it. It also only delivers through the event.
+                // process loopback has no mix format so its ours to name and the engine converts. delivers through
+                // the event only
                 format = WasapiEndpoints.AllocateFloatStereo(SampleRate);
                 formatIsOurs = true;
                 flags = WasapiConstants.StreamFlagsLoopback | WasapiConstants.StreamFlagsEventCallback
@@ -152,8 +211,8 @@ public sealed class WasapiEndpointInput : IAudioEndpointInput, IDisposable
         }
     }
 
-    // Everything waiting, packet by packet. False when the device went away under the stream: an unplugged
-    // headset or a changed default ends the capture rather than spinning on errors.
+    // drains every waiting packet. false when the device is gone, unplugged headset or default changed, ends capture
+    // instead of spinning on errors
     private bool Drain(IAudioCaptureClient capture, in WasapiSampleLayout layout)
     {
         while (!_stopRequested)
@@ -185,13 +244,29 @@ public sealed class WasapiEndpointInput : IAudioEndpointInput, IDisposable
 
     private unsafe void Deliver(IntPtr data, int frames, bool silent, in WasapiSampleLayout layout)
     {
-        if (_buffer.Length < frames)
-            _buffer = new StereoSample[Math.Max(frames, _buffer.Length * 2)];
-        var target = _buffer.AsSpan(0, frames);
+        if (_stereoWanted)
+        {
+            if (_buffer.Length < frames)
+                _buffer = new StereoSample[Math.Max(frames, _buffer.Length * 2)];
+            var target = _buffer.AsSpan(0, frames);
+            if (silent || data == IntPtr.Zero)
+                target.Clear();
+            else
+                layout.Convert((byte*)data, frames, target);
+            SamplesCaptured?.Invoke(target);
+        }
+
+        var readers = ChannelsCaptured;
+        if (readers == null)
+            return;
+        int values = frames * layout.Channels;
+        if (_channels.Length < values)
+            _channels = new float[Math.Max(values, _channels.Length * 2)];
+        var all = _channels.AsSpan(0, values);
         if (silent || data == IntPtr.Zero)
-            target.Clear();
+            all.Clear();
         else
-            layout.Convert((byte*)data, frames, target);
-        SamplesCaptured?.Invoke(target);
+            layout.ConvertAll((byte*)data, frames, all);
+        readers(all, layout.Channels);
     }
 }

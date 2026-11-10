@@ -2,16 +2,16 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Audio;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Audio;
 
-// Swings the balance from side to side Rate times a second, Depth of the way to each side (1 reaches hard left and
-// hard right), at constant power so the sound moves without pumping. This is on top of where the output sits in
-// the room.
+// Rate is Hz; Depth=1 reaches hard left/right. Constant-power panning adds to the room position.
 [ComponentCategory("Audio")]
 public class AutoPanEffect : AudioEffect
 {
     [Range(AutoPanSettings.MinRate, AutoPanSettings.MaxRate, "0.00", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> Rate;
 
     [Range(AutoPanSettings.MinDepth, AutoPanSettings.MaxDepth, "0.00")]
@@ -23,7 +23,7 @@ public class AutoPanEffect : AudioEffect
         Depth = new Sync<float>(this, AutoPanSettings.DefaultDepth);
     }
 
-    // The fields as stored; the filter clamps what it is given.
+    // raw field values, the filter clamps them
     public AutoPanSettings Settings => new()
     {
         Rate = Rate.Value,

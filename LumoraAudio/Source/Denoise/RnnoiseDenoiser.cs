@@ -10,12 +10,8 @@ using System;
 
 namespace Lumora.Audio;
 
-// RNNoise v0.2 with its LITTLE model: a managed port of rnnoise_process_frame that reproduces
-// the C library's x86 default build (SSE2, int8 GRUs) bit for bit where SSE is available.
-// Frames are 480 samples of 48 kHz mono. Output lags input by 960 samples: half a window of
-// overlap-add plus the frame RNNoise holds back for its pitch filter.
-// One instance per stream, not thread-safe. The model loads once and is shared; nothing
-// allocates after construction. -xlinka
+// reproduces the C librarys x86 default build, SSE2 and int8 GRUs, bit for bit where SSE is available
+// frames = 480 samples of 48 kHz mono. output lags input by 960 samples. one instance per stream, not thread-safe -xlinka
 public sealed class RnnoiseDenoiser
 {
     public const int FrameSize = 480;
@@ -26,17 +22,17 @@ public sealed class RnnoiseDenoiser
     private const int Bands = 32;
     private const int FeatureCount = 2 * Bands + 1;
 
-    // NaN, infinite or absurdly large samples would put NaN into the recurrent state for good.
-    // NaN reads as 0 and magnitudes are held to this, far past anything 16-bit audio reaches.
+    // NaN, inf or huge samples fuck the recurrent state for good
+    // NaN reads as 0 and magnitudes clamp to this, way past anything 16-bit audio reaches
     private const float InputLimit = 1e9f;
 
-    // rnn_biquad coefficients of the input high-pass, stored as float like denoise.c does.
+    // rnn_biquad coefficients of the input high-pass, stored as float like denoise.c
     internal const float HpB0 = -2f;
     internal const float HpB1 = 1f;
     internal const float HpA0 = (float)-1.99599;
     internal const float HpA1 = (float)0.99600;
 
-    // eband20ms: 32 bands over 50 Hz bins up to 20 kHz; bins past 400 get zero gain.
+    // eband20ms = 32 bands over 50 Hz bins up to 20 kHz, bins past 400 get zero gain
     private static ReadOnlySpan<int> BandEdges =>
     [
         0, 2, 4, 6, 8, 10, 12, 15, 18, 21, 24, 28, 32, 36, 41, 47, 53, 60, 68, 77, 87, 98, 110, 124,
@@ -65,7 +61,6 @@ public sealed class RnnoiseDenoiser
     private readonly float[] _delayedEp = new float[Bands];
     private readonly float[] _delayedExp = new float[Bands];
 
-    // Per-frame scratch.
     private readonly float[] _x = new float[FrameSize];
     private readonly KissCpx[] _spectrum = new KissCpx[FreqSize];
     private readonly KissCpx[] _pitchSpectrum = new KissCpx[FreqSize];
@@ -85,13 +80,10 @@ public sealed class RnnoiseDenoiser
     private readonly float[] _norm = new float[Bands];
     private readonly float[] _newE = new float[Bands];
 
-    // Per-bin gains. InterpBandGain never writes past bin 399, so those stay 0 as the C code's
-    // zero-initialised locals do.
+    // InterpBandGain never writes past bin 399, so those stay 0 like the C code's zero-initialised locals
     private readonly float[] _binGain = new float[FreqSize];
     private readonly float[] _rf = new float[FreqSize];
     private readonly float[] _normf = new float[FreqSize];
-
-    private bool _ranNetwork;
 
     public RnnoiseDenoiser()
     {
@@ -99,11 +91,6 @@ public sealed class RnnoiseDenoiser
         _fft = _model.Fft;
         _network = new RnnoiseNetwork(_model);
     }
-
-    // Raw network output and features of the last frame, for the comparison harness.
-    internal bool LastFrameRanNetwork => _ranNetwork;
-    internal ReadOnlySpan<float> LastGains => _gains;
-    internal ReadOnlySpan<float> LastFeatures => _features;
 
     public void Reset()
     {
@@ -122,12 +109,11 @@ public sealed class RnnoiseDenoiser
         Array.Clear(_delayedExp);
         Array.Clear(_gains);
         Array.Clear(_features);
-        _ranNetwork = false;
         _network.Reset();
     }
 
-    // Denoises FrameSize samples in the 16-bit range the C library takes (about -32768..32767,
-    // not -1..1). input and output may be the same span. Returns the voice probability, 0..1.
+    // FrameSize samples in the 16-bit range, -32768..32767 not -1..1, input and output can be the same span
+    // returns voice probability 0..1
     public float ProcessFrame(ReadOnlySpan<float> input, Span<float> output)
     {
         if (input.Length < FrameSize)
@@ -137,7 +123,6 @@ public sealed class RnnoiseDenoiser
 
         HighPass(input);
         bool silence = ComputeFrameFeatures();
-        _ranNetwork = !silence;
         float vad = 0;
         if (!silence)
         {
@@ -145,8 +130,8 @@ public sealed class RnnoiseDenoiser
             PitchFilter();
             for (int i = 0; i < Bands; i++)
             {
-                // Decay capped at 0.6 per frame (RT60 of 135 ms). The gain kept for the next
-                // frame is compensated for the energy change so a transient cannot leak noise.
+                // decay capped at 0.6 per frame, RT60 135 ms
+                // the gain kept for the next frame is compensated for the energy change so a transient cant leak noise
                 float g = _gains[i];
                 float floor = .6f * _lastg[i];
                 g = g > floor ? g : floor;
@@ -171,7 +156,7 @@ public sealed class RnnoiseDenoiser
         return vad;
     }
 
-    // rnn_biquad with b = {-2, 1}, a = {-1.99599, 0.996}: DC removal, state updated in double.
+    // rnn_biquad with b = {-2, 1}, a = {-1.99599, 0.996}, DC removal, state updated in double
     private void HighPass(ReadOnlySpan<float> input)
     {
         float mem0 = _memHp0;
@@ -190,7 +175,7 @@ public sealed class RnnoiseDenoiser
         _memHp1 = mem1;
     }
 
-    // rnn_compute_frame_features. Returns true for a silent frame, which skips the network.
+    // rnn_compute_frame_features. true = silent frame, skips the network
     private bool ComputeFrameFeatures()
     {
         Span<float> window = _window;
@@ -239,7 +224,7 @@ public sealed class RnnoiseDenoiser
         }
         if (energy < 0.04)
         {
-            // No audio: leave the network state alone.
+            // no audio, leave the network state alone
             Array.Clear(_features);
             return true;
         }
@@ -249,8 +234,8 @@ public sealed class RnnoiseDenoiser
         return false;
     }
 
-    // rnn_pitch_filter on the delayed frame: mixes in the pitch-period spectrum per band by how
-    // voiced the band is against its gain, then restores each band's original energy.
+    // rnn_pitch_filter on the delayed frame, mixes in the pitch-period spectrum per band by voicing vs gain then
+    // restores each bands energy
     private void PitchFilter()
     {
         KissCpx[] x = _delayedX;
@@ -319,8 +304,7 @@ public sealed class RnnoiseDenoiser
         Array.Copy(_fftOut, output, FreqSize);
     }
 
-    // The inverse runs the forward transform on the conjugate-symmetric spectrum and reads the
-    // result backwards, as denoise.c does.
+    // inverse = forward transform on the conjugate-symmetric spectrum, read backwards, same as denoise.c
     private void InverseTransform(Span<float> output, KissCpx[] input)
     {
         KissCpx[] x = _fftIn;
@@ -337,7 +321,7 @@ public sealed class RnnoiseDenoiser
             output[i] = WindowSize * y[WindowSize - i].R;
     }
 
-    // Triangular band weighting; the first and last half bands fold into their neighbours.
+    // triangular band weighting, first and last half bands fold into their neighbours
     private void ComputeBandEnergy(Span<float> bandE, ReadOnlySpan<KissCpx> x)
     {
         Span<float> sum = _bandSum;
@@ -387,7 +371,7 @@ public sealed class RnnoiseDenoiser
         sum.Slice(1, Bands).CopyTo(bandE);
     }
 
-    // Linear interpolation of band values onto bins 0..399.
+    // lerp band values onto bins 0..399
     private static void InterpBandGain(Span<float> g, ReadOnlySpan<float> bandE)
     {
         ReadOnlySpan<int> edges = BandEdges;

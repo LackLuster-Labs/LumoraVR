@@ -2,23 +2,23 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Audio;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Audio;
 
-// The jet sweep: a copy of the sound between Delay and Delay + Depth milliseconds late, swept up and back Rate times
-// a second, mixed back in so the comb it makes slides up and down the spectrum. Feedback (either sign) sharpens it,
-// Spread turns the two sides' sweeps apart, and Mix crossfades from dry (0) through equal parts (0.5, the deepest
-// notches) to the copy alone (1).
 [ComponentCategory("Audio")]
 public class FlangerEffect : AudioEffect
 {
     [Range(FlangerSettings.MinRate, FlangerSettings.MaxRate, "0.00", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> Rate;
 
     [Range(FlangerSettings.MinDepth, FlangerSettings.MaxDepth, "0.00")]
+    [Quantity(typeof(TimeKind), "ms", Stored = "ms")]
     public readonly Sync<float> Depth;
 
     [Range(FlangerSettings.MinDelay, FlangerSettings.MaxDelay, "0.00")]
+    [Quantity(typeof(TimeKind), "ms", Stored = "ms")]
     public readonly Sync<float> Delay;
 
     [Range(FlangerSettings.MinFeedback, FlangerSettings.MaxFeedback, "0.00")]
@@ -40,7 +40,7 @@ public class FlangerEffect : AudioEffect
         Mix = new Sync<float>(this, FlangerSettings.DefaultMix);
     }
 
-    // The fields as stored; the filter clamps what it is given.
+    // raw field values, the filter clamps them
     public FlangerSettings Settings => new()
     {
         Rate = Rate.Value,

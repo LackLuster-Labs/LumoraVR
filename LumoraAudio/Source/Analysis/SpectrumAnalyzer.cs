@@ -5,17 +5,8 @@ using System;
 
 namespace Lumora.Audio;
 
-// A running spectrum of one channel, a frame every Hop samples.
-//
-// Two calibrations, because a spectrum answers two different questions. Magnitudes are scaled by the
-// window's own sum, so a sine centred on a bin reads its amplitude there whatever the window. Powers are
-// scaled by the window's energy, so they sum over the bins to the frame's mean square and a band of them
-// is a share of the signal's power; that is what band levels and loudness-like readings are built on.
-// Write takes samples until a frame is ready, TryAnalyze turns it into the spectrum:
-//
-//   while (samples.Length > 0) { samples = samples[analyzer.Write(samples)..]; if (analyzer.TryAnalyze()) use it; }
-//
-// Allocation free once built. -xlinka
+// magnitudes scaled by window sum so a sine on a bin reads its amplitude
+// powers scaled by window energy so bins sum to the frames mean square and a band is a share of power -xlinka
 public sealed class SpectrumAnalyzer
 {
     private readonly StftAnalyzer _stft;
@@ -79,7 +70,7 @@ public sealed class SpectrumAnalyzer
         Frames = 0;
     }
 
-    // Takes samples up to the next frame boundary and returns how many it took.
+    // takes samples up to the next frame boundary, returns how many
     public int Write(ReadOnlySpan<float> samples) => _stft.Write(samples);
 
     public bool TryAnalyze()
@@ -91,7 +82,7 @@ public sealed class SpectrumAnalyzer
         for (int k = 0; k < bins; k++)
         {
             float squared = _re[k] * _re[k] + _im[k] * _im[k];
-            // One-sided: every bin but DC and Nyquist stands for itself and its mirror.
+            // one-sided, every bin except DC and Nyquist counts for itself and its mirror
             float fold = k == 0 || k == nyquist ? 1f : 2f;
             _magnitudes[k] = MathF.Sqrt(squared) * fold * _magnitudeScale;
             _powers[k] = squared * fold * _powerScale;
@@ -100,7 +91,7 @@ public sealed class SpectrumAnalyzer
         return true;
     }
 
-    // Magnitudes in decibels relative to a full-scale sine, floored.
+    // dB relative to a full-scale sine, floored
     public void CopyDecibels(Span<float> destination, float floor = -120f)
     {
         int n = Math.Min(destination.Length, _magnitudes.Length);

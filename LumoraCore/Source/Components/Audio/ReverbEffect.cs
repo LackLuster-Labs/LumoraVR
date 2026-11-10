@@ -2,39 +2,44 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Audio;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Audio;
 
-// A room carried by a listener: everything that listener hears goes through it, apart from sounds that
-// skip effects (UI, a voice monitor). For a room people walk in and out of, see ReverbZone. Pre-delay is
-// in milliseconds, frequencies in hertz, decay times in seconds, levels in decibels; Mix runs from the dry
-// signal alone (0) through both at full level (0.5) to the reverb alone (1).
+// pre-delay ms, frequencies Hz, decay seconds, levels dB. Mix 0 dry, 0.5 both at full level, 1 reverb only
 [ComponentCategory("Audio")]
 public class ReverbEffect : AudioEffect
 {
     [Range(ReverbSettings.MinPreDelay, ReverbSettings.MaxPreDelay, "0")]
+    [Quantity(typeof(TimeKind), "ms", Stored = "ms")]
     public readonly Sync<float> PreDelay;
 
     [Range(ReverbSettings.MinCrossover, ReverbSettings.MaxCrossover, "0", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> Crossover;
 
     [Range(ReverbSettings.MinRT60, ReverbSettings.MaxRT60, "0.00", exponential: true)]
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> LowRT60;
 
     [Range(ReverbSettings.MinRT60, ReverbSettings.MaxRT60, "0.00", exponential: true)]
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> MidRT60;
 
-    // Where the decay time is half the mid one.
+    // frequency where decay time is half the mid one
     [Range(ReverbSettings.MinHFDamping, ReverbSettings.MaxHFDamping, "0", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> HFDamping;
 
     [Range(ReverbSettings.MinEQFrequency, ReverbSettings.MaxEQFrequency, "0", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> EQ1Frequency;
 
     [Range(ReverbSettings.MinEQLevel, ReverbSettings.MaxEQLevel, "0.0")]
     public readonly Sync<float> EQ1Level;
 
     [Range(ReverbSettings.MinEQFrequency, ReverbSettings.MaxEQFrequency, "0", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> EQ2Frequency;
 
     [Range(ReverbSettings.MinEQLevel, ReverbSettings.MaxEQLevel, "0.0")]
@@ -43,7 +48,7 @@ public class ReverbEffect : AudioEffect
     [Range(ReverbSettings.MinMix, ReverbSettings.MaxMix, "0.00")]
     public readonly Sync<float> Mix;
 
-    // On the reverb only; the dry signal is never touched by it.
+    // reverb only, dry signal untouched
     [Range(ReverbSettings.MinLevel, ReverbSettings.MaxLevel, "0.0")]
     public readonly Sync<float> Level;
 
@@ -62,7 +67,7 @@ public class ReverbEffect : AudioEffect
         Level = new Sync<float>(this, ReverbSettings.DefaultLevel);
     }
 
-    // The fields as stored; the filter clamps what it is given to ReverbSettings' limits.
+    // raw field values, the filter clamps them to ReverbSettings' limits
     public ReverbSettings Settings => Fields.Read();
 
     internal ReverbFields Fields

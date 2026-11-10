@@ -5,28 +5,21 @@ using System.IO;
 using Lumora.Audio;
 using Lumora.Core.Networking.Sync;
 using Lumora.Core.Persistence;
+using Lumora.Script;
 
 namespace Lumora.Core.Audio;
 
-// The shape of one voice mode: how loud, how far, and how it is positioned. A nested sync object so a
-// component can carry four of them as ordinary members and an avatar author can retune any field
-// without a component per mode.
-//
-// Nothing here is read by the mixer directly. AvatarAudioOutputManager drives an AudioOutput's fields
-// from whichever config the speaker's current mode selects, so the emitter stays the single place the
-// mixer looks at and these stay authored data. -xlinka
 public sealed class VoiceModeConfig : SyncElement
 {
-    // Whisper's whole point is that it stops at arm's length. The manager needs the same two numbers to
-    // decide whether a remote whisperer is audible at all, so they are named here rather than typed out
-    // again next to the check.
     public const float WhisperMinDistance = 1.125f;
     public const float WhisperMaxDistance = 1.25f;
 
     public override SyncMemberType MemberType => SyncMemberType.Object;
 
     public readonly Sync<float> Volume = new(1f);
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MinDistance = new(1f);
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MaxDistance = new(500f);
     public readonly Sync<AudioRolloffCurve> RollOffMode = new(AudioRolloffCurve.LogarithmicFadeOff);
     public readonly Sync<AudioDistanceSpace> DistanceSpace = new(AudioDistanceSpace.Local);
@@ -37,8 +30,6 @@ public sealed class VoiceModeConfig : SyncElement
     public readonly Sync<float> Doppler = new(0f);
     public readonly Sync<bool> IgnoreAudioEffects = new(false);
 
-    // Whether a listener is allowed to turn the effect bypass on for themselves. Whisper sets it because
-    // a whisper is meant to arrive dry wherever you are standing; a shout across a cathedral is not.
     public readonly Sync<bool> AllowLocallyIgnoringAudioEffects = new(false);
 
     public override void Initialize(World world, IWorldElement? parent)
@@ -61,13 +52,11 @@ public sealed class VoiceModeConfig : SyncElement
                     spatialize: true, blend: 1f, ignoreEffects: false, allowLocalIgnore: false);
                 break;
             case VoiceMode.Broadcast:
-                // Heard everywhere at full volume and from nowhere in particular: the distances are past
-                // any room and the positioning is off, so a broadcast does not pan as the speaker walks.
                 Set(1f, 100000f, 100000f, AudioRolloffCurve.Linear, AudioDistanceSpace.Global,
                     spatialize: false, blend: 0f, ignoreEffects: false, allowLocalIgnore: false);
                 break;
             default:
-                // Full level out to 2 m, the width of a conversation; past it the log falloff takes over.
+                // full level out to 2 m, conversation width, log falloff past that
                 Set(1f, 2f, 500f, AudioRolloffCurve.LogarithmicFadeOff, AudioDistanceSpace.Local,
                     spatialize: true, blend: 1f, ignoreEffects: false, allowLocalIgnore: false);
                 break;

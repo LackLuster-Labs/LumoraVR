@@ -4,53 +4,51 @@
 using System;
 using Lumora.Audio;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Audio;
 
-// A place with its own acoustics. Within Radius of the slot a listener hears this reverb in full, across
-// BlendDistance beyond that it eases away, and past that it is gone; both follow the slot's scale, and an
-// endless Radius covers the whole world. Every listener on a machine is weighed where it stands, so a
-// camera across the hall hears the hall and not the booth the user is in. The reverb runs after the
-// listener's own effects, and walking out lets its tail ring out rather than cutting it.
-//
-// Where zones overlap, the one with the highest Priority takes its weight ahead of the rest, which share
-// what is left, so a booth inside a hall replaces the hall instead of stacking on it. Zones of equal priority
-// split what is left in proportion when they ask for more than there is.
-//
-// The fields replicate and save like any others. The reverb itself is built on each machine, one per
-// listener that can hear the zone. -xlinka
 [ComponentCategory("Audio")]
 public class ReverbZone : Component
 {
-    // Metres at scale 1.
+    // metres at scale 1
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> BlendDistance;
 
     public readonly Sync<int> Priority;
 
     [Range(ReverbSettings.MinPreDelay, ReverbSettings.MaxPreDelay, "0")]
+    [Quantity(typeof(TimeKind), "ms", Stored = "ms")]
     public readonly Sync<float> PreDelay;
 
     [Range(ReverbSettings.MinCrossover, ReverbSettings.MaxCrossover, "0", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> Crossover;
 
     [Range(ReverbSettings.MinRT60, ReverbSettings.MaxRT60, "0.00", exponential: true)]
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> LowRT60;
 
     [Range(ReverbSettings.MinRT60, ReverbSettings.MaxRT60, "0.00", exponential: true)]
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> MidRT60;
 
-    // Where the decay time is half the mid one.
+    // frequency where decay time is half the mid one
     [Range(ReverbSettings.MinHFDamping, ReverbSettings.MaxHFDamping, "0", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> HFDamping;
 
     [Range(ReverbSettings.MinEQFrequency, ReverbSettings.MaxEQFrequency, "0", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> EQ1Frequency;
 
     [Range(ReverbSettings.MinEQLevel, ReverbSettings.MaxEQLevel, "0.0")]
     public readonly Sync<float> EQ1Level;
 
     [Range(ReverbSettings.MinEQFrequency, ReverbSettings.MaxEQFrequency, "0", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> EQ2Frequency;
 
     [Range(ReverbSettings.MinEQLevel, ReverbSettings.MaxEQLevel, "0.0")]
@@ -62,7 +60,6 @@ public class ReverbZone : Component
     [Range(ReverbSettings.MinLevel, ReverbSettings.MaxLevel, "0.0")]
     public readonly Sync<float> Level;
 
-    // Bumped on every change pass, so the manager re-reads the reverb fields only when they may have moved.
     internal int SettingsVersion;
 
     internal bool InManager;
@@ -85,7 +82,7 @@ public class ReverbZone : Component
         Level = new Sync<float>(this, ReverbSettings.DefaultLevel);
     }
 
-    // The fields as stored; the filter clamps what it is given to ReverbSettings' limits.
+    // raw field values, the filter clamps them to ReverbSettings' limits
     public ReverbSettings Settings => Fields.Read();
 
     internal ReverbFields Fields
@@ -93,7 +90,7 @@ public class ReverbZone : Component
 
     public bool IsZoneActive => !IsDestroyed && Enabled.Value && Slot != null && Slot.IsActive;
 
-    // 1 within the radius, easing to 0 across the blend band, 0 beyond it.
+    // 1 inside the radius, eases to 0 across the blend band, 0 beyond
     public float WeightAt(float3 point)
     {
         var slot = Slot;
@@ -133,7 +130,7 @@ public class ReverbZone : Component
         base.OnDestroy();
     }
 
-    // A slot scaled to nothing has no room left in it; a scale that is not a number is taken as 1.
+    // zero scale = no room, NaN scale counts as 1
     private static float ScaleOf(Slot slot)
     {
         var scale = slot.GlobalScale;

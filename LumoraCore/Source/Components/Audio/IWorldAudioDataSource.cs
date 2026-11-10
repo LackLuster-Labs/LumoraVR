@@ -5,9 +5,8 @@ using Lumora.Audio;
 
 namespace Lumora.Core.Components.Audio;
 
-// A component an AudioOutput is allowed to point at. The mixer contract is IAudioDataSource; this
-// marker is what keeps a SyncRef<Component> from being pointed at a mesh renderer and silently doing
-// nothing, and what the browser can filter on later. -xlinka
+// marker for what an AudioOutput may point at, the mixer contract is IAudioDataSource
+// stops a SyncRef<Component> pointing at a mesh renderer and silently doing nothing -xlinka
 public interface IWorldAudioDataSource : IAudioDataSource
 {
 }

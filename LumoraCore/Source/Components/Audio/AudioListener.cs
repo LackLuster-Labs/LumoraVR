@@ -8,40 +8,33 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Audio;
 
-// An ear in this world. Every user's head carries one and it replicates with the head slot, but a
-// listener only renders where its user is the one sitting at the machine: ActiveUser is the test, and
-// the local user's is the only one the device ever hears. A listener with no user at all is a
-// recording ear (a camera, a capture) - it mixes so its buffer can be read back, and it is never
-// bound to the device.
-//
-// The transform is polled by the world's audio manager every frame rather than pushed on change: a
-// head moves every frame anyway, so a change subscription would fire every frame and cost more. -xlinka
 [ComponentCategory("Audio")]
 public class AudioListener : Component
 {
     public readonly SyncRef<User> ActiveUser;
 
-    // Run in order on everything this listener hears, before the reverb of any zone it stands in. An
-    // entry that is off or gone is skipped until it is back.
+    // run in order on this listener's mix, before any zone reverb. a disabled or missing entry is skipped until back
     public readonly SyncRefList<AudioEffect> Effects;
 
-    // Sends what it hears to the stream device instead of the speakers, and takes the stream over from
-    // the machine's own ears while it does. A camera's ear. -xlinka
     public readonly Sync<bool> Streaming;
 
-    // Kept quiet on this machine alone, while something else hears for this user (a camera's ears).
     public bool SuspendedHere { get; set; }
 
     internal AudioListenerVoice? Voice;
     internal float3 LastPosition;
+    internal float3 Velocity;
+    internal float StillFor;
     internal bool HasLastPosition;
     internal bool BoundToDevice;
     internal bool BoundToStream;
     internal bool InManager;
 
-    // What the voice was last handed, and the zone reverbs this ear is carrying. This machine's own.
+    // last chain pushed to the voice and the zone reverbs on this ear, local only
     internal readonly List<IAudioDspFilter> PushedEffects = new();
     internal readonly List<WorldAudioManager.ZoneVoice> ZoneVoices = new();
+
+    // the chains of the speaker pairs past the front one, while this ear plays on more than two speakers
+    internal List<IAudioDspFilter>?[]? PushedPairs;
 
     public AudioListener()
     {
@@ -65,15 +58,13 @@ public class AudioListener : Component
         {
             if (IsDestroyed || !Enabled.Value || SuspendedHere || Slot == null || !Slot.IsActive)
                 return false;
-            // No user: an ear that belongs to nobody in particular, active everywhere it exists.
             return ActiveUser.Target == null || IsLocalUserOutput;
         }
     }
 
     public bool IsRegistered => Voice != null;
 
-    // How many filters this machine's mixer runs for this ear: its own effects, then zones. None while the
-    // listener is not rendering here.
+    // filters the local mixer runs for this ear, own effects then zones, 0 while not rendering here
     public int ActiveEffectCount => PushedEffects.Count;
 
     public override void OnStart()

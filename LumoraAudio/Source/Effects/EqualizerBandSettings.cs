@@ -5,7 +5,7 @@ using System;
 
 namespace Lumora.Audio;
 
-// One band of an equalizer: a single cookbook section. Limits are the filter's (BiquadSettings).
+// one cookbook section, limits come from BiquadSettings
 public struct EqualizerBandSettings : IEquatable<EqualizerBandSettings>
 {
     public BiquadFilterType Type;
@@ -13,7 +13,7 @@ public struct EqualizerBandSettings : IEquatable<EqualizerBandSettings>
     public float Gain;
     public float Q;
 
-    // Off passes the band's input untouched; switching crossfades.
+    // off passes the input untouched, switching crossfades
     public bool Enabled;
 
     public static EqualizerBandSettings Default => new()

@@ -5,14 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// One spectrum in, Hop samples out: inverse transform, synthesis window, overlap-add.
-//
-// Each output sample is divided by what the analysis and synthesis windows overlap-add to at its place in
-// the hop. For a COLA pair that sum is one flat number and this is plain overlap-add scaled by it (IsFlat
-// says so); for any other pair it still gives the input back, as long as the sum never reaches zero. A
-// rectangular synthesis window is plain overlap-add, the analysis shape again is weighted overlap-add. Fed
-// by an StftAnalyzer of the same frame, hop and analysis window, the output is the input FrameSize - Hop
-// samples late. -xlinka
 public sealed class StftSynthesizer
 {
     private readonly RealFft _fft;
@@ -68,18 +60,18 @@ public sealed class StftSynthesizer
 
     public int Latency => FrameSize - Hop;
 
-    // The overlap sum's peak; the gain plain overlap-add would leave on the signal.
+    // overlap sum peak, the gain plain overlap-add would leave on the signal
     public float Gain { get; }
 
-    // The window pair is COLA at this hop.
+    // window pair is COLA at this hop
     public bool IsFlat { get; }
 
-    // The overlap sum never reaches zero, so every sample comes back.
+    // overlap sum never hits zero, so every sample comes back
     public bool Invertible { get; }
 
     public void Reset() => Array.Clear(_accumulator);
 
-    // One frame's bins in, the next Hop finished samples written to output.
+    // one frame's bins in, the next Hop finished samples out
     public void Write(ReadOnlySpan<float> real, ReadOnlySpan<float> imaginary, Span<float> output)
     {
         if (output.Length < Hop)
@@ -88,7 +80,7 @@ public sealed class StftSynthesizer
         WriteSamples(_frame, output);
     }
 
-    // The same from a frame already back in time, before its synthesis window.
+    // same, from a frame already back in the time domain, before its synthesis window
     public void WriteSamples(ReadOnlySpan<float> frame, Span<float> output)
     {
         if (output.Length < Hop)

@@ -3,6 +3,5 @@
 
 namespace Lumora.Audio.Wasapi;
 
-// One output device as something to play into. Id is what WasapiEndpointOutput opens, Name is what a
-// person picks it by, IsDefault marks the one Windows plays everything else on.
+// Id is what WasapiEndpointOutput opens, Name is shown in the picker, IsDefault = the Windows default output
 public readonly record struct AudioOutputEndpoint(string Id, string Name, bool IsDefault);

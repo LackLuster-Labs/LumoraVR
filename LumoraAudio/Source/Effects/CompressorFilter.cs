@@ -5,19 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// A feed-forward compressor, stereo-linked so the image never leans.
-//
-// The detector reads the input as it arrives: the louder channel's peak, or the power of both averaged over
-// 10 ms. That level goes through the static curve in decibels (flat below the knee, a quadratic through it,
-// 1/ratio above it), and the gain reduction that comes out is smoothed in decibels by two one-poles picked per
-// sample: the attack one while the reduction is deepening, the release one while it lets go. Attack and release
-// are therefore true time constants of the gain in decibels, whatever the ratio. The audio itself can run up to
-// 10 ms behind the detector, so the gain is already down when a transient reaches the output; that delay is the
-// only latency, and LatencySamples reports it.
-//
-// Threshold, knee and ratio glide at control rate, makeup per sample, a switch of detector crossfades the two
-// levels, and a new lookahead crossfades between read heads, so a jump in any setting reaches the output as a
-// glide. -xlinka
 public sealed class CompressorFilter : IAudioDspFilter, IAudioTailFilter
 {
     private const int ControlBlock = 32;
@@ -96,10 +83,9 @@ public sealed class CompressorFilter : IAudioDspFilter, IAudioTailFilter
 
     public int SampleRate => _sampleRate;
 
-    // How far the output runs behind the input, from the lookahead asked for.
     public int LatencySamples => (int)Math.Round(_settings.Value.Lookahead * 0.001 * _sampleRate);
 
-    // Audio thread only: the lookahead line still holds sound that has not come out.
+    // audio thread only. true while the lookahead line still holds sound
     public bool HasTail => _tap.Longest > 0 && _quietSamples < _tap.Longest + ControlBlock;
 
     public void Reset() => _resetRequested = true;
@@ -247,7 +233,7 @@ public sealed class CompressorFilter : IAudioDspFilter, IAudioTailFilter
         _kneeNow = (float)_knee;
         _slopeNow = (float)_slope;
         _blendNow = (float)_blend;
-        // Below the bottom of the knee the curve is flat, so the logarithm is only taken above it.
+        // curve is flat below the knee, so the log is only taken above it
         _kneeStart = (float)DspMath.DbToGain(_threshold - 0.5 * _knee);
     }
 

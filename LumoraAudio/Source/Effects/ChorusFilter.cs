@@ -5,10 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// A stereo chorus: each side is a copy of itself read through a delay swinging either side of a centre in the
-// tens of milliseconds, crossfaded against the dry signal. The sweep, the interpolation and every glide are the
-// ModulatedDelay engine's. Settings reach the audio thread as an immutable box swapped by reference and Process
-// allocates nothing unless the sample rate changes.
 public sealed class ChorusFilter : IAudioDspFilter, IAudioTailFilter
 {
     private readonly StagedSettings<ChorusSettings> _settings;

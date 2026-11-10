@@ -5,10 +5,6 @@ using Lumora.Audio;
 
 namespace Lumora.Core.Components.Audio;
 
-// Runs another effect at a weight: 0 is the dry signal, 1 the other effect alone, and a change glides.
-// The weight is applied where the sound goes into the effect, so pulling it down lets a reverb's tail ring
-// out instead of fading it away. An effect that is off, gone, already running in another chain, or that
-// leads back round to this blend is left out, and the blend passes the sound through untouched.
 [ComponentCategory("Audio")]
 public class AudioEffectBlend : AudioEffect
 {
@@ -27,7 +23,9 @@ public class AudioEffectBlend : AudioEffect
 
     protected override void ApplySettings(IAudioDspFilter filter) => ((BlendFilter)filter).Weight = BlendWeight.Value;
 
-    // The world's audio manager binds the nested filter every frame, once it knows the nested effect is
-    // free to run here.
     internal void BindNested(IAudioDspFilter? nested) => ((BlendFilter)Filter).Nested = nested;
+
+    internal void BindNested(int pair, IAudioDspFilter? nested) => ((BlendFilter)PairFilter(pair)).Nested = nested;
+
+    internal bool HasNested => ((BlendFilter)Filter).Nested != null;
 }

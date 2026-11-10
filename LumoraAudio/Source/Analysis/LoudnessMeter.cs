@@ -5,18 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// Loudness as EBU R128 measures it, in LUFS, stereo.
-//
-// Both channels go through K-weighting and the two mean squares add (left and right weigh 1 each); loudness
-// is -0.691 + 10 log10 of that sum. The signal is kept as mean squares of 100 ms slices: momentary is the
-// last four of them (400 ms), short-term the last thirty (3 s), both updated every slice. Every slice also
-// closes one 400 ms gating block, 75% overlapped with the one before, and integrated loudness is the mean
-// of the blocks louder than -70 LUFS and louder than the mean of those less 10 LU.
-//
-// The gating blocks go into a histogram of 0.02 LU bins that keeps each bin's exact energy sum, so an hour
-// of blocks costs the same memory as a second of them; the only approximation is which side of the
-// relative gate the blocks within 0.02 LU of it land on. Silence reads negative infinity. Allocation free
-// once built. -xlinka
 public sealed class LoudnessMeter
 {
     public const float AbsoluteGate = -70f;
@@ -60,7 +48,7 @@ public sealed class LoudnessMeter
 
     public float Integrated { get; private set; }
 
-    // Gating blocks measured since the integrated reading was last reset.
+    // gating blocks since the integrated reading was last reset
     public long Blocks { get; private set; }
 
     public void Reset()

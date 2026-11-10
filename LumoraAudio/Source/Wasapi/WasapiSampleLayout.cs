@@ -6,10 +6,6 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Audio.Wasapi;
 
-// How one frame of a device's own format lies in memory, and how to read it as a stereo pair. Shared
-// mode is float nearly everywhere, but a capture device can still hand over integer PCM, and a surround
-// output hands over more than two channels: the centre is folded into both sides so dialogue in a film
-// does not vanish, the rest is left out. -xlinka
 internal readonly struct WasapiSampleLayout
 {
     public readonly int Channels;
@@ -18,13 +14,21 @@ internal readonly struct WasapiSampleLayout
     public readonly int SampleRate;
     public readonly bool IsFloat;
 
-    private WasapiSampleLayout(int channels, int bytesPerSample, int blockAlign, int sampleRate, bool isFloat)
+    // device's speaker mask, default for the channel count when it reports none
+    public readonly uint ChannelMask;
+
+    // fold weights for the stereo read past two channels, per speaker position
+    private readonly float[]? _fold;
+
+    private WasapiSampleLayout(int channels, int bytesPerSample, int blockAlign, int sampleRate, bool isFloat, uint mask)
     {
         Channels = channels;
         BytesPerSample = bytesPerSample;
         BlockAlign = blockAlign;
         SampleRate = sampleRate;
         IsFloat = isFloat;
+        ChannelMask = mask != 0 ? mask : AudioSpeakerLayout.DefaultMask(channels);
+        _fold = channels > 2 ? AudioClipData.StereoFold(channels, ChannelMask) : null;
     }
 
     public bool IsReadable => Channels > 0 && BlockAlign >= Channels * BytesPerSample && BytesPerSample is >= 1 and <= 8 && SampleRate > 0;
@@ -33,30 +37,56 @@ internal readonly struct WasapiSampleLayout
     {
         var header = Marshal.PtrToStructure<WaveFormat>(format);
         bool isFloat = header.FormatTag == WasapiConstants.FormatIeeeFloat;
+        uint mask = 0;
         if (header.FormatTag == WasapiConstants.FormatExtensible && header.ExtraSize >= 22)
         {
             var subFormat = new byte[16];
             Marshal.Copy(format + 24, subFormat, 0, 16);
             isFloat = new Guid(subFormat) == WasapiConstants.SubtypeIeeeFloat;
+            mask = unchecked((uint)Marshal.ReadInt32(format, 20));
         }
-        return new WasapiSampleLayout(header.Channels, header.BitsPerSample / 8, header.BlockAlign, (int)header.SamplesPerSecond, isFloat);
+        return new WasapiSampleLayout(header.Channels, header.BitsPerSample / 8, header.BlockAlign, (int)header.SamplesPerSecond, isFloat, mask);
     }
 
     public unsafe void Convert(byte* source, int frames, Span<StereoSample> target)
     {
-        const float CentreFold = 0.7071f;
+        if (Channels > 2)
+        {
+            int folded = Math.Min(Channels, WideSample.MaxChannels);
+            float[] fold = _fold!;
+            for (int i = 0; i < frames; i++)
+            {
+                byte* frame = source + (long)i * BlockAlign;
+                float left = 0f;
+                float right = 0f;
+                for (int c = 0; c < folded; c++)
+                {
+                    float s = Read(frame, c);
+                    left += s * fold[c];
+                    right += s * fold[folded + c];
+                }
+                target[i] = new StereoSample(left, right);
+            }
+            return;
+        }
         for (int i = 0; i < frames; i++)
         {
             byte* frame = source + (long)i * BlockAlign;
             float left = Read(frame, 0);
             float right = Channels > 1 ? Read(frame, 1) : left;
-            if (Channels > 2)
-            {
-                float centre = Read(frame, 2) * CentreFold;
-                left += centre;
-                right += centre;
-            }
             target[i] = new StereoSample(left, right);
+        }
+    }
+
+    // all channels to float, interleaved as captured
+    public unsafe void ConvertAll(byte* source, int frames, Span<float> target)
+    {
+        for (int i = 0; i < frames; i++)
+        {
+            byte* frame = source + (long)i * BlockAlign;
+            int at = i * Channels;
+            for (int c = 0; c < Channels; c++)
+                target[at + c] = Read(frame, c);
         }
     }
 

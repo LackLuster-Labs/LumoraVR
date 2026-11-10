@@ -5,25 +5,13 @@ using System;
 
 namespace Lumora.Audio;
 
-// Fundamental frequency by YIN (de Cheveigne and Kawahara, 2002).
-//
-// The difference function d(t) = sum over the window of (x[j] - x[j + t])^2 is how unlike itself the signal
-// is one lag later. Divided by its own running mean over the smaller lags it becomes d', which starts at 1
-// and dips toward 0 wherever the signal repeats. The period is the smallest lag where d' drops under the
-// threshold, followed down to the bottom of that dip, and refined by a parabola through the dip and its two
-// neighbours. Taking the earliest dip rather than the deepest is what keeps a voice from being heard an octave
-// low: every multiple of the period dips too. Confidence is 1 - d' at the chosen lag, so a clean tone reads
-// near 1, a voice around 0.8 to 0.95, and noise, which never repeats, low; when nothing dips under the
-// threshold there is no pitch and the frequency reads 0.
-//
-// d(t) = e(0) + e(t) - 2 r(t): the two energies come from running sums of squares and the cross term r from
-// one real FFT correlation, so a lag range of a thousand costs three transforms instead of a million
-// multiplies. -xlinka
+// YIN (de Cheveigne and Kawahara, 2002). earliest dip not deepest, every multiple of the period dips too so the
+// deepest reads a voice an octave low -xlinka
 public sealed class PitchDetector
 {
     public const float DefaultThreshold = 0.15f;
 
-    // Below this RMS a frame is silence and has no pitch.
+    // below this RMS a frame is silence, no pitch
     private const double SilenceRms = 1e-4;
 
     private readonly int _window;
@@ -81,10 +69,10 @@ public sealed class PitchDetector
 
     public float Threshold { get; }
 
-    // Samples a detection looks at: the integration window plus the longest lag.
+    // integration window plus the longest lag, in samples
     public int Span => _buffer.Length;
 
-    // Hz, 0 when the last frame had no pitch.
+    // Hz, 0 if the last frame had no pitch
     public float Frequency { get; private set; }
 
     public float Confidence { get; private set; }
@@ -100,7 +88,7 @@ public sealed class PitchDetector
         Confidence = 0f;
     }
 
-    // Streams samples in; a detection runs every hop once a full span has arrived.
+    // a detection runs every hop once a full span is in
     public void Write(ReadOnlySpan<float> samples)
     {
         int length = _buffer.Length;
@@ -132,7 +120,7 @@ public sealed class PitchDetector
         }
     }
 
-    // One detection over frame[0..Span).
+    // one detection over frame[0..Span)
     public float Detect(ReadOnlySpan<float> frame, out float confidence)
     {
         confidence = 0f;
@@ -215,7 +203,7 @@ public sealed class PitchDetector
         return (float)(SampleRate / refined);
     }
 
-    // MIDI note number of a frequency, A4 = 440 Hz = 69, fractional.
+    // fractional MIDI note, A4 = 440 Hz = 69
     public static float NoteOf(float hz, float tuning = 440f)
         => hz > 0f && tuning > 0f ? 69f + 12f * MathF.Log2(hz / tuning) : float.NaN;
 

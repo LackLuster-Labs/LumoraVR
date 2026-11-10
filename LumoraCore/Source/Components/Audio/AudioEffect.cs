@@ -5,21 +5,11 @@ using Lumora.Audio;
 
 namespace Lumora.Core.Components.Audio;
 
-// A stage in an effect chain: a listener's (AudioListener.Effects), run on everything that ear hears, or an
-// output's (AudioOutput.Effects), run on that one sound before it is placed in the room.
-//
-// The component is what replicates and saves. The filter it owns is what the mixer runs, and it never
-// leaves this machine: every peer builds its own from the same fields, so two people in one room hear the
-// same reverb without a single sample crossing the wire. A filter holds one room's worth of state, so an
-// effect runs in one chain at a time; when two chains point at the same effect, the world's audio manager
-// gives it to the ear at the machine ahead of the other ears, and to any ear ahead of an output, and the
-// rest go without. -xlinka
 [ComponentCategory("Audio")]
 public abstract class AudioEffect : Component
 {
     private IAudioDspFilter? _filter;
 
-    // Made on demand from the fields as they stand, so it never starts from defaults it was not given.
     public IAudioDspFilter Filter
     {
         get
@@ -33,12 +23,50 @@ public abstract class AudioEffect : Component
         }
     }
 
-    // Anything else drops out of every chain on the next frame.
+    // inactive effects drop out of every chain on the next frame
     public bool IsEffectActive => !IsDestroyed && Enabled.Value && Slot != null && Slot.IsActive;
+
+    // PAIRS
+    // past stereo the chain runs once per pair of speakers, and a filter keeps one stream's state, so every pair past
+    // the front one gets a filter of its own, set the same way. pair 0 is Filter itself -xlinka
+    private IAudioDspFilter?[]? _pairs;
+
+    public IAudioDspFilter PairFilter(int pair)
+    {
+        if (pair <= 0)
+            return Filter;
+        _pairs ??= new IAudioDspFilter?[WideSample.MaxChannels];
+        pair = System.Math.Min(pair, _pairs.Length - 1);
+        var filter = _pairs[pair];
+        if (filter == null)
+        {
+            filter = CreatePairFilter();
+            ApplySettings(filter);
+            _pairs[pair] = filter;
+        }
+        return filter;
+    }
+
+    // pair filters created so far
+    protected System.Collections.Generic.IEnumerable<IAudioDspFilter> PairFilters
+    {
+        get
+        {
+            if (_pairs == null)
+                yield break;
+            for (int i = 1; i < _pairs.Length; i++)
+            {
+                if (_pairs[i] is { } filter)
+                    yield return filter;
+            }
+        }
+    }
+
+    protected virtual IAudioDspFilter CreatePairFilter() => CreateFilter();
 
     protected abstract IAudioDspFilter CreateFilter();
 
-    // Copies the fields into the filter, on the world thread; the filter glides to them on its own.
+    // world thread. filter glides to the values itself
     protected abstract void ApplySettings(IAudioDspFilter filter);
 
     protected static int MixerSampleRate
@@ -49,5 +77,13 @@ public abstract class AudioEffect : Component
         base.OnChanges();
         if (_filter != null && !IsDestroyed)
             ApplySettings(_filter);
+        if (_pairs != null && !IsDestroyed)
+        {
+            for (int i = 1; i < _pairs.Length; i++)
+            {
+                if (_pairs[i] is { } pair)
+                    ApplySettings(pair);
+            }
+        }
     }
 }

@@ -5,13 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// A single RBJ cookbook filter of any shape, with a low-pass or high-pass steepened by a Butterworth cascade.
-// The sections are trapezoidal state-variable filters (SvfDesign), which give the cookbook curves exactly and
-// keep still while being swept. The corner glides in octaves, Q and gain glide, and a change of shape or slope
-// crossfades rather than switching, so nothing about it can click.
-//
-// Settings reach the audio thread as an immutable box swapped by reference and Process allocates nothing unless
-// the sample rate it is handed changes. -xlinka
 public sealed class BiquadFilter : IAudioDspFilter
 {
     private const int MaxStages = 4;
@@ -47,7 +40,7 @@ public sealed class BiquadFilter : IAudioDspFilter
         set => _enabled = value;
     }
 
-    // Written from any thread, picked up at the top of the next Process.
+    // any thread, picked up at the top of the next Process
     public BiquadSettings Settings
     {
         get => _settings.Value;

@@ -9,20 +9,11 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components.Audio;
 
-// The thing that actually decides how a voice sounds this frame.
-//
-// Everything it writes goes through FieldDrives, and every one of them is local-value-only: the inputs
-// (the speaker's mode, the avatar's configs, my own settings) already replicate, so each peer computes
-// the same answer for the parts that are shared and its OWN answer for the parts that are not. A
-// whisper heard from three metres away is not a fact about the world, it is a fact about where I am
-// standing, and broadcasting my answer for it would fight everybody else's. -xlinka
 [ComponentCategory("Audio")]
 public class AvatarAudioOutputManager : Component
 {
     public readonly SyncRef<Lumora.Core.Components.Audio.AudioOutput> AudioOutput;
 
-    // A view voice is the copy a camera or a mirror hears. A whisper never reaches one: leaning in to
-    // somebody is not a thing a recording is entitled to pick up.
     public readonly Sync<bool> IsViewVoice;
 
     public readonly VoiceModeConfig Whisper = new();
@@ -43,8 +34,7 @@ public class AvatarAudioOutputManager : Component
     public readonly FieldDrive<float> MinScaleDrive;
     public readonly FieldDrive<float> MaxScaleDrive;
 
-    // The local user's own emitter is the one the voice limiter must never drop, because it is the one
-    // feeding their own monitoring and their own exclusions. The limiter keeps the highest, so this is the top.
+    // voice limiter keeps the highest and must never drop the local emitter, it feeds local monitoring and exclusions
     private const int LocalVoicePriority = int.MaxValue;
 
     private static readonly List<AudioListener> _listenerScratch = new();
@@ -71,9 +61,8 @@ public class AvatarAudioOutputManager : Component
         MaxScaleDrive = new FieldDrive<float>(this) { LocalValueOnly = true };
     }
 
-    // The presets are seeded on the machine that MADE the component: everyone else gets the values with it.
-    // Seeding in OnAwake ran on every machine that decoded one, so each joiner wrote the presets over the
-    // owner's voice settings, refused, and would have wiped any retuning had it been let through. -xlinka
+    // seed presets only on the machine that MADE the component, peers get the values with it
+    // OnAwake runs on every decode so each joiner would stomp all over the owners voice settings -xlinka
     public override void OnInit()
     {
         base.OnInit();
@@ -81,7 +70,7 @@ public class AvatarAudioOutputManager : Component
             SeedPresets();
     }
 
-    // A save written before a mode existed leaves it at the plain field defaults; that mode gets its preset.
+    // a save from before a mode existed leaves it at the plain field defaults, that mode gets its preset
     public override void Load(DataTreeNode node, LoadControl control)
     {
         base.Load(node, control);
@@ -114,8 +103,7 @@ public class AvatarAudioOutputManager : Component
         _ => Normal,
     };
 
-    // Points every drive at the matching field on the output. Called by whoever built the pair (the user
-    // root does it on the authority); the refs replicate from there and each peer grants its own links.
+    // refs replicate, each peer grants its own links
     public void BindTo(Lumora.Core.Components.Audio.AudioOutput output)
     {
         if (output == null || output.IsDestroyed)
@@ -150,9 +138,9 @@ public class AvatarAudioOutputManager : Component
         if (output == null || output.IsDestroyed)
             return;
 
-        // A peer that RECEIVED this component gets the target ref over the wire but not the drive
-        // targets, because a drive's target is its own member and the pairing is deterministic. Rebind
-        // once rather than trusting the arrival order of twelve refs.
+        // a peer that RECEIVED this gets the target ref but not the drive targets, a drives target is its own member
+        // and pairing is deterministic
+        // rebind once, dont trust the arrival order of twelve bloody refs
         if (!_boundDrives)
             BindDrives(output);
 
@@ -181,8 +169,7 @@ public class AvatarAudioOutputManager : Component
 
         float distance = user.DistanceToLocalUserHead;
 
-        // A remote whisperer past the whisper range is not quiet, they are inaudible. Dropping the
-        // emitter rather than driving its volume to zero also takes the voice off the mixer entirely.
+        // past whisper range drop the emitter rather than volume 0 so the voice leaves the mixer
         if (mode == VoiceMode.Whisper && !isLocal && distance > Whisper.MaxDistance.Value)
         {
             Silence();
@@ -215,9 +202,7 @@ public class AvatarAudioOutputManager : Component
         VolumeDrive.SetValue(0f);
     }
 
-    // The other half of the whisper rule: while I am whispering, somebody far enough away from me is
-    // turned down, fading in to full by the time they are close enough to be the person I am whispering
-    // to. Nobody else's machine computes this, which is exactly why the drives are local-value-only.
+    // computed only on this machine, which is why the drives are local-value-only
     private float WhisperAttenuationFor(User? localUser, float distance)
     {
         if (localUser == null || localUser.ActiveVoiceMode != VoiceMode.Whisper)
@@ -238,10 +223,8 @@ public class AvatarAudioOutputManager : Component
         return 1f + (attenuation - 1f) * t;
     }
 
-    // Nobody hears themselves, and the voice limiter must never get the chance to drop the one emitter
-    // that carries that exclusion. Both are local writes: the emitter is a replicated, host-allocated
-    // element, so posting either would hand every peer an answer that is only true on this machine (and
-    // would be a foreign write besides).
+    // voice limiter must never drop the emitter carrying self-exclusion
+    // local writes cos the emitter is host-allocated and posting would be a foreign write of a this-machine-only value
     private void ApplyLocalOutputRules(Lumora.Core.Components.Audio.AudioOutput output, User localUser)
     {
         if (output.Priority.Value != LocalVoicePriority)
@@ -258,9 +241,8 @@ public class AvatarAudioOutputManager : Component
         _listenerScratch.Clear();
     }
 
-    // The emitter sits on a head that may be scaled relative to the user root (a shrunk or grown avatar).
-    // The distances the config authored are about the ROOM, so they are divided back out of that scale,
-    // and the scale clamps go the other way for the same reason.
+    // head may be scaled relative to user root, config distances are room distances, so divide that scale out
+    // scale clamps invert for the same reason
     private static float ScaleCompensation(Lumora.Core.Components.Audio.AudioOutput output, User user)
     {
         var outputSlot = output.Slot;

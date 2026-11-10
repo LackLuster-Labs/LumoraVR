@@ -5,18 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// An echo: one delay line per side, read a whole number of samples back, with a low-pass and a high-pass in the
-// feedback path so each repeat comes back darker and thinner than the one before. The filters sit only in the
-// loop, so repeat 1 is the input itself, exactly Time late; repeat n has been round the loop n - 1 times.
-// Both filters are trapezoidal one-poles that never pass more than they are given, so with the feedback held
-// under 1 the loop dies away at every setting, moving or not.
-//
-// Ping-pong feeds a mono sum of the input into the left line and crosses the feedback over, so repeat 1 is on the
-// left, repeat 2 on the right, and so on, each at the same level a stereo echo would have.
-//
-// A new time crossfades from the old read head to the new one (no pitch bend, no click), the corners glide in
-// octaves and the feedback and mix glide per sample. A delay whose echoes have died down and whose input is
-// silent stops computing. -xlinka
 public sealed class DelayFilter : IAudioDspFilter, IAudioTailFilter
 {
     private const int ControlBlock = 32;
@@ -89,14 +77,14 @@ public sealed class DelayFilter : IAudioDspFilter, IAudioTailFilter
 
     public int SampleRate => _sampleRate;
 
-    // Audio thread only: echoes of input that has stopped are still to come.
+    // audio thread only. echoes of stopped input still to come
     public bool HasTail => (_wet > 0f || _wetTarget > 0f) && Ringing;
 
     public void Reset() => _resetRequested = true;
 
     private bool Settled => _cornersSettled && _tap.Settled && _dry == _dryTarget && _wet == _wetTarget && _feedback == _feedbackTarget;
 
-    // Something at or above the floor went into a line recently enough that it has not all come out.
+    // something at or above the floor went into a line and hasn't all come out yet
     private bool Ringing => _writtenQuiet < _tap.Longest + ControlBlock;
 
     public void Process(Span<StereoSample> buffer, int sampleRate)
@@ -124,7 +112,6 @@ public sealed class DelayFilter : IAudioDspFilter, IAudioTailFilter
 
         if (_wetTarget == 0f && _wet == 0f && Settled)
         {
-            // The echoes are off; what the lines hold is stale by the time they are back.
             _linesStale = true;
             ApplyDry(buffer);
             return;
@@ -233,8 +220,6 @@ public sealed class DelayFilter : IAudioDspFilter, IAudioTailFilter
         _writtenQuiet = writtenQuiet;
     }
 
-    // Low-pass at the high cut, then the low-pass at the low cut taken away from what is left: both trapezoidal
-    // one-poles on states that are flushed before they can go subnormal.
     private static float LoopFilter(float x, ref float low, ref float cut, float highCutGain, float lowCutGain)
     {
         float v = (x - low) * highCutGain;

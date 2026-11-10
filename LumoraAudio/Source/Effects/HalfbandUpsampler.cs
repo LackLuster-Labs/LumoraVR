@@ -5,9 +5,10 @@ using System;
 
 namespace Lumora.Audio;
 
-// Doubles the rate of one channel through a half-band filter: each input sample becomes two, the earlier from the
-// odd-tap FIR and the later the input M/2 samples back. The history is written twice, half a buffer apart, so the
-// last M + 1 inputs always sit in one straight run for the dot product. Latency is M samples at the doubled rate.
+// doubles one channels rate, each input becomes two, the earlier from the odd-tap FIR, the later the input M/2
+// samples back
+// history is written twice half a buffer apart so the last M + 1 inputs are always contiguous for the dot product
+// latency is M samples at the doubled rate
 internal sealed class HalfbandUpsampler
 {
     private readonly float[] _coefficients;

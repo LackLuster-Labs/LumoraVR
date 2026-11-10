@@ -11,13 +11,6 @@ using Lumora.Core.Physics;
 
 namespace Lumora.Core.Components.Audio;
 
-// A clip you can hold: a glass bead with a bright core and the clip's name under it. Hold it over a sound field
-// on any component (a cue, a player, a footstep set) and let go, or press the field with it in hand, and the
-// field takes the clip; the bead stays in the hand.
-//
-// It carries the clip and nothing else. Nothing plays from it, so a table of them is quiet; the player panel is
-// the import for listening. The clip lives on the bead itself, so whatever was given it keeps pointing here:
-// delete the bead and those fields lose the clip. -xlinka
 [ComponentCategory("Audio")]
 public sealed class AudioClipOrb : Component
 {
@@ -30,8 +23,9 @@ public sealed class AudioClipOrb : Component
 
     private Slot? _label;
 
-    // The name turns to this machine's eyes. A bead is held up close to read it, and a billboard on your own body
-    // faces where you face instead, which shows a bead in your hand its back.
+    // label turns to the local viewer. beads get held up close to read, and a billboard on your own body faces where
+    // you face
+    // so a bead in hand would show you its back
     public override void OnUpdate(float delta)
     {
         base.OnUpdate(delta);
@@ -48,7 +42,7 @@ public sealed class AudioClipOrb : Component
         float dot = floatQ.Dot(local, label.LocalRotation.Value);
         if (1f - MathF.Abs(dot) < 1e-6f)
             return;
-        // Each machine turns it for its own viewer, so nothing is sent.
+        // per-machine rotation for the local viewer, nothing sent
         using var bypass = world.DataModelPermissions?.EnterSystemBypass();
         label.LocalRotation.SetValueSilently(local, change: true);
     }
@@ -62,8 +56,8 @@ public sealed class AudioClipOrb : Component
         var provider = slot.AttachComponent<StaticAudioClip>();
         provider.URL.Value = clip;
 
-        // The look hangs below the bead's own slot, so the only asset on the slot itself is the clip: holding
-        // the bead over a mesh or material field hands those nothing.
+        // visuals live under a child slot so the clip is the only asset on the bead slot
+        // dropping the bead on a mesh or material field gives them nothing
         var beadSlot = slot.AddSlot("Bead");
         var bead = beadSlot.AttachComponent<SphereMesh>();
         bead.Radius.Value = Radius;
@@ -101,7 +95,7 @@ public sealed class AudioClipOrb : Component
 
         var labelSlot = slot.AddSlot("Label");
         labelSlot.LocalPosition.Value = new float3(0f, -(Radius + LabelSize * 1.2f), 0f);
-        // Text with no font draws nothing, so the bead brings its own.
+        // text with no font draws nothing, so the bead gets its own
         var font = labelSlot.AttachComponent<FontProvider>();
         font.URL.Value = DashTheme.FontSemibold;
         font.FallbackURLs.Add(DashTheme.FontRegular);

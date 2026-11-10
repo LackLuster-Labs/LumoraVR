@@ -5,18 +5,8 @@ using System;
 
 namespace Lumora.Audio;
 
-// A room's impulse response made ready for a ConvolutionFilter: at the mixer's rate, cut into blocks and
-// transformed, so the audio thread never does anything to it but read.
-//
-// Building one is the expensive part (a rate conversion and a transform per block) and belongs on a worker.
-// One channel convolves both sides of the input; two convolve left with left and right with right; more
-// than two keep channels 0 and 1. Trailing silence below -120 dB of the peak is cut, since every block kept
-// costs every audio frame, and so is anything past MaxSeconds.
-//
-// Normalised by default to unit energy averaged over its channels, so noise goes in and comes out at the
-// same level whatever the file's own gain: a raw room recording can carry 30 dB more energy than the sound
-// it was made from, and Level is where a louder or quieter room is asked for. Each block's spectrum carries
-// the 1/(2B) of the inverse transform, so the filter's inverse runs unscaled. -xlinka
+// build on a worker, its a rate conversion and a transform per block
+// each blocks spectrum carries the 1/(2B) of the inverse transform so the filters inverse runs unscaled -xlinka
 public sealed class ImpulseResponse
 {
     public const float MaxSeconds = 10f;
@@ -26,7 +16,7 @@ public sealed class ImpulseResponse
     private const float TrimFloor = 1e-6f;
     private const float FlushFloor = 1e-20f;
 
-    // Real and imaginary spectra, [channel][partition][Stride], the bins past BlockSize left zero.
+    // spectra laid out [channel][partition][Stride], bins past BlockSize left zero
     internal readonly float[] Real;
     internal readonly float[] Imaginary;
 
@@ -45,30 +35,29 @@ public sealed class ImpulseResponse
 
     public int SampleRate { get; }
 
-    // Samples per partition, which is also the filter's block and, when calls do not line up with it, its
-    // latency.
+    // samples per partition, also the filter's block, and its latency when calls don't line up with it
     public int BlockSize { get; }
 
     public int Channels { get; }
 
-    // Samples kept after trimming, at SampleRate.
+    // samples kept after trimming, at SampleRate
     public int Length { get; }
 
     public int Partitions { get; }
 
-    // Floats per partition spectrum: BlockSize + 1 bins rounded up to whole vectors of any width.
+    // floats per partition spectrum, BlockSize + 1 bins rounded up to whole vectors of any width
     public int Stride { get; }
 
     public float NormalizationGain { get; }
 
     public double Seconds => (double)Length / SampleRate;
 
-    // Every bin past the last one that matters is zero, so a vector loop over the whole stride needs no tail.
+    // bins past the last real one are zero, so a vector loop over the whole stride needs no tail
     internal static int StrideFor(int blockSize) => (blockSize + 1 + 15) & ~15;
 
-    // The partition size for a mixer frame: the frame itself when its double factors into small primes (every
-    // call then covers whole blocks and the reverb comes out with no delay at all), else the largest such
-    // divisor of it, else the largest power of two that fits.
+    // partition size for a mixer frame, the frame itself when its double factors into small primes so every call
+    // covers whole blocks with zero delay
+    // else the largest such divisor, else the largest power of two that fits
     public static int BlockSizeFor(int frameSize)
     {
         int frame = Math.Max(MinBlockSize, frameSize);
@@ -87,10 +76,29 @@ public sealed class ImpulseResponse
     {
         if (clip == null)
             throw new ArgumentNullException(nameof(clip));
+        if (clip.Stream is { } stream)
+            return Create(Head(stream), clip.Channels, clip.SampleRate, sampleRate, blockSize, normalize);
         return Create(clip.Samples, clip.Channels, clip.SampleRate, sampleRate, blockSize, normalize);
     }
 
-    // interleaved: frames of channels samples at sourceRate.
+    // a streamed clip is read only as far as a response can reach
+    private static float[] Head(StreamedClip stream)
+    {
+        using var reader = stream.OpenReader() ?? throw new InvalidOperationException("the clip's file could not be opened");
+        int frames = (int)Math.Min(stream.FrameCount, (long)Math.Ceiling(MaxSeconds * stream.SampleRate) + 1);
+        var head = new float[frames * stream.Channels];
+        int got = 0;
+        while (got < frames)
+        {
+            int read = reader.Read(head.AsSpan(got * stream.Channels));
+            if (read <= 0)
+                break;
+            got += read;
+        }
+        return got == frames ? head : head[..(got * stream.Channels)];
+    }
+
+    // interleaved frames of channels samples at sourceRate
     public static ImpulseResponse Create(ReadOnlySpan<float> interleaved, int channels, int sourceRate, int sampleRate, int blockSize, bool normalize = true)
     {
         if (channels <= 0)

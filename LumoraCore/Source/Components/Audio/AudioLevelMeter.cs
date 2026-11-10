@@ -6,22 +6,13 @@ using Lumora.Audio;
 
 namespace Lumora.Core.Components.Audio;
 
-// How loud something is right now, as a plain 0 to 1 field anything can copy or read: a speaker cone that
-// pulses, a lamp that breathes with the music. AudioAnalyzer is the full picture (bands, loudness, beats);
-// this is the one number, at the cost of a sum over each frame's samples.
-//
-// Source is what is playing. The meter listens to the output on its own slot, or the slot above, that plays
-// it, and hears it as the mixer does before the output's volume, so the reading is the sound itself wherever
-// the listener stands. Each frame's average swing (or change, see Method) is raised to Power, so under 1
-// lifts quiet passages, then eased in: Smoothing is the share of the last reading kept.
-//
-// Level is this machine's own reading and is never sent: every machine hears the same sound, so every
-// machine's meter agrees closely without a number crossing the wire. -xlinka
 [ComponentCategory("Audio")]
 public sealed class AudioLevelMeter : Component
 {
     private const int DrainLength = 2048;
     private const double StaleSeconds = 0.25;
+    // a voice stream sends nothing while its talker is quiet, so no new sound for this long reads as silence
+    private const double VoiceQuietSeconds = 0.15;
 
     public readonly SyncRef<Component> Source;
     [Range(0f, 1f, "0.00")]
@@ -34,6 +25,8 @@ public sealed class AudioLevelMeter : Component
     private readonly StereoSample[] _drain = new StereoSample[DrainLength];
     private OutputMonitorTap? _tap;
     private AudioOutput? _output;
+    private VoiceLevelFeed? _voice;
+    private double _lastHeard = double.NegativeInfinity;
     private float _reading;
     private float _lastSample;
     private double _lastListen = double.NegativeInfinity;
@@ -77,6 +70,13 @@ public sealed class AudioLevelMeter : Component
 
     private void Listen()
     {
+        if (Source.Target is UserAudioStream { IsDestroyed: false } speaker && World is { } world)
+        {
+            ListenToVoice(speaker, world);
+            return;
+        }
+        StopVoice();
+
         var simulator = Engine.Current?.AudioSystem?.Simulator;
         var voice = simulator != null ? FindOutput()?.Voice : null;
         if (simulator == null || voice == null)
@@ -114,12 +114,53 @@ public sealed class AudioLevelMeter : Component
         if (count == 0)
             return;
 
-        float level = (float)(sum / count);
+        Show(Ease(Shape((float)(sum / count))));
+    }
+
+    // a users voice is read where the lip sync reads it, never through an output. the speakers own machine plays no
+    // voice of theirs
+    // and a second read of the stream would nick samples from what everyone hears -xlinka
+    private void ListenToVoice(UserAudioStream voice, World world)
+    {
+        if (_tap != null)
+        {
+            _tap.Dispose();
+            _tap = null;
+        }
+        _output = null;
+
+        var feed = _voice ??= new VoiceLevelFeed();
+        double now = world.Time.TotalTime;
+        if (!feed.Follow(voice, world, Method.Value == AudioLevelMethod.Change))
+        {
+            Show(Ease(0f));
+            return;
+        }
+        if (feed.Take(out float mean))
+        {
+            _lastHeard = now;
+            Show(Ease(Shape(mean)));
+        }
+        else if (now - _lastHeard > VoiceQuietSeconds)
+        {
+            Show(Ease(0f));
+        }
+    }
+
+    private float Shape(float level)
+    {
         level = float.IsFinite(level) ? System.Math.Clamp(level, 0f, 1f) : 0f;
         float power = Power.Value;
         if (float.IsFinite(power) && power > 0f && power != 1f)
             level = MathF.Pow(level, power);
-        Show(Ease(level));
+        return level;
+    }
+
+    private void StopVoice()
+    {
+        _voice?.Dispose();
+        _voice = null;
+        _lastHeard = double.NegativeInfinity;
     }
 
     private float Ease(float target)
@@ -135,7 +176,7 @@ public sealed class AudioLevelMeter : Component
             _level.SetValue(value);
     }
 
-    // The output playing Source, on this slot or the one above. Kept while it still plays it.
+    // output playing Source on this slot or the parent, cached while it still plays it
     private AudioOutput? FindOutput()
     {
         var source = Source.Target;
@@ -163,5 +204,6 @@ public sealed class AudioLevelMeter : Component
         _tap?.Dispose();
         _tap = null;
         _output = null;
+        StopVoice();
     }
 }

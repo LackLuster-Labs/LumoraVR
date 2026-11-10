@@ -5,20 +5,8 @@ using System;
 
 namespace Lumora.Audio;
 
-// A distortion: drive into a transfer curve, a DC blocker, a tone low-pass, a level, crossfaded against the dry
-// signal.
-//
-// The curve runs at twice or four times the mixer's rate. Going up is a half-band interpolator per doubling and
-// coming down a half-band decimator; each half-band passes the audible band within a thousandth of a decibel and
-// stops everything that would fold back into it by 80 dB, so harmonics the curve makes between the audible band
-// and the raised rate are filtered away instead of folding back down as the inharmonic hash a naive clipper has.
-// Four times is two doublings, the second with a much shorter filter because its transition band is wide.
-//
-// Every oversampling choice runs exactly 42 samples late: the two-times path is padded by 9, the plain path by all
-// 42, and the four-times path carries one extra sample at the doubled rate to make its 41.5 whole. The dry signal
-// is delayed to match, so the mix is phase-aligned at every setting, and switching oversampling or curve can
-// crossfade between old and new without a jump. Drive, level and mix glide per sample, the tone corner in
-// octaves. -xlinka
+// every oversampling choice is exactly 42 samples late, 2x pads 9, plain 42, 4x adds one at the doubled rate
+// dry gets delayed to match so the mix stays phase-aligned and switching oversampling or curve can crossfade -xlinka
 public sealed class DistortionFilter : IAudioDspFilter
 {
     public const int Latency = 42;
@@ -129,7 +117,7 @@ public sealed class DistortionFilter : IAudioDspFilter
 
     public void Reset() => _resetRequested = true;
 
-    // The curve itself, at unity drive.
+    // the curve at unity drive
     public static float Shape(float x, DistortionCurve curve)
     {
         switch (curve)
@@ -140,7 +128,7 @@ public sealed class DistortionFilter : IAudioDspFilter
                 return (DspMath.Tanh(x + TubeBias) - TubeOffset) * TubeScale;
             case DistortionCurve.Foldback:
             {
-                // A triangle through the origin with slope 1: past full scale the wave reflects back inward.
+                // triangle through the origin, slope 1, past full scale the wave reflects back in
                 float t = (x + 1f) * 0.25f;
                 t -= MathF.Floor(t);
                 return 1f - MathF.Abs(4f * t - 2f);
@@ -244,7 +232,7 @@ public sealed class DistortionFilter : IAudioDspFilter
             if (curveT < 1f)
                 _curveFade = MathF.Min(1f, curveT + _switchStep);
 
-            // The asymmetric curve leaves DC behind; a 10 Hz trapezoidal one-pole takes it off every curve alike.
+            // the asymmetric curve leaves DC behind, a 10 Hz trapezoidal one-pole strips it from every curve alike
             float v = (left - dcLeft) * dcGain;
             float lowLeft = v + dcLeft;
             dcLeft = DspMath.Flush(lowLeft + v);
@@ -299,7 +287,7 @@ public sealed class DistortionFilter : IAudioDspFilter
         _wet = wetGain;
     }
 
-    // One base-rate sample through one oversampling path for one side, read from the input ring at that path's pad.
+    // one base-rate sample, one oversampling path, one side, read from the input ring at that path's pad
     private float Run(DistortionOversampling mode, bool leftSide, int write, float drive, float curveT)
     {
         float[] ring = leftSide ? _ringLeft : _ringRight;

@@ -5,82 +5,91 @@ using System.Collections.Generic;
 using Lumora.Audio;
 using Lumora.Core.Audio;
 using Lumora.Core.Math;
+using Lumora.Script;
 using GroupKind = Lumora.Core.Audio.AudioTypeGroup;
 using SpaceKind = Lumora.Core.Audio.AudioDistanceSpace;
 
 namespace Lumora.Core.Components.Audio;
 
-// A sound in the world: a slot, a thing to play, and the shape of how far it carries. It does not
-// decode or mix anything itself - it points at a source (a video, a voice, a clip) and hands the
-// mixer a set of parameters once a frame.
-//
-// The aliases at the top are not decoration: the fields AudioTypeGroup and DistanceSpace are named
-// after their own enums, and without them every use of the enum inside this class would bind to the
-// field instead of the type. -xlinka
+// aliases up top, fields AudioTypeGroup and DistanceSpace shadow same-named enums so uses would bind to the field, ffs -xlinka
 [ComponentCategory("Audio")]
 public class AudioOutput : Component
 {
+    [Range(0f, 1f, "0.00")]
     public readonly Sync<float> Volume;
 
-    // Must resolve to an IWorldAudioDataSource. Anything else is ignored rather than refused: a ref
-    // that lost its target mid-session should go quiet, not throw.
+    // must resolve to an IWorldAudioDataSource, anything else is ignored not refused, a ref that lost its target
+    // should go quiet not throw
+    // the inspector only drops audio sources in, see AudioSourceDrop
     public readonly SyncRef<Component> Source;
 
-    // 0 = the same stereo mix everywhere, 1 = fully positioned in the room.
+    // 0 = same stereo mix everywhere, 1 = fully positioned
+    [Range(0f, 1f, "0.00")]
     public readonly Sync<float> SpatialBlend;
     public readonly Sync<bool> Spatialize;
 
-    // Inside this distance of an ear the sound is not positioned at all, and it fades into positioning
-    // over the transition range. Without it a source sitting on the ear pans hard left or right on a
-    // millimetre of head movement.
+    // inside this distance of an ear there's no positioning, it fades in over the transition range
+    // without it a source on the ear pans hard left/right on a millimetre of head movement
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> SpatializationStartDistance;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> SpatializationTransitionRange;
 
+    [Range(0f, 1f, "0.00")]
     public readonly Sync<float> DopplerLevel;
+    [Range(0.5f, 2f, "0.00")]
     public readonly Sync<float> Pitch;
 
-    // On forces the same volume everywhere with no panning. Off leaves the decision to SpatialBlend, so
-    // a blend of zero is global anyway.
+    // on = same volume everywhere, no panning. off defers to SpatialBlend, a blend of 0 is global anyway
     public readonly Sync<bool> Global;
 
     public readonly Sync<AudioRolloffCurve> RolloffMode;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MinDistance;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MaxDistance;
 
-    // Higher wins when the voice limit is reached.
+    // higher wins at the voice limit
     public readonly Sync<int> Priority;
 
     public readonly Sync<GroupKind> AudioTypeGroup;
 
-    // Local scales the distances by the slot's own scale, so a shrunk world object carries a shrunk
-    // sound. Global keeps them in world metres whatever the slot is scaled to.
     public readonly Sync<SpaceKind> DistanceSpace;
     public readonly Sync<float> MinScale;
     public readonly Sync<float> MaxScale;
 
-    // Bypasses the listeners' effect chains. UI and the user's own voice monitor want this: a reverb
-    // applied to the sound of your own menu is a room you are not standing in. The output's own Effects
-    // still run.
     public readonly Sync<bool> IgnoreAudioEffects;
 
-    // Run in order on this output's own sound, once, before it is placed in the room: every ear hears the
-    // result, each from where it stands, so a radio filter or an echo belongs to this one speaker. An entry
-    // that is off, gone, or already running in another chain (a listener's or another output's) is skipped
-    // until it is free.
+    // which of Source's channels this output plays, 0 the first, ChannelCount of them and 0 runs to the last so the
+    // defaults carry everything
+    // one channel plays as mono and two as a pair, six of these on one 5.1 clip with one channel each are six
+    // speakers in the room
+    public readonly Sync<int> FirstChannel;
+    public readonly Sync<int> ChannelCount;
+
+    // where the unpositioned share goes on the listener's speakers, Auto keeps each channel on its own
+    // a missing speaker's share goes to the nearest ones the machine has
+    public readonly Sync<AudioSpeakerTarget> Speakers;
+
     public readonly SyncRefList<AudioEffect> Effects;
 
     public readonly SyncRefList<AudioListener> ExcludedListeners;
 
     internal AudioOutputVoice? Voice;
     internal float3 LastPosition;
+    internal float3 Velocity;
+    internal float StillFor;
     internal bool HasLastPosition;
     internal bool InManager;
     internal bool QueuedForUpdate;
     internal bool QueuedForAddRemove;
     internal bool ExclusionsDirty = true;
 
-    // What the voice was last handed as its own chain. This machine's own.
+    // last chain pushed to the voice, local only
     internal readonly List<IAudioDspFilter> PushedEffects = new();
+
+    // the chains of the channel pairs past the first, while this output carries more than two channels
+    internal List<IAudioDspFilter>?[]? PushedPairs;
 
     private IAudioDataSource? _pushedSource;
 
@@ -104,40 +113,52 @@ public class AudioOutput : Component
         MinScale = new Sync<float>(this, 0f);
         MaxScale = new Sync<float>(this, float.PositiveInfinity);
         IgnoreAudioEffects = new Sync<bool>(this, false);
+        FirstChannel = new Sync<int>(this, 0);
+        ChannelCount = new Sync<int>(this, 0);
+        Speakers = new Sync<AudioSpeakerTarget>(this, AudioSpeakerTarget.Auto);
         Effects = new SyncRefList<AudioEffect>(this);
         ExcludedListeners = new SyncRefList<AudioListener>(this);
     }
 
     public IWorldAudioDataSource? ResolvedSource => Source.Target as IWorldAudioDataSource;
 
-    // The user this output belongs to, if it sits inside somebody's avatar. Null for an emitter in the
-    // world, which is most of them.
     public User? ActiveUser => Slot?.ActiveUser;
 
-    // A blocked user's whole avatar goes silent for me and for nobody else, so the test is here rather
-    // than on the voice output: whatever they are carrying that makes noise is part of what I blocked.
+    // blocked users whole avatar goes silent locally. test here not on the voice output, carried noise counts too
     public bool ShouldBeEnabled
         => !IsDestroyed && Enabled.Value && Slot != null && Slot.IsActive && ResolvedSource != null
            && ActiveUser is not { IsAudioLocallyBlocked: true } and not { IsBlockedByMe: true };
 
     public bool IsRegistered => Voice != null;
 
-    // How many filters this machine's mixer runs on this output's own sound. None while it has no voice here.
+    // filters the local mixer runs on this output, 0 while it has no voice here
     public int ActiveEffectCount => PushedEffects.Count;
 
-    // The last block this output actually produced, copied rather than consumed. This is what a
-    // visualiser reads: reading the SOURCE would advance a stream's cursor and take the audio out of
-    // the mixer's mouth. Returns how many samples were written. -xlinka
+    // copy of the last block this output produced, not consumed. visualisers read this cos reading the SOURCE
+    // advances a streams cursor and steals audio from the mixer
+    // returns samples written -xlinka
     public int CopyMonitor(System.Span<Lumora.Audio.StereoSample> destination)
         => Voice?.CopyMonitor(destination) ?? 0;
+
+    // this machine's own level on top of Volume, for a listener's slider on a stream. never replicated -xlinka
+    public float LocalGain { get; set; } = 1f;
+
+    // what the authored fields say, Global on or no spatial share at all
+    public bool AuthoredGlobal => Global.Value || Clamp01(SpatialBlend.Value) <= 0.0001f;
+
+    // this machines own pick, true heard everywhere, false from the source, null follows the authored fields. never
+    // replicated or saved, read every frame by the params push -xlinka
+    public bool? LocalGlobal { get; set; }
+
+    public bool HeardGlobally => LocalGlobal ?? AuthoredGlobal;
 
     public float ActualVolume
     {
         get
         {
-            float volume = Clamp01(Volume.Value);
-            // Per-user level, folded in here rather than written onto Volume: Volume is authored and
-            // replicated, and my slider for one person is neither.
+            float volume = Clamp01(Volume.Value) * Clamp(Sanitize(LocalGain), 0f, User.MaxLocalVolume);
+            // per-user level folded in here not written to Volume, Volume is authored and replicated and a local
+            // per-user slider is neither
             var user = ActiveUser;
             if (user != null)
                 volume *= Clamp(Sanitize(user.LocalVolume), 0f, User.MaxLocalVolume);
@@ -146,8 +167,7 @@ public class AudioOutput : Component
         }
     }
 
-    // The distances the mixer actually uses: the authored ones, taken through the slot's scale when the
-    // output is measured in local space. An infinite max stays infinite instead of becoming a NaN.
+    // authored distances, scaled by the slot when the output is in local space. infinite max stays infinite, not NaN
     public void GetActualDistances(out float minDistance, out float maxDistance, out float startDistance, out float transitionRange)
     {
         float scale = 1f;
@@ -174,18 +194,30 @@ public class AudioOutput : Component
         }
     }
 
-    internal AudioOutputParams BuildParams(float deltaTime)
+    internal AudioOutputParams BuildParams(float seconds)
     {
         var position = Slot != null ? Slot.GlobalPosition : float3.Zero;
         var rotation = Slot != null ? Slot.GlobalRotation : floatQ.Identity;
-        var velocity = WorldAudioManager.VelocityOf(LastPosition, position, deltaTime, HasLastPosition);
+        var velocity = WorldAudioManager.TrackVelocity(ref Velocity, ref StillFor, LastPosition, position, seconds, HasLastPosition);
         LastPosition = position;
         HasLastPosition = true;
 
         GetActualDistances(out float minDistance, out float maxDistance, out float start, out float transition);
 
         float blend = Clamp01(SpatialBlend.Value);
-        bool global = Global.Value || blend <= 0.0001f;
+        bool spatialize = Spatialize.Value;
+        bool global = HeardGlobally;
+        // a local pick of positioned on an authored global output needs a share to position, all of it if there was none
+        if (LocalGlobal == false && AuthoredGlobal)
+        {
+            if (blend <= 0.0001f)
+                blend = 1f;
+            spatialize = true;
+        }
+        else if (LocalGlobal == true)
+        {
+            blend = 0f;
+        }
 
         return new AudioOutputParams
         {
@@ -194,7 +226,7 @@ public class AudioOutput : Component
             Velocity = velocity,
             Volume = ActualVolume,
             Priority = Priority.Value,
-            Spatialize = Spatialize.Value,
+            Spatialize = spatialize,
             SpatialBlend = blend,
             SpatializationStartDistance = start,
             SpatializationTransitionRange = transition,
@@ -202,11 +234,60 @@ public class AudioOutput : Component
             DopplerLevel = Sanitize(DopplerLevel.Value),
             Shape = global ? AudioShape.Global : AudioShape.Sphere(minDistance, maxDistance, RolloffMode.Value),
             IgnoreEffects = IgnoreAudioEffects.Value,
+            FirstChannel = FirstChannel.Value < 0 ? 0 : FirstChannel.Value,
+            ChannelCount = ChannelCount.Value < 0 ? 0 : ChannelCount.Value,
+            Speakers = Speakers.Value,
         };
     }
 
-    // Pushed only when the ref actually moved: handing the mixer a source swap means a stream reset on
-    // the audio thread, and a reset per frame is a stutter per frame.
+    // CHANNELS
+    // read off this machine's mixer, so nothing here until the output has a voice
+
+    // how many channels Source has, 0 with none
+    public int SourceChannels => ResolvedSource is { } source ? System.Math.Clamp(source.ChannelCount, 1, WideSample.MaxChannels) : 0;
+
+    public int CarriedChannels
+    {
+        get
+        {
+            var source = ResolvedSource;
+            if (source == null)
+                return 0;
+            AudioChannelMap.Carried(source.ChannelCount, source.ChannelMask, FirstChannel.Value, ChannelCount.Value, out _, out int carried);
+            return carried;
+        }
+    }
+
+    // how many pairs this output's own effect chain runs over
+    internal int EffectPairs
+    {
+        get
+        {
+            var source = ResolvedSource;
+            return source == null ? 1 : AudioOutputVoice.EffectPairsFor(source.ChannelCount, source.ChannelMask, FirstChannel.Value, ChannelCount.Value);
+        }
+    }
+
+    // RMS and peak of one carried channel in the mixers last block, 0 = first channel
+    // calling it keeps the meter running so the first call after a quiet while reads 0
+    public float ChannelLevel(int channel, out float peak)
+    {
+        peak = 0f;
+        var voice = Voice;
+        if (voice == null || channel < 0 || channel >= WideSample.MaxChannels)
+            return 0f;
+        voice.RequestChannelLevels();
+        System.Span<float> peaks = stackalloc float[WideSample.MaxChannels];
+        System.Span<float> rms = stackalloc float[WideSample.MaxChannels];
+        int count = voice.CopyChannelLevels(peaks, rms);
+        if (channel >= count)
+            return 0f;
+        peak = peaks[channel];
+        return rms[channel];
+    }
+
+    // pushed only when the ref moved, a source swap resets the stream on the audio thread and a reset per frame is a
+    // stutter per frame
     internal void PushSource()
     {
         var voice = Voice;
@@ -221,10 +302,8 @@ public class AudioOutput : Component
 
     internal void ClearPushedSource() => _pushedSource = null;
 
-    // Listeners THIS MACHINE leaves out, on top of the replicated list. Not replicated and not saved,
-    // because "do not play this into my ear" is a fact about my ear: the replicated list is authored
-    // scene data and a peer writing its own answer into it would be handing everyone else that answer,
-    // and would be a foreign write to a host-allocated element besides. -xlinka
+    // listeners this machine excludes, on top of the replicated list. local only cos that list is authored scene data
+    // a peer writing to it would push its choice to all users and be a foreign write to a host-allocated element -xlinka
     private readonly List<AudioListener> _locallyExcluded = new List<AudioListener>();
 
     public bool IsLocallyExcluded(AudioListener listener)
@@ -241,7 +320,7 @@ public class AudioOutput : Component
             _locallyExcluded.Add(listener);
         else
             _locallyExcluded.Remove(listener);
-        // The manager re-reads the list on the next frame's exclusion pass; nothing else has to happen.
+        // manager re-reads the list on the next frame's exclusion pass
         ExclusionsDirty = true;
     }
 
@@ -269,8 +348,6 @@ public class AudioOutput : Component
         }
     }
 
-    // What a userspace sound wants: on the UI slider, no doppler because the panel follows your head,
-    // and no room effects because the panel is not in the room.
     public void SetupAsUI()
     {
         AudioTypeGroup.Value = GroupKind.UI;
@@ -287,8 +364,8 @@ public class AudioOutput : Component
     public override void OnChanges()
     {
         base.OnChanges();
-        // Any change pass re-reads the exclusion list. It is a handful of refs, and a change pass on
-        // this component is rare next to the per-frame parameter push.
+        // any change pass re-reads the exclusion list, it's a few refs and change passes here are rare next to the
+        // per-frame parameter push
         ExclusionsDirty = true;
         World?.Audio?.MarkOutputChanged(this);
     }

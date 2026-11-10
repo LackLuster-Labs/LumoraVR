@@ -5,8 +5,7 @@ using Lumora.Audio;
 
 namespace Lumora.Core.Components.Audio;
 
-// Narrows or widens the stereo image: 0 folds it to mono, 1 leaves it alone, 2 doubles the difference between the
-// sides. Summed to mono the result is always what went in.
+// 0 = mono, 1 = untouched, 2 doubles the side difference. mono sum always equals the input
 [ComponentCategory("Audio")]
 public class StereoWidthEffect : AudioEffect
 {
@@ -18,7 +17,7 @@ public class StereoWidthEffect : AudioEffect
         Width = new Sync<float>(this, StereoWidthSettings.DefaultWidth);
     }
 
-    // The field as stored; the filter clamps what it is given.
+    // raw field value, the filter clamps it
     public StereoWidthSettings Settings => new() { Width = Width.Value };
 
     protected override IAudioDspFilter CreateFilter() => new StereoWidthFilter(MixerSampleRate, Settings);

@@ -9,111 +9,190 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot;
 
-// Which microphone and which speakers, for the settings screen to offer and for the engine to be
-// pointed at.
-//
-// The platform names its system default "Default" and never resolves that to the device behind it,
-// so the sentinel is translated to an empty name on the way up and back again on the way down; the
-// lists handed out hold real devices only. A choice that is no longer plugged in falls back to the
-// system default rather than leaving the engine aimed at a device that is not there.
-//
-// Applying restarts the device it belongs to. The audio driver reinitialises under a device change
-// on its own, but the input stream and the generator playback are ours and both are attached to
-// the stream that was running before it, so they come back new. -xlinka
+// platforms "Default" never resolves to a device so its an empty name going up and back going down
+// unplugged choice falls back to system default. applying restarts the device and the driver reinitialises itself
+// but the input stream and generator playback stay stuck on the prior stream so both get recreated, for fucks sake
+// listing, reading and setting devices all happen on the audio lane, the device name calls take the drivers lock
+// and listing talks to the system audio service which takes its sweet time while a device is arriving -xlinka
 public sealed class GodotAudioDevicePlatform : IAudioDevicePlatform
 {
-    // What the platform calls "whatever the system picked".
     private const string SystemDefault = "Default";
 
     private readonly GodotAudioDeviceInput? _input;
     private readonly GodotAudioDeviceOutput? _output;
 
-    private string[] _inputDevices = Array.Empty<string>();
-    private string[] _outputDevices = Array.Empty<string>();
+    private volatile string[] _inputDevices = Array.Empty<string>();
+    private volatile string[] _outputDevices = Array.Empty<string>();
+    private volatile string _currentInput = SystemDefault;
+    private volatile string _currentOutput = SystemDefault;
 
     public GodotAudioDevicePlatform(GodotAudioDeviceInput? input, GodotAudioDeviceOutput? output)
     {
         _input = input;
         _output = output;
-        Refresh();
+        // boot, nothing is drawing yet, and the settings page wants the lists the moment it builds
+        RefreshOnLane();
     }
 
     public IReadOnlyList<string> InputDevices => _inputDevices;
 
     public IReadOnlyList<string> OutputDevices => _outputDevices;
 
-    public string CurrentInputDevice => Read(() => AudioServer.InputDevice);
+    public string CurrentInputDevice => Shown(_currentInput);
 
-    public string CurrentOutputDevice => Read(() => AudioServer.OutputDevice);
+    public string CurrentOutputDevice => Shown(_currentOutput);
 
-    public void Refresh()
+    public void Refresh() => GodotAudioLane.Lane.Post(RefreshOnLane);
+
+    public void Settled(Action done)
     {
-        _inputDevices = Enumerate(static () => AudioServer.GetInputDeviceList());
-        _outputDevices = Enumerate(static () => AudioServer.GetOutputDeviceList());
-        LumoraLogger.Log($"Audio devices: {_inputDevices.Length} input, {_outputDevices.Length} output");
+        if (done != null)
+            GodotAudioLane.Lane.Post(done);
     }
 
-    public void ApplyInput(string? deviceName)
+    public void ApplyInput(string? deviceName) => GodotAudioLane.Lane.Post(() => ApplyInputOnLane(deviceName));
+
+    public void ApplyOutput(string? deviceName) => GodotAudioLane.Lane.Post(() => ApplyOutputOnLane(deviceName));
+
+    // LANE ONLY FROM HERE DOWN, the constructor aside
+
+    // the core watch calls this every few seconds, so it only logs when something moved
+    // on system default the driver follows a new default by itself but our stream and playback stay on the old one,
+    // same as a switch, so they get recreated when the default moves. Windows says which device is default, off
+    // Windows a change in the lists is taken as it moving -xlinka
+    private void RefreshOnLane()
+    {
+        var inputs = Enumerate(static () => AudioServer.GetInputDeviceList());
+        var outputs = Enumerate(static () => AudioServer.GetOutputDeviceList());
+        bool first = !_listed;
+        bool inputsChanged = first || !Same(inputs, _inputDevices);
+        bool outputsChanged = first || !Same(outputs, _outputDevices);
+        string? defaultOutput = DefaultOutputId();
+        bool defaultMoved = !first && (defaultOutput != null ? !string.Equals(defaultOutput, _defaultOutput, StringComparison.Ordinal) : outputsChanged);
+        _listed = true;
+        _defaultOutput = defaultOutput;
+        _inputDevices = inputs;
+        _outputDevices = outputs;
+        _currentInput = Read(() => AudioServer.InputDevice);
+        _currentOutput = Read(() => AudioServer.OutputDevice);
+        if (inputsChanged || outputsChanged)
+            LumoraLogger.Log($"Audio devices: {_inputDevices.Length} input, {_outputDevices.Length} output");
+        if (first)
+            return;
+
+        if (defaultMoved && IsSystemDefault(_currentOutput) && _output != null)
+        {
+            LumoraLogger.Log("Audio: system default output moved, playback follows it");
+            _output.Stop();
+            _output.Start();
+        }
+        if (inputsChanged && IsSystemDefault(_currentInput) && _input != null)
+        {
+            _input.ReadDevice();
+            _input.Reopen();
+        }
+    }
+
+    private bool _listed;
+    private string? _defaultOutput;
+
+    private static bool IsSystemDefault(string device)
+        => string.IsNullOrEmpty(device) || string.Equals(device, SystemDefault, StringComparison.Ordinal);
+
+    private static bool Same(string[] a, string[] b)
+    {
+        if (a.Length != b.Length)
+            return false;
+        for (int i = 0; i < a.Length; i++)
+        {
+            if (!string.Equals(a[i], b[i], StringComparison.Ordinal))
+                return false;
+        }
+        return true;
+    }
+
+    // null where the platform cant say
+    private static string? DefaultOutputId()
+    {
+        if (!OperatingSystem.IsWindows())
+            return null;
+        try
+        {
+            foreach (var output in Lumora.Audio.Wasapi.WasapiEndpoints.EnumerateOutputs())
+            {
+                if (output.IsDefault)
+                    return output.Id;
+            }
+            return string.Empty;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // resolved here not when posted, a refresh posted just before has its lists in by now
+    private void ApplyInputOnLane(string? deviceName)
     {
         string target = Resolve(deviceName, _inputDevices);
-        RunOnMainThread(() =>
+        try
         {
-            try
+            if (AudioServer.InputDevice == target)
             {
-                if (AudioServer.InputDevice == target)
-                    return;
-                AudioServer.InputDevice = target;
-
-                // Only restart what was already open: with nobody subscribed the microphone is closed
-                // and opening it here would put a recording light on for a settings change. -xlinka
-                var input = _input;
-                if (input != null && input.IsCapturing)
-                {
-                    input.Stop();
-                    input.Start();
-                }
-
-                LumoraLogger.Debug($"Audio: input device -> {Describe(target)}");
+                _currentInput = target;
+                return;
             }
-            catch (Exception ex)
-            {
-                LumoraLogger.Warn($"GodotAudioDevicePlatform: could not switch the input device: {ex.Message}");
-            }
-        });
+            AudioServer.InputDevice = target;
+            _currentInput = target;
+            _input?.ReadDevice();
+
+            // no subscribers means the mic is closed, opening it here turns the recording light on for a settings
+            // change -xlinka
+            _input?.Reopen();
+
+            LumoraLogger.Debug($"Audio: input device -> {Describe(target)}");
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Warn($"GodotAudioDevicePlatform: could not switch the input device: {ex.Message}");
+        }
     }
 
-    public void ApplyOutput(string? deviceName)
+    private void ApplyOutputOnLane(string? deviceName)
     {
         string target = Resolve(deviceName, _outputDevices);
-        RunOnMainThread(() =>
+        try
         {
-            try
+            if (AudioServer.OutputDevice == target)
             {
-                if (AudioServer.OutputDevice == target)
-                    return;
-                AudioServer.OutputDevice = target;
-
-                var output = _output;
-                if (output != null)
-                {
-                    output.Stop();
-                    output.Start();
-                }
-
-                LumoraLogger.Debug($"Audio: output device -> {Describe(target)}");
+                _currentOutput = target;
+                return;
             }
-            catch (Exception ex)
+            AudioServer.OutputDevice = target;
+            _currentOutput = target;
+
+            // the player is node work so these hand themselves to the main thread, in order
+            var output = _output;
+            if (output != null)
             {
-                LumoraLogger.Warn($"GodotAudioDevicePlatform: could not switch the output device: {ex.Message}");
+                output.Stop();
+                output.Start();
             }
-        });
+
+            LumoraLogger.Debug($"Audio: output device -> {Describe(target)}");
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Warn($"GodotAudioDevicePlatform: could not switch the output device: {ex.Message}");
+        }
     }
 
     private static string Describe(string device)
         => string.Equals(device, SystemDefault, StringComparison.Ordinal) ? "system default" : device;
 
-    // A name nobody has is not an error worth refusing: the headset it belonged to is unplugged, and
-    // the system default is what the user would have got without ever opening this screen.
+    private static string Shown(string device)
+        => string.IsNullOrEmpty(device) || string.Equals(device, SystemDefault, StringComparison.Ordinal) ? string.Empty : device;
+
     private static string Resolve(string? deviceName, string[] known)
     {
         if (string.IsNullOrEmpty(deviceName))
@@ -155,21 +234,11 @@ public sealed class GodotAudioDevicePlatform : IAudioDevicePlatform
         try
         {
             string device = get();
-            return string.IsNullOrEmpty(device) || string.Equals(device, SystemDefault, StringComparison.Ordinal)
-                ? string.Empty
-                : device;
+            return string.IsNullOrEmpty(device) ? SystemDefault : device;
         }
         catch
         {
-            return string.Empty;
+            return SystemDefault;
         }
-    }
-
-    private static void RunOnMainThread(Action work)
-    {
-        if (OS.GetThreadCallerId() == OS.GetMainThreadId())
-            work();
-        else
-            Callable.From(work).CallDeferred();
     }
 }

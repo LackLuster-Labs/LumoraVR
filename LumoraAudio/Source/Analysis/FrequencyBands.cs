@@ -6,16 +6,9 @@ using System.Collections.Generic;
 
 namespace Lumora.Audio;
 
-// A spectrum's bins gathered into bands.
-//
-// Each bin stands for the stretch of frequency half a bin either side of its centre, and a band takes the
-// share of that stretch it covers, so a band narrower than a bin still gets its fraction of the one it sits
-// in instead of nothing. Rectangular bands tile the range edge to edge and the triangles of the mel scale
-// sum to one from the lowest peak to the highest, so on bin powers the band powers add up to the power in
-// the range: no energy counted twice or lost at an edge. -xlinka
 public sealed class FrequencyBands
 {
-    // Base-ten octave ratio of the standard band series.
+    // base-ten octave ratio of the standard band series
     private static readonly double OctaveRatio = Math.Pow(10.0, 0.3);
 
     private readonly float[] _low;
@@ -158,7 +151,6 @@ public sealed class FrequencyBands
 
     public float High(int band) => _high[band];
 
-    // Band powers from bin powers, one per band.
     public void Measure(ReadOnlySpan<float> binPowers, Span<float> bandPowers)
     {
         int bands = Count;
@@ -183,12 +175,12 @@ public sealed class FrequencyBands
         }
     }
 
-    // The mel scale as the HTK tools define it.
+    // mel scale, HTK definition
     public static double HzToMel(double hz) => 2595.0 * Math.Log10(1.0 + hz / 700.0);
 
     public static double MelToHz(double mel) => 700.0 * (Math.Pow(10.0, mel / 2595.0) - 1.0);
 
-    // The integral over [u, v] of the triangle rising from a to 1 at b and falling back to 0 at c.
+    // integral over [u, v] of the triangle 0 at a, 1 at b, 0 at c
     private static double TriangleIntegral(double a, double b, double c, double u, double v)
     {
         double total = 0.0;

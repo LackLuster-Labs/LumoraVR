@@ -7,9 +7,7 @@ using Lumora.Audio;
 
 namespace Lumora.Core.Audio;
 
-// What the voice filter chain is set to. Copied out of the settings once a frame on the world thread
-// and read field by field on the capture thread: every member is a float or a bool, so a torn read is
-// not possible and the worst a mid-frame change costs is one frame filtered with a mixed set. -xlinka
+// world-thread writes and capture-thread reads may mix adjacent frames but float/bool members cannot tear - xlinka
 public struct VoiceFilterSettings
 {
     public bool Normalization;
@@ -18,9 +16,9 @@ public struct VoiceFilterSettings
     public float GateAttack;
     public float GateHold;
     public float GateRelease;
-    // Voiced speech level the leveller steers toward, RMS in dBFS.
+    // speech level the leveller aims for, RMS dBFS
     public float TargetLevel;
-    // Fixed gain on the microphone ahead of the gate and the leveller, dB.
+    // fixed mic gain before the gate and leveller, dB
     public float MicrophoneGain;
 
     public static VoiceFilterSettings Default => new VoiceFilterSettings
@@ -36,33 +34,16 @@ public struct VoiceFilterSettings
     };
 }
 
-// A capture device as the engine sees it: samples come in at whatever the platform runs at and leave
-// as 48 kHz stereo streams: untouched, high passed only, and filtered.
-//
-// SamplesCaptured only copies the samples into a backlog and wakes the chain thread, because the
-// platform calls it from wherever it polls (Godot polls on the main thread) and the noise suppressor is
-// a neural network: a frame of it there is a frame of VR budget. Every event fires on the chain thread.
-// The chain allocates on the first frame and on a frame larger than any before it, and never again:
-// the scratch buffers are fields, the filter state is fields, and the settings are plain values pushed
-// in from the world thread. No datamodel, no engine locks, nothing that can block behind a world update.
-//
-// The device only runs while somebody is listening. The events count their own subscribers and start
-// or stop the platform device on the edges, so sitting in a menu with nothing subscribed leaves the
-// microphone closed rather than open and discarded. -xlinka
+// poll capture on main; SamplesCaptured only copies and wakes the chain
+// suppression and events run on the chain thread using pushed settings without waiting for world updates - xlinka
 public sealed class AudioInput : IDisposable
 {
-    // A chain that falls this far behind drops the oldest audio rather than growing the backlog.
+    // chain this far behind drops the oldest audio, the backlog never grows past it
     private const int MaxBacklogSeconds = 1;
 
     private const float HighPassHz = 80f;
 
-    // THE LEVELLER. A peak target makes a sharp-edged voice quiet and a soft one loud, and moves on
-    // every frame over the gate, breaths included. This measures speech the way a listener hears it:
-    // power over 10 ms frames that carry voice and sit within 20 dB of the running estimate, averaged
-    // over a second and a half. The gain walks toward whatever puts that at the target, up slowly so a
-    // pause never swells, down faster so a shout is caught, and only while the gate is open, so a pause
-    // holds the gain where the last word left it. The -1 dBFS limiter after it takes the peaks the gain
-    // pushes past full scale. -xlinka
+    // THE LEVELLER. -xlinka
     private const float LevelSeconds = 1.5f;
     private const float LevelWindowDb = 20f;
     private const float MinLevellerGainDb = -12f;
@@ -70,28 +51,47 @@ public sealed class AudioInput : IDisposable
     private const float RiseDbPerSecond = 6f;
     private const float FallDbPerSecond = 20f;
 
-    // A frame this quiet is not speech whatever the VAD says.
+    // a frame this quiet is not speech, overrides the VAD
     private const float LevelFloorDb = -70f;
 
-    // Voiced frames held out by the window for this long mean the microphone got quieter for good (a
-    // different device, a capsule turned away), so the next one is let in and the estimate follows.
+    // voiced frames held out by the window this long = the mic got quieter for good, new device or capsule turned
+    // away
+    // so the next one is let in and the estimate follows
     private const float WindowEscapeSeconds = 2f;
 
-    // RNNoise's VAD at or above this is speech.
+    // RNNoise VAD at or above this = speech
     private const float VoiceThreshold = 0.5f;
 
-    // Seconds of speech before the leveller's gain is worth remembering for the device.
+    // THE ROOM
+    // level going into the suppressor before mic gain. falls in a tenth of a second and rises 3 dB a second
+    // so every gap between words pulls it down and speech barely lifts it. till 30 frames are in its just the
+    // quietest frame seen -xlinka
+    private const float FloorFallSeconds = 0.1f;
+    private const float FloorRiseDbPerSecond = 3f;
+    private const int FloorWarmupFrames = 30;
+    // a muted or dropped device, not a room
+    private const float FloorSilenceDb = -100f;
+
+    // a 10 ms frame of steady noise peaks about 10 dB over its own RMS
+    private const float LoudOverFloorDb = 16f;
+    // the VAD flags voice in quiet hiss, but what the suppressor keeps of it sits about 30 dB under the room
+    private const float VoiceOverFloorDb = -10f;
+    // a voice this close to the room is a TV or the next room, not the microphone turned quieter
+    private const float EscapeOverFloorDb = 20f;
+
+    // a frame under the speech level only moves it within a second of one at or over it, so the speaker's soft
+    // syllables still count and a TV or the next room on its own doesn't, even 10 dB under -xlinka
+    private const float SpeakerSeconds = 1f;
+
+    // seconds of speech before the leveller gain is saved for the device
     private const float SettleSeconds = 3f;
     private const float SettleToleranceDb = 1f;
 
-    // RNNoise, and it runs BEFORE the gate for a reason: the gate decides whether the frame is voice,
-    // and it decides better when the fan has already been taken out from under it. A quiet talker in a
-    // loud room reads as noise to a gate measuring the raw peak, and reads as voice once the room is
-    // gone. Costs 20 to 30 ms of latency (the network's own 20 ms plus up to a frame of buffering) and
-    // well under a millisecond of this thread per 10 ms frame. -xlinka
+    // before the gate, a quiet talker in a loud room reads as noise against the raw peak
+    // costs 20 to 30 ms of latency, well under 1 ms of this thread per 10 ms frame -xlinka
     private readonly VoiceDenoiser _noiseSuppressor = new();
 
-    // 5 ms of lookahead, which is 5 ms more latency on every voice.
+    // 5 ms lookahead = 5 ms more latency on every voice
     private readonly LimiterFilter _limiter = new(AudioSimulator.DefaultSampleRate, LimiterSettings.Default);
 
     private readonly IAudioDeviceInput _device;
@@ -119,18 +119,23 @@ public sealed class AudioInput : IDisposable
     private bool _gateOpen;
 
     private float _levellerGainDb;
-    // Mean square of voiced speech after the microphone gain; 0 until a voiced frame has been heard.
+    // mean square of voiced speech post mic gain, 0 till a voiced frame
     private double _speechPower;
     private double _framePower;
     private int _frameFill;
     private bool _frameVoiced;
     private float _voicedSeconds;
     private float _windowHeldOut;
+    private float _speakerRemaining;
+    // mean square in dB before mic gain, unset till the first frame, see _floorFrames
+    private float _noiseFloorDb;
+    private int _floorFrames;
+    private double _floorFramePower;
+    private int _floorFrameFill;
     private volatile float _settledGainDb = float.NaN;
     private volatile float _voiceProbability;
 
-    // The leveller's gain this device settled at last time, for the next open to start from. Written on
-    // the subscribing thread before the reset it is read in; NaN for a device never heard before.
+    // written on the subscribing thread before the reset that reads it. NaN = new device
     private volatile float _gainSeedDb = float.NaN;
     private string? _seedDeviceId;
 
@@ -142,8 +147,7 @@ public sealed class AudioInput : IDisposable
     private int _backlogCount;
     private StereoSample[] _batch = Array.Empty<StereoSample>();
     private Thread? _chain;
-    // Set when the device starts; the chain clears its own state before the next batch, since it is the
-    // only thread that touches that state.
+    // reset the chain on its own thread at the next batch after a device restart - xlinka
     private volatile bool _resetPending;
 
     public AudioInput(IAudioDeviceInput device)
@@ -154,38 +158,47 @@ public sealed class AudioInput : IDisposable
 
     public string Name => _device.Name;
 
+    // devices own channel count, can be more than the stereo passed on, like an 8 input interface
+    public int ChannelCount => (_device as IAudioChannelCapture)?.ChannelCount ?? 2;
+
+    internal IAudioDeviceInput Device => _device;
+
     public string DeviceId => _device.DeviceId;
 
     public bool IsSystemDefault => _device.IsSystemDefault;
 
-    // Set when the platform enumerated this as an endpoint and so knows what it carries. Null for the one
-    // device the engine's own audio layer captures from, which is only ever a name.
     public AudioEndpointKind? EndpointKind => (_device as IAudioEndpointInput)?.Kind;
 
-    // Microphone, system audio or virtual cable. An endpoint says which; anything else is worked out
-    // from the name, because that is all there is. See AudioInputTypes. Cached: neither changes under
-    // a device.
     public AudioInputType InputType => _inputType ??= EndpointKind is AudioEndpointKind.OutputLoopback or AudioEndpointKind.SystemLoopback
         ? AudioInputType.Loopback
-        : AudioInputTypes.Classify(_device.Name);
+        : ClassifyCapture();
     private AudioInputType? _inputType;
+
+    // a generic name like Built-in Audio Analog Stereo is still a mic when the platform flags it as hardware
+    private AudioInputType ClassifyCapture()
+    {
+        var type = AudioInputTypes.Classify(_device.Name);
+        return type == AudioInputType.Unknown && _device is IAudioEndpointDetail { IsPhysicalInput: true } ? AudioInputType.Capture : type;
+    }
+
+    // the output this input reads back, by the same name the output device setting holds. null when it isn't one or
+    // it's unknown
+    public string? ReadsBackOutput => (_device as IAudioEndpointDetail)?.ReadsBackOutput;
 
     public bool IsLoopback => AudioInputTypes.IsLoopback(InputType);
 
-    // A device that stopped answering is still registered, so the list does not churn every time a
-    // headset sleeps; it just stops being a candidate for the default.
+    // dead device stays registered so the list doesn't churn on headset sleep, it's not a default candidate
     public bool IsConnected => !_disposed && _device.SampleRate > 0;
 
     public bool IsCapturing => _device.IsCapturing;
 
     public bool IsActive => !_disposed && _device.IsCapturing && _subscribers > 0;
 
-    // The rate the mixer runs at, which is what both events are resampled to. Pushed in by the audio
-    // system at registration; 48 kHz until then because that is the simulator's own default.
+    // mixer rate, both events get resampled to it. set by the audio system at registration, 48 kHz simulator default till then
     public int TargetSampleRate { get; internal set; } = AudioSimulator.DefaultSampleRate;
 
-    // A remove that finds no such handler changes nothing. Counting it anyway walked the count below
-    // zero, and the next subscriber then left the microphone closed. -xlinka
+    // a remove with no matching handler changes nothing
+    // counting it anyway takes the count below zero and then the next subscriber leaves the bloody mic closed -xlinka
     public event AudioSamplesHandler NewRawSamples
     {
         add
@@ -240,10 +253,9 @@ public sealed class AudioInput : IDisposable
         }
     }
 
-    // The microphone past the high pass and BEFORE the suppressor, on the chain thread, on the same
-    // blocks the chain runs: (input, buffer, count). The buffer is the chain's own scratch, so read it
-    // during the call and leave it as it is. A subscriber keeps the whole chain running, so
-    // VoiceProbability stays live for it. -xlinka
+    // past the high pass, before the suppressor, on the chain thread, (input, buffer, count)
+    // buffer is the chains scratch, read it during the call and leave it be. a subscriber keeps the whole chain
+    // running -xlinka
     public event Action<AudioInput, StereoSample[], int>? HighPassedSamples
     {
         add
@@ -271,22 +283,20 @@ public sealed class AudioInput : IDisposable
         }
     }
 
-    // RNNoise's latest read of the microphone, 0 for noise and 1 for a voice. With suppression off
-    // there is no VAD, so it is 1 while the gate is open and 0 while it is shut. 0 while the device
-    // is closed.
+    // latest RNNoise VAD, 0 noise to 1 voice. suppression off = no VAD, 1 while the gate is open, 0 shut
+    // 0 while the device is closed
     public float VoiceProbability => _voiceProbability;
 
-    // Whether this machine may capture a voice for user in world right now: not with the microphone
-    // muted here, not for a user who muted themselves or whom the host silenced, and not into a world
-    // that is not the one being looked at. World thread.
+    // world thread
     public static bool IsVoiceCaptureAllowed(User? user, World? world)
         => user != null && world != null && world.IsFocused
            && !EngineSettings.MicrophoneMuted && !user.IsMuted.Value && !user.IsSilenced.Value;
 
-    // A level meter wants the device open without wanting the samples, and an event handler that does
-    // nothing would still be invoked once a frame per capture buffer. These count on the same edge the
-    // events count on, so the device starts and stops the same way. Balanced calls only: a stray
-    // release would close the device out from under a live voice stream. -xlinka
+    // allowed and the talk control down if push to talk wants it. the device stays open either way
+    public static bool IsVoiceSending(User? user, World? world)
+        => IsVoiceCaptureAllowed(user, world) && MicTalk.Sending;
+
+    // balanced calls only or a stray release closes the device right under a live voice stream -xlinka
     public void AddSubscriber()
     {
         if (_disposed)
@@ -362,7 +372,7 @@ public sealed class AudioInput : IDisposable
         }
         catch
         {
-            // A throw here goes up into the platform's capture callback and takes the device with it.
+            // a throw here goes into the platform capture callback and kills the fucking device
         }
     }
 
@@ -432,9 +442,6 @@ public sealed class AudioInput : IDisposable
             var highPassed = _highPassed;
             if (filtered == null && highPassed == null)
             {
-                // Nobody wants the filtered stream, but a meter still wants a number. The peak is taken
-                // where the filter would take it, past the high pass and the microphone gain, so the bar
-                // reads the same whether or not a voice stream is running. -xlinka
                 LastPeak = Peak(work) * DbToGain(_settings.MicrophoneGain);
                 _voiceProbability = 0f;
                 return;
@@ -448,26 +455,24 @@ public sealed class AudioInput : IDisposable
                 }
                 catch
                 {
-                    // A tap that throws loses its own block, not the voice.
+                    // a throwing tap loses its own block, not the voice
                 }
             }
 
-            // The suppressor buffers, so what comes back is not the length that went in and the rest
-            // of the chain has to run on what it actually produced.
+            // suppressor buffers, output length != input length, the rest of the chain runs on what it produced
             int filteredLength = Filter(work, rate);
             if (filteredLength > 0)
                 filtered?.Invoke(work.Slice(0, filteredLength));
         }
         catch
         {
-            // A throw here would end the chain thread, and every frame after it with it. A bad frame is
-            // a dropped frame.
+            // a throw here kills the chain thread for good, a bad frame gets dropped
         }
     }
 
-    // Linear, with the fractional cursor and the sample before it carried across calls so consecutive
-    // buffers interpolate across the seam instead of restarting at zero every time. rate is source
-    // samples advanced per output sample.
+    // linear. fractional cursor and previous sample carry across calls so buffers interpolate across the seam, not
+    // from zero
+    // rate = source samples per output sample
     private int Resample(ReadOnlySpan<StereoSample> source, double rate)
     {
         if (!(rate > 0.0) || double.IsInfinity(rate))
@@ -494,26 +499,30 @@ public sealed class AudioInput : IDisposable
         }
 
         _resampleLast = source[last];
-        // Rebase onto the next call's span; the cursor lands in (-1, rate - 1].
+        // rebase onto the next call's span, cursor lands in (-1, rate - 1]
         _resamplePosition = position - source.Length;
         return produced;
     }
 
-    // Peak of the last captured frame past the microphone gain and before the gate, for a level meter.
-    // Written on the audio thread, read anywhere; a torn read of one float is not a thing.
+    // last frame's peak after mic gain, before the gate, for level meters
+    // written on the audio thread, read anywhere, one float can't tear
     public float LastPeak { get; private set; }
 
-    // Returns how many samples of buffer are valid on the way out, which is not always how many went
-    // in: the suppressor works in whole 10 ms frames and runs behind. The high pass has already run.
+    // returns valid samples out, not always the count in, the suppressor works in whole 10 ms frames and lags
+    // high pass already ran
     private int Filter(Span<StereoSample> buffer, int sampleRate)
     {
+        // gate and leveller step in 10 ms frames, with the suppressor on those are its frames, each with its VAD
+        int frameSize = System.Math.Max(1, sampleRate / 100);
+        TrackFloor(buffer, sampleRate, frameSize);
+
         bool voiceActivity = false;
         if (_settings.NoiseSuppression)
         {
             int produced = _noiseSuppressor.Process(buffer, sampleRate);
             if (produced <= 0)
             {
-                // Still filling the first window. The meter should not flatline while that happens.
+                // still filling the first window, the meter shouldn't flatline meanwhile
                 LastPeak = 0f;
                 return 0;
             }
@@ -524,9 +533,6 @@ public sealed class AudioInput : IDisposable
         float trim = DbToGain(_settings.MicrophoneGain);
         LastPeak = Peak(buffer) * trim;
 
-        // The gate and the leveller step in 10 ms frames. With the suppressor running those are its own
-        // frames, each with the VAD it gave.
-        int frameSize = System.Math.Max(1, sampleRate / 100);
         int runs = voiceActivity ? _noiseSuppressor.OutputRunCount : 0;
         int run = 0;
         int at = 0;
@@ -555,8 +561,8 @@ public sealed class AudioInput : IDisposable
         return buffer.Length;
     }
 
-    // One frame, or the part of one a call boundary left, through the gate and the leveller. voice is
-    // that frame's VAD, negative when nothing measured one.
+    // one frame, or what a call boundary left of one, through gate and leveller
+    // voice = that frames VAD, negative when none was measured
     private void Level(Span<StereoSample> segment, int sampleRate, int frameSize, float trim, float voice)
     {
         float seconds = segment.Length / (float)sampleRate;
@@ -573,13 +579,15 @@ public sealed class AudioInput : IDisposable
                 peak = amplitude;
         }
 
-        // GATE. Opens on the VAD when the suppressor gives one, or on the peak AFTER all the gain, so a
-        // quiet microphone the leveller brings up is judged by how it will sound and not shut out by a
-        // threshold that was only ever right for a loud one. Held open for a while after the last voiced
-        // frame so a pause between words is not a hole in the sentence, then ramped per sample so the
-        // open and the close are slopes rather than steps. -xlinka
-        bool voiced = voice >= VoiceThreshold;
-        bool loud = peak * DbToGain(_levellerGainDb) >= _settings.GateThreshold;
+        // open on VAD or post-gain peak only when it also clears the room floor
+        // gain alone must not hold the gate open or the leveller learns amplified room noise as speech - xlinka
+        bool roomKnown = _floorFrames > 0;
+        float roomDb = _noiseFloorDb + _settings.MicrophoneGain;
+        bool voiced = voice >= VoiceThreshold
+                      && (!roomKnown || PowerToDb(power / segment.Length) >= roomDb + VoiceOverFloorDb);
+        bool loud = _settings.GateThreshold <= 0f
+                    || (peak * DbToGain(_levellerGainDb) >= _settings.GateThreshold
+                        && (!roomKnown || GainToDb(peak) >= roomDb + LoudOverFloorDb));
         if (voiced || loud)
             _gateHoldRemaining = _settings.GateHold;
         else
@@ -587,16 +595,19 @@ public sealed class AudioInput : IDisposable
         bool open = voiced || loud || _gateHoldRemaining > 0f;
         _gateOpen = open;
 
-        // A frame counts toward the speech level when the VAD calls it voice, or when the gate is open
-        // if there is no VAD.
+        // counts toward the speech level when the VAD calls it voice, or when it's loud with no VAD
+        // gate open alone isn't enough, the hold after every word is just the room
         _framePower += power;
         _frameFill += segment.Length;
-        if (voice >= 0f ? voiced : open)
+        if (voice >= 0f ? voiced : loud)
             _frameVoiced = true;
         if (_frameFill >= frameSize)
         {
+            float frameSeconds = _frameFill / (float)sampleRate;
+            if (_speakerRemaining > 0f)
+                _speakerRemaining -= frameSeconds;
             if (_frameVoiced)
-                MeasureSpeech(_framePower / _frameFill, _frameFill / (float)sampleRate);
+                MeasureSpeech(_framePower / _frameFill, frameSeconds);
             _framePower = 0.0;
             _frameFill = 0;
             _frameVoiced = false;
@@ -643,19 +654,32 @@ public sealed class AudioInput : IDisposable
         }
     }
 
-    // A voiced frame's mean square into the speech level. One far under the level is a breath or a
-    // trailing consonant and is left out, until enough of them in a row say the level itself is stale.
     private void MeasureSpeech(double meanSquare, float seconds)
     {
         if (!(meanSquare > 0.0) || PowerToDb(meanSquare) < LevelFloorDb)
             return;
 
+        // nothing is learned before the room is
+        if (_floorFrames < FloorWarmupFrames)
+            return;
+        // and a frame no louder than the room is not a voice level
+        float levelDb = PowerToDb(meanSquare);
+        float roomDb = _noiseFloorDb + _settings.MicrophoneGain;
+        if (levelDb < roomDb)
+            return;
+
+        float speechDb = _speechPower > 0.0 ? PowerToDb(_speechPower) : levelDb;
+        if (levelDb >= speechDb)
+            _speakerRemaining = SpeakerSeconds;
+
         if (_speechPower <= 0.0)
         {
             _speechPower = meanSquare;
         }
-        else if (PowerToDb(meanSquare) < PowerToDb(_speechPower) - LevelWindowDb)
+        else if (levelDb < speechDb - LevelWindowDb || _speakerRemaining <= 0f)
         {
+            if (levelDb < roomDb + EscapeOverFloorDb)
+                return;
             _windowHeldOut += seconds;
             if (_windowHeldOut < WindowEscapeSeconds)
                 return;
@@ -670,7 +694,39 @@ public sealed class AudioInput : IDisposable
         _voicedSeconds += seconds;
     }
 
+    private void TrackFloor(ReadOnlySpan<StereoSample> buffer, int sampleRate, int frameSize)
+    {
+        for (int i = 0; i < buffer.Length; i++)
+        {
+            var sample = buffer[i];
+            _floorFramePower += (sample.left * sample.left + sample.right * sample.right) * 0.5;
+            if (++_floorFrameFill < frameSize)
+                continue;
+
+            double meanSquare = _floorFramePower / _floorFrameFill;
+            float seconds = _floorFrameFill / (float)sampleRate;
+            _floorFramePower = 0.0;
+            _floorFrameFill = 0;
+            if (!(meanSquare > 0.0))
+                continue;
+            float db = PowerToDb(meanSquare);
+            if (db < FloorSilenceDb)
+                continue;
+
+            if (_floorFrames == 0 || (_floorFrames < FloorWarmupFrames && db < _noiseFloorDb))
+                _noiseFloorDb = db;
+            else if (db < _noiseFloorDb)
+                _noiseFloorDb += (db - _noiseFloorDb) * MathF.Min(1f, seconds / FloorFallSeconds);
+            else if (_floorFrames >= FloorWarmupFrames)
+                _noiseFloorDb = MathF.Min(db, _noiseFloorDb + FloorRiseDbPerSecond * seconds);
+            if (_floorFrames < FloorWarmupFrames)
+                _floorFrames++;
+        }
+    }
+
     private static float DbToGain(float db) => MathF.Pow(10f, db / 20f);
+
+    private static float GainToDb(float gain) => 20f * MathF.Log10(gain);
 
     private static float PowerToDb(double power) => 10f * (float)System.Math.Log10(power);
 
@@ -688,8 +744,8 @@ public sealed class AudioInput : IDisposable
         return peak;
     }
 
-    // One pole, so it is two multiplies a sample and takes the rumble, the desk thump and the DC
-    // offset a cheap capsule carries without touching anything a voice lives in.
+    // one pole, two multiplies a sample. strips rumble, desk thumps and the DC offset of cheap capsules, leaves the
+    // voice band alone
     private void HighPass(Span<StereoSample> buffer, int sampleRate)
     {
         float rc = 1f / (2f * MathF.PI * HighPassHz);
@@ -735,7 +791,7 @@ public sealed class AudioInput : IDisposable
             else if (_device.IsCapturing)
             {
                 _device.Stop();
-                // Otherwise the last frame before the close stays on every meter reading this. -xlinka
+                // or the last frame before close stays on every meter reading this -xlinka
                 LastPeak = 0f;
                 _voiceProbability = 0f;
                 KeepGainSeed();
@@ -747,8 +803,8 @@ public sealed class AudioInput : IDisposable
         }
     }
 
-    // What the leveller settled at goes back under the device it was opened on. A device switched under
-    // a running capture keeps no seed from this run, since the gain may still be the old one's.
+    // settled leveller gain is saved under the device it was opened on
+    // a device switched mid capture gets no seed from this run, the gain may still be the old device's
     private void KeepGainSeed()
     {
         float settled = _settledGainDb;
@@ -770,8 +826,6 @@ public sealed class AudioInput : IDisposable
         _gateHoldRemaining = 0f;
         _gateOpen = false;
 
-        // A device heard before starts at the gain it settled at, with the speech level that gain was
-        // settled for, so the first words are not left at unity while the leveller climbs.
         float seed = _gainSeedDb;
         bool seeded = float.IsFinite(seed);
         _levellerGainDb = seeded ? System.Math.Clamp(seed, MinLevellerGainDb, MaxLevellerGainDb) : 0f;
@@ -781,11 +835,17 @@ public sealed class AudioInput : IDisposable
         _frameVoiced = false;
         _voicedSeconds = 0f;
         _windowHeldOut = 0f;
+        _speakerRemaining = 0f;
+        _noiseFloorDb = 0f;
+        _floorFrames = 0;
+        _floorFramePower = 0.0;
+        _floorFrameFill = 0;
         _settledGainDb = float.NaN;
         _voiceProbability = 0f;
         _limiter.Reset();
-        // A new device is a new room. The network's recurrent state carries the old one over and
-        // suppresses the wrong noise until it re-learns, which sounds like the new microphone is broken.
+        // new device, the nets recurrent state carries the old devices noise over and suppresses the wrong noise till
+        // it re-learns
+        // sounds like the new mic is fucked
         _noiseSuppressor.Reset();
     }
 
@@ -796,8 +856,7 @@ public sealed class AudioInput : IDisposable
         buffer = new StereoSample[GrownSize(buffer.Length, length)];
     }
 
-    // Grown in steps rather than to the exact size, so a frame that wobbles by a sample does not
-    // allocate every time it wobbles up.
+    // grow in steps, not to the exact size, so a frame that wobbles by a sample doesn't allocate every time
     private static int GrownSize(int current, int length)
     {
         int size = current == 0 ? 1024 : current;
@@ -838,14 +897,14 @@ public sealed class AudioInput : IDisposable
         }
         catch
         {
-            // Shutdown: a device that will not close cleanly is not worth a throw on the way out.
+            // shutdown, a device that won't close cleanly isn't worth a throw
         }
 
         _wake.Set();
         Thread? chain;
         lock (_handoff)
             chain = _chain;
-        // The event goes only once the thread is out of its wait, or the wait throws on a dead handle.
+        // dispose the event only once the thread is out of its wait, or the wait throws on a dead handle
         if (chain == null || chain.Join(500))
             _wake.Dispose();
     }

@@ -3,9 +3,8 @@
 
 namespace Lumora.Audio;
 
-// Decibels per octave past the corner of a low-pass or high-pass: a Butterworth cascade of one, two or four
-// second-order sections. Band-pass, notch and all-pass stack that many identical sections; peaking and the
-// shelves are always one.
+// dB/octave past the corner of an LP or HP, Butterworth cascade of 1, 2 or 4 second-order sections
+// band-pass, notch and all-pass stack that many identical sections, peaking and shelves are always one
 public enum FilterSlope
 {
     Slope12,

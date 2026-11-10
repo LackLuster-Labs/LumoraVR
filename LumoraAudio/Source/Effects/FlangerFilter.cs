@@ -5,10 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// A stereo flanger: a copy of the signal a few milliseconds late, the lateness swept slowly up and back, mixed
-// against the dry signal to comb it, with feedback to sharpen the teeth. The sweep, the interpolation and every
-// glide are the ModulatedDelay engine's. Settings reach the audio thread as an immutable box swapped by reference
-// and Process allocates nothing unless the sample rate changes.
 public sealed class FlangerFilter : IAudioDspFilter, IAudioTailFilter
 {
     private readonly StagedSettings<FlangerSettings> _settings;
@@ -79,7 +75,7 @@ public sealed class FlangerFilter : IAudioDspFilter, IAudioTailFilter
         _engine.Snap();
     }
 
-    // The sweep runs from Delay to Delay + Depth, so it swings Depth / 2 either side of the middle.
+    // sweep runs Delay to Delay + Depth, Depth / 2 either side of the middle
     private void Retarget()
     {
         ref readonly FlangerSettings s = ref _settings.Current;

@@ -13,21 +13,13 @@ public enum WavSampleFormat
     Float32,
 }
 
-// Writes interleaved float PCM as a WAV file AudioDecoders reads back. Integer formats round to the nearest
-// level with no dither and clamp at full scale, so a sample that already sits on the grid comes back
-// bit-exact (a 16-bit file decoded and written again is the same file byte for byte, header aside). Float
-// keeps every bit. Anything non-finite is written as silence.
-//
-// Up to two channels the plain PCM and float tags are used, which every reader knows; past two the
-// extensible header carries the speaker mask that says which channel is which. Float files carry the fact
-// chunk the format asks for. -xlinka
 public static class WavEncoder
 {
     private const ushort TagPcm = 1;
     private const ushort TagFloat = 3;
     private const ushort TagExtensible = 0xFFFE;
 
-    // The KSDATAFORMAT_SUBTYPE GUIDs past their two-byte format tag, in file byte order.
+    // KSDATAFORMAT_SUBTYPE GUID bytes after the two-byte format tag, file byte order
     private static ReadOnlySpan<byte> SubtypeTail => [0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71];
 
     public static int BytesPerSample(WavSampleFormat format) => format switch
@@ -78,8 +70,7 @@ public static class WavEncoder
         if (extensible)
         {
             U16(span, ref at, (ushort)(bytesPerSample * 8));
-            // The usual speaker order fills the mask from the bottom; past eighteen channels there are no
-            // positions left to name.
+            // default speaker order fills the mask from bit 0, past 18 channels there are no positions left to name
             U32(span, ref at, channels <= 18 ? (uint)((1 << channels) - 1) : 0u);
             U16(span, ref at, tag);
             SubtypeTail.CopyTo(span.Slice(at));
@@ -123,8 +114,7 @@ public static class WavEncoder
         return bytes;
     }
 
-    // The decoder reads a level as value / scale, so value = round(sample * scale) lands every on-grid sample
-    // back where it was.
+    // decoder reads value / scale, so round(sample * scale) puts every on-grid sample back where it was
     private static int Quantize(float sample, double scale, int min, int max)
     {
         if (!float.IsFinite(sample))

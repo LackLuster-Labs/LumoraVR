@@ -5,10 +5,8 @@ using System;
 
 namespace Lumora.Audio;
 
-// A gate as plain numbers. Threshold and range are decibels: the gate opens on any sample at or above the
-// threshold, and shut it turns the sound down by the range (-90 is as good as off, -10 a gentle expander).
-// Attack and release are time constants in milliseconds; hold is how long it stays open after the last sample
-// over the threshold. Clamped pulls anything outside the limits in, and a NaN falls back to that number's default.
+// Threshold and Range in dB, range -90 is as good as off, -10 a gentle expander. Attack and Release are time
+// constants in ms
 public struct GateSettings : IEquatable<GateSettings>
 {
     public const float MinThreshold = -80f;

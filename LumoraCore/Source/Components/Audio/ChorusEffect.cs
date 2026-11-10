@@ -2,22 +2,25 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Audio;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Audio;
 
-// Thickens and widens: a copy of the sound Delay milliseconds late, the lateness swinging Depth milliseconds either
-// way Rate times a second, mixed back in. Spread turns the two sides' swings apart (1 is opposite), Feedback feeds
-// some of the copy back round, and Mix crossfades from dry (0) through equal parts (0.5) to the copy alone (1).
+// copy delayed by Delay ms, swinging Depth ms either way Rate times a second, mixed back in
+// Spread offsets the two sides swings with 1 = opposite, Feedback feeds the copy back, Mix 0 dry, 0.5 equal, 1 copy only
 [ComponentCategory("Audio")]
 public class ChorusEffect : AudioEffect
 {
     [Range(ChorusSettings.MinRate, ChorusSettings.MaxRate, "0.00", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> Rate;
 
     [Range(ChorusSettings.MinDepth, ChorusSettings.MaxDepth, "0.00")]
+    [Quantity(typeof(TimeKind), "ms", Stored = "ms")]
     public readonly Sync<float> Depth;
 
     [Range(ChorusSettings.MinDelay, ChorusSettings.MaxDelay, "0.0")]
+    [Quantity(typeof(TimeKind), "ms", Stored = "ms")]
     public readonly Sync<float> Delay;
 
     [Range(ChorusSettings.MinFeedback, ChorusSettings.MaxFeedback, "0.00")]
@@ -39,7 +42,7 @@ public class ChorusEffect : AudioEffect
         Mix = new Sync<float>(this, ChorusSettings.DefaultMix);
     }
 
-    // The fields as stored; the filter clamps what it is given.
+    // raw field values, the filter clamps them
     public ChorusSettings Settings => new()
     {
         Rate = Rate.Value,

@@ -5,9 +5,9 @@ using System;
 
 namespace Lumora.Audio;
 
-// A tremolo: each side's level follows 1 - Depth * (1 - sin) / 2, so it swings between full and 1 - Depth. The sine
-// is worked out exactly once per control block and followed in straight lines between; a new rate glides in
-// octaves from the phase it is at, depth glides per sample and spread at control rate, so no change clicks.
+// each side's level = 1 - Depth * (1 - sin) / 2, swings between full and 1 - Depth
+// sine computed exactly once per control block, linear between
+// rate glides in octaves from the current phase, depth per sample, spread at control rate, so no change clicks
 public sealed class TremoloFilter : IAudioDspFilter
 {
     private const int ControlBlock = 32;

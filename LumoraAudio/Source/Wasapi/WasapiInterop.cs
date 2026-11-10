@@ -7,10 +7,8 @@ using System.Threading;
 
 namespace Lumora.Audio.Wasapi;
 
-// The slice of the Windows audio session API the endpoint capture and playback need, declared by hand:
-// endpoint enumeration, shared-mode capture and render clients, and the process loopback activation.
-// Method order in each interface IS the vtable order; move one and every call after it lands on the
-// wrong function. -xlinka
+// method order in each interface IS the vtable order, piss easy to break. move one and every later call lands on the
+// wrong function -xlinka
 
 internal enum DataFlow
 {
@@ -67,8 +65,8 @@ internal struct PropertyKey
     public static PropertyKey DeviceFriendlyName => new(new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 14);
 }
 
-// A PROPVARIANT as it lays out in a 64-bit process: the type tag, three reserved words, then the value.
-// A string is a pointer at 8; a blob is its size at 8 and its data pointer at 16.
+// PROPVARIANT 64-bit layout, type tag, three reserved words, then the value
+// string = pointer at 8, blob = size at 8 and data pointer at 16
 [StructLayout(LayoutKind.Explicit, Size = 24)]
 internal struct PropVariant
 {
@@ -178,8 +176,7 @@ internal interface IActivateAudioInterfaceAsyncOperation
     void GetActivateResult(out int result, [MarshalAs(UnmanagedType.IUnknown)] out object activated);
 }
 
-// No members: implementing it is the declaration that the handler may be called from any thread, which
-// the activation insists on before it will call back at all.
+// no members, just marks the handler callable from any thread. activation wants it before any callback, bloody COM
 [ComImport, Guid("94EA2B94-E9CC-49E0-C0FF-EE64CA8F5B90"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IAgileObject
 {

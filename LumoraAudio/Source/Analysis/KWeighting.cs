@@ -5,13 +5,8 @@ using System;
 
 namespace Lumora.Audio;
 
-// The K-weighting curve of ITU-R BS.1770: a high shelf of about +4 dB from 2 kHz up, for what the head does
-// to sound on its way to the ear, then a second-order high-pass near 38 Hz, the RLB curve. Both come from
-// analog prototypes through the bilinear transform with the corner pre-warped, so every sample rate
-// gets the same curve; at 48 kHz the coefficients land on the ones the recommendation tabulates.
-//
-// Double precision on purpose: the high-pass poles sit a hair inside the unit circle and single precision
-// state around them drifts enough to move a reading. -xlinka
+// ITU-R BS.1770. double precision on purpose, the high-pass poles sit a hair inside the unit circle and single
+// precision state there drifts enough to move a reading, cheers floats -xlinka
 public sealed class KWeighting
 {
     private const double ShelfFrequency = 1681.974450955533;
@@ -58,7 +53,7 @@ public sealed class KWeighting
 
     public int SampleRate { get; }
 
-    // One sample through both sections; state holds four values per channel.
+    // one sample through both sections, state is four values per channel
     public double Process(double x, ref State state)
     {
         double y = ShelfB0 * x + state.S1;
@@ -70,7 +65,7 @@ public sealed class KWeighting
         return z;
     }
 
-    // Magnitude response in dB at a frequency, from the coefficients.
+    // magnitude response in dB from the coefficients
     public double ResponseDb(double hz)
     {
         double w = 2.0 * Math.PI * hz / SampleRate;
@@ -92,7 +87,7 @@ public sealed class KWeighting
         public double H1;
         public double H2;
 
-        // Silence decays the state towards subnormals, which are slow on every CPU this runs on.
+        // silence decays the state toward subnormals which are slow as shit on every CPU we run on
         public void Flush()
         {
             if (Math.Abs(S1) < 1e-25) S1 = 0.0;

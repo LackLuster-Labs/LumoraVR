@@ -3,35 +3,22 @@
 
 using System;
 using Lumora.Audio;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Audio;
 
-// Listens to an AudioOutput and says what it is playing: band levels, RMS and peak, loudness, onsets, tempo,
-// pitch and where the spectrum's weight sits. For light shows, visualisers, a mouth that moves with a song.
-//
-// What it reads is the mixer's copy of every block the output plays, taken at the top of each render (see
-// OutputMonitorTap), never the output's source: reading a stream advances it and would take the sound away
-// from the mixer. The copy is before the output's volume and position, so the readings are the sound itself
-// wherever the listener stands. The analysis runs on the world thread as the blocks are drained, a few
-// hundred microseconds a second of audio at the defaults.
-//
-// Readings are this machine's own and are not synced: every machine hears the same sound, so the readings
-// on every machine agree closely without a number crossing the wire, and a script that needs one value
-// for everyone reads it where the script runs. With no output, or one that is not playing, the analysis
-// hears silence and every reading falls away. Band levels are amplitudes: a sine of amplitude A inside a band reads A. Loudness is in LUFS,
-// minus infinity for silence. Pitch is 0 when nothing pitched is playing. -xlinka
+// reads the mixers block copy via OutputMonitorTap, reading the outputs stream advances it and the mixer loses sound
+// copy is pre volume and position so readings ignore the listener. LUFS, minus infinity on silence -xlinka
 [ComponentCategory("Audio")]
 public class AudioAnalyzer : Component
 {
     private const int DrainLength = 4096;
 
-    // Longer than this between updates (the slot was inactive, the world stalled) and what waited in the
-    // tap is old news: it is dropped rather than analysed as if it had just been heard.
     private const double StaleSeconds = 0.25;
 
     public readonly SyncRef<AudioOutput> Output;
-    // Either an output or the source component that an output plays. Analysis always taps the output;
-    // reading a source itself would consume its stream. Output takes precedence when both are set. -xlinka
+    // an output or a source an output plays. always taps the output, reading the source would consume its stream
+    // Output wins when both are set -xlinka
     public readonly SyncRef<Component> Source = new();
     private Component? _sourceSeen;
     private AudioOutput? _sourceOutput;
@@ -62,11 +49,11 @@ public class AudioAnalyzer : Component
         return _sourceOutput is { IsDestroyed: false } ? _sourceOutput : null;
     }
 
-    // Any length (mixed radix); longer resolves finer frequencies and answers more slowly.
+    // any length, mixed radix. longer = finer frequencies, slower response
     [Range(AudioAnalysisSettings.MinFftSize, AudioAnalysisSettings.MaxFftSize, "0", exponential: true)]
     public readonly Sync<int> FftSize;
 
-    // Ignored by Octave and ThirdOctave, which take every standard band that fits the range.
+    // ignored by Octave/ThirdOctave, they use every standard band in range
     [Range(AudioAnalysisSettings.MinBands, AudioAnalysisSettings.MaxBands, "0")]
     public readonly Sync<int> BandCount;
 
@@ -75,18 +62,18 @@ public class AudioAnalyzer : Component
     public readonly Sync<WindowShape> Window;
 
     [Range(AudioAnalysisSettings.MinFrequencyLimit, AudioAnalysisSettings.MaxFrequencyLimit, "0", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> MinFrequency;
 
     [Range(AudioAnalysisSettings.MinFrequencyLimit, AudioAnalysisSettings.MaxFrequencyLimit, "0", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> MaxFrequency;
 
-    // The share of a band's level kept each sixtieth of a second: 0 follows every frame, 0.99 barely moves.
+    // fraction of a bands level kept per 1/60 s, 0 follows every frame, 0.99 barely moves
     [Range(0f, AudioAnalysisSettings.MaxSmoothing, "0.00")]
     public readonly Sync<float> Smoothing;
 
     private readonly StereoSample[] _drain = new StereoSample[DrainLength];
-    // The last stretch of what was heard, left and right averaged, for a script that wants the samples
-    // themselves rather than readings of them. As long as the largest transform the analysis takes.
     private readonly float[] _recent = new float[AudioAnalysisSettings.MaxFftSize];
     private int _recentAt;
     private int _recentFilled;
@@ -95,8 +82,7 @@ public class AudioAnalyzer : Component
     private long _onsetsSeen;
     private double _lastListen = double.NegativeInfinity;
 
-    // An onset heard on this machine: a drum hit, a note starting. World thread, from this component's
-    // update; the float is how far it cleared the detector's threshold, in dB.
+    // world thread. float = dB over the detector threshold
     public event Action<AudioAnalyzer, float>? Beat;
 
     public AudioAnalyzer()
@@ -122,11 +108,9 @@ public class AudioAnalyzer : Component
         Smoothing = Smoothing.Value,
     };
 
-    // True while an output is being heard on this machine.
     public bool IsListening => _tap?.Voice != null;
 
-    // How many bands the analysis actually has: BandCount, or the standard bands that fit for Octave and
-    // ThirdOctave.
+    // BandCount, or the standard bands that fit for Octave/ThirdOctave
     public int ActiveBandCount => _analysis?.BandCount ?? 0;
 
     public float BandLevel(int band) => _analysis?.BandLevel(band) ?? 0f;
@@ -171,10 +155,8 @@ public class AudioAnalyzer : Component
 
     public float SpectralRolloff => _analysis?.Rolloff ?? 0f;
 
-    // Samples a second this machine hears at, 0 before it has listened.
     public int SampleRate => _analysis?.SampleRate ?? 0;
 
-    // The latest samples heard, oldest first, as many as fit and have been heard. Returns how many.
     public int CopyRecent(Span<float> destination)
     {
         int n = System.Math.Min(destination.Length, _recentFilled);
@@ -184,10 +166,10 @@ public class AudioAnalyzer : Component
         return n;
     }
 
-    // The analysis's own spectrum, bin 0 at 0 Hz, as amplitudes: a sine of amplitude A on a bin reads A.
+    // bin 0 at 0 Hz, amplitudes, a sine of amplitude A on a bin reads A
     public ReadOnlySpan<float> SpectrumMagnitudes => _analysis != null ? _analysis.Spectrum.Magnitudes : ReadOnlySpan<float>.Empty;
 
-    // Hertz between neighbouring spectrum bins, 0 before it has listened.
+    // Hz per bin, 0 before the first listen
     public float SpectrumBinWidth => _analysis?.Spectrum.BinWidth ?? 0f;
 
     public int CopySpectrumDecibels(Span<float> destination)
@@ -204,10 +186,9 @@ public class AudioAnalyzer : Component
 
     public float LastBeatStrength { get; private set; }
 
-    // World time of the last onset, negative infinity until one is heard.
     public double LastBeatTime { get; private set; } = double.NegativeInfinity;
 
-    // Samples the analysis missed because this machine's world thread fell a whole ring behind the mixer.
+    // samples missed when the local world thread fell a whole ring behind the mixer
     public long DroppedSamples => _tap?.Dropped ?? 0;
 
     public void ResetIntegratedLoudness() => _analysis?.ResetIntegrated();
@@ -263,7 +244,7 @@ public class AudioAnalyzer : Component
 
         if (voice == null)
         {
-            // Nothing to hear: silence at the world's own pace, so the readings fall away instead of freezing.
+            // Skip feeds silence at world pace so readings decay, not freeze
             _tap.Skip();
             float delta = World?.Time.Delta ?? 0f;
             int quiet = System.Math.Min(DrainLength, (int)(delta * simulator.SampleRate));

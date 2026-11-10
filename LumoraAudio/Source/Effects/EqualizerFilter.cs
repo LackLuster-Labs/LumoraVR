@@ -5,11 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// A parametric equalizer of up to eight bands in series, each one cookbook section of its own type, then an
-// output gain. Every band glides and crossfades exactly as a BiquadFilter does, so a band's corner can be dragged
-// across the spectrum, its type changed or the band switched off while music plays, and a band switched off or
-// past the end of the list costs nothing. Because the bands are in series, their responses multiply: in
-// decibels the curve is the sum of the bands' curves. -xlinka
 public sealed class EqualizerFilter : IAudioDspFilter
 {
     private const int ControlBlock = 32;

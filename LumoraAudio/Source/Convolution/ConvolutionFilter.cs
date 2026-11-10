@@ -6,23 +6,6 @@ using System.Threading;
 
 namespace Lumora.Audio;
 
-// A stereo convolution reverb: the input played through a recorded room, by uniformly partitioned
-// overlap-save (ConvolutionEngine). Mix, Level and PreDelay behave as they do on ReverbFilter.
-//
-// The room arrives as an ImpulseResponse built on a worker and handed over with SetResponse, which also
-// builds the engine there, so the audio thread only ever swaps one object for another. Until a room has
-// arrived the reverb is silent and the dry signal passes. A new room fades in over 50 ms while the old
-// one fades out, and when the two share a block size the new one takes over the old one's input history
-// before it starts, so it sounds straight away as if it had been listening all along instead of starting
-// from an empty room. A response made for another sample rate is treated as no response until the right
-// one comes.
-//
-// Settings reach the audio thread as an immutable box swapped whole, the dry and wet gains glide
-// per sample, a pre-delay change crossfades from the old tap to the new one, input that is not finite is
-// silenced before it can reach the delay line, and input near the denormal range is flushed to zero there.
-// With the mix at dry the engine is not run at all. Process allocates nothing unless the sample rate it is
-// handed changes. Latency: none when the mixer's frames are whole blocks, one block (never more than a
-// mixer frame, see ImpulseResponse.BlockSizeFor) when they are not. -xlinka
 public sealed class ConvolutionFilter : IAudioDspFilter, IAudioTailFilter
 {
     private const int Chunk = 1024;
@@ -105,7 +88,7 @@ public sealed class ConvolutionFilter : IAudioDspFilter, IAudioTailFilter
         set => _enabled = value;
     }
 
-    // Written from any thread, picked up at the top of the next Process.
+    // any thread, picked up at the top of the next Process
     public ConvolutionSettings Settings
     {
         get => Volatile.Read(ref _staged).Value;
@@ -118,22 +101,22 @@ public sealed class ConvolutionFilter : IAudioDspFilter, IAudioTailFilter
         }
     }
 
-    // The room last handed over, whether or not the audio thread has taken it up yet.
+    // last response set, whether or not the audio thread took it yet
     public ImpulseResponse? Response => Volatile.Read(ref _stagedEngine).Engine?.Response;
 
-    // The room the audio thread is playing through, for the thread that runs it.
+    // response the audio thread is playing, audio thread only
     public ImpulseResponse? ActiveResponse => _engine?.Response;
 
     public int SampleRate => _sampleRate;
 
-    // Samples the reverb comes out behind where it would be with no block framing: 0 or one block.
+    // samples of delay from block framing, 0 or one block
     public int Latency => _engine?.Latency ?? 0;
 
-    // Audio thread only: input still in the pre-delay, still ringing in the room, or a swap still fading.
+    // audio thread only. input still in the pre-delay, still ringing, or a swap still fading
     public bool HasTail => (_wet > 0f || _wetTarget > 0f)
         && (_swap < 1f || _engine?.HasTail == true || _quietSamples <= Math.Max(_tap, Math.Max(_nextTap, _targetTap)));
 
-    // Any thread. Builds the engine on the calling thread, since that allocates; null takes the room away.
+    // any thread. builds the engine on the caller's thread since that allocates, null removes the response
     public void SetResponse(ImpulseResponse? response)
     {
         var engine = response == null ? null : new ConvolutionEngine(response);
@@ -174,7 +157,7 @@ public sealed class ConvolutionFilter : IAudioDspFilter, IAudioTailFilter
 
         if (_wetTarget == 0f && _wet == 0f)
         {
-            // The reverb is off: nothing to compute, and what the engine holds is stale by the time it is back.
+            // reverb is off so nothing to compute, and the engine is stale by the time its back on
             _stale = true;
             ApplyDry(buffer);
             return;
@@ -256,8 +239,7 @@ public sealed class ConvolutionFilter : IAudioDspFilter, IAudioTailFilter
             _outgoing = null;
     }
 
-    // The input through the pre-delay into the engine's input buffers, a finished tap fade handing over to
-    // the new tap as it completes.
+    // input through the pre-delay into the engine's input buffers, a finished tap fade hands over to the new tap
     private void FillDelayed(ReadOnlySpan<StereoSample> buffer)
     {
         float[] lineLeft = _delayLeft;
@@ -318,9 +300,9 @@ public sealed class ConvolutionFilter : IAudioDspFilter, IAudioTailFilter
             Snap();
     }
 
-    // A new room waits for the last swap to finish, so a fade is only ever between two rooms. A room arriving
-    // where there was none fades in from silence too: its opening samples are the input times the direct
-    // sound, all at once.
+    // a new response waits for the last swap to finish, so a fade is only ever between two
+    // one arriving with none before fades in from silence too, its opening samples are input times the direct sound
+    // all at once
     private void PullEngine()
     {
         if (_swap < 1f)
@@ -375,7 +357,7 @@ public sealed class ConvolutionFilter : IAudioDspFilter, IAudioTailFilter
         _gainCoefficient = (float)(1.0 - Math.Exp(-1.0 / (GainSeconds * sampleRate)));
         _tapFadeStep = (float)(1.0 / (PreDelayFadeSeconds * sampleRate));
         _swapStep = (float)(1.0 / (SwapSeconds * sampleRate));
-        // A room made for the old rate would play at the wrong pitch; it is dropped until one for this rate comes.
+        // a response built for the old rate plays at the wrong pitch, drop it until one for this rate arrives
         if (_engine != null && _engine.Response.SampleRate != sampleRate)
             _engine = null;
         if (_outgoing != null && _outgoing.Response.SampleRate != sampleRate)
@@ -417,7 +399,7 @@ public sealed class ConvolutionFilter : IAudioDspFilter, IAudioTailFilter
         }
     }
 
-    // A one-pole glide that lands exactly once a move stops changing the value.
+    // one-pole glide that snaps to target once a step stops changing the value
     private static float Approach(float value, float target, float coefficient)
     {
         float next = value + (target - value) * coefficient;

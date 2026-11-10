@@ -3,7 +3,7 @@
 
 namespace Lumora.Audio;
 
-// The RBJ cookbook shapes. Gain only means something to Peaking and the two shelves; BandPass peaks at 0 dB.
+// RBJ cookbook shapes. Gain only applies to Peaking and the shelves, BandPass peaks at 0 dB
 public enum BiquadFilterType
 {
     LowPass,

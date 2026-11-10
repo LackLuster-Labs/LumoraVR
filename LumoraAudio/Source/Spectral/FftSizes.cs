@@ -3,8 +3,8 @@
 
 namespace Lumora.Audio;
 
-// Lengths made only of twos, threes and fives run through the fastest butterflies, so anything free to
-// pick its own transform length (a zero-padded correlation, a chirp convolution) rounds up to one.
+// 2-3-5 lengths run the fastest butterflies so anything free to pick its transform length, zero-padded correlation or
+// chirp convolution, rounds up to one
 public static class FftSizes
 {
     public static int NextFast(int n)
