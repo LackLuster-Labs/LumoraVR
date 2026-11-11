@@ -6,7 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles.Emitters;
 
-// Every particle from one point. The cheapest emitter, and the one most effects start as.
 public sealed class PointEmitter : ParticleSimEmitter
 {
     public float3 Position;
@@ -32,9 +31,7 @@ public sealed class PointEmitter : ParticleSimEmitter
     }
 }
 
-// From inside a box, or from its shell. Shell emission picks a face first and a point on it second,
-// which keeps the distribution even across faces of different sizes only when the box is a cube - for
-// a stretched box the big faces are under-sampled, and that is the honest trade for one draw. -xlinka
+// Uniform face selection is area-correct only for cubes; stretched boxes undersample larger faces. - xlinka
 public sealed class BoxEmitter : TransformableSimEmitter
 {
     public float3 Size = float3.One;
@@ -85,7 +82,6 @@ public sealed class BoxEmitter : TransformableSimEmitter
     }
 }
 
-// From inside a sphere, or from its surface. The bread-and-butter burst emitter.
 public sealed class SphereEmitter : TransformableSimEmitter
 {
     public float Radius = 0.5f;
@@ -94,7 +90,6 @@ public sealed class SphereEmitter : TransformableSimEmitter
     public float3 ForcedDirection = float3.Up;
     public DirectionTransformMode DirectionTransformMode = DirectionTransformMode.AsVector;
 
-    // Shifts what "outward" means, so a sphere can spray off to one side.
     public float3 DirectionReferencePoint;
 
     public float RandomDirectionWeight;
@@ -129,9 +124,7 @@ public sealed class SphereEmitter : TransformableSimEmitter
     }
 }
 
-// A Y-up cone, apex down. Volume emission spreads through the whole solid; shell emission rides the
-// lateral surface. Radial direction follows the flare, which is what makes a cone look like a jet
-// rather than a cylinder of particles.
+// Y-up cone, apex down. shell emission uses the side surface only, radial direction follows the flare
 public sealed class ConeEmitter : TransformableSimEmitter
 {
     public float BaseRadius = 0.5f;
@@ -141,7 +134,7 @@ public sealed class ConeEmitter : TransformableSimEmitter
     public float3 Direction = float3.Up;
     public DirectionTransformMode DirectionTransformMode = DirectionTransformMode.AsVector;
 
-    // Where the flare is measured from, as a fraction of the cone's own extents.
+    // flare reference point, as a fraction of the cone's extents
     public float3 RelativeDirectionReferencePoint = float3.Up;
 
     public float RandomDirectionWeight;
@@ -178,12 +171,11 @@ public sealed class ConeEmitter : TransformableSimEmitter
     }
 }
 
-// A flat disc or ring in a chosen plane. Shockwaves, portal rims, ground-level swirls.
 public sealed class CircleEmitter : TransformableSimEmitter
 {
     public float Radius = 1f;
 
-    // Per-axis scale of the disc, so it can be an ellipse.
+    // per-axis disc scale, lets it be an ellipse
     public float2 Scale = float2.One;
 
     public bool EmitFromShell;
@@ -231,16 +223,13 @@ public sealed class CircleEmitter : TransformableSimEmitter
     };
 }
 
-// A Y-up cylinder, solid or shell. Shell emission splits between the caps and the side wall by their
-// relative AREA, so a tall thin cylinder puts nearly everything on the wall and a flat one nearly
-// everything on the caps, which is what you would get from sampling the real surface.
 public sealed class CylinderEmitter : TransformableSimEmitter
 {
     public float Radius = 0.5f;
     public float Height = 1f;
     public bool EmitFromShell;
 
-    // Shell emission only: skip the flat ends and use the side wall alone.
+    // shell emission only, side wall without the flat ends
     public bool ExcludeCaps;
 
     public CylinderEmitterDirection DirectionMode = CylinderEmitterDirection.CircleUniform;
@@ -330,8 +319,7 @@ public sealed class CylinderEmitter : TransformableSimEmitter
     };
 }
 
-// Along a segment between two points, with independent colours and directions at each end that are
-// interpolated along it. Beams, trails behind a swung object, edge highlights.
+// colours and directions at each end are lerped along the segment
 public sealed class LineEmitter : TransformableSimEmitter
 {
     public float3 Point0 = float3.Left;
@@ -376,19 +364,17 @@ public sealed class LineEmitter : TransformableSimEmitter
     }
 }
 
-// A flat disc that aims its particles inside a cone around the disc's axis. Distinct from
-// ConeEmitter, which samples the cone as a SOLID: this one puts every particle on the base and only
-// the DIRECTIONS flare. That is the nozzle/torch shape - a thin ring of origin with a wide spray -
-// and sampling a solid cone cannot produce it at any parameters. -xlinka
 public sealed class ConeSprayEmitter : TransformableSimEmitter
 {
     public float Radius = 0.1f;
 
-    // Cone half-angle in radians. 0 fires straight along the axis.
+    // cone half-angle, radians. 0 fires straight along the axis
     public float Angle = 0.35f;
 
-    // Axis the cone opens along, in shape space.
+    // shape space
     public float3 Axis = float3.Up;
+
+    public float RandomDirectionWeight;
 
     public override bool InitializesRotations => false;
     public override bool InitializesLifetimes => false;
@@ -402,7 +388,7 @@ public sealed class ConeSprayEmitter : TransformableSimEmitter
         var random = Simulation.Random;
         float half = System.Math.Clamp(Angle, 0f, MathF.PI * 0.5f - 1e-3f);
 
-        // Build a basis around the axis once: the cone is described in it and rotated out per particle.
+        // basis round the axis built once, each particle's direction is rotated out of it
         var axis = Axis.Normalized;
         var reference = MathF.Abs(axis.y) > 0.9f ? float3.Forward : float3.Up;
         var right = float3.Cross(reference, axis).Normalized;
@@ -421,6 +407,7 @@ public sealed class ConeSprayEmitter : TransformableSimEmitter
                 + forward * (MathF.Sin(around) * sin);
             directions[i] = TransformVector(local);
         }
+        DirectionTransformHelper.ApplyRandomSpread(directions, random, RandomDirectionWeight);
         return count;
     }
 }

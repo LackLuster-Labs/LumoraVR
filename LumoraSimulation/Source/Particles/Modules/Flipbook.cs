@@ -7,88 +7,101 @@ namespace Lumora.Simulation.Particles.Modules;
 
 public enum FlipbookLoopMode
 {
-    // Plays through once and holds the last frame.
+    // plays once, holds the last frame
     Once,
 
-    // Wraps back to the first frame.
     Loop,
 
-    // Runs to the end and back, so the sequence reads as continuous without the author authoring the
-    // return leg.
     PingPong,
 }
 
 public enum FlipbookDrive
 {
-    // The sequence is stretched across the particle's lifetime, so every particle finishes its
-    // animation exactly as it dies however long it lives.
+    // stretched over the particle's lifetime, finishes as it dies
     Lifetime,
 
-    // The sequence advances at a fixed frame rate regardless of lifetime, which is what a real film
-    // loop does and what a smoke puff sheet is authored against.
+    // fixed frame rate, ignores lifetime
     Rate,
 }
 
-// Per-particle frame position in a texture sheet, published as a FRACTIONAL frame rather than an
-// integer index.
-//
-// The fraction is the whole point. An integer frame steps, and a sheet stepping at 12 fps in front of
-// a 90 fps headset is a strobe; handing the renderer 7.35 lets it draw frame 7 and frame 8 and cross
-// fade them by 0.35, which turns the same sheet into continuous motion. The renderer that only wants
-// the integer just truncates. -xlinka
+public enum FlipbookLayout
+{
+    // every frame in reading order
+    WholeSheet,
+
+    // one row only, each row is its own sequence
+    SingleRow,
+
+    // one tile per particle picked at birth, no animation
+    RandomTile,
+}
+
 public sealed class ParticleFlipbookModule : ParticleSimModule
 {
     private readonly ParticleBuffer<float> _frames = new();
     private readonly ParticleBuffer<int> _startFrames = new();
+    private readonly ParticleBuffer<int> _rows = new();
 
     private int _resolvedFrameCount = 1;
+    private int _sequenceLength = 1;
+    private int _usableRows = 1;
     private float _cycleFrames = 1f;
 
     public int Columns = 1;
     public int Rows = 1;
 
-    // 0 uses the whole sheet. Set it when the last row is partly empty.
+    // 0 uses the whole sheet, set it when the last row is partly empty
     public int FrameCount;
 
-    // Rate drive only.
+    // Rate drive only
     public float FramesPerSecond = 12f;
 
-    // Lifetime drive only: how many times through the sheet across one particle's life.
+    // Lifetime drive only, loops through the sheet per particle life
     public float CycleCount = 1f;
 
     public int StartFrame;
 
-    // Scatters the starting frame across the sheet so a burst does not animate in lockstep.
+    // random start frame so a burst doesn't animate in lockstep
     public bool RandomStartFrame;
 
     public FlipbookLoopMode LoopMode = FlipbookLoopMode.Loop;
     public FlipbookDrive Drive = FlipbookDrive.Lifetime;
 
+    public FlipbookLayout Layout = FlipbookLayout.WholeSheet;
+
+    // SingleRow, row played, 0 is the top. ignored with RandomRow
+    public int Row;
+
+    // SingleRow only, each particle plays a row picked at birth
+    public bool RandomRow;
+
     public override ParticleSimPhase Phase => ParticleSimPhase.Appearance;
 
     public override bool AllowMultipleInstances => false;
 
-    // Runs first in the newborn pass so a start-frame initializer has a column to write into.
+    // runs first in the newborn pass so a start-frame initializer has a column to write into
     public override int InitPriority => -100;
 
-    // Continuous frame position per particle, always in [0, FrameCount). Floor it for the frame to
-    // draw, take the fraction as the blend to the NEXT frame, and wrap that next index modulo
-    // FrameCount.
+    // frame position per particle, [0, FrameCount). floor is the frame drawn, the fraction blends to the NEXT frame,
+    // wrap that index modulo FrameCount
     public Span<float> Frames => _frames.AsSpan();
 
-    // Per-particle offset into the sheet, applied on top of the animation. Initializers write here.
+    // per-particle sheet offset on top of the animation, initializers write here
     public Span<int> StartFrames => _startFrames.AsSpan();
 
-    // Raw backing array of Frames, for a renderer that holds onto it between calls. Valid entries are
-    // [0, the simulation's ParticleCount).
+    // backing array of Frames for a renderer that keeps it between calls. valid entries [0, ParticleCount)
     public float[] FrameArray => _frames.Array;
 
-    // Frames actually in play after Columns, Rows and FrameCount are reconciled. Never below 1.
+    // frames in play after reconciling Columns, Rows and FrameCount, never below 1
     public int ResolvedFrameCount => _resolvedFrameCount;
 
     public int ResolvedColumns => System.Math.Max(1, Columns);
 
     public int ResolvedRows => System.Math.Max(1, Rows);
+
+    // span the blend partner wraps in, the tile after a spans last is its first. one row in SingleRow, the whole
+    // sheet otherwise, so a looping row crossfades back to its own start -xlinka
+    public int WrapSpan => Layout == FlipbookLayout.SingleRow ? ResolvedColumns : _resolvedFrameCount;
 
     public override void PrepareUpdate(float deltaTime)
     {
@@ -96,41 +109,100 @@ public sealed class ParticleFlipbookModule : ParticleSimModule
         _resolvedFrameCount = FrameCount > 0 ? System.Math.Min(FrameCount, total) : total;
         if (_resolvedFrameCount < 1)
             _resolvedFrameCount = 1;
-        _cycleFrames = _resolvedFrameCount * MathF.Max(CycleCount, 0f);
+        _usableRows = UsableRows(_resolvedFrameCount);
+        _sequenceLength = Layout switch
+        {
+            FlipbookLayout.SingleRow => ResolvedColumns,
+            FlipbookLayout.RandomTile => 1,
+            _ => _resolvedFrameCount,
+        };
+        _cycleFrames = _sequenceLength * MathF.Max(CycleCount, 0f);
     }
+
+    // full rows only, a row cut short by FrameCount plays tiles off the end of the sheet
+    private int UsableRows(int frames) => System.Math.Max(1, System.Math.Min(ResolvedRows, frames / ResolvedColumns));
 
     public override void InitializeNewParticles(int index, int count)
     {
         _frames.IncreaseCount(count).Fill(0f);
         var starts = _startFrames.IncreaseCount(count);
+        var rows = _rows.IncreaseCount(count);
 
         int total = ResolvedColumns * ResolvedRows;
         int frames = FrameCount > 0 ? System.Math.Min(FrameCount, total) : total;
         if (frames < 1)
             frames = 1;
+        var random = Simulation.Random;
+
+        // the start frame IS the tile here, so a start-frame initializer running after this narrows the pick
+        if (Layout == FlipbookLayout.RandomTile)
+        {
+            rows.Fill(0);
+            for (int i = 0; i < starts.Length; i++)
+                starts[i] = random.Range(0, frames);
+            return;
+        }
+
+        int sequence = frames;
+        if (Layout == FlipbookLayout.SingleRow)
+        {
+            sequence = ResolvedColumns;
+            int usable = UsableRows(frames);
+            if (RandomRow)
+            {
+                for (int i = 0; i < rows.Length; i++)
+                    rows[i] = random.Range(0, usable);
+            }
+            else
+            {
+                rows.Fill(System.Math.Clamp(Row, 0, usable - 1));
+            }
+        }
+        else
+        {
+            rows.Fill(0);
+        }
 
         if (!RandomStartFrame)
         {
             starts.Fill(StartFrame);
             return;
         }
-        var random = Simulation.Random;
         for (int i = 0; i < starts.Length; i++)
-            starts[i] = StartFrame + random.Range(0, frames);
+            starts[i] = StartFrame + random.Range(0, sequence);
     }
 
     public override void SimulateChunk(int offset, int count, float deltaTime)
     {
         var frames = _frames.Slice(offset, count);
         var starts = _startFrames.Slice(offset, count);
-        int total = _resolvedFrameCount;
+
+        if (Layout == FlipbookLayout.RandomTile)
+        {
+            int tiles = _resolvedFrameCount;
+            for (int i = 0; i < count; i++)
+            {
+                int tile = starts[i] % tiles;
+                frames[i] = tile < 0 ? tile + tiles : tile;
+            }
+            return;
+        }
+
+        int total = _sequenceLength;
         float totalF = total;
+        bool singleRow = Layout == FlipbookLayout.SingleRow;
+        var rows = singleRow ? _rows.Slice(offset, count) : default;
+        int columns = ResolvedColumns;
+        int lastRow = _usableRows - 1;
 
         if (Drive == FlipbookDrive.Lifetime)
         {
             var progression = Simulation.NormalizedProgressions.Slice(offset, count);
             for (int i = 0; i < count; i++)
-                frames[i] = Resolve(progression[i] * _cycleFrames, starts[i], total, totalF);
+            {
+                float frame = Resolve(progression[i] * _cycleFrames, starts[i], total, totalF);
+                frames[i] = singleRow ? System.Math.Min(rows[i], lastRow) * columns + frame : frame;
+            }
             return;
         }
 
@@ -138,7 +210,10 @@ public sealed class ParticleFlipbookModule : ParticleSimModule
         var starting = Simulation.StartingLifetimes.Slice(offset, count);
         float rate = MathF.Max(FramesPerSecond, 0f);
         for (int i = 0; i < count; i++)
-            frames[i] = Resolve((starting[i] - lifetimes[i]) * rate, starts[i], total, totalF);
+        {
+            float frame = Resolve((starting[i] - lifetimes[i]) * rate, starts[i], total, totalF);
+            frames[i] = singleRow ? System.Math.Min(rows[i], lastRow) * columns + frame : frame;
+        }
     }
 
     private float Resolve(float raw, int start, int total, float totalF)
@@ -150,9 +225,9 @@ public sealed class ParticleFlipbookModule : ParticleSimModule
         switch (LoopMode)
         {
             case FlipbookLoopMode.Once:
-                // Stops exactly on the last frame, so the fraction is 0 there and the renderer's blend
-                // target - which wraps to frame 0 - contributes nothing. Landing past it would flash
-                // the start of the sheet at the end of the animation.
+                // stop exactly on the last frame, fraction is 0 there so the blend target wrapped to frame 0 adds
+                // nothing
+                // past it the sheet start flashes, ffs
                 frame = MathF.Min(raw, totalF - 1f);
                 break;
             case FlipbookLoopMode.PingPong:
@@ -176,8 +251,8 @@ public sealed class ParticleFlipbookModule : ParticleSimModule
             frame -= MathF.Floor(frame / totalF) * totalF;
         }
 
-        // Floating point can land exactly on the count after the subtraction above; clamping here is
-        // cheaper than making every consumer guard an out-of-range frame index.
+        // float error can land right on the count after that subtraction, bloody floats. clamp so consumers never see
+        // an out of range frame
         if (frame >= totalF)
             frame = 0f;
         return frame < 0f ? 0f : frame;
@@ -187,17 +262,17 @@ public sealed class ParticleFlipbookModule : ParticleSimModule
     {
         _frames.ApplyCompaction(moves, newCount);
         _startFrames.ApplyCompaction(moves, newCount);
+        _rows.ApplyCompaction(moves, newCount);
     }
 
     public override void TrimParticles(int newCount)
     {
         _frames.TrimParticles(newCount);
         _startFrames.TrimParticles(newCount);
+        _rows.TrimParticles(newCount);
     }
 }
 
-// Scatters the starting frame across a range, for sheets where only part of the sheet is a sensible
-// place to begin.
 public sealed class FlipbookStartFrameInitializer : ParticleValueInitializer<int>
 {
     public int MinFrame;

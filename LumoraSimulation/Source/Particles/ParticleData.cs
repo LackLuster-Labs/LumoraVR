@@ -6,26 +6,22 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles;
 
-// What each particle was BORN with. Emitters write it, initializers modify it, and per-lifetime
-// modules read it as their unchanging reference: a size-over-lifetime module has to scale the size
-// the particle started with, not the size it had last frame, or the effect compounds every frame and
-// the particle exponentially explodes or vanishes. -xlinka
 public sealed class ParticleStartingData
 {
     public readonly ParticleBuffer<float3> Positions = new();
     public readonly ParticleBuffer<floatQ> Rotations = new();
 
-    // Emission vector. Magnitude is meaningful: it becomes the initial velocity.
+    // magnitude matters, it becomes the initial velocity
     public readonly ParticleBuffer<float3> Directions = new();
 
     public readonly ParticleBuffer<colorHDR> Colors = new();
     public readonly ParticleBuffer<float3> Sizes = new();
     public readonly ParticleBuffer<float> Lifetimes = new();
 
-    // 1 / lifetime, cached at birth so the per-frame progression update is a multiply.
+    // cached at birth so the per-frame progression update is a multiply
     public readonly ParticleBuffer<float> InvertedLifetimes = new();
 
-    // Per-particle random seed, so a module can derive stable per-particle jitter.
+    // per-particle seed for stable per-particle jitter
     public readonly ParticleBuffer<uint> Seeds = new();
 
     public void IncreaseCount(int newParticles)
@@ -65,12 +61,11 @@ public sealed class ParticleStartingData
     }
 }
 
-// Per-frame lifetime bookkeeping: time left, and how far through life the particle is.
 public sealed class ParticleStateData
 {
     public readonly ParticleBuffer<float> Lifetimes = new();
 
-    // 0 at birth, 1 at death. The x axis of every over-lifetime module.
+    // 0 at birth, 1 at death, the x axis of every over-lifetime module
     public readonly ParticleBuffer<float> NormalizedProgression = new();
 
     public void IncreaseCount(int newParticles)
@@ -92,9 +87,7 @@ public sealed class ParticleStateData
     }
 }
 
-// The finished frame the renderer consumes: position, orientation, size and colour per live particle,
-// plus a version counter so a renderer can skip a frame that produced nothing new. Arrays, not spans,
-// because the consumer is a render hook that holds onto them across calls.
+// arrays not spans, the render hook holds these across calls
 public sealed class ParticleRenderData
 {
     public readonly ParticleBuffer<float3> Positions = new();
@@ -102,7 +95,7 @@ public sealed class ParticleRenderData
     public readonly ParticleBuffer<float3> Sizes = new();
     public readonly ParticleBuffer<colorHDR> Colors = new();
 
-    // Bumped once per completed simulation step.
+    // bumped once per completed simulation step
     public int Version { get; internal set; }
 
     public int Count => Positions.Count;

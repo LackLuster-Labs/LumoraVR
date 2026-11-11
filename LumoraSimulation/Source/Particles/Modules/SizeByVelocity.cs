@@ -6,14 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles.Modules;
 
-// Scales particles by how fast they are going.
-//
-// Speed is normalised into MinSpeed..MaxSpeed first, so the curve is authored against 0..1 and stays
-// correct when the emitter's speed is retuned - a curve authored directly against metres per second
-// silently becomes wrong the moment anything upstream changes.
-//
-// With no curve the module falls back to a straight lerp from MinMultiplier to MaxMultiplier across
-// that same range, so it is useful before anyone has drawn a curve at all. -xlinka
 public sealed class SizeMultiplierBySpeed : PositionModuleBase
 {
     public FloatCurve? Curve;
@@ -27,8 +19,7 @@ public sealed class SizeMultiplierBySpeed : PositionModuleBase
     public float3 ResultClampMin = float3.Zero;
     public float3 ResultClampMax = new float3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
 
-    // Axes the multiplier is applied to. A false axis keeps the incoming size, which is how you get a
-    // spark that stretches along its travel without also getting fatter.
+    // a false axis keeps the incoming size, like a spark that stretches along its travel without getting fatter
     public bool ApplyX = true;
     public bool ApplyY = true;
     public bool ApplyZ = true;
@@ -36,6 +27,7 @@ public sealed class SizeMultiplierBySpeed : PositionModuleBase
     public override ParticleSimPhase Phase => ParticleSimPhase.Appearance;
     public override ParticleRenderChannel Consumes => ParticleRenderChannel.Size;
     public override ParticleRenderChannel Produces => ParticleRenderChannel.Size;
+    public override ParticleLookRole LookRole => ParticleLookRole.SizeModifier;
 
     public override void SimulateChunk(int offset, int count, float deltaTime)
     {
@@ -58,7 +50,7 @@ public sealed class SizeMultiplierBySpeed : PositionModuleBase
         {
             float t = System.Math.Clamp((velocities[i].Length - MinSpeed) * inverseSpan, 0f, 1f);
             float multiplier = hasCurve
-                ? System.Math.Clamp(curve!.Sample(t), MinMultiplier, MaxMultiplier)
+                ? ParticleMath.Clamp(curve!.Sample(t), MinMultiplier, MaxMultiplier)
                 : MinMultiplier + (MaxMultiplier - MinMultiplier) * t;
 
             var size = source[i];
@@ -68,18 +60,13 @@ public sealed class SizeMultiplierBySpeed : PositionModuleBase
                 ApplyZ ? size.z * multiplier : size.z);
 
             target[i] = new float3(
-                System.Math.Clamp(scaled.x, ResultClampMin.x, ResultClampMax.x),
-                System.Math.Clamp(scaled.y, ResultClampMin.y, ResultClampMax.y),
-                System.Math.Clamp(scaled.z, ResultClampMin.z, ResultClampMax.z));
+                ParticleMath.Clamp(scaled.x, ResultClampMin.x, ResultClampMax.x),
+                ParticleMath.Clamp(scaled.y, ResultClampMin.y, ResultClampMax.y),
+                ParticleMath.Clamp(scaled.z, ResultClampMin.z, ResultClampMax.z));
         }
     }
 }
 
-// Pulses the size on a sine, per axis.
-//
-// Phase is offset per particle from the birth seed by default. Without that every particle in a burst
-// breathes in perfect unison, which does not read as a crowd of embers - it reads as one object. Turn
-// SeedPhase off when the lockstep IS the effect. -xlinka
 public sealed class SizeSineMultiplier : ParticleSimModule
 {
     public float3 Frequency = float3.One;
@@ -91,6 +78,7 @@ public sealed class SizeSineMultiplier : ParticleSimModule
     public override ParticleSimPhase Phase => ParticleSimPhase.Appearance;
     public override ParticleRenderChannel Consumes => ParticleRenderChannel.Size;
     public override ParticleRenderChannel Produces => ParticleRenderChannel.Size;
+    public override ParticleLookRole LookRole => ParticleLookRole.SizeModifier;
 
     public override void SimulateChunk(int offset, int count, float deltaTime)
     {

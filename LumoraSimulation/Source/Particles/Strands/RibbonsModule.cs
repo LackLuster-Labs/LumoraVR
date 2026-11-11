@@ -9,33 +9,19 @@ namespace Lumora.Simulation.Particles.Modules;
 
 public enum RibbonTimeSplitMode
 {
-    // The clock runs from the first particle of the current ribbon, so ribbons are cut at a fixed
-    // cadence however fast particles arrive.
+    // clock runs from the ribbon's first particle, cuts at a fixed cadence however fast particles arrive
     SinceRibbonStart,
 
-    // The clock resets on every particle, so a ribbon is cut only by a GAP in emission. This is the one
-    // that turns a stuttering emitter into separate streaks instead of one long one.
+    // clock resets on every particle, so only a GAP in emission cuts. a stuttering emitter gives separate streaks
     SinceLastParticle,
 }
 
-// Decides where one ribbon ends and the next begins. Splitters are polled for every particle that
-// joins a ribbon, whether or not something else already called for a cut, because they carry state -
-// skipping the poll would leave a sequence counter or a timestamp stale and shift every later cut.
+// poll for every joining particle cut or not, skip one and a counter or timestamp goes stale and shifts later cuts
 public interface IRibbonSplitter
 {
     bool ShouldSplit(ParticleRibbonsModule ribbons, int particleIndex);
 }
 
-// Threads LIVE particles onto ribbons in emission order.
-//
-// Unlike a trail, a ribbon has no history: every control point IS a particle, right now, and the
-// strand is rebuilt from scratch each frame. Move the particles and the whole ribbon moves with them,
-// which is what makes ribbons the right tool for a banner, a lightning arc or a stream of energy, and
-// the wrong one for a streak that has to stay where it was drawn.
-//
-// Membership is decided once, at birth: which ribbon a particle belongs to and its place in the
-// sequence. Everything after that is grouping and ordering, so a particle can never jump ribbons
-// halfway through its life. -xlinka
 public sealed class ParticleRibbonsModule : ParticleSimModule
 {
     public const int RibbonLimit = 1024;
@@ -58,16 +44,28 @@ public sealed class ParticleRibbonsModule : ParticleSimModule
     private readonly List<IRibbonSplitter> _splitters = new();
 
     private RibbonEntry[] _entries = System.Array.Empty<RibbonEntry>();
-    private int _currentRibbonId;
-    private int _currentLength;
-    private int _currentSequence;
     private float _distributionAccumulator;
 
-    // Hard ceiling on published ribbons. Past it the OLDEST ribbons are dropped, because the newest is
-    // the one the effect is currently drawing attention to.
+    // one open ribbon per lane. one lane is the plain stream, same ids, cuts and order as without lanes
+    private int[] _laneRibbon = { 0 };
+    private int[] _laneLength = { 0 };
+    private int[] _laneSequence = { 0 };
+    private int _laneCount = 1;
+    private int _nextLane;
+    private int _lastLane;
+    private int _newestRibbonId;
+
+    public const int LaneLimit = 64;
+
+    // particles get dealt round robin into this many ribbons side by side, 3 turns one spiralling stream into three
+    // interleaved bands
+    // a splitter cut closes every lane at once, MaxRibbonLength each lane on its own -xlinka
+    public int Lanes = 1;
+
+    // past this the OLDEST ribbons are dropped
     public int MaxRibbons = 64;
 
-    // Particles per ribbon. Reaching it cuts the ribbon exactly as a splitter would.
+    // particles per ribbon, reaching it cuts like a splitter would
     public int MaxRibbonLength = 64;
 
     public float Ratio = 1f;
@@ -77,7 +75,7 @@ public sealed class ParticleRibbonsModule : ParticleSimModule
     public bool UseParticleSize = true;
     public ParticleSizeAxis WidthAxis = ParticleSizeAxis.Average;
 
-    // Sampled 0 at the newest particle in the ribbon to 1 at the oldest.
+    // sampled 0 at the newest particle, 1 at the oldest
     public FloatCurve? WidthOverRibbon;
     public ColorGradient? ColorOverRibbon;
 
@@ -100,8 +98,9 @@ public sealed class ParticleRibbonsModule : ParticleSimModule
 
     public int RibbonCount => Output.StrandCount;
 
-    // Id of the ribbon particles emitted right now would join. Increments on every cut.
-    public int CurrentRibbonId => _currentRibbonId;
+    public int CurrentRibbonId => _laneRibbon[_lastLane];
+
+    public int LaneCount => _laneCount;
 
     public override void ModulesUpdated()
     {
@@ -122,6 +121,7 @@ public sealed class ParticleRibbonsModule : ParticleSimModule
     {
         var membership = _membership.Array;
         int maxLength = System.Math.Clamp(MaxRibbonLength, 2, RibbonLengthLimit);
+        SyncLanes();
 
         for (int i = 0; i < count; i++)
         {
@@ -132,26 +132,62 @@ public sealed class ParticleRibbonsModule : ParticleSimModule
                 continue;
             }
 
-            bool split = _currentLength >= maxLength;
+            bool split = false;
             for (int s = 0; s < _splitters.Count; s++)
             {
                 if (_splitters[s].ShouldSplit(this, particle))
                     split = true;
             }
 
-            // A cut before the first particle of a ribbon would leave an empty one behind and shift
-            // every id by one for no visible reason.
-            if (split && _currentLength > 0)
+            // no cut before a ribbon's first particle, it'd leave an empty ribbon and shift every id by one
+            if (split)
             {
-                _currentRibbonId++;
-                _currentLength = 0;
-                _currentSequence = 0;
+                bool cut = false;
+                for (int l = 0; l < _laneCount; l++)
+                {
+                    if (_laneLength[l] > 0)
+                    {
+                        OpenRibbon(l);
+                        cut = true;
+                    }
+                }
+                if (cut)
+                    _nextLane = 0;
             }
 
-            membership[particle].RibbonId = _currentRibbonId;
-            membership[particle].Sequence = _currentSequence++;
-            _currentLength++;
+            int lane = _nextLane;
+            _nextLane = lane + 1 < _laneCount ? lane + 1 : 0;
+            if (_laneLength[lane] >= maxLength)
+                OpenRibbon(lane);
+
+            membership[particle].RibbonId = _laneRibbon[lane];
+            membership[particle].Sequence = _laneSequence[lane]++;
+            _laneLength[lane]++;
+            _lastLane = lane;
         }
+    }
+
+    private void OpenRibbon(int lane)
+    {
+        _laneRibbon[lane] = ++_newestRibbonId;
+        _laneLength[lane] = 0;
+        _laneSequence[lane] = 0;
+    }
+
+    // lane count changed live, every lane starts a fresh ribbon and the ones already drawn finish where they are
+    private void SyncLanes()
+    {
+        int lanes = System.Math.Clamp(Lanes, 1, LaneLimit);
+        if (lanes == _laneCount)
+            return;
+        _laneRibbon = new int[lanes];
+        _laneLength = new int[lanes];
+        _laneSequence = new int[lanes];
+        _laneCount = lanes;
+        for (int l = 0; l < lanes; l++)
+            OpenRibbon(l);
+        _nextLane = 0;
+        _lastLane = 0;
     }
 
     public override void ParticlesRemoved(ReadOnlySpan<ParticleMove> moves, int newCount)
@@ -198,8 +234,7 @@ public sealed class ParticleRibbonsModule : ParticleSimModule
         int maxRibbons = System.Math.Clamp(MaxRibbons, 1, RibbonLimit);
         int maxLength = System.Math.Clamp(MaxRibbonLength, 2, RibbonLengthLimit);
 
-        // Runs are already in ascending ribbon id, so the newest ribbons are at the end. Count the
-        // drawable ones first and skip from the front, which drops the oldest.
+        // runs are in ascending ribbon id, newest at the end. count the drawable ones and skip from the front to drop the oldest
         int drawable = 0;
         for (int i = 0; i < count;)
         {
@@ -299,8 +334,7 @@ public sealed class ParticleRibbonsModule : ParticleSimModule
         return Simulation.Random.Value < ratio;
     }
 
-    // Heapsort rather than Array.Sort: in place, no recursion, no comparer object, and therefore no
-    // allocation on a path that runs every frame for the life of the effect. -xlinka
+    // heapsort not Array.Sort, in place, no recursion, no comparer, no bloody allocs on an every frame path -xlinka
     private static void Sort(RibbonEntry[] entries, int count)
     {
         for (int i = count / 2 - 1; i >= 0; i--)
@@ -328,8 +362,7 @@ public sealed class ParticleRibbonsModule : ParticleSimModule
         }
     }
 
-    // Ribbon id ascending, then sequence DESCENDING, so each run comes out newest particle first and
-    // point 0 of a published ribbon is its freshest end - the same convention trails use.
+    // ribbon id ascending, then sequence DESCENDING, so point 0 of a published ribbon is its newest end, same as trails
     private static bool Precedes(in RibbonEntry a, in RibbonEntry b)
     {
         if (a.RibbonId != b.RibbonId)
@@ -347,8 +380,7 @@ public abstract class RibbonSplitterModule : ParticleSimModule, IRibbonSplitter
     public abstract bool ShouldSplit(ParticleRibbonsModule ribbons, int particleIndex);
 }
 
-// Cuts after a run of particles, its length drawn per ribbon from a range. Set both bounds the same
-// for exact fixed-length ribbons.
+// run length drawn per ribbon from the range, same min and max for fixed-length ribbons
 public sealed class SequenceRibbonSplitter : RibbonSplitterModule
 {
     public int MinCount = 5;
@@ -371,7 +403,6 @@ public sealed class SequenceRibbonSplitter : RibbonSplitterModule
     }
 }
 
-// Cuts on a time boundary. Which boundary depends on the mode: a fixed cadence, or a gap in emission.
 public sealed class TimeProximityRibbonSplitter : RibbonSplitterModule
 {
     public float Interval = 0.25f;

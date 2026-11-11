@@ -6,18 +6,14 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles.Modules;
 
-// Points each particle along its own velocity. Below MinimumVelocity the particle keeps whatever
-// orientation it had - a stretched spark that has come to rest should not snap to a random facing
-// just because its residual velocity is noise. The transition range fades the alignment in over a
-// speed band instead of flipping at a threshold. -xlinka
 public sealed class OrientByVelocity : PositionModuleBase
 {
     public float3 Up = float3.Up;
 
-    // Below this speed the particle is left alone.
+    // below this speed the particle is left alone
     public float MinimumVelocity;
 
-    // Speed band above the minimum over which the alignment fades in. 0 snaps.
+    // speed band above the minimum where alignment fades in, 0 snaps
     public float VelocityTransitionRange;
 
     public override ParticleSimPhase Phase => ParticleSimPhase.Orientation;
@@ -51,7 +47,7 @@ public sealed class OrientByVelocity : PositionModuleBase
     }
 }
 
-// Points each particle at a fixed point in simulation space. Sparks facing a flame core.
+// target point is in sim space
 public sealed class OrientAtPoint : ParticleSimModule
 {
     public float3 TargetPoint;

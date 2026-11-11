@@ -14,6 +14,7 @@ public sealed class ColorOverLifetimeStartEnd : ParticleSimModule
     public override ParticleSimPhase Phase => ParticleSimPhase.Appearance;
     public override ParticleRenderChannel Consumes => ParticleRenderChannel.Color;
     public override ParticleRenderChannel Produces => ParticleRenderChannel.Color;
+    public override ParticleLookRole LookRole => ParticleLookRole.Color;
 
     public override void SimulateChunk(int offset, int count, float deltaTime)
     {
@@ -32,6 +33,7 @@ public sealed class ColorOverLifetimeGradient : ParticleSimModule
     public override ParticleSimPhase Phase => ParticleSimPhase.Appearance;
     public override ParticleRenderChannel Consumes => ParticleRenderChannel.Color;
     public override ParticleRenderChannel Produces => ParticleRenderChannel.Color;
+    public override ParticleLookRole LookRole => ParticleLookRole.Color;
 
     public override void SimulateChunk(int offset, int count, float deltaTime)
     {
@@ -50,7 +52,6 @@ public sealed class ColorOverLifetimeGradient : ParticleSimModule
     }
 }
 
-// Scales alpha from a curve across the lifetime, leaving the colour alone.
 public sealed class AlphaOverLifetimeCurve : ParticleSimModule
 {
     public FloatCurve? Curve;
@@ -58,6 +59,7 @@ public sealed class AlphaOverLifetimeCurve : ParticleSimModule
     public override ParticleSimPhase Phase => ParticleSimPhase.Appearance;
     public override ParticleRenderChannel Consumes => ParticleRenderChannel.Color;
     public override ParticleRenderChannel Produces => ParticleRenderChannel.Color;
+    public override ParticleLookRole LookRole => ParticleLookRole.Color;
 
     public override void SimulateChunk(int offset, int count, float deltaTime)
     {
@@ -80,7 +82,6 @@ public sealed class AlphaOverLifetimeCurve : ParticleSimModule
     }
 }
 
-// Scales each axis of the size from a start to an end value across the lifetime.
 public sealed class SizeOverLifetimeStartEnd : ParticleSimModule
 {
     public float3 StartSize = float3.One;
@@ -89,6 +90,7 @@ public sealed class SizeOverLifetimeStartEnd : ParticleSimModule
     public override ParticleSimPhase Phase => ParticleSimPhase.Appearance;
     public override ParticleRenderChannel Consumes => ParticleRenderChannel.Size;
     public override ParticleRenderChannel Produces => ParticleRenderChannel.Size;
+    public override ParticleLookRole LookRole => ParticleLookRole.SizeOverLife;
 
     public override void SimulateChunk(int offset, int count, float deltaTime)
     {
@@ -100,7 +102,6 @@ public sealed class SizeOverLifetimeStartEnd : ParticleSimModule
     }
 }
 
-// Same as SizeOverLifetimeStartEnd with one scalar for all three axes.
 public sealed class UniformSizeOverLifetimeStartEnd : ParticleSimModule
 {
     public float StartSize = 1f;
@@ -109,6 +110,7 @@ public sealed class UniformSizeOverLifetimeStartEnd : ParticleSimModule
     public override ParticleSimPhase Phase => ParticleSimPhase.Appearance;
     public override ParticleRenderChannel Consumes => ParticleRenderChannel.Size;
     public override ParticleRenderChannel Produces => ParticleRenderChannel.Size;
+    public override ParticleLookRole LookRole => ParticleLookRole.SizeOverLife;
 
     public override void SimulateChunk(int offset, int count, float deltaTime)
     {
@@ -123,7 +125,6 @@ public sealed class UniformSizeOverLifetimeStartEnd : ParticleSimModule
     }
 }
 
-// Scales size from a curve across the lifetime, for envelopes a straight lerp cannot express.
 public sealed class SizeOverLifetimeCurve : ParticleSimModule
 {
     public FloatCurve? Curve;
@@ -131,6 +132,7 @@ public sealed class SizeOverLifetimeCurve : ParticleSimModule
     public override ParticleSimPhase Phase => ParticleSimPhase.Appearance;
     public override ParticleRenderChannel Consumes => ParticleRenderChannel.Size;
     public override ParticleRenderChannel Produces => ParticleRenderChannel.Size;
+    public override ParticleLookRole LookRole => ParticleLookRole.SizeOverLife;
 
     public override void SimulateChunk(int offset, int count, float deltaTime)
     {
@@ -159,6 +161,7 @@ public sealed class ColorBySpeed : PositionModuleBase
     public override ParticleSimPhase Phase => ParticleSimPhase.Appearance;
     public override ParticleRenderChannel Consumes => ParticleRenderChannel.Color;
     public override ParticleRenderChannel Produces => ParticleRenderChannel.Color;
+    public override ParticleLookRole LookRole => ParticleLookRole.Color;
 
     public override void SimulateChunk(int offset, int count, float deltaTime)
     {
@@ -181,8 +184,6 @@ public sealed class ColorBySpeed : PositionModuleBase
     }
 }
 
-// Tints particles by how their travel direction lines up with a reference direction: one colour when
-// they head straight along it, another at right angles, a third when they come back the other way.
 public sealed class ColorByVelocityDirection : PositionModuleBase
 {
     public float3 ReferenceDirection = float3.Forward;
@@ -193,6 +194,7 @@ public sealed class ColorByVelocityDirection : PositionModuleBase
     public override ParticleSimPhase Phase => ParticleSimPhase.Appearance;
     public override ParticleRenderChannel Consumes => ParticleRenderChannel.Color;
     public override ParticleRenderChannel Produces => ParticleRenderChannel.Color;
+    public override ParticleLookRole LookRole => ParticleLookRole.Color;
 
     public override void SimulateChunk(int offset, int count, float deltaTime)
     {
@@ -219,44 +221,118 @@ public sealed class ColorByVelocityDirection : PositionModuleBase
     }
 }
 
-// The classic spark/spray envelope in one module: start-to-end size and colour, a fade in at birth
-// and out at death so nothing pops into or out of existence, a brief size overshoot early in life,
-// and a per-particle size jitter so a burst does not look like a set of identical clones.
-//
-// The jitter is derived from the particle's birth seed rather than drawn fresh, so it is stable for
-// the particle's whole life and identical on every peer running the same system seed. -xlinka
+// systems base look. hands each channel to whatever module takes it over, read from their LookRole every step
+// so a module thats off or on an off slot gives its channel back straight away
 public sealed class SizeColorEnvelope : ParticleSimModule
 {
+    // roles that retired the whole envelope in worlds saved before the per-channel look
+    private const ParticleLookRole OldRetiring = ParticleLookRole.Color | ParticleLookRole.SizeOverLife
+        | ParticleLookRole.SizeModifier | ParticleLookRole.Pivot;
+
     public float StartSize = 1f;
     public float EndSize = 1f;
     public colorHDR StartColor = colorHDR.White;
     public colorHDR EndColor = colorHDR.Transparent;
 
-    // Per-particle size spread as a fraction, so 0.22 means each particle is 0.78x to 1.22x.
+    // true = each module only takes its own channel, StartSize stays the base under every module, size modules only
+    // replace EndSize and the birth/death shaping
+    // false = old save rule, any look module kills the whole envelope except unsized particles get the systems size
+    // not the 1 m placeholder -xlinka
+    public bool Layered;
+
+    private bool _shapeColor = true;
+    private bool _scaleSize = true;
+    private bool _shapeSize = true;
+    private bool _unsetSizesOnly;
+
+    // per-particle size spread, 0.22 = 0.78x to 1.22x
     public float SizeJitter = 0.22f;
 
-    // Fraction of the lifetime spent fading in at birth.
+    // fraction of lifetime spent fading in
     public float FadeIn = 0.16f;
 
-    // Point in the lifetime where the fade out begins.
+    // lifetime fraction where the fade out starts
     public float FadeOutStart = 0.74f;
 
-    // Extra size at the peak of the birth overshoot. 0 disables the pop.
+    // extra size at the peak of the birth overshoot, 0 disables the pop
     public float PopStrength = 0.48f;
 
-    // How much of the lifetime the overshoot covers.
+    // lifetime fraction the overshoot covers
     public float PopDuration = 0.22f;
 
     public override ParticleSimPhase Phase => ParticleSimPhase.Appearance;
     public override ParticleRenderChannel Consumes => ParticleRenderChannel.Size | ParticleRenderChannel.Color;
     public override ParticleRenderChannel Produces => ParticleRenderChannel.Size | ParticleRenderChannel.Color;
 
+    public override void PrepareUpdate(float deltaTime)
+    {
+        var roles = ParticleLookRole.None;
+        var simulation = Simulation;
+        for (int i = 0; i < simulation.ModuleCount; i++)
+        {
+            var module = simulation.GetModule(i);
+            if (!ReferenceEquals(module, this) && module.IsActive)
+                roles |= module.LookRole;
+        }
+
+        if (Layered)
+        {
+            _shapeColor = (roles & ParticleLookRole.Color) == 0;
+            _scaleSize = true;
+            _shapeSize = (roles & ParticleLookRole.SizeOverLife) == 0;
+            _unsetSizesOnly = false;
+            return;
+        }
+
+        bool retired = (roles & OldRetiring) != 0;
+        _shapeColor = !retired;
+        _scaleSize = !retired || (roles & ParticleLookRole.SizeOverLife) == 0;
+        _shapeSize = true;
+        _unsetSizesOnly = retired;
+    }
+
+    // size after fade in before life shaping, system size times jitter, same rule as the step
+    // trails laid at birth take their width from this not the start size, which is the 1 m placeholder on unsized
+    // particles -xlinka
+    public float3 BaseSize(int particle)
+    {
+        var source = SourceSizes[particle];
+        if (!_scaleSize)
+            return source;
+        if (_unsetSizesOnly && (source.x != 1f || source.y != 1f || source.z != 1f))
+            return source;
+        float jitter = (1f - SizeJitter) + ParticleMath.Seed01(Simulation.StartingSeeds[particle]) * (SizeJitter * 2f);
+        return source * (StartSize * jitter);
+    }
+
+    // colour after fade in. system start tint over the particle colour while the envelope owns colour, else the
+    // particles own colour for a colour module to take over
+    public colorHDR BaseColor(int particle)
+    {
+        var source = SourceColors[particle];
+        return _shapeColor ? source * StartColor : source;
+    }
+
+    // still writes both channels when it gives one up. it copies so the next module reads this frames birth value not
+    // its own output from last frame
     public override void SimulateChunk(int offset, int count, float deltaTime)
     {
         var sourceSizes = SourceSizes.Slice(offset, count);
         var sourceColors = SourceColors.Slice(offset, count);
         var targetSizes = Simulation.RenderSizes.Slice(offset, count);
         var targetColors = Simulation.RenderColors.Slice(offset, count);
+
+        bool shapeColor = _shapeColor;
+        bool scaleSize = _scaleSize;
+        bool shapeSize = _shapeSize;
+        bool unsetOnly = _unsetSizesOnly;
+        if (!scaleSize && sourceSizes != targetSizes)
+            sourceSizes.CopyTo(targetSizes);
+        if (!shapeColor && sourceColors != targetColors)
+            sourceColors.CopyTo(targetColors);
+        if (!scaleSize && !shapeColor)
+            return;
+
         var progression = Simulation.NormalizedProgressions.Slice(offset, count);
         var seeds = Simulation.StartingSeeds.Slice(offset, count);
 
@@ -269,15 +345,37 @@ public sealed class SizeColorEnvelope : ParticleSimModule
             float t = System.Math.Clamp(progression[i], 0f, 1f);
             float birth = ParticleMath.SmoothStep(0f, FadeIn, t);
             float death = 1f - ParticleMath.SmoothStep(FadeOutStart, 1f, t);
-            float pop = 1f + MathF.Sin(System.Math.Clamp(t / popDuration, 0f, 1f) * MathF.PI) * PopStrength;
-            float jitter = jitterBase + ParticleMath.Seed01(seeds[i]) * jitterSpan;
 
-            float size = (StartSize + (EndSize - StartSize) * t) * jitter * birth * death * pop;
-            targetSizes[i] = sourceSizes[i] * size;
+            if (scaleSize)
+            {
+                var source = sourceSizes[i];
+                if (unsetOnly && (source.x != 1f || source.y != 1f || source.z != 1f))
+                {
+                    targetSizes[i] = source;
+                }
+                else
+                {
+                    float jitter = jitterBase + ParticleMath.Seed01(seeds[i]) * jitterSpan;
+                    float size;
+                    if (shapeSize)
+                    {
+                        float pop = 1f + MathF.Sin(System.Math.Clamp(t / popDuration, 0f, 1f) * MathF.PI) * PopStrength;
+                        size = (StartSize + (EndSize - StartSize) * t) * jitter * birth * death * pop;
+                    }
+                    else
+                    {
+                        size = StartSize * jitter;
+                    }
+                    targetSizes[i] = source * size;
+                }
+            }
 
-            var tint = colorHDR.Lerp(StartColor, EndColor, t);
-            tint.a *= birth * death;
-            targetColors[i] = sourceColors[i] * tint;
+            if (shapeColor)
+            {
+                var tint = colorHDR.Lerp(StartColor, EndColor, t);
+                tint.a *= birth * death;
+                targetColors[i] = sourceColors[i] * tint;
+            }
         }
     }
 }

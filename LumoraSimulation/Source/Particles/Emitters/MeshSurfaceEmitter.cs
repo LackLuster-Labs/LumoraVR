@@ -8,29 +8,31 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Simulation.Particles.Emitters;
 
-// Emits from the geometry of a mesh - its vertices, along its edges, or across its faces. Face
-// emission uses a uniform barycentric sample per triangle, but picks the triangle uniformly by INDEX
-// rather than by area, so a mesh with wildly uneven triangle sizes concentrates particles on its
-// dense regions. That is a deliberate trade: area weighting needs a cumulative table rebuilt whenever
-// the mesh deforms, and these emitters are usually pointed at meshes that deform every frame. -xlinka
+// triangles picked by area so a dense bit of mesh gets no more than its share. the area table is built with the
+// triangle list, a mesh moving its vertices in place keeps the table it had -xlinka
 public sealed class MeshSurfaceEmitter : TransformableSimEmitter
 {
     private readonly List<int> _triangles = new();
+    private float[] _areas = Array.Empty<float>();
+    private float _totalArea;
     private PhosMesh? _cachedMesh;
     private int _cachedTriangleCount = -1;
+    private int _cachedVertexCount = -1;
 
-    // Source geometry. Read only, never modified.
+    // read only, never modified
     public PhosMesh? Mesh;
 
     public MeshEmissionSource EmitFrom = MeshEmissionSource.Faces;
 
-    // Multiply the emitted colour by the mesh's vertex colour where it has one.
+    // multiplies the emitted colour by vertex colour where the mesh has it
     public bool UseVertexColors = true;
 
     public MeshEmitterDirection DirectionMode = MeshEmitterDirection.TangentSpace;
 
-    // Authored direction, read in the frame DirectionMode selects.
+    // read in the frame DirectionMode picks
     public float3 Direction = float3.Forward;
+
+    public bool WeightByArea = true;
 
     public float RandomDirectionWeight;
 
@@ -51,7 +53,7 @@ public sealed class MeshSurfaceEmitter : TransformableSimEmitter
         var meshColors = mesh.HasColors ? mesh.RawColors : null;
         bool writeColors = InitializesColors && meshColors != null;
 
-        // Tangent space needs both a normal and a tangent; without them fall back rather than emit junk.
+        // tangent space needs normals and tangents, falls back to local space without them
         var mode = DirectionMode;
         if (mode == MeshEmitterDirection.TangentSpace && (!mesh.HasNormals || !mesh.HasTangents))
             mode = MeshEmitterDirection.LocalSpace;
@@ -85,14 +87,15 @@ public sealed class MeshSurfaceEmitter : TransformableSimEmitter
             if (triangleCount == 0)
                 return 0;
 
+            bool byArea = WeightByArea && _totalArea > 0f;
             for (int i = 0; i < count; i++)
             {
-                int triangle = random.Range(0, triangleCount) * 3;
+                int triangle = (byArea ? PickByArea(random.Value * _totalArea) : random.Range(0, triangleCount)) * 3;
                 int a = _triangles[triangle];
                 int b = _triangles[triangle + 1];
                 int c = _triangles[triangle + 2];
 
-                // Edge emission collapses the barycentric coordinate onto one edge of the triangle.
+                // edge emission collapses the barycentric onto one triangle edge
                 var bary = EmitFrom == MeshEmissionSource.Edges
                     ? EdgeBarycentric(random)
                     : random.BarycentricCoordinate;
@@ -147,8 +150,25 @@ public sealed class MeshSurfaceEmitter : TransformableSimEmitter
         return TransformVector(local);
     }
 
-    // Flatten every triangle submesh into one index list. Rebuilt when the mesh reference or its
-    // triangle count changes; a mesh that only moves its existing vertices keeps the cache.
+    // first triangle whose running area passes at
+    private int PickByArea(float at)
+    {
+        var areas = _areas;
+        int lo = 0;
+        int hi = _triangles.Count / 3 - 1;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >> 1;
+            if (areas[mid] < at)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        return lo;
+    }
+
+    // every triangle submesh in one index list plus running areas. rebuilt when the mesh, its vertex or triangle
+    // count changes, moving vertices keeps the cache. a triangle pointing past the vertices is left out
     private void EnsureTriangleCache(PhosMesh mesh)
     {
         int total = 0;
@@ -157,12 +177,14 @@ public sealed class MeshSurfaceEmitter : TransformableSimEmitter
             if (mesh.Submeshes[s].Topology == PhosTopology.Triangles)
                 total += mesh.Submeshes[s].Count;
         }
-        if (ReferenceEquals(_cachedMesh, mesh) && _cachedTriangleCount == total)
+        if (ReferenceEquals(_cachedMesh, mesh) && _cachedTriangleCount == total && _cachedVertexCount == mesh.VertexCount)
             return;
 
         _cachedMesh = mesh;
         _cachedTriangleCount = total;
+        _cachedVertexCount = mesh.VertexCount;
         _triangles.Clear();
+        int vertexCount = mesh.VertexCount;
         for (int s = 0; s < mesh.Submeshes.Count; s++)
         {
             var submesh = mesh.Submeshes[s];
@@ -172,10 +194,29 @@ public sealed class MeshSurfaceEmitter : TransformableSimEmitter
             int indexCount = submesh.IndexCount;
             for (int i = 0; i + 2 < indexCount; i += 3)
             {
-                _triangles.Add(indices[i]);
-                _triangles.Add(indices[i + 1]);
-                _triangles.Add(indices[i + 2]);
+                int a = indices[i], b = indices[i + 1], c = indices[i + 2];
+                if ((uint)a >= (uint)vertexCount || (uint)b >= (uint)vertexCount || (uint)c >= (uint)vertexCount)
+                    continue;
+                _triangles.Add(a);
+                _triangles.Add(b);
+                _triangles.Add(c);
             }
         }
+
+        int triangles = _triangles.Count / 3;
+        if (_areas.Length < triangles)
+            _areas = new float[triangles];
+        var positions = mesh.RawPositions;
+        float running = 0f;
+        for (int t = 0; t < triangles; t++)
+        {
+            var pa = positions[_triangles[t * 3]];
+            var pb = positions[_triangles[t * 3 + 1]];
+            var pc = positions[_triangles[t * 3 + 2]];
+            float area = float3.Cross(pb - pa, pc - pa).Length * 0.5f;
+            running += float.IsFinite(area) ? area : 0f;
+            _areas[t] = running;
+        }
+        _totalArea = running;
     }
 }

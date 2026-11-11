@@ -6,20 +6,17 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles;
 
-// A source of new particles. An emitter only decides WHERE a particle appears and which way it is
-// pointing; how fast it goes, how long it lives and what it looks like is the initializers' job -
-// which is why an emitter reports, per attribute, whether it wrote that attribute at all. Anything it
-// declines to write the core fills with a neutral default before initializers run.
-//
-// Emission count is pushed in from outside (WantsToEmitCount) rather than computed here, so rate,
-// bursts and gating stay with whoever owns the wall clock. -xlinka
 public abstract class ParticleSimEmitter : IDisposable
 {
     public ParticleSimulation Simulation { get; private set; } = null!;
 
     public bool IsDisposed { get; private set; }
 
+    // what the owner asks for this update, consumed on the step that emits
     public int WantsToEmitCount { get; set; }
+
+    // asks from updates that ran no step, emitted on the next one that does
+    internal int Carried;
 
     public abstract bool InitializesRotations { get; }
     public abstract bool InitializesLifetimes { get; }
@@ -27,8 +24,8 @@ public abstract class ParticleSimEmitter : IDisposable
     public abstract bool InitializesColors { get; }
     public abstract bool InitializesSizes { get; }
 
-    // Fill the given slices. Returns how many entries were actually written, which may be fewer than
-    // requested (a mesh emitter with no mesh writes nothing); the core trims the difference.
+    // returns how many entries were written, can be fewer than asked for, a mesh emitter with no mesh writes nothing
+    // the core trims the difference
     public abstract int Emit(
         int count,
         Span<float3> positions,
@@ -54,10 +51,9 @@ public abstract class ParticleSimEmitter : IDisposable
     }
 }
 
-// An emitter whose shape is placed by a transform relative to the simulation space.
 public abstract class TransformableSimEmitter : ParticleSimEmitter
 {
-    // Shape-local to simulation-local transform. Identity means the shape sits at the origin.
+    // shape-local to simulation-local, identity puts the shape at the origin
     public float4x4 Transform = float4x4.Identity;
 
     protected float3 TransformPoint(in float3 point) => Transform.MultiplyPoint(point);

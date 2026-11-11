@@ -8,24 +8,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles;
 
-// A CPU particle simulation: struct-of-arrays state, a set of emitters, and a phase-ordered module
-// pipeline. Knows nothing about worlds, networking, slots or rendering - it is handed a delta time and
-// produces a frame of render data. Everything that needs the outside world (collision, emission rate,
-// where the emitter shape sits) arrives as plain values pushed in by the host.
-//
-// One step, in order:
-//   1. advance time, clamp to capacity
-//   2. PrepareUpdate on every active module
-//   3. age particles, collect the dead, compact every column from one shared move plan
-//   4. emit: emitters and queued sub-emissions fill the starting columns, then newborn init runs
-//   5. simulate: modules run per phase over chunks (inline, or fanned out by a job scheduler)
-//   6. PostprocessUpdate, hand sub-emission batches to their targets, bump the render version
-//
-// Deaths are compacted with a swap-back plan computed once and replayed on every column, shared and
-// private alike - that is the invariant the whole thing rests on. -xlinka
 public sealed class ParticleSimulation : IDisposable
 {
-    // Chunk size for the per-particle passes. Also the parallel-dispatch granularity.
+    // chunk size for per-particle passes, also the parallel dispatch granularity
     public const int ParticlesPerChunk = 2048;
 
     private const int DefaultMaxParticles = 1024;
@@ -43,6 +28,7 @@ public sealed class ParticleSimulation : IDisposable
     private readonly List<IncomingBatch> _incoming = new();
     private readonly List<IncomingBatch> _incomingScratch = new();
     private readonly object _incomingLock = new();
+    private int _incomingQueued;
 
     private int[] _dying = new int[128];
     private int _dyingCount;
@@ -53,6 +39,14 @@ public sealed class ParticleSimulation : IDisposable
     private readonly Action<int> _chunkJob;
     private int _jobCount;
     private float _jobDelta;
+    private int _jobChunk = ParticlesPerChunk;
+
+    // Adapt chunk size to measured per-particle cost so expensive systems parallelize sooner. Disjoint particle state makes chunk boundaries irrelevant to results. - xlinka
+    public const int MinParticlesPerChunk = 256;
+    private static readonly long ChunkTargetTicks = System.Diagnostics.Stopwatch.Frequency / 10000;
+    private int _chunkSize = ParticlesPerChunk;
+    private double _ticksPerParticle;
+    private long _passTicks;
 
     private bool _moduleOrderDirty = true;
     private bool _chunksParallelSafe = true;
@@ -60,8 +54,7 @@ public sealed class ParticleSimulation : IDisposable
     private int _insertionCounter;
     private int _seed;
 
-    // 1 while a thread is inside Update, and 1 once a Dispose has started. See the gate note on
-    // Dispose.
+    // 1 while a thread is inside Update, and 1 once Dispose has started. see the gate note on Dispose
     private int _stepping;
     private int _disposing;
 
@@ -87,34 +80,78 @@ public sealed class ParticleSimulation : IDisposable
 
     public int ParticleCount { get; private set; }
 
-    // Hard ceiling. Emission stops at it; lowering it below the live count trims immediately.
+    // hard ceiling, emission stops at it. lowering it below the live count trims immediately
     public int MaxParticleCount { get; set; } = DefaultMaxParticles;
 
     public int FreeCapacity => System.Math.Max(0, MaxParticleCount - ParticleCount);
 
-    // Seconds simulated since the last reset.
+    // seconds simulated since the last reset
     public float Time { get; private set; }
 
-    // Fixed simulation step in seconds; 0 runs one variable step per update. A fixed step makes the
-    // result independent of frame rate, which is what makes two peers running the same seed actually
-    // match instead of merely starting the same.
+    // seconds, 0 runs one variable step per update
+    // a fixed step makes the result frame rate independent, so peers on the same seed actually match
     public float FixedTimeStep { get; set; }
 
-    // Cap on fixed sub-steps per update, so a hitch cannot spiral into a freeze.
+    // cap on fixed sub-steps per update so a hitch can't spiral into a freeze
     public int MaxSubSteps { get; set; } = 4;
 
-    // Simulation-local to world transform. Only used to rebase cross-simulation emission.
-    public float4x4 GlobalTransform = float4x4.Identity;
+    private float4x4 _globalTransform = float4x4.Identity;
+    private float4x4 _worldToSimulation = float4x4.Identity;
+    private float _simulationScale = 1f;
 
-    // Deterministic source for everything decided at birth. Reseeding replays the same effect.
+    // simulation space to world, sub-emission, collisions and trails laid in world go through it. the owner sets it
+    // before a step, never during one -xlinka
+    public float4x4 GlobalTransform
+    {
+        get => _globalTransform;
+        set
+        {
+            if (value == _globalTransform)
+                return;
+            _globalTransform = value;
+            _worldToSimulation = value.Inverse;
+            float scale = MathF.Cbrt(MathF.Abs(value.Determinant));
+            _simulationScale = float.IsFinite(scale) ? scale : 1f;
+        }
+    }
+
+    // cached inverse of GlobalTransform
+    public float4x4 WorldToSimulation => _worldToSimulation;
+
+    // metres per simulation unit, cube root of GlobalTransform's volume scale
+    public float SimulationScale => _simulationScale;
+
+    // measure live particle bounds every step into BoundsMin/BoundsMax. off unless something reads them
+    public bool TrackBounds { get; set; }
+
+    // valid after a step with TrackBounds on and at least one particle
+    // simulation space, grown by the largest size component of any particle
+    public bool HasBounds { get; private set; }
+    public float3 BoundsMin { get; private set; }
+    public float3 BoundsMax { get; private set; }
+
+    private ChunkBounds[] _chunkBounds = new ChunkBounds[1];
+    private int _boundsChunks;
+    private bool _measureStep = true;
+
+    private struct ChunkBounds
+    {
+        public float3 Min;
+        public float3 Max;
+        public float Size;
+        public bool Any;
+    }
+
+    // deterministic source for everything decided at birth, reseeding replays the same effect
     public SeededRandom Random { get; private set; }
 
     public SubEmissionManager SubEmission { get; }
 
-    // Inline by default. Assign a parallel scheduler to fan chunks across the thread pool.
+    // inline by default, assign a parallel scheduler to fan chunks across the thread pool
     public IParticleJobScheduler JobScheduler { get; set; } = InlineJobScheduler.Instance;
 
-    // Below this many particles the simulation stays inline whatever scheduler is attached.
+    // below this many particles it stays inline whatever the scheduler, or below two chunks once its chunks have been
+    // cut finer for heavy modules
     public int ParallelThreshold { get; set; } = ParticlesPerChunk * 2;
 
     public bool IsDisposed { get; private set; }
@@ -123,12 +160,12 @@ public sealed class ParticleSimulation : IDisposable
 
     public int EmitterCount => _emitters.Count;
 
-    // Frame counter for the render data. Bumped once per completed step.
+    // bumped once per completed step
     public int RenderVersion => _render.Version;
 
     public ParticleRenderData RenderData => _render;
 
-    // Shared columns. Modules slice these; the core owns their lifetime.
+    // shared columns, modules slice these, the core owns their lifetime
     public Span<float3> StartingPositions => _starting.Positions.AsSpan();
     public Span<floatQ> StartingRotations => _starting.Rotations.AsSpan();
     public Span<float3> StartingDirections => _starting.Directions.AsSpan();
@@ -143,7 +180,7 @@ public sealed class ParticleSimulation : IDisposable
     public Span<float3> RenderSizes => _render.Sizes.AsSpan();
     public Span<colorHDR> RenderColors => _render.Colors.AsSpan();
 
-    // Raised after the module set is rebuilt, so a host can refresh cached lookups.
+    // after the module set is rebuilt, so a host can refresh cached lookups
     public event Action? ModulesUpdated;
 
     // MODULES AND EMITTERS
@@ -200,7 +237,6 @@ public sealed class ParticleSimulation : IDisposable
 
     public ParticleSimEmitter GetEmitter(int index) => _emitters[index];
 
-    // First active module of the given type, or null.
     public T? TryGetModule<T>() where T : ParticleSimModule
     {
         for (int i = 0; i < _ordered.Count; i++)
@@ -223,8 +259,8 @@ public sealed class ParticleSimulation : IDisposable
         _ordered.AddRange(_modules);
         _ordered.Sort(CompareModules);
 
-        // Single-instance modules: the first one in pipeline order wins and the rest go inactive rather
-        // than silently fighting it (two integrators would each move the particle by a full step).
+        // single-instance modules, first in pipeline order wins and the rest go inactive
+        // two integrators would each move the particle a full step
         var singletons = new HashSet<Type>();
         for (int i = 0; i < _ordered.Count; i++)
         {
@@ -233,8 +269,8 @@ public sealed class ParticleSimulation : IDisposable
             module.SetActive(active);
         }
 
-        // Walk the pipeline once and record, per module, which of the columns it reads have already
-        // been written this frame. That is what lets appearance modules chain instead of clobber.
+        // record per module which of its read columns are already written this frame, so appearance modules chain
+        // instead of clobber
         var produced = ParticleRenderChannel.None;
         _chunksParallelSafe = true;
         for (int i = 0; i < _ordered.Count; i++)
@@ -248,13 +284,19 @@ public sealed class ParticleSimulation : IDisposable
                 _chunksParallelSafe = false;
         }
 
+        // stable on purpose, List.Sort isnt past 16 entries, cheers .NET, and the newborn pass order is what makes a
+        // velocity initializer then a speed initializer mean v x speed not v -xlinka
         _initOrdered.Clear();
         for (int i = 0; i < _ordered.Count; i++)
         {
-            if (_ordered[i].IsActive)
-                _initOrdered.Add(_ordered[i]);
+            var module = _ordered[i];
+            if (!module.IsActive)
+                continue;
+            int at = _initOrdered.Count;
+            while (at > 0 && _initOrdered[at - 1].InitPriority > module.InitPriority)
+                at--;
+            _initOrdered.Insert(at, module);
         }
-        _initOrdered.Sort(static (a, b) => a.InitPriority.CompareTo(b.InitPriority));
 
         _subEmissionTargets.Clear();
         for (int i = 0; i < _ordered.Count; i++)
@@ -283,7 +325,7 @@ public sealed class ParticleSimulation : IDisposable
 
     // STATE
 
-    // Restart the random stream. Same seed, same effect, on every peer.
+    // same seed, same effect, on every peer
     public void Reseed(int seed)
     {
         _seed = seed;
@@ -292,10 +334,15 @@ public sealed class ParticleSimulation : IDisposable
 
     public int Seed => _seed;
 
-    // Kill every live particle and reset the clock. Modules keep their configuration.
     public void Clear()
     {
         EnsureModuleOrder();
+        // trails a clear leaves fading still belong to the frame a queued rebase was taking them to
+        if (_rebasePending)
+        {
+            _rebasePending = false;
+            ApplyRebase(in _pendingRebase);
+        }
         if (ParticleCount > 0)
             TrimParticles(0);
         Time = 0f;
@@ -304,18 +351,11 @@ public sealed class ParticleSimulation : IDisposable
 
     // SIMULATION
 
-    // Advance the simulation, honouring FixedTimeStep.
-    //
-    // The whole update sits behind the stepping gate. Two things get in through it that the
-    // simulation cannot survive: a Dispose landing mid-step, which empties the module list and every
-    // module's private column while a chunk pass is still indexing them, and two threads stepping the
-    // same simulation at once, which is what a host batch holding the same system twice produces.
-    // Both read as an index off the end of an array, from a thread with no useful stack. The gate is a
-    // single compare-exchange on an uncontended field, so it costs nothing on the path that matters.
-    // -xlinka
+    // gate against a Dispose mid-step and two threads stepping one system, a host batch holding it twice
+    // both turn up as a bastard index off the end of an array from a thread with no useful stack -xlinka
     public void Update(float deltaTime)
     {
-        if (IsDisposed || Volatile.Read(ref _disposing) != 0 || !(deltaTime > 0f))
+        if (IsDisposed || Volatile.Read(ref _disposing) != 0)
             return;
 
         if (Interlocked.CompareExchange(ref _stepping, 1, 0) != 0)
@@ -324,10 +364,20 @@ public sealed class ParticleSimulation : IDisposable
         {
             if (Volatile.Read(ref _disposing) != 0)
                 return;
+            // before anything reads a position, even on an update that runs no step, since the transform it belongs
+            // with is already set
+            if (_rebasePending)
+            {
+                _rebasePending = false;
+                ApplyRebase(in _pendingRebase);
+            }
+            if (!(deltaTime > 0f))
+                return;
 
             float fixedStep = FixedTimeStep;
             if (fixedStep <= 0f)
             {
+                _measureStep = true;
                 Step(deltaTime);
                 return;
             }
@@ -337,14 +387,19 @@ public sealed class ParticleSimulation : IDisposable
             int maxSteps = System.Math.Max(1, MaxSubSteps);
             while (_fixedStepAccumulator >= fixedStep && steps < maxSteps && Volatile.Read(ref _disposing) == 0)
             {
+                // the loops own test one step on, only the updates last sub-step measures bounds
+                _measureStep = !(_fixedStepAccumulator - fixedStep >= fixedStep && steps + 1 < maxSteps);
                 Step(fixedStep);
                 _fixedStepAccumulator -= fixedStep;
                 steps++;
             }
-            // Drop the remainder instead of carrying a debt no future frame can pay off: a machine that
-            // cannot keep up would otherwise spend every frame further behind, at full sub-step cost.
+            // drop the remainder, a machine that can't keep up would fall further behind every frame at full sub-step cost
             if (steps >= maxSteps)
                 _fixedStepAccumulator = 0f;
+            // owners ask once per update, so an update with no step keeps its asks for the next one. dropped, a
+            // 144 Hz frame against a 1/90 step lost 3 asks in 8 -xlinka
+            if (steps == 0)
+                CarryEmission();
         }
         finally
         {
@@ -369,8 +424,11 @@ public sealed class ParticleSimulation : IDisposable
         UpdateLifetimes(deltaTime);
         EmitNewParticles();
 
+        _boundsChunks = 0;
         if (ParticleCount > 0)
             SimulateModules(deltaTime);
+        if (_measureStep || !TrackBounds)
+            MergeBounds();
 
         for (int i = 0; i < _ordered.Count; i++)
         {
@@ -386,44 +444,198 @@ public sealed class ParticleSimulation : IDisposable
     {
         int count = ParticleCount;
         var scheduler = JobScheduler;
+        int chunk = _chunkSize;
         bool parallel = scheduler != null
             && _chunksParallelSafe
             && !ReferenceEquals(scheduler, InlineJobScheduler.Instance)
-            && count >= ParallelThreshold;
+            && count >= System.Math.Min(ParallelThreshold, chunk * 2);
 
+        _passTicks = 0;
         if (!parallel)
         {
+            _boundsChunks = 1;
+            _jobChunk = System.Math.Max(count, 1);
             RunChunk(0, count, deltaTime);
+            Retune(count);
             return;
         }
 
-        // Chunk bounds go through fields and the delegate is built once, rather than closing over the
-        // locals. A closure here would be hoisted to the top of the method by the compiler and
-        // allocated on EVERY step, including the inline path that never reaches the scheduler - 32
-        // bytes a frame for a branch that was not taken, forever, on every particle system in the
-        // world. -xlinka
+        // chunk bounds in fields, delegate built once, a closure here allocates every bloody step even on the inline path -xlinka
         _jobCount = count;
         _jobDelta = deltaTime;
-        int chunks = (count + ParticlesPerChunk - 1) / ParticlesPerChunk;
+        _jobChunk = chunk;
+        int chunks = (count + chunk - 1) / chunk;
+        if (TrackBounds && _chunkBounds.Length < chunks)
+            _chunkBounds = new ChunkBounds[chunks];
+        _boundsChunks = chunks;
         scheduler!.Schedule(_chunkJob, chunks);
+        Retune(count);
+    }
+
+    // the chunk size for the next pass, a power of two from what a particle cost across this one's chunks
+    private void Retune(int count)
+    {
+        if (count < MinParticlesPerChunk)
+            return;
+        double perParticle = Volatile.Read(ref _passTicks) / (double)count;
+        _ticksPerParticle = _ticksPerParticle <= 0 ? perParticle : _ticksPerParticle * 0.8 + perParticle * 0.2;
+        int size = ParticlesPerChunk;
+        while (size > MinParticlesPerChunk && size * _ticksPerParticle > ChunkTargetTicks)
+            size >>= 1;
+        _chunkSize = size;
     }
 
     private void RunChunkJob(int index)
     {
-        int offset = index * ParticlesPerChunk;
-        RunChunk(offset, System.Math.Min(ParticlesPerChunk, _jobCount - offset), _jobDelta);
+        int offset = index * _jobChunk;
+        RunChunk(offset, System.Math.Min(_jobChunk, _jobCount - offset), _jobDelta);
     }
 
     private void RunChunk(int offset, int count, float deltaTime)
     {
         if (count <= 0)
             return;
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         for (int i = 0; i < _ordered.Count; i++)
         {
             var module = _ordered[i];
             if (module.IsActive)
                 module.SimulateChunk(offset, count, deltaTime);
         }
+        // in the chunk's own pass while its positions are still in cache, and on its own thread when parallel
+        if (TrackBounds && _measureStep)
+            MeasureChunk(offset, count);
+        Interlocked.Add(ref _passTicks, System.Diagnostics.Stopwatch.GetTimestamp() - started);
+    }
+
+    // comparisons not MathF.Min or vector min, those carry one NaN particle into the whole fucking box. measured as
+    // fast as either, about 2 to 3 ns a particle
+    private void MeasureChunk(int offset, int count)
+    {
+        var positions = _render.Positions.Slice(offset, count);
+        var sizes = _render.Sizes.Slice(offset, count);
+        float minX = float.PositiveInfinity, minY = float.PositiveInfinity, minZ = float.PositiveInfinity;
+        float maxX = float.NegativeInfinity, maxY = float.NegativeInfinity, maxZ = float.NegativeInfinity;
+        float size = 0f;
+        for (int i = 0; i < positions.Length; i++)
+        {
+            var p = positions[i];
+            if (p.x < minX) minX = p.x;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.y > maxY) maxY = p.y;
+            if (p.z < minZ) minZ = p.z;
+            if (p.z > maxZ) maxZ = p.z;
+            var s = sizes[i];
+            float a = MathF.Abs(s.x), b = MathF.Abs(s.y), c = MathF.Abs(s.z);
+            if (a > size) size = a;
+            if (b > size) size = b;
+            if (c > size) size = c;
+        }
+        _chunkBounds[offset / _jobChunk] = new ChunkBounds
+        {
+            Min = new float3(minX, minY, minZ),
+            Max = new float3(maxX, maxY, maxZ),
+            Size = size,
+            Any = minX <= maxX && minY <= maxY && minZ <= maxZ,
+        };
+    }
+
+    private void MergeBounds()
+    {
+        if (!TrackBounds || _boundsChunks == 0 || ParticleCount == 0)
+        {
+            HasBounds = false;
+            return;
+        }
+        bool any = false;
+        var min = new float3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+        var max = new float3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
+        float size = 0f;
+        for (int i = 0; i < _boundsChunks; i++)
+        {
+            ref var chunk = ref _chunkBounds[i];
+            if (!chunk.Any)
+                continue;
+            any = true;
+            min = new float3(MathF.Min(min.x, chunk.Min.x), MathF.Min(min.y, chunk.Min.y), MathF.Min(min.z, chunk.Min.z));
+            max = new float3(MathF.Max(max.x, chunk.Max.x), MathF.Max(max.y, chunk.Max.y), MathF.Max(max.z, chunk.Max.z));
+            if (chunk.Size > size)
+                size = chunk.Size;
+        }
+        HasBounds = any && float.IsFinite(min.x + min.y + min.z + max.x + max.y + max.z + size);
+        if (!HasBounds)
+            return;
+        var pad = new float3(size, size, size);
+        BoundsMin = min - pad;
+        BoundsMax = max + pad;
+    }
+
+    private bool _rebasePending;
+    private float4x4 _pendingRebase = float4x4.Identity;
+
+    // moves live particles from the old sim space into a new one without moving them in the world. change maps an
+    // old-space point to the new space
+    // runs now, between steps, the owner sets GlobalTransform to match right after -xlinka
+    public void Rebase(in float4x4 change)
+    {
+        if (IsDisposed)
+            return;
+        var spin = new SpinWait();
+        while (Interlocked.CompareExchange(ref _stepping, 1, 0) != 0)
+            spin.SpinOnce();
+        try
+        {
+            if (_rebasePending)
+            {
+                _rebasePending = false;
+                ApplyRebase(in _pendingRebase);
+            }
+            ApplyRebase(in change);
+        }
+        finally
+        {
+            Volatile.Write(ref _stepping, 0);
+        }
+    }
+
+    // same as Rebase but applied by the next Update on whatever thread steps it, so rescaling systems rebase in
+    // parallel, not one by one on the world thread. two queued before an update compose -xlinka
+    public void QueueRebase(in float4x4 change)
+    {
+        if (IsDisposed)
+            return;
+        _pendingRebase = _rebasePending ? change * _pendingRebase : change;
+        _rebasePending = true;
+    }
+
+    private void ApplyRebase(in float4x4 change)
+    {
+        var rebase = new ParticleRebase(change);
+        int count = ParticleCount;
+        rebase.Points(_starting.Positions.Slice(0, count));
+        rebase.Vectors(_starting.Directions.Slice(0, count));
+        rebase.Rotations(_starting.Rotations.Slice(0, count));
+        rebase.Points(_render.Positions.Slice(0, count));
+        rebase.Rotations(_render.Rotations.Slice(0, count));
+        // every module, live or not, an orphaned trail fading out has points and no particle
+        for (int i = 0; i < _modules.Count; i++)
+            _modules[i].RebaseParticles(in rebase);
+        if (!HasBounds)
+            return;
+        // all eight corners, a turned box isnt spanned by its two turned extremes
+        var lo = BoundsMin;
+        var hi = BoundsMax;
+        var min = new float3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+        var max = new float3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
+        for (int corner = 0; corner < 8; corner++)
+        {
+            var p = rebase.Point(new float3((corner & 1) != 0 ? hi.x : lo.x, (corner & 2) != 0 ? hi.y : lo.y, (corner & 4) != 0 ? hi.z : lo.z));
+            min = new float3(MathF.Min(min.x, p.x), MathF.Min(min.y, p.y), MathF.Min(min.z, p.z));
+            max = new float3(MathF.Max(max.x, p.x), MathF.Max(max.y, p.y), MathF.Max(max.z, p.z));
+        }
+        BoundsMin = min;
+        BoundsMax = max;
     }
 
     private void UpdateLifetimes(float deltaTime)
@@ -456,8 +668,7 @@ public sealed class ParticleSimulation : IDisposable
         _dying[_dyingCount++] = index;
     }
 
-    // Build the swap-back move plan once, hand the dying indices to the modules that care (death
-    // sub-emitters read them while they are still valid), then replay the plan across every column.
+    // death sub-emitters read the dying indices before the plan replays, while still valid
     private void CompactDead()
     {
         int count = ParticleCount;
@@ -474,8 +685,6 @@ public sealed class ParticleSimulation : IDisposable
             System.Array.Resize(ref _moves, System.Math.Max(_moves.Length * 2, _dyingCount));
         _moveCount = 0;
 
-        // Fill each hole below the new live count with the last surviving particle, skipping tail
-        // entries that are themselves dying. Ascending holes, descending sources, one pass.
         int tail = _dyingCount - 1;
         int src = count - 1;
         for (int i = 0; i < _dyingCount; i++)
@@ -522,27 +731,65 @@ public sealed class ParticleSimulation : IDisposable
 
     // EMISSION
 
+    // a target that stops stepping, switched off or out of view, keeps no more than one full system of waiting
+    // particles
+    // unbounded, a parent at 6000/s filled 30k in 5 s and a fresh batch got allocated every step -xlinka
     internal void SubmitSubEmission(SubEmissionBatch batch, SubEmissionManager owner)
     {
         lock (_incomingLock)
-            _incoming.Add(new IncomingBatch(batch, owner));
+        {
+            if (!IsDisposed && Volatile.Read(ref _disposing) == 0 && _incomingQueued + batch.Count <= MaxParticleCount)
+            {
+                _incoming.Add(new IncomingBatch(batch, owner));
+                _incomingQueued += batch.Count;
+                return;
+            }
+        }
+        owner.Return(batch);
     }
 
+    private void CarryEmission()
+    {
+        for (int i = 0; i < _emitters.Count; i++)
+        {
+            var emitter = _emitters[i];
+            emitter.Carried = System.Math.Min(MaxParticleCount, emitter.Carried + System.Math.Max(0, emitter.WantsToEmitCount));
+            emitter.WantsToEmitCount = 0;
+        }
+    }
+
+    // asks are consumed here, so the sub-steps of one fixed-step update emit them once, not once each
     private void EmitNewParticles()
     {
         int free = FreeCapacity;
         int emitterCount = _emitters.Count;
 
-        int incomingCount = 0;
-        lock (_incomingLock)
+        if (_emitCounts.Length < emitterCount)
+            _emitCounts = new int[System.Math.Max(emitterCount, 8)];
+        int wanted = 0;
+        for (int i = 0; i < emitterCount; i++)
         {
-            for (int i = 0; i < _incoming.Count; i++)
-                incomingCount += _incoming[i].Batch.Count;
+            var emitter = _emitters[i];
+            int want = System.Math.Max(0, emitter.WantsToEmitCount) + emitter.Carried;
+            emitter.WantsToEmitCount = 0;
+            emitter.Carried = 0;
+            _emitCounts[i] = want;
+            wanted += want;
         }
 
-        int wanted = incomingCount;
-        for (int i = 0; i < emitterCount; i++)
-            wanted += System.Math.Max(0, _emitters[i].WantsToEmitCount);
+        // count and drain from one snapshot. with separate locks a batch from a parent on another thread could land
+        // in between, go uncounted and get dropped, about a fifth of a lifetime sub-emitter's output
+        _incomingScratch.Clear();
+        lock (_incomingLock)
+        {
+            _incomingScratch.AddRange(_incoming);
+            _incoming.Clear();
+            _incomingQueued = 0;
+        }
+        int incomingCount = 0;
+        for (int i = 0; i < _incomingScratch.Count; i++)
+            incomingCount += _incomingScratch[i].Batch.Count;
+        wanted += incomingCount;
 
         if (wanted == 0 || free == 0)
         {
@@ -550,17 +797,13 @@ public sealed class ParticleSimulation : IDisposable
             return;
         }
 
-        // Over budget: everyone gets the same fraction, so one greedy emitter cannot starve the rest.
         float scale = System.Math.Min(1f, free / (float)wanted);
-
-        if (_emitCounts.Length < emitterCount)
-            _emitCounts = new int[System.Math.Max(emitterCount, 8)];
 
         int budget = free;
         int planned = 0;
         for (int i = 0; i < emitterCount; i++)
         {
-            int want = System.Math.Max(0, _emitters[i].WantsToEmitCount);
+            int want = _emitCounts[i];
             int allowed = System.Math.Min(budget, (int)MathF.Round(want * scale));
             _emitCounts[i] = allowed;
             budget -= allowed;
@@ -634,20 +877,14 @@ public sealed class ParticleSimulation : IDisposable
         return written;
     }
 
-    // Pull queued cross-simulation particles in, rebasing them from their source space.
+    // drains the snapshot EmitNewParticles took, whatever is over budget goes back to its owner
     private int DrainIncoming(int budget)
     {
-        lock (_incomingLock)
-        {
-            if (_incoming.Count == 0)
-                return 0;
-            _incomingScratch.Clear();
-            _incomingScratch.AddRange(_incoming);
-            _incoming.Clear();
-        }
+        if (_incomingScratch.Count == 0)
+            return 0;
 
         int written = 0;
-        var toLocal = GlobalTransform.Inverse;
+        var toLocal = _worldToSimulation;
         for (int b = 0; b < _incomingScratch.Count; b++)
         {
             var incoming = _incomingScratch[b];
@@ -656,6 +893,18 @@ public sealed class ParticleSimulation : IDisposable
             if (take > 0)
             {
                 var rebase = toLocal * batch.SourceTransform;
+                // inherited facings and sizes are in parent space too, placeholders like identity and one are left alone
+                var turn = floatQ.Identity;
+                float grow = 1f;
+                if (batch.RotationInherited || batch.SizeInherited)
+                {
+                    rebase.Decompose(out _, out turn, out _);
+                    grow = MathF.Cbrt(MathF.Abs(rebase.Determinant));
+                    if (!float.IsFinite(grow) || grow <= 0f)
+                        grow = 1f;
+                }
+                bool turnRotations = batch.RotationInherited;
+                bool growSizes = batch.SizeInherited && MathF.Abs(grow - 1f) > 1e-6f;
                 int at = ParticleCount;
                 IncreaseCount(take);
 
@@ -670,10 +919,10 @@ public sealed class ParticleSimulation : IDisposable
                 for (int i = 0; i < take; i++)
                 {
                     positions[i] = rebase.MultiplyPoint(source[i].Position);
-                    rotations[i] = source[i].Rotation;
+                    rotations[i] = turnRotations ? (turn * source[i].Rotation).Normalized : source[i].Rotation;
                     directions[i] = rebase.MultiplyVector(source[i].Direction);
                     colors[i] = source[i].Color;
-                    sizes[i] = source[i].Size;
+                    sizes[i] = growSizes ? source[i].Size * grow : source[i].Size;
                     lifetimes[i] = source[i].Lifetime;
                 }
                 FillSeeds(at, take);
@@ -693,13 +942,9 @@ public sealed class ParticleSimulation : IDisposable
             seeds[i] = Random.NextUInt();
     }
 
-    // The first newborn pass runs BEFORE the lifetime state and the render columns are seeded, because
-    // the initializers scale the STARTING columns (size, colour, lifetime, rotation) and everything
-    // seeded here has to read the scaled values. Seeding first left a size initializer with no visible
-    // effect once the built-in envelope was off (particles rendered at the raw 1 m base) and made every
-    // lifetime initializer a no-op: remaining life and the inverted lifetime were cached from the
-    // unscaled base, so particles died on the emitter's default. Nothing in the first pass reads the
-    // render or state columns; the second pass is where private module columns copy from starting.
+    // first newborn pass runs BEFORE lifetime state and render columns are seeded, seeding reads the STARTING columns
+    // the initializers scaled
+    // nothing in the first pass reads render or state columns. dont shuffle it
     private void FinishNewParticles(int index, int count)
     {
         for (int i = 0; i < _initOrdered.Count; i++)
@@ -746,16 +991,8 @@ public sealed class ParticleSimulation : IDisposable
         _render.TrimParticles(newCount);
     }
 
-    // Waits for a step in flight before it frees anything.
-    //
-    // It cannot deadlock against the world thread. The only caller is the component's OnDestroy, which
-    // the world runs in its destruction pass on the world thread. A parallel step is fanned out with
-    // Parallel.For, which does not return until every iteration has returned, so at any instant the
-    // world thread is either inside that call, and therefore not in here, or past it, and therefore no
-    // pool thread is inside a step. The thread spinning below is consequently never the thread holding
-    // the gate. The spin also holds no lock of its own, and a step takes nothing but its own
-    // simulation's incoming lock and sub-emission pool, neither of which this method touches, so there
-    // is no lock to invert. Worst case it waits out one step. -xlinka
+    // waits out a step in flight before freeing. no deadlock, only caller is OnDestroy on the world thread and
+    // Parallel.For doesnt return until every iteration has, so the spinning thread never holds the gate -xlinka
     public void Dispose()
     {
         if (IsDisposed || Interlocked.Exchange(ref _disposing, 1) != 0)

@@ -7,48 +7,43 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles.Modules;
 
-// How much of a particle's own colour or size a trail takes on.
 public enum TrailInheritance
 {
-    // The trail ignores the particle entirely and uses only what the initializers gave it.
+    // ignores the particle, only what the initializers gave it
     None,
 
-    // Sampled once, at birth. The trail keeps that value even as the particle fades or shrinks.
+    // sampled once at birth, kept as the particle fades or shrinks
     Birth,
 
-    // Sampled as each point is laid, so the trail records the particle's history: the tail keeps the
-    // colour the particle had when it passed through, which is the one that reads as a real trail.
+    // sampled as each point is laid, the tail keeps the colour the particle had when it passed
     Continuous,
 
-    // Sampled every frame and written across every point, so the whole trail changes together. Costs a
-    // pass over the trail's points per frame; use it when the trail has to read as one solid object.
+    // sampled every frame and written to every point, the whole trail changes together. one pass over the points per frame
     WholeTrail,
 }
 
-// How a fractional Ratio picks which particles get a strand.
 public enum StrandDistribution
 {
-    // Independent draw per particle. Correct on average, clumpy in the small numbers.
+    // independent draw per particle, right on average, clumpy at small counts
     Random,
 
-    // Deterministic every-Nth from a carried accumulator. Even, and identical on every peer without
-    // touching the random stream at all.
+    // deterministic every-Nth from an accumulator. even, same on every peer, doesn't touch the random stream
     Regular,
 }
 
-// Per-trail values fixed at birth, before any point is laid. Initializer modules multiply into this.
+// fixed at birth before any point is laid, initializer modules multiply into this
 public struct TrailStrandState
 {
     public colorHDR BaseColor;
     public float BaseWidth;
 
-    // Multiplier on the module's MaxPointAge for this one trail.
+    // multiplier on MaxPointAge for this trail
     public float AgeScale;
 
-    // Index of the particle this trail is following, or -1 once that particle has died.
+    // -1 once the particle died
     public int ParticleIndex;
 
-    // Seconds of death fade left. Only meaningful once ParticleIndex is -1.
+    // seconds of death fade left, only meaningful once ParticleIndex is -1
     public float FadeRemaining;
 }
 
@@ -57,21 +52,6 @@ public interface ITrailStrandInitializer
     void InitializeTrail(ParticleTrailsModule trails, int particleIndex, ref TrailStrandState state);
 }
 
-// Records where particles have been and publishes the history as strands.
-//
-// A trail is a ring of control points laid down behind its particle. The newest point is the TIP and
-// is rewritten to the particle's position every frame, so the trail is glued to the particle instead
-// of stepping along behind it; a new point is committed only once the tip has pulled MinVertexDistance
-// clear of the last committed one, which is what keeps a slow particle from filling its whole ring
-// with points a millimetre apart.
-//
-// Points expire on their own age, independently of the particle - so a long-lived particle still has a
-// short trail if MaxPointAge is short. The oldest point does not pop out when it expires: it is slid
-// along the segment toward its neighbour until it sits exactly on the age cutoff, so the tail recedes
-// smoothly rather than losing a whole segment at a time.
-//
-// When the particle dies the trail can outlive it and fade out in place, which is the difference
-// between a firework that leaves streaks and one that leaves nothing. -xlinka
 public sealed class ParticleTrailsModule : ParticleSimModule
 {
     public const int TrailLimit = 4096;
@@ -80,6 +60,7 @@ public sealed class ParticleTrailsModule : ParticleSimModule
     private readonly TrailPointStore _store = new();
     private readonly ParticleBuffer<int> _slotOf = new();
     private readonly List<ITrailStrandInitializer> _initializers = new();
+    private SizeColorEnvelope? _envelope;
 
     private TrailStrandState[] _states = System.Array.Empty<TrailStrandState>();
     private int[] _active = System.Array.Empty<int>();
@@ -89,35 +70,39 @@ public sealed class ParticleTrailsModule : ParticleSimModule
     private int _configuredPoints;
     private float _distributionAccumulator;
 
-    // Hard ceiling on live trails. Particles past it simply get none.
+    // which space the stored points are in right now, and this step's way into world space
+    private bool _pointsInWorld;
+    private float4x4 _toWorld = float4x4.Identity;
+    private float _worldScale = 1f;
+
+    // particles past this get no trail
     public int MaxTrails = 256;
 
-    // Ring size per trail. The oldest point is overwritten once it is reached.
+    // ring size per trail, oldest point overwritten when full
     public int MaxPointsPerTrail = 48;
 
-    // Metres the tip must pull clear of the last committed point before another is committed.
+    // metres the tip must move from the last committed point before the next is committed
     public float MinVertexDistance = 0.02f;
 
-    // Seconds a point survives after being laid.
+    // seconds a point lives after being laid
     public float MaxPointAge = 0.6f;
 
-    // Fraction of particles that get a trail at all.
+    // fraction of particles that get a trail
     public float Ratio = 1f;
 
     public StrandDistribution Distribution = StrandDistribution.Random;
 
-    // True cuts the trail the instant its particle dies. False lets it linger and fade.
+    // true cuts the trail when its particle dies, false lets it linger and fade
     public bool DieWithParticle;
 
-    // Seconds an orphaned trail takes to fade to nothing. 0 skips the fade and lets the points simply
-    // age out on MaxPointAge, which is the right look for something that leaves a real mark.
+    // seconds an orphaned trail takes to fade out. 0 skips the fade and the points age out on MaxPointAge
     public float DeathFadeTime = 0.25f;
 
     public TrailInheritance ColorInheritance = TrailInheritance.Continuous;
     public TrailInheritance WidthInheritance = TrailInheritance.Birth;
     public ParticleSizeAxis WidthAxis = ParticleSizeAxis.Average;
 
-    // Sampled 0 at the tip (the particle end) to 1 at the far, oldest end.
+    // sampled 0 at the tip, the particle end, 1 at the oldest end
     public FloatCurve? WidthOverTrail;
     public ColorGradient? ColorOverTrail;
 
@@ -129,17 +114,26 @@ public sealed class ParticleTrailsModule : ParticleSimModule
     public float3 AlignmentUp = float3.Up;
     public float TileLength = 1f;
 
-    // Suggested smoothed vertices per control segment. The renderer is free to ignore it.
+    // suggested smoothed vertices per control segment, the renderer can ignore it
     public int Smoothing = 4;
+
+    // points laid in world space even while particles follow the systems slot so moving the system leaves drawn
+    // trails where they are
+    // the outputs InWorld flags which space a frame is in -xlinka
+    public bool RecordInWorld;
+
+    // true = width and colour from what the particle draws at
+    // false = old save rule pre 11-18, bit for bit the particles starting size and colour read before its look
+    // applies -xlinka
+    public bool FollowDrawnLook;
 
     public override ParticleSimPhase Phase => ParticleSimPhase.Output;
 
     public override bool AllowMultipleInstances => false;
 
-    // Everything happens in PostprocessUpdate, which is single threaded by contract.
+    // all work is in PostprocessUpdate, single threaded
     public override void SimulateChunk(int offset, int count, float deltaTime) { }
 
-    // The published frame. Read Strands/Positions/Colors/Widths; see ParticleStrandOutput.
     public ParticleStrandOutput Output { get; } = new();
 
     public int TrailCount => _activeCount;
@@ -152,24 +146,39 @@ public sealed class ParticleTrailsModule : ParticleSimModule
     {
         base.ModulesUpdated();
         _initializers.Clear();
+        _envelope = null;
         for (int i = 0; i < Simulation.ModuleCount; i++)
         {
             var module = Simulation.GetModule(i);
             if (module.IsActive && module is ITrailStrandInitializer initializer)
                 _initializers.Add(initializer);
+            if (module.IsActive && module is SizeColorEnvelope envelope)
+                _envelope = envelope;
         }
     }
 
+    // newborn size and colour for a trail, what itll draw at or the starting values on the old rule. starting size
+    // alone is the 1 m placeholder on an unsized system
+    public float3 BirthSizeOf(int particle)
+        => FollowDrawnLook && _envelope != null ? _envelope.BaseSize(particle) : Simulation.StartingSizes[particle];
+
+    private colorHDR BirthColorOf(int particle)
+        => FollowDrawnLook && _envelope != null ? _envelope.BaseColor(particle) : Simulation.StartingColors[particle];
+
     public override void PrepareUpdate(float deltaTime)
     {
+        _toWorld = Simulation.GlobalTransform;
+        _worldScale = Simulation.SimulationScale;
+        if (RecordInWorld != _pointsInWorld)
+            MovePoints(RecordInWorld);
+
         int trails = System.Math.Clamp(MaxTrails, 1, TrailLimit);
         int points = System.Math.Clamp(MaxPointsPerTrail, 2, PointLimit);
         if (trails == _configuredTrails && points == _configuredPoints)
             return;
 
-        // Reshaping the slab throws every live trail away. There is no honest way to rehome rings of
-        // different lengths mid-flight, and pretending there is would leave points from one trail
-        // showing up in another. -xlinka
+        // reshaping the slab drops every live trail. rings of different lengths cant be rehomed mid flight, points
+        // from one trail end up in another, ffs -xlinka
         _configuredTrails = trails;
         _configuredPoints = points;
         _store.Configure(trails, points);
@@ -202,10 +211,10 @@ public sealed class ParticleTrailsModule : ParticleSimModule
             int particle = index + i;
             ref var state = ref _states[slot];
             state.BaseColor = ColorInheritance == TrailInheritance.Birth
-                ? Simulation.StartingColors[particle]
+                ? BirthColorOf(particle)
                 : colorHDR.White;
             state.BaseWidth = WidthInheritance == TrailInheritance.Birth
-                ? ParticleSizeAxisHelper.Resolve(Simulation.StartingSizes[particle], WidthAxis)
+                ? ParticleSizeAxisHelper.Resolve(BirthSizeOf(particle), WidthAxis)
                 : 1f;
             state.AgeScale = 1f;
             state.FadeRemaining = 0f;
@@ -218,7 +227,49 @@ public sealed class ParticleTrailsModule : ParticleSimModule
             AddActive(slot);
 
             ResolveAppearance(in state, particle, out var color, out float width);
-            _store.Push(slot, Simulation.RenderPositions[particle], color, width, Simulation.Time);
+            _store.Push(slot, TipOf(particle), color, width, Simulation.Time);
+        }
+    }
+
+    // the particle's position and a width in the space the points are kept in
+    private float3 TipOf(int particle)
+    {
+        var position = Simulation.RenderPositions[particle];
+        return _pointsInWorld ? _toWorld.MultiplyPoint(position) : position;
+    }
+
+    private void MovePoints(bool toWorld)
+    {
+        var change = toWorld ? _toWorld : Simulation.WorldToSimulation;
+        float widthScale = toWorld ? _worldScale : (_worldScale > 1e-12f ? 1f / _worldScale : 1f);
+        for (int a = 0; a < _activeCount; a++)
+        {
+            int slot = _active[a];
+            int count = _store.CountOf(slot);
+            for (int i = 0; i < count; i++)
+            {
+                int raw = _store.RawIndex(slot, i);
+                _store.Position(raw) = change.MultiplyPoint(_store.Position(raw));
+                _store.Width(raw) *= widthScale;
+            }
+        }
+        _pointsInWorld = toWorld;
+    }
+
+    // world-space points stay put, sim-space points follow it into the new space
+    public override void RebaseParticles(in ParticleRebase rebase)
+    {
+        if (_pointsInWorld)
+            return;
+        for (int a = 0; a < _activeCount; a++)
+        {
+            int slot = _active[a];
+            int count = _store.CountOf(slot);
+            for (int i = 0; i < count; i++)
+            {
+                int raw = _store.RawIndex(slot, i);
+                _store.Position(raw) = rebase.Point(_store.Position(raw));
+            }
         }
     }
 
@@ -278,7 +329,8 @@ public sealed class ParticleTrailsModule : ParticleSimModule
     public override void PostprocessUpdate(float deltaTime)
     {
         float now = Simulation.Time;
-        float minDistanceSqr = MinVertexDistance * MinVertexDistance;
+        float minDistance = _pointsInWorld ? MinVertexDistance * _worldScale : MinVertexDistance;
+        float minDistanceSqr = minDistance * minDistance;
         float fadeTime = MathF.Max(DeathFadeTime, 0f);
         bool wholeTrail = ColorInheritance == TrailInheritance.WholeTrail
             || WidthInheritance == TrailInheritance.WholeTrail;
@@ -314,7 +366,7 @@ public sealed class ParticleTrailsModule : ParticleSimModule
 
     private void AdvanceTip(int slot, in TrailStrandState state, int particle, float now, float minDistanceSqr, bool wholeTrail)
     {
-        var position = Simulation.RenderPositions[particle];
+        var position = TipOf(particle);
         ResolveAppearance(in state, particle, out var color, out float width);
 
         int count = _store.CountOf(slot);
@@ -325,18 +377,23 @@ public sealed class ParticleTrailsModule : ParticleSimModule
         }
         else if (count == 1)
         {
-            // One point cannot be drawn. Commit the second as soon as the particle has moved at all,
-            // so a trail appears the instant there is something to draw rather than one MinVertexDistance
-            // later.
-            commit = (position - _store.Position(_store.RawIndex(slot, 0))).LengthSquared > 0f;
+            // one point cant be drawn so commit the second as soon as the particle moves at all, not one
+            // MinVertexDistance later
+            int first = _store.RawIndex(slot, 0);
+            commit = (position - _store.Position(first)).LengthSquared > 0f;
+            // laid at birth before the look applied so width and colour are the starting values, 1 m placeholder and
+            // raw colour on an unsized untinted system
+            // take what the particle draws at instead
+            if (FollowDrawnLook)
+            {
+                _store.Width(first) = width;
+                _store.Color(first) = color;
+            }
         }
         else
         {
-            // Measured from where the TIP currently sits, not from where the particle has just moved
-            // to, because committing freezes the tip where it is and pushes a fresh one at the
-            // particle. Testing the particle's new position instead commits a point that is a whole
-            // simulation step short of MinVertexDistance, so a fast particle silently lays its trail
-            // denser than it was told to. -xlinka
+            // from the tip not the particles new position, that one commits a point a whole step short of
+            // MinVertexDistance -xlinka
             commit = (_store.Position(_store.RawIndex(slot, 0)) - _store.Position(_store.RawIndex(slot, 1))).LengthSquared > minDistanceSqr;
         }
 
@@ -385,9 +442,8 @@ public sealed class ParticleTrailsModule : ParticleSimModule
                 continue;
             }
 
-            // The tail point has expired but its neighbour has not, so instead of dropping a whole
-            // segment slide the point along it until it sits exactly on the cutoff. That is the
-            // difference between a tail that recedes and one that flickers.
+            // tail point expired but its neighbour hasnt, slide it along the segment onto the cutoff, dont drop the
+            // segment or the tail flickers like shit
             float t0 = _store.Time(oldest);
             float span = t1 - t0;
             float u = span > 1e-6f ? System.Math.Clamp((cutoff - t0) / span, 0f, 1f) : 1f;
@@ -406,10 +462,11 @@ public sealed class ParticleTrailsModule : ParticleSimModule
     {
         var output = Output;
         output.Begin();
+        output.InWorld = _pointsInWorld;
         output.UVMode = UVMode;
         output.Alignment = Alignment;
-        output.AlignmentUp = AlignmentUp;
-        output.TileLength = MathF.Max(TileLength, 1e-4f);
+        output.AlignmentUp = _pointsInWorld ? WorldDirection(AlignmentUp) : AlignmentUp;
+        output.TileLength = MathF.Max(_pointsInWorld ? TileLength * _worldScale : TileLength, 1e-4f);
         output.Smoothing = System.Math.Clamp(Smoothing, 1, 32);
 
         var widthCurve = WidthOverTrail;
@@ -462,6 +519,13 @@ public sealed class ParticleTrailsModule : ParticleSimModule
         output.Version++;
     }
 
+    private float3 WorldDirection(in float3 direction)
+    {
+        var turned = _toWorld.MultiplyVector(direction);
+        float length = turned.Length;
+        return length > 1e-12f ? turned / length : direction;
+    }
+
     private void ResolveAppearance(in TrailStrandState state, int particle, out colorHDR color, out float width)
     {
         color = state.BaseColor;
@@ -470,6 +534,8 @@ public sealed class ParticleTrailsModule : ParticleSimModule
             color *= Simulation.RenderColors[particle];
         if (WidthInheritance is TrailInheritance.Continuous or TrailInheritance.WholeTrail)
             width *= ParticleSizeAxisHelper.Resolve(Simulation.RenderSizes[particle], WidthAxis);
+        if (_pointsInWorld)
+            width *= _worldScale;
     }
 
     private bool PassesDistribution()
@@ -515,8 +581,6 @@ public sealed class ParticleTrailsModule : ParticleSimModule
     }
 }
 
-// Base for modules that set a trail's birth values. They run when the trail is allocated, not per
-// frame, so stacking a handful of them costs nothing once the particle exists.
 public abstract class TrailStrandInitializer : ParticleSimModule, ITrailStrandInitializer
 {
     public override ParticleSimPhase Phase => ParticleSimPhase.Initializer;
@@ -560,7 +624,7 @@ public sealed class TrailColorRangeInitializer : TrailStrandInitializer
         => state.BaseColor *= Simulation.Random.Range(MinColor, MaxColor);
 }
 
-// Scales how long this one trail's points survive, against the module's MaxPointAge.
+// scales this trail's point lifetime against MaxPointAge
 public sealed class TrailLifetimeConstantInitializer : TrailStrandInitializer
 {
     public float Lifetime = 1f;
@@ -578,8 +642,7 @@ public sealed class TrailLifetimeRangeInitializer : TrailStrandInitializer
         => state.AgeScale *= Simulation.Random.Range(MinLifetime, MaxLifetime);
 }
 
-// Ties trail length to how big the particle is, so a burst of mixed sizes gets proportionate streaks
-// instead of every particle dragging the same tail regardless of scale.
+// trail length follows particle size, mixed sizes get proportionate streaks
 public sealed class TrailLifetimeFromSizeInitializer : TrailStrandInitializer
 {
     public float ReferenceSize = 1f;
@@ -590,7 +653,7 @@ public sealed class TrailLifetimeFromSizeInitializer : TrailStrandInitializer
         float reference = ReferenceSize;
         if (!(MathF.Abs(reference) > 1e-6f))
             return;
-        float size = ParticleSizeAxisHelper.Resolve(Simulation.StartingSizes[particleIndex], Axis);
+        float size = ParticleSizeAxisHelper.Resolve(trails.BirthSizeOf(particleIndex), Axis);
         float scale = size / reference;
         if (float.IsNaN(scale) || float.IsInfinity(scale))
             return;

@@ -1,47 +1,46 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System;
 using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles.Modules;
 
-// Offsets a particle from its own position by an amount that grows with its speed, in the particle's
-// own rotated frame.
-//
-//     renderPosition = position + rotation * clamp(speed * baseOffset, min, max)
-//
-// It is what stops a stretched particle from growing out of its own middle. A smoke puff or a spark
-// that lengthens with speed should stay anchored at its trailing end and extend forwards; without
-// this it grows equally in both directions and the effect appears to slide backwards out of whatever
-// emitted it. Rotating the offset is what keeps that anchor pointing along the particle's facing
-// rather than along the world.
-//
-// ONE MODULE, NO STORED COLUMN. The offset depends on nothing but this frame's velocity and
-// rotation, so a per-particle pivot buffer filled by one pass and applied by another would only ever
-// hold what this single pass computes, at the cost of a column per particle. -xlinka
+// render position is the integrators state, take the old pivot offset off before adding the next or it gets integrated as fucking velocity - xlinka
 public sealed class PivotBySpeed : PositionModuleBase
 {
-    // Direction and scale of the offset, per metre per second of speed. Forward by default, which is
-    // the axis a stretched billboard grows along.
+    private readonly ParticleBuffer<float3> _shown = new();
+
+    // offset per m/s of speed. forward by default, the axis a stretched billboard grows along
     public float3 BaseOffset = float3.Forward;
 
     public float3 ClampMin = new float3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
     public float3 ClampMax = new float3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
 
-    // After the integrator has moved the particle and after any orientation override, because the
-    // offset is expressed in the rotation this frame ended up with.
+    // after the integrator and any orientation override, the offset is in the rotation this frame ended on
     public override ParticleSimPhase Phase => ParticleSimPhase.Output;
     public override ParticleRenderChannel Consumes => ParticleRenderChannel.Position | ParticleRenderChannel.Rotation;
     public override ParticleRenderChannel Produces => ParticleRenderChannel.Position;
+    public override ParticleLookRole LookRole => ParticleLookRole.Pivot;
+
+    public override void InitializeNewParticles(int index, int count)
+        => _shown.IncreaseCount(count).Fill(float3.Zero);
 
     public override void SimulateChunk(int offset, int count, float deltaTime)
     {
         var target = Simulation.RenderPositions.Slice(offset, count);
+        var shown = _shown.Slice(offset, count);
 
-        // No integrator means no velocities, so there is no speed to scale by and the particle stays
-        // exactly where it is.
+        // no integrator, no velocities, so the particle goes back to its real position
         if (PositionModule == null)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                target[i] -= shown[i];
+                shown[i] = float3.Zero;
+            }
             return;
+        }
 
         var rotations = SourceRotations.Slice(offset, count);
         var velocities = PositionModule.Velocities.Slice(offset, count);
@@ -50,11 +49,42 @@ public sealed class PivotBySpeed : PositionModuleBase
         {
             float speed = velocities[i].Length;
             var pivot = new float3(
-                System.Math.Clamp(speed * BaseOffset.x, ClampMin.x, ClampMax.x),
-                System.Math.Clamp(speed * BaseOffset.y, ClampMin.y, ClampMax.y),
-                System.Math.Clamp(speed * BaseOffset.z, ClampMin.z, ClampMax.z));
+                ParticleMath.Clamp(speed * BaseOffset.x, ClampMin.x, ClampMax.x),
+                ParticleMath.Clamp(speed * BaseOffset.y, ClampMin.y, ClampMax.y),
+                ParticleMath.Clamp(speed * BaseOffset.z, ClampMin.z, ClampMax.z));
 
-            target[i] += rotations[i] * pivot;
+            var shift = rotations[i] * pivot;
+            target[i] += shift - shown[i];
+            shown[i] = shift;
         }
+    }
+
+    public override void ParticlesRemoved(ReadOnlySpan<ParticleMove> moves, int newCount)
+        => _shown.ApplyCompaction(moves, newCount);
+
+    // also the switch off path, trim to 0 over live particles, they go back to their unshifted positions
+    public override void TrimParticles(int newCount)
+    {
+        TakeBack(newCount);
+        _shown.TrimParticles(newCount);
+    }
+
+    protected override void OnDispose() => TakeBack(0);
+
+    // the shift is already inside the rebased position, rebase it too so taking it back lands on the real one
+    public override void RebaseParticles(in ParticleRebase rebase) => rebase.Vectors(_shown.Live);
+
+    private void TakeBack(int from)
+    {
+        var simulation = Simulation;
+        if (simulation == null)
+            return;
+        int live = System.Math.Min(_shown.Count, simulation.ParticleCount);
+        if (from >= live)
+            return;
+        var positions = simulation.RenderPositions;
+        var shown = _shown.Live;
+        for (int i = from; i < live; i++)
+            positions[i] -= shown[i];
     }
 }
