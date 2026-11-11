@@ -7,23 +7,27 @@ using System.Threading;
 
 namespace Lumora.Warden;
 
-// The hard permission gate. One per world. It sits below the engine on purpose: the engine takes a
-// dependency on this policy and cannot compile without it, so there is no path that "forgets" to
-// consult the gate. Every decision here is host-authoritative - it reads the world's own authority
-// flag and host-assigned allocation bytes, never a value a client sent. -xlinka
+// host authoritative, worlds authority flag and host assigned allocation bytes, never a client sent value -xlinka
 public sealed class PermissionEngine
 {
     private sealed class Scope : IDisposable
     {
         private readonly IPermissionActor? _previousActor;
         private readonly int _previousBypassDepth;
+        private readonly IPermissionTarget? _previousOwn;
+        private readonly PermissionEngine? _previousOwnEngine;
         private bool _disposed;
 
+        // an actor is set, even a null one, so a component pass around this stops counting as its own upkeep
         public Scope(IPermissionActor? actor, bool systemBypass)
         {
             _previousActor = s_currentActor;
             _previousBypassDepth = s_systemBypassDepth;
+            _previousOwn = s_ownUpkeep;
+            _previousOwnEngine = s_ownUpkeepEngine;
             s_currentActor = actor;
+            s_ownUpkeep = null;
+            s_ownUpkeepEngine = null;
             if (systemBypass)
             {
                 s_systemBypassDepth = _previousBypassDepth + 1;
@@ -39,6 +43,8 @@ public sealed class PermissionEngine
 
             s_currentActor = _previousActor;
             s_systemBypassDepth = _previousBypassDepth;
+            s_ownUpkeep = _previousOwn;
+            s_ownUpkeepEngine = _previousOwnEngine;
             _disposed = true;
         }
     }
@@ -52,7 +58,7 @@ public sealed class PermissionEngine
         public AuthoredContentScope(bool armed)
         {
             _armed = armed;
-            // An unarmed scope does not touch the counter: the inert singleton is shared by every thread.
+            // unarmed scope leaves the counter alone, the inert singleton is shared by every thread
             _previousDepth = armed ? s_authoredContentDepth : 0;
             if (armed)
                 s_authoredContentDepth = _previousDepth + 1;
@@ -70,9 +76,8 @@ public sealed class PermissionEngine
 
     private static readonly AuthoredContentScope s_inertScope = new(armed: false);
 
-    // The compiled capability caps for one role, plus whatever the host's config resolved on top. Built
-    // once per policy change and read by reference afterwards, so the per-domain question costs a
-    // dictionary probe and a field read.
+    // compiled caps for one role plus the host config on top. rebuilt per policy change, so a domain check is a
+    // dictionary probe and a field read
     private readonly struct DomainCaps
     {
         public readonly bool Spawn;
@@ -83,8 +88,13 @@ public sealed class PermissionEngine
         public readonly bool Script;
         public readonly float MinScale;
         public readonly float MaxScale;
+        // one bit per PermissionFeature
+        public readonly ulong Features;
+        public readonly int VoiceCeiling;
+        public readonly string[]? Tools;
 
-        public DomainCaps(bool spawn, bool saveCopy, bool export, bool toolUse, bool touch, bool script, float minScale = 0f, float maxScale = 0f)
+        public DomainCaps(bool spawn, bool saveCopy, bool export, bool toolUse, bool touch, bool script, float minScale = 0f, float maxScale = 0f,
+            ulong features = 0, int voiceCeiling = 0, string[]? tools = null)
         {
             Spawn = spawn;
             SaveCopy = saveCopy;
@@ -94,7 +104,15 @@ public sealed class PermissionEngine
             Script = script;
             MinScale = minScale;
             MaxScale = maxScale;
+            Features = features;
+            VoiceCeiling = voiceCeiling;
+            Tools = tools;
         }
+
+        public DomainCaps WithFeatures(ulong features)
+            => new(Spawn, SaveCopy, Export, ToolUse, Touch, Script, MinScale, MaxScale, features, VoiceCeiling, Tools);
+
+        public bool Has(PermissionFeature feature) => (Features & Bit(feature)) != 0;
 
         public bool Allows(PermissionDomain domain) => domain switch
         {
@@ -107,15 +125,29 @@ public sealed class PermissionEngine
             _ => false
         };
 
-        public DomainCaps With(PermissionRoleCap cap) => new(
-            Resolve(Spawn, cap.Spawn),
-            Resolve(SaveCopy, cap.SaveCopy),
-            Resolve(Export, cap.Export),
-            Resolve(ToolUse, cap.ToolUse),
-            Resolve(Touch, cap.Touch),
-            Resolve(Script, cap.Script),
-            cap.MinScale > 0f ? cap.MinScale : MinScale,
-            cap.MaxScale > 0f ? cap.MaxScale : MaxScale);
+        public DomainCaps With(PermissionRoleCap cap)
+        {
+            ulong features = Features;
+            foreach (var pair in cap.Features)
+            {
+                if (pair.Value == PermissionToggle.Grant)
+                    features |= Bit(pair.Key);
+                else if (pair.Value == PermissionToggle.Deny)
+                    features &= ~Bit(pair.Key);
+            }
+            return new(
+                Resolve(Spawn, cap.Spawn),
+                Resolve(SaveCopy, cap.SaveCopy),
+                Resolve(Export, cap.Export),
+                Resolve(ToolUse, cap.ToolUse),
+                Resolve(Touch, cap.Touch),
+                Resolve(Script, cap.Script),
+                cap.MinScale > 0f ? cap.MinScale : MinScale,
+                cap.MaxScale > 0f ? cap.MaxScale : MaxScale,
+                features,
+                cap.VoiceCeiling > 0 ? cap.VoiceCeiling : VoiceCeiling,
+                cap.Tools ?? Tools);
+        }
 
         private static bool Resolve(bool compiled, PermissionToggle toggle) => toggle switch
         {
@@ -125,26 +157,45 @@ public sealed class PermissionEngine
         };
     }
 
-    // Per thread, read on every gated write and set around every script node call: plain thread statics, a
-    // field read where a ThreadLocal was a lookup. -xlinka
+    private static ulong Bit(PermissionFeature feature) => 1UL << (int)feature;
+
+    private static ulong Bits(params PermissionFeature[] features)
+    {
+        ulong bits = 0;
+        foreach (var feature in features)
+            bits |= Bit(feature);
+        return bits;
+    }
+
+    // read on every gated write, set around every script node call. plain thread statics, a field read instead of a
+    // ThreadLocal lookup -xlinka
     [ThreadStatic] private static IPermissionActor? s_currentActor;
     [ThreadStatic] private static int s_systemBypassDepth;
     [ThreadStatic] private static int s_authoredContentDepth;
     [ThreadStatic] private static int s_quietDepth;
     [ThreadStatic] private static IPermissionTarget? s_upkeepSource;
+    [ThreadStatic] private static IPermissionTarget? s_ownUpkeep;
+    [ThreadStatic] private static PermissionEngine? s_ownUpkeepEngine;
+
+    // the control in use on this thread from EnterControlUse, bound to its own world, never another one on the thread
+    [ThreadStatic] private static PermissionEngine? s_controlEngine;
+    [ThreadStatic] private static IPermissionTarget? s_controlInUse;
+    [ThreadStatic] private static int s_worldControlDepth;
+    [ThreadStatic] private static IPermissionActor? s_controlPresser;
+    [ThreadStatic] private static ControlRefusal s_controlRefusal;
+    // the element being used right now, saved or not, only while it takes input. a disabled or read only one isnt here
+    [ThreadStatic] private static IPermissionTarget? s_controlTouched;
 
     private readonly IPermissionWorldFacts _world;
     private readonly IPermissionIdSpace _ids;
     private readonly List<IPermissionRule> _rules = new();
     private readonly Dictionary<ulong, PermissionRole> _userRoles = new();
 
-    // Distinct denials already logged, so a per-frame denial doesn't spam thousands of identical lines. -xlinka
+    // distinct denials already logged so a per frame denial doesnt spam thousands of identical bloody lines -xlinka
     private readonly HashSet<string> _loggedDenials = new();
 
     // THE HOST'S CONFIG, RESOLVED
-    // Nothing below is read from the data model at request time. ApplyPolicy takes a whole snapshot and
-    // rebuilds these; between snapshots every lookup is a dictionary probe on state the engine owns. That
-    // is what keeps a config that lives in a replicated component off the hot path entirely. -xlinka
+    // never read from the data model at request time, ApplyPolicy rebuilds these from a snapshot -xlinka
     private readonly Dictionary<PermissionRole, DomainCaps> _compiledCaps = new();
     private readonly Dictionary<PermissionRole, DomainCaps> _resolvedCaps = new();
     private readonly Dictionary<string, PermissionRole> _rolesByName = new(StringComparer.OrdinalIgnoreCase);
@@ -154,71 +205,59 @@ public sealed class PermissionEngine
     private PermissionRole? _defaultJoinerRole;
     private WorldMode _mode = WorldMode.Builder;
 
-    // Resolved assignment per live actor, so the common path does not hash identity strings on every
-    // gated write. Dropped wholesale whenever the policy changes; never filled for an actor whose
-    // identity the host has not authored yet, because that answer would be wrong the moment it arrives.
-    private readonly Dictionary<ulong, PermissionRole?> _assignmentCache = new();
+    // THE ROLE ORDER
+    // highest first, host not in it. custom role objects live as long as the host keeps the entry so a held role
+    // stays the same object across config edits -xlinka
+    private readonly List<PermissionRole> _order = new();
+    private readonly Dictionary<string, PermissionRole> _customRoles = new(StringComparer.OrdinalIgnoreCase);
+    private PermissionRole[] _builtInOrder = Array.Empty<PermissionRole>();
+    private PermissionRole[] _frozenOrder = Array.Empty<PermissionRole>();
+
+    // dropped on any policy change. never filled before the host authors the actors identity or its wrong on arrival
+    private readonly Dictionary<ulong, (string Account, PermissionRole? Role)> _assignmentCache = new();
 
     // THE GROUP ROSTER, AS THE HOST FETCHED IT
-    // Account id -> the group service's own rung name, plus the group's ban list. Only the authority
-    // ever fills these (the roster component does the fetching) and nothing that arrives over the wire
-    // can reach them, so a client claiming to be a group moderator claims it to nobody. Empty until the
-    // first fetch lands, which is the fail-closed answer: no members-only door opens and nobody is a
-    // group moderator while we have not heard back. -xlinka
+    // authority fills these, never the wire. empty until the first fetch lands, which is the fail-closed state -xlinka
     private readonly Dictionary<string, string> _groupRoster = new(StringComparer.Ordinal);
     private readonly HashSet<string> _groupBans = new(StringComparer.Ordinal);
 
-    private readonly PermissionLedger _ledger = new();
-
-    // Where denial and refusal messages go. The engine carries no logger of its own.
+    // denial and refusal messages, the engine has no logger of its own
     public Action<string>? Warn { get; set; }
 
-    // Where a peer that keeps tripping the gate gets dealt with. Warden knows nothing about connections;
-    // the adapter wires this to the session.
-    public IPermissionEnforcement? Enforcement { get; set; }
-
-    // Seconds, monotonic. Only the denial ledger reads it. Settable so a test can drive decay without
-    // sleeping.
-    public Func<double>? Clock { get; set; }
-
-    public PermissionLedger Ledger => _ledger;
-
-    // The mode the world was hosted in. Set by ApplyMode; the per-domain ceilings read it.
+    // set by ApplyMode, the per-domain ceilings read it
     public WorldMode Mode => _mode;
 
-    // Owner of the world - full power, not assignable (you can't demote the host).
+    // full power, not assignable, the host can't be demoted
     public PermissionRole HostRole { get; }
-    // Assignable roles, in descending power. Each has preset capabilities over OTHER users' objects
-    // (own objects are always fully editable). The host assigns these per access-class or per-user.
+    // assignable roles in descending power. presets cover OTHER users objects, own objects are always fully editable
+    // host assigns per access class or per user
     public PermissionRole AdminRole { get; }
     public PermissionRole BuilderRole { get; }
     public PermissionRole ModeratorRole { get; }
     public PermissionRole GuestRole { get; }
     public PermissionRole SpectatorRole { get; }
-    public IReadOnlyList<PermissionRole> AssignableRoles { get; }
+    // the hosts order, built-ins and its own roles, highest first
+    public IReadOnlyList<PermissionRole> AssignableRoles => _order;
 
     private readonly Dictionary<PermissionAccessClass, PermissionRole> _defaultRoles = new();
 
     private bool _enabled = true;
 
-    // Master switch for permission enforcement. Disabling it makes every Authorize() pass, so it is
-    // HOST-AUTHORITATIVE and FAIL-CLOSED: only the authority may turn enforcement off, and only while
-    // the world context is known. A guest (or any non-authority code path) that tries to clear it is
-    // ignored - enforcement can never be silently killed from a non-host path. Re-enabling is always
-    // allowed (it only tightens). -xlinka
+    // disabling makes every Authorize() pass so only the authority can clear it and only with a known world context
+    // non authority clears get ignored. re-enabling is always allowed -xlinka
     public bool Enabled
     {
         get => _enabled;
         set
         {
-            // Re-enabling always allowed - it can only tighten enforcement.
+            // re-enabling is always allowed, it can only tighten enforcement
             if (value)
             {
                 _enabled = true;
                 return;
             }
 
-            // Disabling requires a known, authoritative context. Fail closed otherwise.
+            // disabling needs a known authoritative context, fail closed otherwise
             if (_world == null || _world.IsDisposed || !_world.IsAuthority)
             {
                 Warn?.Invoke("Refused to disable datamodel permission enforcement: not host-authoritative.");
@@ -231,11 +270,8 @@ public sealed class PermissionEngine
 
     public bool LogDeniedMutations { get; set; } = true;
 
-    // Social/Event lockdown. When set, the authored world is frozen for EVERYONE (including the host
-    // and admins): only a user's OWN runtime objects (avatar, spawned items) may be mutated. World
-    // content is created under the authority id, so no user "owns" it and all editing of it is
-    // denied - there's no role that escapes this and no live toggle. Its grabbable things may still be
-    // picked up and its hinges turned, by the ordinary grab rules. Set from the world mode by ApplyMode.
+    // host and admins included, no live toggle. set by ApplyMode
+    // grabbables and hinges still work by the ordinary grab rules
     public bool SocialLock { get; set; }
 
     public PermissionEngine(IPermissionWorldFacts world, IPermissionIdSpace ids)
@@ -245,30 +281,26 @@ public sealed class PermissionEngine
 
         var all = PermissionAction.All;
         var view = PermissionAction.Read | PermissionAction.CollectionEnumerate;
-        // Builders edit shared content completely, including deleting components and resizing collections.
-        // The person boundary, world freeze and configuration locks still decide which targets they may edit.
-        // -xlinka
+        // person boundary, world freeze and configuration locks still limit which targets -xlinka
         var build = view | PermissionAction.Mutation;
         var moderate = view | PermissionAction.Destroy | PermissionAction.CollectionRemove
             | PermissionAction.CollectionClear;
 
+        // a saved copy of another users unprotected item isnt an edit, a marker or seal still refuses it -xlinka
+        var keep = PermissionAction.SaveCopy;
+
         HostRole = new PermissionRole("Host", all, all);
         AdminRole = new PermissionRole("Admin", all, all);
-        BuilderRole = new PermissionRole("Builder", all, build);
+        BuilderRole = new PermissionRole("Builder", all, build | keep);
         ModeratorRole = new PermissionRole("Moderator", all, moderate);
-        // "User": full control of your OWN objects, view-only on others'. Shown as the normal-member
-        // role (the social/event role set is Moderator / User / Spectator).
-        GuestRole = new PermissionRole("User", all, view);
+        // "User" = full control of OWN objects, view only on others, can save a copy of unprotected ones
+        // the normal member role, social/event set is Moderator / User / Spectator
+        GuestRole = new PermissionRole("User", all, view | keep);
 
-        // Spectator is view-only on OTHER people's things, not on its own. It used to be view/view, which
-        // read as "cannot write anything at all, including the objects it minted itself" - and since Event
-        // worlds default every visitor to Spectator, that meant nobody in an event could stand up their own
-        // per-peer rig: no hand tool, no laser, no touch relay, so no interacting with the authored world
-        // that an event exists to show you. What makes a spectator a spectator is the FOREIGN mask (they
-        // cannot touch the world) and the Spawn domain ceiling (an event forbids bringing items in, and
-        // GrabSpawnerBase reads that ceiling directly), not being unable to author their own body. -xlinka
+        // view only on foreign objects only, Event visitors default to Spectator and need a per peer rig
+        // defined by the FOREIGN mask and Spawn domain ceiling which GrabSpawnerBase reads -xlinka
         SpectatorRole = new PermissionRole("Spectator", all, view);
-        AssignableRoles = new[] { AdminRole, BuilderRole, ModeratorRole, GuestRole, SpectatorRole };
+        _builtInOrder = new[] { AdminRole, BuilderRole, ModeratorRole, GuestRole, SpectatorRole };
 
         _defaultRoles[PermissionAccessClass.Anonymous] = SpectatorRole;
         _defaultRoles[PermissionAccessClass.Visitor] = GuestRole;
@@ -279,26 +311,36 @@ public sealed class PermissionEngine
         foreach (var role in new[] { HostRole, AdminRole, BuilderRole, ModeratorRole, GuestRole, SpectatorRole })
             _rolesByName[role.Name] = role;
 
-        // COMPILED DOMAIN CAPS. These are the floor a missing or nonsense config falls back to, so they
-        // are written tight: a role gets a domain here only if it would be strange for it NOT to have it.
-        // Export is the one that stays off by default even for people who can build, because taking
-        // content off the machine is a different ask from editing it in place. -xlinka
-        // Script runs for every role but Spectator, in every mode. What a person's script may touch is what they may:
-        // the floor and the role keep it to their own things, and it moves no one but its author. -xlinka
-        _compiledCaps[HostRole] = new DomainCaps(true, true, true, true, true, true);
-        _compiledCaps[AdminRole] = new DomainCaps(true, true, true, true, true, true);
-        _compiledCaps[BuilderRole] = new DomainCaps(true, true, true, true, true, true);
-        _compiledCaps[ModeratorRole] = new DomainCaps(true, true, false, true, true, true);
-        _compiledCaps[GuestRole] = new DomainCaps(true, true, false, false, true, true);
-        _compiledCaps[SpectatorRole] = new DomainCaps(false, false, false, false, true, false);
+        // COMPILED DOMAIN CAPS
+        // floor for a missing or nonsense config so its tight. Export stays off even for builders
+        // Script covers graphs riding on a person, their avatar and what they made and wear or hold. on for every
+        // role in every mode, only the host switching it off for a role stops them -xlinka
+        // moderation sits with Co-host and Moderator and nobody below, Ban is Co-host only till the host says otherwise
+        // the everyday switches are on for every role
+        ulong every = ulong.MaxValue;
+        ulong member = Bits(PermissionFeature.SeeRoles, PermissionFeature.JumpToUser, PermissionFeature.SwapAvatar,
+            PermissionFeature.Grab, PermissionFeature.Walk, PermissionFeature.Fly, PermissionFeature.Teleport,
+            PermissionFeature.Noclip, PermissionFeature.GrabWorld, PermissionFeature.CameraFirstPerson,
+            PermissionFeature.CameraThirdPerson, PermissionFeature.CameraGroup, PermissionFeature.CameraStationary,
+            PermissionFeature.CameraManual, PermissionFeature.FrameOthers);
+        // sharing a screen is for everyone who takes part, a viewer only watches
+        ulong sharer = member | Bit(PermissionFeature.ShareScreen);
+        ulong moderator = sharer | Bits(PermissionFeature.Kick, PermissionFeature.Silence, PermissionFeature.Respawn,
+            PermissionFeature.AssignRoles);
+        _compiledCaps[HostRole] = new DomainCaps(true, true, true, true, true, true, features: every);
+        _compiledCaps[AdminRole] = new DomainCaps(true, true, true, true, true, true, features: every);
+        _compiledCaps[BuilderRole] = new DomainCaps(true, true, true, true, true, true, features: sharer);
+        // self scale range per role, a host's per-role entry still overrides it. spectators keep their size
+        _compiledCaps[ModeratorRole] = new DomainCaps(true, true, false, true, true, true, 0.05f, 20f, moderator);
+        _compiledCaps[GuestRole] = new DomainCaps(true, true, false, false, true, true, 0.05f, 20f, sharer);
+        _compiledCaps[SpectatorRole] = new DomainCaps(false, false, false, false, true, true, 1f, 1f, member);
 
+        RebuildOrder(null);
         RebuildResolvedCaps();
     }
 
     // CONFIGURATION
-    // One snapshot in, everything rebuilt. Called by the adapter whenever the host's config component
-    // changes; there is no path that reads the data model from inside a decision. A null policy is the
-    // same as an empty one: back to the compiled defaults, never wider. -xlinka
+    // null policy = empty, back to the compiled defaults, never wider -xlinka
     public void ApplyPolicy(PermissionPolicy? policy)
     {
         _assignedByMachine.Clear();
@@ -307,6 +349,9 @@ public sealed class PermissionEngine
         _assignmentCache.Clear();
         _defaultJoinerRole = null;
 
+        // the order first, assignments and caps naming a host made role resolve against it
+        RebuildOrder(policy);
+
         if (policy != null)
         {
             foreach (var assignment in policy.Assignments)
@@ -314,9 +359,10 @@ public sealed class PermissionEngine
                 if (assignment == null || !TryResolveAssignableRole(assignment.RoleName, out var role))
                     continue;
 
+                // a row made for an account is that accounts alone, the machine only keys a row with no account
                 if (!string.IsNullOrEmpty(assignment.AccountKey))
                     _assignedByAccount[assignment.AccountKey!] = role;
-                if (!string.IsNullOrEmpty(assignment.MachineKey))
+                else if (!string.IsNullOrEmpty(assignment.MachineKey))
                     _assignedByMachine[assignment.MachineKey!] = role;
             }
 
@@ -327,16 +373,9 @@ public sealed class PermissionEngine
                 _toggles[cap.RoleName!] = new[] { cap.Spawn, cap.SaveCopy, cap.Export, cap.ToolUse, cap.Touch, cap.Script };
             }
 
-            // A default that names an unknown or non-assignable role is discarded rather than guessed at:
-            // the per-access-class default that the mode baked in is the safe answer.
+            // a default naming an unknown or non assignable role gets binned, the modes per access class default stands
             if (TryResolveAssignableRole(policy.DefaultJoinerRole, out var joinerRole))
                 _defaultJoinerRole = joinerRole;
-
-            _ledger.Settings = policy.Escalation ?? new PermissionEscalationSettings();
-        }
-        else
-        {
-            _ledger.Settings = new PermissionEscalationSettings();
         }
 
         RebuildResolvedCaps(policy);
@@ -348,7 +387,6 @@ public sealed class PermissionEngine
         if (string.IsNullOrWhiteSpace(name) || !_rolesByName.TryGetValue(name!, out var found))
             return false;
 
-        // Host is not assignable. You cannot hand someone the world.
         if (ReferenceEquals(found, HostRole))
             return false;
 
@@ -356,11 +394,135 @@ public sealed class PermissionEngine
         return true;
     }
 
+    // a list missing a built-in puts it back in front of the first built-in that follows it, so a broken save never
+    // drops Co-host to the bottom. ids are unique, Host is never in it -xlinka
+    private void RebuildOrder(PermissionPolicy? policy)
+    {
+        _order.Clear();
+        foreach (var builtIn in _builtInOrder)
+            builtIn.Label = string.Empty;
+
+        var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (policy != null)
+        {
+            foreach (var definition in policy.Roles)
+            {
+                string? id = definition?.Id?.Trim();
+                if (definition == null || string.IsNullOrEmpty(id) || string.Equals(id, HostRole.Name, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                PermissionRole role;
+                if (BuiltIn(id) is { } builtIn)
+                {
+                    role = builtIn;
+                }
+                else
+                {
+                    var actsLike = BuiltIn(definition.ActsLike) ?? GuestRole;
+                    if (!_customRoles.TryGetValue(id!, out role!))
+                    {
+                        role = new PermissionRole(id!, actsLike.AllowedOwnActions, actsLike.AllowedForeignActions);
+                        _customRoles[id!] = role;
+                    }
+                    role.ActsLike = actsLike;
+                    role.AllowedOwnActions = actsLike.AllowedOwnActions;
+                    role.AllowedForeignActions = actsLike.AllowedForeignActions;
+                    keep.Add(id!);
+                }
+                if (_order.Contains(role))
+                    continue;
+                role.Label = definition.Label?.Trim() ?? string.Empty;
+                _order.Add(role);
+            }
+        }
+
+        for (int i = 0; i < _builtInOrder.Length; i++)
+        {
+            var builtIn = _builtInOrder[i];
+            if (_order.Contains(builtIn))
+                continue;
+            int at = _order.Count;
+            for (int next = i + 1; next < _builtInOrder.Length; next++)
+            {
+                int found = _order.IndexOf(_builtInOrder[next]);
+                if (found >= 0)
+                {
+                    at = found;
+                    break;
+                }
+            }
+            _order.Insert(at, builtIn);
+        }
+
+        var gone = new List<string>();
+        foreach (var pair in _customRoles)
+        {
+            if (!keep.Contains(pair.Key))
+                gone.Add(pair.Key);
+        }
+        foreach (var id in gone)
+        {
+            var removed = _customRoles[id];
+            _customRoles.Remove(id);
+            _rolesByName.Remove(id);
+            // a session override or arrival role naming it would keep a role nobody can see, back to the defaults
+            var holders = new List<ulong>();
+            foreach (var pair in _userRoles)
+            {
+                if (ReferenceEquals(pair.Value, removed))
+                    holders.Add(pair.Key);
+            }
+            foreach (var holder in holders)
+                _userRoles.Remove(holder);
+            foreach (var accessClass in new List<PermissionAccessClass>(_defaultRoles.Keys))
+            {
+                if (ReferenceEquals(_defaultRoles[accessClass], removed))
+                    _defaultRoles[accessClass] = SeedRoleFor(_mode, accessClass);
+            }
+        }
+        foreach (var pair in _customRoles)
+            _rolesByName[pair.Key] = pair.Value;
+
+        HostRole.Rank = int.MaxValue;
+        var frozen = new List<PermissionRole>(_order.Count);
+        for (int i = 0; i < _order.Count; i++)
+        {
+            var role = _order[i];
+            role.Rank = _order.Count - i;
+            if (OfferedWhenFrozen(role))
+                frozen.Add(role);
+        }
+        _frozenOrder = frozen.ToArray();
+    }
+
+    // assignable built-ins only, Host never
+    private PermissionRole? BuiltIn(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return null;
+        foreach (var role in _builtInOrder)
+        {
+            if (string.Equals(role.Name, name!.Trim(), StringComparison.OrdinalIgnoreCase))
+                return role;
+        }
+        return null;
+    }
+
+    private bool OfferedWhenFrozen(PermissionRole role)
+        => ReferenceEquals(role.ActsLike, ModeratorRole) || ReferenceEquals(role.ActsLike, GuestRole)
+            || ReferenceEquals(role.ActsLike, SpectatorRole);
+
+    public bool IsBuiltIn(string? name)
+        => string.Equals(name, HostRole.Name, StringComparison.OrdinalIgnoreCase) || BuiltIn(name) != null;
+
     private void RebuildResolvedCaps(PermissionPolicy? policy = null)
     {
         _resolvedCaps.Clear();
         foreach (var pair in _compiledCaps)
             _resolvedCaps[pair.Key] = pair.Value;
+        // a host made role starts from the role it acts like
+        foreach (var custom in _customRoles.Values)
+            _resolvedCaps[custom] = _compiledCaps.TryGetValue(custom.ActsLike, out var start) ? start : default;
 
         if (policy == null)
             return;
@@ -385,14 +547,13 @@ public sealed class PermissionEngine
             ? set[(int)domain]
             : PermissionToggle.Inherit;
 
-    // The mode whose ceilings apply. SocialLock is settable on its own (the world-mode preset is not the
-    // only thing that can freeze a world), so a hand-set lock still pulls the domain ceilings down with
-    // it rather than leaving tools live in a frozen world. -xlinka
+    // mode whose ceilings apply. SocialLock can be set on its own not just by the mode preset
+    // so a hand set lock drops the domain ceilings too and tools dont stay live in a frozen world -xlinka
     private WorldMode EffectiveMode => SocialLock && _mode == WorldMode.Builder ? WorldMode.Social : _mode;
 
-    // Whether a user may use a whole capability domain. THE one place the mode floor lands for domains:
-    // the role's compiled cap and the host's toggle resolve first, and the ceiling is applied after, so a
-    // toggle can only ever restrict below it. Binds every role including the host, by design. -xlinka
+    // THE one place the mode floor lands for domains. role cap and host toggle resolve first and the ceiling goes on
+    // after
+    // so a toggle can only restrict below it. binds every role host included, on purpose -xlinka
     public bool AllowsDomain(IPermissionActor? actor, PermissionDomain domain)
         => AllowsDomainFor(GetRole(actor), domain);
 
@@ -405,8 +566,7 @@ public sealed class PermissionEngine
         return allowed && WorldModePolicy.ModeAllows(EffectiveMode, domain);
     }
 
-    // Bounds a requested uniform scale to the actor's role cap. Bounds at or below zero are inactive,
-    // which is what an unset config reads as.
+    // bounds at or below zero are inactive, that's an unset config
     public float ClampScale(IPermissionActor? actor, float requested)
     {
         if (!Enabled)
@@ -428,7 +588,46 @@ public sealed class PermissionEngine
         return min > 0f || max > 0f;
     }
 
-    // Role a freshly-joined user of the given access class gets (unless overridden).
+    // PER ROLE FEATURES
+    // never opened by turning enforcement off, a switched off gate must not hand a guest the kick -xlinka
+    public bool AllowsFeature(IPermissionActor? actor, PermissionFeature feature)
+        => AllowsFeatureFor(GetRole(actor), feature);
+
+    public bool AllowsFeatureFor(PermissionRole role, PermissionFeature feature)
+        => role != null && CapsFor(role).Has(feature) && WorldModePolicy.ModeAllowsFeature(EffectiveMode, feature);
+
+    // the role switch alone, for a screen showing the hosts choice under a mode that overrules it
+    public bool RoleHasFeature(PermissionRole role, PermissionFeature feature)
+        => role != null && CapsFor(role).Has(feature);
+
+    // zero = no ceiling
+    public int VoiceCeilingFor(IPermissionActor? actor) => CapsFor(GetRole(actor)).VoiceCeiling;
+
+    public int VoiceCeilingOf(PermissionRole role) => role == null ? 0 : CapsFor(role).VoiceCeiling;
+
+    public IReadOnlyList<string>? ToolsOf(PermissionRole role) => role == null ? null : CapsFor(role).Tools;
+
+    // Use tools is the ToolUse domain, this is the roles own list on top. no list = any tool
+    public bool AllowsTool(IPermissionActor? actor, string? toolKind)
+    {
+        var tools = CapsFor(GetRole(actor)).Tools;
+        if (tools == null)
+            return true;
+        if (string.IsNullOrEmpty(toolKind))
+            return false;
+        foreach (var listed in tools)
+        {
+            if (string.Equals(listed, toolKind, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
+    // equal ranks reach each other, the host is above everyone and nobody reaches the host
+    public bool Reaches(PermissionRole actor, PermissionRole target)
+        => actor != null && target != null && !ReferenceEquals(target, HostRole)
+            && (ReferenceEquals(actor, HostRole) || actor.Rank >= target.Rank);
+
     public PermissionRole GetDefaultRole(PermissionAccessClass accessClass)
         => _defaultRoles.TryGetValue(accessClass, out var role) ? role : GuestRole;
 
@@ -439,11 +638,7 @@ public sealed class PermissionEngine
     }
 
     // GROUP ROSTER
-    //
-    // Replaces the whole roster in one call, same shape as ApplyPolicy: the caller hands over a complete
-    // snapshot and this rebuilds from it, so there is no partial state and no path that merges a half
-    // answer into a good one. A failed fetch must therefore NOT call this - the previous roster standing
-    // is the point.
+    // whole snapshot replace. a failed fetch must NOT call this, the previous roster stands
     public void SetGroupRoster(IReadOnlyDictionary<string, string>? members, IReadOnlyCollection<string>? bans)
     {
         _groupRoster.Clear();
@@ -474,9 +669,9 @@ public sealed class PermissionEngine
     public bool IsGroupBanned(string? accountKey)
         => !string.IsNullOrEmpty(accountKey) && _groupBans.Contains(accountKey!);
 
-    // The rung the roster gives this account, or empty. These are the group service's words (Owner,
-    // Admin, Moderator, Builder, Member), never a role of this engine's, and turning one into a world
-    // role is done in exactly one place below.
+    // group rung for this account or empty. these are the group services names Owner, Admin, Moderator, Builder,
+    // Member
+    // not engine roles, mapped to a world role in exactly one place below
     public string GroupRoleOf(string? accountKey)
         => !string.IsNullOrEmpty(accountKey) && _groupRoster.TryGetValue(accountKey!, out var role)
             ? role
@@ -486,17 +681,15 @@ public sealed class PermissionEngine
 
     public int GroupBanCount => _groupBans.Count;
 
-    // The top three rungs of the group service's five rung ladder. Compared by name because the words
-    // are the service's; an unknown rung is not a moderator, which is the safe way for this to be wrong.
+    // top three of the group services five rungs compared by name. an unknown rung isnt a moderator, the safe way to be wrong
     public static bool IsGroupModeratorRank(string? groupRole)
         => string.Equals(groupRole, "Moderator", StringComparison.OrdinalIgnoreCase)
             || string.Equals(groupRole, "Admin", StringComparison.OrdinalIgnoreCase)
             || string.Equals(groupRole, "Owner", StringComparison.OrdinalIgnoreCase);
 
-    // Number of users with an explicit per-user role override.
     public int UserOverrideCount => _userRoles.Count;
 
-    // Persisted assignments the current policy carries, counted by identity key.
+    // persisted assignments in the current policy, counted by identity key
     public int AssignmentCount => _assignedByAccount.Count + _assignedByMachine.Count;
 
     public void ClearUserOverrides()
@@ -507,18 +700,20 @@ public sealed class PermissionEngine
 
     public IDisposable EnterActor(IPermissionActor? actor) => new Scope(actor, systemBypass: false);
 
-    // What EnterActor's scope saves and puts back, for a caller that sets the actor thousands of times a frame
-    // and keeps the saved state itself: a script's node calls. Every SetActor is undone by Restore with the
-    // mark it returned, innermost first. -xlinka
+    // Pair each SetActor with Restore using its returned mark, innermost first. A value type avoids allocations in script calls. - xlinka
     public readonly struct ActorMark
     {
         internal readonly IPermissionActor? Actor;
+        internal readonly IPermissionTarget? OwnUpkeep;
+        internal readonly PermissionEngine? OwnUpkeepEngine;
         internal readonly int Bypass;
 
         internal ActorMark(IPermissionActor? actor, int bypass)
         {
             Actor = actor;
             Bypass = bypass;
+            OwnUpkeep = s_ownUpkeep;
+            OwnUpkeepEngine = s_ownUpkeepEngine;
         }
     }
 
@@ -526,6 +721,8 @@ public sealed class PermissionEngine
     {
         var mark = new ActorMark(s_currentActor, s_systemBypassDepth);
         s_currentActor = actor;
+        s_ownUpkeep = null;
+        s_ownUpkeepEngine = null;
         return mark;
     }
 
@@ -533,19 +730,20 @@ public sealed class PermissionEngine
     {
         s_currentActor = mark.Actor;
         s_systemBypassDepth = mark.Bypass;
+        s_ownUpkeep = mark.OwnUpkeep;
+        s_ownUpkeepEngine = mark.OwnUpkeepEngine;
     }
 
-    // Whether the gate already takes this thread's changes for that actor, with no scope open that lifts it.
+    // true when this thread already acts as that actor with no scope open that lifts the gate
     public static bool IsActingAs(IPermissionActor? actor)
-        => ReferenceEquals(s_currentActor, actor) && s_systemBypassDepth == 0 && s_authoredContentDepth == 0 && s_upkeepSource == null;
+        => ReferenceEquals(s_currentActor, actor) && s_systemBypassDepth == 0 && s_authoredContentDepth == 0 && s_upkeepSource == null
+            && s_worldControlDepth == 0 && s_controlPresser == null && s_ownUpkeep == null;
 
-    // Who this thread is acting for inside an actor scope, or null outside one. A fact for a caller that judges by
-    // the actor's account itself (an item seal), never a decision.
+    // null outside an actor scope. for callers that judge by the actors account themselves, like an item seal, not a
+    // permission decision
     public static IPermissionActor? CurrentActor => s_currentActor;
 
-    // A struct, not an object: hot paths open one of these every frame (each dynamic bone chain, every IK
-    // solve), and the class it replaced was thirty-two bytes of garbage a time across a room of avatars. It
-    // puts back the actor and depth it found; a default one does nothing. -xlinka
+    // Value type for per-frame IK/bone scopes. Restore the prior actor and depth; a default scope does nothing. - xlinka
     public readonly struct BypassScope : IDisposable
     {
         private readonly IPermissionActor? _previousActor;
@@ -575,24 +773,9 @@ public sealed class PermissionEngine
         return scope;
     }
 
-    // A much narrower door than EnterSystemBypass, for the world's OWN authored logic running on the
-    // authority: a button in the world flipping a light it was built alongside. Under the Social/Event
-    // freeze that write is denied like any other edit of world content, which is right for a person and
-    // wrong for the world's own wiring - the freeze exists to stop VISITORS rearranging the place, not to
-    // stop the place from working.
-    //
-    // BOTH ENDS ARE PINNED TO AUTHORED CONTENT, and that is the whole design:
-    //   `source` - the component asking. It must itself be authority-authored, so a visitor who spawns a
-    //              control of their own and pokes it opens nothing. Without this the scope would be a
-    //              door anybody could carry into a frozen world in their pocket.
-    //   target   - what gets written. Must be authority-authored too, so the scope can never reach a
-    //              user's belongings.
-    // Plus: authority only, mutations and reads only, and only for the dynamic extent of the using block.
-    //
-    // Inside it the ACTOR's role is deliberately not the gate - the touching visitor is not the one
-    // making the edit, the world's own wiring is, and it runs on the host either way. The full bypass
-    // skips every one of the checks above, which is why authored controls should reach for this instead.
-    // -xlinka
+    // source and target both authority authored, a visitors spawned control opens nothing
+    // authority only, mutations and reads only, dynamic extent of the using block
+    // authored controls use this not the full bypass -xlinka
     public IDisposable EnterAuthoredContentScope(IPermissionTarget? source)
     {
         if (!_world.IsAuthority || _world.IsDisposed || !IsAuthorityAuthored(source))
@@ -601,19 +784,8 @@ public sealed class PermissionEngine
         return new AuthoredContentScope(armed: true);
     }
 
-    // Shared UI (an inspector, a node browser, their rows and readouts) is built and kept up by the
-    // authority, and it goes on working when somebody picks the panel up or pins it to themselves: the
-    // authority rebuilding the rows of a panel in somebody's hand is the panel keeping itself, not anybody
-    // changing what that person holds. This is the door for exactly that.
-    //
-    // Narrow on purpose, and every limit is load-bearing:
-    //   authority only - a peer's upkeep would arrive at the host as that peer writing into someone else's
-    //                    things, which the host cannot tell from the real thing, so peers never keep shared UI;
-    //   source         - the component doing its own upkeep. Only what sits on its slot or below passes, so an
-    //                    inspector looking at somebody's avatar refreshes its rows and never the avatar;
-    //   the person boundary only - the role, the freeze and everything after them still judge the write;
-    //   never a person's root itself, and only for the dynamic extent of the using block.
-    // Engine code opens it around the upkeep itself; nothing a person does reaches it. -xlinka
+    // never peers, the host cant split that from real writes. skips person boundary only, role and freeze still apply
+    // source = own slot or below only so an inspector on an avatar refreshes rows, never the avatar -xlinka
     public UpkeepScope EnterUpkeepScope(IPermissionTarget? source)
     {
         if (source == null || !_world.IsAuthority || _world.IsDisposed)
@@ -641,18 +813,201 @@ public sealed class PermissionEngine
         }
     }
 
-    // Whether the authority is keeping shared UI that this element is part of, inside an upkeep scope.
+    // Local host upkeep with no actor or control may maintain world-authored parts of a component's own object. Ordinary upkeep excludes user content, other objects and slot placement. - xlinka
+    // IsHostKept fields also permit a direct Write on a world- or host-authored keeper; that narrow branch does not require the object to be unheld. - xlinka
+    // Null clears upkeep. Actor and control scopes clear it and use their own permissions. - xlinka
+    public OwnUpkeepScope EnterOwnUpkeep(IPermissionTarget? component)
+    {
+        var scope = new OwnUpkeepScope(s_ownUpkeep, s_ownUpkeepEngine);
+        s_ownUpkeep = component;
+        s_ownUpkeepEngine = component != null ? this : null;
+        return scope;
+    }
+
+    // a pass running many components one after another saves the keeper once and hands each its turn, two thread
+    // local writes a component not a scope each. the scope this returns puts back what was there before the pass -xlinka
+    public OwnUpkeepScope EnterOwnUpkeepPass() => new OwnUpkeepScope(s_ownUpkeep, s_ownUpkeepEngine);
+
+    public void KeepOwnUpkeep(IPermissionTarget? component)
+    {
+        s_ownUpkeep = component;
+        s_ownUpkeepEngine = component != null ? this : null;
+    }
+
+    public readonly struct OwnUpkeepScope : IDisposable
+    {
+        private readonly IPermissionTarget? _previous;
+        private readonly PermissionEngine? _previousEngine;
+        private readonly bool _open;
+
+        internal OwnUpkeepScope(IPermissionTarget? previous, PermissionEngine? previousEngine)
+        {
+            _previous = previous;
+            _previousEngine = previousEngine;
+            _open = true;
+        }
+
+        public void Dispose()
+        {
+            if (!_open)
+                return;
+            s_ownUpkeep = _previous;
+            s_ownUpkeepEngine = _previousEngine;
+        }
+    }
+
+    private bool IsOwnUpkeep(in PermissionRequest request, IPermissionWorldFacts world)
+    {
+        if (s_ownUpkeep is not { } keeper || !ReferenceEquals(s_ownUpkeepEngine, this) || request.IsNetwork || !world.IsAuthority
+            || request.Actor != null || s_currentActor != null || s_controlInUse != null || s_controlPresser != null || s_worldControlDepth > 0)
+            return false;
+        // a value the host keeps for everyone, written straight onto the keeper by its own pass, a plain write and
+        // nothing more. only on what the world or the host made, one in someones hands still needs its count. a guests
+        // own link is filled from their own machine, the hosts view of its other sessions is none of their business -xlinka
+        if (request.Member is { IsHostKept: true } && request.Action == PermissionAction.Write && ReferenceEquals(request.Parent, keeper)
+            && (IsAuthorityAuthored(keeper) || (world.LocalActor is { } host && OwnsId(host, keeper.Id))))
+            return true;
+        if ((request.Action & ~(PermissionAction.Mutation | PermissionAction.Read | PermissionAction.CollectionEnumerate)) != 0)
+            return false;
+        // own object only and world made only, nothing moved in or out of it
+        var reached = request.Target ?? request.Parent;
+        if (reached == null || reached.IsSlotPlacement)
+            return false;
+        return reached.IsOwnPartOf(keeper) && IsAuthorityAuthored(keeper) && !BelongsToAUser(keeper)
+            && IsAuthorityAuthored(reached) && !BelongsToAUser(reached);
+    }
+
+    // authority upkeep scope open over shared UI this element is part of
     private bool InUpkeepOf(IPermissionTarget? reached)
         => s_upkeepSource is { } source && reached != null && _world.IsAuthority && reached.IsInside(source);
 
-    // Whether the calling thread is inside a scope that opens the gate: a system bypass, an authored
-    // content scope or shared UI upkeep. A script runtime refuses to start a call inside one, or the script
-    // would run with the scope's rights instead of its author's.
-    public static bool IsGateOpenOnThisThread => s_systemBypassDepth > 0 || s_authoredContentDepth > 0 || s_upkeepSource != null;
+    // Saved world controls can use world authority over world content for touch-authorized users, including in frozen worlds; open the extra scope only when ordinary rights do not already suffice. - xlinka
+    // Saved user controls use their present author; unsaved controls or controls whose author left use the presser. Always retain the presser's person-boundary check, including against the author's body and held items. - xlinka
+    // The scope belongs to this world; read Refusal before disposing. usable means the caller says the element currently accepts input and is writable. - xlinka
+    public ControlUseScope EnterControlUse(IPermissionTarget? control, IPermissionActor? user, IPermissionActor? author, bool saved,
+        bool usable = false)
+    {
+        var scope = new ControlUseScope(keepsRefusal: false);
+        s_currentActor = user;
+        s_controlEngine = this;
+        // an unsaved panel already keeps its own hover state in UnderFreePanel and shows no refusals
+        s_controlInUse = saved ? control : null;
+        s_controlTouched = usable ? control : null;
+        s_controlPresser = null;
+        s_worldControlDepth = 0;
+        s_controlRefusal = ControlRefusal.None;
+        // no user given, judge this machines own user
+        var judged = user ?? _world.LocalActor;
+        if (control == null || judged == null || !saved || !Enabled || _world.IsDisposed || judged.IsWorldContent)
+            return scope;
 
-    // Whether anything on the ownership chain reads as a user's: under their root, which covers what
-    // they wear and what they are holding. The authority mints user roots, so authority-authored alone
-    // does not make something the world's.
+        if (IsAuthorityAuthored(control))
+        {
+            if (AllowsDomain(judged, PermissionDomain.Touch)
+                && (SocialLock || !GetRole(judged).Allows(PermissionAction.Mutation, ownsTarget: false)))
+                s_worldControlDepth = 1;
+            return scope;
+        }
+
+        if (author != null && author.Id != judged.Id && !author.IsWorldContent)
+        {
+            s_currentActor = author;
+            s_controlPresser = judged;
+        }
+        return scope;
+    }
+
+    // parts of a control its maker didnt make, a receiver another user put on its slot or a script, run as the user
+    // only. undone on dispose
+    public static ControlUseScope PauseControlUse()
+    {
+        var scope = new ControlUseScope(keepsRefusal: true);
+        if (s_controlPresser != null)
+            s_currentActor = s_controlPresser;
+        s_controlPresser = null;
+        s_worldControlDepth = 0;
+        return scope;
+    }
+
+    public readonly struct ControlUseScope : IDisposable
+    {
+        private readonly IPermissionActor? _actor;
+        private readonly PermissionEngine? _engine;
+        private readonly IPermissionTarget? _control;
+        private readonly IPermissionTarget? _touched;
+        private readonly IPermissionActor? _presser;
+        private readonly int _worldDepth;
+        private readonly ControlRefusal _refusal;
+        private readonly IPermissionTarget? _ownUpkeep;
+        private readonly PermissionEngine? _ownUpkeepEngine;
+        private readonly bool _keepsRefusal;
+        private readonly bool _open;
+
+        // a control in use counts as a user acting, the keeper of a pass around it is cleared for its extent
+        internal ControlUseScope(bool keepsRefusal)
+        {
+            _actor = s_currentActor;
+            _engine = s_controlEngine;
+            _control = s_controlInUse;
+            _touched = s_controlTouched;
+            _presser = s_controlPresser;
+            _worldDepth = s_worldControlDepth;
+            _refusal = s_controlRefusal;
+            _ownUpkeep = s_ownUpkeep;
+            _ownUpkeepEngine = s_ownUpkeepEngine;
+            _keepsRefusal = keepsRefusal;
+            _open = true;
+            s_ownUpkeep = null;
+            s_ownUpkeepEngine = null;
+        }
+
+        // the first write this control was refused, while the scope is open
+        public ControlRefusal Refusal => _open ? s_controlRefusal : ControlRefusal.None;
+
+        public void Dispose()
+        {
+            if (!_open)
+                return;
+            s_currentActor = _actor;
+            s_controlEngine = _engine;
+            s_controlInUse = _control;
+            s_controlTouched = _touched;
+            s_controlPresser = _presser;
+            s_worldControlDepth = _worldDepth;
+            s_ownUpkeep = _ownUpkeep;
+            s_ownUpkeepEngine = _ownUpkeepEngine;
+            if (!_keepsRefusal || _refusal != ControlRefusal.None)
+                s_controlRefusal = _refusal;
+        }
+    }
+
+    private bool UsingControlHere => s_controlInUse != null && ReferenceEquals(s_controlEngine, this);
+
+    private bool InControlInUse(IPermissionTarget? reached)
+        => UsingControlHere && reached != null && reached.IsInside(s_controlInUse!);
+
+    // what a world control in use reaches is the worlds own, minted by the authority. a removal names it by key
+    // and a destroy has taken the slot out of the id table before the registrys last step, which only has the id, ffs
+    private bool ReachesWorldContent(in PermissionRequest request, IPermissionWorldFacts world)
+    {
+        var reached = request.Target ?? request.Parent;
+        if ((request.Action & PermissionAction.CollectionRemove) != 0 && _ids.TryGetElementId(request.Key, out var keyId))
+        {
+            reached = world.FindTarget(keyId);
+            if (reached == null)
+                return _ids.IsAuthority(keyId);
+        }
+        return IsAuthorityAuthored(reached);
+    }
+
+    // script runtime refuses to start a call inside one or the script gets the scopes rights not its authors
+    public static bool IsGateOpenOnThisThread => s_systemBypassDepth > 0 || s_authoredContentDepth > 0 || s_upkeepSource != null
+        || s_worldControlDepth > 0 || s_controlPresser != null;
+
+    // engine work only, authored content, upkeep and controls get judged like anyone else
+    public static bool InSystemBypass => s_systemBypassDepth > 0;
+
+    // authority mints user roots, so authority-authored alone doesn't make it the world's
     private static bool BelongsToAUser(IPermissionTarget? target)
     {
         for (int depth = 0; target != null && depth < 8; depth++)
@@ -664,8 +1019,7 @@ public sealed class PermissionEngine
         return false;
     }
 
-    // Whether this element was minted by the authority, walking the ownership chain the way OwnsIdStrong
-    // does. A user's object never satisfies it, no matter where it is currently parented.
+    // minted by the authority, walks the ownership chain like OwnsIdStrong. a users object never passes wherever its parented
     private bool IsAuthorityAuthored(IPermissionTarget? target)
     {
         for (int depth = 0; target != null && depth < 8; depth++)
@@ -679,24 +1033,22 @@ public sealed class PermissionEngine
         return false;
     }
 
-    // What a world script may do inside an object someone wears or holds: change it and add to it, never take
-    // anything out of it.
+    // what consent opens to a graph. create, move and remove under a user stay that users, whoevers graph asks
+    private const PermissionAction GraphValueWrites = PermissionAction.Write | PermissionAction.ReferenceWrite | PermissionAction.CollectionSet;
+
     private const PermissionAction OwnObjectActions = PermissionAction.Read | PermissionAction.CollectionEnumerate
         | PermissionAction.Write | PermissionAction.ReferenceWrite | PermissionAction.Create
         | PermissionAction.CollectionAdd | PermissionAction.CollectionInsert | PermissionAction.CollectionSet;
 
-    // A world script inside an object someone wears or holds keeps working that object, as it did before it was
-    // picked up or put on: the world-made parts of the nearest object or avatar root that holds both the script
-    // and what it changes. Never that root's own place, transform or parent, never the wearer's body machinery
-    // or anything a person added (none of it the authority's), and nothing outside that root, the user root
-    // above it included. Destroying, copying and exporting stay refused. -xlinka
+    // graph inside something a user wears or holds that isnt theirs, the host maintains its parts. the users own
+    // stuff only changes on their machine
     private bool InOwnWornObject(IPermissionActor actor, IPermissionTarget? reached, PermissionAction action)
     {
-        if (reached == null || (action & ~OwnObjectActions) != 0 || actor.ScriptHome is not { } home || !IsAuthorityAuthored(home))
+        if (reached == null || (action & ~OwnObjectActions) != 0 || actor.ScriptHome is not { } home)
             return false;
         var root = home.SharedObjectRoot(reached);
-        if (root == null || !IsAuthorityAuthored(root) || root.StructuralOwner is not { } wearer
-            || ReferenceEquals(root, wearer.RootElement))
+        if (root == null || root.StructuralOwner is not { } wearer || ReferenceEquals(root, wearer.RootElement)
+            || OwnsIdStrong(wearer, root))
             return false;
         if (ReferenceEquals(reached, root) || ReferenceEquals(reached.OwnershipParent, root))
             return false;
@@ -753,9 +1105,8 @@ public sealed class PermissionEngine
             return HostRole;
         }
 
-        // An explicit assignment - this session's host override, or the persisted one that matched this
-        // user's identity - wins. Then the host's configured joiner default, then the per-access-class
-        // default the mode baked in.
+        // order is explicit assignment, this sessions host override or the persisted one matching the users identity
+        // then the hosts joiner default, then the modes per access class default
         if (TryGetAssignedRole(user, out var assigned))
             return assigned;
 
@@ -765,12 +1116,6 @@ public sealed class PermissionEngine
         return _defaultJoinerRole ?? GetDefaultRole(GetAccessClass(user));
     }
 
-    // A group's own moderators run that group's events. EVENT ONLY: being a moderator of a group is not
-    // being a moderator of somebody's build session, so in Builder and Social worlds a group member gets
-    // the Group class default and nothing more. The role handed out is this world's Moderator, which the
-    // Event role set already offers, so the mode floor is never crossed - there is no path from here to
-    // Builder or Admin. It sits under the assigned-role check on purpose: a host who pinned a role to
-    // this person meant it. -xlinka
     private bool TryGetGroupModeratorRole(IPermissionActor user, out PermissionRole role)
     {
         role = ModeratorRole;
@@ -779,50 +1124,49 @@ public sealed class PermissionEngine
         return IsGroupModeratorRank(GroupRoleOf(user.AccountKey));
     }
 
-    // The role EXPLICITLY pinned to this user, if any. Deliberately does not fall back to any default,
-    // because GetAccessClass is built on top of it and a default that consulted the class would loop.
+    // EXPLICIT assignment only, no default fallback. GetAccessClass is built on this, a default reading the class
+    // would loop, ffs
     private bool TryGetAssignedRole(IPermissionActor user, out PermissionRole role)
     {
-        // The session override is the host reaching in live; it outranks the persisted assignment on
-        // purpose, so "make them a moderator right now" is not undone by what the file says.
+        // live host override outranks the persisted assignment on purpose so a live role change isnt undone by the file
         if (_userRoles.TryGetValue(user.Id, out role!))
             return true;
-
-        if (_assignmentCache.TryGetValue(user.Id, out var cached))
-        {
-            role = cached!;
-            return cached != null;
-        }
 
         var account = user.AccountKey;
         var machine = user.MachineKey;
 
-        PermissionRole? found = null;
-        if (!string.IsNullOrEmpty(account) && _assignedByAccount.TryGetValue(account!, out var byAccount))
-            found = byAccount;
-        else if (!string.IsNullOrEmpty(machine) && _assignedByMachine.TryGetValue(machine!, out var byMachine))
-            found = byMachine;
+        // kept with the account it was read for, a sign in mid session reads again
+        if (_assignmentCache.TryGetValue(user.Id, out var cached)
+            && string.Equals(cached.Account, account ?? string.Empty, StringComparison.Ordinal))
+        {
+            role = cached.Role!;
+            return cached.Role != null;
+        }
 
-        // Only cache once the host has actually authored an identity for this user. Caching "no
-        // assignment" for a user whose MachineID has not synced yet would pin the wrong answer for the
-        // rest of the session. -xlinka
+        // an account goes by its own row only, the machine is for someone with no account, so two accounts on one
+        // machine never borrow each others role -xlinka
+        PermissionRole? found = null;
+        if (!string.IsNullOrEmpty(account))
+        {
+            if (_assignedByAccount.TryGetValue(account!, out var byAccount))
+                found = byAccount;
+        }
+        else if (!string.IsNullOrEmpty(machine) && _assignedByMachine.TryGetValue(machine!, out var byMachine))
+        {
+            found = byMachine;
+        }
+
+        // cache only once the host authored an identity or a no-assignment from before MachineID syncs sticks all
+        // session -xlinka
         if (!string.IsNullOrEmpty(machine))
-            _assignmentCache[user.Id] = found;
+            _assignmentCache[user.Id] = (account ?? string.Empty, found);
 
         role = found!;
         return found != null;
     }
 
-    // Classify a user for default-role purposes. The host is detected from the world's authority flag; an
-    // ASSIGNED user is classified by the tier their role belongs to, which is what finally makes the
-    // Contact/Anonymous defaults reachable instead of dead entries in a table. An unassigned user stays a
-    // Visitor, the conservative answer, exactly as before.
-    //
-    // Group sits between the two: after the host check and the explicit assignment, before the Visitor
-    // fallback. The only thing that puts anyone in it is the roster the HOST fetched, keyed on the account
-    // id the host authored during the handshake. A client sends nothing that can reach either. Until the
-    // first fetch lands the roster is empty and everyone is a Visitor, which is the answer that refuses
-    // rather than the one that lets people in. -xlinka
+    // Group only from the HOST's roster fetch keyed on the host authored account id, client input reaches neither
+    // empty roster before the first fetch = Visitor, which refuses -xlinka
     public PermissionAccessClass GetAccessClass(IPermissionActor? user)
     {
         if (user == null)
@@ -848,15 +1192,16 @@ public sealed class PermissionEngine
         return PermissionAccessClass.Visitor;
     }
 
-    // Which tier a role speaks for. Assigning someone Builder is a statement that they are trusted like a
-    // contact; assigning Spectator is a statement that they are not trusted at all.
     public PermissionAccessClass AccessClassOf(PermissionRole role)
     {
-        if (ReferenceEquals(role, HostRole) || ReferenceEquals(role, AdminRole))
+        if (ReferenceEquals(role, HostRole))
             return PermissionAccessClass.Host;
-        if (ReferenceEquals(role, BuilderRole) || ReferenceEquals(role, ModeratorRole))
+        var kind = role?.ActsLike;
+        if (ReferenceEquals(kind, AdminRole))
+            return PermissionAccessClass.Host;
+        if (ReferenceEquals(kind, BuilderRole) || ReferenceEquals(kind, ModeratorRole))
             return PermissionAccessClass.Contact;
-        if (ReferenceEquals(role, SpectatorRole))
+        if (ReferenceEquals(kind, SpectatorRole))
             return PermissionAccessClass.Anonymous;
         return PermissionAccessClass.Visitor;
     }
@@ -864,23 +1209,17 @@ public sealed class PermissionEngine
     public PermissionRole? FindRole(string? name)
         => !string.IsNullOrWhiteSpace(name) && _rolesByName.TryGetValue(name!, out var role) ? role : null;
 
-    // Roles a host may assign to users in the given mode (the per-mode role set).
     public IReadOnlyList<PermissionRole> AssignableRolesFor(WorldMode mode)
     {
-        // Social + Event are view/interact spaces: only moderation, normal user, and spectator make
-        // sense - no Builder/Admin (there is nothing to build).
+        // Social and Event are view/interact only, roles acting like Moderator User Spectator, no Builder/Admin
         if (mode == WorldMode.Social || mode == WorldMode.Event)
-            return new[] { ModeratorRole, GuestRole, SpectatorRole };
+            return _frozenOrder;
 
-        return AssignableRoles;
+        return _order;
     }
 
-    // The seed the world mode hands one access class, on its own, with no host config on top.
-    //
-    // Split out of ApplyMode because the host's config now overrides these PER CLASS: a row the host
-    // cleared has to go back to exactly the role the mode would have given it, and the only way that
-    // stays true is for both paths to read one table. Answer a new class here or it silently inherits
-    // Visitor's answer. -xlinka
+    // a new access class must go here or it fucking silently inherits Visitors role
+    // rows the host cleared read this table too so each returns to exactly the modes role -xlinka
     public PermissionRole SeedRoleFor(WorldMode mode, PermissionAccessClass accessClass)
     {
         if (accessClass == PermissionAccessClass.Host)
@@ -890,19 +1229,15 @@ public sealed class PermissionEngine
 
         return mode switch
         {
-            // Frozen world; users may still bring/handle their own items (Guest = "User": own objects
-            // fully editable, the world view-only). The SocialLock floor denies any edit of the authored
-            // world for everyone, host included.
             WorldMode.Social => GuestRole,
-            // Strictest: view + interact only, no spawning even of your own items.
+            // strictest, view and interact only, no spawning even your own items
             WorldMode.Event => SpectatorRole,
             _ => BuilderRole
         };
     }
 
-    // Load a mode's preset: the lock floor plus the default role per access class. Baked at host time
-    // from the world mode. The floor value comes from WorldModePolicy so it is defined in exactly one
-    // place.
+    // lock floor plus default role per access class, baked at host time. the floor comes from WorldModePolicy so it's
+    // defined in one place
     public void ApplyMode(WorldMode mode)
     {
         _mode = mode;
@@ -913,6 +1248,14 @@ public sealed class PermissionEngine
         SetDefaultRole(PermissionAccessClass.Contact, SeedRoleFor(mode, PermissionAccessClass.Contact));
         SetDefaultRole(PermissionAccessClass.Group, SeedRoleFor(mode, PermissionAccessClass.Group));
     }
+
+    // reads and enumeration need no actor or role, render hooks read synced lists on threads with no actor context
+    // or a guests hook throws "no actor for datamodel mutation" every bloody frame
+    // Read/Enumerate only, Replicate/Serialize and real mutations still go through ownership -xlinka
+    public const PermissionAction ReadOnlyActions = PermissionAction.Read | PermissionAction.CollectionEnumerate;
+
+    // granted on every path so a caller holding only these doesn't need to build a request at all
+    public static bool OnlyReads(PermissionAction action) => (action & ~ReadOnlyActions) == 0;
 
     public bool Authorize(in PermissionRequest request, out string? reason)
     {
@@ -938,14 +1281,12 @@ public sealed class PermissionEngine
             return true;
         }
 
-        // Pure reads/enumeration never mutate the data model, so they need neither an actor nor a role -
-        // ANYTHING may read, including engine-side render hooks that read synced lists (e.g. a renderer
-        // reading its Materials list) on a thread with no actor context. Without this a guest's render
-        // hook throws "no actor for datamodel mutation" every frame. Scoped tightly to Read/Enumerate so
-        // Replicate/Serialize (network send) and real mutations still go through ownership. -xlinka
-        const PermissionAction readOnlyActions =
-            PermissionAction.Read | PermissionAction.CollectionEnumerate;
-        if ((request.Action & ~readOnlyActions) == 0)
+        if (OnlyReads(request.Action))
+        {
+            return true;
+        }
+
+        if (s_ownUpkeep != null && IsOwnUpkeep(in request, world))
         {
             return true;
         }
@@ -956,7 +1297,7 @@ public sealed class PermissionEngine
         if (actor == null)
         {
             reason = "no actor for datamodel mutation";
-            return Deny(request, reason, PermissionDenialKind.Unclassified);
+            return Deny(request, reason);
         }
 
         foreach (var rule in _rules)
@@ -969,76 +1310,117 @@ public sealed class PermissionEngine
             if (result == PermissionResult.Deny)
             {
                 reason = ruleReason ?? "denied by datamodel permission rule";
-                return Deny(request, reason, PermissionDenialKind.Unclassified);
+                return Deny(request, reason);
             }
         }
 
-        // World scripts act for the world, so ownership and roles have nothing to say about them. The one
-        // question is whether the target is the world's own content and no user is holding or wearing it,
-        // or else a part of the very object the script sits in (InOwnWornObject).
-        // Above the freeze on purpose: the world's authored logic has to keep working in a frozen world,
-        // the same reasoning as EnterAuthoredContentScope. Copy and export are never theirs to ask for.
-        // The slot registry is world content itself, so there the key is what counts: a world script adds
-        // and removes world slots only, never a user's. -xlinka
+        // a marker naming an owner travels with every copy and the copys byte is the copiers. only the named owner
+        // and the host can change, disable or remove it
+        // judged where the change is made -xlinka
+        if (!request.IsNetwork && (request.Action & PermissionAction.Mutation) != 0
+            && NamedMarkerTouched(in request, world) is { } named && !IsKeyOf(actor, named.OwnerKey) && !IsHostUser(actor))
+        {
+            reason = "this protection belongs to whoever it names; only they or the host can change or remove it";
+            return Deny(request, reason);
+        }
+
+        // graphs run on every machine, have no author and write what they reach. the only wall is a users body and
+        // what they hold
+        // changed on their own machine or on the host for a held item that isnt theirs
+        // above the freeze on purpose. no copy or export
+        // one exception, a value write not at root level under a user who consented to the local user, by a graph
+        // wholly the local users own
+        // it continues as the local user, hand, root, role and freeze included. the host sees that users write and
+        // checks the same consent, a world graph never gets here -xlinka
         if (actor.IsWorldContent)
         {
-            const PermissionAction worldScriptActions =
+            const PermissionAction graphActions =
                 PermissionAction.Mutation | PermissionAction.Read | PermissionAction.CollectionEnumerate;
-            var reached = request.Target ?? request.Parent;
-            bool worldKey = !ReferenceEquals(request.Target, world.SlotRegistry)
-                || (request.Action & PermissionAction.Mutation) == 0
-                || (_ids.TryGetElementId(request.Key, out var registryKey) && _ids.IsAuthority(registryKey));
-            if (world.IsAuthority
-                && (request.Action & ~worldScriptActions) == 0
-                && IsAuthorityAuthored(reached)
-                && worldKey
-                && (!BelongsToAUser(reached) || InOwnWornObject(actor, reached, request.Action)))
+            bool ownGraphWithYes = false;
+            if ((request.Action & ~graphActions) == 0)
             {
-                return true;
+                var wearer = PersonReached(in request, world, out bool wornRootLevel, out var reachedThing);
+                if (wearer == null || wearer.Id == world.LocalActor?.Id
+                    || (world.IsAuthority && InOwnWornObject(actor, reachedThing, request.Action)))
+                    return true;
+                ownGraphWithYes = !wornRootLevel && (request.Action & ~(GraphValueWrites | PermissionAction.Read | PermissionAction.CollectionEnumerate)) == 0
+                    && request.Member is not { IsSlotPlacement: true }
+                    && world.LocalActor is { } here && wearer.AllowsEditsBy(here) && actor.IsOwnGraphOf(here);
             }
-            reason = "a world script may only change world content";
-            return Deny(request, reason, PermissionDenialKind.ForeignWrite);
+            if (!ownGraphWithYes)
+            {
+                reason = "a graph changes a person's things only on that person's machine, or with their yes from the machine of whoever they said it to, by that one's own graph";
+                return Deny(request, reason, ControlRefusal.Person);
+            }
+            actor = world.LocalActor!;
         }
 
-        // THE PERSON BOUNDARY. What hangs under somebody's user root is theirs: their body, the avatar they wear, what
-        // they hold. Nobody else changes any of it, whatever their role, the host included, unless that person said
-        // yes to them for this session; the person's own record says so and nothing the asker sends counts. With the
-        // yes, the asker is judged below as the person would be, so a held world prop stays the role's question and
-        // copying stays its own; and never on the person's root itself (where they stand, what it hangs from, its own
-        // components, removing it). Authored grab interactions pass for their protocol fields only, including
-        // grabbable accessories and bone chains; their grab restrictions still apply. Moderation writes the
-        // user record, which is not under the root, and the engine's own work on bodies
-        // (building, respawning, tearing down, the solvers) runs past the gate. Every mode. -xlinka
+        // a users control acting as its maker, the user pressing it still has to pass the person boundary, same check
+        // the host applies to this machines change
+        if (s_controlPresser is { } presser && !request.IsNetwork && UsingControlHere && presser.Id != actor.Id
+            && (request.Action & PermissionAction.Mutation) != 0
+            && PersonReached(in request, world, out bool presserRootLevel, out _) is { } presserReached
+            && presserReached.Id != presser.Id && !presserReached.AllowsEditsBy(presser)
+            && (presserRootLevel || request.Member is not { IsUiState: true }))
+        {
+            reason = "another person's body and what they hold are theirs to change; ask them first";
+            return Deny(request, reason, ControlRefusal.Person);
+        }
+
+        // THE PERSON BOUNDARY. under a user root nobody else changes anything, host included, without session consent
+        // consent lives on the owners record, actor input is ignored. with it the actor is judged as the owner root
+        // included
+        // grab protocol fields pass, restrictions apply. every mode
+        // moderation writes the user record, not under the root. engine body work runs past the gate -xlinka
         var owner = actor;
         bool asPerson = false;
         if ((request.Action & PermissionAction.Mutation) != 0
             && PersonReached(in request, world, out bool rootLevel, out var reachedTarget) is { } person && person.Id != actor.Id)
         {
-            bool consented = person.AllowsEditsBy(actor);
-            if (consented && !rootLevel)
+            if (person.AllowsEditsBy(actor))
             {
                 owner = person;
-                // Their own things answer as they would, their role included; something they only hold stays the
-                // actor's role's question, or a yes would hand out whatever the person happens to carry.
+                // own items check as the user role included. held only items stay on the actors role or consent would
+                // grant whatever the holder carries
                 asPerson = reachedTarget == null || !reachedTarget.IsCarriedBy(person) || OwnsIdStrong(person, reachedTarget);
             }
             else if (!rootLevel && KeepsSharedUi(in request, reachedTarget))
             {
-                // Pointing at a panel they hold, or the authority keeping it up: past the boundary only, the role
-                // and the freeze below still decide.
+                // pointing at a held panel or authority upkeep only passes the boundary, role and freeze below still decide
             }
-            else if (rootLevel || !IsAllowedGrabWrite(in request, actor, world, out _))
+            else if (rootLevel || !IsAllowedGrabWrite(in request, actor, world))
             {
-                reason = consented
-                    ? "a person's own root is never anyone else's to change, even with their yes"
-                    : "another person's body and what they hold are theirs to change; ask them first";
-                // Whatever moved into or out of their hands while the write was on the wire was not aimed at them.
-                return Deny(request, reason, request.IsNetwork && reachedTarget?.ChangedHandsRecently == true
-                    ? PermissionDenialKind.StaleView
-                    : (request.Action & RemovalActions) != 0
-                        ? PermissionDenialKind.Ownership
-                        : PermissionDenialKind.ForeignWrite);
+                reason = "another person's body and what they hold are theirs to change; ask them first";
+                return Deny(request, reason, ControlRefusal.Person);
             }
+        }
+
+        // hover, press, scroll and view state on an open panel or the control in use belongs to the control, whoever
+        // holds or spawned the panel
+        // the role check would refuse it for a plain user, control looks fucking dead
+        if (request.Member is { IsUiState: true } && (request.Action & PermissionAction.Mutation) != 0
+            && (UnderFreePanel(request.Target ?? request.Parent) || (!request.IsNetwork && InControlInUse(request.Target ?? request.Parent))))
+        {
+            return true;
+        }
+
+        // Unsaved runtime world UI lacks saved-control authority. Allow only a local Write to the touched world-authored element's own IsUiState value while it accepts input and the actor may Touch. - xlinka
+        // Exclude user-owned elements, references and lists; the state marker alone grants nothing. - xlinka
+        if (request.Member is { IsUiState: true } && !request.IsNetwork && request.Action == PermissionAction.Write
+            && s_controlTouched is { } touched && ReferenceEquals(s_controlEngine, this) && ReferenceEquals(request.Parent, touched)
+            && IsAuthorityAuthored(touched) && !BelongsToAUser(touched) && AllowsDomain(actor, PermissionDomain.Touch))
+        {
+            return true;
+        }
+
+        // every machine runs the graph and the host cant tell a graphs write from anyone elses. past the person
+        // boundary a remote change stands
+        // roles and freeze get judged where the change is made by an unmodified clients gate, client integrity covers
+        // modified ones
+        // host only and config locked members are refused on the wire before this -xlinka
+        if (request.IsNetwork && (request.Action & PermissionAction.Copy) == 0)
+        {
+            return true;
         }
 
         var role = GetRole(actor);
@@ -1047,23 +1429,15 @@ public sealed class PermissionEngine
         bool ownsTarget = OwnsTarget(owner, request.Target) ||
                           OwnsTarget(owner, request.Parent);
 
-        // Own-byte slot-REGISTRY adds: the flat world slot registry lives in the authority byte with a null
-        // parent, so neither Target (the registry) nor Parent reads as owned - that wrongly denies a guest
-        // REGISTERING its own slot (the per-peer hand tool / laser rig, or spawning its own content). The new
-        // slot's KEY is its id, minted in the creator's own byte, so an add keyed in the actor's byte INTO
-        // THE SLOT REGISTRY is an own-object create and must authorize (locally so the build doesn't throw, and
-        // on the host so it accepts the guest's replicated add).
-        // SCOPED TO THE REGISTRY ON PURPOSE: a per-slot collection (e.g. a slot's component list) has
-        // Parent = its owning slot, so OwnsTarget(Parent) above already answers correctly - attaching a
-        // component to a HOST slot is denied, and to the guest's OWN slot is allowed (the slot is in the guest's
-        // byte). We must NOT relax those here, or a guest could bolt live components onto host geometry. The
-        // registry is the only flat (null-parent) collection a guest legitimately writes; user streams go via
-        // Parent=own-user and users are host-managed. -xlinka
-        //
-        // Removals too: a registry removal keyed in the actor's byte is the actor destroying a slot it
-        // minted. Without this a guest could register its own things and never delete them again, every
-        // destroy of its own slot refused and the local destroy throwing half way. The key is the slot's id,
-        // which a grab never changes, so this is the strong kind of ownership as well. -xlinka
+        // world kit on a users body, the inject copy, stays the worlds whoever wears it
+        // count it as owned and its menu entries press with world rights at whatever the wearer aims them at, ffs -xlinka
+        if (ownsTarget && (request.Action & PermissionAction.Mutation) != 0
+            && (request.Target is { IsWorldGiven: true } || request.Parent is { IsWorldGiven: true }))
+            ownsTarget = false;
+
+        // slot registry has a null parent so an add or remove keyed in the actors byte counts as own object
+        // key = slot id, minted in the creators byte and never changed by a grab, the strong kind of ownership
+        // SCOPED TO THE REGISTRY. relax per slot collections and a guest can bolt live components onto host geometry -xlinka
         bool ownsRegistryKey = ReferenceEquals(request.Target, world.SlotRegistry) &&
             _ids.TryGetElementId(request.Key, out var keyId) &&
             OwnsId(owner, keyId);
@@ -1073,11 +1447,6 @@ public sealed class PermissionEngine
             ownsTarget = true;
         }
 
-        // Taking one's own entry back out of a list: a user counted into a zone's list of who is inside, by its
-        // own machine, has to be able to count itself out again. The entry is the user's own the same strong
-        // way a registry key is, minted in its byte when it was added, and the list keys a removal with the
-        // removed entry's id. Removal alone: putting entries in stays the list owner's and the role's call,
-        // and nobody takes out an entry someone else added. -xlinka
         bool ownsRemovedEntry = !ownsTarget && request.Surface == PermissionSurface.List &&
             (request.Action & PermissionAction.CollectionRemove) != 0 &&
             (request.Action & (PermissionAction.CollectionAdd | PermissionAction.CollectionInsert | PermissionAction.CollectionSet |
@@ -1089,17 +1458,14 @@ public sealed class PermissionEngine
             ownsTarget = true;
         }
 
-        // SAVE-COPY / EXPORT. Neither one changes the world, so they are settled here, before the freeze
-        // (which only speaks about mutations) and before the role check (whose foreign masks are only one
-        // of the three things a copy has to satisfy). A request that carries nothing else is finished
-        // either way; a request that carries copy bits alongside real mutations falls through so the rest
-        // is still judged. -xlinka
+        // SAVE-COPY / EXPORT
+        // settled before the freeze and role check. copy bits alongside real mutations fall through to be judged -xlinka
         if ((request.Action & PermissionAction.Copy) != 0)
         {
             if (!AuthorizeCopy(in request, role, actor, out var copyReason))
             {
                 reason = copyReason;
-                return Deny(request, reason!, PermissionDenialKind.ForeignWrite);
+                return Deny(request, reason!);
             }
 
             if ((request.Action & ~PermissionAction.Copy) == 0)
@@ -1108,11 +1474,7 @@ public sealed class PermissionEngine
             }
         }
 
-        // The world's own authored logic, running on the authority against authority-authored content.
-        // Narrow on purpose - see EnterAuthoredContentScope. Sits here, above the freeze, because the
-        // freeze is the only gate it is meant to lift: everything before this point (system bypass, actor
-        // resolution, registered rules) has already run, and nothing after it is skipped for a target this
-        // scope does not cover.
+        // above the freeze on purpose, the freeze is the only gate this scope lifts. see EnterAuthoredContentScope
         if (s_authoredContentDepth > 0
             && world.IsAuthority
             && (request.Action & ~(PermissionAction.Mutation | PermissionAction.Read | PermissionAction.CollectionEnumerate)) == 0
@@ -1121,67 +1483,59 @@ public sealed class PermissionEngine
             return true;
         }
 
-        // Owned only by holding it: a held foreign object rides under the holder's root, and so does
-        // everything it carries along, and OwnsTarget reads all of that as ownership. Worked out once for
-        // the freeze and for the role question below. -xlinka
-        bool carriedOnly = ownsTarget && (request.Action & PermissionAction.Mutation) != 0
-            && IsCarriedOnly(in request, owner, ownsRegistryKey || ownsRemovedEntry);
-
-        // Social/Event floor: the authored world is frozen for EVERYONE incl. the host. Only a user's
-        // own runtime objects may be mutated; world content (authority-owned) is foreign to all and
-        // denied regardless of role, held or not. This is the unbypassable lock - no role escapes it, no
-        // live toggle. Authored grab interactions use the same rules as an open world, including a wearable
-        // that permits other users to grab it. Every other edit of world content stays frozen. -xlinka
-        if (SocialLock && (!ownsTarget || carriedOnly) && (request.Action & PermissionAction.Mutation) != 0)
-        {
-            if (IsAllowedGrabWrite(in request, actor, world, out _))
-            {
-                return true;
-            }
-            // Taking away what someone brought goes on to the role, which only a moderator's and up allows.
-            if (!IsItemRemoval(in request, actor, world))
-            {
-                reason = "editing is disabled in this world (social)";
-                return Deny(request, reason, PermissionDenialKind.LockedWorld);
-            }
-        }
-
-        // Grab interactions: a grabbable object opts into being picked up + moved by ANY user - that's an
-        // interaction, not an ownership edit. Allow the grab-state refs (who holds it / its restore-parent)
-        // and the reparent+pose, but ONLY for the user who is actually holding the thing. The host still
-        // owns the object and arbitrates the authoritative holder. Ordinary edits to the object stay owner-gated
-        // by the role check below. -xlinka
-        if (IsAllowedGrabWrite(in request, actor, world, out bool grabTraffic))
+        // a world control in use on any machine, what it changes in the worlds own content isnt an edit, freeze and
+        // role included. see EnterControlUse
+        if (s_worldControlDepth > 0 && !request.IsNetwork && UsingControlHere
+            && (request.Action & ~(PermissionAction.Mutation | PermissionAction.Read | PermissionAction.CollectionEnumerate)) == 0
+            && ReachesWorldContent(in request, world))
         {
             return true;
         }
 
-        // A held foreign object rides under the holder's root, and OwnsTarget reads that as ownership - so
-        // without this, picking something up would hand you full edit rights over it for as long as you
-        // held it (retune its throw limits, swap its material, rewrite its components). Everything a grab
-        // legitimately writes was already allowed above, so anything still arriving here is an ordinary
-        // edit of someone else's property and must answer the role's FOREIGN question. That goes for what
-        // the held object carries along too, its child slots included. Strips only the grab-flip: real
-        // per-byte ownership still reads as owned, so your own equipment is untouched, and a role that may
-        // edit foreign objects anyway (host, admin, builder) still can. -xlinka
+        // owned only by holding, a held foreign object and everything it carries sit under the holders root and
+        // OwnsTarget reads that as ownership
+        // computed once for the freeze and the role check below -xlinka
+        bool carriedOnly = ownsTarget && (request.Action & PermissionAction.Mutation) != 0
+            && IsCarriedOnly(in request, owner, ownsRegistryKey || ownsRemovedEntry);
+
+        if ((request.Action & PermissionAction.Mutation) != 0 && IsFreeRemoval(in request, world))
+        {
+            return true;
+        }
+
+        if (SocialLock && (!ownsTarget || carriedOnly) && (request.Action & PermissionAction.Mutation) != 0)
+        {
+            if (IsAllowedGrabWrite(in request, actor, world))
+            {
+                return true;
+            }
+            if (!IsItemRemoval(in request, actor, world))
+            {
+                reason = "editing is disabled in this world (social)";
+                return Deny(request, reason);
+            }
+        }
+
+        if (IsAllowedGrabWrite(in request, actor, world))
+        {
+            return true;
+        }
+
+        // held foreign object rides under the holders root and OwnsTarget reads that as ownership, roles foreign
+        // check
+        // child slots too. only strips the grab flip, per byte ownership still reads as owned -xlinka
         if (carriedOnly)
         {
             ownsTarget = false;
             if (!role.Allows(question, ownsTarget))
             {
                 reason = "editing a held object requires ownership, not just holding it";
-                return Deny(request, reason, PermissionDenialKind.ForeignWrite);
+                return Deny(request, reason);
             }
         }
 
-        // Destroying / removing / clearing an object you only "own" because you are holding it is forbidden. A
-        // grab parents the object under the grabber and flips the structural owner, which OwnsTarget reads as
-        // ownership - that would let a client destroy host content on the next batch.
-        // Destructive ops therefore require REAL per-byte ownership, not the structural signal. This only ever
-        // removes authority that came from the grab-flip: if the actor really owns it (own-byte equipment)
-        // strong ownership holds and this is a no-op; if they don't own it at all the role check below already
-        // denies. The grab interaction (move / reparent / pose / grab-state) was allowed above and never
-        // reaches here. Holding conveys no destroy authority. -xlinka
+        // needs REAL per byte ownership. a grab flips the structural owner which OwnsTarget reads as ownership
+        // so a client could fucking destroy host content next batch. own byte equipment still passes -xlinka
         if ((request.Action & DestructiveActions) != 0 && ownsTarget)
         {
             bool ownsTargetStrong = OwnsIdStrong(owner, request.Target) ||
@@ -1189,17 +1543,15 @@ public sealed class PermissionEngine
                                     ownsRegistryKey || ownsRemovedEntry;
             if (!ownsTargetStrong)
             {
-                // Strip the grab-flip signal and ask the role the real question, as if the actor were not
-                // holding it. Denying outright here took away authority the role grants: the host deleting a
-                // component off something in its own hand was refused, then allowed the moment it let go. A
-                // guest holding host content still fails, because its role cannot destroy foreign objects.
-                // Acting on a person's yes, the question is the person's: what they may take out of their own
-                // body. Never more than that, and nothing they only hold gets this far. -xlinka
+                // strip the grab flip, judge the role as if not held, denying outright refuses the host removing from
+                // its held item
+                // guest holding host content still fails on role. on consent judged as that users body removal, no
+                // held items -xlinka
                 ownsTarget = false;
                 if (!personRole.Allows(question, ownsTarget))
                 {
                     reason = "destroying a held object requires ownership, not just holding it";
-                    return Deny(request, reason, PermissionDenialKind.Ownership);
+                    return Deny(request, reason);
                 }
                 if (asPerson)
                     return true;
@@ -1212,23 +1564,7 @@ public sealed class PermissionEngine
         }
 
         reason = $"role '{role.Name}' cannot perform {request.Action} on {request.Surface}";
-        return Deny(request, reason, grabTraffic
-            ? PermissionDenialKind.GrabContention
-            : ClassifyDenial(in request, world));
-    }
-
-    // What a refused write was reaching for, for the escalation ledger's weighting. Destroying or
-    // unregistering something you do not own is a decision; a plain field write on someone else's object
-    // is what a stale client does by accident. -xlinka
-    private static PermissionDenialKind ClassifyDenial(in PermissionRequest request, IPermissionWorldFacts world)
-    {
-        if (ReferenceEquals(request.Target, world.SlotRegistry) || ReferenceEquals(request.Parent, world.SlotRegistry))
-            return PermissionDenialKind.Ownership;
-
-        if ((request.Action & DestructiveActions) != 0)
-            return PermissionDenialKind.Ownership;
-
-        return PermissionDenialKind.ForeignWrite;
+        return Deny(request, reason);
     }
 
     public void Assert(in PermissionRequest request)
@@ -1239,8 +1575,7 @@ public sealed class PermissionEngine
         }
     }
 
-    // Authorize's answer, asked without acting on it: nothing logged, nothing counted. For an offer drawn
-    // before anyone presses it.
+    // Authorizes result with no side effects, nothing logged nothing counted
     public bool Allows(in PermissionRequest request)
     {
         s_quietDepth++;
@@ -1254,17 +1589,21 @@ public sealed class PermissionEngine
         }
     }
 
-    // The same, as the request's actor stands with no bypass or authored scope open on this thread. For a
-    // caller already running as the system that has to know whether the person it is acting for could do
-    // the thing themselves. It can only ever say less than Authorize does. -xlinka
+    // no bypass or authored scope open on this thread. never allows more than Authorize -xlinka
     public bool AllowsUnscoped(in PermissionRequest request)
     {
         int bypass = s_systemBypassDepth;
         int authored = s_authoredContentDepth;
         var upkeep = s_upkeepSource;
+        int worldControl = s_worldControlDepth;
+        var ownUpkeep = s_ownUpkeep;
+        var ownUpkeepEngine = s_ownUpkeepEngine;
         s_systemBypassDepth = 0;
         s_authoredContentDepth = 0;
         s_upkeepSource = null;
+        s_worldControlDepth = 0;
+        s_ownUpkeep = null;
+        s_ownUpkeepEngine = null;
         try
         {
             return Allows(in request);
@@ -1274,10 +1613,13 @@ public sealed class PermissionEngine
             s_systemBypassDepth = bypass;
             s_authoredContentDepth = authored;
             s_upkeepSource = upkeep;
+            s_worldControlDepth = worldControl;
+            s_ownUpkeep = ownUpkeep;
+            s_ownUpkeepEngine = ownUpkeepEngine;
         }
     }
 
-    private bool Deny(in PermissionRequest request, string reason, PermissionDenialKind kind)
+    private bool Deny(in PermissionRequest request, string reason, ControlRefusal kind = ControlRefusal.Edit)
     {
         var actor = request.IsNetwork
             ? request.Actor
@@ -1286,13 +1628,22 @@ public sealed class PermissionEngine
         if (s_quietDepth > 0)
             return false;
 
+        // first real refusal while a control is in use, for its users note. hover and press state never count
+        if (UsingControlHere && !request.IsNetwork && s_controlRefusal == ControlRefusal.None
+            && request.Member is not { IsUiState: true })
+        {
+            s_controlRefusal = kind == ControlRefusal.Edit && !AllowsDomain(s_controlPresser ?? actor, PermissionDomain.Touch)
+                ? ControlRefusal.Touch
+                : kind;
+        }
+
         if (LogDeniedMutations)
         {
             var actorName = actor?.DisplayName ?? "none";
             var target = request.Target?.HierarchyPath ?? request.Parent?.HierarchyPath ?? "(unknown)";
 
-            // Log each DISTINCT denial once, not every frame. A driven/own-body write that keeps getting denied
-            // would otherwise spam thousands of identical lines and bury everything else in the console. -xlinka
+            // log each DISTINCT denial once, a driven or own body write denied every frame buries the console in
+            // identical shite -xlinka
             var key = $"{actorName}|{request.Action}|{request.Surface}|{target}|{reason}";
             bool firstTime;
             lock (_loggedDenials)
@@ -1306,106 +1657,26 @@ public sealed class PermissionEngine
                 Warn?.Invoke($"Datamodel permission denied: actor={actorName}, action={request.Action}, surface={request.Surface}, target={target}, reason={reason}");
         }
 
-        // Only a refusal of something that arrived OVER THE WIRE counts against a peer. A local denial is
-        // this machine refusing its own optimistic write, which every client does constantly and honestly.
-        if (request.IsNetwork)
-            ReportDenial(actor, kind, reason);
-
         return false;
     }
 
-    // VIOLATION ESCALATION
-    // Records one refused inbound write against the sender and acts if their score crosses the host's
-    // threshold. Public because refusals that never reach Authorize - a host-only member forged on the
-    // wire, a link claim the arbitration ledger rejected - are exactly the ones worth the most weight, and
-    // the adapter reports them here. -xlinka
-    public void ReportDenial(IPermissionActor? actor, PermissionDenialKind kind, string? reason = null)
-    {
-        if (actor == null || !_world.IsAuthority || _world.IsDisposed)
-            return;
-
-        // Never escalate against the host: it cannot kick itself, and its own denials are the floor doing
-        // its job (a locked world refuses the host too).
-        if (IsHostUser(actor))
-            return;
-
-        var identity = IdentityOf(actor);
-        if (identity == null)
-            return;
-
-        var verdict = _ledger.Record(identity, kind, Now, out double score, out bool warn);
-
-        if (warn)
-        {
-            Warn?.Invoke($"Permission violations from '{actor.DisplayName ?? identity}': score {score:0.0} "
-                + $"({_ledger.CountFor(identity)} refusals, latest {kind}{(reason != null ? ": " + reason : string.Empty)})");
-            Enforcement?.WarnHost(actor, score, $"{_ledger.CountFor(identity)} refused writes, latest {kind}");
-        }
-
-        switch (verdict)
-        {
-            case PermissionViolationResponse.Kick:
-                Warn?.Invoke($"Kicking '{actor.DisplayName ?? identity}': permission violation score {score:0.0} (latest {kind}).");
-                Enforcement?.Kick(actor, $"permission violation score {score:0.0}, latest {kind}");
-                break;
-
-            case PermissionViolationResponse.TempBan:
-                Warn?.Invoke($"Temp-banning '{actor.DisplayName ?? identity}': permission violation score {score:0.0} (latest {kind}).");
-                Enforcement?.TempBan(actor, $"permission violation score {score:0.0}, latest {kind}");
-                break;
-        }
-    }
-
-    // The key a peer's denial score hangs off. Account first so it survives a machine change, machine as
-    // the fallback that always exists. A peer with neither is not tracked - the host authors both, so that
-    // only happens before the handshake finished, and there is nothing to escalate against yet.
-    public static string? IdentityOf(IPermissionActor actor)
-    {
-        var account = actor.AccountKey;
-        if (!string.IsNullOrEmpty(account))
-            return "a:" + account;
-
-        var machine = actor.MachineKey;
-        return string.IsNullOrEmpty(machine) ? null : "m:" + machine;
-    }
-
-    // Seconds on whatever clock the ledger is keeping. Exposed because anything asking the ledger a
-    // question has to ask it on the SAME clock the entries were written on, or a decay computed against
-    // wall time reads every score as zero. -xlinka
-    public double Now => Clock?.Invoke() ?? (Environment.TickCount64 / 1000.0);
-
-    public double DenialScoreOf(IPermissionActor? actor)
-    {
-        if (actor == null)
-            return 0.0;
-        var identity = IdentityOf(actor);
-        return identity == null ? 0.0 : _ledger.ScoreFor(identity, Now);
-    }
-
-    // SAVE-COPY / EXPORT
-    // Three separate questions, all of which have to say yes for someone else's object: the role may copy
-    // at all (its cap plus the mode ceiling), the role may copy things it does not own (the compiled
-    // foreign mask, which an explicit Grant is the only thing that widens), and the object is not marked
-    // against it. Your own object skips all three. -xlinka
     private bool AuthorizeCopy(in PermissionRequest request, PermissionRole role, IPermissionActor actor, out string? reason)
     {
         reason = null;
         var action = request.Action & PermissionAction.Copy;
 
-        // Ownership on the copy path is the allocation byte ONLY. The structural signal flips the moment
-        // anything is parented under the actor's root (a grab, an equip), and "I am holding it" must
-        // never mean "it is mine to copy". A mutation needs the structural signal so you can pose what
-        // you carry; a copy needs nothing of the sort. -xlinka
-        if (OwnsIdStrong(actor, request.Target) || OwnsIdStrong(actor, request.Parent))
+        // Copy ownership uses allocation identity, not parenting/grab/equip ownership. Holding an object never grants copying. - xlinka
+        // Protection markers use their named owner because a copied object's allocation byte belongs to its copier. - xlinka
+        var protection = (request.Target ?? request.Parent)?.CopyProtection;
+        if (protection?.OwnerKey is { Length: > 0 } owner
+                ? IsKeyOf(actor, owner)
+                : OwnsIdStrong(actor, request.Target) || OwnsIdStrong(actor, request.Parent))
             return true;
 
-        // The authority is already holding every byte of this world in its own memory. A marker that
-        // "stopped" the machine serving the world would be theatre, and we do not ship controls that only
-        // look like controls. -xlinka
+        // authority holds every byte of this world in memory, a marker stopping it is pure theatre -xlinka
         if (IsHostUser(actor))
             return true;
 
-        var protection = (request.Target ?? request.Parent)?.CopyProtection;
         if (protection != null)
         {
             if ((action & PermissionAction.SaveCopy) != 0 && protection.BlocksSaveCopy)
@@ -1437,14 +1708,36 @@ public sealed class PermissionEngine
         return true;
     }
 
+    // a file one user hands another. skips the compiled Export mask cos on its defaults nobody could hand a friend
+    // anything
+    // a role the host switched off and the objects marker still refuse. maker and host pass like any copy
+    public bool AllowsHandedFile(IPermissionActor? actor, IPermissionTarget? target, out string? reason)
+    {
+        reason = null;
+        if (!Enabled || actor == null || IsHostUser(actor))
+            return true;
+        var protection = target?.CopyProtection;
+        if (protection?.OwnerKey is { Length: > 0 } owner ? IsKeyOf(actor, owner) : OwnsIdStrong(actor, target))
+            return true;
+        if (protection is { BlocksExport: true })
+        {
+            reason = "this object is marked as not exportable";
+            return false;
+        }
+        var role = GetRole(actor);
+        if (ToggleFor(role, PermissionDomain.Export) != PermissionToggle.Deny)
+            return true;
+        reason = $"role '{role.Name}' cannot export another user's object";
+        return false;
+    }
+
     private bool AllowsForeignCopy(PermissionRole role, PermissionDomain domain, PermissionAction action)
     {
         if (!AllowsDomainFor(role, domain))
             return false;
 
-        // Compiled answer first: only the host tier carries copy rights over other people's objects. An
-        // explicit Grant is what widens it; Inherit leaves it exactly where the compiled cap put it, which
-        // is the whole point of the tri-state.
+        // compiled result first, only the host tier has copy rights over other users objects
+        // explicit Grant widens it, Inherit leaves the compiled cap
         if (role.Allows(action, ownsTarget: false))
             return true;
 
@@ -1471,41 +1764,14 @@ public sealed class PermissionEngine
         return user.IsHost || (_world.IsAuthority && ReferenceEquals(_world.LocalActor, user));
     }
 
-    // Whether this write is a permitted move in the grab protocol. False does NOT mean refused: it means
-    // the grab protocol has nothing to say, and the ordinary ownership/role rules decide. That fall-through
-    // is what keeps host arbitration working - the host handing an object to someone else is not a grab it
-    // is making, it is a decision its role entitles it to. `grabTraffic` reports whether the write was
-    // grab-shaped at all, so a refusal that comes out of the role check downstream can be weighted as
-    // contention rather than as an attack.
-    //
-    // WHO MAY WRITE WHAT:
-    //   HolderRef - who is holding it. Free object: anyone may claim it. Held: only the holder (that is a
-    //               release) unless the object opts into being stolen.
-    //   Transform - the held object's parent and pose. The holder, or - and this is the case that needs
-    //               the batch - the user whose SAME BATCH also claims the holder ref. The authority
-    //               validates every record in a batch before it decodes any of them, so at the moment a
-    //               pickup's reparent is judged, the holder ref still reads pre-grab; without the in-batch
-    //               claim every legitimate pickup would be refused for not already holding the thing it is
-    //               picking up. A claim does NOT buy the transform when the object is held and unstealable,
-    //               or the holder-ref refusal would be worth nothing.
-    //   GrabState - restore-parent and release velocities. Same rule as Transform: this is the hand-off,
-    //               and it belongs to whoever is doing the handing.
-    //   Placing   - once the hand has let go, the releasing user keeps Transform and GrabState while the
-    //               thing it was let go into is still putting it down, and only while nobody holds it.
-    //               The claim is written in the release batch, by the holder, so it can only ever name
-    //               the user who just let go, and the next grab ends it.
-    //
-    // LOCAL WRITES are held to the weaker "held by nobody, or held by you" line. A client authors its own
-    // grab optimistically and in pieces - the release clears the holder ref BEFORE it reparents, so at the
-    // moment of the local reparent nobody holds the object - and the authority re-judges the replicated
-    // records under the full rule anyway. Refusing locally would only break the honest client's own
-    // animation while changing nothing a hostile one can do. -xlinka
-    private static bool IsAllowedGrabWrite(in PermissionRequest request, IPermissionActor actor, IPermissionWorldFacts world, out bool grabTraffic)
+    // false isnt refused, grab protocol has no opinion so ownership/role rules decide
+    // SAME BATCH HolderRef claim buys Transform, GrabState, validated pre-decode, never on a held unstealable object
+    // Placing = releaser keeps Transform and GrabState till the receiver puts it down or a new grab ends it
+    // local writes = weaker check, release clears HolderRef BEFORE reparent, authority re-judges replicated records -xlinka
+    private static bool IsAllowedGrabWrite(in PermissionRequest request, IPermissionActor actor, IPermissionWorldFacts world)
     {
-        grabTraffic = false;
-
-        // Holding takes a hand, and hands hang under a body. An actor with none, a script among them,
-        // gets no grab allowance and answers the ordinary ownership question like any other edit. -xlinka
+        // no root means no hands, an actor without one like a script gets no grab allowance, ordinary ownership
+        // applies -xlinka
         if (actor.RootElement == null)
             return false;
 
@@ -1520,11 +1786,10 @@ public sealed class PermissionEngine
         if (kind == GrabWriteKind.None || !surface.AllowsGrab)
             return false;
 
-        grabTraffic = true;
         var holder = surface.CurrentHolder;
 
-        // Keep a current hold or placement valid when moving the item changes its wearer filter.
-        // A new claimant must pass the object's own restrictions before it gets any grab rights. -xlinka
+        // a current hold or placement stays valid when moving the item changes its wearer filter. a new claimant has
+        // to pass the objects own restrictions first -xlinka
         if (!ReferenceEquals(holder, actor) && !ReferenceEquals(surface.Placer, actor) && !surface.AllowsGrabBy(actor))
             return false;
 
@@ -1552,18 +1817,46 @@ public sealed class PermissionEngine
         return surface.AllowsSteal && world.BatchClaimsGrab(surface, actor);
     }
 
-    // Whether the actor reads as owning the target only because it is holding it: the target hangs off a grab
-    // the actor holds or rides along under one, and is not the actor's own by its id.
+    // true when the actor only owns the target by holding it, under a grab the actor holds and not the actors by id
     private bool IsCarriedOnly(in PermissionRequest request, IPermissionActor actor, bool ownsRegistryKey)
         => !ownsRegistryKey
             && !OwnsIdStrong(actor, request.Target) && !OwnsIdStrong(actor, request.Parent)
             && (IsHeldByActor(in request, actor) || (request.Target ?? request.Parent)?.IsCarriedBy(actor) == true);
 
-    // The one edit of a person's things the Social/Event floor hands on to the role: removing an item somebody
-    // spawned. Destroy only, by a person by hand (no script, no world), of an element in a user's own byte that is
-    // not the actor's and sits in nobody's body or hands, so never a worn avatar, a user root or the world. The
-    // role still decides after this, and only a moderator's mask and up holds a foreign Destroy. -xlinka
+    // sole Social/Event pass to the role, manual Destroy with no script or world of another users spawned item
+    // in no body or hands, never a worn avatar, user root or world. role still decides, moderator mask and up -xlinka
     private const PermissionAction RemovalActions = PermissionAction.Destroy | PermissionAction.CollectionRemove;
+
+    // removing a panel or anything under one, and nothing else in the same request
+    private bool IsFreeRemoval(in PermissionRequest request, IPermissionWorldFacts world)
+    {
+        var action = request.Action & ~(PermissionAction.Write | PermissionAction.Replicate);
+        if ((action & PermissionAction.Destroy) == 0 || (action & ~RemovalActions) != 0)
+            return false;
+
+        IPermissionTarget? removed = request.Target;
+        if ((action & PermissionAction.CollectionRemove) != 0)
+        {
+            if (!_ids.TryGetElementId(request.Key, out var keyId))
+                return false;
+            removed = world.FindTarget(keyId);
+            // a destroy drops the slot from the id table before the registry so its last step finds fuck all here
+            // the removal was judged when the destroy began. local only, never from the wire
+            if (removed == null)
+                return !request.IsNetwork;
+        }
+        return UnderFreePanel(removed);
+    }
+
+    private static bool UnderFreePanel(IPermissionTarget? node)
+    {
+        for (; node != null; node = node.OwnershipParent)
+        {
+            if (node.IsFreeToRemove)
+                return true;
+        }
+        return false;
+    }
 
     private bool IsItemRemoval(in PermissionRequest request, IPermissionActor actor, IPermissionWorldFacts world)
     {
@@ -1573,20 +1866,22 @@ public sealed class PermissionEngine
         if ((action & PermissionAction.Destroy) == 0 || (action & ~RemovalActions) != 0)
             return false;
 
-        // A collection removal names what it takes out by key; a destroy names it as its target.
+        // a collection removal names the removed item by key, a destroy as its target
         IPermissionTarget? removed = request.Target;
         if ((action & PermissionAction.CollectionRemove) != 0)
         {
             if (!_ids.TryGetElementId(request.Key, out var keyId))
                 return false;
             removed = world.FindTarget(keyId);
-            // A destroy takes the slot out of the id table before the registry, so its own last step finds
-            // nothing here; the removal was judged as that destroy began. Only this machine's own, never the wire's.
+            // a destroy drops the slot from the id table before the registry so its last step finds nothing here, ffs
+            // the removal was judged when the destroy began. local only, never from the wire
             if (removed == null)
                 return !request.IsNetwork && !_ids.IsAuthority(keyId) && _ids.IsValidOwnerByte(_ids.OwnerByte(keyId))
                     && !OwnsId(actor, keyId);
         }
-        if (removed == null || BelongsToAUser(removed))
+        // in the removers own hand its still loose for this. held it sits under their root and reads as a body, so the
+        // host cant bin a guests item its holding -xlinka
+        if (removed == null || (BelongsToAUser(removed) && !removed.IsCarriedBy(actor)))
             return false;
 
         for (int depth = 0; removed != null && depth < 8; depth++)
@@ -1600,10 +1895,7 @@ public sealed class PermissionEngine
         return false;
     }
 
-    // The person whose user root a request reaches into, or null: up the target's ownership chain to the first slot
-    // or component that sits under someone. A removal names what it takes out by key. rootLevel says what is reached
-    // is the person's root slot itself, one of its members or one of its components. A script counts as its author
-    // (same id), so a person's script still keeps house in its own author's avatar.
+    // removals name the target by key. rootLevel = target is the root slot, its member or its component
     private IPermissionActor? PersonReached(in PermissionRequest request, IPermissionWorldFacts world, out bool rootLevel,
         out IPermissionTarget? reached)
     {
@@ -1625,16 +1917,9 @@ public sealed class PermissionEngine
         return null;
     }
 
-    // What passes the person boundary on shared UI: a member that is a control's own interaction state or a
-    // panel's own view, for whoever points at it, and the authority keeping a panel up inside an upkeep scope.
-    // Both stay inside the UI they are about.
     private bool KeepsSharedUi(in PermissionRequest request, IPermissionTarget? reached)
         => request.Member is { IsUiState: true } || (!request.IsNetwork && InUpkeepOf(reached));
 
-    // The person boundary for a slot being put somewhere: a new child made under `parent`, or `placed` moved there.
-    // Only the boundary: whatever the move writes is judged on its own. Your own body may sit in a seat someone else
-    // wears (that is the seat's business), and a world script keeps to the object it sits in. Same scopes and the
-    // same actor as Authorize. -xlinka
     public bool AllowsPlacingUnder(IPermissionActor? actor, IPermissionTarget? placed, IPermissionTarget? parent, bool isNetwork)
     {
         if (!Enabled || parent == null || _world.IsDisposed || !_world.IsRunning || s_systemBypassDepth > 0)
@@ -1651,20 +1936,24 @@ public sealed class PermissionEngine
         IPermissionActor? person = null;
         for (var node = parent; node != null && person == null; node = node.OwnershipParent)
             person = node.StructuralOwner;
-        if (person == null || person.Id == actor.Id)
+        if (person == null)
+            return true;
+        // a user's control acting as its maker can only place under a user where the user pressing it could too
+        if (!isNetwork && s_controlPresser is { } presser && UsingControlHere && presser.Id != actor.Id && person.Id != presser.Id
+            && !person.AllowsEditsBy(presser))
+            return false;
+        if (person.Id == actor.Id)
             return true;
         if (placed != null && ReferenceEquals(placed, actor.RootElement))
             return true;
         if (!isNetwork && InUpkeepOf(parent) && (placed == null || InUpkeepOf(placed)))
             return true;
         if (actor.IsWorldContent)
-            return InOwnWornObject(actor, parent, PermissionAction.Create);
+            return person.Id == _world.LocalActor?.Id || (_world.IsAuthority && InOwnWornObject(actor, parent, PermissionAction.Create));
         return person.AllowsEditsBy(actor);
     }
 
-    // Whether the thing being written to is, or hangs off, a grabbable this actor is holding right now.
-    // Walks the ownership chain because a write to some other component on a held prop has that component
-    // as its parent, not the slot the grabbable sits on.
+    // walks ownership cos a write to another component on a held prop has that component as parent not the slot
     private static bool IsHeldByActor(in PermissionRequest request, IPermissionActor actor)
     {
         var node = request.Parent ?? request.Target;
@@ -1681,11 +1970,7 @@ public sealed class PermissionEngine
         return false;
     }
 
-    // Actions that hand a user real control over an object's existence - destroying it, pulling it out of a
-    // collection, or clearing a collection. For a HELD foreign object these must require REAL ownership (the
-    // creator's allocation byte), not the structural "it's parked under my hand right now" signal a grab flips.
-    // Move / reparent / grab-state writes are NOT here - those are the grab interaction, allowed earlier.
-    // Holding an object confers no edit/destroy authority; that comes only from real per-byte ownership. -xlinka
+    // a HELD foreign object needs real ownership, the creators allocation byte, not the parent a grab flips -xlinka
     private const PermissionAction DestructiveActions =
         PermissionAction.Destroy |
         PermissionAction.CollectionRemove |
@@ -1700,11 +1985,8 @@ public sealed class PermissionEngine
         PermissionAction.CollectionClear |
         PermissionAction.CollectionResize;
 
-    // What a role mask is asked. Replicate only says the request came over the wire, and no foreign mask
-    // carries it, so every remote foreign write was refused even for a role granted it. A structural op
-    // also carries Write because it changes the collection, which made the moderator's foreign remove and
-    // destroy unreachable: its mask has Destroy and Remove but not Write. The op itself is the question.
-    // CollectionSet keeps Write, it is an edit. -xlinka
+    // Replicate stays out of the mask test, no foreign mask carries it so every remote foreign write would fail
+    // structural ops test the op not Write, moderator mask has Destroy, Remove, no Write. CollectionSet keeps Write -xlinka
     private static PermissionAction RoleQuestion(PermissionAction action)
     {
         var question = action & ~PermissionAction.Replicate;
@@ -1713,11 +1995,45 @@ public sealed class PermissionEngine
         return question == 0 ? action : question;
     }
 
-    // STRONG ownership: only the real per-byte signal (and self), never the grab-flippable structural one. A
-    // grab reparents the object under the grabber's root, which flips the structural owner to the grabber - so
-    // that CANNOT gate destroying a foreign object, or a client could destroy a host prop just by holding it.
-    // The id is minted in the creator's byte and a grab never changes it, so a user's own per-peer-spawned
-    // equipment still passes here. -xlinka
+    public const string WorldOwnerKey = "world";
+    private const string AccountKeyPrefix = "account:";
+    private const string MachineKeyPrefix = "machine:";
+
+    // what a marker records for whoever its for. the machine key is only ever stored hashed cos saves travel -xlinka
+    public static string? OwnerKeyOf(IPermissionActor? actor)
+        => actor?.AccountKey is { Length: > 0 } account ? AccountKeyPrefix + account
+            : actor?.MachineKey is { Length: > 0 } machine ? MachineKeyPrefix + MachineHash(machine)
+            : null;
+
+    public static bool IsKeyOf(IPermissionActor? actor, string? key)
+    {
+        if (actor == null || string.IsNullOrEmpty(key))
+            return false;
+        if (key.StartsWith(AccountKeyPrefix, StringComparison.Ordinal))
+            return actor.AccountKey is { Length: > 0 } account && key.AsSpan(AccountKeyPrefix.Length).SequenceEqual(account);
+        if (key.StartsWith(MachineKeyPrefix, StringComparison.Ordinal))
+            return actor.MachineKey is { Length: > 0 } machine && key.AsSpan(MachineKeyPrefix.Length).SequenceEqual(MachineHash(machine));
+        return false;
+    }
+
+    private static string MachineHash(string machine)
+        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(machine))).Substring(0, 32);
+
+    // the marker, one of its fields, or the marker taken off its slot by key. type tests only until a marker turns up
+    private IPermissionCopyProtection? NamedMarkerTouched(in PermissionRequest request, IPermissionWorldFacts world)
+    {
+        if (request.Parent is IPermissionCopyProtection { OwnerKey.Length: > 0 } onField)
+            return onField;
+        if (request.Target is IPermissionCopyProtection { OwnerKey.Length: > 0 } onSelf)
+            return onSelf;
+        if (request.Surface == PermissionSurface.ReplicatedDictionary && (request.Action & PermissionAction.CollectionRemove) != 0
+            && _ids.TryGetElementId(request.Key, out var keyId) && world.FindTarget(keyId) is IPermissionCopyProtection { OwnerKey.Length: > 0 } removed)
+            return removed;
+        return null;
+    }
+
+    // STRONG ownership, per byte signal and self only. a grab flips the structural owner to the grabber
+    // so gating on that lets a client destroy a host prop by holding it, ffs. a grab never changes the ids creator byte -xlinka
     private bool OwnsIdStrong(IPermissionActor actor, IPermissionTarget? target)
     {
         if (target == null)
@@ -1727,9 +2043,8 @@ public sealed class PermissionEngine
         if (OwnsId(actor, target.Id))
             return true;
 
-        // Climb the same logical ownership chain OwnsTarget uses, but ONLY via the byte signal - never the
-        // structural owner. A component's real owner is its slot's byte; a sync element's or worker's is its
-        // parent's.
+        // same ownership chain as OwnsTarget but ONLY by the byte signal, never the structural owner
+        // a components owner is its slots byte, a sync elements or workers is its parents
         return target.PermissionKind switch
         {
             PermissionTargetKind.Component or PermissionTargetKind.SyncElement or PermissionTargetKind.Worker
@@ -1755,11 +2070,8 @@ public sealed class PermissionEngine
             return true;
         }
 
-        // Slots and components fall back to the STRUCTURAL signals, and those are the reliable ones: a user's
-        // allocation byte reads as 0 on their own client until the host-authored value syncs across, and the
-        // cached root lags a beat behind the body being built - both of which otherwise (wrongly) deny a user
-        // the right to drive their own head/hands/nameplate. The user -> root link is replicated and set on
-        // both ends. -xlinka
+        // allocation byte reads 0 on the owners client till the hosts value syncs, cached root lags the body build
+        // either would deny a user driving own head, hands, nameplate, ffs. user -> root link is set on both ends -xlinka
         if (target.PermissionKind is PermissionTargetKind.Slot or PermissionTargetKind.Component)
         {
             return ReferenceEquals(target.StructuralOwner, actor) || target.IsUnderActorRoot(actor);

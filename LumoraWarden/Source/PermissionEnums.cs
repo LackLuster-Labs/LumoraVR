@@ -25,11 +25,8 @@ public enum PermissionAction : ulong
     Serialize = 1UL << 13,
     ConfigurePermissions = 1UL << 14,
 
-    // Taking a copy of an object into your own inventory, and writing one out to a file off the machine.
-    // Deliberately NOT part of Mutation: neither one changes the world, so the Social/Event freeze has
-    // nothing to say about them and they are gated on their own terms (ownership, the copy toggles, and
-    // the protection marker). Split because "keep it" and "take it off this machine" are different asks -
-    // a host may hand out the first and never the second. -xlinka
+    // deliberately not part of Mutation, neither changes the world so the Social/Event freeze doesnt apply
+    // gated by ownership, copy toggles and the protection marker. split cos a host can allow copy and never export -xlinka
     SaveCopy = 1UL << 15,
     Export = 1UL << 16,
 
@@ -39,9 +36,8 @@ public enum PermissionAction : ulong
     All = ulong.MaxValue
 }
 
-// A configured answer to a per-domain toggle. Inherit is the whole point of the tri-state: an unset
-// toggle means "whatever the compiled role cap says", which is never wider than the built-in default,
-// so a half-filled or corrupt config can only ever land on the conservative answer. -xlinka
+// Inherit = unset toggle takes the compiled role cap, never wider than the default, so a half filled or corrupt
+// config lands conservative -xlinka
 public enum PermissionToggle
 {
     Inherit,
@@ -49,8 +45,6 @@ public enum PermissionToggle
     Grant
 }
 
-// The live-configurable capability domains. These are coarse, user-facing asks ("can this role spawn
-// things"), unlike PermissionAction which is the per-write datamodel vocabulary.
 public enum PermissionDomain
 {
     Spawn,
@@ -59,42 +53,42 @@ public enum PermissionDomain
     ToolUse,
     Touch,
 
-    // Running a script a user authored. The world's own scripts are world content and never ask.
+    // user authored only, the worlds own scripts are world content and skip this
     Script
 }
 
-// What a refused write was actually trying to do. The weights behind these decide whether a peer is
-// racing us or grinding at us: a lost grab or a link claim that arrived a tick late is normal traffic
-// between honest clients, while destroying someone else's object or writing into the element registry
-// is not something a correct client ever attempts. -xlinka
-public enum PermissionDenialKind
+// per role switches past the domains. saved and sent by name so the order is free, a new one needs its compiled
+// default per built-in role in PermissionEngine or every role reads it as off -xlinka
+public enum PermissionFeature
 {
-    Unclassified,
-    // Two hands reached for the same object. Happens constantly and legitimately.
-    GrabContention,
-    // A drive claim that lost the arbitration. Same story.
-    LinkRace,
-    // Any write at all in a world that is frozen. Spam-prone (a mis-authored component retries forever),
-    // so it must not be what gets someone kicked.
-    LockedWorld,
-    // Editing another user's object without the role for it.
-    ForeignWrite,
-    // Destroying or unregistering something the sender does not own.
-    Ownership,
-    // Forging a member the host alone may author (identity, allocation, permission config).
-    HostOnly,
-    // A write about something that went into or out of somebody's hands while it was on the wire. The
-    // sender's machine had not seen the move yet, so it is refused and never counted.
-    StaleView
-}
-
-// What the host wants done when a peer's denial score crosses the threshold. This is a CEILING, not a
-// schedule: Kick means "warn, then kick", never "and then ban".
-public enum PermissionViolationResponse
-{
-    None,
+    // done to someone else, checked on the host against the asker
     Kick,
-    TempBan
+    Ban,
+    Silence,
+    Respawn,
+    AssignRoles,
+    SeeRoles,
+
+    JumpToUser,
+    SwapAvatar,
+    // things that arent theirs, own stuff always comes along
+    Grab,
+
+    Walk,
+    Fly,
+    Teleport,
+    Noclip,
+    GrabWorld,
+
+    CameraFirstPerson,
+    CameraThirdPerson,
+    CameraGroup,
+    CameraStationary,
+    CameraManual,
+    FrameOthers,
+
+    // a screen cast into the session, the host drops the picture of a role without it
+    ShareScreen
 }
 
 public enum PermissionSurface
@@ -120,12 +114,7 @@ public enum PermissionResult
     Deny
 }
 
-// How a user relates to the world when they join - used to pick a default role.
-//
-// Group is APPENDED, never slotted in next to Contact where it reads better: the host's config saves
-// and replicates these, so the ordinal of every value that already exists has to stay where it is.
-// Nothing classifies a user as Group yet - there is no group membership to read - so the class exists
-// as a seat the host can already configure and the join path cannot yet land anyone in. -xlinka
+// Append only: host configuration saves and replicates ordinals. Group is not currently assigned by classification. - xlinka
 public enum PermissionAccessClass
 {
     Anonymous,
@@ -135,10 +124,7 @@ public enum PermissionAccessClass
     Group
 }
 
-// What an element is, for the ownership walk. The order the engine tests these in is load-bearing:
-// slots and components carry the structural ownership signals, everything else inherits ownership
-// from its parent, and a type that is several of these at once must be classified as the most
-// specific one. -xlinka
+// Classification order must prefer the most specific kind when a target matches several. - xlinka
 public enum PermissionTargetKind
 {
     Other,
@@ -148,15 +134,29 @@ public enum PermissionTargetKind
     Worker
 }
 
-// What a write against a grabbable surface is doing.
+// first refusal a control in use hit, for the note its user sees
+public enum ControlRefusal
+{
+    None,
+
+    // reached another user's body or held item
+    Person,
+
+    // the user's role may not use things in this world
+    Touch,
+
+    // anything else, what it changes isnt the users or its makers to change here
+    Edit
+}
+
 public enum GrabWriteKind
 {
-    // Not part of the grab protocol - falls through to the ownership/role check.
+    // not grab protocol, falls through to the ownership/role check
     None,
-    // Grab bookkeeping other than the holder (e.g. where to put the object back).
+    // grab bookkeeping other than the holder, like where to put the object back
     GrabState,
-    // The holder reference itself, which is where a steal would show up.
+    // the holder ref, where a steal would show up
     HolderRef,
-    // Reparent or pose of the held object.
+    // reparent or pose of the held object
     Transform
 }
