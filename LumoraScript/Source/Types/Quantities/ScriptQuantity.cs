@@ -5,8 +5,8 @@ using System;
 
 namespace Lumora.Script;
 
-// An amount of one kind of thing, in that kind's base unit: metres, radians, kilograms. A distance and
-// an angle are different types, so one cannot be wired where the other is meant.
+// in the kinds base unit, metres, radians, kilograms. distance and angle are different types so one cant be wired
+// where the other is meant
 public readonly struct ScriptQuantity<TKind> : IEquatable<ScriptQuantity<TKind>>, IScriptQuantity<ScriptQuantity<TKind>>
     where TKind : IScriptQuantityKind
 {

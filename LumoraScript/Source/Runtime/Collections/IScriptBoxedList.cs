@@ -5,8 +5,7 @@ using System.Collections.Generic;
 
 namespace Lumora.Script;
 
-// A list read and filled without its item type, for code that knows the type only as a script type.
-internal interface IScriptBoxedList
+public interface IScriptBoxedList
 {
     IEnumerable<object?> BoxedItems();
 

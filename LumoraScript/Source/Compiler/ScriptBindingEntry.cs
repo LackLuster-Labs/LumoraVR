@@ -3,5 +3,5 @@
 
 namespace Lumora.Script;
 
-// Binding slot n is handle n + 1 in every instance, pinned before the module starts.
+// binding slot n is handle n + 1 in every instance, pinned before the module starts
 public sealed record ScriptBindingEntry(string Name, ScriptType Type);

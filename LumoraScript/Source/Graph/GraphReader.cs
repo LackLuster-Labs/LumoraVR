@@ -8,9 +8,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Reads graph.json strictly. Nesting is bounded by the parser and every name, id and signature is checked
-// as it is read; how big the graph is, nothing checks. Unknown keys are ignored, so a newer editor's extras
-// do not break an older reader, and they never reach the canonical form. -xlinka
+// nesting bounded by the parser, graph size unchecked
+// unknown keys ignored so newer editor extras dont break an older reader and never reach the canonical form -xlinka
 internal static class GraphReader
 {
     public static ScriptGraph Read(ReadOnlySpan<byte> utf8, GraphLimits limits)
@@ -52,7 +51,7 @@ internal static class GraphReader
         }
     }
 
-    // One value on its own, as an editor keeps it between packs. The same rules as a value in a graph.
+    // single value as an editor keeps it between packs, same rules as a value in a graph
     public static GraphValue ReadValue(string json, GraphLimits limits)
     {
         JsonDocument document;
@@ -129,7 +128,7 @@ internal static class GraphReader
                 if (numbers.Length != 4)
                     throw new GraphFormatException($"node '{id}' rotation needs four numbers");
                 var turn = new floatQ((float)numbers[0], (float)numbers[1], (float)numbers[2], (float)numbers[3]);
-                // A turn that is no turn at all reads as square rather than failing the whole graph.
+                // a zero-length quat reads as identity, not a failed graph
                 node.Rotation = turn.Length > 1e-6f ? turn.Normalized : floatQ.Identity;
             }
             if (entry.TryGetProperty("values", out var values))

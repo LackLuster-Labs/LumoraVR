@@ -7,9 +7,7 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// The built-in coded types. Narrow integers ride an i32 lane zero- or sign-extended, so a lane never
-// holds a byte bigger than a byte; a date keeps its ticks and its kind in one i64, the way a date keeps
-// them itself; a span of time is its ticks. -xlinka
+// narrow ints = i32 lane, zero- or sign-extended. date = ticks and kind in one i64. time span = ticks -xlinka
 public static class ScriptCodecs
 {
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
@@ -60,11 +58,6 @@ public static class ScriptCodecs
 
     public static readonly ScriptGuidCodec Guid = new();
 
-    // One of an enum's names. It rides an i32 lane, or an i64 for an enum as wide as a long.
-    //
-    // Most enums carry their number straight across without boxing it, which every node call taking or making
-    // a hand or a body part used to do twice. An enum over uint or ulong keeps the checked conversion, which
-    // refuses a number past the signed range as it always has.
     public static ScriptScalarCodec<TEnum> Enum<TEnum>() where TEnum : struct, Enum
     {
         var underlying = System.Enum.GetUnderlyingType(typeof(TEnum));
@@ -83,7 +76,7 @@ public static class ScriptCodecs
             value => value.ToString());
     }
 
-    // The enum's own number, widened the way its underlying type widens.
+    // the enum's own number, widened like its underlying type
     private static long EnumBits<TEnum>(TEnum value, bool signed) where TEnum : struct, Enum
     {
         switch (System.Runtime.CompilerServices.Unsafe.SizeOf<TEnum>())
@@ -99,7 +92,7 @@ public static class ScriptCodecs
         }
     }
 
-    // The low bits of a number as the enum, as many as the enum is wide.
+    // low bits of a number as the enum, as many as the enum is wide
     private static TEnum EnumFromBits<TEnum>(long bits) where TEnum : struct, Enum
     {
         switch (System.Runtime.CompilerServices.Unsafe.SizeOf<TEnum>())
@@ -128,7 +121,7 @@ public static class ScriptCodecs
         ScriptScalarCodec<T>.Parser parse) where T : struct, IConvertible
         => new(lane, fromLane, toLane, parse, v => v.ToString(Invariant), v => v.ToDouble(Invariant));
 
-    // "0x1F" reads as hex; anything else as a plain integer.
+    // "0x1F" reads as hex, anything else as a plain integer
     private static string Digits(string text, out NumberStyles style)
     {
         if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
@@ -140,7 +133,7 @@ public static class ScriptCodecs
         return text;
     }
 
-    // A character as itself, or by name where it would not show: "space", "tab", "\n", "U+00E9".
+    // a char as itself or by name if it wouldnt show, "space", "tab", " ", "U+00E9"
     private static bool TryParseChar(string text, out char value)
     {
         value = default;
@@ -177,9 +170,8 @@ public static class ScriptCodecs
         _ => value.ToString(),
     };
 
-    // A date's text never goes through the machine's time zone: an offset written in the text is applied as
-    // written and gives a UTC date, and a local date is written as it reads, without an offset. Otherwise
-    // the host's zone would leak into constants and synced values.
+    // date text never goes through the machine's time zone, a written offset applies as written and gives UTC
+    // a local date is written as it reads, no offset. otherwise the host's zone leaks into constants and synced values
     private static bool TryParseDate(string text, out DateTime value)
     {
         if (!DateTime.TryParse(text, Invariant, DateTimeStyles.RoundtripKind, out value))
@@ -193,7 +185,7 @@ public static class ScriptCodecs
         ? DateTime.SpecifyKind(value, DateTimeKind.Unspecified).ToString("O", Invariant)
         : value.ToString("O", Invariant);
 
-    // "1:30" is ninety minutes and "90s" ninety seconds, next to the usual "d.hh:mm:ss.fffffff".
+    // "1:30" is ninety minutes and "90s" ninety seconds, on top of the usual "d.hh:mm:ss.fffffff"
     private static bool TryParseDuration(string text, out TimeSpan value)
     {
         if (TimeSpan.TryParse(text, Invariant, out value))

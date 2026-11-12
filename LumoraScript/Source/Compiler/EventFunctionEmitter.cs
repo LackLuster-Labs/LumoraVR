@@ -7,57 +7,11 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// Lowers the flow reachable from one event node into one exported function. A Delay's continuation is
-// lowered the same way from the Delay, into a function of its own with no payload: a Delay ends its
-// chain by asking the host for a timer, and the host calls the continuation when it is due. An await node
-// calls its Start with its number ahead of the inputs and carries on through next; each exit its answer
-// can run is lowered from the await into a function of its own whose parameters are the payload, the way
-// an event's are, and the await's outputs are readable there and nowhere else.
-//
-// FLOW that is a tree, every node in it entered by one exit only, compiles to plain structured code: a
-// loop node is a real loop, a branch an if, a Sequence one block per step, and every chain that runs out
-// branches to what comes after it. Most graphs are trees, and a loop turn then costs a compare, a count
-// and its body, nothing more.
-//
-// Any other flow is a dispatch loop: every flow node gets one or more numbered states, a br_table jumps to
-// the current state's code, and each state ends by setting the next state and branching back to the top.
-// A chain that runs out (an unwired exit) goes to the pop state, which resumes whatever is on the
-// continuation stack in linear memory: a Sequence pushes its next step before running a step, a Repeat
-// pushes its own check before running the body. An empty stack ends the call. It is correct for any
-// flow graph, and fuel bounds whatever a graph does with it. A loop whose body is a tree still runs as a
-// real loop inside its own state.
-//
-// A SCOPE runs its enter node, its body to its end, its leave node, then what follows: in place in a tree,
-// and in the dispatch loop as a state that pushes the leave before the body runs.
-//
-// DATA is pulled: before a flow node runs, the inputs it needs are computed into locals. Pure and read
-// nodes are computed once per flow step however many inputs share them; action outputs, repeat indexes
-// and event payloads live in locals for the whole call; stored variables are globals. So a node can
-// only read an output its own call produces: another event's payload, or anything from before a
-// Delay, is a compile error rather than a silent default.
-//
-// DISPLAYS fed straight from a call's own data are copied into their globals as the call ends, from
-// the locals the flow left; nothing is computed there, so taking them cannot fail the call. The show
-// function computes the rest on its own.
-//
-// TRACE: every step out of a node by a wired exit bumps that exit's counter first, the way it goes
-// whichever that is, so the editor can show flow moving along the very wire it took.
-//
-// A FUNCTION's body lowers the same way from its Function node, its arguments standing for a payload. Its
-// last parameter is where its continuation stack starts: a call passes the top of its own, so a body in a
-// dispatch loop stacks above its caller's and its pop state ends the call once it is back down to that start.
-// A Return works out what it hands back, takes the Displays as a call's end would, and returns; a body that
-// runs out without reaching one is a Function that gives nothing (the check refuses it for one that gives
-// values), and gives every output's default should one ever get here. A Call Function is a step like an action's, its
-// outputs kept for the whole call; an Evaluate Function is worked out like a pure node.
-//
-// A Function that WAITS (a Delay, an await, or a call of one that waits, anywhere in its body) gives nothing
-// back from its wasm function. Its last parameter is the word of its call, a ticket the host keeps: every Delay
-// and await its flows arm is armed in that call, the flows that carry on after them get the word back, and
-// its Return hands what it gives to the host under the word. A call of it is an async call: it opens the
-// ticket, runs the body's first stretch at once, tells the host that stretch is done, and ends the chain like
-// a Delay; what follows it runs as an answer of its own with what the Function gave back. After a wait the
-// body reads its arguments from what the host kept for the call. -xlinka
+// tree flow = structured code. any other flow = br_table dispatch loop with a continuation stack in linear memory
+// a node reads only its own calls outputs, another events payload is a compile error. what a flow had before a Delay
+// comes across as parameters of what runs after it
+// a Functions last param is its stack start, one that waits returns nothing and takes its calls word last
+// Displays fed by a calls data copy from locals at call end, nothing computed, so the call cant fail there -xlinka
 internal sealed class EventFunctionEmitter
 {
     private enum StateKind : byte { Pop, Run, SequenceStep, RepeatCheck, ScopeLeave }
@@ -74,7 +28,9 @@ internal sealed class EventFunctionEmitter
     private readonly Action<string?, string> _error;
     private readonly int[][] _payload;
 
-    // For an await's answer: which of its exits this function runs. 0 for anything else.
+    // per post-Delay function, the parameters holding each value its flow carried across the wait
+    private readonly Dictionary<(ResolvedNode Node, int Output), int[]> _carried = new();
+
     private readonly int _answer;
 
     private readonly List<State> _states = new();
@@ -87,18 +43,23 @@ internal sealed class EventFunctionEmitter
     private readonly Dictionary<ResolvedNode, (int First, int Stride, int Wide)> _loopLocals = new();
     private readonly Dictionary<ResolvedNode, int> _scratch = new();
     private readonly Dictionary<ResolvedNode, int[][]> _memo = new();
+
+    // held reads, whether this call read each one yet and what it read
+    // per loop the state of each held read its turns can make, saved at loop start
+    private readonly Dictionary<ResolvedNode, (int Read, int[][] Outputs)> _held = new();
+    private readonly Dictionary<ResolvedNode, (int Read, int Saved)[]> _turnHolds = new();
     private readonly HashSet<ResolvedNode> _computing = new();
 
-    // Nodes compiled in place as structured code, and the loop nodes whose bodies are.
+    // nodes compiled inline as structured code, and loop nodes whose bodies are
     private readonly HashSet<ResolvedNode> _inline = new();
     private readonly HashSet<ResolvedNode> _structuredLoops = new();
 
-    // How deep structured code may nest before the dispatch loop takes the flow instead: well inside the
-    // validator's block depth, and inside the dispatch loop's own blocks for a loop in a state.
+    // max structured nesting before the dispatch loop takes over. well inside the validator's block depth
+    // and inside the dispatch loop's own blocks for a loop in a state
     private const int MaxTreeDepth = 256;
     private const int MaxLoopBodyDepth = 64;
 
-    // Blocks, loops and ifs open in the structured code being written, for branch depths.
+    // open blocks, loops and ifs in the structured code, for branch depths
     private int _nest;
 
     private int _state;
@@ -107,24 +68,30 @@ internal sealed class EventFunctionEmitter
     private int _loopDepth;
     private int _exitDepth;
 
-    // Whether the flow runs as a dispatch loop, so _sp is the top of this call's continuation stack.
+    // flow runs as a dispatch loop, _sp is the top of this call's continuation stack
     private bool _dispatching;
 
-    // A Function's body: the parameter holding where its continuation stack starts. -1 for anything else,
-    // whose stack starts at the bottom.
+    // Function body = param holding its continuation stack start. -1 otherwise, stack starts at the bottom
     private readonly int _base = -1;
 
-    // The parameter holding the word of the waiting Function's call these flows run in, or -1 for flows that
-    // run in none.
-    private readonly int _word = -1;
+    // param holding the word of the waiting Function call these flows run in, -1 if none. a waited on event's flow
+    // reads it from the host into a local, the word of whoever set it off
+    private int _word = -1;
 
-    // What follows an await's answer or an async call's return, its payload on the parameters.
+    // what follows an action that waits takes whether the action failed after its outputs
+    private readonly int _failedParam = -1;
+
     private readonly bool _resumes;
 
-    // Root is the event node, the Delay whose continuation this is, the await whose answer exit answer
-    // this is, or the Function whose body this is; null for the show function.
+    // a waiting loop lowers to two functions of its own besides where it is reached, its turns and what follows it
+    public enum Role : byte { Flow, Turn, Done }
+
+    private readonly Role _role;
+
+    // turn and done functions take what the loop carried, then a stack start and a word, the turn's own or the one
+    // the loop was reached in. done takes the loop's outputs first like an answer -xlinka
     public EventFunctionEmitter(WasmFunctionBuilder function, ResolvedNode? root, Func<string, int> stringGlobal,
-        RuntimeImports imports, Action<string?, string> error, IReadOnlyList<ResolvedNode> displays, int answer = 0)
+        RuntimeImports imports, Action<string?, string> error, IReadOnlyList<ResolvedNode> displays, int answer = 0, Role role = Role.Flow)
     {
         _f = function;
         _root = root;
@@ -133,9 +100,10 @@ internal sealed class EventFunctionEmitter
         _error = error;
         _displays = displays;
         _answer = answer;
+        _role = role;
 
         _resumes = root != null && ((root.IsAwait && answer > 0) || root.IsAsyncCall);
-        bool carriesPayload = root != null && (root.Kind is NodeKind.Event or NodeKind.Function || _resumes);
+        bool carriesPayload = root != null && (root.Kind is NodeKind.Event or NodeKind.Function || _resumes || role == Role.Done);
         _payload = new int[carriesPayload ? root!.Overload.Outputs.Count : 0][];
         int parameter = 0;
         for (int i = 0; i < _payload.Length; i++)
@@ -145,11 +113,28 @@ internal sealed class EventFunctionEmitter
                 lanes[l] = parameter++;
             _payload[i] = lanes;
         }
+        if (role == Role.Done && root!.Kind == NodeKind.Action)
+            _failedParam = parameter++;
+        if (root != null && (root.IsDelay || _resumes || role != Role.Flow))
+        {
+            foreach (var (from, output) in root.Carried)
+            {
+                var lanes = new int[from.Overload.Outputs[output].Type.LaneCount];
+                for (int l = 0; l < lanes.Length; l++)
+                    lanes[l] = parameter++;
+                _carried[(from, output)] = lanes;
+            }
+        }
         if (root?.Kind == NodeKind.Function)
         {
             _base = parameter++;
             if (root.IsAsync)
                 _word = parameter;
+        }
+        else if (role != Role.Flow)
+        {
+            _base = parameter++;
+            _word = parameter;
         }
         else if (root != null && root.CarriesWord && (root.IsDelay || _resumes))
         {
@@ -157,8 +142,6 @@ internal sealed class EventFunctionEmitter
         }
     }
 
-    // A show function or the drives function: Displays or drives that need no flow, computed and stored, one
-    // after another, sharing what they have in common.
     public static void EmitDisplays(WasmFunctionBuilder function, IReadOnlyList<ResolvedNode> displays, Func<string, int> stringGlobal,
         RuntimeImports imports, Action<string?, string> error)
     {
@@ -175,14 +158,32 @@ internal sealed class EventFunctionEmitter
 
     public void Emit()
     {
+        if (_role == Role.Turn)
+        {
+            EmitTurn();
+            return;
+        }
+        if (_role == Role.Done && _root!.Kind == NodeKind.Action)
+        {
+            EmitAfterAction();
+            return;
+        }
         var root = _root!;
-        int rootExit = root.IsDelay ? root.Overload.Shape!.Exits[0] : root.IsAwait ? _answer : 0;
+        if (root.Kind == NodeKind.Event && root.Overload.Definition.IsWaitedOn && _imports.Ambient >= 0)
+        {
+            _word = _f.AddLocal(WasmValueType.I32);
+            _f.Call(_imports.Ambient).LocalSet(_word);
+        }
+        int rootExit = _role == Role.Done ? ScriptCompiler.DoneExit(root)
+            : root.IsDelay ? root.Overload.Shape!.Exits[0] : root.IsAwait ? _answer : 0;
         ResolvedNode? first = rootExit < root.Exits.Length ? root.Exits[rootExit] : null;
 
         if (TreeFrom(first, MaxTreeDepth) is { } tree)
         {
             _inline.UnionWith(tree);
             _f.Mark(root.Tag);
+            CheckFires();
+            CheckBecomes();
             Trace(root, rootExit);
             KeepArguments();
             _nest = 0;
@@ -202,12 +203,21 @@ internal sealed class EventFunctionEmitter
         PlanFrom(first);
 
         _f.Mark(root.Tag);
+        CheckFires();
+        CheckBecomes();
         Trace(root, rootExit);
         KeepArguments();
         if (_base >= 0)
             _f.LocalGet(_base).LocalSet(_sp);
         _f.I32Const(Target(first)).LocalSet(_state);
+        Dispatch();
+        StoreDisplays();
+        ReturnDefaults();
+    }
 
+    // the planned states as one br_table loop from _state, falls out the bottom once the stack is back at its start
+    private void Dispatch()
+    {
         int count = _states.Count;
         _f.Block();
         _f.Loop();
@@ -230,12 +240,394 @@ internal sealed class EventFunctionEmitter
 
         _f.End();
         _f.End();
-        StoreDisplays();
-        ReturnDefaults();
     }
 
-    // A Function's body that ran out without reaching a Return gives every output's default, the value an
-    // unwired input of that type reads. A waiting one's call ends with the host, once nothing is under way.
+    // one turn after another while none waits, a turn that leaves waits under way returns and the host runs this again
+    // once they're done. each turn's number comes from the host so a run picks up where it stopped. what follows the
+    // loop is its done function, called from here when the turns run out -xlinka
+    private void EmitTurn()
+    {
+        var root = _root!;
+        var shape = root.Overload.Shape!;
+        bool steps = shape.Kind == FlowShapeKind.Sequence;
+        bool counted = !steps && shape.Kind != FlowShapeKind.While;
+        var entries = new List<ResolvedNode?>(ScriptCompiler.TurnEntries(root));
+        _inline.Add(root);
+        _f.Mark(root.Tag);
+        int number = _f.AddLocal(WasmValueType.I32);
+        if (counted)
+            TakeSetup(root);
+        var holds = SaveHolds(root);
+
+        var tree = new HashSet<ResolvedNode>();
+        foreach (var entry in entries)
+        {
+            if (TreeFrom(entry, MaxTreeDepth) is not { } part || part.Overlaps(tree))
+            {
+                tree = null;
+                break;
+            }
+            tree.UnionWith(part);
+        }
+
+        _nest = 0;
+        int done = OpenBlock();
+        int turn = OpenLoop();
+        if (tree != null)
+        {
+            _inline.UnionWith(tree);
+            TurnStart(root, number, done, holds);
+            int end = OpenBlock();
+            if (steps)
+                Steps(root, number, end);
+            else
+            {
+                Trace(root, shape.Exits[0]);
+                Chain(entries[0], end);
+            }
+            Close();
+        }
+        else
+        {
+            _state = _f.AddLocal(WasmValueType.I32);
+            _sp = _f.AddLocal(WasmValueType.I32);
+            _dispatching = true;
+            _pop = AddState(StateKind.Pop, null, 0);
+            foreach (var entry in entries)
+                PlanFrom(entry);
+            TurnStart(root, number, done, holds);
+            _f.LocalGet(_base).LocalSet(_sp);
+            if (steps)
+            {
+                _f.I32Const(_pop).LocalSet(_state);
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    _f.LocalGet(number).I32Const(i).Op(WasmOp.I32Eq);
+                    _f.If();
+                    Trace(root, shape.Exits[i]);
+                    _f.I32Const(Target(entries[i])).LocalSet(_state);
+                    _f.End();
+                }
+            }
+            else
+            {
+                Trace(root, shape.Exits[0]);
+                _f.I32Const(Target(entries[0])).LocalSet(_state);
+            }
+            int nest = _nest;
+            Dispatch();
+            _nest = nest;
+        }
+        _memo.Clear();
+        _f.Mark(root.Tag);
+        _f.LocalGet(_word).Call(_imports.LoopPark);
+        ReturnIf();
+        BranchTo(turn);
+        Close();
+        Close();
+        _memo.Clear();
+        TurnsDone(root, counted);
+        StoreDisplays();
+    }
+
+    // loop's limit and what it walks, kept by the host since the loop was reached
+    private void TakeSetup(ResolvedNode node)
+    {
+        var shape = node.Overload.Shape!;
+        var (_, limit) = RepeatLocals(node);
+        _f.LocalGet(_word).I32Const(0).Call(_imports.LoopInt).LocalSet(limit);
+        if (shape.Kind == FlowShapeKind.Range || Reversing(node))
+        {
+            var (first, stride, _) = LoopLocals(node);
+            _f.LocalGet(_word).I32Const(1).Call(_imports.LoopInt).LocalSet(first);
+            _f.LocalGet(_word).I32Const(2).Call(_imports.LoopInt).LocalSet(stride);
+        }
+        if (shape.Kind is FlowShapeKind.Each or FlowShapeKind.ListEach)
+            _f.LocalGet(_word).Call(_imports.LoopOf).LocalSet(Scratch(node, WasmValueType.I32));
+    }
+
+    // the turn's number from the host, -1 = no turns left, below that = stopped, a Return ended the Function it ran in
+    private void TurnStart(ResolvedNode node, int number, int done, (int Read, int Saved)[] holds)
+    {
+        var shape = node.Overload.Shape!;
+        _f.Mark(node.Tag);
+        _f.LocalGet(_word).Call(_imports.LoopTurn).LocalTee(number);
+        _f.I32Const(-1).Op(WasmOp.I32Eq).BrIf(_nest - 1 - done);
+        _f.LocalGet(number).I32Const(0).Op(WasmOp.I32LtS);
+        ReturnIf();
+        RestoreHolds(holds);
+        _memo.Clear();
+        if (shape.Kind == FlowShapeKind.While)
+        {
+            var condition = Materialize(node, shape.Input);
+            _f.Mark(node.Tag);
+            Load(condition);
+            _f.Op(WasmOp.I32Eqz).BrIf(_nest - 1 - done);
+            return;
+        }
+        if (shape.Kind == FlowShapeKind.Sequence)
+            return;
+        _f.LocalGet(number).LocalSet(RepeatLocals(node).Counter);
+        Turn(node);
+    }
+
+    // returns when the bool on the stack is set, what a Display shows from this flow kept first
+    private void ReturnIf()
+    {
+        _f.If();
+        StoreDisplays();
+        _f.Return();
+        _f.End();
+    }
+
+    // the step whose number this turn has, the last step is the done function's
+    private void Steps(ResolvedNode node, int number, int label)
+    {
+        var exits = node.Overload.Shape!.Exits;
+        int count = exits.Length - 1;
+        for (int i = 0; i <= count; i++)
+            OpenBlock();
+        var depths = new int[count];
+        for (int i = 0; i < count; i++)
+            depths[i] = i;
+        _f.LocalGet(number);
+        _f.BrTable(depths, count);
+        for (int i = 0; i < count; i++)
+        {
+            Close();
+            Trace(node, exits[i]);
+            Chain(node.Exits[exits[i]], label);
+        }
+        Close();
+        BranchTo(label);
+    }
+
+    // the loop's outputs as its last turn left them go to the done function with everything carried, in the word the
+    // loop was reached in, then the loop ends and whatever waited on it hears
+    private void TurnsDone(ResolvedNode node, bool counted)
+    {
+        if (counted && node.Overload.Outputs.Count > 0)
+        {
+            var (counter, limit) = RepeatLocals(node);
+            _f.LocalGet(limit).I32Const(0).Op(WasmOp.I32GtS);
+            _f.If();
+            _f.LocalGet(limit).I32Const(1).Op(WasmOp.I32Sub).LocalSet(counter);
+            Turn(node);
+            _f.End();
+        }
+        _f.Mark(node.Tag);
+        for (int o = 0; o < node.Overload.Outputs.Count; o++)
+        {
+            foreach (int lane in Persistent(node, o))
+                _f.LocalGet(lane);
+        }
+        foreach (var carried in node.Carried)
+        {
+            foreach (int lane in _carried[carried])
+                _f.LocalGet(lane);
+        }
+        _f.LocalGet(_base);
+        _f.LocalGet(_word).Call(_imports.LoopParent);
+        _f.Call(node.DoneFunctionIndex);
+        _f.LocalGet(_word).Call(_imports.LoopClose);
+    }
+
+    // a loop whose turns wait, opened under this flow's word with what its turns and done flow carry kept by the host,
+    // then its first turns run right here. the flow it was reached in carries on as if it had waited
+    private void ArmLoop(ResolvedNode node)
+    {
+        var shape = node.Overload.Shape!;
+        bool steps = shape.Kind == FlowShapeKind.Sequence;
+        bool counted = !steps && shape.Kind != FlowShapeKind.While;
+        if (counted)
+            EnterCounted(node);
+        var carried = new Location[node.Carried.Count];
+        for (int i = 0; i < carried.Length; i++)
+        {
+            var (from, output) = node.Carried[i];
+            if (Supply(from, output) is { } value)
+            {
+                carried[i] = value;
+                continue;
+            }
+            _error(node.Id, from.Kind == NodeKind.Event
+                ? $"carries {from.Id}'s event data into its turns, but {_root?.Id}'s flow reaches it too and has none; give that flow a loop of its own"
+                : $"carries {from.Id}'s output into its turns, but {_root?.Id}'s flow reaches it without running {from.Id}");
+            carried[i] = new Location(null, null, ConstantValue.Default(from.Overload.Outputs[output].Type));
+        }
+        int word = _f.AddLocal(WasmValueType.I32);
+        _f.Mark(node.Tag);
+        _f.I32Const(node.LoopIndex);
+        LoadWord();
+        if (counted)
+            _f.LocalGet(RepeatLocals(node).Limit);
+        else
+            _f.I32Const(steps ? shape.Exits.Length - 1 : int.MaxValue);
+        if (shape.Kind == FlowShapeKind.Range || Reversing(node))
+        {
+            var (first, stride, _) = LoopLocals(node);
+            _f.LocalGet(first);
+            if (shape.Kind == FlowShapeKind.Range)
+                _f.LocalGet(stride);
+            else
+                _f.I32Const(0);
+        }
+        else
+        {
+            _f.I32Const(0).I32Const(0);
+        }
+        if (shape.Kind is FlowShapeKind.Each or FlowShapeKind.ListEach)
+            _f.LocalGet(Scratch(node, WasmValueType.I32));
+        else
+            _f.I32Const(0);
+        _f.Call(_imports.LoopOpen).LocalSet(word);
+        if (node.LoopKeepImport >= 0)
+        {
+            _f.LocalGet(word);
+            foreach (var value in carried)
+                Load(value);
+            _f.Call(node.LoopKeepImport);
+        }
+        foreach (var value in carried)
+            Load(value);
+        LoadStackTop();
+        _f.LocalGet(word);
+        _f.Call(node.TurnFunctionIndex);
+    }
+
+    // an action that waits for what it set off runs under a word of its own, the host hands that word to whatever it
+    // sets off. what follows it is its done function, run right here when nothing was left waiting, else by the host
+    // once all of it is done. either way the flow it was reached in carries on as if it had waited -xlinka
+    private void ArmAction(ResolvedNode node)
+    {
+        var carried = new Location[node.Carried.Count];
+        for (int i = 0; i < carried.Length; i++)
+        {
+            var (from, output) = node.Carried[i];
+            if (Supply(from, output) is { } value)
+            {
+                carried[i] = value;
+                continue;
+            }
+            _error(node.Id, from.Kind == NodeKind.Event
+                ? $"carries {from.Id}'s event data across its wait, but {_root?.Id}'s flow reaches it too and has none; give that flow one of its own"
+                : $"carries {from.Id}'s output across its wait, but {_root?.Id}'s flow reaches it without running {from.Id}");
+            carried[i] = new Location(null, null, ConstantValue.Default(from.Overload.Outputs[output].Type));
+        }
+        var inputs = MaterializeAll(node);
+        int word = _f.AddLocal(WasmValueType.I32);
+        int failed = _f.AddLocal(WasmValueType.I32);
+        _f.Mark(node.Tag);
+        _f.I32Const(node.LoopIndex);
+        LoadWord();
+        _f.I32Const(1).I32Const(0).I32Const(0).I32Const(0);
+        _f.Call(_imports.LoopOpen).LocalSet(word);
+        if (node.LoopKeepImport >= 0)
+        {
+            _f.LocalGet(word);
+            foreach (var value in carried)
+                Load(value);
+            _f.Call(node.LoopKeepImport);
+        }
+        _f.LocalGet(word).Call(_imports.Word);
+        foreach (var input in inputs)
+            Load(input);
+        PassUnwired(node.Overload, node);
+        _f.Call(node.ImportIndex);
+        for (int o = node.Overload.Outputs.Count - 1; o >= 0; o--)
+        {
+            var locals = Persistent(node, o);
+            for (int lane = locals.Length - 1; lane >= 0; lane--)
+                _f.LocalSet(locals[lane]);
+        }
+        _f.GlobalGet(_imports.Failed).LocalSet(failed);
+        // an action that failed before it took the word leaves it, the next wait in this flow mustn't count on it
+        _f.I32Const(0).Call(_imports.Word);
+        _f.LocalGet(word);
+        for (int o = 0; o < node.Overload.Outputs.Count; o++)
+        {
+            foreach (int lane in Persistent(node, o))
+                _f.LocalGet(lane);
+        }
+        _f.LocalGet(failed);
+        _f.Call(node.LoopOutImport);
+        _f.LocalGet(word).Call(_imports.LoopPark).Op(WasmOp.I32Eqz);
+        _f.If();
+        for (int o = 0; o < node.Overload.Outputs.Count; o++)
+        {
+            foreach (int lane in Persistent(node, o))
+                _f.LocalGet(lane);
+        }
+        _f.LocalGet(failed);
+        foreach (var value in carried)
+            Load(value);
+        LoadStackTop();
+        LoadWord();
+        _f.Call(node.DoneFunctionIndex);
+        _f.LocalGet(word).Call(_imports.LoopClose);
+        _f.End();
+    }
+
+    // what follows an action that waited, by failed when it failed and something is wired there, else next. a failure
+    // with nothing on failed ends here like it would right after the action
+    private void EmitAfterAction()
+    {
+        var root = _root!;
+        var next = ExitOf(root, 0);
+        var failing = root.FailsAway ? root.Exits[root.FailedExit] : null;
+        var tree = TreeFrom(next, MaxTreeDepth);
+        if (tree != null && failing != null && (TreeFrom(failing, MaxTreeDepth) is not { } other || other.Overlaps(tree) ? null : other) is { } more)
+            tree.UnionWith(more);
+        else if (failing != null)
+            tree = null;
+        _f.Mark(root.Tag);
+        if (tree != null)
+        {
+            _inline.UnionWith(tree);
+            _nest = 0;
+            int end = OpenBlock();
+            _f.LocalGet(_failedParam);
+            if (failing != null)
+            {
+                Either(root, root.FailedExit, 0, end);
+            }
+            else
+            {
+                _f.BrIf(_nest - 1 - end);
+                Trace(root, 0);
+                Chain(next, end);
+            }
+            Close();
+            StoreDisplays();
+            return;
+        }
+        _state = _f.AddLocal(WasmValueType.I32);
+        _sp = _f.AddLocal(WasmValueType.I32);
+        _dispatching = true;
+        _pop = AddState(StateKind.Pop, null, 0);
+        PlanFrom(next);
+        PlanFrom(failing);
+        _f.LocalGet(_base).LocalSet(_sp);
+        _f.I32Const(failing != null ? Target(failing) : _pop);
+        _f.I32Const(Target(next));
+        _f.LocalGet(_failedParam);
+        _f.Select().LocalSet(_state);
+        if (failing != null)
+            TraceEither(root, root.FailedExit, 0, _failedParam);
+        else
+        {
+            _f.LocalGet(_failedParam).Op(WasmOp.I32Eqz);
+            _f.If();
+            Trace(root, 0);
+            _f.End();
+        }
+        Dispatch();
+        StoreDisplays();
+    }
+
+    // a Function body that ends without a Return gives every outputs default, what an unwired input of that type
+    // reads
+    // a waiting ones call gets ended by the host once nothing is in flight
     private void ReturnDefaults()
     {
         if (_root?.Kind != NodeKind.Function || _root.IsAsync)
@@ -244,7 +636,125 @@ internal sealed class EventFunctionEmitter
             Load(new Location(null, null, ConstantValue.Default(output.Type)));
     }
 
-    // A waiting Function's arguments, kept by the host for the flows of its call that run after a wait.
+    // a waiting Function's arguments are kept by the host for the flows of its call that run after a wait
+    // event node's Fires runs first, not for this machine means the flow ends here
+    private void CheckFires()
+    {
+        if (_root is not { FiresImport: >= 0 } root)
+            return;
+        foreach (var input in MaterializeAll(root))
+            Load(input);
+        PassUnwired(root.Overload.Fires!, root);
+        _f.Call(root.FiresImport);
+        _f.Op(WasmOp.I32Eqz);
+        _f.If();
+        _f.Return();
+        _f.End();
+    }
+
+    // Becomes event, first check on this machine only stores the value, after that the flow runs when it changes to
+    // the wanted value
+    // runs after Fires so a machine it isnt for stores nothing
+    private void CheckBecomes()
+    {
+        if (_root is not { Kind: NodeKind.Event } root || root.Overload.Becomes < 0)
+            return;
+        if (root.Overload.BecomesAny)
+        {
+            CheckChanges(root);
+            return;
+        }
+        var value = Materialize(root, root.Overload.Becomes);
+        int looked = root.Globals[0], kept = root.Globals[1];
+        int now = _f.AddLocal(WasmValueType.I32);
+        _f.Mark(root.Tag);
+        Load(value);
+        _f.Op(WasmOp.I32Eqz).Op(WasmOp.I32Eqz).LocalSet(now);
+        _f.GlobalGet(looked).Op(WasmOp.I32Eqz);
+        _f.If();
+        _f.I32Const(1).GlobalSet(looked);
+        _f.LocalGet(now).GlobalSet(kept);
+        _f.Return();
+        _f.End();
+        _f.LocalGet(now).GlobalGet(kept).Op(WasmOp.I32Eq);
+        _f.If();
+        _f.Return();
+        _f.End();
+        _f.LocalGet(now).GlobalSet(kept);
+        _f.LocalGet(now);
+        if (root.Overload.BecomesTrue)
+            _f.Op(WasmOp.I32Eqz);
+        _f.If();
+        _f.Return();
+        _f.End();
+    }
+
+    // any change of any type by Watch's compare rules, the first look only stores it
+    private void CheckChanges(ResolvedNode root)
+    {
+        var type = root.Overload.Inputs[root.Overload.Becomes].Type;
+        var value = Materialize(root, root.Overload.Becomes);
+        if (type.IsHandle)
+        {
+            int live = _f.AddLocal(WasmValueType.I32);
+            LoadLane(value, 0);
+            _f.Call(_imports.Live).LocalSet(live);
+            value = new Location(new[] { live }, null, null);
+        }
+        else if (value.Locals == null)
+        {
+            var copied = AllocateLanes(type);
+            Load(value);
+            for (int lane = copied.Length - 1; lane >= 0; lane--)
+                _f.LocalSet(copied[lane]);
+            value = new Location(copied, null, null);
+        }
+        int looked = root.Globals[0];
+        var kept = root.Globals[1..];
+        _f.Mark(root.Tag);
+        _f.GlobalGet(looked).Op(WasmOp.I32Eqz);
+        _f.If();
+        _f.I32Const(1).GlobalSet(looked);
+        Store(value, kept);
+        _f.Return();
+        _f.End();
+        Differs(value, kept, type.Lanes);
+        _f.Op(WasmOp.I32Eqz);
+        _f.If();
+        _f.Return();
+        _f.End();
+        Store(value, kept);
+    }
+
+    // 1 on the stack when any lane differs from what kept holds. bloody NaN differs from itself but a value held at
+    // NaN hasnt changed so one side has to be a number
+    private void Differs(Location value, int[] kept, IReadOnlyList<WasmValueType> lanes)
+    {
+        _f.I32Const(0);
+        for (int lane = 0; lane < kept.Length; lane++)
+        {
+            LoadLane(value, lane);
+            _f.GlobalGet(kept[lane]);
+            _f.Op(lanes[lane] switch
+            {
+                WasmValueType.I64 => WasmOp.I64Ne,
+                WasmValueType.F32 => WasmOp.F32Ne,
+                WasmValueType.F64 => WasmOp.F64Ne,
+                _ => WasmOp.I32Ne,
+            });
+            if (lanes[lane] is WasmValueType.F32 or WasmValueType.F64)
+            {
+                byte isNumber = lanes[lane] == WasmValueType.F32 ? WasmOp.F32Eq : WasmOp.F64Eq;
+                LoadLane(value, lane);
+                LoadLane(value, lane);
+                _f.Op(isNumber);
+                _f.GlobalGet(kept[lane]).GlobalGet(kept[lane]).Op(isNumber);
+                _f.Op(WasmOp.I32Or).Op(WasmOp.I32And);
+            }
+            _f.Op(WasmOp.I32Or);
+        }
+    }
+
     private void KeepArguments()
     {
         if (_root is not { Kind: NodeKind.Function, KeepImport: >= 0 } root)
@@ -258,7 +768,7 @@ internal sealed class EventFunctionEmitter
         _f.Call(root.KeepImport);
     }
 
-    // The word of the waiting Function's call these flows run in, 0 for none.
+    // pushes the word of the waiting Function call these flows run in, 0 if none
     private void LoadWord()
     {
         if (_word >= 0)
@@ -267,14 +777,13 @@ internal sealed class EventFunctionEmitter
             _f.I32Const(0);
     }
 
-    // Tells the host the next Delay or await it arms is armed in the call these flows run in.
     private void PassWord()
     {
         if (_word >= 0)
             _f.LocalGet(_word).Call(_imports.Word);
     }
 
-    // Where a call made from here may start its continuation stack: just above this call's own.
+    // continuation stack start for a call made from here, just above this call's own
     private void LoadStackTop()
     {
         if (_dispatching)
@@ -297,9 +806,8 @@ internal sealed class EventFunctionEmitter
         }
     }
 
-    // The flow reachable from entry when it is a tree: every node in it entered by one exit, none of them
-    // more than depth constructs deep. What follows a Delay, or an await's answer, belongs to a function of
-    // its own and is left out. Null when some node is entered twice, cannot stand in flow, or sits too deep.
+    // what follows a Delay or an awaits answer is its own function, left out
+    // null when a node is entered twice, cant stand in flow or sits too deep
     private static HashSet<ResolvedNode>? TreeFrom(ResolvedNode? entry, int maxDepth)
     {
         var tree = new HashSet<ResolvedNode>();
@@ -314,7 +822,7 @@ internal sealed class EventFunctionEmitter
                 || node.Kind is not (NodeKind.Action or NodeKind.WriteVariable or NodeKind.Pulse or NodeKind.Flow or NodeKind.Await
                     or NodeKind.CallFunction or NodeKind.Return))
                 return null;
-            if (node.IsDelay || node.IsAsyncCall)
+            if (node.IsDelay || node.IsAsyncCall || node.IsWaitingLoop)
                 continue;
             if (node.IsAwait)
             {
@@ -322,7 +830,7 @@ internal sealed class EventFunctionEmitter
                     pending.Push((next, depth));
                 continue;
             }
-            int deeper = node.Kind == NodeKind.Flow || node.FailedExit >= 0 ? depth + 2 : depth;
+            int deeper = node.Kind == NodeKind.Flow || node.FailsAway ? depth + 2 : depth;
             foreach (var next in node.Exits)
             {
                 if (next != null)
@@ -360,9 +868,8 @@ internal sealed class EventFunctionEmitter
 
     private static ResolvedNode? ExitOf(ResolvedNode node, int exit) => exit < node.Exits.Length ? node.Exits[exit] : null;
 
-    // Runs node and everything after it in place, then branches to label wherever a chain runs out. Only
-    // for a tree, so each node's code sits once, right where it runs. Plain steps follow one another in a
-    // loop; only what branches nests.
+    // emits node and everything after it inline, branching to label wherever a chain runs out
+    // trees only, so each node's code appears once. plain steps go in a loop, only branches nest
     private void Chain(ResolvedNode? node, int label)
     {
         while (true)
@@ -375,13 +882,19 @@ internal sealed class EventFunctionEmitter
             _memo.Clear();
             switch (node.Kind)
             {
-                case NodeKind.Action when node.FailedExit >= 0:
+                case NodeKind.Action when node.IsWaitingLoop:
+                    ArmAction(node);
+                    BranchTo(label);
+                    return;
+                case NodeKind.Action when node.FailsAway:
                     RunAction(node);
-                    _f.Call(_imports.FailCheck);
+                    _f.GlobalGet(_imports.Failed);
                     Either(node, node.FailedExit, 0, label);
                     return;
                 case NodeKind.Action:
+                    // a failure with nothing on failed ends the chain, no nesting so a long run of actions stays flat
                     RunAction(node);
+                    _f.GlobalGet(_imports.Failed).BrIf(_nest - 1 - label);
                     Trace(node, 0);
                     node = ExitOf(node, 0);
                     continue;
@@ -412,6 +925,10 @@ internal sealed class EventFunctionEmitter
                 case NodeKind.Return:
                     RunReturn(node);
                     return;
+                case NodeKind.Flow when node.IsWaitingLoop:
+                    ArmLoop(node);
+                    BranchTo(label);
+                    return;
             }
 
             var shape = node.Overload.Shape!;
@@ -431,21 +948,36 @@ internal sealed class EventFunctionEmitter
                 }
                 case FlowShapeKind.Toggle:
                 {
-                    int flag = node.Globals[0];
                     var state = Persistent(node, shape.Output);
                     _f.Mark(node.Tag);
-                    _f.GlobalGet(flag).Op(WasmOp.I32Eqz).LocalTee(state[0]).GlobalSet(flag);
+                    FlagGet(node);
+                    _f.Op(WasmOp.I32Eqz).LocalSet(state[0]);
+                    FlagSet(node, state[0]);
                     _f.LocalGet(state[0]);
                     Either(node, shape.Exits[0], shape.Exits[1], label);
                     return;
                 }
+                case FlowShapeKind.Once when node.Entry > 0:
+                    _f.Mark(node.Tag);
+                    FlagSet(node, 0, constant: true);
+                    BranchTo(label);
+                    return;
+                case FlowShapeKind.Latch:
+                {
+                    int exit = shape.Exits[node.Entry];
+                    _f.Mark(node.Tag);
+                    FlagSet(node, node.Entry == 0 ? 1 : 0, constant: true);
+                    Trace(node, exit);
+                    node = node.Exits[exit];
+                    continue;
+                }
                 case FlowShapeKind.Once:
                 {
-                    int flag = node.Globals[0];
                     _f.Mark(node.Tag);
-                    _f.GlobalGet(flag).Op(WasmOp.I32Eqz);
+                    FlagGet(node);
+                    _f.Op(WasmOp.I32Eqz);
                     OpenIf();
-                    _f.I32Const(1).GlobalSet(flag);
+                    FlagSet(node, 1, constant: true);
                     Trace(node, shape.Exits[0]);
                     Chain(node.Exits[shape.Exits[0]], label);
                     Close();
@@ -454,23 +986,31 @@ internal sealed class EventFunctionEmitter
                 }
                 case FlowShapeKind.Cooldown:
                 {
-                    var seconds = Materialize(node, shape.Input);
-                    int last = node.Globals[0];
-                    int now = Scratch(node, WasmValueType.F64);
-                    _f.Mark(node.Tag);
-                    _f.Call(_imports.Now).LocalSet(now);
-                    _f.LocalGet(now).GlobalGet(last).Op(WasmOp.F64Sub);
-                    Load(seconds);
-                    _f.Op(WasmOp.F64PromoteF32).Op(WasmOp.F64Ge);
+                    CooldownCheck(node);
                     OpenIf();
-                    _f.LocalGet(now).GlobalSet(last);
+                    _f.LocalGet(Scratch(node, WasmValueType.F64)).GlobalSet(node.Globals[0]);
                     Trace(node, shape.Exits[0]);
                     Chain(node.Exits[shape.Exits[0]], label);
                     _f.Else();
-                    Trace(node, shape.Exits[1]);
-                    Chain(node.Exits[shape.Exits[1]], label);
+                    if (shape.Exits.Length > 1)
+                    {
+                        Trace(node, shape.Exits[1]);
+                        Chain(node.Exits[shape.Exits[1]], label);
+                    }
+                    else
+                    {
+                        BranchTo(label);
+                    }
                     Close();
                     return;
+                }
+                case FlowShapeKind.Stopwatch:
+                {
+                    int exit = shape.Exits[node.Entry];
+                    RunStopwatch(node);
+                    Trace(node, exit);
+                    node = node.Exits[exit];
+                    continue;
                 }
                 case FlowShapeKind.Scope:
                 {
@@ -493,6 +1033,29 @@ internal sealed class EventFunctionEmitter
                     _f.LocalGet(RunWatch(node));
                     Either(node, shape.Exits[0], shape.Exits[1], label);
                     return;
+                case FlowShapeKind.Switch:
+                {
+                    // an index past the exits falls out of the outer block and ends the chain
+                    var exits = shape.Exits;
+                    PickIndex(node);
+                    int picked = Scratch(node, WasmValueType.I32);
+                    for (int i = 0; i <= exits.Length; i++)
+                        OpenBlock();
+                    var depths = new int[exits.Length];
+                    for (int i = 0; i < depths.Length; i++)
+                        depths[i] = i;
+                    _f.LocalGet(picked);
+                    _f.BrTable(depths, exits.Length);
+                    for (int i = 0; i < exits.Length; i++)
+                    {
+                        Close();
+                        Trace(node, exits[i]);
+                        Chain(node.Exits[exits[i]], label);
+                    }
+                    Close();
+                    BranchTo(label);
+                    return;
+                }
                 case FlowShapeKind.Sequence:
                 {
                     _f.Mark(node.Tag);
@@ -517,7 +1080,131 @@ internal sealed class EventFunctionEmitter
         }
     }
 
-    // The condition is on the stack: the first exit when it is set, else the second, each run to its end.
+    // pushes the Once, Toggle or Latch bool, its global, or for a shared one read from where the host keeps it on the object
+    private void FlagGet(ResolvedNode node)
+    {
+        if (node.FlagKey >= 0)
+            _f.I32Const(node.FlagKey).Call(_imports.FlagGet);
+        else
+            _f.GlobalGet(node.Globals[0]);
+    }
+
+    private void FlagSet(ResolvedNode node, int value, bool constant = false)
+    {
+        if (node.FlagKey >= 0)
+            _f.I32Const(node.FlagKey);
+        if (constant)
+            _f.I32Const(value);
+        else
+            _f.LocalGet(value);
+        if (node.FlagKey >= 0)
+            _f.Call(_imports.FlagSet);
+        else
+            _f.GlobalSet(node.Globals[0]);
+    }
+
+    // pushes whether a Cooldown lets this arrival through, clock in its scratch local. not sooner than seconds since
+    // the last one let through so NaN seconds reads as none like a Delay, once a frame = any clock reading other than
+    // that last one
+    private void CooldownCheck(ResolvedNode node)
+    {
+        var shape = node.Overload.Shape!;
+        Location? seconds = shape.PerFrame ? null : Materialize(node, shape.Input);
+        int last = node.Globals[0];
+        int now = Scratch(node, WasmValueType.F64);
+        _f.Mark(node.Tag);
+        _f.Call(_imports.Now).LocalSet(now);
+        if (seconds is not { } wait)
+        {
+            _f.LocalGet(now).GlobalGet(last).Op(WasmOp.F64Ne);
+            return;
+        }
+        _f.LocalGet(now).GlobalGet(last).Op(WasmOp.F64Sub);
+        Load(wait);
+        _f.Op(WasmOp.F64PromoteF32).Op(WasmOp.F64Lt).Op(WasmOp.I32Eqz);
+    }
+
+    private void PickIndex(ResolvedNode node)
+    {
+        var shape = node.Overload.Shape!;
+        Location? index = shape.Random ? null : Materialize(node, shape.Input);
+        _f.Mark(node.Tag);
+        if (index is { } wired)
+            Load(wired);
+        else
+            _f.I32Const(shape.Exits.Length).Call(_imports.RandomBelow);
+        _f.LocalSet(Scratch(node, WasmValueType.I32));
+    }
+
+    // start, stop or reset by the input it came in on. a shared one the host keeps, else this machine's globals
+    private void RunStopwatch(ResolvedNode node)
+    {
+        if (node.WatchKey < 0)
+        {
+            RunLocalStopwatch(node);
+            return;
+        }
+        _f.Mark(node.Tag);
+        _f.I32Const(node.WatchKey).I32Const(node.Entry).Call(_imports.WatchDo);
+    }
+
+    private void RunLocalStopwatch(ResolvedNode node)
+    {
+        int running = node.Globals[0], since = node.Globals[1], held = node.Globals[2];
+        int now = Scratch(node, WasmValueType.F64);
+        _f.Mark(node.Tag);
+        _f.Call(_imports.Now).LocalSet(now);
+        switch (node.Entry)
+        {
+            case 0:
+                _f.GlobalGet(running).Op(WasmOp.I32Eqz);
+                _f.If();
+                _f.LocalGet(now).GlobalSet(since);
+                _f.I32Const(1).GlobalSet(running);
+                _f.End();
+                break;
+            case 1:
+                _f.GlobalGet(running);
+                _f.If();
+                _f.GlobalGet(held).LocalGet(now).GlobalGet(since).Op(WasmOp.F64Sub).Op(WasmOp.F64Add).GlobalSet(held);
+                _f.I32Const(0).GlobalSet(running);
+                _f.End();
+                break;
+            default:
+                _f.F64Const(0).GlobalSet(held);
+                _f.LocalGet(now).GlobalSet(since);
+                break;
+        }
+    }
+
+    private Location StopwatchRead(ResolvedNode node, int output)
+    {
+        var shape = node.Overload.Shape!;
+        if (node.WatchKey < 0)
+        {
+            int running = node.Globals[0], since = node.Globals[1], held = node.Globals[2];
+            if (output != shape.Output)
+                return new Location(null, new[] { running }, null);
+            int local = _f.AddLocal(WasmValueType.F32);
+            _f.Mark(node.Tag);
+            _f.GlobalGet(held);
+            _f.Call(_imports.Now).GlobalGet(since).Op(WasmOp.F64Sub).F64Const(0).GlobalGet(running).Select();
+            _f.Op(WasmOp.F64Add).Op(WasmOp.F32DemoteF64).LocalSet(local);
+            return new Location(new[] { local }, null, null);
+        }
+        _f.Mark(node.Tag);
+        if (output != shape.Output)
+        {
+            int running = _f.AddLocal(WasmValueType.I32);
+            _f.I32Const(node.WatchKey).Call(_imports.WatchRunning).LocalSet(running);
+            return new Location(new[] { running }, null, null);
+        }
+        int time = _f.AddLocal(WasmValueType.F32);
+        _f.I32Const(node.WatchKey).Call(_imports.WatchTime).Op(WasmOp.F32DemoteF64).LocalSet(time);
+        return new Location(new[] { time }, null, null);
+    }
+
+    // condition on the stack, first exit if set else the second, each run to its end
     private void Either(ResolvedNode node, int first, int second, int label)
     {
         OpenIf();
@@ -529,8 +1216,8 @@ internal sealed class EventFunctionEmitter
         Close();
     }
 
-    // A For, While or For Each as a real loop whose body is a tree: each turn runs the body to its end and
-    // comes round again. Falls out of the bottom once it is done; the caller runs what comes after.
+    // For, While or For Each as a real wasm loop with a tree body, each turn runs the body to its end
+    // falls out the bottom when done, the caller emits what comes after
     private void Loop(ResolvedNode node)
     {
         var shape = node.Overload.Shape!;
@@ -538,8 +1225,10 @@ internal sealed class EventFunctionEmitter
         if (shape.Kind == FlowShapeKind.While)
         {
             _f.Mark(node.Tag);
+            var whileHolds = SaveHolds(node);
             int whileDone = OpenBlock();
             int whileTurn = OpenLoop();
+            RestoreHolds(whileHolds);
             _memo.Clear();
             var condition = Materialize(node, shape.Input);
             _f.Mark(node.Tag);
@@ -555,9 +1244,11 @@ internal sealed class EventFunctionEmitter
 
         var (counter, limit) = RepeatLocals(node);
         EnterCounted(node);
+        var holds = SaveHolds(node);
         int done = OpenBlock();
         int turn = OpenLoop();
         _f.LocalGet(counter).LocalGet(limit).Op(WasmOp.I32GeS).BrIf(_nest - 1 - done);
+        RestoreHolds(holds);
         Turn(node);
         Trace(node, body);
         Chain(node.Exits[body], turn);
@@ -566,8 +1257,8 @@ internal sealed class EventFunctionEmitter
         _memo.Clear();
     }
 
-    // A counted loop's entry: its limit, and whatever each turn works its index or item out from. The
-    // counter starts at 0; Turn moves it on.
+    // counted loop entry, the limit and whatever each turn gets its index or item from
+    // counter starts at 0, Turn advances it
     private void EnterCounted(ResolvedNode node)
     {
         var shape = node.Overload.Shape!;
@@ -589,7 +1280,9 @@ internal sealed class EventFunctionEmitter
                 _f.Mark(node.Tag);
                 Load(list);
                 _f.LocalSet(of);
-                _f.LocalGet(of).Call(node.HelperImports[0]).LocalSet(limit);
+                _f.LocalGet(of);
+                PassUnwired(node.Helpers[0], null);
+                _f.Call(node.HelperImports[0]).LocalSet(limit);
                 break;
             }
             case FlowShapeKind.Range:
@@ -603,8 +1296,8 @@ internal sealed class EventFunctionEmitter
                 _f.LocalSet(first);
                 Load(step);
                 _f.LocalSet(stride);
-                // Turns: (end - start) / step + 1 when that is not negative, worked in 64 bits so no
-                // difference of two ints overflows; none for a step of 0.
+                // turns = (end - start) / step + 1 if not negative, in 64 bits so the int difference cant overflow.
+                // step 0 gives none
                 _f.I32Const(0).LocalSet(limit);
                 _f.LocalGet(stride);
                 _f.If();
@@ -638,8 +1331,7 @@ internal sealed class EventFunctionEmitter
         _f.I32Const(0).LocalSet(counter);
     }
 
-    // One turn of a counted loop, once the counter is known to be under the limit: the index and item
-    // from the counter, then the counter moved on.
+    // one counted loop turn, counter already under the limit, index and item from the counter then advance it
     private void Turn(ResolvedNode node)
     {
         var shape = node.Overload.Shape!;
@@ -670,14 +1362,16 @@ internal sealed class EventFunctionEmitter
         else if (shape.Kind == FlowShapeKind.ListEach)
         {
             var item = Persistent(node, shape.Item);
-            _f.LocalGet(Scratch(node, WasmValueType.I32)).LocalGet(counter).Call(node.HelperImports[1]);
+            _f.LocalGet(Scratch(node, WasmValueType.I32)).LocalGet(counter);
+            PassUnwired(node.Helpers[1], null);
+            _f.Call(node.HelperImports[1]);
             for (int lane = item.Length - 1; lane >= 0; lane--)
                 _f.LocalSet(item[lane]);
         }
         _f.LocalGet(counter).I32Const(1).Op(WasmOp.I32Add).LocalSet(counter);
     }
 
-    // A For counts down only when its reverse input can be on: wired, or set on.
+    // a For only counts down when reverse can be on, wired or set true
     private static bool Reversing(ResolvedNode node)
     {
         var shape = node.Overload.Shape!;
@@ -687,7 +1381,7 @@ internal sealed class EventFunctionEmitter
         return source != null && (source.Constant == null || source.Constant.Value is true);
     }
 
-    // A range loop's start, step and 64-bit turn count; a reversible For keeps its flag in First.
+    // range loop start, step and 64-bit turn count. a reversible For keeps its flag in First
     private (int First, int Stride, int Wide) LoopLocals(ResolvedNode node)
     {
         if (!_loopLocals.TryGetValue(node, out var locals))
@@ -698,8 +1392,6 @@ internal sealed class EventFunctionEmitter
         return locals;
     }
 
-    // What a For Each walks, on the stack: a search's result, the object it lists the children of, or
-    // nothing for the session's people.
     private void EachSourceOf(ResolvedNode node, FlowShape shape)
     {
         if (shape.Query.Length > 0)
@@ -736,10 +1428,9 @@ internal sealed class EventFunctionEmitter
     {
         var inputs = MaterializeAll(node);
         _f.Mark(node.Tag);
-        if (node.FailedExit >= 0)
-            _f.Call(_imports.FailClear);
         foreach (var input in inputs)
             Load(input);
+        PassUnwired(node.Overload, node);
         _f.Call(node.ImportIndex);
         for (int o = node.Overload.Outputs.Count - 1; o >= 0; o--)
         {
@@ -749,8 +1440,25 @@ internal sealed class EventFunctionEmitter
         }
     }
 
-    // A Call Function: its arguments and where its stack may start, then what it gives back kept for the
-    // whole call, the way an action's outputs are.
+    // a node import that tells unwired value inputs takes one more lane, bit n for input n this call site left with
+    // no wire. a helper call made on a nodes behalf leaves none -xlinka
+    private void PassUnwired(NodeOverload callee, ResolvedNode? site)
+    {
+        if (!callee.PassesUnwired)
+            return;
+        int bits = 0;
+        if (site != null)
+        {
+            for (int i = 0; i < site.Inputs.Length && i < callee.Inputs.Count && i < ScriptContextBase.MaxUnwiredInputs; i++)
+            {
+                if (site.Inputs[i]?.Constant is { IsUnwired: true } && !callee.Inputs[i].Type.IsHandle)
+                    bits |= 1 << i;
+            }
+        }
+        _f.I32Const(bits);
+    }
+
+    // Call Function = arguments plus stack start, results kept for the whole call like an actions outputs
     private void RunCall(ResolvedNode node)
     {
         var inputs = MaterializeAll(node);
@@ -767,8 +1475,7 @@ internal sealed class EventFunctionEmitter
         }
     }
 
-    // A Return: what it hands back worked out, the Displays taken as a call's end takes them, and the call over.
-    // A waiting Function's Return hands it to the host for the call's ticket.
+    // a waiting Function's Return hands its value to the host for the call's ticket
     private void RunReturn(ResolvedNode node)
     {
         var inputs = MaterializeAll(node);
@@ -785,6 +1492,9 @@ internal sealed class EventFunctionEmitter
             foreach (var input in inputs)
                 Load(input);
             _f.Call(function.DoneImport);
+            // the Return stopped every loop it ran inside, this turn's loop ends here
+            if (_role == Role.Turn)
+                _f.LocalGet(_word).Call(_imports.LoopPark).Op(WasmOp.Drop);
         }
         else
         {
@@ -794,13 +1504,12 @@ internal sealed class EventFunctionEmitter
         _f.Return();
     }
 
-    // An async call: its ticket opened in the call these flows run in, the Function's first stretch run at once
-    // with the ticket's word, then the host told that stretch is done. What follows runs when it returns.
     private void ArmCall(ResolvedNode node)
     {
         var inputs = MaterializeAll(node);
         int word = Scratch(node, WasmValueType.I32);
         _f.Mark(node.Tag);
+        HandCarried(node);
         _f.I32Const(node.AwaitIndex);
         LoadWord();
         _f.Call(_imports.CallOpen).LocalSet(word);
@@ -812,9 +1521,8 @@ internal sealed class EventFunctionEmitter
         _f.LocalGet(word).Call(_imports.CallEnd);
     }
 
-    // A Change: this value against the one kept from last time, through the helper into the output, and
-    // then this value kept in its place. The first time nothing is kept yet, so this value is kept first
-    // and the change is none.
+    // Change = this value vs the last kept one through the helper into the output, then keep this value
+    // first run has nothing kept so it keeps first and the change is none
     private void RunChange(ResolvedNode node)
     {
         var shape = node.Overload.Shape!;
@@ -846,6 +1554,7 @@ internal sealed class EventFunctionEmitter
         {
             Load(first);
             Load(second);
+            PassUnwired(node.Helpers[0], null);
             _f.Call(node.HelperImports[0]);
             for (int lane = change.Length - 1; lane >= 0; lane--)
                 _f.LocalSet(change[lane]);
@@ -853,16 +1562,13 @@ internal sealed class EventFunctionEmitter
         Store(value, kept);
     }
 
-    // A Watch: previous is what was kept last time, changed whether any lane of this value differs from it,
-    // and then this value is kept in its place. The first time nothing is kept yet, so this value is kept
-    // first and nothing has changed. Answers the local holding changed.
     private int RunWatch(ResolvedNode node)
     {
         var shape = node.Overload.Shape!;
         var value = Materialize(node, shape.Input);
         if (node.Overload.Inputs[shape.Input].Type.IsHandle)
         {
-            // A thing that has left the world is watched as nothing.
+            // an object that left the world is watched as null
             int live = _f.AddLocal(WasmValueType.I32);
             LoadLane(value, 0);
             _f.Call(_imports.Live).LocalSet(live);
@@ -881,29 +1587,17 @@ internal sealed class EventFunctionEmitter
         _f.I32Const(1).GlobalSet(ran);
         _f.End();
 
-        _f.I32Const(0);
         for (int lane = 0; lane < kept.Length; lane++)
-        {
             _f.GlobalGet(kept[lane]).LocalSet(previous[lane]);
-            LoadLane(value, lane);
-            _f.GlobalGet(kept[lane]);
-            _f.Op(lanes[lane] switch
-            {
-                WasmValueType.I64 => WasmOp.I64Ne,
-                WasmValueType.F32 => WasmOp.F32Ne,
-                WasmValueType.F64 => WasmOp.F64Ne,
-                _ => WasmOp.I32Ne,
-            });
-            _f.Op(WasmOp.I32Or);
-        }
+        Differs(value, kept, lanes);
         _f.LocalSet(changed);
         Store(value, kept);
         return changed;
     }
 
-    // A Follow: where it is moves toward the value through the helper by the seconds since it last moved,
-    // once a frame however often it is worked out; in two stages a middle moves toward the value first and
-    // where it is follows the middle. The first time it starts where the value is.
+    // Follow = position moves toward the value through the helper by seconds since it last moved, once a frame
+    // however often its evaluated
+    // two stage = a middle follows the value and the position follows the middle. first run starts at the value
     private void EmitFollow(ResolvedNode node, Location[] inputs, int[][] outputs)
     {
         var shape = node.Overload.Shape!;
@@ -950,6 +1644,7 @@ internal sealed class EventFunctionEmitter
             if (shape.SpeedScale != 1f)
                 _f.F32Const(shape.SpeedScale).Op(WasmOp.F32Mul);
             _f.LocalGet(now).GlobalGet(moved).Op(WasmOp.F64Sub).Op(WasmOp.F32DemoteF64);
+            PassUnwired(node.Helpers[0], null);
             _f.Call(node.HelperImports[0]);
             PopInto(helper, into);
         }
@@ -959,9 +1654,9 @@ internal sealed class EventFunctionEmitter
             _f.GlobalGet(at[lane]).LocalSet(result[lane]);
     }
 
-    // A Frame Delta: the change since the value last frame, through the helper the way a Change works it
-    // out, worked out once a frame and given again for the rest of it. The first time the value is kept
-    // first, so the change is none.
+    // Frame Delta = change since last frame through the helper like a Change, computed once a frame and reused for
+    // the rest of it
+    // first run keeps the value first so the change is none
     private void EmitFrameDelta(ResolvedNode node, Location[] inputs, int[][] outputs)
     {
         var shape = node.Overload.Shape!;
@@ -999,6 +1694,7 @@ internal sealed class EventFunctionEmitter
         {
             Load(first);
             Load(second);
+            PassUnwired(node.Helpers[0], null);
             _f.Call(node.HelperImports[0]);
             PopInto(helper, change);
         }
@@ -1011,7 +1707,7 @@ internal sealed class EventFunctionEmitter
             _f.GlobalGet(change[lane]).LocalSet(result[lane]);
     }
 
-    // A helper's results off the stack: its first output into globals, anything after it dropped.
+    // pops a helpers results, first output into globals, rest dropped
     private void PopInto(NodeOverload helper, int[] globals)
     {
         for (int o = helper.Outputs.Count - 1; o >= 0; o--)
@@ -1027,19 +1723,21 @@ internal sealed class EventFunctionEmitter
         }
     }
 
-    // A scope's opening, its enter node called with the scope's own inputs, and its closing.
+    // scope open, enter node called with the scopes own inputs, and close
     private void Enter(ResolvedNode node)
     {
         var inputs = MaterializeAll(node);
         _f.Mark(node.Tag);
         foreach (var input in inputs)
             Load(input);
+        PassUnwired(node.Helpers[0], node);
         _f.Call(node.HelperImports[0]);
     }
 
     private void Leave(ResolvedNode node)
     {
         _f.Mark(node.Tag);
+        PassUnwired(node.Helpers[1], null);
         _f.Call(node.HelperImports[1]);
     }
 
@@ -1048,6 +1746,11 @@ internal sealed class EventFunctionEmitter
         var value = Materialize(node, 0);
         _f.Mark(node.Tag);
         Load(value);
+        if (node.Variable!.IsLocal)
+        {
+            _f.Call(node.Variable.LocalSetImport);
+            return;
+        }
         var globals = node.Variable!.Globals;
         for (int lane = globals.Length - 1; lane >= 0; lane--)
             _f.GlobalSet(globals[lane]);
@@ -1060,19 +1763,22 @@ internal sealed class EventFunctionEmitter
         _f.GlobalGet(counter).I32Const(1).Op(WasmOp.I32Add).GlobalSet(counter);
     }
 
-    // Starts an await's work: its number, then its inputs, to its Start. A call to another script's Function
-    // passes the word of the flow it runs in between the two.
+    // starts an await, its number then its inputs into Start. a call to another scripts Function passes the flows
+    // word between the two
     private void ArmAwait(ResolvedNode node)
     {
         var inputs = MaterializeAll(node);
         _f.Mark(node.Tag);
-        if (!node.Overload.Definition.IsScriptCall)
+        HandCarried(node);
+        bool wordFirst = node.Overload.Definition.IsScriptCall || node.Overload.Definition.IsMethodCall;
+        if (!wordFirst)
             PassWord();
         _f.I32Const(node.AwaitIndex);
-        if (node.Overload.Definition.IsScriptCall)
+        if (wordFirst)
             LoadWord();
         foreach (var input in inputs)
             Load(input);
+        PassUnwired(node.Overload, node);
         _f.Call(node.ImportIndex);
     }
 
@@ -1081,14 +1787,43 @@ internal sealed class EventFunctionEmitter
         var shape = node.Overload.Shape!;
         var seconds = Materialize(node, shape.Input);
         _f.Mark(node.Tag);
+        HandCarried(node);
         PassWord();
         _f.I32Const(node.TimerIndex);
         Load(seconds);
-        _f.Call(_imports.Timer);
+        _f.Call(shape.InFrames ? _imports.TimerFrames : _imports.Timer);
     }
 
-    // A Display's value as this call's flow left it: this event's payload, or the output of an action or
-    // flow node this call plans, through any Constants between. Null when it comes from somewhere else.
+    // a Delay, await or async call hands what its later calls read to its own carry import just before it starts
+    private void HandCarried(ResolvedNode node)
+    {
+        if (node.Carried.Count == 0 || node.CarryImport < 0)
+            return;
+        foreach (var (from, output) in node.Carried)
+        {
+            if (Supply(from, output) is { } value)
+            {
+                Load(value);
+                continue;
+            }
+            _error(node.Id, from.Kind == NodeKind.Event
+                ? $"carries {from.Id}'s event data across its wait, but {_root?.Id}'s flow reaches it too and has none; give that flow a {TitleOfNode(node)} of its own"
+                : $"carries {from.Id}'s output across its wait, but {_root?.Id}'s flow reaches it without running {from.Id}");
+            Load(new Location(null, null, ConstantValue.Default(from.Overload.Outputs[output].Type)));
+        }
+        _f.Call(node.CarryImport);
+    }
+
+    private static string TitleOfNode(ResolvedNode node)
+    {
+        var path = node.Overload.Definition.Path;
+        int slash = path.LastIndexOf('/');
+        return slash >= 0 ? path[(slash + 1)..] : path;
+    }
+
+    // a Displays value as this calls flow left it, the event payload or an action or flow node output this call
+    // plans, through any Constants
+    // null when it comes from anywhere else
     private Location? FlowValue(ResolvedNode display)
     {
         var source = display.Inputs[0];
@@ -1096,6 +1831,18 @@ internal sealed class EventFunctionEmitter
             source = pass.Inputs[0];
         if (source?.Node is not { } from)
             return null;
+        if (LoopPayload(from, source.Output) is { } finished)
+            return finished;
+        // a Local Value as the flow left it, read now not from an earlier read this call made
+        if (from.IsLocal)
+        {
+            var now = Lanes(from);
+            _f.Mark(from.Tag);
+            _f.Call(from.ImportIndex);
+            for (int lane = now[0].Length - 1; lane >= 0; lane--)
+                _f.LocalSet(now[0][lane]);
+            return new Location(now[0], null, null);
+        }
         if (from.Kind == NodeKind.Event)
             return from == _root ? new Location(_payload[source.Output], null, null) : null;
         if (from.Kind == NodeKind.Await)
@@ -1135,7 +1882,7 @@ internal sealed class EventFunctionEmitter
             switch (node.Kind)
             {
                 case NodeKind.CallFunction when node.IsAsyncCall:
-                    // What follows an async call is its answer's business.
+                case NodeKind.Action when node.IsWaitingLoop:
                     _entry[node] = AddState(StateKind.Run, node, 0);
                     continue;
                 case NodeKind.Action:
@@ -1145,6 +1892,10 @@ internal sealed class EventFunctionEmitter
                 case NodeKind.Return:
                     _entry[node] = AddState(StateKind.Run, node, 0);
                     break;
+                case NodeKind.Flow when node.IsWaitingLoop:
+                    // its turns and what follows it are functions apart
+                    _entry[node] = AddState(StateKind.Run, node, 0);
+                    continue;
                 case NodeKind.Flow when node.Overload.Shape!.Kind == FlowShapeKind.Sequence:
                     for (int i = 0; i < node.Overload.Shape.Exits.Length; i++)
                         _sequenceStep[(node, i)] = AddState(StateKind.SequenceStep, node, i);
@@ -1167,11 +1918,10 @@ internal sealed class EventFunctionEmitter
                     _scopeLeave[node] = AddState(StateKind.ScopeLeave, node, 0);
                     break;
                 case NodeKind.Flow when node.IsDelay:
-                    // What follows a Delay is its own function's business.
+                    // what follows a Delay is compiled in its own function
                     _entry[node] = AddState(StateKind.Run, node, 0);
                     continue;
                 case NodeKind.Await:
-                    // So is what follows an await's answer; next carries on here.
                     _entry[node] = AddState(StateKind.Run, node, 0);
                     if (node.Exits[0] is { } next)
                         queue.Enqueue(next);
@@ -1200,7 +1950,7 @@ internal sealed class EventFunctionEmitter
         switch (state.Kind)
         {
             case StateKind.Pop:
-                // Back down to where this call's stack started: the call is done.
+                // stack back at this call's start, the call is done
                 if (_base >= 0)
                     _f.LocalGet(_sp).LocalGet(_base).Op(WasmOp.I32Eq).BrIf(_exitDepth);
                 else
@@ -1246,11 +1996,16 @@ internal sealed class EventFunctionEmitter
     {
         switch (node.Kind)
         {
+            case NodeKind.Action when node.IsWaitingLoop:
+                ArmAction(node);
+                Goto(null, 0);
+                break;
+
             case NodeKind.Action when node.FailedExit >= 0:
             {
                 RunAction(node);
                 int failed = Scratch(node, WasmValueType.I32);
-                _f.Call(_imports.FailCheck).LocalSet(failed);
+                _f.GlobalGet(_imports.Failed).LocalSet(failed);
                 _f.I32Const(Target(node.Exits[node.FailedExit]));
                 _f.I32Const(Target(ExitOf(node, 0)));
                 _f.LocalGet(failed);
@@ -1299,6 +2054,11 @@ internal sealed class EventFunctionEmitter
                 RunReturn(node);
                 break;
 
+            case NodeKind.Flow when node.IsWaitingLoop:
+                ArmLoop(node);
+                Goto(null, 0);
+                break;
+
             default:
             {
                 var shape = node.Overload.Shape!;
@@ -1321,6 +2081,21 @@ internal sealed class EventFunctionEmitter
                     Trace(node, shape.Exits[0]);
                     Goto(node.Exits[shape.Exits[0]], 0);
                 }
+                else if (shape.Kind == FlowShapeKind.Switch)
+                {
+                    PickIndex(node);
+                    int picked = Scratch(node, WasmValueType.I32);
+                    _f.I32Const(_pop).LocalSet(_state);
+                    for (int i = 0; i < shape.Exits.Length; i++)
+                    {
+                        _f.LocalGet(picked).I32Const(i).Op(WasmOp.I32Eq);
+                        _f.If();
+                        Trace(node, shape.Exits[i]);
+                        _f.I32Const(Target(node.Exits[shape.Exits[i]])).LocalSet(_state);
+                        _f.End();
+                    }
+                    _f.Br(_loopDepth);
+                }
                 else if (shape.Kind == FlowShapeKind.Branch)
                 {
                     var condition = Materialize(node, shape.Input);
@@ -1338,22 +2113,38 @@ internal sealed class EventFunctionEmitter
                 else if (shape.Kind == FlowShapeKind.While)
                 {
                     _f.Mark(node.Tag);
+                    SaveHolds(node);
                     _f.I32Const(_repeatCheck[node]).LocalSet(_state);
                     _f.Br(_loopDepth);
                 }
                 else if (shape.Kind is FlowShapeKind.Each or FlowShapeKind.ListEach or FlowShapeKind.Range)
                 {
                     EnterCounted(node);
+                    SaveHolds(node);
                     _f.I32Const(_repeatCheck[node]).LocalSet(_state);
                     _f.Br(_loopDepth);
                 }
+                else if (shape.Kind == FlowShapeKind.Once && node.Entry > 0)
+                {
+                    _f.Mark(node.Tag);
+                    FlagSet(node, 0, constant: true);
+                    Goto(null, 0);
+                }
+                else if (shape.Kind == FlowShapeKind.Latch)
+                {
+                    int exit = shape.Exits[node.Entry];
+                    _f.Mark(node.Tag);
+                    FlagSet(node, node.Entry == 0 ? 1 : 0, constant: true);
+                    Trace(node, exit);
+                    Goto(node.Exits[exit], 0);
+                }
                 else if (shape.Kind == FlowShapeKind.Once)
                 {
-                    int flag = node.Globals[0];
                     _f.Mark(node.Tag);
-                    _f.GlobalGet(flag).Op(WasmOp.I32Eqz);
+                    FlagGet(node);
+                    _f.Op(WasmOp.I32Eqz);
                     _f.If();
-                    _f.I32Const(1).GlobalSet(flag);
+                    FlagSet(node, 1, constant: true);
                     Trace(node, shape.Exits[0]);
                     Goto(node.Exits[shape.Exits[0]], 1);
                     _f.End();
@@ -1361,10 +2152,11 @@ internal sealed class EventFunctionEmitter
                 }
                 else if (shape.Kind == FlowShapeKind.Toggle)
                 {
-                    int flag = node.Globals[0];
                     var state = Persistent(node, shape.Output);
                     _f.Mark(node.Tag);
-                    _f.GlobalGet(flag).Op(WasmOp.I32Eqz).LocalTee(state[0]).GlobalSet(flag);
+                    FlagGet(node);
+                    _f.Op(WasmOp.I32Eqz).LocalSet(state[0]);
+                    FlagSet(node, state[0]);
                     _f.I32Const(Target(node.Exits[shape.Exits[0]]));
                     _f.I32Const(Target(node.Exits[shape.Exits[1]]));
                     _f.LocalGet(state[0]);
@@ -1374,21 +2166,28 @@ internal sealed class EventFunctionEmitter
                 }
                 else if (shape.Kind == FlowShapeKind.Cooldown)
                 {
-                    var seconds = Materialize(node, shape.Input);
-                    int last = node.Globals[0];
-                    int now = Scratch(node, WasmValueType.F64);
-                    _f.Mark(node.Tag);
-                    _f.Call(_imports.Now).LocalSet(now);
-                    _f.LocalGet(now).GlobalGet(last).Op(WasmOp.F64Sub);
-                    Load(seconds);
-                    _f.Op(WasmOp.F64PromoteF32).Op(WasmOp.F64Ge);
+                    CooldownCheck(node);
                     _f.If();
-                    _f.LocalGet(now).GlobalSet(last);
+                    _f.LocalGet(Scratch(node, WasmValueType.F64)).GlobalSet(node.Globals[0]);
                     Trace(node, shape.Exits[0]);
                     Goto(node.Exits[shape.Exits[0]], 1);
                     _f.End();
-                    Trace(node, shape.Exits[1]);
-                    Goto(node.Exits[shape.Exits[1]], 0);
+                    if (shape.Exits.Length > 1)
+                    {
+                        Trace(node, shape.Exits[1]);
+                        Goto(node.Exits[shape.Exits[1]], 0);
+                    }
+                    else
+                    {
+                        Goto(null, 0);
+                    }
+                }
+                else if (shape.Kind == FlowShapeKind.Stopwatch)
+                {
+                    int exit = shape.Exits[node.Entry];
+                    RunStopwatch(node);
+                    Trace(node, exit);
+                    Goto(node.Exits[exit], 0);
                 }
                 else if (shape.Kind == FlowShapeKind.Change)
                 {
@@ -1409,6 +2208,7 @@ internal sealed class EventFunctionEmitter
                 else
                 {
                     EnterCounted(node);
+                    SaveHolds(node);
                     _f.I32Const(_repeatCheck[node]).LocalSet(_state);
                     _f.Br(_loopDepth);
                 }
@@ -1422,6 +2222,7 @@ internal sealed class EventFunctionEmitter
         var shape = node.Overload.Shape!;
         if (shape.Kind == FlowShapeKind.While)
         {
+            RestoreHolds(TurnHolds(node));
             var condition = Materialize(node, shape.Input);
             _f.Mark(node.Tag);
             Load(condition);
@@ -1439,6 +2240,7 @@ internal sealed class EventFunctionEmitter
         _f.Mark(node.Tag);
         _f.LocalGet(counter).LocalGet(limit).Op(WasmOp.I32LtS);
         _f.If();
+        RestoreHolds(TurnHolds(node));
         Turn(node);
         Push(_repeatCheck[node]);
         Trace(node, shape.Exits[0]);
@@ -1451,7 +2253,7 @@ internal sealed class EventFunctionEmitter
     private static bool Traced(ResolvedNode node, int exit)
         => (uint)exit < (uint)node.TraceGlobals.Length && node.TraceGlobals[exit] >= 0;
 
-    // Counts flow leaving a node by one of its exits. Nothing for an exit with no wire.
+    // counts flow leaving a node by an exit, no-op for an unwired exit
     private void Trace(ResolvedNode node, int exit)
     {
         if (!Traced(node, exit))
@@ -1460,7 +2262,7 @@ internal sealed class EventFunctionEmitter
         _f.GlobalGet(counter).I32Const(1).Op(WasmOp.I32Add).GlobalSet(counter);
     }
 
-    // The first exit when a condition already in a local is set, else the second.
+    // first exit if the condition local is set, else the second
     private void TraceEither(ResolvedNode node, int first, int second, int condition)
     {
         bool one = Traced(node, first);
@@ -1502,7 +2304,7 @@ internal sealed class EventFunctionEmitter
         return locals;
     }
 
-    // One more local a node keeps for the whole call: what a For Each walks, a Cooldown's clock reading.
+    // extra per-call local for a node, like what a For Each walks or a Cooldowns clock reading
     private int Scratch(ResolvedNode node, WasmValueType type)
     {
         if (!_scratch.TryGetValue(node, out int local))
@@ -1548,8 +2350,14 @@ internal sealed class EventFunctionEmitter
             return new Location(null, null, source.Constant);
 
         var from = source.Node!;
+        if (_carried.Count > 0 && _carried.TryGetValue((from, source.Output), out var carried) && !_entry.ContainsKey(from) && !_inline.Contains(from))
+            return new Location(carried, null, null);
+        if (LoopPayload(from, source.Output) is { } finished)
+            return finished;
         switch (from.Kind)
         {
+            case NodeKind.StoredVariable when from.IsLocal:
+                return new Location(Compute(from)[0], null, null);
             case NodeKind.StoredVariable:
                 return new Location(null, from.Globals, null);
             case NodeKind.Constant:
@@ -1573,7 +2381,7 @@ internal sealed class EventFunctionEmitter
             case NodeKind.Function:
                 if (from == _root)
                     return new Location(_payload[source.Output], null, null);
-                // After a wait in the Function's own call, from what the host kept for that call.
+                // after a wait in the Function's own call, read from what the host kept for that call
                 if (_word >= 0 && from.KeepImport >= 0 && _root?.Owners is { Count: 1 } owners && owners.Contains(from))
                     return Argument(from, source.Output);
                 _error(consumer.Id, _word >= 0 && from.IsAsync
@@ -1587,6 +2395,17 @@ internal sealed class EventFunctionEmitter
                     return new Location(null, null, ConstantValue.Default(consumer.Overload.Inputs[input].Type));
                 }
                 return new Location(_payload[source.Output], null, null);
+            case NodeKind.Flow when from.Overload.Shape?.Kind == FlowShapeKind.Latch && !from.Overload.Shape.Shared:
+                return new Location(null, from.Globals, null);
+            case NodeKind.Flow when from.Overload.Shape?.Kind == FlowShapeKind.Stopwatch:
+                return StopwatchRead(from, source.Output);
+            case NodeKind.Flow when from.Overload.Shape?.Kind == FlowShapeKind.Latch:
+            {
+                int held = _f.AddLocal(WasmValueType.I32);
+                FlagGet(from);
+                _f.LocalSet(held);
+                return new Location(new[] { held }, null, null);
+            }
             case NodeKind.Action:
             case NodeKind.Flow:
             case NodeKind.CallFunction:
@@ -1603,10 +2422,36 @@ internal sealed class EventFunctionEmitter
         }
     }
 
-    // Where this function runs, when it runs after the call that set it up: after a Delay, in an answer, or after
-    // an async call returned.
+    // a value this call has for a Delay it arms, made in this call, this calls own event data or answer, or carried
+    // in from the wait this call follows. null when it has none
+    private Location? Supply(ResolvedNode from, int output)
+    {
+        if (LoopPayload(from, output) is { } finished)
+            return finished;
+        switch (from.Kind)
+        {
+            case NodeKind.Event:
+            case NodeKind.Await when _answer > 0:
+            case NodeKind.CallFunction when from.IsAsyncCall:
+                if (from == _root)
+                    return new Location(_payload[output], null, null);
+                break;
+            case NodeKind.Action:
+            case NodeKind.Flow:
+            case NodeKind.CallFunction:
+                if (_entry.ContainsKey(from) || _inline.Contains(from))
+                    return new Location(Persistent(from, output), null, null);
+                break;
+        }
+        return _carried.TryGetValue((from, output), out var carried) ? new Location(carried, null, null) : null;
+    }
+
     private string? Later()
     {
+        if (_role == Role.Turn)
+            return $"in a turn of {_root!.Id}, which waits";
+        if (_role == Role.Done)
+            return $"after {_root!.Id} finished waiting";
         if (_root?.IsDelay == true)
             return $"after the Delay {_root.Id}";
         if (_root?.IsAwait == true && _answer > 0)
@@ -1616,7 +2461,11 @@ internal sealed class EventFunctionEmitter
         return null;
     }
 
-    // One of a waiting Function's arguments, lane by lane from what the host kept for the call.
+    // what follows a waiting loop reads the loop's own outputs as its last turn left them
+    private Location? LoopPayload(ResolvedNode from, int output)
+        => _role == Role.Done && from == _root && output < _payload.Length ? new Location(_payload[output], null, null) : null;
+
+    // one waiting Function argument, lane by lane from what the host kept for the call
     private Location Argument(ResolvedNode function, int port)
     {
         var type = function.Overload.Outputs[port].Type;
@@ -1645,15 +2494,141 @@ internal sealed class EventFunctionEmitter
     {
         if (_memo.TryGetValue(node, out var done))
             return done;
+        if (_root != null && node.Kind == NodeKind.Read && node.Overload.Definition.Evaluation == Evaluation.Held)
+            return ComputeHeld(node);
 
+        var outputs = Lanes(node);
+        if (Work(node, outputs))
+            _memo[node] = outputs;
+        return outputs;
+    }
+
+    private int[][] Lanes(ResolvedNode node)
+    {
         var outputs = new int[node.Overload.Outputs.Count][];
         for (int o = 0; o < outputs.Length; o++)
             outputs[o] = AllocateLanes(node.Overload.Outputs[o].Type);
+        return outputs;
+    }
 
+    // first read in the call fills the held value, later reads reuse it
+    // whatever the first read computed on the way only exists on that path, forget it and recompute. easy to fuck up -xlinka
+    private int[][] ComputeHeld(ResolvedNode node)
+    {
+        var held = HeldOf(node);
+        var known = new List<KeyValuePair<ResolvedNode, int[][]>>(_memo);
+        _f.LocalGet(held.Read).Op(WasmOp.I32Eqz);
+        _f.If();
+        bool worked = Work(node, held.Outputs);
+        if (worked)
+            _f.I32Const(1).LocalSet(held.Read);
+        _f.End();
+        _memo.Clear();
+        foreach (var (key, value) in known)
+            _memo[key] = value;
+        if (worked)
+            _memo[node] = held.Outputs;
+        return held.Outputs;
+    }
+
+    private (int Read, int[][] Outputs) HeldOf(ResolvedNode node)
+    {
+        if (!_held.TryGetValue(node, out var held))
+        {
+            held = (_f.AddLocal(WasmValueType.I32), Lanes(node));
+            _held[node] = held;
+        }
+        return held;
+    }
+
+    // loop's held reads, saved at loop start and restored every turn
+    // so each turn rereads what it reads first and keeps what was read before the loop
+    private (int Read, int Saved)[] SaveHolds(ResolvedNode loop)
+    {
+        var holds = TurnHolds(loop);
+        foreach (var (read, saved) in holds)
+            _f.LocalGet(read).LocalSet(saved);
+        return holds;
+    }
+
+    private void RestoreHolds((int Read, int Saved)[] holds)
+    {
+        foreach (var (read, saved) in holds)
+            _f.LocalGet(saved).LocalSet(read);
+    }
+
+    private (int Read, int Saved)[] TurnHolds(ResolvedNode loop)
+    {
+        if (_turnHolds.TryGetValue(loop, out var holds))
+            return holds;
+        var found = _root != null ? HeldIn(loop) : new List<ResolvedNode>();
+        holds = new (int Read, int Saved)[found.Count];
+        for (int i = 0; i < found.Count; i++)
+            holds[i] = (HeldOf(found[i]).Read, _f.AddLocal(WasmValueType.I32));
+        _turnHolds[loop] = holds;
+        return holds;
+    }
+
+    // held reads a loop's condition and body could make, body followed to every end
+    // over-counting only costs a copy per turn
+    private static List<ResolvedNode> HeldIn(ResolvedNode loop)
+    {
+        var found = new List<ResolvedNode>();
+        var seen = new HashSet<ResolvedNode>();
+        var walked = new HashSet<ResolvedNode> { loop };
+        var flows = new Stack<ResolvedNode>();
+        var reads = new Stack<ResolvedNode>();
+
+        void ReadsOf(ResolvedNode node)
+        {
+            reads.Push(node);
+            while (reads.Count > 0)
+            {
+                var at = reads.Pop();
+                foreach (var input in at.Inputs)
+                {
+                    if (input?.Node is not { } from || !seen.Add(from)
+                        || from.Kind is not (NodeKind.Read or NodeKind.Value or NodeKind.Constant or NodeKind.Memory or NodeKind.EvaluateFunction))
+                        continue;
+                    if (from.Kind == NodeKind.Read && from.Overload.Definition.Evaluation == Evaluation.Held)
+                        found.Add(from);
+                    reads.Push(from);
+                }
+            }
+        }
+
+        ReadsOf(loop);
+        if (loop.Exits[loop.Overload.Shape!.Exits[0]] is { } body)
+            flows.Push(body);
+        while (flows.Count > 0)
+        {
+            var node = flows.Pop();
+            if (!walked.Add(node))
+                continue;
+            ReadsOf(node);
+            foreach (var next in node.Exits)
+            {
+                if (next != null)
+                    flows.Push(next);
+            }
+        }
+        return found;
+    }
+
+    // false for a node in a data cycle, nothing computed and the error already reported
+    private bool Work(ResolvedNode node, int[][] outputs)
+    {
         if (!_computing.Add(node))
         {
             _error(node.Id, "is part of a data cycle");
-            return outputs;
+            return false;
+        }
+
+        if (node.Overload.Pick != PickKind.None)
+        {
+            EmitPick(node, outputs);
+            _computing.Remove(node);
+            return true;
         }
 
         var inputs = MaterializeAll(node);
@@ -1664,8 +2639,7 @@ internal sealed class EventFunctionEmitter
             else
                 EmitFrameDelta(node, inputs, outputs);
             _computing.Remove(node);
-            _memo[node] = outputs;
-            return outputs;
+            return true;
         }
         _f.Mark(node.Tag);
         bool folds = node.Overload.Folds != null;
@@ -1708,11 +2682,12 @@ internal sealed class EventFunctionEmitter
         }
         else if (folds)
         {
-            // The pair's result stays on the stack as the next call's first input.
+            // pair's result stays on the stack as the next call's first input
             Load(inputs[0]);
             for (int i = 1; i < inputs.Length; i++)
             {
                 Load(inputs[i]);
+                PassUnwired(node.Overload.Folds ?? node.Overload, null);
                 _f.Call(node.ImportIndex);
             }
             for (int lane = outputs[0].Length - 1; lane >= 0; lane--)
@@ -1722,6 +2697,7 @@ internal sealed class EventFunctionEmitter
         {
             foreach (var input in inputs)
                 Load(input);
+            PassUnwired(node.Overload, node);
             _f.Call(node.ImportIndex);
             for (int o = outputs.Length - 1; o >= 0; o--)
             {
@@ -1731,8 +2707,77 @@ internal sealed class EventFunctionEmitter
         }
 
         _computing.Remove(node);
-        _memo[node] = outputs;
-        return outputs;
+        return true;
+    }
+
+    // pick = only the picked input gets worked out, in its own branch straight into the output. whatever a branch
+    // works out is forgotten after it so nothing outside reads a value that branch might not have made. a pick past
+    // the end gives the default -xlinka
+    private void EmitPick(ResolvedNode node, int[][] outputs)
+    {
+        var result = outputs[0];
+        int choices = node.Inputs.Length - 1;
+        var selector = Materialize(node, 0);
+        _f.Mark(node.Tag);
+        if (selector.Constant is { } fixedPick)
+        {
+            int chosen = node.Overload.Pick == PickKind.ByCondition
+                ? (fixedPick.Value is true ? 0 : 1)
+                : fixedPick.Value is int index ? index : -1;
+            if ((uint)chosen < (uint)choices)
+                Choose(chosen);
+            else
+                Clear();
+            return;
+        }
+        if (node.Overload.Pick == PickKind.ByCondition)
+        {
+            Load(selector);
+            _f.If();
+            Choose(0);
+            _f.Else();
+            Choose(1);
+            _f.End();
+            return;
+        }
+        int picked = _f.AddLocal(WasmValueType.I32);
+        Load(selector);
+        _f.LocalSet(picked);
+        Clear();
+        _f.Block();
+        for (int i = 0; i < choices; i++)
+            _f.Block();
+        var depths = new int[choices];
+        for (int i = 0; i < choices; i++)
+            depths[i] = i;
+        _f.LocalGet(picked).BrTable(depths, choices);
+        for (int i = 0; i < choices; i++)
+        {
+            _f.End();
+            Choose(i);
+            _f.Br(choices - 1 - i);
+        }
+        _f.End();
+
+        void Choose(int choice)
+        {
+            var known = new List<KeyValuePair<ResolvedNode, int[][]>>(_memo);
+            var value = Materialize(node, choice + 1);
+            _f.Mark(node.Tag);
+            Load(value);
+            for (int lane = result.Length - 1; lane >= 0; lane--)
+                _f.LocalSet(result[lane]);
+            _memo.Clear();
+            foreach (var (key, kept) in known)
+                _memo[key] = kept;
+        }
+
+        void Clear()
+        {
+            Load(new Location(null, null, ConstantValue.Default(node.Overload.Outputs[0].Type)));
+            for (int lane = result.Length - 1; lane >= 0; lane--)
+                _f.LocalSet(result[lane]);
+        }
     }
 
     private void Load(Location location)
@@ -1790,6 +2835,8 @@ internal sealed class EventFunctionEmitter
             default:
                 if (constant.Binding >= 0)
                     _f.I32Const(constant.Binding + 1);
+                else if (constant.IsUnwired)
+                    _f.I32Const(ScriptContextBase.UnwiredHandle);
                 else if (constant.Value is string text)
                     _f.GlobalGet(_stringGlobal(text));
                 else if (constant.Value is Uri or ScriptBigInt)

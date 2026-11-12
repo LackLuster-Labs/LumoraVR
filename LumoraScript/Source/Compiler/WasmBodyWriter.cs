@@ -6,9 +6,7 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// What a [WasmBody] writer has to work with: the node's input lanes to push, its output lanes to fill,
-// constants, scratch locals and the plain numeric instructions an inlined overload may use. No memory, no
-// control flow, no calls; select is the one choice it can make. -xlinka
+// WasmBody emitters allow numeric instructions, lanes, constants and scratch locals. No memory, calls or control-flow instructions; select can choose between values. - xlinka
 public sealed class WasmBodyWriter
 {
     private readonly WasmFunctionBuilder _f;
@@ -22,14 +20,12 @@ public sealed class WasmBodyWriter
         _outputs = outputs;
     }
 
-    // Pushes one lane of an input.
     public WasmBodyWriter In(int input, int lane)
     {
         _load(input, lane);
         return this;
     }
 
-    // Pops into one lane of an output.
     public WasmBodyWriter Out(int output, int lane)
     {
         _f.LocalSet(_outputs[output][lane]);

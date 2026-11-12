@@ -10,11 +10,6 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// The bridge between a host call and a node's Run. Arguments arrive as raw lanes; handles are turned
-// back into objects through the calling instance's context, Run is called, and the results go back out
-// as lanes. The body is one compiled expression per overload, so a call costs about a delegate call.
-// Without runtime code generation (a fully AOT target) the same work is done through reflection:
-// slower, identical result. -xlinka
 public sealed class NodeInvoker
 {
     private static readonly MethodInfo ToBoolMethod = typeof(LaneCodec).GetMethod(nameof(LaneCodec.ToBool))!;
@@ -37,15 +32,16 @@ public sealed class NodeInvoker
     private readonly int _argumentLanes;
     private readonly int _resultLanes;
     private readonly Evaluation _evaluation;
-    // The lane of the first handle input: the field a Field read reads.
+    // lane of the first handle input, the field a Field read reads
     private readonly int _watchLane = -1;
     private readonly bool _isAction;
-    // An action's handle inputs that name a thing of their own, by lane and port: one bound to something
-    // since gone fails the call by name instead of reaching the node as nothing, where an empty optional
-    // input means the script's own object, the world root or world space. A port of the node's own type
-    // argument carries data, a list item or a reference's target, and is left as it is.
     private readonly int[]? _thingLanes;
     private readonly string[]? _thingPorts;
+    // the lane after the inputs naming the value inputs this call site left unwired, and which bits it may set
+    private readonly int _unwiredLane = -1;
+    private readonly uint _unwiredValues;
+    // lane and bit of each [TellsUnwired] handle input
+    private readonly (int Lane, uint Bit)[]? _unwiredHandles;
 
     public bool IsCompiled => _compiled != null;
 
@@ -70,6 +66,7 @@ public sealed class NodeInvoker
         _isAction = overload.Definition.Kind == NodeKind.Action;
         if (_isAction)
             FindThings(out _thingLanes, out _thingPorts);
+        FindUnwired(out _unwiredLane, out _unwiredValues, out _unwiredHandles);
 
         try
         {
@@ -81,7 +78,7 @@ public sealed class NodeInvoker
         }
     }
 
-    // One callback per script instance, owning its scratch arrays, so a host call never allocates.
+    // one callback per script instance owning its scratch arrays, so host calls never allocate
     public WasmHostCallback Bind(ScriptContextBase context)
     {
         var arguments = new ulong[_argumentLanes];
@@ -94,19 +91,26 @@ public sealed class NodeInvoker
         for (int i = 0; i < arguments.Length; i++)
             arguments[i] = call.GetRaw(i);
         Array.Clear(results);
-        bool watched = context.TakeFailWatch();
+        if (_isAction)
+            context.BeginAction();
 
         if (_thingLanes != null && GoneInput(context, arguments) is { } gone)
         {
             context.Fail(gone);
             for (int i = 0; i < results.Length; i++)
                 call.SetRaw(i, 0);
+            context.EndAction();
             return;
         }
 
         try
         {
             context.TakeTurnedDown();
+            if (_unwiredLane >= 0 || _unwiredHandles != null)
+                context.BeginNodeInputs(_overload, _unwiredLane >= 0 ? (uint)LaneCodec.ToInt(arguments[_unwiredLane]) & _unwiredValues : 0u,
+                    UnwiredHandles(arguments));
+            else
+                context.BeginNodeInputs();
             using (context.EnterCall(_overload))
             {
                 if (_compiled != null)
@@ -135,14 +139,17 @@ public sealed class NodeInvoker
             if (context.Recording)
                 context.NoteUnsettled();
         }
-        // An input the action cannot use, or a thing it could not do, with failed wired: it leaves by failed
-        // saying why. Without failed wired it stops the call as a fault, as it always has. -xlinka
-        catch (Exception bad) when (watched && _isAction && bad is ArgumentException or InvalidOperationException)
+        // an unusable input or a world not ready for it = the action fails, leaves by failed or ends its chain, and
+        // the call goes on
+        // a read or value node has no failed exit so its throw still stops the call, same as anything else an action throws -xlinka
+        catch (Exception bad) when (_isAction && bad is ArgumentException or InvalidOperationException)
         {
             Array.Clear(results);
             context.Fail(bad.Message);
         }
 
+        if (_isAction)
+            context.EndAction();
         for (int i = 0; i < results.Length; i++)
             call.SetRaw(i, results[i]);
     }
@@ -191,11 +198,44 @@ public sealed class NodeInvoker
         }
     }
 
+    private void FindUnwired(out int valueLane, out uint values, out (int Lane, uint Bit)[]? handles)
+    {
+        valueLane = _overload.PassesUnwired ? _argumentLanes - 1 : -1;
+        values = 0;
+        List<(int, uint)>? found = null;
+        int lane = Awaits ? 1 : 0;
+        for (int i = 0; i < _overload.Inputs.Count; i++)
+        {
+            var port = _overload.Inputs[i];
+            if (port.TellsUnwired && i < ScriptContextBase.MaxUnwiredInputs)
+            {
+                if (!port.Type.IsHandle)
+                    values |= 1u << i;
+                else
+                    (found ??= new()).Add((lane, 1u << i));
+            }
+            lane += port.Type.LaneCount;
+        }
+        handles = found?.ToArray();
+    }
+
+    private uint UnwiredHandles(ulong[] arguments)
+    {
+        if (_unwiredHandles == null)
+            return 0;
+        uint bits = 0;
+        foreach (var (lane, bit) in _unwiredHandles)
+        {
+            if (LaneCodec.ToInt(arguments[lane]) == ScriptContextBase.UnwiredHandle)
+                bits |= bit;
+        }
+        return bits;
+    }
+
     private static T? ResolveHandle<T>(ScriptContextBase context, int handle) where T : class
         => context.GetLive(handle) as T;
 
-    // An await's ticket, from the await number the module passes ahead of the inputs, in the call of a waiting
-    // Function the module named just before, if any.
+    // the module passes the await number ahead of the inputs, inside the waiting Function call it named just before, if any
     private static AwaitTicket OpenTicket(ScriptContextBase context, int index)
         => (context.Awaits ?? throw new ScriptLimitException("this script cannot wait on anything")).Open(index, context.TakeWord());
 
@@ -271,7 +311,7 @@ public sealed class NodeInvoker
         return Expression.Lambda<Action<ulong[], ulong[], ScriptContextBase>>(block, arguments, results, context).Compile();
     }
 
-    private static Expression Decode(ScriptType type, ParameterExpression arguments, int lane, ParameterExpression context)
+    internal static Expression Decode(ScriptType type, ParameterExpression arguments, int lane, ParameterExpression context)
         => Decode(type, index => Expression.ArrayIndex(arguments, Expression.Constant(index)), arguments, lane, context);
 
     private static Expression Decode(ScriptType type, Func<int, Expression> laneAt, ParameterExpression? arguments, int lane,
@@ -286,7 +326,7 @@ public sealed class NodeInvoker
             case ScriptTypeKind.Double: return Expression.Call(ToDoubleMethod, laneAt(lane));
             case ScriptTypeKind.Vector:
             {
-                // A local filled leaf by leaf; a nested struct's numbers are written through its field.
+                // local filled leaf by leaf, nested struct numbers written through their field
                 var value = Expression.Variable(type.ClrType, "value");
                 var steps = new List<Expression> { Expression.Assign(value, Expression.Default(type.ClrType)) };
                 for (int i = 0; i < type.Leaves.Length; i++)
@@ -305,9 +345,8 @@ public sealed class NodeInvoker
         }
     }
 
-    // A pure overload over plain numbers, as a call native code can make straight from its lanes: one ulong per
-    // input lane in, the one output lane back. No context, no handle table, no host call around it, and the same
-    // conversions the adapter makes, so the same bits come out. Null for any overload that is not that.
+    // pure numeric overload as a direct native call, one ulong per input lane in, one output lane back
+    // no context, handle table or host call, same conversions as the adapter so the bits match. null for anything else
     internal static Delegate? DirectLanes(NodeOverload overload)
     {
         if (overload.Definition.Kind != NodeKind.Value || overload.TakesContext || overload.Method is not { } method
@@ -353,7 +392,7 @@ public sealed class NodeInvoker
                 ScriptTypeKind.Float => FromFloatMethod,
                 _ => FromDoubleMethod,
             };
-            // A throw becomes the trap a host function's throw becomes, so native code needs no handler of its own.
+            // a throw becomes the same trap a host function throw does, so native code needs no handler
             var trap = Expression.Parameter(typeof(WasmException), "trap");
             var thrown = Expression.Parameter(typeof(Exception), "thrown");
             var named = Expression.Call(typeof(string).GetMethod(nameof(string.Concat), new[] { typeof(string), typeof(string), typeof(string) })!,

@@ -5,9 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// Script values to and from WebAssembly lanes, the raw ulong form the engine keeps every value in.
-// Floats leave C# canonicalised, the same way the engine's own arithmetic writes them, so a NaN from a
-// host call cannot carry a payload that differs between peers. -xlinka
+// floats leave C# canonicalised so a NaN from a host call cant carry a payload that differs between peers -xlinka
 public static class LaneCodec
 {
     private const uint CanonicalNaN32 = 0x7FC00000u;
@@ -25,7 +23,7 @@ public static class LaneCodec
     public static float ToFloat(ulong raw) => BitConverter.UInt32BitsToSingle((uint)raw);
     public static double ToDouble(ulong raw) => BitConverter.UInt64BitsToDouble(raw);
 
-    // Boxed forms, for constants and the reflection fallback. The compiled adapters never come here.
+    // boxed forms for constants and the reflection fallback, compiled adapters never come here
     public static object? Read(ScriptType type, ReadOnlySpan<ulong> lanes, ScriptContextBase? context)
     {
         switch (type.Kind)

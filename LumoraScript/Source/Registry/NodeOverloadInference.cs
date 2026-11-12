@@ -8,13 +8,37 @@ using System.Reflection;
 
 namespace Lumora.Script;
 
-// Candidates for an incoming wire. The editor checks the rest of the graph before choosing one.
+// candidates for an incoming wire, the editor checks the rest of the graph before picking one
 public static class NodeOverloadInference
 {
+    // an old card under a former name steps through its node's forms seen the same way, by its own port names -xlinka
     public static IEnumerable<NodeOverload> ForInput(NodeRegistry registry, NodeOverload current, string input, ScriptType given)
     {
+        foreach (var candidate in Candidates(registry, current, input, given))
+        {
+            var seen = NodeRegistry.Viewed(candidate, current.Former);
+            if (seen.ConnectableInputIndex(input) is int index and >= 0 && seen.Inputs[index].Type == given && !seen.Inputs[index].IsFixed)
+                yield return seen;
+        }
+    }
+
+    private static IEnumerable<NodeOverload> Candidates(NodeRegistry registry, NodeOverload current, string input, ScriptType given)
+    {
+        if (current.Former != null)
+        {
+            // the real forms by the new node's names, so the input is looked up under its new name there -xlinka
+            string real = input;
+            foreach (var (old, now) in current.Former.Ports)
+            {
+                if (old == input)
+                    real = now;
+            }
+            foreach (var candidate in Candidates(registry, current.Real, real, given))
+                yield return candidate;
+            yield break;
+        }
         var definition = current.Definition;
-        if (current.ConnectableInputIndex(input) < 0 || FunctionSignature.IsFunctionNode(definition.Kind) || definition.IsScriptCall)
+        if (current.ConnectableInputIndex(input) < 0 || FunctionSignature.IsFunctionNode(definition.Kind) || definition.IsScriptCall || definition.IsScriptRun)
             yield break;
 
         if (!definition.IsGeneric)
@@ -41,8 +65,8 @@ public static class NodeOverloadInference
 
         if (current.Method is { } method)
         {
-            // Read the open declaration so TKey and TValue remain distinct even when both currently
-            // happen to be float. Untouched type arguments keep their current values.
+            // open declaration keeps TKey and TValue apart even when both are float
+            // untouched type arguments keep current values
             var open = definition.ClrType.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
                 .FirstOrDefault(m => m.MetadataToken == method.MetadataToken && m.Module == method.Module);
             var parameter = open?.GetParameters().FirstOrDefault(p => !p.IsOut
@@ -57,8 +81,8 @@ public static class NodeOverloadInference
             yield break;
         }
 
-        // Built-in relay/display and Build-declared flow/memory nodes have no Run method. Resolve
-        // their shapes with the incoming type (and its collection arguments), then check the actual port.
+        // relay/display and Build-declared flow/memory nodes have no Run method
+        // so resolve shapes from the incoming type and its collection arguments then check the actual port
         if (definition.GenericArity == 1)
         {
             foreach (var type in Parts(given).Distinct())

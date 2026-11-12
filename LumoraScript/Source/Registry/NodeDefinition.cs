@@ -6,8 +6,6 @@ using System.Collections.Generic;
 
 namespace Lumora.Script;
 
-// One node class as the registry read it. A non-generic node has its overloads read at startup; a
-// generic one is closed per type argument list the first time a graph asks for it.
 public sealed class NodeDefinition
 {
     public string Name { get; }
@@ -18,48 +16,88 @@ public sealed class NodeDefinition
     public int Version { get; }
     public Type ClrType { get; }
     public int GenericArity { get; }
-    public IReadOnlyList<string> FormerNames { get; }
+    public IReadOnlyList<string> FormerNames { get; internal set; }
 
-    // The other words its [Node] gives search, each one as written.
     public IReadOnlyList<string> Keywords { get; }
 
-    // An event that may name the object it listens to; see SourcedEventAttribute.
+    // retired, see NodeAttribute.Hidden. nothing that offers nodes lists it -xlinka
+    public bool Hidden { get; internal set; }
+
+    // event that may name the object it listens to, see SourcedEventAttribute
     public bool TakesSource { get; }
 
-    // The script type a source is bound as, for an event that takes one.
+    // script type the source binds as, for events that take one
     public string SourceType { get; } = "slot";
 
-    // An event the host raises on a clock, every "seconds".
+    // event the host raises on a clock, every "seconds"
     public bool TakesInterval { get; }
 
-    // Call Script Function: an await whose ports are its own "sig", like a function node's.
+    // event a user fires by hand, see ActedEventAttribute
+    public bool IsActed { get; }
+
+    // an acted event the user meant, not one triggered by moving around
+    public bool IsChosen { get; }
+
+    // Call Script Function = an await whose ports come from its own "sig" like a function node
     public bool IsScriptCall { get; }
 
-    // How many inputs a variadic node's two-input overloads stretch to; 0 for any other node.
+    // Call Method and Call Method And Wait = an action or an await whose ports after the component and method come from
+    // its own "sig" like a Function's
+    public bool IsMethodCall { get; }
+
+    // Run Script Function = an action whose ports after the target and function name come from its own "sig", answered
+    // in the call
+    public bool IsScriptRun { get; }
+
+    // ports typed in "sig" as a FunctionSignature on the card, a Function, Call Script Function, Run Script Function or a
+    // method call
+    public bool HasPorts => Kind == NodeKind.Function || IsScriptCall || IsScriptRun || IsMethodCall;
+
+    // event whose flow its sender may wait on, see WaitedOnAttribute
+    public bool IsWaitedOn { get; }
+
+    // action whose next waits for what it set off while this bool setting is on, see WaitsForAttribute. null for none
+    public string? WaitsFor { get; }
+
+    // max inputs a variadic node's two-input overloads stretch to, 0 for non-variadic
     public int MaxInputs { get; }
 
-    // How its answer behaves over time: from its base class, or what a ReadNode's [Evaluates] says.
+    // first input picks which of the others gets worked out, see PicksAttribute
+    // MaxPicks is how many it can pick from when it grows, 0 when it doesnt
+    public bool Picks { get; }
+    public int MaxPicks { get; }
+
+    // set once its first overload is built, "sig" names no count at that length
+    public int PickRun { get; internal set; }
+
+    public bool GrowsPicks => MaxPicks > 0;
+
     public Evaluation Evaluation { get; }
 
     public bool IsVariadic => MaxInputs > 2;
 
-    // How many exits a flow node's run of them (FlowBuilder.Outs) has unless its graph says; 0 for a node
-    // without one.
     public int ExitRun { get; internal set; }
 
     public bool GrowsExits => ExitRun > 0;
 
-    // The overload a card picked from the browser starts as, when [Preferred] marks one. Graphs saved without
-    // "sig" still open as the first declared.
+    // starting overload for a card picked from the browser when [Preferred] marks one
+    // graphs saved without "sig" still open as the first declared
     public NodeOverload? Preferred { get; internal set; }
 
     internal readonly List<NodeOverload> Overloads = new();
     internal readonly Dictionary<string, NodeOverload> Closed = new(StringComparer.Ordinal);
 
-    // A function node's shapes, and a flow node's longer or shorter runs of exits, by the signature that made
-    // them, kept apart from Closed: they are a graph's own ports, not choices of the node's to step through.
+    // keyed by signature. kept apart from Closed which is a graphs own ports, not choices to step through
     internal readonly Dictionary<string, NodeOverload> Shaped = new(StringComparer.Ordinal);
+
+    // former names that took, and the views old cards under them read through -xlinka
+    internal readonly Dictionary<string, NodeFormerName> Formers = new(StringComparer.Ordinal);
+    internal readonly Dictionary<(NodeFormerName, NodeOverload), NodeOverload> Views = new();
     internal readonly object Lock = new();
+
+    // what an old card saved under that name means here, null for the node's own name or one it never had -xlinka
+    public NodeFormerName? FormerNamed(string? name)
+        => name != null && Formers.TryGetValue(name, out var former) ? former : null;
 
     internal NodeDefinition(string name, string path, NodeKind kind, Capability capability, int version, Type clrType,
         IReadOnlyList<string> formerNames, string description, string? keywords = null)
@@ -81,11 +119,25 @@ public sealed class NodeDefinition
             SourceType = sourced.SourceType;
         TakesInterval = kind == NodeKind.Event && Attribute.IsDefined(clrType, typeof(TimedEventAttribute), inherit: false);
         IsScriptCall = clrType == typeof(CallScriptFunction);
+        IsMethodCall = clrType == typeof(CallComponentMethod) || clrType == typeof(AwaitComponentMethod);
+        IsScriptRun = clrType == typeof(RunScriptFunction);
+        IsActed = kind == NodeKind.Event && Attribute.IsDefined(clrType, typeof(ActedEventAttribute), inherit: false);
+        IsChosen = IsActed && clrType.GetCustomAttributes(typeof(ActedEventAttribute), false) is [ActedEventAttribute { InPassing: false }, ..];
+        IsWaitedOn = kind == NodeKind.Event && Attribute.IsDefined(clrType, typeof(WaitedOnAttribute), inherit: false);
+        if (kind == NodeKind.Action && clrType.GetCustomAttributes(typeof(WaitsForAttribute), false) is [WaitsForAttribute waits, ..])
+            WaitsFor = waits.Setting;
         if (kind == NodeKind.Value && clrType.GetCustomAttributes(typeof(VariadicAttribute), false) is [VariadicAttribute variadic, ..])
             MaxInputs = variadic.MaxInputs;
+        if (clrType.GetCustomAttributes(typeof(PicksAttribute), false) is [PicksAttribute picks, ..])
+        {
+            if (kind != NodeKind.Value)
+                throw new InvalidOperationException("[Picks] is for a ValueNode");
+            Picks = true;
+            MaxPicks = picks.Grows <= 0 ? 0 : Math.Clamp(picks.Grows, 2, VariadicAttribute.Limit);
+        }
         var declared = clrType.GetCustomAttributes(typeof(EvaluatesAttribute), false) is [EvaluatesAttribute evaluates, ..] ? evaluates.Evaluation : (Evaluation?)null;
-        if (declared != null && (kind != NodeKind.Read || declared is not (Evaluation.Fixed or Evaluation.Tree or Evaluation.Field or Evaluation.Changing)))
-            throw new InvalidOperationException("[Evaluates] says Fixed, Tree, Field or Changing, on a ReadNode");
+        if (declared != null && (kind != NodeKind.Read || declared is not (Evaluation.Fixed or Evaluation.Tree or Evaluation.Field or Evaluation.Changing or Evaluation.Held)))
+            throw new InvalidOperationException("[Evaluates] says Fixed, Tree, Field, Changing or Held, on a ReadNode");
         Evaluation = kind switch
         {
             NodeKind.Value => Evaluation.Pure,
@@ -98,16 +150,31 @@ public sealed class NodeDefinition
 
     public bool IsGeneric => GenericArity > 0;
 
+    // the ones a card can be put on, former forms only ever come back from a save
     public IReadOnlyList<NodeOverload> KnownOverloads
     {
         get
         {
             lock (Lock)
             {
-                var all = new List<NodeOverload>(Overloads);
+                var all = new List<NodeOverload>(Overloads.Count);
+                foreach (var overload in Overloads)
+                {
+                    if (!overload.IsFormer)
+                        all.Add(overload);
+                }
                 all.AddRange(Closed.Values);
                 return all;
             }
+        }
+    }
+
+    public bool HasFormerForms
+    {
+        get
+        {
+            lock (Lock)
+                return Overloads.Exists(o => o.IsFormer);
         }
     }
 

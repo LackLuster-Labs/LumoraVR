@@ -8,9 +8,9 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// Reading and writing quantities as text. "1.5 m", "30cm" and "5 ft 3 in" all read; a bare number is in
-// the base unit. A unit is matched exactly first and without case after, so "Mm" and "mm" stay apart
-// while "KM" still reads. -xlinka
+// "1.5 m", "30cm" and "5 ft 3 in" all read, a bare number is in the base unit
+// units match exactly first. other cases only match whole words and unambiguous symbols, "METRES" and "FT" do, "mW"
+// on a power doesnt since it isnt a megawatt -xlinka
 public static class ScriptQuantities
 {
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
@@ -33,6 +33,14 @@ public static class ScriptQuantities
             yield return Codec<FrequencyKind>();
             yield return Codec<PressureKind>();
             yield return Codec<DataSizeKind>();
+            yield return Codec<TimeKind>();
+            yield return Codec<RatioKind>();
+            yield return Codec<CurrentKind>();
+            yield return Codec<VoltageKind>();
+            yield return Codec<ResistanceKind>();
+            yield return Codec<DensityKind>();
+            yield return Codec<LuminanceKind>();
+            yield return Codec<TorqueKind>();
         }
     }
 
@@ -46,20 +54,25 @@ public static class ScriptQuantities
             if (unit.Names(name, StringComparison.Ordinal))
                 return unit;
         }
+        // two matching units is a guess, a guess gets null
+        ScriptUnit? found = null;
         foreach (var unit in units)
         {
-            if (unit.Names(name, StringComparison.OrdinalIgnoreCase))
-                return unit;
+            if (!unit.NamesInAnyCase(name))
+                continue;
+            if (found != null)
+                return null;
+            found = unit;
         }
-        return null;
+        return found;
     }
 
-    // Terms add up, each a number and an optional unit: "5 ft 3 in", "-12.5", "1e3 m", "10 nautical miles".
-    // A unit runs until whitespace that is followed by the next number.
+    // terms add up, each a number and optional unit, like "5 ft 3 in", "-12.5", "1e3 m", "10 nautical miles"
+    // a unit runs until whitespace followed by the next number
     public static bool TryParse(string? text, ScriptUnit[] units, out double baseValue)
         => TryParse(text, units, units[0], out baseValue);
 
-    // The same, with a number that has no unit taken in bare rather than the base unit.
+    // same, but a number with no unit is taken in bare, not the base unit
     public static bool TryParse(string? text, ScriptUnit[] units, ScriptUnit bare, out double baseValue)
     {
         baseValue = 0d;
@@ -122,34 +135,47 @@ public static class ScriptQuantities
         return terms > 0 && double.IsFinite(baseValue);
     }
 
-    // decimals < 0 writes every digit needed to read the value back exactly.
+    // decimals < 0 writes every digit needed to round-trip
     public static string Format(double baseValue, ScriptUnit[] units, ScriptUnit unit, int decimals)
         => Format(baseValue, unit, decimals, null, false);
 
-    // A number format, such as "0.00" or "N1", wins over decimals when there is one. Long names write the unit
-    // out, "1 metre" and "2.5 metres", where the unit has a name.
+    // a number format like "0.00" or "N1" wins over decimals. long names write the unit out, "1 metre", "2.5 metres",
+    // where it has one
     public static string Format(double baseValue, ScriptUnit unit, int decimals, string? format, bool longName)
+        => Format(baseValue, unit, decimals, format, longName, null);
+
+    // shown replaces the symbol with one of the unit's own spellings, e.g. ° for degrees
+    // a unit with no symbol writes the bare number, signs like % or ° sit against it: 25%, 90°
+    public static string Format(double baseValue, ScriptUnit unit, int decimals, string? format, bool longName, string? shown)
     {
         double value = unit.FromBase(baseValue);
         string number = string.IsNullOrWhiteSpace(format)
             ? decimals < 0 ? value.ToString("R", Invariant) : value.ToString("F" + Math.Clamp(decimals, 0, 15), Invariant)
             : Number(value, format.Trim());
-        string words = !longName ? unit.Symbol : (number is "1" or "-1" ? unit.Name : unit.Plural) ?? unit.Symbol;
-        return $"{number} {words}";
+        string words = longName ? (number is "1" or "-1" ? unit.Name : unit.Plural) ?? unit.Symbol : shown ?? unit.Symbol;
+        if (words.Length == 0)
+            return number;
+        return !longName && IsSign(words) ? number + words : $"{number} {words}";
     }
 
-    // The unit that writes the value most plainly: of the steps marked for it, the largest that leaves a
-    // number of at least 1, or the smallest when none does. The base unit for 0, for a value that is not
-    // finite, and for a kind with no steps.
+    private static bool IsSign(string symbol) => symbol is "%" or "‰" or "‱" or "°" or "′" or "″" or "'" or "\"";
+
+    // of the steps marked for it, the largest that leaves a number >= 1, or the smallest if none does
+    // base unit for 0, non-finite values and kinds with no steps
     public static ScriptUnit AutoUnit(ScriptUnit[] units, double baseValue)
+        => AutoUnit(units, baseValue, false);
+
+    // imperial picks from the imperial steps where the kind has any, 0 there is the step nearest the base unit, ft not in
+    public static ScriptUnit AutoUnit(ScriptUnit[] units, double baseValue, bool imperial)
     {
+        imperial = imperial && Array.Exists(units, u => u.Imperial);
         if (baseValue == 0d || !double.IsFinite(baseValue))
-            return units[0];
+            return imperial ? NearestBase(units) : units[0];
         ScriptUnit? best = null;
         ScriptUnit? smallest = null;
         foreach (var unit in units)
         {
-            if (!unit.Auto)
+            if (imperial ? !unit.Imperial : !unit.Auto)
                 continue;
             if (smallest == null || unit.Factor < smallest.Factor)
                 smallest = unit;
@@ -159,7 +185,18 @@ public static class ScriptQuantities
         return best ?? smallest ?? units[0];
     }
 
-    // A standard format's precision past 17 digits, more than a double holds, is held at 17.
+    private static ScriptUnit NearestBase(ScriptUnit[] units)
+    {
+        ScriptUnit? nearest = null;
+        foreach (var unit in units)
+        {
+            if (unit.Imperial && (nearest == null || Math.Abs(Math.Log(unit.Factor)) < Math.Abs(Math.Log(nearest.Factor))))
+                nearest = unit;
+        }
+        return nearest ?? units[0];
+    }
+
+    // standard format precision past 17 digits is clamped to 17, a double holds no more
     private static string Number(double value, string format)
     {
         bool standard = format.Length > 1 && char.IsAsciiLetter(format[0]);

@@ -6,8 +6,7 @@ using System.Runtime.CompilerServices;
 
 namespace Lumora.Script;
 
-// A list, dictionary or JSON value a script made. It lives in the instance's memory only: never saved, never
-// synced.
+// lives in instance memory only, never saved, never synced
 public abstract class ScriptCollection
 {
     private readonly ScriptCollectionBudget _budget;
@@ -18,14 +17,14 @@ public abstract class ScriptCollection
         budget.Track(this);
     }
 
-    // The room it takes, as the budget counts it.
+    // size in bytes as the budget counts it
     public long Bytes { get; private set; }
 
     public abstract int Count { get; }
 
     internal ScriptCollectionBudget Budget => _budget;
 
-    // Every list or dictionary this one holds, for the budget's count of what a script can still reach.
+    // every nested list or dictionary, for the budget's reachability count
     internal virtual void ReachInside(Action<ScriptCollection> reach)
     {
     }
@@ -38,7 +37,7 @@ public abstract class ScriptCollection
         Bytes += bytes;
     }
 
-    // All the room at once, for a collection made whole that never changes after: a JSON value.
+    // takes all the budget at once, for a collection built whole that never changes like JSON values
     protected void TakeWhole(long bytes)
     {
         _budget.Take(bytes);
@@ -60,7 +59,7 @@ public abstract class ScriptCollection
         Bytes -= bytes;
     }
 
-    // Text is the one thing an item carries past its own size: a string's characters, or an address's.
+    // text is the only thing an item carries past its own size, a string's characters or a url's
     protected static long CostOf<T>(T item)
     {
         long cost = 16 + (typeof(T).IsValueType ? Unsafe.SizeOf<T>() : 0);

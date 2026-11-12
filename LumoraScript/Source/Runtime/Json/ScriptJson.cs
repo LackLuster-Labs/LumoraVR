@@ -5,15 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// A JSON value a script holds: null, true or false, a number, text, an array or an object. A value never
-// changes. An edit gives a new one that shares with the old whatever it did not touch, so a value can be
-// kept, handed on or put inside another and nothing changes under anyone.
-//
-// Each counts against the instance's collection budget, like a list. It nests at most MaxDepth deep:
-// reading, writing and comparing walk it on the stack, and a stack that runs out takes the process with
-// it. A part shared twice counts twice in Size, as it does for anything that walks the value. Two values
-// are equal when they hold the same thing: numbers by value, objects whatever the order of their keys.
-// -xlinka
+// Immutable edits share untouched parts. Cap nesting before recursive walks can overflow the process stack. - xlinka
 public abstract class ScriptJson : ScriptCollection, IEquatable<ScriptJson>
 {
     public const int MaxDepth = 64;
@@ -26,10 +18,10 @@ public abstract class ScriptJson : ScriptCollection, IEquatable<ScriptJson>
 
     public abstract ScriptJsonKind Kind { get; }
 
-    // Every value inside, itself included.
+    // count of every value inside, itself included
     public abstract long Size { get; }
 
-    // Arrays and objects deep: 0 for a plain value.
+    // array/object nesting depth, 0 for a plain value
     public abstract int Depth { get; }
 
     public bool Equals(ScriptJson? other)
@@ -47,15 +39,14 @@ public abstract class ScriptJson : ScriptCollection, IEquatable<ScriptJson>
         return _hash;
     }
 
-    // As compact JSON, cut short past a screenful; To Text is the node for all of it.
+    // compact JSON cut at 1024 chars, To Text gives the whole thing
     public override string ToString() => ScriptJsonWriter.Preview(this, 1024);
 
-    // Kind is already the same.
+    // Kind already matches here
     private protected abstract bool Same(ScriptJson other);
 
     private protected abstract int Hash();
 
-    // What a value is, the way a sentence says it.
     public static string Describe(ScriptJson? json) => json?.Kind switch
     {
         ScriptJsonKind.Object => "an object",
@@ -70,6 +61,6 @@ public abstract class ScriptJson : ScriptCollection, IEquatable<ScriptJson>
     internal static void CheckDepth(int depth)
     {
         if (depth > MaxDepth)
-            throw new ScriptLimitException($"JSON nests at most {MaxDepth} deep");
+            throw new ScriptJsonTooDeepException($"JSON nests at most {MaxDepth} deep");
     }
 }

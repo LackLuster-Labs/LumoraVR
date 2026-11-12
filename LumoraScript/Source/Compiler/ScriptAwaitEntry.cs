@@ -6,8 +6,12 @@ using System.Collections.Generic;
 
 namespace Lumora.Script;
 
-// One await node: the exits its answers run and, for each, the export that runs it with the payload lanes, and
-// after them the word of the waiting Function's call it was started in when it carries one. A call of a waiting
-// Function is one too, its next the exit its answer runs.
+// each answer export takes the payload, what the flow carried across the wait, then the word when it carries one.
+// CarryImport is what the flow starting it hands those values to, null when it carries none
 public sealed record ScriptAwaitEntry(string NodeId, IReadOnlyList<string> Exits, IReadOnlyList<string> Exports, Type PayloadType,
-    NodeOverload Overload, bool CarriesWord = false);
+    NodeOverload Overload, bool CarriesWord = false)
+{
+    public IReadOnlyList<ScriptCarried> Carried { get; init; } = Array.Empty<ScriptCarried>();
+
+    public string? CarryImport { get; init; }
+}

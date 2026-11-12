@@ -10,9 +10,8 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// How a coded type travels and how it is written down: its lanes, its text form (typed on a card, kept
-// in the synced store) and its document form. Text is always invariant, so a value reads back the same on
-// every machine. -xlinka
+// lanes, text form typed on a card and kept in the synced store, and document form of a coded type
+// text is always invariant so a value reads back the same on every machine -xlinka
 public abstract class ScriptValueCodec
 {
     private static readonly MethodInfo UnpackAtMethod = typeof(ScriptValueCodec).GetMethod(nameof(UnpackAt))!;
@@ -31,14 +30,14 @@ public abstract class ScriptValueCodec
     public Type ClrType { get; }
     public WasmValueType[] Lanes { get; }
 
-    // Null is the type's default.
+    // null is the type's default
     public abstract object Unpack(ReadOnlySpan<ulong> lanes);
     public abstract void Pack(object? value, Span<ulong> lanes);
 
     public abstract bool TryParse(string text, out object? value);
     public abstract string Format(object value);
 
-    // A document constant: a string in the text form, or a plain number where the type takes one.
+    // document constant, a string in the text form or a plain number where the type takes one
     public virtual bool TryFromGraph(GraphValue value, out object? result)
     {
         result = null;
@@ -56,8 +55,7 @@ public abstract class ScriptValueCodec
 
     public void PackAt(object? value, ulong[] lanes, int offset) => Pack(value, lanes.AsSpan(offset, Lanes.Length));
 
-    // The compiled adapters' forms. The boxed path here is correct for any codec; a codec with a faster
-    // typed path overrides these.
+    // compiled adapter forms. the boxed path works for any codec, codecs with a faster typed path override these
     internal virtual Expression Decode(ParameterExpression lanes, int offset)
         => Expression.Convert(Expression.Call(Expression.Constant(this), UnpackAtMethod, lanes, Expression.Constant(offset)), ClrType);
 

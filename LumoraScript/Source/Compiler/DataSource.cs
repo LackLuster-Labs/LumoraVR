@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// Where one input gets its value: another node's output, or a constant.
 internal sealed class DataSource
 {
     public ResolvedNode? Node { get; }

@@ -3,8 +3,8 @@
 
 namespace Lumora.Script;
 
-// A slot the host fills with a world object. The graph only ever names the slot, never a RefID, so
-// duplicate, save and load remap it like any other reference.
+// host fills this slot with a world object. the graph only names the slot, never a RefID, so duplicate, save and load
+// remap it like any reference
 public sealed class GraphBinding
 {
     public string Name { get; }

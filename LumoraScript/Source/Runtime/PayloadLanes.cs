@@ -7,10 +7,6 @@ using System.Linq.Expressions;
 
 namespace Lumora.Script;
 
-// An event's payload as the lanes its node's outputs take, one compiled writer per payload type: the frame's
-// update is raised on every script that has one, every frame, and reading each property through reflection
-// boxed the payload and every value in it each time. Same lanes, same order, same handles as before; where
-// nothing can be compiled the reflected way stays. -xlinka
 internal static class PayloadLanes<T> where T : struct
 {
     public delegate void Writer(in T payload, ulong[] lanes, ScriptContextBase context);

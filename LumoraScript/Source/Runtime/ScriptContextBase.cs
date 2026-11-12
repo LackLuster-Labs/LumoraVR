@@ -8,21 +8,11 @@ using System.Runtime.CompilerServices;
 
 namespace Lumora.Script;
 
-// What a running script instance carries into every host call: its handle table, and the hooks a host
-// uses to scope, allow or count what nodes do. LumoraCore's ScriptContext derives from this; a node
-// asks for that type as its first parameter and the registry recognises anything deriving from here.
-//
-// HANDLES. A script only ever holds an index into this table, never an object. Handle 0 is null.
-// Handles made before the first call (bindings, constant strings) are pinned for the instance's life.
-// Anything made during a call is released when the call ends unless a stored variable still holds it,
-// so a counter formatting a new string on every press does not fill the table.
-//
-// WARNINGS. Nothing a script does past a threshold stops it. Each kind of warning is counted and logged
-// the first time, then at most once every WarnSeconds with how many came in between. -xlinka
+// HANDLES. 0 is null. made before the first call = pinned for the instances life
+// made during a call = released when the call ends unless a stored variable holds it
+// WARNINGS. no threshold stops a script. each kind logged once then at most every WarnSeconds with a count -xlinka
 public abstract class ScriptContextBase
 {
-    // Past these a script is warned about: handles made in one call, text they hold between them, and
-    // one text's length.
     public const int WarnHandles = 65536;
     public const long WarnTextBytes = 64L * 1024 * 1024;
     public const int WarnTextLength = 64 * 1024;
@@ -38,11 +28,11 @@ public abstract class ScriptContextBase
     private readonly Dictionary<object, int> _index = new(HandleKeyComparer.Instance);
     private bool _pinning = true;
 
-    // Handles made since the instance started running and not released yet. A collect looks at these and
-    // nothing else, so it costs what the call made, not the most the table ever held.
+    // handles made since the instance started running and not released yet
+    // a collect only looks at these, so it costs what the call made, not the table's peak
     private readonly List<int> _live = new();
 
-    // The roots of one collect, kept between calls: a collect runs after every call a script makes.
+    // roots of one collect, kept between calls. a collect runs after every call a script makes
     private readonly HashSet<int> _keep = new();
     private long _textBytes;
 
@@ -54,10 +44,8 @@ public abstract class ScriptContextBase
 
     public long TextBytes => _textBytes;
 
-    // How far the table's numbers reach, for whoever walks every handle.
     internal int HandleEnd => _next;
 
-    // What the lists, dictionaries and JSON this instance makes may hold between them before it is warned.
     public long CollectionWarnBytes { get; init; } = ScriptCollectionBudget.WarnBytes;
     private ScriptCollectionBudget? _collections;
     public ScriptCollectionBudget Collections => _collections ??= new ScriptCollectionBudget(CollectionWarnBytes, this);
@@ -68,11 +56,9 @@ public abstract class ScriptContextBase
 
     public int WarningsOf(ScriptWarning kind) => _warnings[(int)kind];
 
-    // What the instance's await nodes have out and the answers waiting for it; set when the instance links.
     public ScriptAwaits? Awaits { get; internal set; }
 
-    // The call of a waiting Function the module said the next Delay or await starts in, taken by whichever
-    // comes first; 0 for none.
+    // call the next Delay or await starts in, taken by whichever comes first. 0 for none
     private int _word;
 
     internal void SetWord(int word) => _word = word;
@@ -84,66 +70,154 @@ public abstract class ScriptContextBase
         return word;
     }
 
+    // what the flow arming the next Delay or starting the next await carries across it, handed over just before and
+    // taken as it arms. tagged with whose carry import handed it so one a start never took cant ride the next wait
+    private object?[]? _carry;
+    private object? _carryFor;
+
+    internal void KeepCarry(object?[] values, object? owner = null)
+    {
+        _carry = values;
+        _carryFor = owner;
+    }
+
+    internal object?[]? TakeCarry(object? owner = null)
+    {
+        var carry = _carry;
+        bool mine = ReferenceEquals(_carryFor, owner);
+        _carry = null;
+        _carryFor = null;
+        return mine ? carry : null;
+    }
+
+    // the Local Values of the flow running now, null when the graph has none
+    internal ScriptRun? Run { get; set; }
+
+    // the word a waited on event's flow starts under, set by whatever sets the event off, read once as it starts
+    private int _ambient;
+
+    internal int TakeAmbient()
+    {
+        int word = _ambient;
+        _ambient = 0;
+        return word;
+    }
+
+    // an action that waits, the word the module named just before calling it, 0 when it waits on nothing
+    protected internal int TakeFlowWord() => TakeWord();
+
+    // the word a flow this script runs for sender's action starts under. one script = the sender's own word, another =
+    // a word of this script's tied to it. 0 when the sender waits on nothing
+    protected internal int JoinFlow(ScriptContextBase sender, int senderWord)
+    {
+        if (senderWord == 0 || Awaits == null || sender.Awaits == null)
+            return 0;
+        return Awaits.OpenLink(sender.Awaits, senderWord);
+    }
+
+    protected internal void StartJoined(int word) => _ambient = word;
+
+    // after the flows started, a word of this script's tied to the sender is looked at like a call's first stretch
+    protected internal void EndJoined(int word, int senderWord)
+    {
+        _ambient = 0;
+        if (word != 0 && word != senderWord)
+            Awaits?.Settle(word);
+    }
+
+    // what a wait keeps for the flow, the host's own mark and whatever the runtime needs back when it carries on
+    internal object? KeptMark(IReadOnlyList<ScriptCarried>? ports, object?[]? values)
+    {
+        var mark = FlowMark;
+        if (values == null && Run == null)
+            return mark;
+        return new ScriptCarry(mark, ports ?? Array.Empty<ScriptCarried>(), values ?? Array.Empty<object?>(), Run);
+    }
+
+    // a flow carrying on with no host in between, a waiting loop's next turn, puts the host's mark back itself
+    protected internal virtual void RestoreFlowMark(object? mark)
+    {
+    }
+
+    // a due timer's carried values, between the host resuming it and the instance running it
+    private ScriptCarry? _resumed;
+
+    // a host resumes a flow with the due timer's mark just before running it and gets back its own mark for the flow
+    // what the flow carried across the Delay stays here for the run
+    protected internal object? Resume(object? mark)
+    {
+        _resumed = mark as ScriptCarry;
+        return _resumed != null ? _resumed.Mark : mark;
+    }
+
+    internal ScriptCarry? TakeResumed()
+    {
+        var carry = _resumed;
+        _resumed = null;
+        return carry;
+    }
+
+    // state a nested call must not leave changed
+    internal readonly record struct CallState(int Word, object?[]? Carry, object? CarryFor, ScriptCarry? Resumed, string? Failure, ScriptRun? Run);
+
+    internal CallState SaveCallState() => new(_word, _carry, _carryFor, _resumed, _failure, Run);
+
+    internal void RestoreCallState(in CallState state)
+    {
+        _word = state.Word;
+        _carry = state.Carry;
+        _carryFor = state.CarryFor;
+        _resumed = state.Resumed;
+        _failure = state.Failure;
+        Run = state.Run;
+    }
+
     public int RefusalCount { get; private set; }
 
-    // What the last refusal was, for whoever is working out why a script did nothing.
     public string? LastRefusal { get; private set; }
 
-    // Why the action being called did not do what it was asked, the first reason it gave. Only asked for right
-    // after an action whose failed exit is wired, and cleared right before it.
+    // cleared as each action call begins, read as it ends
     private string? _failure;
 
-    // Why the last call that left by its failed exit failed, kept until another one does. It outlives the turn
-    // so a Display wired to it, which reads in a turn of its own, shows the failure being debugged. Empty
-    // until something has failed that way.
+    // last action failure reason, kept until another one fails. outlives the turn so a Display wired to it, which reads in
+    // a turn of its own, shows the failure being debugged. empty until something failed
     public string FailureReason { get; private set; } = string.Empty;
 
     public void Fail(string reason) => _failure ??= string.IsNullOrEmpty(reason) ? "it failed" : reason;
 
-    // Set by the clear the module makes right before an action whose failed exit is wired, and taken by that
-    // action's call: a bad input it throws on leaves by failed there instead of stopping the call.
-    private bool _failWatched;
+    // the modules "failed" global, every action call sets it and the module reads it right after to leave by failed
+    // or end the chain. null for a module with no action
+    internal Lumora.Wasm.WasmGlobal? FailedFlag { get; set; }
 
-    internal void ClearFailure()
+    internal void BeginAction() => _failure = null;
+
+    internal void EndAction()
     {
-        _failure = null;
-        _failWatched = true;
+        bool failed = _failure != null;
+        if (failed)
+        {
+            FailureReason = _failure!;
+            _failure = null;
+        }
+        FailedFlag?.SetRawValue(failed ? 1UL : 0UL);
     }
 
-    internal bool TakeFailWatch()
-    {
-        bool watched = _failWatched;
-        _failWatched = false;
-        return watched;
-    }
+    internal void ResetFailures() => _failure = null;
 
-    internal bool TakeFailure()
-    {
-        if (_failure == null)
-            return false;
-        FailureReason = _failure;
-        _failure = null;
-        return true;
-    }
-
-    internal void ResetFailures()
-    {
-        _failure = null;
-        _failWatched = false;
-    }
-
-    // Seconds on the clock timers are due by. The world runtime answers world time, so a paused or
-    // throttled world's timers follow it.
+    // timer clock, seconds. world runtime returns world time, so a paused or throttled world's timers follow it
     public virtual double Now => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
 
-    // Log lines a second past which the script is warned; every line is written.
+    // host frame count, what frame counted Delays wait on. with no host counting frames none ever pass
+    public virtual ulong Frame => 0;
+
+    // log lines per second past which the script is warned, every line is still written
     public const int WarnLogLinesPerSecond = 10;
 
     private Random? _random;
     private double _logWindow = double.NegativeInfinity;
     private int _logLines;
 
-    // One generator per instance. Unseeded it starts somewhere new every run; a seed makes a run repeat.
+    // one generator per instance. unseeded starts somewhere new every run, a seed makes a run repeat
     public Random Random => _random ??= new Random();
 
     public void SeedRandom(int seed) => _random = new Random(seed);
@@ -161,7 +235,6 @@ public abstract class ScriptContextBase
         WriteLog(text ?? string.Empty);
     }
 
-    // Where a log line goes. Nowhere, unless the host says.
     protected virtual void WriteLog(string text)
     {
     }
@@ -184,7 +257,6 @@ public abstract class ScriptContextBase
         WriteWarning(since > 0 ? $"{text} ({since} more since the last)" : text);
     }
 
-    // Where a warning the rate lets through goes. Nowhere, unless the host says.
     protected virtual void WriteWarning(string text)
     {
     }
@@ -245,8 +317,8 @@ public abstract class ScriptContextBase
     public object? GetHandle(int handle)
         => handle > 0 && handle < _next ? _handles[handle] : null;
 
-    // Binding slot n becomes handle n + 1, before anything else is made. An empty slot stays an empty
-    // handle, and an object bound twice keeps both numbers. The module bakes these numbers in.
+    // binding slot n becomes handle n + 1, before anything else is made. an empty slot stays an empty handle
+    // an object bound twice keeps both numbers. the module bakes these numbers in
     internal void PinBindings(IReadOnlyList<object?> values)
     {
         if (_next != 1)
@@ -269,30 +341,64 @@ public abstract class ScriptContextBase
 
     public T? Resolve<T>(int handle) where T : class => GetHandle(handle) as T;
 
-    // A handle's object as a node is handed it: nothing once it is gone, the same as an input nobody bound.
-    // The table still holds the object, so a stored value keeps its handle, but no node acts on a thing the
-    // world has already destroyed.
+    // what an unwired [TellsUnwired] input carries. never in the table, so it reads as nothing to everything but the node
+    public const int UnwiredHandle = -1;
+
+    // unwired input count on [TellsUnwired] ports for the node call under way, values and handles both
+    // a node with two handle ones compares its empty count to this, more empty than unwired means a wire that gave nothing
+    public int UnwiredInputs { get; private set; }
+
+    public bool TookUnwired => UnwiredInputs > 0;
+
+    // inputs past this cant tell no wire on a value, the call site passes them as bits of one i32
+    public const int MaxUnwiredInputs = 32;
+
+    private NodeOverload? _unwiredOf;
+    private uint _unwired;
+
+    // whether the node call under way had no wire on its [TellsUnwired] input called port, nameof(parameter) for a
+    // port the node did not rename. read it before the node runs anything of its own -xlinka
+    public bool IsUnwired(string port)
+    {
+        if (_unwired == 0 || _unwiredOf == null)
+            return false;
+        int input = _unwiredOf.InputIndex(port);
+        return input is >= 0 and < MaxUnwiredInputs && (_unwired & (1u << input)) != 0;
+    }
+
+    // values arrive counted, handles count as they are read
+    internal void BeginNodeInputs(NodeOverload? overload = null, uint values = 0, uint handles = 0)
+    {
+        _unwiredOf = overload;
+        _unwired = values | handles;
+        UnwiredInputs = System.Numerics.BitOperations.PopCount(values);
+    }
+
+    // null once the object is destroyed, same as an unbound input
+    // table keeps the object so a stored value keeps its handle, no node acts on it
     public object? GetLive(int handle)
     {
+        if (handle == UnwiredHandle)
+        {
+            UnwiredInputs++;
+            return null;
+        }
         var value = GetHandle(handle);
         return value != null && IsGone(value) ? null : value;
     }
 
-    // Whether an object has left the world it lived in. The base knows no world, so nothing is ever gone.
     protected internal virtual bool IsGone(object value) => false;
 
-    // How a failure says an action's input has gone.
     protected internal virtual string GoneWords(string port, object value) => $"the {port} is gone";
 
     internal void EndPinning() => _pinning = false;
 
-    // Whether a call made handles a collect could let go of.
-    internal bool HasLiveHandles => _live.Count > 0;
+    // handles calls have made and not let go of, a nested call only lets go of those past this
+    internal int LiveCount => _live.Count;
 
-    // Releases every handle that is neither pinned nor named by one of the roots.
-    internal void Collect(ReadOnlySpan<int> roots)
+    internal void Collect(ReadOnlySpan<int> roots, int from = 0)
     {
-        if (_live.Count == 0)
+        if (_live.Count <= from)
             return;
 
         var keep = _keep;
@@ -300,8 +406,8 @@ public abstract class ScriptContextBase
         foreach (int root in roots)
             keep.Add(root);
 
-        int kept = 0;
-        for (int i = 0; i < _live.Count; i++)
+        int kept = from;
+        for (int i = from; i < _live.Count; i++)
         {
             int handle = _live[i];
             if (keep.Contains(handle))
@@ -319,42 +425,88 @@ public abstract class ScriptContextBase
         _live.RemoveRange(kept, _live.Count - kept);
     }
 
-    // Opened around every host call a node makes. The world runtime uses it to run the node as the
-    // script's principal, so no node body can forget to.
+    // opened around every host call a node makes. the world runtime runs the node as the script's principal here so
+    // no node body can forget to
     protected internal virtual IDisposable? EnterCall(NodeOverload overload) => null;
 
-    // Asked once per import at link time.
+    // called once per import at link time
     protected internal virtual bool AllowsCapability(Capability capability) => true;
 
-    // What a For Each walks: how many items the host lists for a source, and one of them by index.
-    // Nothing by default; a host that runs scripts says what its sources hold.
+    // shared Once, Toggle or Latch bools by node id. a host keeps them where every machine reads the same
+    // one, with nowhere to keep them they live here as this instance's own
+    private Dictionary<string, bool>? _flags;
+
+    protected internal virtual bool ReadSharedFlag(string node) => _flags != null && _flags.TryGetValue(node, out bool held) && held;
+
+    protected internal virtual void WriteSharedFlag(string node, bool value) => (_flags ??= new Dictionary<string, bool>(StringComparer.Ordinal))[node] = value;
+
+    // a Stopwatch by node id, 0 start, 1 stop, 2 reset. a host keeps it where every machine reads the same one and it
+    // saves, with nowhere to keep it it runs here on this instance's clock
+    private Dictionary<string, (bool Running, double Since, double Held)>? _watches;
+
+    protected internal virtual void StopwatchDo(string node, int what)
+    {
+        _watches ??= new Dictionary<string, (bool Running, double Since, double Held)>(StringComparer.Ordinal);
+        _watches.TryGetValue(node, out var watch);
+        double now = Now;
+        _watches[node] = what switch
+        {
+            0 => watch.Running ? watch : (true, now, watch.Held),
+            1 => watch.Running ? (false, now, watch.Held + now - watch.Since) : watch,
+            _ => (watch.Running, now, 0.0),
+        };
+    }
+
+    protected internal virtual double StopwatchTime(string node)
+        => _watches != null && _watches.TryGetValue(node, out var watch) ? watch.Held + (watch.Running ? Now - watch.Since : 0.0) : 0.0;
+
+    protected internal virtual bool StopwatchRunning(string node) => _watches != null && _watches.TryGetValue(node, out var watch) && watch.Running;
+
+    // what a flow takes across a Delay or await, handed back when it carries on. the runtime never looks inside
+    protected internal virtual object? FlowMark => null;
+
     protected internal virtual int EachCount(EachSource source, object? of) => 0;
 
     protected internal virtual object? EachItem(EachSource source, object? of, int index) => null;
 
-    // A searching For Each: the host searches once with the node's query floats and hands back what it
-    // found, which the loop then walks through EachCount and EachItem. Nothing by default.
+    // searching For Each, the host searches once with the nodes query floats and the loop walks the result through
+    // EachCount and EachItem
+    // null by default
     protected internal virtual object? EachQuery(EachSource source, ReadOnlySpan<float> query) => null;
 
-    // A Call Script Function: run function, with these ports, in a script on target, and answer the ticket with
-    // what it gave back or why it could not. Never run in this call: the other script runs it in its own turn.
-    // The base knows no other scripts, so every call fails.
+    // a component's method by name with its arguments and what it gives back typed by signature. null = it failed, the
+    // reason given through Fail. base has no components so every call fails
+    protected internal virtual object?[]? CallMethod(object? target, string? method, FunctionSignature signature, object?[] arguments)
+    {
+        Fail("this script cannot call methods here");
+        return null;
+    }
+
+    // same for one that finishes later, answered through the ticket
+    protected internal virtual void StartMethod(CallTicket ticket, object? target, string? method, FunctionSignature signature, object?[] arguments)
+        => ticket.Fail("this script cannot call methods here");
+
+    // runs in this call, the other script's Function answering before the action carries on. null = it failed, the
+    // reason given through Fail. base has no other scripts so every call fails
+    protected internal virtual object?[]? RunScriptFunction(object? target, string? function, FunctionSignature signature, object?[] arguments)
+    {
+        Fail("this script cannot call other scripts here");
+        return null;
+    }
+
+    // never runs in this call, the other script runs it in its own turn. base has no other scripts so every call fails
     protected internal virtual void CallScriptFunction(CallTicket ticket, object? target, string function, FunctionSignature signature,
         object?[] arguments)
         => ticket.Fail("this script cannot call other scripts here");
 
-    // WHAT THE DRIVES READ. While a drives call records, each read node it calls notes what its answer hangs on,
-    // as its Evaluation says: nothing for a Fixed read, the tree for a Tree read, its field for a Field read, and
-    // for a Changing read that it cannot be told. If nothing noted has moved by the next frame, the drives would
-    // work out what they hold already. -xlinka
+    // WHAT THE DRIVES READ -xlinka
     internal bool Recording { get; private set; }
     private bool _unsettled;
     private bool _readsTree;
     private long _treeStamp;
     private readonly List<(object Field, ulong Stamp)> _fieldsRead = new();
 
-    // The tree is always watched: what the drives read hangs on it whether or not a Tree read noted it, since a
-    // pure node can tell whether an object it is handed is gone.
+    // always watch the tree, a pure node can check whether a handed object is gone with or without a Tree read
     internal void BeginRecording()
     {
         Recording = true;
@@ -364,7 +516,6 @@ public abstract class ScriptContextBase
         _treeStamp = TreeStamp;
     }
 
-    // Whether everything read can be told apart from a change: no Changing read, no refusal.
     internal bool EndRecording()
     {
         Recording = false;
@@ -393,7 +544,6 @@ public abstract class ScriptContextBase
 
     internal void NoteUnsettled() => _unsettled = true;
 
-    // Whether everything the last recorded call read still answers the same.
     internal bool ReadsCurrent()
     {
         if (_readsTree && TreeStamp != _treeStamp)
@@ -406,15 +556,11 @@ public abstract class ScriptContextBase
         return true;
     }
 
-    // A number that moves whenever anything a Tree read could see changes. The base knows no world, so it never
-    // moves.
     protected internal virtual long TreeStamp => 0;
 
-    // A number that moves whenever this field changes, or null when that cannot be told. The base knows no fields.
     protected internal virtual ulong? FieldStamp(object field) => null;
 
-    // A node turning its own call down without throwing, for a refusal that can come every frame: the
-    // invoker answers it as it answers a thrown one.
+    // refusal without a throw, for one that can come every frame. invoker handles it like a thrown one
     private string? _turnedDown;
 
     public void TurnDown(string reason) => _turnedDown = reason;
@@ -426,8 +572,6 @@ public abstract class ScriptContextBase
         return reason;
     }
 
-    // A node's write was refused by the host's permission gate. The node's outputs read as defaults and
-    // the flow carries on: a refusal is an answer, not a crash.
     protected internal virtual void OnRefused(NodeOverload overload, UnauthorizedAccessException refusal)
     {
         RefusalCount++;

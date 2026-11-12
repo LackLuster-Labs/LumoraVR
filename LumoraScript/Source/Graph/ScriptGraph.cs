@@ -8,8 +8,8 @@ using System.Text;
 
 namespace Lumora.Script;
 
-// graph.json: the source of truth for a script. Node instances, wires, positions, constants and
-// binding slots; never a RefID and never compiled code. Each peer compiles its own module from this.
+// graph.json is the scripts source of truth, nodes, wires, positions, constants, binding slots
+// never a RefID or compiled code. each peer compiles its own module from it
 public sealed class ScriptGraph
 {
     public const string FormatName = "loom.graph/1";
@@ -18,6 +18,10 @@ public sealed class ScriptGraph
     public List<GraphNode> Nodes { get; } = new();
     public List<GraphWire> Flow { get; } = new();
     public List<GraphWire> Data { get; } = new();
+
+    // // lines at the top and bottom of the text form, editor extras like GraphNode.Note
+    public string? Header { get; set; }
+    public string? Footer { get; set; }
 
     public static ScriptGraph Parse(string json, GraphLimits? limits = null)
     {
@@ -32,8 +36,7 @@ public sealed class ScriptGraph
 
     public string ToJson() => Encoding.UTF8.GetString(ToUtf8Json());
 
-    // SHA-256 of the canonical form: the same graph always hashes the same, however it was spelled when
-    // it arrived, so a world full of copies of one object compiles it once.
+    // SHA-256 of the canonical form, same graph same hash however it was spelled, so a world full of copies compiles once
     public string ComputeHash() => Convert.ToHexString(SHA256.HashData(ToUtf8Json())).ToLowerInvariant();
 
     public GraphNode? FindNode(string id)

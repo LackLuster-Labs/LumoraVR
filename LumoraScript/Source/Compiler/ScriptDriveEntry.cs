@@ -5,7 +5,6 @@ using System.Collections.Generic;
 
 namespace Lumora.Script;
 
-// A drive node: the binding holding the field it writes, that field's type, the type of the value, and the
-// globals holding what the drives function worked out for it last, which read like a stored variable's.
+// Exports are the globals holding the drives function's last value for it, read like a stored variable's
 public sealed record ScriptDriveEntry(string NodeId, int Binding, ScriptType FieldType, ScriptType ValueType,
     IReadOnlyList<string> Exports, string? OnExport = null, int HeardBinding = -1, int HeardCountBinding = -1);

@@ -5,8 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// A constant on a node, as the document holds it. What it means depends on the port it lands on; the
-// compiler converts and range-checks it there.
+// node constant as stored in the document. meaning depends on the port, the compiler converts and range checks it there
 public sealed class GraphValue
 {
     public GraphValueKind Kind { get; }
@@ -49,14 +48,13 @@ public sealed class GraphValue
         return new(GraphValueKind.Numbers, numbers: (double[])values.Clone());
     }
 
-    // One value on its own, spelled the way a graph spells it, for editors that keep constants apart
-    // from a whole document.
+    // single value in graph spelling, for editors keeping constants outside a whole document
     public string ToJson() => GraphWriter.WriteValueText(this);
 
     public static GraphValue ParseJson(string json, GraphLimits? limits = null)
         => GraphReader.ReadValue(json, limits ?? GraphLimits.Default);
 
-    // Use the compiler's literal rules when an editor considers changing a port's type.
+    // compiler's literal rules, for an editor checking a port type change
     public bool TryValidate(ScriptType type, out string error)
         => ConstantValue.TryConvert(this, type, out _, out error);
 

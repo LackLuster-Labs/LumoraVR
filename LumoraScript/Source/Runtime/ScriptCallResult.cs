@@ -3,7 +3,7 @@
 
 namespace Lumora.Script;
 
-// How one event call ended. NodeId is the node the call stopped in, from the module's source map.
+// NodeId is the node the call stopped in, from the module's source map
 public readonly record struct ScriptCallResult(ScriptCallStatus Status, string? NodeId, string? Message, long FuelUsed)
 {
     public bool Ok => Status == ScriptCallStatus.Ok;

@@ -8,8 +8,7 @@ using System.Linq;
 
 namespace Lumora.Script;
 
-// A node's ports. A list behind an interface boxed its enumerator on every foreach, and the editor walks the
-// ports of every node of an open graph each frame; this one's foreach allocates nothing. -xlinka
+// Expose a concrete enumerator to avoid interface boxing while the editor walks ports each frame. - xlinka
 public sealed class PortList : IReadOnlyList<NodePort>
 {
     private readonly NodePort[] _ports;

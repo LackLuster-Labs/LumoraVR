@@ -3,7 +3,7 @@
 
 namespace Lumora.Script;
 
-// A measured amount, held in its kind's base unit. The quantity nodes are generic over this.
+// held in the kind's base unit. the quantity nodes are generic over this
 public interface IScriptQuantity<TSelf> where TSelf : struct, IScriptQuantity<TSelf>
 {
     double BaseValue { get; }

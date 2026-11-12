@@ -6,21 +6,13 @@ using System.Collections.Generic;
 
 namespace Lumora.Script;
 
-// What one script instance's lists, dictionaries and JSON hold between them, in rough bytes: every item a
-// fixed cost, a string its characters on top. Past WarnAt the script is warned, once each time it goes
-// over; nothing stops it. A collection nobody holds any more is counted out the next time the count is
-// taken, so dropping a big list gives its room back without anyone having to clear it.
-//
-// Given the instance's context, the budget sees for itself what nobody holds: a script reaches a
-// collection only through a handle, or inside a collection it reaches, so anything else is out of the
-// count whether or not the garbage collector has freed it yet. Without the context it can only count what
-// the collector has not freed, and a list that was held a long time can be freed long after it is
-// dropped. -xlinka
+// warned past WarnAt, once per crossing, never stopped
+// with the context, unreachable collections drop regardless of GC. without, a long-held list can stay counted -xlinka
 public sealed class ScriptCollectionBudget
 {
     public const long WarnBytes = 32L * 1024 * 1024;
 
-    // A single list or dictionary past this many items is warned about.
+    // item count past which a single list or dictionary is warned about
     public const int WarnItems = 65536;
 
     private const int FirstSweep = 4096;
@@ -39,8 +31,8 @@ public sealed class ScriptCollectionBudget
         _countAt = warnAt;
     }
 
-    // Counts what the owner's handles reach, and warns the owner. Held weakly: a list carried into a newer
-    // instance must not keep the old one's handle table alive.
+    // counts what the owners handles reach and warns the owner
+    // owner held weakly, a list carried into a newer instance mustnt keep the old handle table alive
     public ScriptCollectionBudget(long warnAt, ScriptContextBase owner) : this(warnAt)
     {
         _owner = new WeakReference<ScriptContextBase>(owner);
@@ -50,15 +42,14 @@ public sealed class ScriptCollectionBudget
 
     public long Used => _used;
 
-    // As of the last count, for a budget with an owner.
+    // as of the last count, for a budget with an owner
     public int LiveCollections => _owner != null ? _reached : _live.Count;
 
     internal void Track(ScriptCollection collection)
     {
         if (_owner != null)
             return;
-        // Swept each time the tracked count doubles, so a script that holds thousands of collections does
-        // not pay for a sweep on every new one.
+        // swept each time the tracked count doubles, a script holding thousands of collections doesn't sweep on every new one
         if (_live.Count >= _sweepAt)
         {
             Recount();
@@ -67,9 +58,8 @@ public sealed class ScriptCollectionBudget
         _live.Add(new WeakReference<ScriptCollection>(collection));
     }
 
-    // Past the mark the count is taken again, since what nobody holds leaves it only then. Over WarnAt, the
-    // next count waits until the total has doubled, so a script far over pays for a count now and then
-    // instead of on every add.
+    // past the mark recount, unreferenced data only leaves the total then
+    // over WarnAt the next count waits for the total to double so a script far over isnt charged on every add
     internal void Take(long bytes)
     {
         if (_used + bytes > _countAt)
@@ -123,8 +113,8 @@ public sealed class ScriptCollectionBudget
         _used = used;
     }
 
-    // A collection being filled by the node that made it has no handle yet, so a count taken part way
-    // through leaves out what it holds so far; it is counted again from the next count on.
+    // a collection still being filled by the node that made it has no handle yet
+    // a count taken part way through misses its contents so far, the next count picks them up
     private void CountReachable(ScriptContextBase owner)
     {
         var seen = new HashSet<ScriptCollection>();

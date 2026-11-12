@@ -7,9 +7,8 @@ using System.Collections.Immutable;
 
 namespace Lumora.Script;
 
-// A JSON array. Reading, setting, inserting or removing anywhere takes time in the log of its length, and
-// an edit shares every item it did not touch with the array it came from. An edit with an index outside
-// the array gives false and makes nothing.
+// ImmutableList so get, set, insert and remove are O(log n), edits share every untouched item
+// an out of range index gives false and builds nothing
 public sealed class ScriptJsonArray : ScriptJson
 {
     private readonly ImmutableList<ScriptJson> _items;
@@ -88,7 +87,7 @@ public sealed class ScriptJsonArray : ScriptJson
         return true;
     }
 
-    // count items from start, both kept inside the array.
+    // start and count clamped inside the array
     public ScriptJsonArray Slice(ScriptCollectionBudget budget, int start, int count)
     {
         start = System.Math.Clamp(start, 0, _items.Count);
@@ -109,8 +108,7 @@ public sealed class ScriptJsonArray : ScriptJson
         return -1;
     }
 
-    // What an item's leaving does to the depth: only the deepest going can make it shallower, and only then
-    // is the rest walked.
+    // depth after removing an item. only removing the deepest can make it shallower, and only then is the rest walked
     private int DepthAfter(ImmutableList<ScriptJson> items, ScriptJson removed, ScriptJson? added)
     {
         int depth = added == null ? 1 : System.Math.Max(1, added.Depth + 1);

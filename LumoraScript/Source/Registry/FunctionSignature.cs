@@ -7,14 +7,8 @@ using System.Text;
 
 namespace Lumora.Script;
 
-// A function's ports as a node's "sig" spells them: what it takes, a bar, what it gives back, each a comma
-// list of name:type, such as "a:int,b:float3|sum:int,ok:bool". Either side may be empty, so "|" takes and
-// gives nothing; text with no bar at all is only what it takes. A Function, its Returns and every node that
-// calls it carry the same signature, so their ports always agree.
-//
-// Names are plain identifiers, never two alike across both sides, and never one the nodes keep for their
-// own: "name" and "fn" are settings, and a call from another script has a "target" port, a "function"
-// setting and a "reason" output beside the ports it carries. -xlinka
+// takes, bar, gives back like "a:int,b:float3|sum:int,ok:bool". either side can be empty, no bar means takes only
+// names are plain identifiers, unique across both sides, never "name", "fn", "target", "function" or "reason" -xlinka
 public sealed class FunctionSignature
 {
     public const char Bar = '|';
@@ -23,13 +17,11 @@ public sealed class FunctionSignature
 
     private static readonly string[] Reserved = { "name", "fn", "target", "function", "reason" };
 
-    // What a call passes in, in order: the arguments a Function's body reads.
+    // call arguments in order
     public PortList Inputs { get; }
 
-    // What a call gets back, in order: what a Return hands back.
     public PortList Outputs { get; }
 
-    // The one spelling of these ports: trimmed, types by their own names, the bar always there.
     public string Canonical { get; }
 
     private FunctionSignature(PortList inputs, PortList outputs)
@@ -71,12 +63,10 @@ public sealed class FunctionSignature
         return true;
     }
 
-    // A Function, a Return, a Call Function or an Evaluate Function: the nodes whose ports are their signature.
     public static bool IsFunctionNode(NodeKind kind)
         => kind is NodeKind.Function or NodeKind.Return or NodeKind.CallFunction or NodeKind.EvaluateFunction;
 
-    // A Return, a Call Function or an Evaluate Function: the nodes that point at a Function in "fn" and carry
-    // its ports.
+    // nodes that point at a Function in "fn" and carry its ports
     public static bool FollowsFunction(NodeKind kind)
         => kind is NodeKind.Return or NodeKind.CallFunction or NodeKind.EvaluateFunction;
 

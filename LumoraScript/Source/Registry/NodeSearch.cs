@@ -8,12 +8,6 @@ using System.Text;
 
 namespace Lumora.Script;
 
-// What a node search finds, best first. Every word typed has to begin a word of the node's title, keywords,
-// route or class name, and words split where letters meet digits, so "vector3" is "vector" and "3" and meets
-// Random Vector by its "float3" keyword. A title that is the text typed comes first, then a title that starts
-// with it, then a keyword that is the text, then titles holding every word, then titles and keywords, then the
-// rest. A keyword never outranks a title that starts with the text: "round" is Round To Int before Format Number.
-// The typed text anywhere in the route or the class name still finds the node, as search always did. -xlinka
 public static class NodeSearch
 {
     private sealed class Entry
@@ -28,7 +22,6 @@ public static class NodeSearch
 
     public const int NoMatch = -1;
 
-    // Every definition the query finds, best first; equally good ones keep the order they came in.
     public static List<NodeDefinition> Find(IEnumerable<NodeDefinition> definitions, string query)
     {
         var text = Collapse(query);
@@ -38,6 +31,9 @@ public static class NodeSearch
             return new List<NodeDefinition>();
         foreach (var definition in definitions)
         {
+            // retired nodes are never offered, whatever list the caller hands in -xlinka
+            if (definition.Hidden)
+                continue;
             int rank = Rank(definition, text, words);
             if (rank != NoMatch)
                 found.Add((definition, rank, found.Count));
@@ -49,7 +45,6 @@ public static class NodeSearch
         return ordered;
     }
 
-    // How well one node answers the query, 0 best, or NoMatch.
     public static int Rank(NodeDefinition definition, string query)
     {
         var text = Collapse(query);
@@ -100,6 +95,12 @@ public static class NodeSearch
         return false;
     }
 
+    // nodes writing a value somewhere are titled Write or Set, either word finds all of them
+    private static readonly HashSet<string> Writes = new(StringComparer.Ordinal)
+    {
+        "WriteValue", "SetField", "WriteSynced", "WriteScopedVariable", "WriteOrCreateScopedVariable", "SetReferenceTarget",
+    };
+
     private static Entry Make(NodeDefinition definition)
     {
         int slash = definition.Path.LastIndexOf('/');
@@ -107,6 +108,8 @@ public static class NodeSearch
         var keywords = new List<string>();
         foreach (var keyword in definition.Keywords)
             keywords.AddRange(Words(keyword));
+        if (Writes.Contains(definition.Name))
+            keywords.AddRange(new[] { "write", "set", "assign" });
         var other = new List<string>(Words(slash > 0 ? definition.Path[..slash] : string.Empty));
         other.AddRange(Words(definition.Name));
         foreach (var former in definition.FormerNames)
@@ -128,9 +131,9 @@ public static class NodeSearch
         return string.Join(' ', parts);
     }
 
-    // Lower-case words, split at anything but a letter or digit, where a lower-case letter meets a capital,
-    // before the last capital of a run that goes on in lower case, and where letters meet digits:
-    // "HTTPRequest2" is "http", "request", "2".
+    // lowercase words, split at non-alphanumerics, at lower to upper, before the last capital of a run followed by
+    // lowercase
+    // and where letters meet digits, so "HTTPRequest2" is "http", "request", "2"
     internal static string[] Words(string? text)
     {
         if (string.IsNullOrEmpty(text))

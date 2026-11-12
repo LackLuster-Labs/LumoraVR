@@ -9,45 +9,14 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// graph.json to module.wasm. Every node resolves against the registry, every wire is type checked,
-// flow cycles must pass through a loop node, and the module comes out with one export per event, a
-// source map from code offset to node, and a manifest. The result is decoded by the engine's own
-// validator before it is handed back: the compiler is trusted no more than any other module source.
-//
 // MODULE LAYOUT
-//   import lumora:rt.str_utf8 (ptr, len) -> handle   makes the constant strings at start
-//   import lumora:rt.url_utf8 (ptr, len) -> handle   makes the constant addresses at start, when there are any
-//   import lumora:rt.bigint_utf8 (ptr, len) -> handle   makes the constant big integers at start, when there are any
-//   import lumora.<overload>                         one per node overload that calls into C#
-//   import lumora:rt.delay (timer, seconds)          asks for a timer, when the graph has a Delay
-//   an await node's Start is a node import that takes the await's number ahead of its inputs
-//   import lumora:rt.now () -> seconds               the world's clock, when the graph has a Cooldown
-//   import lumora:rt.each_count/each_item            what a For Each walks, when the graph has one
-//   import lumora:rt.each_query (source, floats) -> handle   what a searching For Each found
-//   import lumora:rt.call_script.<node id> (await, word, target, inputs)   starts a Call Script Function's call
-//   import lumora:rt.word (word)                     the waiting Function's call the next Delay or await is armed in
-//   import lumora:rt.call_open (await, word) -> word, call_end (word)   an async call's ticket, its first stretch done
-//   import lumora:rt.fn_arg (word, port, lane) -> i64   a waiting Function's argument read after a wait
-//   import lumora:rt.fn_done.<name> (word, outputs), fn_keep.<name> (word, inputs)   its Return, its arguments kept
-//   memory: [0, StackBytes) continuation stack, shared by a call and the Functions it calls, each one's
-//           part above its caller's, then the constant string and address bytes
-//   globals: one handle per constant string and address, then the lanes of every stored variable, Display, Pulse
-//            and drive, then what each Watch, Follow and Frame Delta remembers
-//   start: creates the constant strings and addresses
-//   functions: one per Function node, taking its arguments' lanes and where its stack starts, giving its
-//            outputs' lanes, exported as fn.<name> for whatever calls it from outside; one that waits takes
-//            the word of its call last and gives nothing back
-//   exports: on.<node id> per event, after.<node id> per Delay, await.<node id>.<exit> per exit an await's
-//            answer can run, taking the payload lanes, var.<node id>.<lane> per lane of a
-//            stored variable, Display or Pulse, show.<node id> per Display that needs no flow, each on
-//            its own so one that fails leaves the rest showing, trace.<node id>.<exit> per wired flow
-//            exit, counting the flow that leaves by it, mem.<node id> per Once, Toggle and Cooldown,
-//            what it remembers, for a live swap to carry over, and drives, which works out every drive's
-//            value into its globals, run every frame on every machine running the script -xlinka
+// memory: [0, StackBytes) continuation stack shared by a call and its Functions, then constant bytes
+// exports: on.<node id> after.<node id> await.<node id>.<exit> var.<node id>.<lane> show.<node id> fn.<name>
+// trace.<node id>.<exit> mem.<node id> drives (every frame, every machine running the script) -xlinka
 public sealed class ScriptCompiler
 {
-    // What a script's module is read and checked against. The engine's own caps are for modules from
-    // somewhere else; a script's module is only ever one this compiler just wrote, as big as its graph.
+    // limits a script module is checked against. the engine caps are for outside modules
+    // a script module is always one this compiler just wrote, as big as its graph
     public static readonly WasmLimits ModuleLimits = new()
     {
         MaxModuleBytes = int.MaxValue,
@@ -90,22 +59,45 @@ public sealed class ScriptCompiler
     public const string HandleRootPrefix = "held.";
     public const string FunctionExportPrefix = "fn.";
     public const string ScriptCallImportPrefix = "call_script.";
+    public const string MethodImportPrefix = "method.";
     public const string WordImport = "word";
     public const string CallOpenImport = "call_open";
     public const string CallEndImport = "call_end";
     public const string ArgumentImport = "fn_arg";
     public const string FunctionDoneImportPrefix = "fn_done.";
     public const string FunctionKeepImportPrefix = "fn_keep.";
-    public const string FailClearImport = "fail_clear";
-    public const string FailCheckImport = "fail_check";
+    public const string CarryImportPrefix = "carry.";
+    public const string FlagGetImport = "flag_get";
+    public const string TimerFramesImport = "delay_frames";
+    public const string RandomBelowImport = "random_below";
+    public const string FlagSetImport = "flag_set";
+    public const string WatchDoImport = "watch_do";
+    public const string WatchTimeImport = "watch_time";
+    public const string WatchRunningImport = "watch_running";
+    public const string FailedExport = "failed";
     public const string DrivesExport = "drives";
+    public const string TurnExportPrefix = "turn.";
+    public const string LoopOpenImport = "loop_open";
+    public const string LoopTurnImport = "loop_turn";
+    public const string LoopParkImport = "loop_park";
+    public const string LoopCloseImport = "loop_close";
+    public const string LoopIntImport = "loop_int";
+    public const string LoopOfImport = "loop_of";
+    public const string LoopParentImport = "loop_parent";
+    public const string LoopKeepImportPrefix = "loop_keep.";
+    public const string DoneExportPrefix = "done.";
+    public const string LoopOutImportPrefix = "loop_out.";
+    public const string AmbientImport = "ambient_word";
+    public const string LocalImportPrefix = "local.";
+    public const string LocalSetImportPrefix = "local_set.";
 
-    // The continuation stack. A Function's calls stack theirs above their caller's, so it is deep enough for
-    // calls nested as deep as a script may go, and still leaves half of the first 64 KiB page for the
-    // constant texts.
+    // event node value that pinned its flow to machines. old saves can still carry it, it's ignored
+    private const string RetiredSiteValue = "site";
+
+    // deep enough for calls nested as deep as a script may go, leaves half the first 64 KiB page for constant texts
     internal const int StackBytes = 32768;
 
-    // A search's source, then every float it can carry, unused ones zero.
+    // search source, then every float lane it can carry, unused ones zero
     internal static readonly WasmFuncType EachQueryType = new(
         new[] { WasmValueType.I32 }.Concat(Enumerable.Repeat(WasmValueType.F32, FlowBuilder.MaxQueryLanes)).ToArray(),
         new[] { WasmValueType.I32 });
@@ -118,7 +110,7 @@ public sealed class ScriptCompiler
     private readonly Dictionary<string, ResolvedNode> _byId = new(StringComparer.Ordinal);
     private readonly List<ScriptBindingEntry> _bindings = new();
 
-    // Each exit that ran into a flow relay, and the relays it passed before reaching what runs.
+    // each exit that hit a flow relay, and the relays passed before reaching a real node
     private readonly List<(ResolvedNode Node, int Exit, List<ResolvedNode> Relays)> _relayed = new();
 
     private ScriptCompiler(ScriptGraph graph, NodeRegistry registry)
@@ -127,8 +119,7 @@ public sealed class ScriptCompiler
         _registry = registry;
     }
 
-    // Never throws: a compiler fault comes back as a failed compile that says so. Safe to run on any
-    // thread, several at once: it reads the graph and the registry and writes only its own state.
+    // never throws, a compiler fault returns a failed compile. safe on any thread, only writes its own state
     public static CompileResult Compile(ScriptGraph graph, NodeRegistry registry)
     {
         var compiler = new ScriptCompiler(graph, registry);
@@ -164,12 +155,14 @@ public sealed class ScriptCompiler
         ResolveWires();
         ResolveConstants();
         ResolveCalls();
+        DropDeadEnds();
         ResolveSteps();
         SpliceRelays();
         if (HasErrors)
             return CompileResult.Failed(hash, _diagnostics);
 
-        MarkAsync();
+        SplitEntries();
+        MarkWaits();
 
         CheckFlowCycles();
         CheckDataCycles();
@@ -182,12 +175,14 @@ public sealed class ScriptCompiler
         if (HasErrors)
             return CompileResult.Failed(hash, _diagnostics);
 
+        MarkWords();
+        ComputeCarries();
         return Emit(hash);
     }
 
     private bool HasErrors => _diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error);
 
-    // A node shared by several flows is lowered once per flow, so the same complaint can come up twice.
+    // a node shared by several flows is lowered once per flow, so the same error can come up twice
     private void Error(string? node, string message)
     {
         var diagnostic = new CompileDiagnostic(DiagnosticSeverity.Error, node, message);
@@ -195,11 +190,36 @@ public sealed class ScriptCompiler
             _diagnostics.Add(diagnostic);
     }
 
-    // A node this build lacks or has only older: the graph is fine, this machine is behind.
+    // node missing from this build or only in an older version, graph is fine and this machine is behind
     private void Behind(string node, string message)
         => _diagnostics.Add(new CompileDiagnostic(DiagnosticSeverity.Error, node, message) { NeedsNewerBuild = true });
 
     private void Warn(string? node, string message) => _diagnostics.Add(new CompileDiagnostic(DiagnosticSeverity.Warning, node, message));
+
+    // a node not finished yet or no longer aimed at anything is left out of the run, so the rest of its group runs as it
+    // stands instead of the whole group stopping on its last good nodes -xlinka
+    private void Unfinished(ResolvedNode node, string message)
+    {
+        node.Dead = true;
+        _diagnostics.Add(new CompileDiagnostic(DiagnosticSeverity.Warning, node.Id, message + "; it does nothing until then") { Unfinished = true });
+    }
+
+    // node types taken out of the build. a saved graph holding one runs without it, the node a dead end, instead of reading
+    // as one this machine is too old for. add the class name here when a node goes -xlinka
+    internal static readonly HashSet<string> Retired = new(StringComparer.Ordinal)
+    {
+        "PackGraph", "UnpackGraph", "OnMessage", "SendToEveryMachine", "SendToHost",
+    };
+
+    private readonly HashSet<string> _retired = new(StringComparer.Ordinal);
+
+    // a card saved under a former name and the view holding its port names, same order as its real overload -xlinka
+    private readonly Dictionary<ResolvedNode, NodeOverload> _shown = new();
+
+    private NodeOverload Shown(ResolvedNode node) => _shown.TryGetValue(node, out var view) ? view : node.Overload;
+
+    // exits into a left out node, a body ending there is that nodes warning not a missing Return
+    private readonly HashSet<(ResolvedNode Node, int Exit)> _deadEnds = new();
 
     private void ResolveBindings()
     {
@@ -226,6 +246,21 @@ public sealed class ScriptCompiler
             var node = _graph.Nodes[i];
             if (!_registry.TryGetDefinition(node.Type, out var definition))
             {
+                if (Retired.Contains(node.Type))
+                {
+                    _retired.Add(node.Id);
+                    _diagnostics.Add(new CompileDiagnostic(DiagnosticSeverity.Warning, node.Id,
+                        $"'{node.Type}' was taken out of Lumora; this node does nothing, and the nodes around it run without it") { Unfinished = true });
+                    continue;
+                }
+                // a converter's stand-in for a node it could not make, a dead end like a retired one
+                if (NodePlaceholder.Is(node.Type))
+                {
+                    _retired.Add(node.Id);
+                    _diagnostics.Add(new CompileDiagnostic(DiagnosticSeverity.Warning, node.Id,
+                        $"'{NodePlaceholder.Original(node.Type)}' was not converted; this node does nothing, and the nodes around it run without it") { Unfinished = true });
+                    continue;
+                }
                 Behind(node.Id, $"unknown node type '{node.Type}'");
                 continue;
             }
@@ -239,13 +274,17 @@ public sealed class ScriptCompiler
                 Error(node.Id, $"is {definition.Name} v{node.Version} and needs migrating to v{definition.Version}");
                 continue;
             }
-            if (!_registry.TryResolve(definition, node.Signature, out var overload, out var error))
+            if (!_registry.TryResolveSaved(definition, node.Type, node.Signature, out var overload, out var error))
             {
                 Error(node.Id, error);
                 continue;
             }
 
-            var resolved = new ResolvedNode(node, i, overload);
+            // everything past the names runs on the real overload: an action's failed exit and an await's answers go
+            // by the node's own exit names. only wires, values and traces read the old card's names -xlinka
+            var resolved = new ResolvedNode(node, i, overload.Real);
+            if (overload.ViewOf != null)
+                _shown[resolved] = overload;
             if (overload.Shape?.Kind == FlowShapeKind.ListEach && !ResolveListHelpers(resolved))
                 continue;
             if (overload.Shape?.Kind == FlowShapeKind.Scope && !ResolveScopeHelpers(resolved))
@@ -259,7 +298,7 @@ public sealed class ScriptCompiler
         }
     }
 
-    // A list For Each counts and reads its list through the Count and Get At nodes for its item type.
+    // list For Each counts and reads through the Count and Get At nodes for its item type
     private bool ResolveListHelpers(ResolvedNode node)
     {
         var item = node.Overload.TypeArguments.Count == 1 ? node.Overload.TypeArguments[0].Name : null;
@@ -278,8 +317,8 @@ public sealed class ScriptCompiler
         return true;
     }
 
-    // A scope opens and closes through two action nodes: enter takes the scope's own inputs in order, leave
-    // takes none, and neither gives anything back.
+    // scope opens and closes through two action nodes, enter takes the scopes inputs in order, leave takes none,
+    // neither returns anything
     private bool ResolveScopeHelpers(ResolvedNode node)
     {
         var shape = node.Overload.Shape!;
@@ -308,8 +347,7 @@ public sealed class ScriptCompiler
         return true;
     }
 
-    // A Change works its difference out through a value node that takes the input type twice and gives it
-    // back: a host call, or one instruction a lane.
+    // Change computes its difference through a value node (T, T) -> T, a host call or one instruction per lane
     private bool ResolveChangeHelper(ResolvedNode node)
     {
         var shape = node.Overload.Shape!;
@@ -325,8 +363,6 @@ public sealed class ScriptCompiler
         return true;
     }
 
-    // A Follow moves through a value node that takes where it is and where it heads, both its own type, then
-    // speed and the seconds since it last moved, and gives where it is now first.
     private bool ResolveFollowHelper(ResolvedNode node)
     {
         var shape = node.Overload.Shape!;
@@ -349,13 +385,14 @@ public sealed class ScriptCompiler
         {
             if (!Ends(wire, out var from, out var to))
                 continue;
-            int exit = IndexOf(from.Overload.FlowOutputs, wire.FromPort);
+            int exit = IndexOf(Shown(from).FlowOutputs, wire.FromPort);
             if (exit < 0)
             {
                 Error(from.Id, $"has no flow output '{wire.FromPort}'");
                 continue;
             }
-            if (IndexOf(to.Overload.FlowInputs, wire.ToPort) < 0)
+            int entry = IndexOf(Shown(to).FlowInputs, wire.ToPort);
+            if (entry < 0)
             {
                 Error(to.Id, $"has no flow input '{wire.ToPort}'");
                 continue;
@@ -365,21 +402,21 @@ public sealed class ScriptCompiler
                 Error(from.Id, $"flow output '{wire.FromPort}' is wired twice; a Sequence runs several chains");
                 continue;
             }
-            from.Exits[exit] = to;
+            from.Exits[exit] = to.Entries?[entry] ?? to;
         }
 
         foreach (var wire in _graph.Data)
         {
             if (!Ends(wire, out var from, out var to))
                 continue;
-            int output = from.Overload.OutputIndex(wire.FromPort);
+            int output = Shown(from).OutputIndex(wire.FromPort);
             if (output < 0)
             {
                 Error(from.Id, $"has no output '{wire.FromPort}'");
                 continue;
             }
-            int input = to.Overload.InputIndex(wire.ToPort);
-            if (input < 0)
+            int input = Shown(to).InputIndex(wire.ToPort);
+            if (input < 0 || Shown(to).Inputs[input].IsFixed)
             {
                 Error(to.Id, $"has no input '{wire.ToPort}'");
                 continue;
@@ -405,9 +442,13 @@ public sealed class ScriptCompiler
         }
     }
 
+    // a wire to or from a retired node goes nowhere, flow into it ends there and readers get the default
     private bool Ends(GraphWire wire, out ResolvedNode from, out ResolvedNode to)
     {
         to = null!;
+        from = null!;
+        if (_retired.Contains(wire.FromNode) || _retired.Contains(wire.ToNode))
+            return false;
         if (!_byId.TryGetValue(wire.FromNode, out from!))
         {
             Error(wire.FromNode, $"wire {wire} starts at a node that does not exist");
@@ -436,10 +477,18 @@ public sealed class ScriptCompiler
         foreach (var node in _nodes)
         {
             var used = new HashSet<string>(StringComparer.Ordinal);
-            var inputs = node.Overload.Inputs;
+            if (node.Kind == NodeKind.Event)
+                used.Add(RetiredSiteValue);
+            var inputs = Shown(node).Inputs;
             for (int i = 0; i < inputs.Count; i++)
             {
                 var port = inputs[i];
+                // an input the old card never had, a saved value under that name counts as one it has no input for -xlinka
+                if (port.IsFixed)
+                {
+                    node.Inputs[i] ??= DataSource.Of(ConstantValue.OfBoxed(port.Type, port.Default));
+                    continue;
+                }
                 bool given = node.Source.Values.TryGetValue(port.Name, out var value);
                 if (given)
                     used.Add(port.Name);
@@ -455,6 +504,10 @@ public sealed class ScriptCompiler
                 {
                     if (TryConstant(node, port.Name, value!, port.Type, out var constant))
                         node.Inputs[i] = DataSource.Of(constant);
+                }
+                else if (port.TellsUnwired)
+                {
+                    node.Inputs[i] = DataSource.Of(ConstantValue.Unwired(port.Type, port.HasDefault ? port.Default : null));
                 }
                 else if (port.HasDefault)
                 {
@@ -489,7 +542,7 @@ public sealed class ScriptCompiler
                 case NodeKind.Return:
                 case NodeKind.CallFunction:
                 case NodeKind.EvaluateFunction:
-                    // Its Function is found once every Function has its name.
+                    // its Function is resolved once every Function has a name
                     used.Add("fn");
                     break;
                 case NodeKind.Await when node.Overload.Definition.IsScriptCall:
@@ -554,24 +607,25 @@ public sealed class ScriptCompiler
     {
         if (!node.Source.Values.TryGetValue("var", out var target) || target.Kind != GraphValueKind.String)
         {
-            Error(node.Id, "'var' names the Stored Value node to write");
+            used.Add("var");
+            Unfinished(node, "needs a Stored Value to write");
             return;
         }
         used.Add("var");
         if (!_byId.TryGetValue(target.String!, out var variable) || variable.Kind != NodeKind.StoredVariable)
         {
-            Error(node.Id, $"'var' is '{target.String}', which is not a Stored Value node");
+            Unfinished(node, $"'var' is '{target.String}', which is not a Stored Value or Local Value node; point it at one");
             return;
         }
         if (variable.Overload.Outputs[0].Type != node.Overload.Inputs[0].Type)
         {
-            Error(node.Id, $"writes {node.Overload.Inputs[0].Type.Name} into {variable.Id}, which holds {variable.Overload.Outputs[0].Type.Name}");
+            Unfinished(node, $"writes {node.Overload.Inputs[0].Type.Name} into {variable.Id}, which holds {variable.Overload.Outputs[0].Type.Name}");
             return;
         }
         node.Variable = variable;
     }
 
-    // A Function's "name", the node's id when it has none: what it is called by and exported as.
+    // Functions "name" value, the node id if unset, what its called and exported as
     private void ResolveFunctionName(ResolvedNode node, HashSet<string> used)
     {
         node.FunctionName = node.Id;
@@ -586,14 +640,12 @@ public sealed class ScriptCompiler
             node.FunctionName = name.String;
     }
 
-    // A Call Script Function's "function": the name of the Function it calls in another script, which only that
-    // script knows, so it is checked as the call is made.
     private void ResolveCalledName(ResolvedNode node, HashSet<string> used)
     {
         if (!node.Source.Values.TryGetValue("function", out var name) || name.Kind != GraphValueKind.String
             || string.IsNullOrEmpty(name.String))
         {
-            Error(node.Id, "calls no Function yet; type its name in 'function'");
+            Unfinished(node, "calls no Function yet; type its name in 'function'");
             used.Add("function");
             return;
         }
@@ -604,9 +656,7 @@ public sealed class ScriptCompiler
             node.FunctionName = name.String;
     }
 
-    // A Return, Call Function or Evaluate Function names its Function by node id in "fn", the way a Write Value
-    // names its Stored Value, and carries that Function's ports, copied when it was pointed there. Ports that
-    // differ mean the Function changed after, and wires made to the old ones cannot be trusted.
+    // Calls and returns identify Functions by node id in fn and retain a port snapshot. Reject mismatched snapshots because Function edits invalidate old wires. - xlinka
     private void ResolveCalls()
     {
         foreach (var node in _nodes)
@@ -616,26 +666,52 @@ public sealed class ScriptCompiler
             string does = node.Kind == NodeKind.Return ? "returns from" : "calls";
             if (!node.Source.Values.TryGetValue("fn", out var target) || target.Kind != GraphValueKind.String)
             {
-                Error(node.Id, $"{does} no Function yet; drag its fn onto one");
+                Unfinished(node, $"{does} no Function yet; drag its fn onto one");
                 continue;
             }
             if (!_byId.TryGetValue(target.String!, out var function) || function.Kind != NodeKind.Function)
             {
-                Error(node.Id, $"'fn' is '{target.String}', which is not a Function node");
+                Unfinished(node, $"'fn' is '{target.String}', which is not a Function node; drag its fn onto one");
                 continue;
             }
             if (function.Overload.Signature != node.Overload.Signature)
             {
-                Error(node.Id, $"is out of date with {function.FunctionName}; drag its fn onto {function.FunctionName} again");
+                Unfinished(node, $"is out of date with {function.FunctionName}; drag its fn onto {function.FunctionName} again");
                 continue;
             }
             node.Function = function;
         }
     }
 
-    // Increment and Decrement Value write their stored value plus or minus "by": each is given an Add or
-    // Subtract node of its own, fed by the stored value and the step, and writes what that gives. It reads the
-    // variable as the write runs, so steps in a loop build on each other.
+    private void DropDeadEnds()
+    {
+        if (!_nodes.Any(n => n.Dead))
+            return;
+        foreach (var node in _nodes)
+        {
+            if (node.Dead)
+                continue;
+            foreach (var each in node.Entries ?? new[] { node })
+            {
+                for (int exit = 0; exit < each.Exits.Length; exit++)
+                {
+                    if (each.Exits[exit]?.First.Dead == true)
+                    {
+                        each.Exits[exit] = null;
+                        _deadEnds.Add((each, exit));
+                    }
+                }
+            }
+            for (int i = 0; i < node.Inputs.Length; i++)
+            {
+                if (node.Inputs[i]?.Node is { Dead: true })
+                    node.Inputs[i] = DataSource.Of(ConstantValue.Default(node.Overload.Inputs[i].Type));
+            }
+        }
+        _nodes.RemoveAll(n => n.Dead);
+    }
+
+    // variable is read as the write runs, so steps in a loop accumulate
     private void ResolveSteps()
     {
         foreach (var node in _nodes.ToArray())
@@ -659,11 +735,8 @@ public sealed class ScriptCompiler
         }
     }
 
-    // A pure node whose every input is a constant is worked out here, by its own C# body, and whatever reads it
-    // reads the answer as a constant, so the module never works it out. Only over plain numbers and vectors,
-    // never a NaN (a sign flip keeps a NaN's payload in the module where the body would make it canonical), and
-    // only when the body answers: whatever would trap at run time is left to trap there. Folded answers feed the
-    // next round, so a chain of them folds whole. -xlinka
+    // plain numbers and vectors only, never a fucking NaN, a sign flip keeps a NaN's payload in the module where the
+    // C# body makes it canonical. whatever would trap at run time is left to trap there -xlinka
     private void FoldConstants()
     {
         var folded = new HashSet<ResolvedNode>();
@@ -759,10 +832,6 @@ public sealed class ScriptCompiler
             && type.Leaves.Any(leaf => leaf.Get(value) is float f && float.IsNaN(f) || leaf.Get(value) is double v && double.IsNaN(v)),
     };
 
-    // A relay is a point on a wire and nothing more. Every input it feeds reads what feeds it, every exit that
-    // runs it runs what it runs, and it leaves before cycles are checked or anything is lowered, so the module
-    // is the one the same graph makes without it. The exits that ran into one are kept, so its own exit can
-    // show the flow they count. -xlinka
     private void SpliceRelays()
     {
         if (!_nodes.Any(n => n.Kind == NodeKind.Relay))
@@ -788,7 +857,7 @@ public sealed class ScriptCompiler
         _nodes.RemoveAll(n => n.Kind == NodeKind.Relay);
     }
 
-    // What a data relay passes on: what feeds the first relay along that no relay feeds.
+    // what a data relay passes on, the source feeding the first relay in the chain that no relay feeds
     private DataSource? Through(ResolvedNode relay)
     {
         var seen = new HashSet<ResolvedNode> { relay };
@@ -805,7 +874,7 @@ public sealed class ScriptCompiler
         return source;
     }
 
-    // Where a flow relay sends flow: the first node past it and any relays after it, or nowhere.
+    // first real node past a flow relay or null, relays passed go into passed
     private ResolvedNode? Onward(ResolvedNode relay, List<ResolvedNode> passed)
     {
         ResolvedNode? next = relay;
@@ -822,16 +891,53 @@ public sealed class ScriptCompiler
         return next;
     }
 
-    // A sourced event's "source": a bound object, never a constant, never compiled into anything.
+    // wires leave a multi-input node from the node itself. each input's entry keeps only that input's exits
+    // so flow through one input never looks like it could leave by another's
+    private void SplitEntries()
+    {
+        foreach (var node in _nodes)
+        {
+            if (node.Entries is not { } entries)
+                continue;
+            var wired = (ResolvedNode?[])node.Exits.Clone();
+            var leads = node.Overload.Shape!.EntryExits!;
+            for (int entry = 0; entry < entries.Length; entry++)
+            {
+                var exits = entries[entry].Exits;
+                for (int exit = 0; exit < exits.Length; exit++)
+                    exits[exit] = Array.IndexOf(leads[entry], exit) >= 0 ? wired[exit] : null;
+            }
+        }
+    }
+
+    // flow can leave by this exit through any of the node's flow inputs
+    private static bool AnyEntryLeaves(ResolvedNode node, int exit)
+    {
+        if (node.Entries is not { } entries)
+            return node.Exits[exit] != null;
+        foreach (var entry in entries)
+        {
+            if (entry.Exits[exit] != null)
+                return true;
+        }
+        return false;
+    }
+
+    // sourced events "source" is a bound object, never a constant, never compiled in
     private void ResolveSource(ResolvedNode node, HashSet<string> used)
     {
         if (!node.Source.Values.TryGetValue("source", out var source))
         {
             if (node.Overload.Definition.SourceType != "slot")
-                Error(node.Id, $"'source' names the {node.Overload.Definition.SourceType} it listens to");
+                Unfinished(node, $"listens to no {node.Overload.Definition.SourceType} yet; point 'source' at one");
             return;
         }
         used.Add("source");
+        if (source.Kind == GraphValueKind.Null)
+        {
+            node.SourceBinding = ScriptEventEntry.NoSource;
+            return;
+        }
         if (source.Kind != GraphValueKind.Binding)
         {
             Error(node.Id, "'source' is an object bound to the script");
@@ -845,15 +951,17 @@ public sealed class ScriptCompiler
         node.SourceBinding = source.Binding;
     }
 
-    // The field a drive holds: bound to the script and set on the node, never wired, so every machine finds
-    // it in the bindings it writes into.
+    // drive target field, bound to the script and set on the node, never wired, so every machine finds it in its bindings
     private void ResolveDriveTarget(ResolvedNode node)
     {
         int target = node.Overload.Shape!.Target;
         var source = node.Inputs[target];
         if (source == null || source.Node != null || source.Constant is not { Binding: >= 0 } bound)
         {
-            Error(node.Id, $"'{node.Overload.Inputs[target].Name}' is the field it holds, bound to the script");
+            if (source?.Node != null)
+                Error(node.Id, $"'{node.Overload.Inputs[target].Name}' is the field it holds, bound to the script, not wired");
+            else
+                Unfinished(node, $"holds no field yet; point '{node.Overload.Inputs[target].Name}' at the field it holds");
             return;
         }
         node.SourceBinding = bound.Binding;
@@ -861,7 +969,7 @@ public sealed class ScriptCompiler
         node.HeardCountBinding = OptionalBinding(node, node.Overload.Shape.HeardCount);
     }
 
-    // A field input a drive may leave unset; set, it is a field bound to the script.
+    // optional drive field input, when set it's a field bound to the script
     private int OptionalBinding(ResolvedNode node, int input)
     {
         if (input < 0 || node.Inputs[input] is not { } source)
@@ -874,7 +982,7 @@ public sealed class ScriptCompiler
         return -1;
     }
 
-    // A timed event's "seconds": a number, one a second when unset, never faster than MinIntervalSeconds.
+    // timed event "seconds" = a number, 1 if unset, clamped to MinIntervalSeconds
     private void ResolveInterval(ResolvedNode node, HashSet<string> used)
     {
         node.IntervalSeconds = 1f;
@@ -889,10 +997,7 @@ public sealed class ScriptCompiler
         node.IntervalSeconds = (float)Math.Max(seconds.Number, MinIntervalSeconds);
     }
 
-    // A flow cycle has to pass through a loop node. Anything else is a chain that never ends, found
-    // here rather than by the fuel meter at run time. A Delay's exit is not an edge at all: what follows
-    // it runs in a later call, so a cycle through a Delay is a timer that re-arms itself. An await's answer
-    // exits are the same.
+    // a Delays exit and an awaits answer exits arent edges, what follows runs in a later call
     private void CheckFlowCycles()
     {
         var index = new Dictionary<ResolvedNode, int>();
@@ -956,7 +1061,7 @@ public sealed class ScriptCompiler
                 bool cyclic = component.Count > 1 || node.Exits.Where((_, exit) => node.RunsNow(exit)).Contains(node);
                 if (cyclic && !component.Any(n => n.IsLoop))
                 {
-                    var ids = string.Join(", ", component.Select(n => n.Id).OrderBy(id => id, StringComparer.Ordinal));
+                    var ids = string.Join(", ", component.Select(n => n.Id).Distinct().OrderBy(id => id, StringComparer.Ordinal));
                     foreach (var n in component)
                         Error(n.Id, $"is on a flow cycle ({ids}) that passes through no loop node");
                 }
@@ -1007,21 +1112,41 @@ public sealed class ScriptCompiler
             => node.Kind is NodeKind.Value or NodeKind.Read or NodeKind.Constant or NodeKind.Memory or NodeKind.EvaluateFunction;
     }
 
-    // Which Functions wait: a Delay, an await or a call of a Function that waits anywhere in the body, every exit
-    // followed, the ones that run later included. Worked to a fixed point, so Functions calling each other
-    // settle. A call of one that waits waits for its answer like an await, and what follows it runs later.
-    private void MarkAsync()
+    // a Function waits when its body can, a loop or Waiting Sequence when a turn can. each makes the other wait so
+    // it runs till nothing changes
+    // a wait = a Delay, an await, a call to a waiting Function, a loop or sequence that waits
+    private void MarkWaits()
     {
+        // an action that waits for what it set off, its setting on or wired. off it runs like any action
+        foreach (var node in _nodes)
+        {
+            if (node.Kind != NodeKind.Action || node.Overload.Definition.WaitsFor is not { } setting)
+                continue;
+            int input = node.Overload.InputIndex(setting);
+            if (input >= 0 && node.Inputs[input] is { } source && (source.Node != null || source.Constant?.Value is true))
+                node.IsWaitingLoop = true;
+        }
         var functions = _nodes.Where(n => n.Kind == NodeKind.Function).ToList();
-        if (functions.Count == 0)
+        var loops = _nodes.Where(n => n.IsLoop && SettingOn(n, n.Overload.Shape!.WaitInput)
+            || n.Overload.Shape is { Kind: FlowShapeKind.Sequence, Waits: true }).ToList();
+        if (functions.Count == 0 && loops.Count == 0)
             return;
         var bodies = new Dictionary<ResolvedNode, List<ResolvedNode>>();
         foreach (var function in functions)
             bodies[function] = LogicalFlow(function);
+        foreach (var loop in loops)
+            bodies[loop] = LogicalFlow(TurnEntries(loop));
         bool changed = true;
         while (changed)
         {
             changed = false;
+            foreach (var loop in loops)
+            {
+                if (loop.IsWaitingLoop || !bodies[loop].Any(Waits))
+                    continue;
+                loop.IsWaitingLoop = true;
+                changed = true;
+            }
             foreach (var function in functions)
             {
                 if (function.IsAsync)
@@ -1030,6 +1155,7 @@ public sealed class ScriptCompiler
                 {
                     string? reason = node.IsDelay || node.IsAwait ? TitleOf(node)
                         : node.Kind == NodeKind.CallFunction && node.Function is { IsAsync: true } called ? $"it calls {called.FunctionName}, which waits"
+                        : node.IsWaitingLoop ? $"its {TitleOf(node)} waits"
                         : null;
                     if (reason == null)
                         continue;
@@ -1045,15 +1171,61 @@ public sealed class ScriptCompiler
             if (node.Kind == NodeKind.CallFunction && node.Function is { IsAsync: true })
                 node.IsAsyncCall = true;
         }
+
+        static bool Waits(ResolvedNode node)
+            => node.IsDelay || node.IsAwait || node.IsWaitingLoop || node.Kind == NodeKind.CallFunction && node.Function is { IsAsync: true };
     }
 
-    // Every node a flow that starts at root runs, now or later: through every exit, a Delay's and an answer's too.
-    private static List<ResolvedNode> LogicalFlow(ResolvedNode root)
+    // a bool setting a card set true. unset reads false, what a card saved before the setting existed did
+    private static bool SettingOn(ResolvedNode node, int input)
+        => input >= 0 && input < node.Inputs.Length && node.Inputs[input]?.Constant?.Value is true;
+
+    // where a loops turns start, its body, or every step of a Waiting Sequence but the last which is what follows it
+    internal static IEnumerable<ResolvedNode?> TurnEntries(ResolvedNode loop)
+    {
+        if (loop.Overload.Shape == null)
+            yield break;
+        var exits = loop.Overload.Shape.Exits;
+        if (loop.Overload.Shape.Kind == FlowShapeKind.Sequence)
+        {
+            for (int step = 0; step < exits.Length - 1; step++)
+                yield return loop.Exits[exits[step]];
+            yield break;
+        }
+        yield return loop.Exits[exits[0]];
+    }
+
+    // where a waiting loops flow carries on once it is done, completed or a Waiting Sequence's last step
+    internal static int DoneExit(ResolvedNode loop)
+    {
+        var exits = loop.Overload.Shape!.Exits;
+        return loop.Overload.Shape.Kind == FlowShapeKind.Sequence ? exits[^1] : exits[1];
+    }
+
+    // every flow run after a wait inside a waiting loop names the word of the turn it runs in, so its waits count there.
+    // same for whatever a waited on event's flow and an action that waits run
+    private void MarkWords()
+    {
+        foreach (var root in _nodes.Where(n => n.IsWaitingLoop || n.Kind == NodeKind.Event && n.Overload.Definition.IsWaitedOn))
+        {
+            var entries = root.Kind == NodeKind.Event || root.Kind == NodeKind.Action ? root.Exits
+                : TurnEntries(root).Append(root.Exits[DoneExit(root)]);
+            foreach (var node in LogicalFlow(entries))
+            {
+                if (node.IsDelay || node.IsAwait || node.IsAsyncCall)
+                    node.CarriesWord = true;
+            }
+        }
+    }
+
+    private static List<ResolvedNode> LogicalFlow(ResolvedNode root) => LogicalFlow(root.Exits);
+
+    private static List<ResolvedNode> LogicalFlow(IEnumerable<ResolvedNode?> entries)
     {
         var seen = new HashSet<ResolvedNode>();
         var order = new List<ResolvedNode>();
         var pending = new Stack<ResolvedNode>();
-        foreach (var exit in root.Exits)
+        foreach (var exit in entries)
         {
             if (exit != null)
                 pending.Push(exit);
@@ -1080,9 +1252,9 @@ public sealed class ScriptCompiler
         return slash >= 0 ? path[(slash + 1)..] : path;
     }
 
-    // What a chain that runs out goes on to, the way the body is lowered: the next step of a Sequence, the leave
-    // of a scope and what follows it, or back to a loop, whose own exit is followed on its own. Null is the end of
-    // the body.
+    // where a chain goes when it runs out, matching how the body is lowered. next Sequence step, a scopes leave and
+    // what follows
+    // or back to a loop whose own exit is followed separately. null is the end of the body
     private enum ResumeKind : byte { Step, Then, Loop }
 
     private sealed record Resume(ResumeKind Kind, ResolvedNode Node, int Index, Resume? Next)
@@ -1092,11 +1264,7 @@ public sealed class ScriptCompiler
 
     private const int EndsAtReturnBudget = 20000;
 
-    // Every way through a Function's body that ends without a Return, refused where it ends: an unwired exit, a
-    // Once past its first run, or the Function's own next left unwired. Each branch side runs to its end, a
-    // Sequence's steps one after another, a loop's body back to the loop and a scope's body to its leave. A shape
-    // it does not know, or more work than the bound, and it says nothing rather than refuse a graph it could not
-    // read. -xlinka
+    // unknown shape or past the work bound = no refusal, a graph this cant read passes -xlinka
     private void CheckEndsAtReturn(ResolvedNode function)
     {
         var ends = new List<(ResolvedNode Node, int Exit)>();
@@ -1138,7 +1306,9 @@ public sealed class ScriptCompiler
             {
                 case NodeKind.Return:
                     continue;
-                case NodeKind.Action when node.FailedExit >= 0:
+                // a failure with nothing on failed ends the body and the Function returns its defaults
+                // not a missing Return
+                case NodeKind.Action when node.FailsAway:
                     pending.Push((node.Exits[0], resume, node, 0));
                     pending.Push((node.Exits[node.FailedExit], resume, node, node.FailedExit));
                     continue;
@@ -1159,13 +1329,29 @@ public sealed class ScriptCompiler
                 case FlowShapeKind.Branch:
                 case FlowShapeKind.Toggle:
                 case FlowShapeKind.Watch:
-                case FlowShapeKind.Cooldown:
+                case FlowShapeKind.Cooldown when exits.Length > 1:
                     pending.Push((node.Exits[exits[0]], resume, node, exits[0]));
                     pending.Push((node.Exits[exits[1]], resume, node, exits[1]));
                     break;
-                case FlowShapeKind.Once:
+                // a second arrival in a frame ends the body and the Function returns its defaults
+                case FlowShapeKind.Cooldown:
                     pending.Push((node.Exits[exits[0]], resume, node, exits[0]));
+                    break;
+                case FlowShapeKind.Stopwatch:
+                    pending.Push((node.Exits[exits[node.Entry]], resume, node, exits[node.Entry]));
+                    break;
+                case FlowShapeKind.Once:
+                    if (node.Entry == 0)
+                        pending.Push((node.Exits[exits[0]], resume, node, exits[0]));
                     pending.Push((null, resume, node, -1));
+                    break;
+                case FlowShapeKind.Latch:
+                    pending.Push((node.Exits[exits[node.Entry]], resume, node, exits[node.Entry]));
+                    break;
+                // an index past its exits ends the body and the Function returns its defaults
+                case FlowShapeKind.Switch:
+                    foreach (int each in exits)
+                        pending.Push((node.Exits[each], resume, node, each));
                     break;
                 case FlowShapeKind.Change:
                     pending.Push((node.Exits[exits[0]], resume, node, exits[0]));
@@ -1195,20 +1381,17 @@ public sealed class ScriptCompiler
         string name = function.FunctionName ?? function.Id;
         foreach (var (node, exit) in ends)
         {
+            if (_deadEnds.Contains((node, exit)))
+                continue;
             if (node == function)
                 Error(node.Id, "gives values back but its body never reaches a Return; run next to a Return, or have it give nothing back");
             else if (exit < 0)
                 Error(node.Id, $"ends {name} without a Return after its first run, while {name} gives values back; wire it to a Return, or have {name} give nothing back");
             else
-                Error(node.Id, $"'{node.Overload.FlowOutputs[exit]}' ends {name} without a Return, while {name} gives values back; wire it to a Return, or have {name} give nothing back");
+                Error(node.Id, $"'{Shown(node).FlowOutputs[exit]}' ends {name} without a Return, while {name} gives values back; wire it to a Return, or have {name} give nothing back");
         }
     }
 
-    // Functions as a whole: one name each; a Return only ever reached from its own Function's body, whatever waits
-    // come between; and an Evaluate only of a Function whose body is one Return of values that need no flow, which
-    // never comes back round to evaluating itself, since a value is worked out at once and has no If to stop it.
-    // On the way, which events and Functions reach each Delay, await and async call, so the flows that carry on
-    // after one inside a Function carry the word of its call. -xlinka
     private void CheckFunctions()
     {
         var functions = _nodes.Where(n => n.Kind == NodeKind.Function).ToList();
@@ -1226,8 +1409,8 @@ public sealed class ScriptCompiler
             }
         }
 
-        // Every flow from where it starts, an event or a Function, through every exit. Only nodes some flow reaches
-        // are lowered, so a Return no flow reaches has to be found here.
+        // walk every flow from its event or Function root through every exit
+        // only reached nodes get lowered, so an unreached Return has to be caught here
         var reachedBy = new Dictionary<ResolvedNode, List<ResolvedNode>>();
         foreach (var root in _nodes)
         {
@@ -1235,7 +1418,7 @@ public sealed class ScriptCompiler
                 continue;
             foreach (var node in LogicalFlow(root))
             {
-                if (node.IsDelay || node.IsAwait || node.IsAsyncCall)
+                if (node.IsDelay || node.IsAwait || node.IsAsyncCall || node.IsWaitingLoop)
                     (node.Owners ??= new HashSet<ResolvedNode>()).Add(root);
                 if (node.Kind != NodeKind.Return || node.Function is not { } owner)
                     continue;
@@ -1254,21 +1437,17 @@ public sealed class ScriptCompiler
         {
             if (node.Kind == NodeKind.Return && node.Function is { } owner && !reachedBy.ContainsKey(node))
                 Error(node.Id, $"is never reached; run it from the body of {owner.FunctionName}");
-            if (node.IsDelay || node.IsAwait || node.IsAsyncCall)
+            if (node.IsDelay || node.IsAwait || node.IsAsyncCall || node.IsWaitingLoop)
                 node.CarriesWord = node.Owners?.Any(o => o.Kind == NodeKind.Function) == true;
         }
 
-        // A Function that gives nothing back, no ports after its bar, is a void one: its body may end wherever its
-        // flow does, and a Return in it only leaves early. One that gives values hands them over at a Return, so a
-        // way through its body that ends anywhere else is refused where it ends, rather than the call quietly
-        // coming back with every output's default. -xlinka
         foreach (var function in functions)
         {
             if (!function.IsAsync && function.Overload.FunctionSignature is { Outputs.Count: > 0 })
                 CheckEndsAtReturn(function);
         }
 
-        // Pure: next goes straight to a Return of this Function, fed by its arguments and what needs no flow.
+        // pure = next goes straight to this Functions Return, fed only by its arguments and flow-free values
         foreach (var function in functions)
         {
             if (function.Exits.Length > 0 && function.Exits[0] is { Kind: NodeKind.Return } only && only.Function == function
@@ -1300,7 +1479,7 @@ public sealed class ScriptCompiler
             }
         }
 
-        // The Evaluate Function nodes a Return's values are worked out through.
+        // Evaluate Function nodes a Return's values are computed through
         static List<ResolvedNode> EvaluatedIn(ResolvedNode body)
         {
             var found = new List<ResolvedNode>();
@@ -1328,7 +1507,7 @@ public sealed class ScriptCompiler
             return found;
         }
 
-        // Whether evaluating from leads, through the pure Functions it evaluates, to evaluating to.
+        // true if evaluating from reaches to through the pure Functions it evaluates
         bool Reaches(ResolvedNode from, ResolvedNode to)
         {
             var seen = new HashSet<ResolvedNode>();
@@ -1351,6 +1530,139 @@ public sealed class ScriptCompiler
         }
     }
 
+    // Carry outputs read after a wait unless they are recomputed there. Propagate carry sets through delay chains and loops until stable. - xlinka
+    // Held reads rerun; stored values and latches remain live; Function arguments come from the call. Await answers, async continuations and waiting loops use the same rule, excluding their own payload. - xlinka
+    private void ComputeCarries()
+    {
+        var delays = _nodes.Where(Continues).ToList();
+        if (delays.Count == 0)
+            return;
+        // per node what it never carries, what its own later calls work out, itself, and for an await what its next makes,
+        // which doesnt exist yet when the answer's values are kept
+        var runs = new Dictionary<ResolvedNode, HashSet<ResolvedNode>>();
+        var carries = new Dictionary<ResolvedNode, HashSet<(ResolvedNode Node, int Output)>>();
+        var armed = new Dictionary<ResolvedNode, List<ResolvedNode>>();
+        foreach (var delay in delays)
+        {
+            var flow = ContinuedFlow(delay);
+            var barred = new HashSet<ResolvedNode>(flow.Select(n => n.First)) { delay.First };
+            if (delay.IsAwait && delay.Exits.Length > 0)
+                barred.UnionWith(FlowFrom(delay.Exits[0]).Select(n => n.First));
+            runs[delay] = barred;
+            var reads = new HashSet<(ResolvedNode Node, int Output)>();
+            var seen = new HashSet<ResolvedNode>();
+            foreach (var node in flow)
+                ReadsBefore(node, seen, reads);
+            reads.RemoveWhere(read => barred.Contains(read.Node));
+            carries[delay] = reads;
+            armed[delay] = flow.Where(Continues).Select(n => n.First).Distinct().ToList();
+        }
+        bool grew = true;
+        while (grew)
+        {
+            grew = false;
+            foreach (var delay in delays)
+            {
+                foreach (var next in armed[delay])
+                {
+                    foreach (var read in carries[next].ToList())
+                    {
+                        if (!runs[delay].Contains(read.Node) && carries[delay].Add(read))
+                            grew = true;
+                    }
+                }
+            }
+        }
+        foreach (var delay in delays)
+            delay.Carried = carries[delay].OrderBy(c => c.Node.Tag).ThenBy(c => c.Output).ToList();
+    }
+
+    private static bool Continues(ResolvedNode node) => node.IsDelay || node.IsAwait || node.IsAsyncCall || node.IsWaitingLoop;
+
+    // flow nodes the calls that carry on from node run, each to where it waits again
+    private static List<ResolvedNode> ContinuedFlow(ResolvedNode node)
+    {
+        IEnumerable<ResolvedNode?> entries;
+        if (node.IsDelay)
+            entries = new[] { node.Exits[node.Overload.Shape!.Exits[0]] };
+        else if (node.IsWaitingLoop && node.Kind == NodeKind.Action)
+            entries = node.Exits;
+        else if (node.IsWaitingLoop)
+            entries = TurnEntries(node).Append(node.Exits[DoneExit(node)]);
+        else if (node.IsAsyncCall)
+            entries = new[] { node.Exits.Length > 0 ? node.Exits[0] : null };
+        else
+            entries = node.Exits.Skip(1);
+        var flow = new List<ResolvedNode>();
+        var seen = new HashSet<ResolvedNode>();
+        foreach (var entry in entries)
+        {
+            foreach (var each in FlowFrom(entry))
+            {
+                if (seen.Add(each))
+                    flow.Add(each);
+            }
+        }
+        return flow;
+    }
+
+    // flow nodes one call runs from entry, every exit except a Delays then, an awaits answers and what follows a
+    // waiting call, which all run in calls of their own
+    private static List<ResolvedNode> FlowFrom(ResolvedNode? entry)
+    {
+        var order = new List<ResolvedNode>();
+        var seen = new HashSet<ResolvedNode>();
+        var pending = new Stack<ResolvedNode>();
+        if (entry != null)
+            pending.Push(entry);
+        while (pending.Count > 0)
+        {
+            var node = pending.Pop();
+            if (!seen.Add(node))
+                continue;
+            order.Add(node);
+            for (int exit = 0; exit < node.Exits.Length; exit++)
+            {
+                if (node.Exits[exit] is { } next && node.RunsNow(exit))
+                    pending.Push(next);
+            }
+        }
+        return order;
+    }
+
+    private static void ReadsBefore(ResolvedNode node, HashSet<ResolvedNode> seen, HashSet<(ResolvedNode Node, int Output)> reads)
+    {
+        var pending = new Stack<ResolvedNode>();
+        pending.Push(node);
+        while (pending.Count > 0)
+        {
+            var at = pending.Pop();
+            foreach (var input in at.Inputs)
+            {
+                if (input?.Node is not { } from)
+                    continue;
+                switch (from.Kind)
+                {
+                    case NodeKind.Event:
+                    case NodeKind.Action:
+                    case NodeKind.CallFunction:
+                    case NodeKind.Await:
+                    case NodeKind.Flow when from.Overload.Shape?.Kind is not (FlowShapeKind.Latch or FlowShapeKind.Stopwatch):
+                        reads.Add((from.First, input.Output));
+                        break;
+                    case NodeKind.Value:
+                    case NodeKind.Read:
+                    case NodeKind.Constant:
+                    case NodeKind.Memory:
+                    case NodeKind.EvaluateFunction:
+                        if (seen.Add(from))
+                            pending.Push(from);
+                        break;
+                }
+            }
+        }
+    }
+
     private CompileResult Emit(string hash)
     {
         var module = new WasmModuleBuilder();
@@ -1368,7 +1680,8 @@ public sealed class ScriptCompiler
         var importIndex = new Dictionary<string, int>(StringComparer.Ordinal);
         int Import(NodeOverload overload)
         {
-            var linked = overload.Folds ?? overload;
+            // a former name's view calls its real overload, one import with the new node's cards -xlinka
+            var linked = overload.Folds ?? overload.Real;
             if (!importIndex.TryGetValue(linked.ImportName, out int function))
             {
                 function = module.ImportFunction(NodeModule, linked.ImportName, linked.ImportType!);
@@ -1379,13 +1692,16 @@ public sealed class ScriptCompiler
         }
         foreach (var node in _nodes)
         {
-            if (node.Overload.IsHostCall)
+            // picks work their picked input out in place and call nothing
+            if (node.Overload.IsHostCall && node.Overload.Pick == PickKind.None)
                 node.ImportIndex = Import(node.Overload);
+            if (node.Overload.Fires is { } fires)
+                node.FiresImport = Import(fires);
             if (node.Helpers.Length > 0)
                 node.HelperImports = node.Helpers.Select(h => h.IsHostCall ? Import(h) : -1).ToArray();
         }
 
-        // Each Call Script Function starts its call through an import of its own, typed for its ports.
+        // each Call Script Function gets its own import, typed for its ports
         var scriptCalls = new List<ScriptCallEntry>();
         foreach (var node in _nodes.Where(n => n.Overload.Definition.IsScriptCall))
         {
@@ -1396,23 +1712,50 @@ public sealed class ScriptCompiler
             scriptCalls.Add(new ScriptCallEntry(node.Id, name, type, node.FunctionName!, node.Overload.FunctionSignature!, node.Overload));
         }
 
+        // each Call Method gets its own import typed for its ports, one that waits starts like a script call. Run Script
+        // Function is called the same way, the host tells the two apart by the node
+        var methodCalls = new List<ScriptMethodEntry>();
+        foreach (var node in _nodes.Where(n => n.Overload.Definition.IsMethodCall || n.Overload.Definition.IsScriptRun))
+        {
+            bool waits = node.Kind == NodeKind.Await;
+            var lanes = node.Overload.Inputs.SelectMany(p => p.Type.Lanes);
+            var type = waits
+                ? new WasmFuncType(new[] { WasmValueType.I32, WasmValueType.I32 }.Concat(lanes).ToArray(), Array.Empty<WasmValueType>())
+                : new WasmFuncType(lanes.ToArray(), node.Overload.Outputs.SelectMany(p => p.Type.Lanes).ToArray());
+            var name = MethodImportPrefix + node.Id;
+            node.ImportIndex = module.ImportFunction(RuntimeModule, name, type);
+            methodCalls.Add(new ScriptMethodEntry(node.Id, name, type, node.Overload.FunctionSignature!, node.Overload, waits));
+        }
+
         int timerImport = -1;
         var delays = _nodes.Where(n => n.IsDelay).ToList();
         for (int i = 0; i < delays.Count; i++)
             delays[i].TimerIndex = i;
+        int framesImport = -1;
         if (delays.Count > 0)
         {
             timerImport = module.ImportFunction(RuntimeModule, TimerImport,
                 new WasmFuncType(new[] { WasmValueType.I32, WasmValueType.F32 }, Array.Empty<WasmValueType>()));
         }
+        if (delays.Any(n => n.Overload.Shape!.InFrames))
+            framesImport = module.ImportFunction(RuntimeModule, TimerFramesImport,
+                new WasmFuncType(new[] { WasmValueType.I32, WasmValueType.I32 }, Array.Empty<WasmValueType>()));
+        int randomImport = -1;
+        if (_nodes.Any(n => n.Overload.Shape is { Random: true }))
+            randomImport = module.ImportFunction(RuntimeModule, RandomBelowImport, new WasmFuncType(new[] { WasmValueType.I32 }, new[] { WasmValueType.I32 }));
+        foreach (var delay in delays)
+        {
+            if (delay.Carried.Count > 0)
+                delay.CarryImport = module.ImportFunction(RuntimeModule, CarryImportPrefix + delay.Id,
+                    new WasmFuncType(delay.Carried.SelectMany(c => c.Node.Overload.Outputs[c.Output].Type.Lanes).ToArray(), Array.Empty<WasmValueType>()));
+        }
 
-        // An async call waits for its Function's answer the way an await waits for its work.
         var awaits = _nodes.Where(n => n.IsAwait || n.IsAsyncCall).ToList();
         for (int i = 0; i < awaits.Count; i++)
             awaits[i].AwaitIndex = i;
 
         int nowImport = -1;
-        if (_nodes.Any(n => n.Overload.Shape?.Kind is FlowShapeKind.Cooldown or FlowShapeKind.Follow or FlowShapeKind.FrameDelta))
+        if (_nodes.Any(n => n.Overload.Shape?.Kind is FlowShapeKind.Cooldown or FlowShapeKind.Follow or FlowShapeKind.FrameDelta or FlowShapeKind.Stopwatch))
             nowImport = module.ImportFunction(RuntimeModule, NowImport, new WasmFuncType(Array.Empty<WasmValueType>(), new[] { WasmValueType.F64 }));
         int eachCount = -1, eachItem = -1;
         if (_nodes.Any(n => n.Overload.Shape?.Kind == FlowShapeKind.Each))
@@ -1426,15 +1769,16 @@ public sealed class ScriptCompiler
         if (_nodes.Any(n => n.Overload.Shape is { Kind: FlowShapeKind.Each, Query.Length: > 0 }))
             eachQuery = module.ImportFunction(RuntimeModule, EachQueryImport, EachQueryType);
         int liveImport = -1;
-        if (_nodes.Any(n => n.Overload.Shape is { Kind: FlowShapeKind.Watch } watch && n.Overload.Inputs[watch.Input].Type.IsHandle))
+        if (_nodes.Any(n => n.Overload.Shape is { Kind: FlowShapeKind.Watch } watch && n.Overload.Inputs[watch.Input].Type.IsHandle
+                || n.Kind == NodeKind.Event && n.Overload is { BecomesAny: true, Becomes: >= 0 } any && any.Inputs[any.Becomes].Type.IsHandle))
             liveImport = module.ImportFunction(RuntimeModule, LiveImport, new WasmFuncType(new[] { WasmValueType.I32 }, new[] { WasmValueType.I32 }));
 
-        // A waiting Function's calls: the word of the call the next Delay or await starts in, an async call's
-        // ticket and its first stretch run out, an argument read after a wait, and per Function its arguments
-        // kept and what its Return gives.
+        // waiting Function imports = word of the call the next Delay or await starts in, async call ticket callOpen
+        // and end of its first stretch callEnd
+        // argument read after a wait, and per Function its kept args and Return value
         int wordImport = -1, callOpen = -1, callEnd = -1, argument = -1;
         var waiting = _nodes.Where(n => n.Kind == NodeKind.Function && n.IsAsync).ToList();
-        if (waiting.Count > 0)
+        if (waiting.Count > 0 || _nodes.Any(n => n.IsWaitingLoop || n.CarriesWord || n.Kind == NodeKind.Event && n.Overload.Definition.IsWaitedOn))
             wordImport = module.ImportFunction(RuntimeModule, WordImport, new WasmFuncType(new[] { WasmValueType.I32 }, Array.Empty<WasmValueType>()));
         if (_nodes.Any(n => n.IsAsyncCall))
         {
@@ -1456,17 +1800,107 @@ public sealed class ScriptCompiler
                 node.KeepImport = module.ImportFunction(RuntimeModule, FunctionKeepImportPrefix + node.FunctionName,
                     new WasmFuncType(new[] { WasmValueType.I32 }.Concat(signature.Inputs.SelectMany(p => p.Type.Lanes)).ToArray(), Array.Empty<WasmValueType>()));
         }
-        // An action with its failed exit wired: the module clears the call's failure before it and asks after it.
-        int failClear = -1, failCheck = -1;
+        // what awaits and async calls carry into the answers, handed over just before each starts
+        foreach (var node in awaits)
+        {
+            if (node.Carried.Count > 0)
+                node.CarryImport = module.ImportFunction(RuntimeModule, CarryImportPrefix + node.Id,
+                    new WasmFuncType(node.Carried.SelectMany(c => c.Node.Overload.Outputs[c.Output].Type.Lanes).ToArray(), Array.Empty<WasmValueType>()));
+        }
+
+        // Local Values live with the run, each read and write is a host call on the running flow's run
+        var locals = new List<ScriptLocalEntry>();
+        foreach (var node in _nodes.Where(n => n.IsLocal))
+        {
+            var type = node.Overload.Outputs[0].Type;
+            string get = LocalImportPrefix + node.Id, set = LocalSetImportPrefix + node.Id;
+            node.ImportIndex = module.ImportFunction(RuntimeModule, get, new WasmFuncType(Array.Empty<WasmValueType>(), type.Lanes.ToArray()));
+            node.LocalSetImport = module.ImportFunction(RuntimeModule, set, new WasmFuncType(type.Lanes.ToArray(), Array.Empty<WasmValueType>()));
+            var initial = node.Initial ?? ConstantValue.Default(type);
+            var lanes = new ulong[type.LaneCount];
+            if (!type.IsHandle)
+                LaneCodec.Write(type, initial.Value, lanes, null);
+            locals.Add(new ScriptLocalEntry(node.Id, type, get, set)
+            {
+                InitialLanes = lanes,
+                InitialThing = type.IsHandle && initial.Binding < 0 ? initial.Value : null,
+                InitialBinding = type.IsHandle ? initial.Binding : -1,
+            });
+        }
+
+        // waiting loops = opened under the flow's word, a turn number and a park check per turn, closed when done
+        var waitingLoops = _nodes.Where(n => n.IsWaitingLoop).ToList();
+        int loopOpen = -1, loopTurn = -1, loopPark = -1, loopClose = -1, loopInt = -1, loopOf = -1, loopParent = -1;
+        if (waitingLoops.Count > 0)
+        {
+            var i32 = WasmValueType.I32;
+            loopOpen = module.ImportFunction(RuntimeModule, LoopOpenImport, new WasmFuncType(new[] { i32, i32, i32, i32, i32, i32 }, new[] { i32 }));
+            loopTurn = module.ImportFunction(RuntimeModule, LoopTurnImport, new WasmFuncType(new[] { i32 }, new[] { i32 }));
+            loopPark = module.ImportFunction(RuntimeModule, LoopParkImport, new WasmFuncType(new[] { i32 }, new[] { i32 }));
+            loopClose = module.ImportFunction(RuntimeModule, LoopCloseImport, new WasmFuncType(new[] { i32 }, Array.Empty<WasmValueType>()));
+            loopInt = module.ImportFunction(RuntimeModule, LoopIntImport, new WasmFuncType(new[] { i32, i32 }, new[] { i32 }));
+            loopOf = module.ImportFunction(RuntimeModule, LoopOfImport, new WasmFuncType(new[] { i32 }, new[] { i32 }));
+            loopParent = module.ImportFunction(RuntimeModule, LoopParentImport, new WasmFuncType(new[] { i32 }, new[] { i32 }));
+        }
+        for (int i = 0; i < waitingLoops.Count; i++)
+        {
+            var node = waitingLoops[i];
+            node.LoopIndex = i;
+            if (node.Carried.Count > 0)
+                node.LoopKeepImport = module.ImportFunction(RuntimeModule, LoopKeepImportPrefix + node.Id,
+                    new WasmFuncType(new[] { WasmValueType.I32 }.Concat(node.Carried.SelectMany(c => c.Node.Overload.Outputs[c.Output].Type.Lanes)).ToArray(),
+                        Array.Empty<WasmValueType>()));
+            // an action that waits keeps what it gave and whether it failed for what follows it
+            if (node.Kind == NodeKind.Action)
+                node.LoopOutImport = module.ImportFunction(RuntimeModule, LoopOutImportPrefix + node.Id,
+                    new WasmFuncType(new[] { WasmValueType.I32 }.Concat(node.Overload.Outputs.SelectMany(o => o.Type.Lanes)).Append(WasmValueType.I32).ToArray(),
+                        Array.Empty<WasmValueType>()));
+        }
+        int ambient = _nodes.Any(n => n.Kind == NodeKind.Event && n.Overload.Definition.IsWaitedOn)
+            ? module.ImportFunction(RuntimeModule, AmbientImport, new WasmFuncType(Array.Empty<WasmValueType>(), new[] { WasmValueType.I32 }))
+            : -1;
+
+        // whether the last action call failed, host sets it on every action call and its read right after. a global
+        // read costs nothing next to a host call -xlinka
+        int failed = -1;
         if (_nodes.Any(n => n.FailedExit >= 0))
         {
-            failClear = module.ImportFunction(RuntimeModule, FailClearImport, new WasmFuncType(Array.Empty<WasmValueType>(), Array.Empty<WasmValueType>()));
-            failCheck = module.ImportFunction(RuntimeModule, FailCheckImport, new WasmFuncType(Array.Empty<WasmValueType>(), new[] { WasmValueType.I32 }));
+            failed = module.AddGlobal(new WasmGlobalType(WasmValueType.I32, true), WasmConstInit.I32(0));
+            module.Export(FailedExport, WasmExternKind.Global, failed);
+        }
+        // shared Once, Toggle and Latch keep their bool wherever the host puts it so every machine reads the one value
+        var sharedFlags = new List<string>();
+        int flagGet = -1, flagSet = -1;
+        foreach (var node in _nodes.Where(n => n.Overload.Shape is { Shared: true }))
+        {
+            node.FlagKey = sharedFlags.Count;
+            sharedFlags.Add(node.Id);
+        }
+        if (sharedFlags.Count > 0)
+        {
+            flagGet = module.ImportFunction(RuntimeModule, FlagGetImport, new WasmFuncType(new[] { WasmValueType.I32 }, new[] { WasmValueType.I32 }));
+            flagSet = module.ImportFunction(RuntimeModule, FlagSetImport,
+                new WasmFuncType(new[] { WasmValueType.I32, WasmValueType.I32 }, Array.Empty<WasmValueType>()));
+        }
+        // a Stopwatch is kept by the host where every machine reads the same one and it saves with the nodes
+        var stopwatches = new List<string>();
+        int watchDo = -1, watchTime = -1, watchRunning = -1;
+        foreach (var node in _nodes.Where(n => n.Overload.Shape?.Kind == FlowShapeKind.Stopwatch && SettingOn(n, n.Overload.Shape.ShareInput)))
+        {
+            node.WatchKey = stopwatches.Count;
+            stopwatches.Add(node.Id);
+        }
+        if (stopwatches.Count > 0)
+        {
+            watchDo = module.ImportFunction(RuntimeModule, WatchDoImport, new WasmFuncType(new[] { WasmValueType.I32, WasmValueType.I32 }, Array.Empty<WasmValueType>()));
+            watchTime = module.ImportFunction(RuntimeModule, WatchTimeImport, new WasmFuncType(new[] { WasmValueType.I32 }, new[] { WasmValueType.F64 }));
+            watchRunning = module.ImportFunction(RuntimeModule, WatchRunningImport, new WasmFuncType(new[] { WasmValueType.I32 }, new[] { WasmValueType.I32 }));
         }
         var runtime = new RuntimeImports(timerImport, nowImport, eachCount, eachItem, eachQuery, liveImport, wordImport, callOpen, callEnd, argument,
-            failClear, failCheck);
+            failed, flagGet, flagSet, framesImport, randomImport, loopOpen, loopTurn, loopPark, loopClose, loopInt, loopOf, loopParent, ambient,
+            watchDo, watchTime, watchRunning);
 
-        // Every constant string, deduplicated, laid out after the continuation stack.
+        // every constant string, deduped, laid out after the continuation stack
         var strings = new Dictionary<string, (int Offset, int Length, int Global)>(StringComparer.Ordinal);
         var data = new List<byte>();
         foreach (var constant in AllConstants())
@@ -1478,7 +1912,6 @@ public sealed class ScriptCompiler
             strings.Add(text, (StackBytes + data.Count, utf8.Length, global));
             data.AddRange(utf8);
         }
-        // Every constant address after them, by its text, each read from the global its handle is made into.
         var urls = new Dictionary<string, (int Offset, int Length, int Global)>(StringComparer.Ordinal);
         foreach (var constant in AllConstants())
         {
@@ -1493,7 +1926,7 @@ public sealed class ScriptCompiler
             }
             constant.Global = made.Global;
         }
-        // And every constant big integer, by its digits.
+        // same for constant big integers, keyed by their digits
         var bigs = new Dictionary<string, (int Offset, int Length, int Global)>(StringComparer.Ordinal);
         foreach (var constant in AllConstants())
         {
@@ -1519,7 +1952,7 @@ public sealed class ScriptCompiler
         var stringVariables = new List<(int Global, string Text)>();
         var urlVariables = new List<(int Global, int From)>();
         var bigVariables = new List<(int Global, int From)>();
-        foreach (var node in _nodes.Where(n => n.Kind == NodeKind.StoredVariable))
+        foreach (var node in _nodes.Where(n => n.Kind == NodeKind.StoredVariable && !n.IsLocal))
         {
             var type = node.Overload.Outputs[0].Type;
             var initial = node.Initial ?? ConstantValue.Default(type);
@@ -1546,37 +1979,69 @@ public sealed class ScriptCompiler
             variables.Add(new ScriptVariableEntry(node.Id, node.VariableName ?? node.Id, type, exports));
         }
 
-        // A Display's value and a Pulse's count are variables too: the host reads them the same way, and a
-        // handle on show stays a root for as long as it is shown. A Display that can be worked out at any
-        // time is refreshed by the show export; one fed straight from a flow's own data is taken as that
-        // flow's call ends; any other would have to compute from data that is gone, so it shows nothing.
-        // What a Once, a Toggle or a Cooldown remembers between runs: fresh with every instance, and carried
-        // to the same node in a live graph swap.
         var memory = new List<ScriptMemoryEntry>();
         foreach (var node in _nodes)
         {
+            // events waiting for an input to turn, whether theyve looked yet and the lanes seen last
+            // not carried in a swap same as Watch. a kept thing stays held between calls or its number goes to another
+            if (node.Kind == NodeKind.Event && node.Overload.Becomes >= 0)
+            {
+                var looked = node.Overload.BecomesAny ? node.Overload.Inputs[node.Overload.Becomes].Type : ScriptTypes.Bool;
+                node.Globals = new int[looked.LaneCount + 1];
+                node.Globals[0] = module.AddGlobal(new WasmGlobalType(WasmValueType.I32, true), WasmConstInit.I32(0));
+                for (int lane = 0; lane < looked.LaneCount; lane++)
+                    node.Globals[lane + 1] = module.AddGlobal(new WasmGlobalType(looked.Lanes[lane], true), ConstOf(looked.Lanes[lane], 0ul));
+                if (looked.IsHandle)
+                {
+                    string held = HandleRootPrefix + node.Id;
+                    module.Export(held, WasmExternKind.Global, node.Globals[1]);
+                    _handleRoots.Add(held);
+                }
+                continue;
+            }
             var kind = node.Overload.Shape?.Kind;
+            if (node.FlagKey >= 0)
+                continue;
             switch (kind)
             {
                 case FlowShapeKind.Once:
                 case FlowShapeKind.Toggle:
+                case FlowShapeKind.Latch:
                     node.Globals = new[] { module.AddGlobal(new WasmGlobalType(WasmValueType.I32, true), WasmConstInit.I32(0)) };
                     break;
                 case FlowShapeKind.Cooldown:
-                    node.Globals = new[] { module.AddGlobal(new WasmGlobalType(WasmValueType.F64, true), WasmConstInit.F64(-1e300)) };
+                    node.Globals = new[] { module.AddGlobal(new WasmGlobalType(WasmValueType.F64, true), WasmConstInit.F64(double.NegativeInfinity)) };
                     break;
+                case FlowShapeKind.Stopwatch when node.WatchKey >= 0:
+                    continue;
+                case FlowShapeKind.Stopwatch:
+                {
+                    // this machine's own, running, clock at last start, time held at last stop
+                    node.Globals = new[]
+                    {
+                        module.AddGlobal(new WasmGlobalType(WasmValueType.I32, true), WasmConstInit.I32(0)),
+                        module.AddGlobal(new WasmGlobalType(WasmValueType.F64, true), WasmConstInit.F64(0)),
+                        module.AddGlobal(new WasmGlobalType(WasmValueType.F64, true), WasmConstInit.F64(0)),
+                    };
+                    var also = new[] { MemoryExportPrefix + node.Id + ".since", MemoryExportPrefix + node.Id + ".held" };
+                    module.Export(MemoryExportPrefix + node.Id, WasmExternKind.Global, node.Globals[0]);
+                    module.Export(also[0], WasmExternKind.Global, node.Globals[1]);
+                    module.Export(also[1], WasmExternKind.Global, node.Globals[2]);
+                    memory.Add(new ScriptMemoryEntry(node.Id, FlowShapeKind.Stopwatch, MemoryExportPrefix + node.Id) { Also = also });
+                    continue;
+                }
                 case FlowShapeKind.Change:
                 case FlowShapeKind.Watch:
                 {
-                    // Whether it has run, then the lanes of what came in last. Not carried in a swap: an
-                    // edited graph's Change or Watch starts over.
+                    // has-run flag, then the lanes of the last value
+                    // not carried across a swap, an edited graph's Change or Watch starts over
                     var watched = node.Overload.Inputs[node.Overload.Shape!.Input].Type;
                     var lanes = watched.Lanes;
                     node.Globals = new int[lanes.Length + 1];
                     node.Globals[0] = module.AddGlobal(new WasmGlobalType(WasmValueType.I32, true), WasmConstInit.I32(0));
                     for (int lane = 0; lane < lanes.Length; lane++)
                         node.Globals[lane + 1] = module.AddGlobal(new WasmGlobalType(lanes[lane], true), ConstOf(lanes[lane], 0ul));
-                    // A kept thing stays held between calls, or its number is handed to another.
+                    // a held handle must stay rooted between calls or its number gets reused
                     if (watched.IsHandle)
                     {
                         string held = HandleRootPrefix + node.Id;
@@ -1588,9 +2053,9 @@ public sealed class ScriptCompiler
                 case FlowShapeKind.Follow:
                 case FlowShapeKind.FrameDelta:
                 {
-                    // Whether it has run, the lanes of where it is (a Follow) or of the value last frame (a Frame
-                    // Delta), the clock when that was, then for a Frame Delta the change it gave then, and for a
-                    // two-stage Follow where its middle is.
+                    // has-run flag, lanes of the position for Follow or last frames value for Frame Delta, clock at
+                    // that time
+                    // then the change it gave for Frame Delta or the middle position for two-stage Follow
                     bool delta = kind == FlowShapeKind.FrameDelta || node.Overload.Shape!.Stages == 2;
                     var lanes = node.Overload.Inputs[node.Overload.Shape!.Input].Type.Lanes;
                     node.Globals = new int[2 + lanes.Length * (delta ? 2 : 1)];
@@ -1610,8 +2075,7 @@ public sealed class ScriptCompiler
             memory.Add(new ScriptMemoryEntry(node.Id, kind!.Value, export));
         }
 
-        // A counter on every wired flow exit, for the editor's live view: how many times flow has left that
-        // node that way. Four instructions a step, whichever way the flow goes.
+        // counter on every wired flow exit for the editor's live view. four instructions per step whichever way the flow goes
         var traces = new List<ScriptTraceEntry>();
         foreach (var node in _nodes)
         {
@@ -1620,7 +2084,7 @@ public sealed class ScriptCompiler
             node.TraceGlobals = new int[node.Exits.Length];
             for (int exit = 0; exit < node.Exits.Length; exit++)
             {
-                if (node.Exits[exit] == null)
+                if (!AnyEntryLeaves(node, exit))
                 {
                     node.TraceGlobals[exit] = -1;
                     continue;
@@ -1629,11 +2093,22 @@ public sealed class ScriptCompiler
                 string export = $"{TraceExportPrefix}{node.Id}.{exit}";
                 module.Export(export, WasmExternKind.Global, global);
                 node.TraceGlobals[exit] = global;
-                traces.Add(new ScriptTraceEntry(node.Id, node.Overload.FlowOutputs[exit], export));
+                traces.Add(new ScriptTraceEntry(node.Id, Shown(node).FlowOutputs[exit], export));
             }
         }
-        // A flow relay's exit counts the flow that reaches it, from the counters of the exits that run it; nothing
-        // of its own runs.
+        foreach (var node in _nodes)
+        {
+            if (node.Entries is not { } entries)
+                continue;
+            for (int entry = 1; entry < entries.Length; entry++)
+            {
+                entries[entry].Globals = node.Globals;
+                entries[entry].TraceGlobals = node.TraceGlobals;
+                entries[entry].FlagKey = node.FlagKey;
+                entries[entry].WatchKey = node.WatchKey;
+            }
+        }
+        // a flow relay's exit count is summed from the counters of the exits that feed it, it has no counter of its own
         var relayed = new Dictionary<ResolvedNode, List<string>>();
         foreach (var (node, exit, passed) in _relayed)
         {
@@ -1679,15 +2154,15 @@ public sealed class ScriptCompiler
                 Warn(node.Id, "shows a value worked out from a flow's data after that flow is done; wire it straight to the output to show");
         }
 
-        // What each drive holds its field at, read the way a stored variable is, so a handle it holds stays
-        // alive until the next frame's drives replace it.
+        // each drive's value, read like a stored variable so a handle it holds stays alive until the next frame's
+        // drives replace it
         var drives = new List<ScriptDriveEntry>();
         var driven = new List<ResolvedNode>();
         foreach (var node in _nodes.Where(n => n.Kind == NodeKind.Drive))
         {
             var shape = node.Overload.Shape!;
             var type = node.Overload.Inputs[shape.Input].Type;
-            if (!NeedsNoFlow(node, new HashSet<ResolvedNode>()))
+            if (!NeedsNoFlow(node, new HashSet<ResolvedNode>(), drives: true))
             {
                 Error(node.Id, "is worked out every frame on every machine, so its value can only come from what needs no event");
                 continue;
@@ -1752,9 +2227,8 @@ public sealed class ScriptCompiler
             module.SetStart(start.Index);
         }
 
-        // Every Function's place in the module first, so a call anywhere, a Function calling itself included,
-        // knows what it calls before any body is written. One that waits takes the word of its call last and gives
-        // nothing back: its Return hands what it gives to the call's ticket.
+        // place every Function before any body so any call, self-calls included, resolves
+        // a waiting Function takes its call word last and returns nothing, Return goes to the calls ticket
         var functions = new List<ScriptFunctionEntry>();
         var bodies = new List<(ResolvedNode Node, WasmFunctionBuilder Function)>();
         foreach (var node in _nodes.Where(n => n.Kind == NodeKind.Function))
@@ -1772,6 +2246,48 @@ public sealed class ScriptCompiler
             functions.Add(new ScriptFunctionEntry(node.Id, node.FunctionName!, export, signature, node.IsPure, node.IsAsync));
         }
 
+        // every waiting loop's turn and done function placed before any flow that reaches one is written
+        var loops = new List<ScriptLoopEntry>();
+        var loopBodies = new List<(ResolvedNode Node, WasmFunctionBuilder Turn, WasmFunctionBuilder Done)>();
+        foreach (var node in waitingLoops)
+        {
+            var carried = node.Carried.Select(c => c.Node.Overload.Outputs[c.Output]).ToList();
+            var carriedLanes = carried.SelectMany(p => p.Type.Lanes).ToArray();
+            var tail = new[] { WasmValueType.I32, WasmValueType.I32 };
+            var keptCarried = node.Carried.Select((c, i) => new ScriptCarried($"{c.Node.Id}.{carried[i].Name}", carried[i].Type)).ToArray();
+            if (node.Kind == NodeKind.Action)
+            {
+                var after = module.AddFunction(new WasmFuncType(node.Overload.Outputs.SelectMany(o => o.Type.Lanes).Append(WasmValueType.I32)
+                    .Concat(carriedLanes).Concat(tail).ToArray(), Array.Empty<WasmValueType>()));
+                node.DoneFunctionIndex = after.Index;
+                var doneExport = DoneExportPrefix + node.Id;
+                module.Export(doneExport, WasmExternKind.Function, after.Index);
+                loops.Add(new ScriptLoopEntry(node.Id, null)
+                {
+                    Carried = keptCarried,
+                    KeepImport = node.Carried.Count > 0 ? LoopKeepImportPrefix + node.Id : null,
+                    DoneExport = doneExport,
+                    Outputs = node.Overload.Outputs,
+                    OutImport = LoopOutImportPrefix + node.Id,
+                });
+                loopBodies.Add((node, null!, after));
+                continue;
+            }
+            var turn = module.AddFunction(new WasmFuncType(carriedLanes.Concat(tail).ToArray(), Array.Empty<WasmValueType>()));
+            var done = module.AddFunction(new WasmFuncType(node.Overload.Outputs.SelectMany(o => o.Type.Lanes).Concat(carriedLanes).Concat(tail).ToArray(),
+                Array.Empty<WasmValueType>()));
+            node.TurnFunctionIndex = turn.Index;
+            node.DoneFunctionIndex = done.Index;
+            var export = TurnExportPrefix + node.Id;
+            module.Export(export, WasmExternKind.Function, turn.Index);
+            loops.Add(new ScriptLoopEntry(node.Id, export)
+            {
+                Carried = keptCarried,
+                KeepImport = node.Carried.Count > 0 ? LoopKeepImportPrefix + node.Id : null,
+            });
+            loopBodies.Add((node, turn, done));
+        }
+
         var events = new List<ScriptEventEntry>();
         foreach (var node in _nodes.Where(n => n.Kind == NodeKind.Event))
         {
@@ -1784,25 +2300,33 @@ public sealed class ScriptCompiler
                 node.SourceBinding, node.IntervalSeconds));
         }
 
+        // what follows a Delay takes what its flow carried, then the word of the call it waits in
         var timers = new List<ScriptTimerEntry>();
         foreach (var node in delays)
         {
-            var function = module.AddFunction(node.CarriesWord
-                ? new WasmFuncType(new[] { WasmValueType.I32 }, Array.Empty<WasmValueType>())
-                : WasmFuncType.Empty);
+            var carried = node.Carried.Select(c => c.Node.Overload.Outputs[c.Output]).ToList();
+            var parameters = carried.SelectMany(p => p.Type.Lanes);
+            if (node.CarriesWord)
+                parameters = parameters.Append(WasmValueType.I32);
+            var function = module.AddFunction(new WasmFuncType(parameters.ToArray(), Array.Empty<WasmValueType>()));
             new EventFunctionEmitter(function, node, text => strings[text].Global, runtime, Error, direct).Emit();
             var export = TimerExportPrefix + node.Id;
             module.Export(export, WasmExternKind.Function, function.Index);
-            timers.Add(new ScriptTimerEntry(node.Id, export, node.CarriesWord));
+            timers.Add(new ScriptTimerEntry(node.Id, export, node.CarriesWord)
+            {
+                InFrames = node.Overload.Shape!.InFrames,
+                Carried = node.Carried.Select((c, i) => new ScriptCarried($"{c.Node.Id}.{carried[i].Name}", carried[i].Type)).ToArray(),
+                CarryImport = node.Carried.Count > 0 ? CarryImportPrefix + node.Id : null,
+            });
         }
 
-        // Each exit an await's answer can run is a function of its own, with the payload as its parameters,
-        // the way an event's is, and an async call's next one with what its Function gave back. Inside a
-        // Function's flows the word of its call comes after them.
+        // each exit of an awaits answer is its own function, payload as parameters. same for an async calls next
+        // inside a Functions flows the call word follows the parameters
         var answered = new List<ScriptAwaitEntry>();
         foreach (var node in awaits)
         {
-            var parameters = node.Overload.Outputs.SelectMany(o => o.Type.Lanes);
+            var carried = node.Carried.Select(c => c.Node.Overload.Outputs[c.Output]).ToList();
+            var parameters = node.Overload.Outputs.SelectMany(o => o.Type.Lanes).Concat(carried.SelectMany(p => p.Type.Lanes));
             if (node.CarriesWord)
                 parameters = parameters.Append(WasmValueType.I32);
             var exits = new List<string>();
@@ -1818,12 +2342,23 @@ public sealed class ScriptCompiler
                 exports.Add(export);
             }
             answered.Add(new ScriptAwaitEntry(node.Id, exits, exports, node.IsAsyncCall ? typeof(CallAnswer) : node.Overload.PayloadType!,
-                node.Overload, node.CarriesWord));
+                node.Overload, node.CarriesWord)
+            {
+                Carried = node.Carried.Select((c, i) => new ScriptCarried($"{c.Node.Id}.{carried[i].Name}", carried[i].Type)).ToArray(),
+                CarryImport = node.Carried.Count > 0 ? CarryImportPrefix + node.Id : null,
+            });
         }
 
-        // A Function's body lowers the way an event's flow does, its arguments in place of a payload.
+        // Function bodies lower like event flows, arguments in place of a payload
         foreach (var (node, function) in bodies)
             new EventFunctionEmitter(function, node, text => strings[text].Global, runtime, Error, direct).Emit();
+
+        foreach (var (node, turn, done) in loopBodies)
+        {
+            if (node.Kind != NodeKind.Action)
+                new EventFunctionEmitter(turn, node, text => strings[text].Global, runtime, Error, direct, role: EventFunctionEmitter.Role.Turn).Emit();
+            new EventFunctionEmitter(done, node, text => strings[text].Global, runtime, Error, direct, role: EventFunctionEmitter.Role.Done).Emit();
+        }
 
         foreach (var node in free)
         {
@@ -1832,7 +2367,7 @@ public sealed class ScriptCompiler
             module.Export(displays[shown[node]].Export!, WasmExternKind.Function, function.Index);
         }
 
-        // Every drive in one function, so what several share is worked out once a frame.
+        // all drives in one function so shared inputs get computed once a frame
         if (driven.Count > 0)
         {
             var function = module.AddFunction(WasmFuncType.Empty);
@@ -1861,12 +2396,11 @@ public sealed class ScriptCompiler
 
         var tags = _graph.Nodes.Select(n => n.Id).ToArray();
         return new CompileResult(hash, bytes, manifest, _diagnostics, imports, events, timers, variables, _bindings, tags,
-            displays) { Decoded = decoded, Traces = traces, FlowMemory = memory, Awaits = answered, Drives = drives, HandleRoots = _handleRoots.ToArray(), DriveSources = driveSources, DrivesRead = drivesRead, Functions = functions, ScriptCalls = scriptCalls };
+            displays) { Decoded = decoded, Traces = traces, FlowMemory = memory, Awaits = answered, Drives = drives, HandleRoots = _handleRoots.ToArray(), DriveSources = driveSources, DrivesRead = drivesRead, Functions = functions, ScriptCalls = scriptCalls, SharedFlags = sharedFlags, Loops = loops, Locals = locals, Stopwatches = stopwatches, MethodCalls = methodCalls };
     }
 
-    // What native code may call straight: a node import linked to a pure overload over plain numbers, which the
-    // linker binds to that same overload's adapter and nothing else, so the straight call is the same work
-    // without the host call around it.
+    // imports native code can call directly, a node import for a pure overload over plain numbers
+    // linker binds it to that overloads adapter only so a direct call is the same work minus the host call
     private static Func<WasmImport, WasmFuncType, WasmDirectImport?> DirectImports(IReadOnlyList<NodeOverload> imports)
     {
         var byName = new Dictionary<string, NodeOverload>(StringComparer.Ordinal);
@@ -1878,10 +2412,8 @@ public sealed class ScriptCompiler
                 : null;
     }
 
-    // Whether a value can be worked out at any time: from constants, stored values, and pure and read
-    // nodes over them, evaluated Functions among them, with no event's data and no action's output anywhere
-    // in it. Within a Function's body that Function's arguments count too, since every call brings them.
-    private static bool NeedsNoFlow(ResolvedNode node, HashSet<ResolvedNode> seen, ResolvedNode? within = null)
+    // drives = a Local Value reads what a run starts from, outside any run, the way a value with no flow behind it does
+    private static bool NeedsNoFlow(ResolvedNode node, HashSet<ResolvedNode> seen, ResolvedNode? within = null, bool drives = false)
     {
         foreach (var source in node.Inputs)
         {
@@ -1890,6 +2422,12 @@ public sealed class ScriptCompiler
             switch (from.Kind)
             {
                 case NodeKind.Function when from == within:
+                    break;
+                // a Local Value only has a value inside a run
+                case NodeKind.StoredVariable when from.IsLocal && !drives:
+                    return false;
+                // Latch and Stopwatch state is read from memory like a stored value
+                case NodeKind.Flow when from.Overload.Shape?.Kind is FlowShapeKind.Latch or FlowShapeKind.Stopwatch:
                     break;
                 case NodeKind.Event:
                 case NodeKind.Action:
@@ -1903,7 +2441,7 @@ public sealed class ScriptCompiler
                 case NodeKind.Constant:
                 case NodeKind.Memory:
                 case NodeKind.EvaluateFunction:
-                    if (!NeedsNoFlow(from, seen, within))
+                    if (!NeedsNoFlow(from, seen, within, drives))
                         return false;
                     break;
             }
@@ -1911,10 +2449,7 @@ public sealed class ScriptCompiler
         return true;
     }
 
-    // Whether a value comes from constants and stored values through pure nodes over plain numbers alone, with
-    // the stored values it reads. A pure node with a handle in or out is not counted: what a handle names can
-    // go away while the lanes stay the same. An evaluated Function counts as what its Return's values come
-    // from, its arguments standing for the evaluation's own inputs.
+    // a pure node with a handle in or out doesnt count, what a handle names can vanish while the lanes stay the same
     private static bool SettlesOn(DataSource? source, HashSet<ResolvedNode> seen, List<ResolvedNode> stored, ref bool reads)
     {
         if (source?.Node is not { } from || !seen.Add(from))
@@ -1923,6 +2458,8 @@ public sealed class ScriptCompiler
         {
             case NodeKind.Constant:
                 break;
+            case NodeKind.StoredVariable when from.IsLocal:
+                return false;
             case NodeKind.StoredVariable:
                 stored.Add(from);
                 return true;
@@ -1944,13 +2481,11 @@ public sealed class ScriptCompiler
                         continue;
                     if (!HoldsStill(port.Type))
                         return false;
-                    // Whether it is gone, or what it is called, moves with the tree.
+                    // whether it's gone or what it's named changes with the tree
                     if (port.Type.Name is not ("string" or "uri" or "bigint" or "jsontoken" or "jsonobject" or "jsonarray"))
                         reads = true;
                 }
                 break;
-            // A read whose answer moves only with the tree or with the field it reads: the drives then note at
-            // run time what they read, and are left as they are while none of it moves.
             case NodeKind.Read when from.Overload.Definition.Evaluation is Evaluation.Fixed or Evaluation.Tree or Evaluation.Field:
                 reads = true;
                 break;
@@ -1965,24 +2500,21 @@ public sealed class ScriptCompiler
         return true;
     }
 
-    // A handle a pure node can take or give without its answer moving under it: text, addresses and big integers
-    // never change, a JSON value never changes, and what a pure node can tell of a world object (which one it is,
-    // whether it is gone, what it is called) moves only with the tree, which the drives check. Lists and
-    // dictionaries change in place, so a pure node over one answers differently with the same handle.
+    // lists and dictionaries change in place, same handle different result
+    // world objects only move with the tree, which the drives check
     private static bool HoldsStill(ScriptType type)
         => type.Name is "string" or "uri" or "bigint" or "slot" or "user" or "component" or "anyfield" or "reference"
             or "jsontoken" or "jsonobject" or "jsonarray"
             || type.Name.StartsWith("field<", StringComparison.Ordinal);
 
-    // Whether a Display reads an event's payload, a Function's argument or an action's or call's output
-    // directly, through any Constants.
+    // Display reads an event payload, Function argument, action or call output or a Local Value directly, through any Constants
     private static bool FedByFlow(ResolvedNode display)
     {
         var source = display.Inputs[0];
         while (source?.Node is { Kind: NodeKind.Constant } pass)
             source = pass.Inputs[0];
         return source?.Node?.Kind is NodeKind.Event or NodeKind.Action or NodeKind.Flow or NodeKind.Await or NodeKind.Function
-            or NodeKind.CallFunction;
+            or NodeKind.CallFunction || source?.Node is { IsLocal: true };
     }
 
     private IEnumerable<ConstantValue> AllConstants()

@@ -8,8 +8,8 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// One number inside a struct type and the lane it rides in. Path is the chain of fields that reaches it,
-// since a matrix keeps its numbers in columns and a box in its two corners.
+// one number inside a struct type and its lane. Path is the field chain to it, matrices keep numbers in columns and
+// boxes in two corners
 internal sealed class ScriptLeaf
 {
     public FieldInfo[] Path { get; }
@@ -64,7 +64,6 @@ internal sealed class ScriptLeaf
         : ClrType == typeof(double) ? nameof(LaneCodec.ToDouble)
         : nameof(LaneCodec.ToLong))!;
 
-    // The leaf's value inside a boxed struct.
     public object Get(object root)
     {
         object current = root;
@@ -73,7 +72,7 @@ internal sealed class ScriptLeaf
         return current;
     }
 
-    // Sets the leaf inside a boxed struct. A nested struct is a copy, so each level is written back.
+    // nested structs are copies, so each level is written back
     public void Set(object root, object value) => SetAt(root, 0, value);
 
     private void SetAt(object holder, int depth, object value)

@@ -8,17 +8,13 @@ using System.Text;
 
 namespace Lumora.Script;
 
-// JSON as text: compact, or indented two spaces a level with a space after each colon. Text is escaped as
-// little as JSON allows, so accents and emoji stay as they are; quotes, backslashes, control characters and
-// half a surrogate pair are escaped. Writing stops as soon as the text passes its limit, so a value far too
-// big costs no more than the limit to find out.
 public static class ScriptJsonWriter
 {
     private sealed class Full : Exception
     {
     }
 
-    // The whole text, or ScriptLimitException past maxLength characters.
+    // throws ScriptLimitException past maxLength chars
     public static string Write(ScriptJson value, bool indented, int maxLength)
     {
         var text = new StringBuilder();
@@ -33,7 +29,7 @@ public static class ScriptJsonWriter
         return text.ToString();
     }
 
-    // Compact, cut short with "..." past maxLength characters.
+    // compact, cut with "..." past maxLength chars
     public static string Preview(ScriptJson value, int maxLength)
     {
         var text = new StringBuilder();
@@ -128,7 +124,7 @@ public static class ScriptJsonWriter
             throw new Full();
     }
 
-    // A string with its quotes. Runs that need nothing are copied whole.
+    // quoted, runs needing no escape are copied whole
     internal static void String(StringBuilder text, string value)
     {
         text.Append('"');

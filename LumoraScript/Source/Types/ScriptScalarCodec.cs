@@ -8,8 +8,8 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// A coded value in one lane, stated by a pair of conversions and a text form. A number typed where the
-// type takes numbers is written to the document as a number; anything else goes as its text.
+// one-lane coded value with a pair of conversions and a text form
+// numbers go into the document as numbers where the type takes them, anything else as text
 public sealed class ScriptScalarCodec<T> : ScriptValueCodec where T : struct
 {
     public delegate bool Parser(string text, out T value);
@@ -38,7 +38,8 @@ public sealed class ScriptScalarCodec<T> : ScriptValueCodec where T : struct
     public override bool TryParse(string text, out object? value)
     {
         value = null;
-        if (text == null || !_parse(text.Trim(), out var parsed))
+        // a char reads as itself, spaces included, so no trim
+        if (text == null || !_parse(typeof(T) == typeof(char) ? text : text.Trim(), out var parsed))
             return false;
         value = parsed;
         return true;

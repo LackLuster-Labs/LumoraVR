@@ -9,9 +9,7 @@ using System.Reflection;
 
 namespace Lumora.Script;
 
-// Every node class, read once. A node class that is malformed (a port type outside the vocabulary, a
-// [Wasm] that does not fit its types, two nodes with one name) is left out and listed in Problems,
-// rather than taking every other node down with it. -xlinka
+// Skip malformed definitions and collect them in Problems so one invalid node cannot prevent registry startup. - xlinka
 public sealed class NodeRegistry
 {
     private readonly Dictionary<string, NodeDefinition> _byName = new(StringComparer.Ordinal);
@@ -26,8 +24,6 @@ public sealed class NodeRegistry
 
     public static NodeRegistry Scan(IEnumerable<Assembly> assemblies) => Scan(assemblies, null, null);
 
-    // Only the node classes keepType takes, each with only the Run overloads keepOverload takes; a class left
-    // with none is left out. The shader registry takes Loom's value nodes this way, by their [Gpu] overloads.
     public static NodeRegistry Scan(IEnumerable<Assembly> assemblies, Func<Type, bool>? keepType, Func<MethodInfo, bool>? keepOverload)
     {
         var registry = new NodeRegistry { _keepOverload = keepOverload };
@@ -56,15 +52,235 @@ public sealed class NodeRegistry
     public bool TryGetDefinition(string name, out NodeDefinition definition)
         => _byName.TryGetValue(name, out definition!);
 
-    // Picks the overload a graph node names. For a generic node the signature is its type arguments;
-    // for an overloaded one it is its input types, and leaving it out picks the first overload the class
-    // declares, so a graph saved while the node had only that one still opens after more are added.
+    private NodeDefinition[]? _offered;
+
+    // what a builder may be offered for a new card: every node but the Hidden ones. saved cards resolve against all -xlinka
+    public IReadOnlyList<NodeDefinition> Offered => _offered ??= _definitions.Where(d => !d.Hidden).ToArray();
+
+    // a list naming a node to offer it: false for a Hidden node, and for a former name, which offers its new node
+    // under its own name already -xlinka
+    public bool TryGetOffered(string name, out NodeDefinition definition)
+        => TryGetDefinition(name, out definition) && definition.Name == name && !definition.Hidden;
+
+    // Resolve former names through FormerName. Use its Signature only when the saved card has none, and expose mapped ports/values under the card's old names without rewriting it. - xlinka
+    public bool TryResolveSaved(string? savedType, string? signature, out NodeOverload overload, out string error)
+    {
+        if (TryGetDefinition(savedType ?? string.Empty, out var definition))
+            return TryResolveSaved(definition, savedType, signature, out overload, out error);
+        overload = null!;
+        error = $"unknown node type '{savedType}'";
+        return false;
+    }
+
+    public bool TryResolveSaved(NodeDefinition definition, string? savedType, string? signature, out NodeOverload overload, out string error)
+    {
+        var former = savedType == definition.Name ? null : definition.FormerNamed(savedType);
+        if (former == null)
+            return TryResolve(definition, signature, out overload, out error);
+        if (string.IsNullOrEmpty(signature))
+            signature = former.Signature;
+        if (!TryResolve(definition, signature, out overload, out error))
+            return false;
+        overload = Viewed(overload, former);
+        return true;
+    }
+
+    // overload as an old card under that former name sees it, a port renamed only where the name is free and a value
+    // fixed only where the input exists, so a card stepped to another form keeps what still fits -xlinka
+    public static NodeOverload Viewed(NodeOverload overload, NodeFormerName? former)
+    {
+        var real = overload.Real;
+        if (former == null || !former.Reshapes)
+            return real;
+        return TryView(real, former, strict: false, out var view, out _) ? view : real;
+    }
+
+    private static bool TryView(NodeOverload real, NodeFormerName former, bool strict, out NodeOverload view, out string? error)
+    {
+        error = null;
+        var definition = real.Definition;
+        lock (definition.Lock)
+        {
+            if (definition.Views.TryGetValue((former, real), out view!))
+                return true;
+        }
+
+        var back = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (old, now) in former.Ports)
+            back[now] = old;
+        var met = new HashSet<string>(StringComparer.Ordinal);
+
+        var data = real.Inputs.Select(p => p.Name).Concat(real.Outputs.Select(p => p.Name)).ToArray();
+        var flow = real.FlowInputs.Concat(real.FlowOutputs).ToArray();
+        var dataNames = Rename(data, back, met, strict, ref error);
+        var flowNames = Rename(flow, back, met, strict, ref error);
+        if (error != null)
+            return false;
+        if (strict)
+        {
+            foreach (var (old, now) in former.Ports)
+            {
+                if (!met.Contains(now))
+                {
+                    error = $"Ports maps '{old}' onto '{now}', which {definition.Name} ({real.Signature}) does not have";
+                    return false;
+                }
+            }
+        }
+
+        var inputs = new NodePort[real.Inputs.Count];
+        for (int i = 0; i < inputs.Length; i++)
+            inputs[i] = dataNames[i] == real.Inputs[i].Name ? real.Inputs[i] : real.Inputs[i].Renamed(dataNames[i]);
+        foreach (var (port, json) in former.Values)
+        {
+            int index = real.InputIndex(port);
+            if (index < 0)
+            {
+                if (!strict)
+                    continue;
+                error = $"Values fixes '{port}', which {definition.Name} ({real.Signature}) does not take";
+                return false;
+            }
+            if (!TryFixed(real.Inputs[index].Type, json, out var value, out var why))
+            {
+                if (!strict)
+                    continue;
+                error = $"Values fixes '{port}' at {json}: {why}";
+                return false;
+            }
+            inputs[index] = inputs[index].FixedAt(value);
+        }
+        var outputs = new NodePort[real.Outputs.Count];
+        for (int i = 0; i < outputs.Length; i++)
+        {
+            var name = dataNames[real.Inputs.Count + i];
+            outputs[i] = name == real.Outputs[i].Name ? real.Outputs[i] : real.Outputs[i].Renamed(name);
+        }
+        var flowIn = flowNames.Take(real.FlowInputs.Count).ToArray();
+        var flowOut = flowNames.Skip(real.FlowInputs.Count).ToArray();
+
+        bool same = inputs.Select((p, i) => ReferenceEquals(p, real.Inputs[i])).All(s => s)
+            && outputs.Select((p, i) => ReferenceEquals(p, real.Outputs[i])).All(s => s)
+            && flowIn.SequenceEqual(real.FlowInputs) && flowOut.SequenceEqual(real.FlowOutputs);
+        NodeOverload made = real;
+        if (!same)
+        {
+            var inputList = new PortList(inputs);
+            // an event's Fires runs on the event's own inputs, so it reads them by the same names -xlinka
+            var fires = real.Fires is { } check
+                ? NodeOverload.View(check, former, inputList, check.Outputs, check.FlowInputs, check.FlowOutputs, null)
+                : null;
+            made = NodeOverload.View(real, former, inputList, new PortList(outputs), flowIn, flowOut, fires);
+        }
+        lock (definition.Lock)
+        {
+            if (definition.Views.Count >= MaxShapedPerNode)
+                definition.Views.Clear();
+            if (!definition.Views.TryGetValue((former, real), out view!))
+                definition.Views[(former, real)] = view = made;
+        }
+        return true;
+    }
+
+    // new names to old in one namespace, data or flow. an old name already taken by another port there keeps the new
+    // one, strict says so instead -xlinka
+    private static string[] Rename(string[] names, Dictionary<string, string> back, HashSet<string> met, bool strict, ref string? error)
+    {
+        var renamed = new string[names.Length];
+        for (int i = 0; i < names.Length; i++)
+        {
+            if (back.TryGetValue(names[i], out var old))
+            {
+                met.Add(names[i]);
+                renamed[i] = old;
+            }
+            else
+            {
+                renamed[i] = names[i];
+            }
+        }
+        for (int i = 0; i < renamed.Length; i++)
+        {
+            if (renamed[i] == names[i] || Array.IndexOf(renamed, renamed[i]) == i && Array.LastIndexOf(renamed, renamed[i]) == i)
+                continue;
+            if (strict && error == null)
+                error = $"Ports gives '{renamed[i]}' to two ports";
+            renamed[i] = names[i];
+        }
+        return renamed;
+    }
+
+    // the json a card saves for that port, to the value the call gets -xlinka
+    private static bool TryFixed(ScriptType type, string json, out object? value, out string why)
+    {
+        value = null;
+        GraphValue parsed;
+        try
+        {
+            parsed = GraphValue.ParseJson(json);
+        }
+        catch (GraphFormatException ex)
+        {
+            why = ex.Message;
+            return false;
+        }
+        if (!ConstantValue.TryConvert(parsed, type, out var constant, out why))
+            return false;
+        if (constant.Binding >= 0)
+        {
+            why = "a fixed value cannot be a binding";
+            return false;
+        }
+        value = constant.Value;
+        return true;
+    }
+
+    // a former name that doesnt fit its node is left out with a problem, the node itself stays -xlinka
+    private List<string> TakeFormers(NodeDefinition definition, Type type)
+    {
+        var taken = new List<string>();
+        foreach (var attribute in type.GetCustomAttributes<FormerNameAttribute>())
+        {
+            string? problem = null;
+            NodeFormerName? former = null;
+            try
+            {
+                if (!NodePort.IsValidName(attribute.Name) || attribute.Name == definition.Name || taken.Contains(attribute.Name)
+                    || NodePlaceholder.Is(attribute.Name))
+                    throw new InvalidOperationException("is not a usable former name");
+                former = new NodeFormerName(attribute);
+            }
+            catch (InvalidOperationException ex)
+            {
+                problem = ex.Message;
+            }
+            // every old card of a generic node saved its types, so with no Signature there is no one form to check -xlinka
+            if (former != null && (former.Signature != null || (former.Reshapes && !definition.IsGeneric)))
+            {
+                if (!TryResolve(definition, former.Signature, out var meant, out var why))
+                    problem = former.Signature != null ? $"Signature \"{former.Signature}\": {why}" : why;
+                else if (former.Reshapes && !TryView(meant.Real, former, strict: true, out _, out why))
+                    problem = why;
+            }
+            if (problem != null)
+            {
+                _problems.Add($"{type.FullName}: [FormerName(\"{attribute.Name}\")] {problem}; old cards of it do not load");
+                continue;
+            }
+            definition.Formers[former!.Name] = former;
+            taken.Add(former.Name);
+        }
+        return taken;
+    }
+
+    // generic node = signature is its type arguments. overloaded node = its input types
+    // no signature picks the first declared overload so graphs saved when there was only that one still open
     public bool TryResolve(NodeDefinition definition, string? signature, out NodeOverload overload, out string error)
     {
         overload = null!;
         error = string.Empty;
 
-        if (FunctionSignature.IsFunctionNode(definition.Kind) || definition.IsScriptCall)
+        if (FunctionSignature.IsFunctionNode(definition.Kind) || definition.IsScriptCall || definition.IsScriptRun || definition.IsMethodCall)
             return TryShapeFunction(definition, signature, out overload, out error);
 
         if (definition.IsGeneric)
@@ -74,6 +290,8 @@ public sealed class NodeRegistry
                 error = $"{definition.Name} needs its type in \"sig\"";
                 return false;
             }
+            if (definition.GrowsPicks && SplitPickCount(signature, out var types, out int count))
+                return TryGrowPicks(definition, types, count, out overload, out error);
             return TryClose(definition, signature, out overload, out error);
         }
 
@@ -105,10 +323,6 @@ public sealed class NodeRegistry
         return false;
     }
 
-    // A function node takes the ports its own "sig" spells, whatever they are, so its shapes are made as graphs
-    // ask for them rather than read from the class. No "sig" is no ports, so a fresh one can be placed. Each
-    // shape is kept by the signature that made it, up to a bound, so an open graph asking every frame makes
-    // nothing new.
     private const int MaxShapedPerNode = 4096;
 
     private static bool TryShapeFunction(NodeDefinition definition, string? signature, out NodeOverload overload, out string error)
@@ -154,10 +368,14 @@ public sealed class NodeRegistry
         return true;
     }
 
-    // A Function's arguments come out of it and its body runs from next; a Return takes what the function gives
-    // and ends the flow there; a call takes the arguments and gives the outputs, with flow or without. A call to
-    // another script's Function is an await: the slot to call on comes first, and its answer runs returned with
-    // the outputs or failed with the reason.
+    // a method call's own ports ahead of what the method takes
+    public const string MethodComponentPort = "component";
+    public const string MethodNamePort = "method";
+
+    // Run Script Function's own ports, both names a FunctionSignature keeps for itself so no argument takes them
+    public const string ScriptRunTargetPort = "target";
+    public const string ScriptRunFunctionPort = "function";
+
     private static NodeOverload FunctionShape(NodeDefinition definition, FunctionSignature signature)
     {
         if (definition.IsScriptCall)
@@ -168,6 +386,43 @@ public sealed class NodeRegistry
             takes.AddRange(signature.Inputs);
             var gives = new List<NodePort>(signature.Outputs) { new(CallTicket.ReasonPort, ScriptTypes.String, null, hasDefault: false) };
             return new NodeOverload(definition, Array.Empty<ScriptType>(), takes, gives, new[] { "in" },
+                new[] { "next", CallTicket.ReturnedExit, CallTicket.FailedExit }, null, false, null, null, typeof(CallAnswer), function: signature);
+        }
+        if (definition.IsScriptRun)
+        {
+            if (!ScriptTypes.TryGet("slot", out var slot))
+                throw new InvalidOperationException("calling another script needs the slot type, which this host does not have");
+            var takes = new List<NodePort>
+            {
+                new(ScriptRunTargetPort, slot, null, hasDefault: false),
+                new(ScriptRunFunctionPort, ScriptTypes.String, null, hasDefault: false),
+            };
+            takes.AddRange(signature.Inputs);
+            return new NodeOverload(definition, Array.Empty<ScriptType>(), takes, signature.Outputs, new[] { "in" },
+                new[] { "next", ActionNode.FailedExit }, null, false, null, null, null, function: signature);
+        }
+        if (definition.IsMethodCall)
+        {
+            if (!ScriptTypes.TryGet("component", out var component))
+                throw new InvalidOperationException("calling a component's method needs the component type, which this host does not have");
+            foreach (var port in signature.Inputs)
+            {
+                if (port.Name is MethodComponentPort or MethodNamePort)
+                    throw new InvalidOperationException($"'{port.Name}' is the node's own port, give the argument another name");
+            }
+            if (signature.Outputs.Count > 1)
+                throw new InvalidOperationException("a method gives back one value at most");
+            var takes = new List<NodePort>
+            {
+                new(MethodComponentPort, component, null, hasDefault: false),
+                new(MethodNamePort, ScriptTypes.String, null, hasDefault: false),
+            };
+            takes.AddRange(signature.Inputs);
+            if (definition.Kind == NodeKind.Action)
+                return new NodeOverload(definition, Array.Empty<ScriptType>(), takes, signature.Outputs, new[] { "in" },
+                    new[] { "next", ActionNode.FailedExit }, null, false, null, null, null, function: signature);
+            var waited = new List<NodePort>(signature.Outputs) { new(CallTicket.ReasonPort, ScriptTypes.String, null, hasDefault: false) };
+            return new NodeOverload(definition, Array.Empty<ScriptType>(), takes, waited, new[] { "in" },
                 new[] { "next", CallTicket.ReturnedExit, CallTicket.FailedExit }, null, false, null, null, typeof(CallAnswer), function: signature);
         }
         IReadOnlyList<NodePort> none = Array.Empty<NodePort>();
@@ -197,8 +452,8 @@ public sealed class NodeRegistry
             function: signature);
     }
 
-    // A flow node's run of exits at the length its "sig" gives, "6" for six. The declared length is the node's
-    // own overload, so a graph saved with no "sig" opens as it always did.
+    // flow node exits at the length "sig" gives, "6" for six. the declared length is the node's own overload so
+    // graphs saved without "sig" open unchanged
     private static bool TryGrow(NodeDefinition definition, string signature, out NodeOverload overload, out string error)
     {
         overload = null!;
@@ -242,7 +497,62 @@ public sealed class NodeRegistry
         return true;
     }
 
-    // Three or more inputs of one type on a variadic node: its two-input overload for that type, folded.
+    // "float*6" = a growing picks types and how many it picks from. false for a "sig" with no count
+    private static bool SplitPickCount(string signature, out string types, out int count)
+    {
+        types = signature;
+        count = 0;
+        int star = signature.LastIndexOf('*');
+        if (star <= 0 || !int.TryParse(signature.AsSpan(star + 1).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out count))
+            return false;
+        types = signature[..star];
+        return true;
+    }
+
+    // "sig" for a growing pick picking from count inputs, just its types at the declared length
+    public static string PickSignature(NodeDefinition definition, string types, int count)
+        => !definition.GrowsPicks || count == definition.PickRun ? types : $"{types}*{count.ToString(CultureInfo.InvariantCulture)}";
+
+    public static int PickCount(NodeOverload overload) => overload.Pick == PickKind.None ? 0 : overload.Inputs.Count - 1;
+
+    // a pick at a length other than declared = its first input then count inputs of its outputs type, lettered on
+    // no method backs it, the compiler works the picked input out where its used
+    private bool TryGrowPicks(NodeDefinition definition, string types, int count, out NodeOverload overload, out string error)
+    {
+        overload = null!;
+        if (!TryClose(definition, types, out var declared, out error))
+            return false;
+        if (count == declared.Inputs.Count - 1)
+        {
+            overload = declared;
+            return true;
+        }
+        if (count < 2 || count > definition.MaxPicks)
+        {
+            error = $"{definition.Name} picks from 2 to {definition.MaxPicks} inputs, not {count}";
+            return false;
+        }
+        string key = $"{declared.Signature}*{count.ToString(CultureInfo.InvariantCulture)}";
+        lock (definition.Lock)
+        {
+            if (definition.Shaped.TryGetValue(key, out overload!))
+                return true;
+        }
+        var value = declared.Inputs[1];
+        var inputs = new List<NodePort> { declared.Inputs[0] };
+        for (int i = 0; i < count; i++)
+            inputs.Add(new NodePort(((char)('a' + i)).ToString(), value.Type, value.Default, value.HasDefault));
+        var made = new NodeOverload(definition, declared.TypeArguments, inputs, declared.Outputs, Array.Empty<string>(), Array.Empty<string>(),
+            null, false, null, null, null, signature: key) { Pick = declared.Pick };
+        lock (definition.Lock)
+        {
+            if (!definition.Shaped.TryGetValue(key, out overload!))
+                definition.Shaped[key] = overload = made;
+        }
+        return true;
+    }
+
+    // three or more inputs of one type on a variadic node fold its two-input overload for that type
     private static bool TryFold(NodeDefinition definition, string canonical, out NodeOverload overload, out string error)
     {
         overload = null!;
@@ -287,15 +597,18 @@ public sealed class NodeRegistry
         var name = type.IsGenericTypeDefinition ? type.Name[..type.Name.IndexOf('`')] : type.Name;
         if (!NodePort.IsValidName(name))
             throw new InvalidOperationException($"'{name}' is not a usable node name");
+        if (NodePlaceholder.Is(name))
+            throw new InvalidOperationException($"'{name}' starts with {NodePlaceholder.Prefix}, kept for nodes a converter could not make");
 
         var kind = KindOf(type);
-        var formerNames = type.GetCustomAttributes<FormerNameAttribute>().Select(a => a.Name).ToArray();
-        var definition = new NodeDefinition(name, attribute.Path, kind, attribute.Capability, attribute.Version, type, formerNames, attribute.Description,
-            attribute.Keywords);
+        var definition = new NodeDefinition(name, attribute.Path, kind, attribute.Capability, attribute.Version, type, Array.Empty<string>(),
+            attribute.Description, attribute.Keywords) { Hidden = attribute.Hidden };
 
-        // An await closes per type like any generic node; its payload is not generic, so its outputs never move.
-        if (type.IsGenericTypeDefinition && kind is NodeKind.Event)
-            throw new InvalidOperationException("event nodes cannot be generic");
+        // awaits close per type like any generic node, the payload isn't generic so outputs never move
+        if (definition.GrowsPicks && type.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly).Where(m => m.Name == "Run").ToArray() is [var run])
+            definition.PickRun = run.GetParameters().Count(p => !p.IsOut) - 1;
+        else if (definition.GrowsPicks)
+            throw new InvalidOperationException("a growing [Picks] node has one Run");
         if (type.IsGenericTypeDefinition && kind is NodeKind.Await && PayloadOf(type, typeof(AwaitNode<>)) is { ContainsGenericParameters: true })
             throw new InvalidOperationException("an await node's payload cannot be generic");
 
@@ -307,13 +620,29 @@ public sealed class NodeRegistry
                     definition.Overloads.Add(BuildEvent(definition, type));
                     break;
                 case NodeKind.Await when definition.IsScriptCall:
-                    // A host with no slots has no scripts on them to call; the node is not offered there.
+                    // host without slots means no scripts to call, node not offered
                     if (!ScriptTypes.TryGet("slot", out _))
                         return;
                     definition.Overloads.Add(FunctionShape(definition, FunctionSignature.Empty));
                     break;
+                case NodeKind.Action when definition.IsScriptRun:
+                    // host without slots means no scripts to run, node not offered
+                    if (!ScriptTypes.TryGet("slot", out _))
+                        return;
+                    definition.Overloads.Add(FunctionShape(definition, FunctionSignature.Empty));
+                    break;
+                case NodeKind.Await when definition.IsMethodCall:
+                case NodeKind.Action when definition.IsMethodCall:
+                    // same without components
+                    if (!ScriptTypes.TryGet("component", out _))
+                        return;
+                    definition.Overloads.Add(FunctionShape(definition, FunctionSignature.Empty));
+                    break;
                 case NodeKind.Await:
-                    definition.Overloads.Add(BuildAwait(definition, type));
+                    definition.Overloads.AddRange(BuildAwaits(definition, type));
+                    definition.Preferred = PreferredOf(definition.Overloads);
+                    if (definition.Overloads.TrueForAll(o => o.IsFormer))
+                        throw new InvalidOperationException("every overload is a [FormerForm], a new card has nothing to start on");
                     break;
                 case NodeKind.Flow:
                     definition.Overloads.Add(BuildFlow(definition, type, Array.Empty<ScriptType>()));
@@ -342,6 +671,8 @@ public sealed class NodeRegistry
                             return;
                     }
                     definition.Preferred = PreferredOf(definition.Overloads);
+                    if (_keepOverload == null && definition.Overloads.TrueForAll(o => o.IsFormer))
+                        throw new InvalidOperationException("every overload is a [FormerForm], a new card has nothing to start on");
                     break;
             }
             if (definition.Overloads.Count == 0)
@@ -355,6 +686,9 @@ public sealed class NodeRegistry
             }
         }
 
+        // a clash drops whichever of the two is read second, so the old class goes in the same change as its [FormerName] -xlinka
+        var formerNames = TakeFormers(definition, type);
+        definition.FormerNames = formerNames;
         foreach (var key in formerNames.Prepend(name))
         {
             if (_byName.TryGetValue(key, out var clash))
@@ -367,7 +701,7 @@ public sealed class NodeRegistry
 
     private static NodeKind KindOf(Type type)
     {
-        if (type.IsGenericTypeDefinition && type == typeof(StoredValue<>))
+        if (type.IsGenericTypeDefinition && (type == typeof(StoredValue<>) || type == typeof(LocalValue<>)))
             return NodeKind.StoredVariable;
         if (type.IsGenericTypeDefinition && type == typeof(WriteValue<>))
             return NodeKind.WriteVariable;
@@ -389,8 +723,10 @@ public sealed class NodeRegistry
             return NodeKind.CallFunction;
         if (type == typeof(EvaluateFunction))
             return NodeKind.EvaluateFunction;
-        if (type == typeof(CallScriptFunction))
+        if (type == typeof(CallScriptFunction) || type == typeof(AwaitComponentMethod))
             return NodeKind.Await;
+        if (type == typeof(CallComponentMethod) || type == typeof(RunScriptFunction))
+            return NodeKind.Action;
         if (typeof(ValueNode).IsAssignableFrom(type))
             return NodeKind.Value;
         if (typeof(ReadNode).IsAssignableFrom(type))
@@ -412,12 +748,11 @@ public sealed class NodeRegistry
 
     private static Type? EventPayloadOf(Type type) => PayloadOf(type, typeof(EventNode<>));
 
-    // Increment and Decrement Value: a stored variable write whose input is the step, which the compiler
-    // adds to or takes from what the variable holds.
+    // Increment and Decrement Value = a stored variable write whose input is the step, the compiler adds or subtracts it
     internal static bool IsStep(NodeDefinition definition)
         => definition.ClrType == typeof(IncrementValue<>) || definition.ClrType == typeof(DecrementValue<>);
 
-    // The number types Add and Subtract take, which is what a stored value can be stepped by.
+    // number types Add and Subtract take, so what a stored value can be stepped by
     internal static bool IsSteppable(Type type)
         => type == typeof(int) || type == typeof(long) || type == typeof(float) || type == typeof(double) || type == typeof(uint)
             || type == typeof(ulong);
@@ -515,6 +850,9 @@ public sealed class NodeRegistry
                 case NodeKind.Await:
                     overload = BuildAwait(definition, closed, arguments);
                     break;
+                case NodeKind.Event:
+                    overload = BuildEvent(definition, closed, arguments);
+                    break;
                 default:
                     var built = BuildMethods(definition, closed, arguments);
                     if (built.Count != 1)
@@ -544,8 +882,8 @@ public sealed class NodeRegistry
         return true;
     }
 
-    // Constraints cannot say "a type with a JSON form", so a generic node that works for only some of what
-    // its constraints let through says so with a static IsValidGenericType, the way generic components do.
+    // constraints cant express a type with a JSON form, useless, so generic nodes narrow with a static
+    // IsValidGenericType like generic components do
     private static bool IsDeclaredValid(Type closed, out string? refusal)
     {
         refusal = null;
@@ -607,9 +945,15 @@ public sealed class NodeRegistry
             }
             if (parameter.ParameterType.IsByRef)
                 throw new InvalidOperationException($"parameter '{parameter.Name}' is ref; only out is allowed");
+            if (parameter.GetCustomAttribute<BecomesAttribute>() is { } becomes
+                && (definition.Kind != NodeKind.Event || method.Name != "Fires" || (!becomes.Any && parameter.ParameterType != typeof(bool))))
+                throw new InvalidOperationException($"[Becomes] on '{parameter.Name}' is for an input of an event's Fires, a bool unless it waits for any change");
             var (fallback, hasDefault) = DefaultOf(parameter, portName);
-            inputs.Add(Port(portName, parameter.ParameterType, fallback, hasDefault, names, parameter.IsDefined(typeof(SettingAttribute), false)));
+            var tells = parameter.GetCustomAttribute<TellsUnwiredAttribute>();
+            var setting = parameter.GetCustomAttribute<SettingAttribute>();
+            inputs.Add(Port(portName, parameter.ParameterType, fallback, hasDefault, names, setting != null, tells != null, tells?.Unset, setting?.NewCards));
         }
+        CheckUnwiredValues(definition, inputs, takesContext);
 
         byte? inline = null;
         var wasm = method.GetCustomAttribute<WasmAttribute>();
@@ -623,11 +967,26 @@ public sealed class NodeRegistry
         return new NodeOverload(definition, typeArguments, inputs, outputs,
             flow ? new[] { "in" } : Array.Empty<string>(),
             flow ? new[] { ActionNode.NextExit, ActionNode.FailedExit } : Array.Empty<string>(),
-            method, takesContext, inline, null, null, Body(definition, method, inputs, outputs, takesContext, wasm != null));
+            method, takesContext, inline, null, null, Body(definition, method, inputs, outputs, takesContext, wasm != null))
+        {
+            Pick = definition.Picks ? PickOf(inputs, outputs) : PickKind.None,
+        };
     }
 
-    // The writer a [WasmBody] names: a static method of the node class taking a WasmBodyWriter. Only for a
-    // pure value overload of plain numbers, never one a variadic node folds, and never both inline forms.
+    // first input is a bool picking between two or an int picking among any, the rest and the output share a type
+    private static PickKind PickOf(List<NodePort> inputs, List<NodePort> outputs)
+    {
+        if (outputs.Count != 1 || inputs.Count < 3 || inputs.Skip(1).Any(p => p.Type != outputs[0].Type || p.IsSetting))
+            throw new InvalidOperationException("[Picks] takes what picks, then two or more inputs of the output's type");
+        if (inputs[0].Type == ScriptTypes.Bool && inputs.Count == 3)
+            return PickKind.ByCondition;
+        if (inputs[0].Type == ScriptTypes.Int)
+            return PickKind.ByIndex;
+        throw new InvalidOperationException("[Picks] picks by a bool between two inputs, or by an int");
+    }
+
+    // [WasmBody] writer is a static method of the node class taking a WasmBodyWriter
+    // only for pure value overloads of plain numbers, never folded variadic ones, never both inline forms
     private static Action<WasmBodyWriter>? Body(NodeDefinition definition, MethodInfo method, List<NodePort> inputs,
         List<NodePort> outputs, bool takesContext, bool hasOpcode)
     {
@@ -647,10 +1006,8 @@ public sealed class NodeRegistry
         return (Action<WasmBodyWriter>)writer.CreateDelegate(typeof(Action<WasmBodyWriter>));
     }
 
-    // An input's default: what [Default] spells, else its C# one. A [Default] goes through the literal rules a
-    // saved value does, so the card shows, and the compiler uses, exactly what a graph could have written.
-    // Past those, a vector's float or double lane may be an infinity, which no saved value spells but an
-    // empty box's corners are: the lanes are checked with zero there, then the infinity is put in. -xlinka
+    // a vectors float or double lane can be an infinity, empty box corners, which no saved value spells
+    // so lanes get checked with zero there then the infinity goes in -xlinka
     private static (object? Value, bool Has) DefaultOf(ParameterInfo parameter, string port)
     {
         if (parameter.GetCustomAttribute<DefaultAttribute>() is not { } stated)
@@ -684,7 +1041,6 @@ public sealed class NodeRegistry
         return (constant.Value, true);
     }
 
-    // The one overload [Preferred] marks, if any.
     private static NodeOverload? PreferredOf(List<NodeOverload> overloads)
     {
         NodeOverload? preferred = null;
@@ -694,21 +1050,46 @@ public sealed class NodeRegistry
                 continue;
             if (preferred != null)
                 throw new InvalidOperationException("two overloads are [Preferred]");
+            if (overload.IsFormer)
+                throw new InvalidOperationException("a [FormerForm] overload cannot be [Preferred]");
             preferred = overload;
         }
         return preferred;
     }
 
-    private static NodePort Port(string name, Type clrType, object? defaultValue, bool hasDefault, HashSet<string> names, bool isSetting = false)
+    private static NodePort Port(string name, Type clrType, object? defaultValue, bool hasDefault, HashSet<string> names, bool isSetting = false,
+        bool tellsUnwired = false, string? unset = null, object? newCard = null)
     {
         var normalized = NodePort.NormalizeName(name);
         if (!names.Add(normalized))
             throw new InvalidOperationException($"two ports are called '{normalized}'");
         if (!ScriptTypes.TryGet(clrType, out var type))
             throw new InvalidOperationException($"port '{normalized}' has type {clrType}, which scripts cannot carry");
+        if (tellsUnwired && type == ScriptTypes.Bool)
+            throw new InvalidOperationException($"[TellsUnwired] on '{normalized}' cannot go on a bool: its card flips between two and has no unset to show");
         if (hasDefault && defaultValue == null && !type.IsHandle)
             defaultValue = type.DefaultValue;
-        return new NodePort(normalized, type, defaultValue, hasDefault, isSetting);
+        if (newCard != null && (!isSetting || newCard.GetType() != clrType))
+            throw new InvalidOperationException($"'{normalized}' starts new cards at {newCard}, which only a setting of that type can");
+        return new NodePort(normalized, type, defaultValue, hasDefault, isSetting, tellsUnwired, unset) { NewCard = newCard };
+    }
+
+    // a value has no empty handle to stand for no wire, so the call site passes which ones it left unwired in a lane
+    // of its own, and only the context can hand that to the node -xlinka
+    private static void CheckUnwiredValues(NodeDefinition definition, List<NodePort> inputs, bool takesContext)
+    {
+        for (int i = 0; i < inputs.Count; i++)
+        {
+            var port = inputs[i];
+            if (!port.TellsUnwired || port.Type.IsHandle)
+                continue;
+            if (!takesContext)
+                throw new InvalidOperationException($"[TellsUnwired] on value input '{port.Name}' needs a node that takes the context, which is where it finds out");
+            if (definition.IsVariadic)
+                throw new InvalidOperationException($"[TellsUnwired] on value input '{port.Name}' cannot go on a node that grows inputs");
+            if (i >= ScriptContextBase.MaxUnwiredInputs)
+                throw new InvalidOperationException($"[TellsUnwired] on value input '{port.Name}' sits past input {ScriptContextBase.MaxUnwiredInputs}");
+        }
     }
 
     private static void CheckInline(NodeDefinition definition, WasmAttribute wasm, List<NodePort> inputs, List<NodePort> outputs, bool takesContext)
@@ -741,29 +1122,78 @@ public sealed class NodeRegistry
             throw new InvalidOperationException($"[Wasm] says {wasm.Lanes} lanes, {operand.Name} has {operand.LaneCount}");
     }
 
-    private static NodeOverload BuildEvent(NodeDefinition definition, Type type)
+    // generic events close per type like any generic node, the payload is never generic so outputs never move
+    private static NodeOverload BuildEvent(NodeDefinition definition, Type type, IReadOnlyList<ScriptType>? typeArguments = null)
     {
         var payload = EventPayloadOf(type)!;
+        if (payload.ContainsGenericParameters)
+            throw new InvalidOperationException("an event node's payload cannot be generic");
+        typeArguments ??= Array.Empty<ScriptType>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         var outputs = new List<NodePort>();
         foreach (var property in PayloadProperties(payload))
             outputs.Add(Port(property.Name, property.PropertyType, null, hasDefault: false, names));
-        return new NodeOverload(definition, Array.Empty<ScriptType>(), Array.Empty<NodePort>(), outputs,
-            Array.Empty<string>(), new[] { "next" }, null, false, null, null, payload);
+        NodeOverload? fires = null;
+        int becomes = -1;
+        bool becomesTrue = false, becomesAny = false;
+        if (type.GetMethod("Fires", BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly) is { } method)
+        {
+            if (method.ReturnType != typeof(bool))
+                throw new InvalidOperationException("an event's Fires says yes or no: it gives back a bool");
+            fires = BuildMethod(definition, method, typeArguments);
+            foreach (var parameter in method.GetParameters())
+            {
+                if (parameter.GetCustomAttribute<BecomesAttribute>() is not { } turn)
+                    continue;
+                if (becomes >= 0)
+                    throw new InvalidOperationException("an event waits for one input to turn, not two");
+                becomes = fires.InputIndex(NodePort.NormalizeName(parameter.GetCustomAttribute<PortAttribute>()?.Name ?? parameter.Name!));
+                becomesTrue = turn.Value;
+                becomesAny = turn.Any;
+            }
+        }
+        // a plain event has one overload and saved graphs give it no signature, whatever inputs it has grown
+        return new NodeOverload(definition, typeArguments, fires != null ? fires.Inputs : Array.Empty<NodePort>(), outputs,
+            Array.Empty<string>(), new[] { "next" }, null, false, null, null, payload, signature: typeArguments.Count == 0 ? string.Empty : null)
+        {
+            Fires = fires,
+            Becomes = becomes,
+            BecomesTrue = becomesTrue,
+            BecomesAny = becomesAny,
+        };
     }
 
-    // An await node: Start's parameters after the context and the ticket are the inputs, the payload's
-    // properties the outputs, and the exits next and then each one [Answers] names.
-    private static NodeOverload BuildAwait(NodeDefinition definition, Type type, IReadOnlyList<ScriptType>? typeArguments = null)
+    private static MethodInfo[] AwaitStarts(Type type)
+        => type.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly).Where(m => m.Name == "Start")
+            .OrderBy(m => m.MetadataToken).ToArray();
+
+    // a plain await may keep an old Start as a [FormerForm] beside its new one, a generic one has exactly one
+    private static List<NodeOverload> BuildAwaits(NodeDefinition definition, Type type)
+    {
+        var starts = AwaitStarts(type);
+        if (starts.Length == 0)
+            throw new InvalidOperationException("an await node has a public static Start");
+        var built = new List<NodeOverload>(starts.Length);
+        foreach (var start in starts)
+            built.Add(BuildAwait(definition, type, null, start));
+        return built;
+    }
+
+    private static NodeOverload BuildAwait(NodeDefinition definition, Type type, IReadOnlyList<ScriptType>? typeArguments = null,
+        MethodInfo? start = null)
     {
         var payload = PayloadOf(type, typeof(AwaitNode<>))!;
         var answers = type.GetCustomAttribute<AnswersAttribute>()?.Exits;
         if (answers == null || answers.Length == 0)
             throw new InvalidOperationException("an await node names the exits its answers run with [Answers]");
-        var starts = type.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly).Where(m => m.Name == "Start").ToArray();
-        if (starts.Length != 1)
-            throw new InvalidOperationException("an await node has exactly one public static Start");
-        var method = starts[0];
+        var method = start;
+        if (method == null)
+        {
+            var starts = AwaitStarts(type);
+            if (starts.Length != 1)
+                throw new InvalidOperationException("an await node has exactly one public static Start");
+            method = starts[0];
+        }
         if (method.IsGenericMethodDefinition || method.ReturnType != typeof(void))
             throw new InvalidOperationException("Start is not generic and gives nothing back; its answer does");
 
@@ -783,8 +1213,11 @@ public sealed class NodeRegistry
                 throw new InvalidOperationException($"parameter '{parameter.Name}' is ref or out; what comes back comes with the answer");
             var portName = parameter.GetCustomAttribute<PortAttribute>()?.Name ?? parameter.Name ?? $"arg{i}";
             var (fallback, hasDefault) = DefaultOf(parameter, portName);
-            inputs.Add(Port(portName, parameter.ParameterType, fallback, hasDefault, names, parameter.IsDefined(typeof(SettingAttribute), false)));
+            var tells = parameter.GetCustomAttribute<TellsUnwiredAttribute>();
+            var setting = parameter.GetCustomAttribute<SettingAttribute>();
+            inputs.Add(Port(portName, parameter.ParameterType, fallback, hasDefault, names, setting != null, tells != null, tells?.Unset, setting?.NewCards));
         }
+        CheckUnwiredValues(definition, inputs, takesContext);
         var outputs = new List<NodePort>();
         foreach (var property in PayloadProperties(payload))
             outputs.Add(Port(property.Name, property.PropertyType, null, hasDefault: false, names));
@@ -801,8 +1234,6 @@ public sealed class NodeRegistry
             takesContext, null, null, payload);
     }
 
-    // Declaration order. A positional record's primary constructor states it outright; otherwise the
-    // metadata order of the properties, which is the order they are written in.
     internal static PropertyInfo[] PayloadProperties(Type payload)
     {
         var properties = payload.GetProperties(BindingFlags.Public | BindingFlags.Instance)
@@ -830,8 +1261,6 @@ public sealed class NodeRegistry
         return properties.OrderBy(p => p.MetadataToken).ToArray();
     }
 
-    // With exitCount, the node's run of exits that long, the overload a graph's "sig" asks for; without, the node's own,
-    // which says how long its run is when it has one.
     private static NodeOverload BuildFlow(NodeDefinition definition, Type type, IReadOnlyList<ScriptType> typeArguments, int? exitCount = null)
     {
         if (type.GetConstructor(Type.EmptyTypes) == null)
@@ -857,19 +1286,26 @@ public sealed class NodeRegistry
             if (!names.Add(port.Name))
                 throw new InvalidOperationException($"two ports are called '{port.Name}'");
         }
-        var exits = new HashSet<string>(StringComparer.Ordinal) { "in" };
-        foreach (var exit in builder.Exits)
+        // a shape takes all of its node's flow inputs or none
+        int entries = builder.Shape.EntryExits?.Length ?? 0;
+        if (builder.Entries.Count != entries)
+            throw new InvalidOperationException(entries == 0
+                ? $"{builder.Shape.Kind} takes flow by \"in\" alone; declare no flow inputs"
+                : $"{builder.Shape.Kind} takes {entries} flow inputs, Build declared {builder.Entries.Count}");
+        var flowIn = entries > 0 ? builder.Entries.ToArray() : new[] { "in" };
+        var exits = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var exit in flowIn.Concat(builder.Exits))
         {
             if (!exits.Add(exit))
                 throw new InvalidOperationException($"two flow ports are called '{exit}'");
         }
 
         return new NodeOverload(definition, typeArguments, builder.Inputs.ToArray(), builder.Outputs.ToArray(),
-            new[] { "in" }, builder.Exits.ToArray(), null, false, null, builder.Shape, null,
+            flowIn, builder.Exits.ToArray(), null, false, null, builder.Shape, null,
             signature: exitCount is { } asked && asked != builder.DeclaredExits ? asked.ToString(CultureInfo.InvariantCulture) : null);
     }
 
-    // A memory or a drive node: ports and shape from Build, the way a flow node's come, with no flow in or out.
+    // memory and drive nodes, ports and shape come from Build like a flow nodes, no flow in or out
     private static NodeOverload BuildShaped(NodeDefinition definition, Type type, IReadOnlyList<ScriptType> typeArguments)
     {
         if (type.GetConstructor(Type.EmptyTypes) == null)
@@ -891,8 +1327,8 @@ public sealed class NodeRegistry
             : shape.Kind is FlowShapeKind.Follow or FlowShapeKind.FrameDelta;
         if (!fits)
             throw new InvalidOperationException($"a {definition.Kind} node cannot have the {shape.Kind} shape");
-        if (builder.Exits.Count > 0)
-            throw new InvalidOperationException("a memory or drive node has no flow exits");
+        if (builder.Exits.Count > 0 || builder.Entries.Count > 0)
+            throw new InvalidOperationException("a memory or drive node has no flow in or out");
 
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var port in builder.Inputs.Concat(builder.Outputs))

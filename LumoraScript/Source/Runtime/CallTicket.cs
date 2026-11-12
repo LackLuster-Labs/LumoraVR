@@ -6,9 +6,7 @@ using System.Threading;
 
 namespace Lumora.Script;
 
-// A call a node is waiting on, answered once, from any thread, with values rather than a payload struct: what
-// the Function gave back, in the order its outputs are declared, or why it could not run. A node with a
-// failed exit hears the reason there; one without lets the call go. -xlinka
+// answered once, from any thread. values in the Function's declared output order -xlinka
 public sealed class CallTicket : AwaitTicket
 {
     public const string ReturnedExit = "returned";
@@ -23,7 +21,6 @@ public sealed class CallTicket : AwaitTicket
         _overload = overload;
     }
 
-    // The ports the call was made with.
     public FunctionSignature Signature => _overload.FunctionSignature ?? FunctionSignature.Empty;
 
     public bool Return(IReadOnlyList<object?> outputs)
