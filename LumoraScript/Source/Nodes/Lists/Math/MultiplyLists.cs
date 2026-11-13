@@ -3,8 +3,6 @@
 
 namespace Lumora.Script;
 
-// Each value of a times the one at the same place in b, as long as the shorter list: a window over samples,
-// a gain curve over a spectrum.
 [Node("Data/Lists/Math/Multiply Lists", Description = "Each value of a times the one at the same place in b, as long as the shorter list: a window over samples, a gain curve over a spectrum.",
     Keywords = "element-wise multiply, per item, zip")]
 public sealed class MultiplyLists : ReadNode

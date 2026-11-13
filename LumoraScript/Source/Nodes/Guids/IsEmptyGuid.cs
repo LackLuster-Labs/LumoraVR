@@ -5,8 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// Whether the guid is all zeros: unset, or set to Empty Guid.
-[Node("Data/IDs/Is Empty", Description = "Whether the guid is all zeros: unset, or set to Empty Guid.",
+[Node("Data/IDs/Is Empty", Description = "Whether the guid is all zeros: unset, or set to Empty Guid. The Is Empty under Lists checks a list for items.",
     Keywords = "uuid, unset, blank id")]
 public sealed class IsEmptyGuid : ValueNode
 {

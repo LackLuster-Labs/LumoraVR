@@ -3,12 +3,25 @@
 
 namespace Lumora.Script;
 
-// The array with value on the end. The array given is not changed; no array starts from an empty one.
-[Node("Data/JSON/Arrays/Append", Description = "The array with value on the end.")]
+// the input array isn't changed, a null array starts empty
+[Node("Data/JSON/Arrays/Append", Description = "The array with value on the end. ok is false, and the array as it was, when that would nest past the 64 levels JSON holds.")]
 public sealed class JsonAppend<T> : ReadNode
 {
     public static bool IsValidGenericType => ScriptJsonConvert.Carries(typeof(T));
 
-    public static ScriptJsonArray Run(ScriptContextBase ctx, ScriptJsonArray? array, T value)
-        => (array ?? ScriptJsonArray.Empty).Add(ctx.Collections, ScriptJsonConvert.From(ctx.Collections, value));
+    public static ScriptJsonArray Run(ScriptContextBase ctx, ScriptJsonArray? array, T value, out bool ok)
+    {
+        var start = array ?? ScriptJsonArray.Empty;
+        try
+        {
+            var result = start.Add(ctx.Collections, ScriptJsonConvert.From(ctx.Collections, value));
+            ok = true;
+            return result;
+        }
+        catch (ScriptJsonTooDeepException)
+        {
+            ok = false;
+            return start;
+        }
+    }
 }

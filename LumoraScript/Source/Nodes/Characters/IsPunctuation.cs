@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// Whether the character is punctuation, such as stops, commas, dashes, brackets and quotes.
 [Node("Strings/Characters/Is Punctuation", Description = "Whether the character is punctuation, such as stops, commas, dashes, brackets and quotes.")]
 public sealed class IsPunctuation : ValueNode
 {

@@ -5,7 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// Every find in text swapped for with. Exact and case sensitive.
+// exact and case sensitive
 [Node("Strings/Replace", Description = "Every find in text swapped for with.",
     Keywords = "substitute, swap, replace all")]
 public sealed class Replace : ValueNode

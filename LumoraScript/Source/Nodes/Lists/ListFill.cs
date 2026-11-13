@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// A new list holding value count times: silence to pad samples with, a flat gain to shape. A count below 1
-// gives an empty list, and an unwired one is 1; a list can hold up to 65536 this way.
+// count below 1 gives an empty list, unwired count is 1, max 65536 items
 [Node("Data/Lists/Fill", Description = "A new list holding value count times: silence to pad samples with, a flat gain to shape.",
     Keywords = "repeat, filled list, array of, pad")]
 public sealed class ListFill<T> : ReadNode

@@ -5,9 +5,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Empty: min is past max on some axis, so the box holds no point, as Empty Bounds gives. Valid: not empty
-// and every corner a finite number, so the box can be measured and moved. A box holding a number that is not
-// finite is neither.
+// Empty = min past max on some axis, holds no point, what Empty Bounds gives
+// Valid = not empty and every corner finite. a box with a non-finite number is neither
 [Node("Math/Bounds/Bounds State", Description = "Reports whether a bounding box is empty, valid and finite.",
     Keywords = "bounding box, aabb, box")]
 public sealed class BoundsState : ValueNode

@@ -3,8 +3,6 @@
 
 namespace Lumora.Script;
 
-// The object without key; removed is false, and the object as it was, when it had no such key. The object
-// given is not changed.
 [Node("Data/JSON/Objects/Remove Key", Description = "The object without key; removed is false, and the object as it was, when it had no such key.")]
 public sealed class JsonRemoveKey : ReadNode
 {

@@ -5,9 +5,7 @@ using System.Numerics;
 
 namespace Lumora.Script;
 
-// What the whole-number conversions share: a float goes toward zero, held at the target's end when it is
-// past it, and NaN is 0. NaN is caught here rather than left to the cast, which not every machine
-// answers the same way. -xlinka
+// Handle NaN before casting; cast behavior differs across platforms. - xlinka
 internal static class Saturate
 {
     public static T Whole<T>(double value) where T : IBinaryInteger<T>

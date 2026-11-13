@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// An array with nothing in it, to add items to.
 [Node("Data/JSON/Arrays/Empty Array", Description = "An array with nothing in it, to add items to.")]
 public sealed class JsonEmptyArray : ValueNode
 {

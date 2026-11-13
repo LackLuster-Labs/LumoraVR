@@ -5,8 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// What the number list nodes share: two lists taken pair by pair while both still have one, so the
-// result is as long as the shorter.
+// pairwise ops stop at the shorter list
 internal static class NumberLists
 {
     public static ScriptList<float> Pairwise(ScriptContextBase ctx, ScriptList<float>? a, ScriptList<float>? b, Func<float, float, float> op)

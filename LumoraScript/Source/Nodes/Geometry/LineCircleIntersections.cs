@@ -6,13 +6,11 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Where the endless line through a and b crosses a circle: 0, 1 where it only touches, or 2, first the
-// one met first going from a toward b. A crossing that is not there reads zero, and a touch gives the
-// same point twice. a and b at one point make no line and cross nothing.
+// missing crossings read zero, a touch gives the same point twice. a == b is no line and crosses nothing
 [Node("Math/Geometry 2D/Line Circle Intersections", Description = "Where the endless line through a and b crosses a circle: 0, 1 where it only touches, or 2, first the one met first going from a toward b.")]
 public sealed class LineCircleIntersections : ValueNode
 {
-    // Within a millionth of the radius squared, a near miss or a near double crossing is a touch.
+    // within 1e-6 of radius squared, a near miss or near double crossing counts as a touch
     private const float Touch = 1e-6f;
 
     [return: Port("count")]

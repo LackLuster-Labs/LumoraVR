@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// count items from start, as a new array; the part of that range outside the array is left out, so a start
-// of -2 with a count of 3 is the first item alone. Left alone, count takes everything from start on.
+// start -2 with count 3 gives the first item alone
 [Node("Data/JSON/Arrays/Slice", Description = "Count items from start, as a new array; the part of that range outside the array is left out. Left alone, count takes everything from start on.")]
 public sealed class JsonSlice : ReadNode
 {

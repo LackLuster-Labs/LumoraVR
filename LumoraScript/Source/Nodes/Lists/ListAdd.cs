@@ -3,7 +3,7 @@
 
 namespace Lumora.Script;
 
-// Puts item at the end. Without a list nothing happens, and the call fails.
+// no list does nothing and fails the call
 [Node("Data/Lists/Add", Description = "Puts item at the end.",
     Keywords = "append, push, array")]
 public sealed class ListAdd<T> : ActionNode

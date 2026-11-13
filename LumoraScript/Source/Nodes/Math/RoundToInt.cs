@@ -6,8 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// A number, or each lane of a float vector, to the nearest whole number, halves to the even neighbour
-// the way Round goes. Past the ends of int it holds at the end, and NaN is 0.
+// clamps past the ends of int, NaN is 0
 [Node("Math/Conversion/Round To Int", Description = "A number, or each lane of a float vector, to the nearest whole number, halves to the even neighbour the way Round goes.",
     Keywords = "integer, whole number, cast")]
 public sealed class RoundToInt : ValueNode

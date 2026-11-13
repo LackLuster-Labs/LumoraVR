@@ -5,11 +5,11 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Whether the two share some area. Rects that only touch along an edge do not overlap.
-[Node("Math/Rects/Overlaps", Description = "Whether the two share some area.",
+// touching edges don't overlap, a zero-area rect never overlaps
+[Node("Math/Rects/Overlaps", Description = "Whether the two share some area; rects that only touch at an edge do not count. Intersects under Bounds is looser: boxes that only touch count.",
     Keywords = "rectangle, intersects, collide")]
 public sealed class RectsOverlap : ValueNode
 {
     [return: Port("overlap")]
-    public static bool Run(Rect a, Rect b) => a.Overlaps(b);
+    public static bool Run(Rect a, Rect b) => !a.IsEmpty && !b.IsEmpty && a.Overlaps(b);
 }

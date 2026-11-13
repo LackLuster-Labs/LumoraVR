@@ -6,8 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// How much of each of its four inputs a cubic curve takes at t, and how fast that changes with t. The
-// curve nodes weigh the inputs with these, so every value type shares one set of sums. -xlinka
+// Share cubic basis weights and derivatives across all curve value types. - xlinka
 internal static class CurveWeights
 {
     // From, fromControl, toControl, to.
@@ -60,8 +59,7 @@ internal static class CurveWeights
         return (6d * t2 - 6d * t, 3d * t2 - 4d * t + 1d, 6d * t - 6d * t2, 3d * t2 - 2d * t);
     }
 
-    // Half a cosine wave from 0 to 1: flat at both ends. t is held to 0 to 1, since past the ends the
-    // wave would turn back.
+    // half cosine 0 to 1, flat at both ends. t clamped to 0..1, past the ends the wave turns back
     public static float Cosine(float t) => (1f - MathF.Cos(MathF.PI * Math.Clamp(t, 0f, 1f))) * 0.5f;
 
     public static double Cosine(double t) => (1d - Math.Cos(Math.PI * Math.Clamp(t, 0d, 1d))) * 0.5d;

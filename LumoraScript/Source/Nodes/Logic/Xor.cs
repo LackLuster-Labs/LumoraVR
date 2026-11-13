@@ -6,7 +6,7 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// A bool vector goes lane by lane; a whole number bit by bit.
+// bool vectors per lane, ints bitwise
 [Variadic]
 [Node("Logic/Xor", Description = "Returns true when the two inputs differ; with more inputs, when an odd number of them are true. Integer inputs use bitwise XOR.",
     Keywords = "exclusive or, differ, toggle, parity, bitwise xor")]

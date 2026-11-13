@@ -6,8 +6,6 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// Exact from every float and every whole number up to 2^53; a bigger whole number rounds to the nearest
-// double, ties to even.
 [Node("Math/Conversion/To Double", Description = "Exact from every float and every whole number up to 2^53; a bigger whole number rounds to the nearest double, ties to even.",
     Keywords = "cast, convert, number type")]
 public sealed class ToDouble : ValueNode
@@ -22,8 +20,9 @@ public sealed class ToDouble : ValueNode
     [Wasm(WasmOp.F64ConvertI32S)] public static double Run(ushort value) => value;
     [Wasm(WasmOp.F64ConvertI32U)] public static double Run(uint value) => value;
 
-    // Past the top of long it is halved with its lost bit kept, then goes through the signed conversion,
-    // which rounds once and the same everywhere; the direct unsigned cast rounds twice on some machines.
+    // past long.MaxValue halve keeping the lost bit, convert signed, double it. the signed conversion rounds once,
+    // same everywhere
+    // because of course the direct unsigned cast double-rounds on some machines, ffs
     [Wasm(WasmOp.F64ConvertI64U)]
     public static double Run(ulong value) => value <= long.MaxValue ? (long)value : 2d * (long)((value >> 1) | (value & 1));
 

@@ -5,9 +5,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// From a to b along half a cosine wave: slow away from a, fastest half way, slow into b. t is held to 0
-// to 1, since past the ends the wave would turn back. Vectors and colors go lane by lane.
-[Node("Math/Interpolation/Cosine Lerp", Description = "From a to b along half a cosine wave: slow away from a, fastest half way, slow into b. t is held to 0 to 1, since past the ends the wave would turn back.")]
+// vectors and colors go per lane
+// retired for Ease on Sine In Out into Lerp's t, the same curve. kept so saved cards still run, Cosine Lerp Along calls it -xlinka
+[Node("Math/Interpolation/Cosine Lerp", Hidden = true, Description = "Retired: use Ease with the Sine curve, In Out, into Lerp's t. From a to b along half a cosine wave: slow away from a, fastest half way, slow into b. t is held to 0 to 1, since past the ends the wave would turn back.")]
 public sealed class CosineLerp : ValueNode
 {
     public static float Run(float a, float b, float t) => a + (b - a) * CurveWeights.Cosine(t);

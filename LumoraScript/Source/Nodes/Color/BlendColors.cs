@@ -5,12 +5,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Lays source on destination. Alpha stacks them the way layers do: alpha source + destination x (1 - source),
-// so two half-clear layers stay part clear, and over an opaque destination it is the plain mix by source
-// alpha; two fully clear colors give the destination, clear. Additive adds red, green and blue. Screen is
-// 1 - (1 - source)(1 - destination) on channels held to 0 to 1, a lighten that never passes 1. Both add the
-// alphas, at most 1. Multiply multiplies all four channels. A color comes out held to 0 to 1; an HDR color's
-// red, green and blue may pass 1. A mode it does not know gives the destination back.
 [Node("Color/Blend", Description = "Blends the source colour over the destination using the selected blending mode.",
     Keywords = "additive, screen, soft additive, multiply, layer, composite, over, alpha")]
 public sealed class BlendColors : ValueNode
@@ -38,8 +32,8 @@ public sealed class BlendColors : ValueNode
                 float alpha = over + under;
                 if (!(alpha > 0f))
                     return new colorHDR(d.r, d.g, d.b, 0f);
-                return new colorHDR((s.r * over + d.r * under) / alpha, (s.g * over + d.g * under) / alpha,
-                    (s.b * over + d.b * under) / alpha, alpha);
+                return new colorHDR(Over(s.r, over, d.r, under) / alpha, Over(s.g, over, d.g, under) / alpha,
+                    Over(s.b, over, d.b, under) / alpha, alpha);
             case ColorBlendMode.Additive:
                 return new colorHDR(s.r + d.r, s.g + d.g, s.b + d.b, ColorModels.Unit(s.a + d.a));
             case ColorBlendMode.Screen:
@@ -50,6 +44,10 @@ public sealed class BlendColors : ValueNode
                 return d;
         }
     }
+
+    // a side with no weight adds nothing, 0 * NaN or infinity would be NaN
+    private static float Over(float s, float over, float d, float under)
+        => (over > 0f ? s * over : 0f) + (under > 0f ? d * under : 0f);
 
     private static float Screen(float a, float b) => 1f - (1f - ColorModels.Unit(a)) * (1f - ColorModels.Unit(b));
 }

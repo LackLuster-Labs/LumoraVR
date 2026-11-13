@@ -5,15 +5,13 @@ using System;
 
 namespace Lumora.Script;
 
-// 0 to 23, from a Unix Time and an offset from UTC in hours (UTC when 0).
-[Node("Time/Dates/Hour", Description = "0 to 23, from a Unix Time and an offset from UTC in hours (UTC when 0).",
-    Keywords = "time of day, clock, hours")]
+[Node("Time/Dates/Hour", Hidden = true, Description = "Retired: use Split Date with a Unix Time, which gives the hour along with the rest of the date. 0 to 23, from a Unix Time and an offset from UTC in hours (UTC when 0).")]
 public sealed class HourOfDay : ValueNode
 {
     public static int Run(double unixSeconds, float utcOffsetHours)
     {
         double seconds = unixSeconds + utcOffsetHours * 3600d;
-        if (!(seconds > -62135596800d && seconds < 253402300799d))
+        if (!(seconds >= -62135596800d && seconds < 253402300800d))
             return 0;
         return DateTime.UnixEpoch.AddSeconds(seconds).Hour;
     }

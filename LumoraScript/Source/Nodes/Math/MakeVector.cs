@@ -20,7 +20,7 @@ public sealed class MakeVector : ValueNode
     [WasmBody(nameof(FlagsThree))] [return: Port("vector")] public static bool3 Run(bool x, bool y, bool z) => new(x, y, z);
     [WasmBody(nameof(FlagsFour))] [return: Port("vector")] public static bool4 Run(bool x, bool y, bool z, bool w) => new(x, y, z, w);
 
-    // Each input into its lane; a flag lane as 0 or 1, as the body's bool goes in.
+    // each input into its lane, a flag lane as 0 or 1 like the body's bool
     private static void Lanes(WasmBodyWriter w, int lanes, bool flags)
     {
         for (int lane = 0; lane < lanes; lane++)

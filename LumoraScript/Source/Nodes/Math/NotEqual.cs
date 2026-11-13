@@ -7,8 +7,7 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// Dates compare by their ticks, whatever their kinds. Vectors, colors and rotations differ when any lane
-// does, so a NaN lane always differs.
+// dates by ticks, Kind ignored. a NaN lane always differs
 [Node("Logic/Comparison/Not Equal", Description = "Checks whether the two values differ.",
     Keywords = "different, unequal")]
 public sealed class NotEqual : ValueNode

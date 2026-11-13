@@ -5,9 +5,8 @@ using System;
 
 namespace Lumora.Script;
 
-// What the date and span nodes share. An amount worked out in floating point is rounded to the nearest
-// tick and held inside the range a date or a span can take, where the runtime's own conversions would
-// throw or cut a tick short; NaN counts as none. -xlinka
+// float amounts round to the nearest tick and clamp to the DateTime/TimeSpan range
+// the runtime's own conversions would throw or cut a tick short. NaN counts as zero -xlinka
 internal static class TimeTicks
 {
     public static readonly long Epoch = DateTime.UnixEpoch.Ticks;
@@ -26,6 +25,5 @@ internal static class TimeTicks
 
     public static TimeSpan Span(double ticks) => new(Clamp(ticks, long.MinValue, long.MaxValue));
 
-    // The UTC date so many ticks from 1 January 1970.
     public static DateTime FromUnix(double ticks) => new(Epoch + Clamp(ticks, -Epoch, LastDate - Epoch), DateTimeKind.Utc);
 }

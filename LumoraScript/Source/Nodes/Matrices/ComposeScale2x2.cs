@@ -5,7 +5,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Stretches x and y, each by its own amount or both by one.
 [Node("Math/Matrices/Compose Scale 2x2", Description = "Stretches x and y, each by its own amount or both by one.")]
 public sealed class ComposeScale2x2 : ValueNode
 {

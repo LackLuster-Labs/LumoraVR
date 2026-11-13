@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Radians. Vectors and colors go lane by lane.
+// radians. vectors and colors per lane
 [Node("Math/Trigonometry/Sin", Description = "Returns the sine of an angle in radians.",
     Keywords = "sine, wave, radians")]
 public sealed class Sin : ValueNode

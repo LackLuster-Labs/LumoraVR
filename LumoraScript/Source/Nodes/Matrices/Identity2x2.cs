@@ -5,7 +5,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The 2x2 matrix that changes nothing it is multiplied with.
 [Node("Math/Matrices/Identity 2x2", Description = "The 2x2 matrix that changes nothing it is multiplied with.")]
 public sealed class Identity2x2 : ValueNode
 {

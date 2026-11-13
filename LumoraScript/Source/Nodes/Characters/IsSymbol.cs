@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// Whether the character is a symbol: math, currency, modifier and other symbols such as + $ ^ ©.
 [Node("Strings/Characters/Is Symbol", Description = "Whether the character is a symbol: math, currency, modifier and other symbols such as + $ ^ ©.")]
 public sealed class IsSymbol : ValueNode
 {

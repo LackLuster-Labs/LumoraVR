@@ -3,7 +3,7 @@
 
 namespace Lumora.Script;
 
-// Takes out every item equal to item; removed is how many went. None is no failure; no list is.
+// nothing removed is not a failure, no list is
 [Node("Data/Lists/Remove All", Description = "Takes out every item equal to item; removed is how many went.",
     Keywords = "delete all, erase all, filter out")]
 public sealed class ListRemoveAll<T> : ActionNode

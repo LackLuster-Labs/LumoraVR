@@ -6,12 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// One step of easing current toward target: each step closes 1 - e^(-speed * delta) of the gap, so it
-// slows as it nears, and the same speed eases alike at any frame rate, where a plain lerp by a fixed
-// share per frame would ease faster on a faster machine. Wired from On Update, with a Stored Value
-// holding current and the event's delta, it follows target smoothly. Vectors and colors go straight; a
-// rotation turns the shorter way. A speed or delta below zero stands still, and a current that is not a
-// number jumps to target. -xlinka
 [Node("Math/Interpolation/Smooth Toward", Description = "One step of moving a value partway toward a target, slowing as it nears, for delta seconds. Smooth Follow does the same by itself every frame.",
     Keywords = "damp, exponential smoothing, ease toward")]
 public sealed class SmoothToward : ValueNode
@@ -69,7 +63,7 @@ public sealed class SmoothToward : ValueNode
         return SphericalBlend.Rotations(current, to, k);
     }
 
-    // The share of the gap one step closes.
+    // fraction of the gap one step closes
     private static float Share(float speed, float delta)
     {
         float rate = speed * delta;

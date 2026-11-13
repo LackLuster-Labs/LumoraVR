@@ -6,12 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// What Set Channel, Add To Channel and Multiply Channel share. Whatever part is edited lands in the range
-// the type gives it: 0 to 1 on a color, and on an HDR color red, green, blue and brightness from 0 up with
-// alpha 0 to 1. Hue wraps round and saturation is 0 to 1 on both. Parts not edited pass through as they
-// are, except that hue, saturation and brightness rebuild the color from HSV. Raw lane arithmetic with no
-// ranges is what Math/Add and Math/Multiply on colors are for. A NaN edit lands at 0, and a channel this
-// does not know gives the color back as it is. -xlinka
 internal static class ColorChannelEdit
 {
     public enum Op : byte
@@ -57,10 +51,14 @@ internal static class ColorChannelEdit
                     s = Edit(op, s, amount);
                 else
                     v = Edit(op, v, amount);
+                // alpha stays out of the HSV rebuild since it would clamp it, kept unless it's the channel being edited
                 if (hdr)
-                    return ColorModels.FromHsvHdr(h, s, v, c.a);
-                var ldr = ColorModels.FromHsv(h, s, v, c.a);
-                return new colorHDR(ldr.r, ldr.g, ldr.b, ldr.a);
+                {
+                    var bright = ColorModels.FromHsvHdr(h, s, v, 1f);
+                    return new colorHDR(bright.r, bright.g, bright.b, c.a);
+                }
+                var ldr = ColorModels.FromHsv(h, s, v, 1f);
+                return new colorHDR(ldr.r, ldr.g, ldr.b, c.a);
             default:
                 return c;
         }

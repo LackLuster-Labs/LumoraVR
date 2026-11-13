@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// Whether the character is white space: spaces, tabs and line breaks.
 [Node("Strings/Characters/Is White Space", Description = "Whether the character is white space: spaces, tabs and line breaks.")]
 public sealed class IsWhiteSpace : ValueNode
 {

@@ -3,8 +3,9 @@
 
 namespace Lumora.Script;
 
-// One value or the other. Both inputs are computed either way; to skip work, branch with If.
-[Node("Logic/Conditional", Description = "Chooses between two values according to a boolean condition.",
+// only the picked value is worked out so a Conditional can guard an input that would go wrong
+[Picks]
+[Node("Logic/Conditional", Description = "Chooses between two values according to a boolean condition. Only the chosen value is worked out.",
     Keywords = "ternary, if else, choose, pick, switch, either")]
 public sealed class Conditional<T> : ValueNode
 {

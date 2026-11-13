@@ -6,10 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Where something thrown at launchVelocity has got to after seconds, as an offset from where it left, and
-// its velocity then. Gravity pulls it the whole way, in metres a second squared, (0, -9.81, 0) near the
-// ground and when unwired. Drag slows it in proportion to its speed, the way Spin Rotation's does, so a fall tends to gravity
-// over drag and never passes it. No drag is the plain arc. Nothing it could hit is taken into account.
 [Node("Math/Physics/Trajectory Position", Description = "Where something thrown at launchVelocity has got to after seconds, as an offset from where it left, and its velocity then.",
     Keywords = "projectile, ballistic, throw, arc, gravity, launch")]
 public sealed class TrajectoryPosition : ValueNode

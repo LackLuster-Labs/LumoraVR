@@ -6,11 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// A spherical blend of two vectors held in the first lanes of a float4: the direction turns along the
-// great circle at an even rate while the length goes straight from one length to the other, so unit
-// vectors stay unit and any others blend lengths too. The length never passes below zero, which
-// would flip the direction. A zero vector has no direction and takes the other's. Exactly opposite
-// directions have no one great circle; they turn through a fixed one, the same every time. -xlinka
 internal static class SphericalBlend
 {
     public static float4 Vectors(float4 a, float4 b, float t, int lanes)
@@ -63,10 +58,10 @@ internal static class SphericalBlend
         return new colorHDR(v.x, v.y, v.z, v.w);
     }
 
-    // Along the shorter turn. A zero rotation counts as no turn.
+    // shorter turn, a zero quat counts as identity
     public static floatQ Rotations(floatQ a, floatQ b, float t) => Turns.Unit(floatQ.Slerp(Turns.Unit(a), Turns.Unit(b), t));
 
-    // The unit lane a is least along, with a's share taken out.
+    // unit axis a points least along, with a's component removed
     private static float4 Perpendicular(float4 a, int lanes)
     {
         int pick = 0;

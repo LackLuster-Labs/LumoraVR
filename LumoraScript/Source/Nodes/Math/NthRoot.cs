@@ -6,10 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The number that raised to the power n gives value: n of 2, the default, is the square root and 3 the cube
-// root. Below 0 an odd whole n still has a root, the negative one, so the cube root of -8 is -2; any other n
-// has none there and gives NaN, and so does an n of 0. Vectors and colors go lane by lane; a number for n
-// serves every lane.
 [Node("Math/Nth Root", Description = "The number that raised to the power n gives value: n of 2, the default, is the square root and 3 the cube root.",
     Keywords = "cube root, cbrt, root")]
 public sealed class NthRoot : ValueNode

@@ -5,9 +5,8 @@ using System;
 
 namespace Lumora.Script;
 
-// Inlines an overload as one WebAssembly instruction per lane instead of a call into its C# body. The
-// body stays as the oracle a test compares the instruction against. Lanes, when given, has to agree
-// with the lane count of the overload's types; it is a check, not a setting.
+// the C# body stays as the reference the instruction has to match
+// Lanes has to match the overloads lane count, its a check not a setting
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
 public sealed class WasmAttribute : Attribute
 {

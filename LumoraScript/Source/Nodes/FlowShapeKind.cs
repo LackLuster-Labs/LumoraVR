@@ -21,5 +21,8 @@ public enum FlowShapeKind : byte
     Watch,
     Follow,
     FrameDelta,
-    Drive
+    Drive,
+    Latch,
+    Switch,
+    Stopwatch
 }

@@ -3,7 +3,7 @@
 
 namespace Lumora.Script;
 
-// Whether bit index of value is set, 0 the lowest. An index outside the number's width reads as unset.
+// an index outside the width reads as unset
 [Node("Math/Bits/Get Bit", Description = "Whether bit index of value is set, 0 the lowest.",
     Keywords = "test bit, check bit, read flag, bitmask")]
 public sealed class GetBit : ValueNode

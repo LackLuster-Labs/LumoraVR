@@ -5,17 +5,15 @@ using System;
 
 namespace Lumora.Script;
 
-// length characters from start, cut short at the end of the text rather than failing. Left alone, length
-// takes the rest of the text.
-[Node("Strings/Substring", Description = "Length characters from start, cut short at the end of the text rather than failing. Left alone, length takes the rest of the text.",
+[Node("Strings/Substring", Description = "Length characters from start; the part of that range outside the text is left out, so a start of -2 with a length of 3 is the first character alone. Left alone, length takes the rest of the text.",
     Keywords = "slice, part, cut, mid, left, right")]
 public sealed class Substring : ValueNode
 {
     public static string Run(string? text, int start, int length = int.MaxValue)
     {
         text ??= string.Empty;
-        start = Math.Clamp(start, 0, text.Length);
-        length = Math.Clamp(length, 0, text.Length - start);
-        return text.Substring(start, length);
+        long end = Math.Min((long)start + Math.Max(length, 0), text.Length);
+        int from = Math.Clamp(start, 0, text.Length);
+        return text.Substring(from, (int)Math.Max(end - from, 0L));
     }
 }

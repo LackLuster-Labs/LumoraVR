@@ -6,13 +6,11 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The unit normal of the triangle a, b, c: Cross of b - a and c - a, at length one. valid is false, and
-// the normal zero, for a triangle too flat to have one. Flat is judged by the triangle's shape, not its
-// size, so a millimetre triangle has a normal as surely as a kilometre one.
+// flatness is judged by shape not size, a millimetre triangle gets a normal same as a kilometre one
 [Node("Math/Geometry 3D/Triangle Normal", Description = "The unit normal of the triangle a, b, c: Cross of b - a and c - a, at length one. valid is false, and the normal zero, for a triangle too flat to have one.")]
 public sealed class TriangleNormal : ValueNode
 {
-    // The squared sine of the triangle's angle at a, below which float rounding makes up the normal.
+    // squared sine of the angle at a, below this float rounding makes up the normal
     private const float Flat = 1e-11f;
 
     [return: Port("normal")]

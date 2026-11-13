@@ -5,7 +5,6 @@ using System;
 
 namespace Lumora.Script;
 
-// Exact and case sensitive.
 [Node("Strings/Ends With", Description = "Checks whether text ends with the given suffix. Matching is case-sensitive.")]
 public sealed class EndsWith : ValueNode
 {

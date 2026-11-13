@@ -3,8 +3,6 @@
 
 namespace Lumora.Script;
 
-// Whether the character is one half of a surrogate pair, the two UTF-16 units a character past
-// U+FFFF takes, such as an emoji.
 [Node("Strings/Characters/Is Surrogate", Description = "Whether the character is one half of a surrogate pair, the two UTF-16 units a character past U+FFFF takes, such as an emoji.")]
 public sealed class IsSurrogate : ValueNode
 {

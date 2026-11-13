@@ -5,7 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// Renames a port. Without it a parameter's name is its port, and a return value is "result".
+// without it the port is the parameter name, and the return value is "result"
 [AttributeUsage(AttributeTargets.Parameter | AttributeTargets.ReturnValue, Inherited = false)]
 public sealed class PortAttribute : Attribute
 {

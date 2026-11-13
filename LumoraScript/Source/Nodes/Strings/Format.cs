@@ -5,7 +5,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// "Pressed {0} times" with the value in place of {0}. {{ and }} are literal braces.
 [Node("Strings/Format", Description = "\"Pressed {0} times\" with the value in place of {0}. {{ and }} are literal braces.",
     Keywords = "template, placeholder, string format, interpolate")]
 public sealed class Format : ValueNode

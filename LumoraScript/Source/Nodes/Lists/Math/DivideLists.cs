@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// Each value of a over the one at the same place in b, as long as the shorter list. Over 0 it is what
-// Divide gives: infinity, or not a number for 0 over 0.
+// divide by 0 matches Divide, infinity or NaN for 0/0
 [Node("Data/Lists/Math/Divide Lists", Description = "Each value of a over the one at the same place in b, as long as the shorter list.",
     Keywords = "element-wise divide, per item, zip")]
 public sealed class DivideLists : ReadNode

@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// One minus red, green and blue; alpha kept. An HDR colour is not clamped first, so a channel past one goes
-// below zero.
+// HDR isn't clamped first, so a channel past 1 goes below 0
 [Node("Color/Invert", Description = "One minus red, green and blue; alpha kept.",
     Keywords = "negative, complement")]
 public sealed class InvertColor : ValueNode

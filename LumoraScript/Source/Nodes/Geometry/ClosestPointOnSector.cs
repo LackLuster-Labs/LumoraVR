@@ -6,11 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The point of a solid spherical sector's surface nearest to point, whether point is inside, and how far
-// point is from the sector, 0 inside. The sector is the part of a ball about center within angle degrees
-// of direction: a cone with a rounded cap, and at 180 or more the whole ball. A point inside is nearest
-// to the cap or to the cone side, whichever is closer. A zero direction faces +z, and a negative radius
-// counts as its size. Unwired, radius is 1 and angle 45.
 [Node("Math/Geometry 3D/Closest Point On Spherical Sector", Description = "The point of a solid spherical sector's surface nearest to point, whether point is inside, and how far point is from the sector, 0 inside.")]
 public sealed class ClosestPointOnSector : ValueNode
 {
@@ -23,7 +18,7 @@ public sealed class ClosestPointOnSector : ValueNode
         float r = MathF.Abs(radius);
         float spread = (float.IsNaN(angle) ? 0f : Math.Clamp(angle, 0f, 180f)) * (MathF.PI / 180f);
 
-        // The half plane through the axis and the point: x along the axis, y out from it.
+        // half plane through axis and point, x along the axis, y out from it
         var offset = point - center;
         float ahead = float3.Dot(offset, axis);
         var sideways = offset - axis * ahead;
@@ -47,7 +42,7 @@ public sealed class ClosestPointOnSector : ValueNode
         distance = inside ? 0f : float3.Distance(point, closest);
     }
 
-    // The nearest point to p of the segment from the middle out to the rim.
+    // nearest point to p on the segment from the centre out to the rim
     private static float2 Nearest(float2 rim, float2 p)
     {
         float lengthSquared = float2.Dot(rim, rim);

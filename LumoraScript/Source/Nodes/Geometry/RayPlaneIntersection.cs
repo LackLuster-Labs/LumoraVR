@@ -6,11 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Where a ray from origin along direction meets the plane through planePoint facing planeNormal. hit
-// is true when the plane is ahead. point and distance are where the ray's endless line meets the plane
-// even when that is behind the origin, distance then below zero, so the node also serves as a line and
-// plane test. A ray lying in the plane hits at its origin; one running beside it, a zero direction or a
-// zero normal meets it nowhere and reads zeros.
 [Node("Math/Geometry 3D/Ray Plane Intersection", Description = "Finds where a ray meets a plane. Hit is true only when the intersection is ahead of the ray's origin.")]
 public sealed class RayPlaneIntersection : ValueNode
 {

@@ -5,8 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// 0 below edge0, 1 past edge1, and an eased curve between. The edges default to 0 and 1, the way Smoother
-// Step's do.
+// edges default to 0 and 1, same as Smoother Step
 [Node("Math/Interpolation/Smooth Step", Description = "0 below edge0, 1 past edge1, and an eased curve between.",
     Keywords = "ease, hermite")]
 public sealed class SmoothStep : ValueNode

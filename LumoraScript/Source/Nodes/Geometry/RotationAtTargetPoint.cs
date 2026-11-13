@@ -6,11 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The turn about pivot that swings the line through point along direction until it passes through
-// target: aiming a barrel that sits off a turret's pivot. The line is followed forward to where it is
-// as far from the pivot as the target is, and that spot is turned onto the target by the shortest turn.
-// A target nearer the pivot than the line ever comes cannot be reached: reaches is false and the
-// rotation is no turn. A zero direction is no line and reaches nothing.
 [Node("Math/Geometry 3D/Rotation At Target Point", Description = "The turn about pivot that swings the line through point along direction until it passes through target: aiming a barrel that sits off a turret's pivot.")]
 public sealed class RotationAtTargetPoint : ValueNode
 {

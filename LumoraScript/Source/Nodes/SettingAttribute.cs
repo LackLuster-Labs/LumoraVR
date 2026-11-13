@@ -5,9 +5,12 @@ using System;
 
 namespace Lumora.Script;
 
-// A value edited on the node, never supplied by a data wire. It keeps its parameter name and
-// position so existing saved values and overload signatures still resolve.
+// value edited on the node, never wired. keeps its parameter name and position so saved values and overload
+// signatures still resolve
 [AttributeUsage(AttributeTargets.Parameter, Inherited = false)]
 public sealed class SettingAttribute : Attribute
 {
+    // what a card placed now starts with, while a saved card with no value keeps the parameter's default. how a node
+    // gains a behaviour old graphs never had without changing them -xlinka
+    public object? NewCards { get; set; }
 }

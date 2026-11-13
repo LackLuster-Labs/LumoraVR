@@ -5,8 +5,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Size is the full width, height and depth; extents are half of it. An empty box has its min at infinity
-// and its max at minus infinity, and its centre is not a number.
+// size is full width/height/depth, extents half of it
+// an empty box has min at +inf, max at -inf, and a NaN centre
 [Node("Math/Bounds/Bounds Parts", Description = "Splits a bounding box into its corners, centre, size and half-size extents.",
     Keywords = "bounding box, aabb, box, center, size, extents, min, max")]
 public sealed class BoundsParts : ValueNode

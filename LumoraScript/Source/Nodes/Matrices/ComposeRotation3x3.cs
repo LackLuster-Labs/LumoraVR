@@ -5,7 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The rotation as a 3x3 matrix. The rotation is normalized first, and a zero rotation turns nothing.
+// normalised first, a zero rotation turns nothing
 [Node("Math/Matrices/Compose Rotation 3x3", Description = "The rotation as a 3x3 matrix.")]
 public sealed class ComposeRotation3x3 : ValueNode
 {

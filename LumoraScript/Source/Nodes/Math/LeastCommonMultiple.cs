@@ -5,9 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// The smallest whole number both divide into, never below 0: 4 and 6 give 12. Signs do not matter. Either
-// one 0 gives 0, and so does a multiple too big for the type, which would otherwise wrap round into a number
-// that is no multiple at all.
+// signs don't matter. either one 0 gives 0, and so does a multiple too big for the type, which would wrap into a non-multiple
 [Node("Math/Least Common Multiple", Description = "The smallest whole number both divide into, never below 0: 4 and 6 give 12.",
     Keywords = "lcm, lowest common multiple")]
 public sealed class LeastCommonMultiple : ValueNode
@@ -21,7 +19,7 @@ public sealed class LeastCommonMultiple : ValueNode
     public static uint Run(uint a, uint b) => (uint)Of(a, b, uint.MaxValue);
     public static ulong Run(ulong a, ulong b) => (ulong)Of(a, b, ulong.MaxValue);
 
-    // The multiple, or 0 when either is 0 or the multiple is past most.
+    // 0 when either is 0 or the multiple passes most
     private static UInt128 Of(ulong a, ulong b, ulong most)
     {
         if (a == 0 || b == 0)

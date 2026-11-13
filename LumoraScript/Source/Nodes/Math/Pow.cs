@@ -6,11 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Vectors and colors go lane by lane: each lane of value to the same lane of power. A vector or a color to
-// a number raises every lane to it, and a number to a vector or a color is raised to each lane in turn. A
-// rotation to a power turns that many times as far about the same axis, the shorter way round: 0.5 is half
-// the turn, 2 twice it and -1 its undoing. An unwired power is 2, a square, in every lane of a vector or a
-// color power too, and 1 for a rotation, which leaves it as it is. -xlinka
 [Node("Math/Pow", Description = "Raises value to a power: 2 to the power 3 is 8. Vectors and colors go lane by lane; a rotation to a power turns that many times as far.",
     Keywords = "power, exponent, raise, square, squared")]
 public sealed class Pow : ValueNode

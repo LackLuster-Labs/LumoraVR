@@ -5,7 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// An event the host raises on a clock, every "seconds" set on the node. -xlinka
+// host raises it on a clock, every "seconds" set on the node -xlinka
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class TimedEventAttribute : Attribute
 {

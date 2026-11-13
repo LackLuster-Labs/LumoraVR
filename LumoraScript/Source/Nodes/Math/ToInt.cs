@@ -5,8 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// Rounds toward zero. Past the ends of int it holds at the end, and NaN is 0, where the plain
-// WebAssembly conversion would trap.
+// clamps past the ends of int and NaN is 0, the plain wasm conversion would trap
 [Node("Math/Conversion/To Int", Description = "Converts a value to a signed 32-bit integer, dropping any fractional part toward zero.",
     Keywords = "cast, convert, number type")]
 public sealed class ToInt : ValueNode

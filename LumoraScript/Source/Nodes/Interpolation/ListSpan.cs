@@ -5,9 +5,8 @@ using System;
 
 namespace Lumora.Script;
 
-// Where a position falls along a run of spans: which span, and how far through it from 0 to 1. Whole
-// numbers land on span ends, so position 2 is the start of span 2. Held to the ends, and NaN is the
-// start, so a list lerp never reaches past its items or hands back a NaN of its own making.
+// span index plus 0..1 t for a position. whole numbers land on span starts, 2 is the start of span 2
+// clamped to the ends and NaN maps to the start, so list lerps never overshoot or make their own NaN
 internal static class ListSpan
 {
     public static void Locate(int spans, float position, out int span, out float t)
@@ -27,8 +26,7 @@ internal static class ListSpan
         t = position - whole;
     }
 
-    // The two items of a list position falls between and how far from the first. At the last item both
-    // are the last item, so the end is the item exactly. False for no list or an empty one.
+    // at the last item a and b are both the last item so the end lands exactly. false for null or empty list
     public static bool Pair<T>(ScriptList<T>? list, float position, out T a, out T b, out float t)
     {
         a = default!;

@@ -3,9 +3,7 @@
 
 namespace Lumora.Script;
 
-// Pure math and logic: parameters in, return value and out parameters out, no context and no world.
-// The compiler relies on the purity to compute a shared result once, so a ValueNode that reaches for
-// state is a bug in the node, not a feature.
+// Must be pure: compiler caching assumes identical inputs produce identical outputs without reading state. - xlinka
 public abstract class ValueNode : ScriptNode
 {
 }

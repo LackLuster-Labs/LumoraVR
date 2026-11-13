@@ -7,8 +7,8 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// The smallest integer wraps back to itself. The most negative span of time turns into the longest one,
-// a tick short of its true opposite. Colors go lane by lane, alpha included.
+// int.MinValue wraps back to itself. most negative TimeSpan becomes the max one, a tick short of its true opposite
+// colors negate per lane, alpha included
 [Node("Math/Negate", Description = "Reverses the sign of a value.",
     Keywords = "minus, invert, flip sign, opposite")]
 public sealed class Negate : ValueNode

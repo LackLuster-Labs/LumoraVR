@@ -6,7 +6,7 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// Rounds toward zero. Past the ends of long it holds at the end, and NaN is 0.
+// saturates at the ends of long, NaN gives 0
 [Node("Math/Conversion/To Long", Description = "Converts a value to a signed 64-bit integer, dropping any fractional part toward zero.",
     Keywords = "cast, convert, number type")]
 public sealed class ToLong : ValueNode

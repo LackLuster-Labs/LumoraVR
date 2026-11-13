@@ -5,10 +5,11 @@ using System;
 
 namespace Lumora.Script;
 
-// Steps through the values in number order, wrapping round either end: 1 is Next Value, -1 Previous
-// Value, and a step count past the number of values goes round again.
-[Node("Data/Enums/Shift Enum", Description = "Steps through the values in number order, wrapping round either end: 1 is Next Value, -1 Previous Value, and a step count past the number of values goes round again.",
-    Keywords = "cycle, step enum, offset enum")]
+// aliases count as one value. an unnamed value gives the first named one past it in the steps direction -xlinka
+[Node("Data/Enums/Shift Enum", Description = "Steps through the values in number order, wrapping round either end: 1 gives the next value, the lowest again after the last, and -1 the previous one, the highest again before the first. A step count past the number of values goes round again.",
+    Keywords = "cycle, step enum, offset enum, increment enum, cycle back, decrement enum, next value, previous value")]
+[FormerName("NextEnumValue", Ports = "next=shifted", Values = "steps=1")]
+[FormerName("PreviousEnumValue", Ports = "previous=shifted", Values = "steps=-1")]
 public sealed class ShiftEnum<T> : ValueNode where T : struct, Enum
 {
     [return: Port("shifted")]

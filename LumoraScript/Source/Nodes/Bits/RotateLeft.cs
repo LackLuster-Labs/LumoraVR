@@ -5,8 +5,7 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// Moves every bit up count places, the ones pushed off the top coming back in at the bottom. The
-// count goes around the width, so -1 turns a 32-bit number by 31.
+// count wraps around the width, so -1 rotates a 32-bit number by 31
 [Node("Math/Bits/Rotate Left", Description = "Moves every bit up count places, the ones pushed off the top coming back in at the bottom.",
     Keywords = "circular shift, barrel shift")]
 public sealed class RotateLeft : ValueNode

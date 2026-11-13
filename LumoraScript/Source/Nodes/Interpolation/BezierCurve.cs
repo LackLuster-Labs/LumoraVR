@@ -5,9 +5,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// A cubic Bezier from from to to, pulled toward the two control points between: 0 is from, 1 is to, and
-// t past those carries the curve on. tangent is how fast the point moves as t grows, pointing the way the
-// curve heads. Vectors and colors go lane by lane. Bezier Path runs one through a list of points.
+// t 0 is from, 1 is to, past that the curve extrapolates. tangent is the derivative along t
+// vectors and colors go per lane. Bezier Path does a list of points
 [Node("Math/Interpolation/Bezier Curve", Description = "Finds a position and tangent along a cubic Bezier curve defined by two endpoints and two control points.")]
 public sealed class BezierCurve : ValueNode
 {

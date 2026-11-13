@@ -3,7 +3,7 @@
 
 namespace Lumora.Script;
 
-// An empty list. It is in the flow, so every node after it that reads its list reads this one list.
+// action node, so every later node reading its list gets this same list
 [Node("Data/Lists/New List", Description = "An empty list.",
     Keywords = "create list, array, empty list")]
 public sealed class NewList<T> : ActionNode

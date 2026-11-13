@@ -6,11 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The power that turns base into value: 8 in base 2 is 3. Base defaults to e, the natural logarithm; bases 10
-// and 2 are worked out exactly, so 1000 in base 10 is 3 and not a hair under. 0 gives -infinity and below 0
-// NaN, since no power reaches them, and a base of 1, 0 or below has no powers to count in and gives NaN.
-// Vectors and colors go lane by lane; a number for base serves every lane, and a number for value is taken
-// in each lane's base.
 [Node("Math/Log", Description = "The power that turns base into value: 8 in base 2 is 3.",
     Keywords = "ln, natural log, log10, log2, logarithm base")]
 public sealed class Logarithm : ValueNode

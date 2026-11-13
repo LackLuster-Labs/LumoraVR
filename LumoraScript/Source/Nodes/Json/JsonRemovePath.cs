@@ -3,8 +3,6 @@
 
 namespace Lumora.Script;
 
-// The object without the value a path leads to; removed is false, and the object as it was, when the path
-// goes nowhere or is not a path.
 [Node("Data/JSON/Paths/Remove Path", Description = "The object without the value a path leads to; removed is false, and the object as it was, when the path goes nowhere or is not a path.")]
 public sealed class JsonRemovePath : ReadNode
 {

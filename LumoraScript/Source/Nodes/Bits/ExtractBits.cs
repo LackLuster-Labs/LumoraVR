@@ -3,7 +3,7 @@
 
 namespace Lumora.Script;
 
-// The eight bits of a byte or an sbyte, bit0 the lowest. An sbyte's bit7 is its sign.
+// an sbyte's bit7 is its sign
 [Node("Math/Bits/Extract Bits", Description = "The eight bits of a byte or an sbyte, bit0 the lowest.",
     Keywords = "unpack bits, byte to bits, byte to booleans, bitfield")]
 public sealed class ExtractBits : ValueNode

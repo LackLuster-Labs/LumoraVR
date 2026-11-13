@@ -6,24 +6,17 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Light by wavelength as linear sRGB, for Wavelength Color and Black Body Color. The eye's response is
-// the CIE 1931 2 degree observer in the multi-lobe Gaussian fit of Wyman, Sloan and Shirley (2013), taken
-// to linear sRGB with the D65 matrix of IEC 61966-2-1.
-//
-// A black body is Planck's law summed against that response every 5 nm from 360 to 830, in logs so a cold
-// body does not underflow to nothing, then scaled so its brightest channel is 1. The fit's far red tail
-// runs green, and once a body is cold enough that only the last few nanometres count, that green wins and
-// a 200 K body would come out green. Anything under 500 K is worked out at 500 K, which is pure red already,
-// as everything up to about 800 K is. -xlinka
+// CIE 1931 2-degree observer fit: Wyman, Sloan and Shirley (2013); D65 matrix: IEC 61966-2-1. - xlinka
+// Integrate Planck in log space every 5 nm over 360–830 nm. Clamp below 500 K to avoid the fit's inaccurate far-red tail. - xlinka
 internal static class VisibleSpectrum
 {
     private const double FirstNm = 360.0;
     private const double StepNm = 5.0;
     private const int Samples = 95;
-    // Planck's second radiation constant hc/k, in nm K.
+    // Planck's second radiation constant hc/k, nm K
     private const double C2 = 1.438777e7;
     private const double ColdestKelvin = 500.0;
-    // Hotter looks no different, and it keeps hc/(nm k T) clear of 0.
+    // hotter looks the same, and it keeps hc/(nm k T) away from 0
     private const double HottestKelvin = 1e9;
 
     private static readonly double[] Nm = new double[Samples];
@@ -86,7 +79,7 @@ internal static class VisibleSpectrum
         b = 0.0557 * x - 0.2040 * y + 1.0570 * z;
     }
 
-    // A bell with a different width either side of its peak.
+    // bell with separate widths below and above its peak
     private static double Lobe(double nm, double peak, double widthBelow, double widthAbove)
     {
         double t = (nm - peak) / (nm < peak ? widthBelow : widthAbove);

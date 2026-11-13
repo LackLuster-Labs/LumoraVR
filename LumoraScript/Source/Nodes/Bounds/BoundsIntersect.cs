@@ -5,8 +5,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Whether the boxes share any point; boxes that only touch at a face count. An empty box meets nothing.
-[Node("Math/Bounds/Intersects", Description = "Whether the boxes share any point; boxes that only touch at a face count.",
+// an empty box intersects nothing
+[Node("Math/Bounds/Intersects", Description = "Whether the boxes share any point; boxes that only touch at a face count. Overlaps under Rects is stricter: rects must share area.",
     Keywords = "bounding box, aabb, box, overlap, collide")]
 public sealed class BoundsIntersect : ValueNode
 {

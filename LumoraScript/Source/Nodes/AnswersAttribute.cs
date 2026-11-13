@@ -5,7 +5,6 @@ using System;
 
 namespace Lumora.Script;
 
-// The exits an await node's answer can run, in the order they sit on the card after next.
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class AnswersAttribute : Attribute
 {

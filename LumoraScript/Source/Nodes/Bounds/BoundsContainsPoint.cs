@@ -5,7 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// A point on a face counts as inside. An empty box contains nothing.
+// a point on a face counts as inside, an empty box contains nothing
 [Node("Math/Bounds/Contains Point", Description = "Checks whether a point is inside or on the edge of a bounding box.",
     Keywords = "bounding box, aabb, box, inside")]
 public sealed class BoundsContainsPoint : ValueNode

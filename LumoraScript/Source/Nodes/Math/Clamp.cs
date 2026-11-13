@@ -6,8 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// A min above max gives min, where Math.Clamp would throw. Vectors and colors go lane by lane. min and max
-// default to 0 and 1, in every lane of a vector or a color.
+// min above max gives min where Math.Clamp would throw. vectors and colors per lane
+// min and max default to 0 and 1 in every lane
 [Node("Math/Clamp", Description = "Keeps a value within the given minimum and maximum.",
     Keywords = "limit, restrict, saturate")]
 public sealed class Clamp : ValueNode

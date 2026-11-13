@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// Whether an item equal to item is in the list.
 [Node("Data/Lists/Contains", Description = "Whether an item equal to item is in the list.",
     Keywords = "has, includes, find")]
 public sealed class ListContains<T> : ReadNode

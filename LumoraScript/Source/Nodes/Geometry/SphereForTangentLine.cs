@@ -5,9 +5,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The sphere about center that just touches the endless line through linePoint along lineDirection:
-// the tangent point where it touches, which is the line's nearest point to center, and its radius, the
-// line's distance from center. A zero direction makes the line its point.
+// tangent point is the line's nearest point to center, radius is the line's distance from it
+// zero direction collapses the line to linePoint
 [Node("Math/Geometry 3D/Sphere For Tangent Line", Description = "Finds the sphere around a centre that just touches a line, returning its radius and the touching point.")]
 public sealed class SphereForTangentLine : ValueNode
 {

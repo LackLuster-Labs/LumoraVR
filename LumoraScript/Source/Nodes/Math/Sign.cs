@@ -5,7 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// 1, -1 or 0. NaN gives 0. Vectors and colors go lane by lane.
+// NaN gives 0. vectors and colors per lane
 [Node("Math/Sign", Description = "Returns -1 for a negative value, 0 for zero, or 1 for a positive value.",
     Keywords = "positive, negative, direction")]
 public sealed class Sign : ValueNode

@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// How Blend lays a source color on a destination.
 public enum ColorBlendMode : byte
 {
     Alpha,

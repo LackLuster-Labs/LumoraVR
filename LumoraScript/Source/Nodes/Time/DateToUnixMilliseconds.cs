@@ -5,8 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// Whole milliseconds from 1 January 1970 to the date, rounded down, negative before it. The date is read
-// as UTC whatever its kind; a local one goes through To Universal Time first.
+// read as UTC whatever its Kind, put a local date through To Universal Time first
 [Node("Time/Dates/To Unix Milliseconds", Description = "Whole milliseconds from 1 January 1970 to the date, rounded down, negative before it.")]
 public sealed class DateToUnixMilliseconds : ValueNode
 {

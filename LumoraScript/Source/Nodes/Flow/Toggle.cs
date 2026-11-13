@@ -3,9 +3,9 @@
 
 namespace Lumora.Script;
 
-// Sends flow to on and off by turns, on first. state is true after on ran. A graph swap keeps its turn.
-[Node("Flow/Toggle", Description = "Sends flow to on and off by turns, on first. state is true after on ran.",
-    Keywords = "alternate, switch, on off, every other")]
+// a graph swap keeps its turn. Toggle (SyncedToggle) is the shared one
+[Node("Flow/Local Toggle", Description = "Sends flow to on and off by turns, on first, each machine keeping its own turn. state is true after on ran.",
+    Keywords = "alternate, switch, on off, every other, per machine, local toggle")]
 public sealed class Toggle : FlowNode
 {
     public override void Build(FlowBuilder f)

@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// An object with nothing in it, to set keys on.
 [Node("Data/JSON/Objects/Empty Object", Description = "An object with nothing in it, to set keys on.")]
 public sealed class JsonEmptyObject : ValueNode
 {

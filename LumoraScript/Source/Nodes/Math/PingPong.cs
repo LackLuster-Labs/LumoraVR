@@ -6,10 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Bounces between 0 and length as value runs on: up from 0 to length, back down to 0 by twice length, and so
-// on for ever, the same way below 0, so it never leaves 0 to length. Whole numbers turn at 0 and at length
-// alike. A length of 0 or below gives 0; length defaults to 1. Vectors and colors go lane by lane; a number
-// for length serves every lane.
 [Node("Math/Shaping/Ping Pong", Description = "Bounces between 0 and length as value runs on: up from 0 to length, back down to 0 by twice length, and so on for ever, the same way below 0, so it never leaves 0 to length.",
     Keywords = "bounce, triangle wave, back and forth, oscillate")]
 public sealed class PingPong : ValueNode
@@ -71,7 +67,7 @@ public sealed class PingPong : ValueNode
     public static colorHDR Run(colorHDR value, [Default(1)] colorHDR length)
         => new(Run(value.r, length.r), Run(value.g, length.g), Run(value.b, length.b), Run(value.a, length.a));
 
-    // A whole-number bounce, worked out wide so twice the length never overflows. Length is above 0.
+    // integer bounce done in Int128 so twice the length can't overflow. length is above 0
     private static Int128 Bounce(Int128 value, Int128 length)
     {
         Int128 period = 2 * length;

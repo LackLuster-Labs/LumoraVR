@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// The number in the kind's base unit: metres, radians, kilograms, metres per second, kelvin, bytes.
-[Node("Math/Quantities/Base Value", Description = "The number in the kind's base unit: metres, radians, kilograms, metres per second, kelvin, bytes.")]
+[Node("Math/Quantities/Base Value", Description = "The number in the kind's base unit: metres, seconds, radians, kilograms, kelvin, bytes, the plain fraction of a ratio.")]
 public sealed class QuantityBaseValue<T> : ValueNode where T : struct, IScriptQuantity<T>
 {
     [return: Port("value")]

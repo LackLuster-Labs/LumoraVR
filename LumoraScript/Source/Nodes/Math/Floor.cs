@@ -7,7 +7,7 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// Vectors and colors go lane by lane.
+// vectors and colors per lane
 [Node("Math/Floor", Description = "Rounds downward to the previous whole number.",
     Keywords = "round down")]
 public sealed class Floor : ValueNode

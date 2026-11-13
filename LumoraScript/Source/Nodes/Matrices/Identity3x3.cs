@@ -5,7 +5,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The 3x3 matrix that changes nothing it is multiplied with.
 [Node("Math/Matrices/Identity 3x3", Description = "The 3x3 matrix that changes nothing it is multiplied with.")]
 public sealed class Identity3x3 : ValueNode
 {

@@ -5,7 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// A fresh random guid every time it is read. Seed Random does not make it repeat.
+// Seed Random does not make it repeat
 [Node("Data/IDs/New Guid", Description = "A fresh random guid every time it is read.",
     Keywords = "uuid, unique id, random id")]
 public sealed class NewGuid : ReadNode

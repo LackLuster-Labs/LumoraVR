@@ -5,7 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// Rounds toward zero. Below 0 it is 0, past the top of uint it holds there, and NaN is 0.
+// saturates, below 0 gives 0, past uint.MaxValue holds there, NaN gives 0
 [Node("Math/Conversion/To UInt", Description = "Converts a value to an unsigned 32-bit integer, dropping any fractional part toward zero.",
     Keywords = "cast, convert, number type")]
 public sealed class ToUInt : ValueNode

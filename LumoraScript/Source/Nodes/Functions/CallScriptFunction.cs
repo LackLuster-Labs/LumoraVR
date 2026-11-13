@@ -3,11 +3,8 @@
 
 namespace Lumora.Script;
 
-// Calls a Function of another script, one on target, by "function", its name, with the ports "sig" spells
-// (see FunctionSignature), which have to be that Function's own. Only scripts of the same author running on
-// the same machine answer. Like any await, flow carries on through next at once: the Function runs in the
-// other script's own turn, as that script, and returned runs as a call of its own with what it gave back on
-// the outputs, or failed with the reason it could not. -xlinka
+// named by "function", ports per "sig" which is FunctionSignature, have to match. this machines copy only
+// next runs at once, the Function runs in the other scripts turn. returned runs as a separate call -xlinka
 [Node("Flow/Functions/Call Script Function", Capability.Events, Description = "Calls a named function on another script. The configured inputs and outputs must match that function.")]
 public sealed class CallScriptFunction : ScriptNode
 {

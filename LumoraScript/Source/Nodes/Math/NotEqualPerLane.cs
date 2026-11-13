@@ -5,7 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Each lane of a against the same lane of b, one flag per lane. A NaN lane is true, even against NaN.
+// a NaN lane is true, even against NaN
 [Node("Logic/Comparison/Per Component/Not Equal", Description = "Each lane of a against the same lane of b, one flag per lane.",
     Keywords = "per component, per lane, componentwise, vector compare")]
 public sealed class NotEqualPerLane : ValueNode

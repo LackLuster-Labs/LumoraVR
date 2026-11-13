@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// Every value times scale, plus offset.
 [Node("Data/Lists/Math/Scale List", Description = "Every value times scale, plus offset.",
     Keywords = "multiply list, gain, offset, map")]
 public sealed class ScaleList : ReadNode

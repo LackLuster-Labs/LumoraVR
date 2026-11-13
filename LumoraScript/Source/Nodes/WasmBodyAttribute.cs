@@ -5,10 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// Inlines an overload as a short run of WebAssembly that a static method of the node class writes, for work
-// one instruction per lane cannot say: a length, a product of two rotations, a vector scaled by a number.
-// The named method takes a WasmBodyWriter. The C# body stays the oracle a test compares the run against, so
-// the run does the same sums in the same order and comes out bit for bit the same.
+// named method takes a WasmBodyWriter. the run has to match the C# body bit for bit, same sums same order
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
 public sealed class WasmBodyAttribute : Attribute
 {

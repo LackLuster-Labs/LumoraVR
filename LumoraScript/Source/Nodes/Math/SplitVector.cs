@@ -82,7 +82,7 @@ public sealed class SplitVector : ValueNode
         w = vector.w;
     }
 
-    // Lane by lane out to its own output; a flag lane as 0 or 1, as the body's bool comes out.
+    // each lane to its own output, a flag lane as 0 or 1 like the body's bool
     private static void Lanes(WasmBodyWriter w, int lanes, bool flags)
     {
         for (int lane = 0; lane < lanes; lane++)

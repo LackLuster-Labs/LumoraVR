@@ -5,7 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The same direction at length one. A zero vector stays zero.
+// a zero vector stays zero
 [Node("Math/Vectors/Normalize", Description = "Keeps a vector's direction while making its length 1. A zero vector has no direction to keep.",
     Keywords = "normalized, unit vector, direction")]
 public sealed class Normalize : ValueNode

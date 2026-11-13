@@ -5,9 +5,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Red, green, blue and alpha each random, from 0 up to but not including 1.
-[Node("Math/Random/Colors/Random RGBA", Description = "Red, green, blue and alpha each random, from 0 up to but not including 1.",
-    Keywords = "random color, random colour")]
+[Node("Math/Random/Colors/Random RGBA", Description = "Red, green, blue and alpha each random, from 0 up to but not including 1. Retired: use Random Value on a colour with min alpha set to 0.",
+    Hidden = true)]
 public sealed class RandomRgba : ReadNode
 {
     [return: Port("color")]

@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// Control flow. Build declares the ports and picks one of the shapes FlowBuilder offers; the registry
-// runs it once at startup and the compiler lowers the shape.
+// Build declares ports and picks one FlowBuilder shape. the registry runs it once at startup, the compiler lowers the shape
 public abstract class FlowNode : ScriptNode
 {
     public abstract void Build(FlowBuilder f);

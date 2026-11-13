@@ -5,8 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// A date from its parts, marked UTC or local. A part out of range holds at the nearer end, the day at
-// the last of its month, so 31 February 2024 is the 29th.
+// out of range parts clamp, the day to the last of its month, so 31 February 2024 is the 29th
 [Node("Time/Dates/Construct Date", Description = "A date from its parts, marked UTC or local.",
     Keywords = "make date, create date, datetime, new date")]
 public sealed class ConstructDate : ValueNode

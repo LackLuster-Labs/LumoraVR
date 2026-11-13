@@ -5,8 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// The UTC date so many whole milliseconds after 1 January 1970. Past the first or last date there is it
-// holds at that end.
+// clamps at the first and last DateTime
 [Node("Time/Dates/From Unix Milliseconds", Description = "The UTC date so many whole milliseconds after 1 January 1970.")]
 public sealed class DateFromUnixMilliseconds : ValueNode
 {

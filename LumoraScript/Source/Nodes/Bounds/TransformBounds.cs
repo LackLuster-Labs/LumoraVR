@@ -5,9 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The box around this one after the matrix moves, turns and scales it: exactly the box around its eight
-// corners carried through. The matrix is read as a transform; a projective bottom row is not used. An
-// empty box stays empty.
+// matrix is read as an affine transform, a projective bottom row is ignored. an empty box stays empty
 [Node("Math/Bounds/Transform Bounds", Description = "The box around this one after the matrix moves, turns and scales it: exactly the box around its eight corners carried through.",
     Keywords = "bounding box, aabb, box")]
 public sealed class TransformBounds : ValueNode

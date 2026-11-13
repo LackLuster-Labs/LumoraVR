@@ -6,10 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Where a ray from origin along direction first reaches the edge of a rect: on the way in from outside,
-// or on the way out when it starts inside, so a ray from a rect's middle finds where its border lies in
-// that direction. distance is how far along the ray. A rect of negative size spans the same ground as
-// its flipped self. No hit, or a zero direction, reads zeros.
 [Node("Math/Geometry 2D/Ray Rect Intersection", Description = "Finds where a 2D ray first reaches a rectangle's edge, entering from outside or leaving from inside.")]
 public sealed class RayRectIntersection : ValueNode
 {
@@ -34,7 +30,7 @@ public sealed class RayRectIntersection : ValueNode
         hit = true;
     }
 
-    // Narrows the stretch of the ray between the two lines an axis bounds; false once nothing is left.
+    // clips the ray's near/far range to one axis slab, false once the range is empty
     private static bool Slab(float origin, float direction, float edgeA, float edgeB, ref float near, ref float far)
     {
         float min = MathF.Min(edgeA, edgeB), max = MathF.Max(edgeA, edgeB);

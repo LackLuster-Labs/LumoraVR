@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-[Node("Color/Lerp Color", Description = "Blends between two colours using a blend amount, with 0 giving the first and 1 the second.",
-    Keywords = "mix, blend colors, gradient, interpolate")]
+[Node("Color/Lerp Color", Hidden = true, Description = "Retired: use Lerp, which blends colours the same way. Blends between two colours using a blend amount, with 0 giving the first and 1 the second; left unset, the ends here are black and white.")]
 public sealed class LerpColor : ValueNode
 {
     [return: Port("color")]

@@ -6,13 +6,11 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Where a spin has turned to after seconds while drag slows it, and the spin left by then. The angular
-// velocity points along the axis it spins about, its length the speed in degrees a second, the way Angular
-// Velocity Turn reads it. Drag slows it in proportion to its speed: at a drag of 1 a second leaves e^-1,
-// about 37%, of it, so the spin fades rather than stops. No drag spins on steadily. The turn is taken about
-// the one axis, not read as angles about x, y and z.
-[Node("Math/Physics/Spin Rotation", Description = "Where a spin has turned to after seconds while drag slows it, and the spin left by then.",
-    Keywords = "torque, angular drag, spin down")]
+// angular velocity is the spin axis by the right-hand rule, length in degrees/s
+// unwired drag is 0, a steady spin. zero spin or zero time turns nothing, negative time turns back -xlinka
+[FormerName("AngularVelocityTurn", Values = "drag=0")]
+[Node("Math/Physics/Spin Rotation", Description = "Where a spin has turned to after seconds while drag slows it, and the spin left by then. With no drag it is how far a steady spin turns.",
+    Keywords = "torque, angular drag, spin down, delta rotation, spin, rotation per second")]
 public sealed class SpinRotation : ValueNode
 {
     [return: Port("rotation")]

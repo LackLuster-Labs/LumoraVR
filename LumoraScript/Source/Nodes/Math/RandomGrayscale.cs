@@ -5,9 +5,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// One random level, from 0 up to but not including 1, in red, green and blue; alpha 1.
-[Node("Math/Random/Colors/Random Grayscale", Description = "One random level, from 0 up to but not including 1, in red, green and blue; alpha 1.",
-    Keywords = "random color, random colour, random grey, random gray")]
+[Node("Math/Random/Colors/Random Grayscale", Description = "One random level, from 0 up to but not including 1, in red, green and blue; alpha 1. Retired: Random Lerp on a colour does this as it comes, black to white.",
+    Hidden = true)]
 public sealed class RandomGrayscale : ReadNode
 {
     [return: Port("color")]

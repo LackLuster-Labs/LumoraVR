@@ -5,8 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// Rounds to the nearest half, ties to even. A value that rounds past the largest half, 65504, is
-// infinity, the same as To Float gives for a double too big for a float, and NaN stays NaN.
+// past the largest half, 65504, gives infinity like To Float for a too-big double. NaN stays NaN
 [Node("Math/Conversion/To Half", Description = "Rounds to the nearest half, ties to even.",
     Keywords = "cast, convert, number type")]
 public sealed class ToHalf : ValueNode

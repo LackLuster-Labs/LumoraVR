@@ -3,13 +3,12 @@
 
 namespace Lumora.Script;
 
-// Lets flow through the first time it arrives after the script starts; after that the chain ends here.
-// A script restarted starts again; one swapped for an edited graph remembers, as long as this node is
-// still in it.
-[Node("Flow/Once", Description = "Lets flow through the first time it arrives after the script starts; after that the chain ends here.",
-    Keywords = "first time, only once, one time, single")]
+// a restarted script re-arms, a graph swap remembers while this node is still in it
+// "in" keeps its name so graphs saved before the reset port still open. Once (SyncedOnce) is the shared one -xlinka
+[Node("Flow/Local Once", Description = "Lets flow through the first time it arrives on this machine; after that the chain ends here. Flow into reset lets the next arrival through again.",
+    Keywords = "first time, only once, one time, single, reset, re-arm, rearm, per machine, local once")]
 public sealed class Once : FlowNode
 {
     public override void Build(FlowBuilder f)
-        => f.Once(f.Out("next"));
+        => f.Once(f.In("in"), f.In("reset"), f.Out("next"));
 }

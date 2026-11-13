@@ -3,11 +3,7 @@
 
 namespace Lumora.Script;
 
-// The object with the value a path leads to set, making what is missing on the way: an object for a name,
-// an array for index 0, and an index one past the end appends. ok is false, and the object as it was, when
-// the path is not one or would have to go through a value of the wrong kind. No object starts from an
-// empty one.
-[Node("Data/JSON/Paths/Set Path", Description = "Returns JSON with a value changed at the given path, creating missing objects or array entries where possible.")]
+[Node("Data/JSON/Paths/Set Path", Description = "Returns JSON with a value changed at the given path, creating missing objects or array entries where possible. ok is false, and the JSON as it was, when it cannot, nesting past the 64 levels JSON holds included.")]
 public sealed class JsonSetPath<T> : ReadNode
 {
     public static bool IsValidGenericType => ScriptJsonConvert.Carries(typeof(T));
@@ -18,7 +14,14 @@ public sealed class JsonSetPath<T> : ReadNode
         ok = false;
         if (!ScriptJsonPath.TryParse(path, out var parsed, out _) || parsed.Steps.Count == 0)
             return start;
-        ok = parsed.TrySet(ctx.Collections, start, ScriptJsonConvert.From(ctx.Collections, value), out var result);
-        return result;
+        try
+        {
+            ok = parsed.TrySet(ctx.Collections, start, ScriptJsonConvert.From(ctx.Collections, value), out var result);
+            return result;
+        }
+        catch (ScriptJsonTooDeepException)
+        {
+            return start;
+        }
     }
 }

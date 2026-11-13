@@ -5,7 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Hue goes round 0 to 1; saturation, brightness and alpha 0 to 1.
+// hue wraps 0..1, saturation, brightness and alpha 0..1
 [Node("Color/Conversion/From HSV", Description = "Builds a colour from hue, saturation and brightness, plus alpha.",
     Keywords = "hue, rainbow, color wheel, convert to color")]
 public sealed class FromHsv : ValueNode

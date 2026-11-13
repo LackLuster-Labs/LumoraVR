@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// Adds key with this value only when the dictionary does not have it yet; added is false, and the value
-// already there stays, when it does. A key that holds nothing fails, as no dictionary does.
+// a null key fails, same as no dictionary
 [Node("Data/Dictionaries/Add Key", Description = "Adds key with this value only when the dictionary does not have it yet; added is false, and the value already there stays, when it does.",
     Keywords = "insert, put if absent, map, hashmap, key value")]
 public sealed class DictAddKey<TKey, TValue> : ActionNode where TKey : notnull

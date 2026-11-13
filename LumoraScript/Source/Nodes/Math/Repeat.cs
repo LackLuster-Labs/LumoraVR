@@ -5,10 +5,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Wraps value into 0 up to length, the way an angle wraps into a turn: 370 by 360 is 10, and -10 is 350 where
-// Remainder would keep -10. The answer is never length itself. Length defaults to 1, which keeps what is past
-// the whole number below, so -0.25 gives 0.75. A length of 0 gives 0, and one below 0 wraps into length up
-// to 0. Vectors and colors go lane by lane; a number for length serves every lane.
 [Node("Math/Shaping/Repeat", Description = "Wraps value into 0 up to length, the way an angle wraps into a turn: 370 by 360 is 10, and -10 is 350 where Remainder would keep -10.",
     Keywords = "wrap, loop, cycle, modulo")]
 public sealed class Repeat : ValueNode
@@ -38,8 +34,7 @@ public sealed class Repeat : ValueNode
         return wrapped == length ? 0d : wrapped;
     }
 
-    // A length of -1 wraps everything to 0, and is kept from the remainder, which the smallest int over -1
-    // would overflow.
+    // length -1 wraps everything to 0 and skips the remainder, int.MinValue % -1 would overflow
     public static int Run(int value, int length = 1)
     {
         if (length == 0 || length == -1)

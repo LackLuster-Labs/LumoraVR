@@ -6,9 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Unclamped: t outside 0 to 1 carries on past the ends.
 [Node("Math/Interpolation/Lerp", Description = "Blends from the first value at 0 to the second at 1. Amounts outside that range extend past the endpoints.",
-    Keywords = "blend, mix, interpolate, linear")]
+    Keywords = "blend, mix, interpolate, linear, blend colors, gradient")]
 public sealed class Lerp : ValueNode
 {
     public static float Run(float a, float b, float t) => a + (b - a) * t;
@@ -19,9 +18,8 @@ public sealed class Lerp : ValueNode
     public static color Run(color a, color b, float t) => a + (b - a) * t;
     public static colorHDR Run(colorHDR a, colorHDR b, float t) => a + (b - a) * t;
 
-    // Whole numbers land on the nearest one, halves on the even neighbour, and hold at the ends of the
-    // type; dates and spans move by whole ticks and hold at the first and last there are. A t that is not
-    // a number stays at a.
+    // ints round to nearest, halves to even, clamped to the type. dates and spans move by whole ticks and clamp
+    // NaN t stays at a
     public static int Run(int a, int b, float t) => (int)Int128.Clamp(Whole(a, b, t), int.MinValue, int.MaxValue);
     public static long Run(long a, long b, float t) => (long)Int128.Clamp(Whole(a, b, t), long.MinValue, long.MaxValue);
     public static int2 Run(int2 a, int2 b, float t) => new(Run(a.x, b.x, t), Run(a.y, b.y, t));
@@ -39,11 +37,10 @@ public sealed class Lerp : ValueNode
     public static float4x4 Run(float4x4 a, float4x4 b, float t)
         => new(Run(a.c0, b.c0, t), Run(a.c1, b.c1, t), Run(a.c2, b.c2, t), Run(a.c3, b.c3, t));
 
-    // A rotation blends the shorter way round at an even rate, as Slerp does, and always at length one.
+    // shorter way round at an even rate like Slerp, always unit length
     public static floatQ Run(floatQ a, floatQ b, float t) => SphericalBlend.Rotations(a, b, t);
 
-    // Worked from the nearer end, so t of 0 and 1 land exactly on a and b however far apart they are, and
-    // rounded on the whole result rather than the step.
+    // from the nearer end so t of 0 and 1 land exactly on a and b, rounded on the whole result not the step
     private static Int128 Whole(long a, long b, float t)
     {
         if (float.IsNaN(t))

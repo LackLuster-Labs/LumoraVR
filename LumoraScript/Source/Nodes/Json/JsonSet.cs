@@ -3,18 +3,27 @@
 
 namespace Lumora.Script;
 
-// The object with key set to value: a key it has keeps its place, a new one goes on the end. The object
-// given is not changed. No object starts from an empty one, and no key gives the object back as it was.
-// A list or dictionary goes in as it is now, as an array or an object.
-[Node("Data/JSON/Objects/Set", Description = "The object with key set to value: a key it has keeps its place, a new one goes on the end.",
+[Node("Data/JSON/Objects/Set", Description = "The object with key set to value: a key it has keeps its place, a new one goes on the end. ok is false, and the object as it was, with no key or when that would nest past the 64 levels JSON holds.",
     Keywords = "write key, property, field, put")]
 public sealed class JsonSet<T> : ReadNode
 {
     public static bool IsValidGenericType => ScriptJsonConvert.Carries(typeof(T));
 
-    public static ScriptJsonObject Run(ScriptContextBase ctx, ScriptJsonObject? @object, string? key, T value)
+    public static ScriptJsonObject Run(ScriptContextBase ctx, ScriptJsonObject? @object, string? key, T value, out bool ok)
     {
         var start = @object ?? ScriptJsonObject.Empty;
-        return key == null ? start : start.Set(ctx.Collections, key, ScriptJsonConvert.From(ctx.Collections, value));
+        ok = false;
+        if (key == null)
+            return start;
+        try
+        {
+            var result = start.Set(ctx.Collections, key, ScriptJsonConvert.From(ctx.Collections, value));
+            ok = true;
+            return result;
+        }
+        catch (ScriptJsonTooDeepException)
+        {
+            return start;
+        }
     }
 }
