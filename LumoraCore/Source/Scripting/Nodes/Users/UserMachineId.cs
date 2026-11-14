@@ -8,11 +8,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The machine a user is on, as a key that stays the same for that machine all through this session, so a
-// guest with no account id can still be told apart, and known again after a rejoin. It is the machine's id
-// mixed with the session's, never the id itself: the same machine reads differently in another session, so
-// nothing can follow a guest from session to session by it. The same on every machine in the session; empty
-// for a user the script cannot see. -xlinka
+// machine id mixed with the session id, never raw, so it cant follow a guest from session to session -xlinka
 [Node("Users/Info/Machine ID", Capability.UsersRead, Description = "The machine a user is on, as a key that stays the same for that machine all through this session, so a guest with no account id can still be told apart, and known again after a rejoin.",
     Keywords = "device id, guest id, machine key")]
 public sealed class UserMachineId : ReadNode
@@ -25,7 +21,6 @@ public sealed class UserMachineId : ReadNode
         return KeyFor(ctx.World, machine);
     }
 
-    // A machine's key in this world's session, for anyone holding its id: a join check sees the same one.
     internal static string KeyFor(World world, string machine)
     {
         if (string.IsNullOrEmpty(machine))
