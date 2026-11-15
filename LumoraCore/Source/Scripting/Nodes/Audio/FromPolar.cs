@@ -6,9 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Bins given as a magnitude and a phase in radians, the way FFT gives them, back as real and imaginary parts,
-// the way Inverse FFT takes them: so a spectrum can be shaped by its magnitudes and turned back into samples.
-// Pair by pair, as long as the shorter list.
+// phase in radians, pairs up to the shorter list
 [Node("Audio/Signal Processing/From Polar", Description = "Converts frequency magnitudes and phases into real and imaginary parts for an inverse FFT.")]
 public sealed class FromPolar : ReadNode
 {

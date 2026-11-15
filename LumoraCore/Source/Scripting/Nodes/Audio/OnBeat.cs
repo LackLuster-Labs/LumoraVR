@@ -7,12 +7,12 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// An Audio Analyzer on the slot bound as source heard an onset: a drum hit, a note starting, a clap. With
-// nothing bound, the analyser on the script's own slot. Heard where the script runs, from that machine's analyser,
-// and from one added to the slot after the script started.
-[Node("Audio/Analysis/On Beat", Description = "An Audio Analyzer on the slot bound as source heard an onset: a drum hit, a note starting, a clap.",
+// fires where the script runs, from that machine's analyser, including one added after the script started
+// a slot with only an output or a sound gets a local analyser of its own, dropped once a real one turns up -xlinka
+[Node("Audio/Analysis/On Beat", Description = "An Audio Analyzer on the slot bound as source heard an onset: a drum hit, a note starting, a clap. A slot with an audio output or a sound on it and no analyser is listened to directly. Gives how far the onset cleared the threshold, the tempo and how sure it is of it.",
     Keywords = "beat detection, onset, kick, drum hit, rhythm")]
 [SourcedEvent]
+[FormerName("OnAudioBeat")]
 public sealed class OnBeat : EventNode<AudioBeat>
 {
     public static void Listen(EventHearing<AudioBeat> hearing)
@@ -20,19 +20,39 @@ public sealed class OnBeat : EventNode<AudioBeat>
         if (hearing.Slot is not { IsDestroyed: false } slot)
             return;
         AudioAnalyzer? heard = null;
+        Slot? listening = null;
         Action<AudioAnalyzer, float> beat = (analyzer, strength) => hearing.Raise(new AudioBeat(strength, analyzer.Tempo, analyzer.TempoConfidence));
-        void Hear()
+        void Drop()
         {
-            if (heard is { IsDestroyed: false } || slot.IsDestroyed || slot.GetComponent<AudioAnalyzer>() is not { IsDestroyed: false } analyzer)
-                return;
             if (heard != null)
                 heard.Beat -= beat;
-            heard = analyzer;
-            analyzer.Beat += beat;
+            heard = null;
+            if (listening is { IsDestroyed: false })
+                listening.Destroy();
+            listening = null;
+        }
+        void Hear()
+        {
+            if (slot.IsDestroyed || (heard is { IsDestroyed: false } && listening == null))
+                return;
+            if (slot.GetComponent<AudioAnalyzer>() is { IsDestroyed: false } analyzer)
+            {
+                Drop();
+                heard = analyzer;
+                analyzer.Beat += beat;
+                return;
+            }
+            if (heard is { IsDestroyed: false } || Sound(slot) is not { } sound || hearing.Home is not { IsDestroyed: false } home)
+                return;
+            Drop();
+            listening = home.AddLocalSlot("Beat Analysis");
+            heard = listening.AttachComponent<AudioAnalyzer>();
+            heard.Source.Target = sound;
+            heard.Beat += beat;
         }
         Action<Slot, Component> added = (_, component) =>
         {
-            if (component is AudioAnalyzer)
+            if (component is AudioAnalyzer or AudioOutput or IWorldAudioDataSource)
                 Hear();
         };
         slot.OnComponentAdded += added;
@@ -40,8 +60,12 @@ public sealed class OnBeat : EventNode<AudioBeat>
         hearing.Until(() =>
         {
             slot.OnComponentAdded -= added;
-            if (heard != null)
-                heard.Beat -= beat;
+            Drop();
         });
     }
+
+    // the output first, the analyser taps an output either way -xlinka
+    private static Component? Sound(Slot slot)
+        => slot.GetComponent<AudioOutput>() is { IsDestroyed: false } output ? output
+            : slot.GetComponent<Component>(c => c is IWorldAudioDataSource && !c.IsDestroyed);
 }

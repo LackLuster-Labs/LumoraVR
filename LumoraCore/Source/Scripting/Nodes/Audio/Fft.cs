@@ -7,12 +7,6 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The Fourier transform of a list of samples, bin by bin: the real and imaginary parts, and the same as a
-// magnitude and a phase in radians. Bin k is the sum of sample n times e^(-2 pi i n k / length), unscaled, over
-// the samples exactly as given, nothing padded. That is length / 2 + 1 bins, from 0 Hz up to half the rate the
-// samples were taken at, bin k sitting at k times rate / length. With full on it is all length bins, the upper
-// half the mirror of the lower. A window shapes the samples first; Rectangular leaves them as they are. Inverse
-// FFT takes real and imaginary back to the samples. Up to 65536 samples; one that is not a number counts as 0.
 [Node("Audio/Signal Processing/FFT", Description = "The Fourier transform of a list of samples, bin by bin: the real and imaginary parts, and the same as a magnitude and a phase in radians.",
     Keywords = "fourier, fast fourier transform, frequency domain")]
 public sealed class Fft : ReadNode
@@ -47,7 +41,7 @@ public sealed class Fft : ReadNode
         int bins = full ? count : fft.BinCount;
         for (int k = 0; k < bins; k++)
         {
-            // Past the half a real signal's spectrum is the lower half mirrored and conjugated.
+            // past the half, a real signal's spectrum is the lower half mirrored and conjugated
             bool mirrored = k >= fft.BinCount;
             float r = mirrored ? re[count - k] : re[k];
             float i = mirrored ? -im[count - k] : im[k];

@@ -8,11 +8,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Scripting;
 
-// What the asset nodes read: the asset a provider the script can see has loaded on this machine.
-// Pixels are this machine's copy, rows from the top, each mip level half the size of the one before. A
-// loaded picture hands its pixels to the renderer and keeps none, so the first read decodes them again
-// from its file off the world thread and reads as nothing until they land; reads after that find them
-// while the script keeps reading. A level has to match its size to be read at all. -xlinka
+// decode pixels off the world thread on first read; reads return nothing until decoding finishes - xlinka
 internal static class ScriptAssets
 {
     public static TextureAsset? Texture(ScriptContext ctx, IAssetProvider<TextureAsset>? provider)
@@ -59,7 +55,7 @@ internal static class ScriptAssets
         public int Width { get; }
         public int Height { get; }
 
-        // Half floats rather than bytes.
+        // half floats, not bytes
         public bool Half { get; }
 
         public color Texel(int x, int y)
@@ -73,7 +69,7 @@ internal static class ScriptAssets
             return new color(_bytes[index] / 255f, _bytes[index + 1] / 255f, _bytes[index + 2] / 255f, _bytes[index + 3] / 255f);
         }
 
-        // Blended from the four texels round uv, with texel centres at half steps.
+        // bilinear from the four texels round uv, texel centres at half steps
         public color Sample(float2 uv, TextureWrapMode wrap)
         {
             double x = Wrapped(uv.x, wrap) * Width - 0.5;
@@ -87,7 +83,7 @@ internal static class ScriptAssets
             return color.Lerp(top, bottom, down);
         }
 
-        // Brought into the span each wrap repeats over, so no coordinate is too big to count in texels.
+        // wrapped into one repeat span so a huge coordinate still counts in texels
         private static double Wrapped(float t, TextureWrapMode wrap) => wrap switch
         {
             TextureWrapMode.Repeat => t - System.Math.Floor(t),
@@ -103,6 +99,8 @@ internal static class ScriptAssets
                     return Texel(Repeat(x, Width), Repeat(y, Height));
                 case TextureWrapMode.Mirror:
                     return Texel(Mirror(x, Width), Mirror(y, Height));
+                case TextureWrapMode.MirrorOnce:
+                    return Texel(MirrorOnce(x, Width), MirrorOnce(y, Height));
                 case TextureWrapMode.ClampToBorder:
                     return x < 0 || y < 0 || x >= Width || y >= Height ? default : Texel(x, y);
                 default:
@@ -115,6 +113,9 @@ internal static class ScriptAssets
             int wrapped = value % size;
             return wrapped < 0 ? wrapped + size : wrapped;
         }
+
+        private static int MirrorOnce(int value, int size)
+            => System.Math.Clamp(value < 0 ? -1 - value : value, 0, size - 1);
 
         private static int Mirror(int value, int size)
         {

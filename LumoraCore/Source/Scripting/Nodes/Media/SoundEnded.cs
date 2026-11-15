@@ -3,5 +3,5 @@
 
 namespace Lumora.Core.Scripting;
 
-// How a sound played once ended: nothing in error when it played through, else why it did not play.
+// Error empty when it played through, else why it didn't play
 public readonly record struct SoundEnded(string Error);

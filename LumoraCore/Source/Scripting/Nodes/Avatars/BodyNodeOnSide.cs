@@ -6,8 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The same body node on the side asked for: LeftHand on Right is RightHand, RightHand on Left is LeftHand.
-// A node down the middle has no side and comes back as it is, and so does any node when the side is None.
 [Node("Avatars/Body Nodes/On Side", Description = "The same body node on the side asked for: LeftHand on Right is RightHand, RightHand on Left is LeftHand.",
     Keywords = "mirror body node, flip side, swap left right")]
 public sealed class BodyNodeOnSide : ValueNode

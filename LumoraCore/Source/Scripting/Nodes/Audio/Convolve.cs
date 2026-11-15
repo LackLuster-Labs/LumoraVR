@@ -6,10 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Every value of a spread out by the shape of b and added up, a.Count + b.Count - 1 values long: samples run
-// through an impulse response, a filter's taps, an echo. Worked out through FFTs, so long lists cost little
-// more than short ones. Up to 65536 values each; one that is not a number counts as 0. An empty list, or none,
-// gives none.
 [Node("Audio/Signal Processing/Convolve", Description = "Every value of a spread out by the shape of b and added up, a.Count + b.Count - 1 values long: samples run through an impulse response, a filter's taps, an echo.",
     Keywords = "convolution, impulse response, fir filter")]
 public sealed class Convolve : ReadNode

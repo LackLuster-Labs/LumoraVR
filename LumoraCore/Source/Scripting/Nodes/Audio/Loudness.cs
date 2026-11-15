@@ -6,10 +6,9 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// How loud an analyser hears its output. RMS and peak are amplitudes over the last 50 ms (a full-scale sine
-// reads 0.707 and 1); momentary, short-term and integrated are EBU R128 loudness in LUFS over 400 ms, 3 s
-// and everything since the analyser started, minus infinity for silence. An analyser the script cannot see
-// hears silence.
+// RMS, peak = amplitude over 50 ms, full-scale sine 0.707 and 1. momentary, short-term, integrated = EBU R128 LUFS
+// over 400 ms, 3 s, since start
+// -infinity for silence. an analyser out of the scripts view reads silence
 [Node("Audio/Analysis/Loudness", Capability.WorldRead, Description = "How loud an analyser hears its output.",
     Keywords = "volume, level, how loud, rms, peak, lufs, meter, amplitude")]
 public sealed class Loudness : ReadNode

@@ -6,8 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The bone for a body node in the avatar a user wears, else the slot tracking moves for it (Users/Tracked
-// Slot) when the avatar has no such bone. Null when the user has neither.
+// null when the user has neither
 [Node("Avatars/Bone Slot", Capability.UsersRead, Description = "The bone for a body node in the avatar a user wears, else the slot tracking moves for it (Users/Tracked Slot) when the avatar has no such bone.",
     Keywords = "get bone, avatar bone, head bone, hand bone")]
 public sealed class UserBoneSlot : ReadNode

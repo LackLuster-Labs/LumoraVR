@@ -5,11 +5,10 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// This machine's headset: whether a VR runtime is running, whether the headset is being worn and showing
-// this app (the runtime takes that away when it comes off or its own menu covers the view), and its battery
-// 0 to 1, or -1 where the runtime does not say.
-[Node("Input/Headset/Headset", Capability.Input, Description = "Reads whether VR is running, whether the headset is active, and its battery level when available.",
-    Keywords = "vr mode, hmd, headset worn")]
+// worn clears when the headset comes off or the runtime menu covers the view. battery -1 if unreported
+[Node("Input/Headset/Headset", Capability.Input, Description = "Reads whether the person here is in VR rather than at a desktop, whether the headset is active, and its battery level when available.",
+    Keywords = "vr mode, hmd, headset worn, desktop mode, headset, is vr")]
+[FormerName("InVR")]
 public sealed class HeadsetState : ReadNode
 {
     [return: Port("vr")]

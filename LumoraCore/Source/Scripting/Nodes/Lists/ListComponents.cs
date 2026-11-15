@@ -5,8 +5,6 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The components on slot in their order, as a new list: every one the inspector lists, or with a type only those
-// going by that name, as Find Component reads it. Later changes to the slot do not reach the list.
 [Node("World/Components/Components", Capability.WorldRead, Description = "The components on slot in their order, as a new list: every one the inspector lists, or with a type only those going by that name, as Find Component reads it.",
     Keywords = "list components, all components")]
 public sealed class ListComponents : ReadNode

@@ -6,11 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Sits a user in a seat, the way touching it would. Says whether they sat: a seat that is taken, one they may not
-// use, or anyone else is a no. Each of those fails as well, except anyone else for a Local script, whose copy on
-// that person's machine sits them. A Shared script sits anyone, a person's only its author, on that user's own
-// machine, which sits them through the seat's own rules; sat then says the seat would take them and the ask went.
-[Node("Interaction/Seats/Sit In Seat", Capability.UsersAffect, Description = "Sits a user in a seat, the way touching it would. A Shared script reaches anyone, on their own machine.",
+[Node("Interaction/Seats/Sit In Seat", Capability.UsersAffect, Description = "Sits a user in a seat, the way touching it would. From the host this reaches anyone, on their own machine.",
     Keywords = "sit, seat user, enter vehicle, ride")]
 public sealed class SitInSeat : ActionNode
 {

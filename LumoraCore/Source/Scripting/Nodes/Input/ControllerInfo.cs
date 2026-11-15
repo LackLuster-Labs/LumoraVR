@@ -1,36 +1,26 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using Lumora.Core.Input;
 using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// What one of this machine's VR controllers is, the right unless right is off: whether one is there with VR
-// running, whether it is tracked, the interaction profile the VR runtime bound it to (a path naming its kind
-// of hardware, empty while nothing is bound), its battery 0 to 1 or -1 where the runtime does not say, and
-// whether it has face buttons and a grip force sensor.
-[Node("Input/Controllers/Controller Info", Capability.Input, Description = "Reads a VR controller's availability, tracking, device profile, battery and supported controls.")]
+[Node("Input/Controllers/Controller Info", Capability.Input,
+    Description = "A VR controller's availability, tracking, device profile, battery and supported controls. User unwired reads this machine's, so in a flow on the host, the host's. Wire User to read that person's from any machine.")]
 public sealed class ControllerInfo : ReadNode
 {
     [return: Port("present")]
     public static bool Run(ScriptContext ctx, out bool tracked, out string profile, out float battery, out bool faceButtons,
-        out bool forceSensor, bool right = true)
+        out bool forceSensor, bool right = true, [TellsUnwired] User? user = null)
     {
-        tracked = false;
-        profile = string.Empty;
-        battery = -1f;
-        faceButtons = false;
-        forceSensor = false;
-        var input = ScriptInput.Of(ctx);
-        var controller = right ? input?.RightController : input?.LeftController;
-        if (input == null || !input.IsVRActive || controller == null || !controller.IsDeviceActive)
-            return false;
-        tracked = controller.IsTracked;
-        var driver = input.ActiveVRDriver;
-        profile = (right ? driver?.RightInteractionProfile : driver?.LeftInteractionProfile) ?? string.Empty;
-        battery = controller.BatteryLevel >= 0f && float.IsFinite(controller.BatteryLevel) ? System.Math.Min(controller.BatteryLevel, 1f) : -1f;
-        faceButtons = controller.HasFaceButtons;
-        forceSensor = controller.HasGripForce;
-        return true;
+        var seen = ScriptControllers.Read(ctx, user, right);
+        bool present = seen.Has(ControllerSample.Present);
+        tracked = seen.Has(ControllerSample.Tracked);
+        profile = present ? ScriptControllers.Profile(ctx, user, right) : string.Empty;
+        battery = seen.Battery;
+        faceButtons = seen.Has(ControllerSample.FaceButtons);
+        forceSensor = seen.Has(ControllerSample.ForceSensor);
+        return present;
     }
 }

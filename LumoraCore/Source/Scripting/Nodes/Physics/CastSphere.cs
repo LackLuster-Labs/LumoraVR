@@ -8,13 +8,9 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Sweeps a ball of radius metres from origin along direction, no further than range, and gives the
-// first collider it would touch. Triggers only when asked. Users only touches people instead, by the
-// bodies the searches find them by, and nothing else stops it; the slot it gives is the person's user
-// root. Ignore leaves out a slot and everything under it: the ball sweeps on past it, at most eight
-// sweeps, and each after the first counts as a ray.
 [Node("Physics/Queries/Sphere Cast", Capability.Physics, Description = "Sweeps a ball of radius metres from origin along direction, no further than range, and gives the first collider it would touch.",
     Keywords = "sweep, thick ray, ball cast")]
+[Evaluates(Evaluation.Held)]
 public sealed class CastSphere : ReadNode
 {
     [return: Port("hit")]

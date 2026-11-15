@@ -6,11 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Places a slot in world space by a matrix, decomposed into a world position, rotation and scale and
-// written as local ones exactly the way Set Position, Set Rotation and Set Scale write a world value.
-// All three are checked before any is written, so a refusal changes nothing. A matrix with shear or a
-// projective bottom row is placed by the parts Decompose reads from it. One that flattens an axis, or
-// holds a number that is not finite, is a fault, not a write.
 [Node("Transform/Matrices/Set World Matrix", Capability.WorldWrite, Description = "Places a slot in world space by a matrix, decomposed into a world position, rotation and scale and written as local ones exactly the way Set Position, Set Rotation and Set Scale write a world value.")]
 public sealed class SetSlotWorldMatrix : ActionNode
 {

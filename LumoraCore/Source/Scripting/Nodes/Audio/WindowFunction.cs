@@ -7,9 +7,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The values of a window shape over length samples. Periodic is the form to multiply samples by before a
-// transform; symmetric peaks at the middle. Beta is the Kaiser shape's, ignored by the others. Up to 65536
-// values; a length of 0 or less gives none.
+// Periodic is the form to multiply samples by before a transform, symmetric peaks at the middle
+// Beta only applies to Kaiser. up to 65536 values, length <= 0 gives none
 [Node("Audio/Signal Processing/Window", Description = "The values of a window shape over length samples.",
     Keywords = "hann, hamming, window function, taper")]
 public sealed class WindowFunction : ReadNode

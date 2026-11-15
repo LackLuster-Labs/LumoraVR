@@ -11,13 +11,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Where on a slot's mesh a world point lies, such as a ray's hit: the triangle nearest the point,
-// counted across the mesh's triangle parts in order, the part it belongs to (the material slot it is
-// drawn with), and the texture coordinate there, blended from the triangle's corners. The mesh is the
-// slot's mesh collider's, else its mesh renderer's, as the mesh is at rest; a skinned mesh bent by its
-// bones is not what this reads. The search looks at every triangle, so it costs what the mesh is. found is
-// false, and the rest zero, for a slot with no readable mesh; uv is zero on a mesh with no texture
-// coordinates.
+// reads the mesh at rest not as its bones bend it. every triangle gets searched so cost scales with the mesh
 [Node("Physics/Queries/Hit Mesh Point", Capability.Physics, Description = "Finds the mesh triangle nearest a world position and returns its material part and texture coordinates.",
     Keywords = "uv at hit, triangle index, texture coordinate, hit uv")]
 public sealed class HitMeshPoint : ReadNode
@@ -72,7 +66,7 @@ public sealed class HitMeshPoint : ReadNode
         return true;
     }
 
-    // The collider's mesh with the collider's offset, else the renderer's.
+    // mesh collider's mesh with its offset, else the renderer's mesh
     private static bool TryMesh(Slot slot, out PhosMesh mesh, out float3 offset)
     {
         foreach (var collider in slot.GetComponents<MeshCollider>())
@@ -105,7 +99,7 @@ public sealed class HitMeshPoint : ReadNode
         _ => null,
     };
 
-    // The point of triangle abc nearest p, as weights on a, b and c, and its squared distance from p.
+    // closest point on triangle abc to p as barycentric weights, plus its squared distance
     private static float3 Closest(float3 p, float3 a, float3 b, float3 c, out float distanceSquared)
     {
         var ab = b - a;

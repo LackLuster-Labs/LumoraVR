@@ -9,38 +9,76 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Plays a clip the script is bound to once at a point, then the sound removes itself. Everyone hears it
-// from a Shared script, only this machine from a Local one. A user's script needs the Spawn permission,
-// since the sound is a short-lived object in the world.
-//
-// Volume runs 0 to 1. Speed moves the pitch with it. Spatial blend runs from 0, heard the same everywhere,
-// to 1, placed in the room. Doppler is 0 for none and 1 as physics has it. It plays at full volume within
-// min distance and fades to silence at max distance. When too many sounds play at once the higher
-// priorities keep playing; 128 is every sound's default.
-//
-// The second form takes every setting a sound has: how it fades with distance, the volume group it counts
-// under, whether its distances grow and shrink with the object (local) or stay in world metres (global),
-// the scale they are held between (a max of 0 is no limit), whether it skips the listener's effects,
-// whether it is heard the same everywhere, and a parent it follows, with point in the parent's space. A
-// Shared script's parent is world content outside anyone's body; a Local one's is its own object or what it
-// made there.
-[Node("Media/Play One Shot", Capability.Audio, Description = "Plays a clip the script is bound to once at a point, then the sound removes itself.",
-    Keywords = "sound effect, sfx, play sound, one shot, play clip")]
+[Node("Media/Play One Shot", Capability.Audio, Description = "Plays a clip once, then the sound removes itself. It goes under the parent and follows it, or under the object these nodes stand on when nothing is wired there. The point is a world position, like the one Global Position gives; with no point it plays right on the parent. Local Only plays it on this machine alone.",
+    Keywords = "sound effect, sfx, play sound, one shot, play clip, local sound, root, play at slot, play at position, play at point")]
 public sealed class PlayOneShot : ActionNode
 {
+    // first four are the old forms with point measured from where the sound goes. saved cards keep that so nothing
+    // moves on them and new cards or form steps only ever get the world point ones below. parent sits in front of
+    // point on those so the saved sig tells them apart, a bit shit but the sig is all a save keeps -xlinka
+    [FormerForm]
     [return: Port("sound")]
     public static Slot? Run(ScriptContext ctx, IAssetProvider<AudioClip>? clip, float3 point, float volume = 1f, float speed = 1f,
-        float spatialBlend = 1f, float doppler = 0f, float minDistance = 1f, float maxDistance = 25f, int priority = 128)
+        float spatialBlend = 1f, float doppler = 0f, float minDistance = 1f, float maxDistance = ScriptSounds.DefaultReach, int priority = 128)
         => ScriptSounds.PlayOnce(ctx, clip, point,
-            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority));
+            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, Space: AudioDistanceSpace.Global));
 
+    [FormerForm]
     [return: Port("sound")]
-    public static Slot? Run(ScriptContext ctx, IAssetProvider<AudioClip>? clip, float3 point, float volume, float speed,
-        float spatialBlend, float doppler, float minDistance, float maxDistance, int priority,
+    public static Slot? Run(ScriptContext ctx, IAssetProvider<AudioClip>? clip, float3 point, float volume = 1f, float speed = 1f,
+        float spatialBlend = 1f, float doppler = 0f, float minDistance = 1f, float maxDistance = ScriptSounds.DefaultReach, int priority = 128,
         AudioRolloffCurve rolloff = AudioRolloffCurve.LogarithmicFadeOff, AudioTypeGroup group = AudioTypeGroup.SoundEffect,
-        AudioDistanceSpace distanceSpace = AudioDistanceSpace.Local, float minScale = 0f, float maxScale = 0f,
-        bool ignoreEffects = false, bool global = false, Slot? parent = null)
+        AudioDistanceSpace distanceSpace = AudioDistanceSpace.Global, float minScale = 0f, float maxScale = 0f,
+        bool ignoreEffects = false, bool global = false, [TellsUnwired] Slot? parent = null)
         => ScriptSounds.PlayOnce(ctx, clip, point,
             new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, rolloff, group,
-                distanceSpace, minScale, maxScale, ignoreEffects, global), parent);
+                distanceSpace, minScale, maxScale, ignoreEffects, global), parent, parent != null || !ctx.TookUnwired);
+
+    [FormerForm]
+    [return: Port("sound")]
+    public static Slot? Run(ScriptContext ctx, IAssetProvider<AudioClip>? clip, float3 point, float volume = 1f, float speed = 1f,
+        float spatialBlend = 1f, float doppler = 0f, float minDistance = 1f, float maxDistance = ScriptSounds.DefaultReach, int priority = 128,
+        AudioRolloffCurve rolloff = AudioRolloffCurve.LogarithmicFadeOff, AudioTypeGroup group = AudioTypeGroup.SoundEffect,
+        AudioDistanceSpace distanceSpace = AudioDistanceSpace.Global, float minScale = 0f, float maxScale = 0f,
+        bool ignoreEffects = false, bool global = false, [TellsUnwired] Slot? parent = null, bool localOnly = false)
+        => ScriptSounds.PlayOnce(ctx, clip, point,
+            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, rolloff, group,
+                distanceSpace, minScale, maxScale, ignoreEffects, global), parent, parent != null || !ctx.TookUnwired, localOnly);
+
+    [FormerForm]
+    [return: Port("sound")]
+    public static Slot? Run(ScriptContext ctx, IAssetProvider<AudioClip>? clip, float3 point, float volume = 1f, float speed = 1f,
+        float spatialBlend = 1f, float doppler = 0f, float minDistance = 1f, float maxDistance = ScriptSounds.DefaultReach, int priority = 128,
+        [TellsUnwired] Slot? parent = null)
+        => ScriptSounds.PlayOnce(ctx, clip, point,
+            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, Space: AudioDistanceSpace.Global),
+            parent, parent != null || !ctx.TookUnwired);
+
+    [Preferred]
+    [return: Port("sound")]
+    public static Slot? Run(ScriptContext ctx, IAssetProvider<AudioClip>? clip, [TellsUnwired] Slot? parent,
+        [TellsUnwired("on the parent")] float3 point, float volume = 1f, float speed = 1f, float spatialBlend = 1f, float doppler = 0f,
+        float minDistance = 1f, float maxDistance = ScriptSounds.DefaultReach, int priority = 128)
+    {
+        bool parentWired = !ctx.IsUnwired(nameof(parent));
+        bool pointGiven = !ctx.IsUnwired(nameof(point));
+        return ScriptSounds.PlayOnce(ctx, clip, pointGiven ? point : float3.Zero,
+            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, Space: AudioDistanceSpace.Global),
+            parent, parentWired, worldPoint: pointGiven);
+    }
+
+    [return: Port("sound")]
+    public static Slot? Run(ScriptContext ctx, IAssetProvider<AudioClip>? clip, [TellsUnwired] Slot? parent,
+        [TellsUnwired("on the parent")] float3 point, float volume = 1f, float speed = 1f, float spatialBlend = 1f, float doppler = 0f,
+        float minDistance = 1f, float maxDistance = ScriptSounds.DefaultReach, int priority = 128,
+        AudioRolloffCurve rolloff = AudioRolloffCurve.LogarithmicFadeOff, AudioTypeGroup group = AudioTypeGroup.SoundEffect,
+        AudioDistanceSpace distanceSpace = AudioDistanceSpace.Global, float minScale = 0f, float maxScale = 0f,
+        bool ignoreEffects = false, bool global = false, bool localOnly = false)
+    {
+        bool parentWired = !ctx.IsUnwired(nameof(parent));
+        bool pointGiven = !ctx.IsUnwired(nameof(point));
+        return ScriptSounds.PlayOnce(ctx, clip, pointGiven ? point : float3.Zero,
+            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, rolloff, group,
+                distanceSpace, minScale, maxScale, ignoreEffects, global), parent, parentWired, localOnly, pointGiven);
+    }
 }

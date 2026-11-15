@@ -8,20 +8,17 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Captures again every reflection probe under root that keeps what it captured (updated once, not every
-// frame), the way Rebake Probe does one: on every machine, each judged by the gate like a write to it. The
-// whole world when root is empty. With a tag only probes whose slot carries exactly that tag, and only active
-// and enabled ones unless hidden is on. rebaked says how many went and refused how many the gate turned
-// down. Each capture is six scene renders on every machine, so this is for after the room has changed.
-[Node("Rendering/Rebake Probes", Capability.WorldWrite, Description = "Captures again every reflection probe under root that keeps what it captured (updated once, not every frame), the way Rebake Probe does one: on every machine, each judged by the gate like a write to it.",
+[Node("Rendering/Rebake Probes", Capability.WorldWrite, Description = "Captures again every reflection probe under root that keeps what it captured (updated once, not every frame), the way a probe's Rebake button does one: on every machine, each judged by the gate like a write to it.",
     Keywords = "reflection, bake, refresh reflections, update probes")]
 public sealed class RebakeProbesUnder : ActionNode
 {
     [return: Port("rebaked")]
-    public static int Run(ScriptContext ctx, out int refused, Slot? root = null, string? tag = null, bool hidden = false)
+    public static int Run(ScriptContext ctx, out int refused, [TellsUnwired] Slot? root = null, string? tag = null, bool hidden = false)
     {
         refused = 0;
-        root ??= ctx.World.RootSlot;
+        // no wire means the whole world, a wired root that's gone doesn't
+        if (root == null && ctx.TookUnwired)
+            root = ctx.World.RootSlot;
         if (!ScriptReads.Reached(ctx, root, "root"))
             return 0;
         var probes = new List<ReflectionProbe>();

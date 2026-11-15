@@ -2,35 +2,48 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Core.Assets;
+using Lumora.Core.Audio;
 using Lumora.Core.Components.Audio;
 using Lumora.Core.Math;
 using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Plays a clip once at a point the way Play One Shot does and carries on through next at once. ended runs
-// once the clip has played through; failed when it does not load, when the sound goes before the clip has
-// played through (a one-shot lasts OneShotSound.MaxSeconds at most), or at once when the script cannot see
-// the clip, with error saying why. Watched on the machine the script runs on.
-[Node("Media/Play One Shot To End", Capability.Audio, Description = "Plays an audio clip once at a position and answers ended once it has played through, or failed when it does not load or is cut off first.",
-    Keywords = "wait, await, finished, ended, on end, done, sound effect")]
+[Node("Media/Play One Shot To End", Capability.Audio, Description = "Plays an audio clip once and answers ended once it has played through, or failed when it does not load or is cut off first. It goes under the parent and follows it, or under the object these nodes stand on when nothing is wired there. The point is a world position; with no point it plays right on the parent.",
+    Keywords = "wait, await, finished, ended, on end, done, sound effect, play at slot, play at position")]
 [Answers("ended", "failed")]
 public sealed class OneShotToEnd : AwaitNode<SoundEnded>
 {
+    // old form with point measured from the object the nodes stand on. first declared so saved cards with no sig
+    // still open on it -xlinka
+    [FormerForm]
     public static void Start(ScriptContext ctx, AwaitTicket<SoundEnded> ticket, IAssetProvider<AudioClip>? clip, float3 point,
         float volume = 1f, float speed = 1f, float spatialBlend = 1f, float doppler = 0f, float minDistance = 1f,
-        float maxDistance = 25f, int priority = 128)
+        float maxDistance = ScriptSounds.DefaultReach, int priority = 128)
+        => Play(ctx, ticket, clip, point, speed,
+            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, Space: AudioDistanceSpace.Global),
+            null, false, false);
+
+    [Preferred]
+    public static void Start(ScriptContext ctx, AwaitTicket<SoundEnded> ticket, IAssetProvider<AudioClip>? clip, [TellsUnwired] Slot? parent,
+        [TellsUnwired("on the parent")] float3 point, float volume = 1f, float speed = 1f, float spatialBlend = 1f, float doppler = 0f,
+        float minDistance = 1f, float maxDistance = ScriptSounds.DefaultReach, int priority = 128)
+    {
+        bool parentWired = !ctx.IsUnwired(nameof(parent));
+        bool pointGiven = !ctx.IsUnwired(nameof(point));
+        Play(ctx, ticket, clip, pointGiven ? point : float3.Zero, speed,
+            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, Space: AudioDistanceSpace.Global),
+            parent, parentWired, pointGiven);
+    }
+
+    private static void Play(ScriptContext ctx, AwaitTicket<SoundEnded> ticket, IAssetProvider<AudioClip>? clip, float3 point, float speed,
+        in ScriptSounds.Sound how, Slot? parent, bool parentWired, bool worldPoint)
     {
         Slot? sound;
+        string? why;
         try
         {
-            sound = ScriptSounds.PlayOnce(ctx, clip, point,
-                new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority));
-        }
-        catch (System.InvalidOperationException ex)
-        {
-            ticket.Answer("failed", new SoundEnded(ex.Message));
-            return;
+            sound = ScriptSounds.TryPlay(ctx, clip, point, how, parent, parentWired, false, out why, worldPoint);
         }
         catch
         {
@@ -39,14 +52,14 @@ public sealed class OneShotToEnd : AwaitNode<SoundEnded>
         }
         if (sound == null)
         {
-            ticket.Answer("failed", new SoundEnded("the script cannot see that clip"));
+            ticket.Answer("failed", new SoundEnded(why ?? "the sound did not play"));
             return;
         }
 
         var player = sound.GetComponent<AudioClipPlayer>();
         string? error = null;
-        // When the clip would be through at the speed it plays, for a sound taken away in the same long frame it
-        // finished in, before a look saw it finished.
+        // when the clip would end at its play speed, for a sound removed in the same long frame it finished in,
+        // before a poll saw it finish
         double through = double.PositiveInfinity;
         ScriptWaits.Watch(ctx, ticket, () =>
         {
@@ -57,8 +70,8 @@ public sealed class OneShotToEnd : AwaitNode<SoundEnded>
                     return ("ended", new SoundEnded(string.Empty));
                 return ("failed", new SoundEnded(error ?? "the sound stopped before its clip played through"));
             }
-            if (player.LoadError is { } why)
-                error = "the clip does not load: " + why;
+            if (player.LoadError is { } reason)
+                error = "the clip does not load: " + reason;
             if (player.IsFinished)
                 return ("ended", new SoundEnded(string.Empty));
             if (player.IsPlaying && player.ClipLength > 0.0 && speed > 0f)

@@ -6,17 +6,18 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// How far this machine's mouse moved this frame. pixels is the pointer's move across the desktop. look is the
-// move mouse look turns by, in screen heights at this person's mouse sensitivity and smoothing, 0 while the
-// dash is open; it is the one that carries the motion while the view holds the pointer for mouse look. y
-// grows downward in both.
-[Node("Input/Mouse/Mouse Movement", Capability.Input, Description = "Reads mouse movement this frame as screen pixels and the adjusted movement used for mouse look.",
+// a remote user's is what arrived since this machine's last frame, nothing lost or double counted
+// pixels only while the pointer is over their window, look always
+[Node("Input/Mouse/Mouse Movement", Capability.Input, Description = "Mouse movement this frame, in screen pixels and as the adjusted movement mouse look uses. User unwired reads this machine's, so in a flow on the host, the host's. Wire User to read that person's from any machine.",
     Keywords = "cursor, pointer, mouse delta")]
 public sealed class MouseMotion : ReadNode
 {
     [return: Port("pixels")]
-    public static float2 Run(ScriptContext ctx, out float2 look)
+    public static float2 Run(ScriptContext ctx, out float2 look, [TellsUnwired] User? user = null)
     {
+        look = default;
+        if (!ScriptMouse.Here(ctx, user, out var feed))
+            return feed?.Movement(out look) ?? default;
         var mouse = ScriptInput.Of(ctx)?.Mouse;
         look = mouse?.DirectDelta.Value ?? default;
         return mouse?.DesktopPosition.Delta ?? default;

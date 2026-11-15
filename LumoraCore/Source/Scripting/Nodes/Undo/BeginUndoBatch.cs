@@ -5,8 +5,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Opens an undo batch under description: every step recorded until End Undo Batch is undone and redone as
-// one. One opened inside an open batch joins it. A batch still open when the call ends closes then.
+// a begin inside an open batch joins it. a batch still open when the call ends closes then
 [Node("Undo/Begin Undo Batch", Description = "Opens an undo batch under description: every step recorded until End Undo Batch is undone and redone as one.",
     Keywords = "redo, history, revert, ctrl z, undoable")]
 public sealed class BeginUndoBatch : ActionNode

@@ -6,8 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The finger bone for a finger, a segment and a side. The thumb has no intermediate bone and a finger bone
-// needs a side, so a thumb's intermediate or a side of None gives NONE rather than a neighbouring bone.
+// thumbs have no intermediate bone and finger bones need a side, so those give NONE, not a neighbouring bone
 [Node("Avatars/Body Nodes/Compose Finger", Description = "The finger bone for a finger, a segment and a side.")]
 public sealed class ComposeFinger : ValueNode
 {

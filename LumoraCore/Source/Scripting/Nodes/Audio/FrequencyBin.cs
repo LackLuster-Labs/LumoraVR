@@ -5,9 +5,6 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The FFT bin nearest a frequency, for length samples taken at rate: what to Get At in the bins, or where to
-// Slice a band out of them. Kept between 0 and length / 2, the last bin there is; -1 for a length or rate of
-// 0 or less, or a frequency that is not a number.
 [Node("Audio/Signal Processing/Frequency Bin", Description = "The FFT bin nearest a frequency, for length samples taken at rate: what to Get At in the bins, or where to Slice a band out of them.")]
 public sealed class FrequencyBin : ValueNode
 {

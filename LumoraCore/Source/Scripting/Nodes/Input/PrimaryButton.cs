@@ -6,22 +6,34 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The primary action of a hand, as its bindings have it: the trigger, or the left mouse button. On the right hand unless right is off; on a desktop the right hand is the mouse and keyboard.
-// Held, and whether it went down or up this frame.
-[Node("Input/Actions/Primary", Capability.Input, Description = "The primary action of a hand, as its bindings have it: the trigger, or the left mouse button.",
-    Keywords = "action, binding, primary input, use button")]
+// right hand unless right is off, on desktop the right hand is mouse and keyboard. jump has no hand, right does nothing there
+// held, plus whether it went down or up this frame
+[Node("Input/Actions/Action", Capability.Input, Description = "An action as its bindings have it, held, plus whether it went down or up this frame. Primary, Grab and Secondary belong to a hand: Primary is the trigger or the left mouse button, Grab the grip or the right mouse button. Jump belongs to no hand.",
+    Keywords = "action, binding, primary input, use button, secondary input, grab input, grip, jump input")]
+[FormerName("SecondaryButton", Values = "action=\"Secondary\"")]
+[FormerName("GrabButton", Values = "action=\"Grab\"")]
+[FormerName("JumpButton", Values = "action=\"Jump\"")]
 public sealed class PrimaryButton : ReadNode
 {
     [return: Port("held")]
-    public static bool Run(ScriptContext ctx, out bool pressed, out bool released, bool right = true)
+    public static bool Run(ScriptContext ctx, out bool pressed, out bool released, bool right = true, ActionButton action = ActionButton.Primary)
     {
         pressed = false;
         released = false;
-        var action = ScriptInput.Of(ctx)?.Actions?.Interaction(right ? Chirality.Right : Chirality.Left).Primary;
-        if (action == null)
+        var actions = ScriptInput.Of(ctx)?.Actions;
+        var side = right ? Chirality.Right : Chirality.Left;
+        var bound = action switch
+        {
+            ActionButton.Primary => actions?.Interaction(side).Primary,
+            ActionButton.Secondary => actions?.Interaction(side).Secondary,
+            ActionButton.Grab => actions?.Interaction(side).Grab,
+            ActionButton.Jump => actions?.Locomotion.Jump,
+            _ => null,
+        };
+        if (bound == null)
             return false;
-        pressed = action.Pressed;
-        released = action.Released;
-        return action.Held;
+        pressed = bound.Pressed;
+        released = bound.Released;
+        return bound.Held;
     }
 }

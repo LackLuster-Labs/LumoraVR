@@ -5,15 +5,20 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Takes the keys back from the text field on the slot when this machine is typing into it, keeping what was
-// typed, the way clicking away does, and says whether it had them. One that did not is no failure, nor is a
-// call someone else set off, which their own machine's copy answers; no field is.
-[Node("UI/Text Input/Unfocus Field", Capability.Input, Description = "Takes the keys back from the text field on the slot when this machine is typing into it, keeping what was typed, the way clicking away does, and says whether it had them.")]
+[Node("UI/Text Input/Unfocus Field", Capability.UsersAffect, Description = "Takes the keys back from the text field on the slot when the person who set the call off is typing into it, keeping what was typed, the way clicking away does. With the slot unwired it takes them back from whichever field in this world they are typing into. It says whether it had them.")]
+[FormerName("ClearTextFocus", Ports = "cleared=unfocused")]
 public sealed class UnfocusTextField : ActionNode
 {
     [return: Port("unfocused")]
-    public static bool Run(ScriptContext ctx, Slot? slot)
+    public static bool Run(ScriptContext ctx, [TellsUnwired] Slot? slot)
     {
+        if (ctx.IsUnwired(nameof(slot)))
+        {
+            if (!ctx.CausedHere || ScriptTextFocus.Focused(ctx) is not { } focused)
+                return false;
+            focused.Unfocus();
+            return true;
+        }
         if (ScriptTextFocus.FieldOn(ctx, slot) is not { } field)
         {
             ScriptTextFocus.Missed(ctx, slot);

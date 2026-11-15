@@ -6,8 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Who a Collider User Tracker counts as inside its colliders, as a new list. A slot asks for the tracker on
-// it; anything else has nobody inside. Later comings and goings do not reach the list.
 [Node("Users/Searching/Users Inside", Capability.UsersRead, Description = "Who a Collider User Tracker counts as inside its colliders, as a new list.",
     Keywords = "zone, trigger area, who is inside, occupants, players in area")]
 public sealed class ListUsersInside : ReadNode

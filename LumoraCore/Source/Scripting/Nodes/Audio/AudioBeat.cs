@@ -3,7 +3,6 @@
 
 namespace Lumora.Core.Scripting;
 
-// How far the onset cleared the detector's threshold in dB, and the tempo the analyser was hearing then (0
-// when it has none yet).
-// Confidence is the detector's 0..1 confidence in its tempo, not a probability of an onset. -xlinka
+// Strength = dB the onset cleared the threshold by. Bpm = the analysers tempo at the time, 0 when it has none yet
+// Confidence is the detectors 0..1 confidence in its tempo, not an onset probability -xlinka
 public readonly record struct AudioBeat(float Strength, float Bpm, float Confidence = 0f);

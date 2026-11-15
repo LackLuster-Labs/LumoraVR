@@ -8,13 +8,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// How a finger bone lies in its hand, as a hand pose source has it: hand space, origin at the wrist, +Z along
-// the stretched fingers, +Y out of the back of the hand; identity is a segment lying flat along the hand.
-// The source is a hand pose source component, or a user for the one their avatar publishes. Tracked is false,
-// with identity and zero, for a node that is no finger bone, a hand the source does not track, or a bone it
-// has nothing for; the position is zero from a source that keeps rotations only.
-[Node("Avatars/Finger Pose", Capability.UsersRead, Description = "Reads the pose of a finger bone relative to the wrist from a hand pose source.",
-    Keywords = "finger tracking, finger rotation, hand tracking, finger bone")]
+[Node("Avatars/Finger Pose", Capability.UsersRead, Description = "Reads the pose of a finger bone relative to the wrist, from a user's avatar or from a hand pose source.",
+    Keywords = "finger tracking, finger rotation, hand tracking, finger bone, hand pose source")]
 public sealed class FingerPose : ReadNode
 {
     [return: Port("rotation")]
@@ -30,7 +25,16 @@ public sealed class FingerPose : ReadNode
     {
         position = default;
         tracked = false;
-        return HandPoseSourceOf.Find(ctx, user) is IHandPoseSource hand ? Read(hand, node, out position, out tracked) : floatQ.Identity;
+        return Find(ctx, user) is IHandPoseSource hand ? Read(hand, node, out position, out tracked) : floatQ.Identity;
+    }
+
+    // the pose source a user's avatar publishes finger data through -xlinka
+    internal static Component? Find(ScriptContext ctx, User? user)
+    {
+        if (!ScriptReads.Visible(ctx, user))
+            return null;
+        var published = ScriptReads.RootOf(user)?.GetRegisteredComponent<UserHandPoseInfo>()?.HandPoseSource.Target;
+        return published is Component source && ScriptReads.Visible(ctx, source) ? source : null;
     }
 
     private static floatQ Read(IHandPoseSource source, BodyNode node, out float3 position, out bool tracked)

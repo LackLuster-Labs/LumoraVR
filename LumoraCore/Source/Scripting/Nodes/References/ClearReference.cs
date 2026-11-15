@@ -5,9 +5,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Points a reference field at nothing, judged by the gate like Set Field.
-[Node("World/References/Clear Reference", Capability.WorldWrite, Description = "Points a reference field at nothing, judged by the gate like Set Field.",
-    Keywords = "pointer, null reference, empty reference")]
+[Node("World/References/Clear Reference", Capability.WorldWrite, Hidden = true, Description = "Retired: Set Reference Target with nothing wired to target does the same. Points a reference field at nothing, judged by the gate like Set Field.")]
 public sealed class ClearReference : ActionNode
 {
     public static void Run(ScriptContext ctx, ISyncRef? reference)

@@ -6,11 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Samples back from the bins FFT gives: the real and imaginary parts of bins 0 up to half the length, as FFT
-// lists them without full (any bins past those are ignored). Length is how many samples come out; 0 takes it
-// from the bins as (bins - 1) * 2, which is right for an even length, so an odd one has to be given. Scaled by
-// 1 / length, so FFT then Inverse FFT gives the samples back. A bin missing from the shorter list, or one that
-// is not a number, counts as 0. Up to 65536 samples.
 [Node("Audio/Signal Processing/Inverse FFT", Description = "Samples back from the bins FFT gives: the real and imaginary parts of bins 0 up to half the length, as FFT lists them without full (any bins past those are ignored).")]
 public sealed class InverseFft : ReadNode
 {

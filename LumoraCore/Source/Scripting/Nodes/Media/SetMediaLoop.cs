@@ -5,14 +5,19 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Makes the first player on the slot loop, or stop looping, playing or not. One that stops looping past its
-// end holds where it was seen rather than jumping to the end.
-[Node("Media/Set Loop", Capability.WorldWrite, Description = "Makes the first player on the slot loop, or stop looping, playing or not.")]
+// turning loop off past the end holds at the last seen position, no jump to the end
+[Node("Media/Set Loop", Capability.WorldWrite, Description = "Makes the first player on the slot loop, or stop looping, playing or not. Wire a player component in place of the slot to pick one.")]
 public sealed class SetMediaLoop : ActionNode
 {
     public static void Run(ScriptContext ctx, Slot? slot, bool loop)
     {
         if (ScriptMedia.Find(ctx, slot) is { } playable)
-            ScriptPlayback.SetLoop(ctx, playable, slot, loop);
+            ScriptPlayback.SetLoop(ctx, playable, loop);
+    }
+
+    public static void Run(ScriptContext ctx, Component? slot, bool loop)
+    {
+        if (ScriptMedia.Find(ctx, slot) is { } playable)
+            ScriptPlayback.SetLoop(ctx, playable, loop);
     }
 }
