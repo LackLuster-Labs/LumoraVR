@@ -1,0 +1,481 @@
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Lumora.Core.Components;
+using Lumora.Core.Components.Assets;
+using Lumora.Core.Components.Scripting;
+using Lumora.Core.Components.UI;
+using Lumora.Core.Math;
+using Lumora.Core.Networking.Session;
+using Lumora.Script;
+using LumoraLogger = Lumora.Core.Logging.Logger;
+
+namespace Lumora.Core.Scripting;
+
+// packing changes card visibility and parenting, not execution
+// skip another user's held nodes; under a user root require that owner or their consent - xlinka
+public static partial class ScriptGraphEditing
+{
+    // packed node gets no grab body either. a script node's body comes or goes over the next frames, see
+    // ScriptCardWork. one going in is switched off at once so nothing grabs a card that's already put away. under a
+    // lifted permission scope it's fitted now, the later frames run without that scope -xlinka
+    public static void SetPacked(ScriptGraphNode node, bool packed)
+    {
+        if (node == null || node.IsDestroyed)
+            return;
+        if (node.Packed.Value != packed)
+            node.Packed.Value = packed;
+        if (node.ShaderSpace == null && node.World is { } world && Lumora.Warden.PermissionEngine.IsActingAs(null))
+        {
+            if (packed)
+                Stow(node);
+            world.Scripts.Groups.Cards.Fit(node);
+            return;
+        }
+        FitNodeBody(node);
+    }
+
+    private static void Stow(ScriptGraphNode node)
+    {
+        if (node.Slot.GetComponent<BoxCollider>() is { } box && box.Enabled.Value)
+            box.Enabled.Value = false;
+        if (node.Slot.GetComponent<Grabbable>() is { } grab && grab.Enabled.Value)
+            grab.Enabled.Value = false;
+    }
+
+    public readonly record struct SlotGraphs(List<ScriptGraphNode> Packed, List<ScriptGraphNode> Shown,
+        List<ShaderGraphSource> Parked, List<ShaderGraphSource> Open)
+    {
+        public bool AnyPacked => Packed.Count + Parked.Count > 0;
+    }
+
+    public static SlotGraphs GraphsUnder(Slot root)
+    {
+        var graphs = new SlotGraphs(new List<ScriptGraphNode>(), new List<ScriptGraphNode>(), new List<ShaderGraphSource>(), new List<ShaderGraphSource>());
+        if (root == null || root.IsDestroyed)
+            return graphs;
+        foreach (var node in OwnParts.Components<ScriptGraphNode>(root))
+        {
+            if (node.IsDestroyed || node.ShaderSpace != null)
+                continue;
+            (node.Packed.Value ? graphs.Packed : graphs.Shown).Add(node);
+        }
+        foreach (var source in OwnParts.Components<ShaderGraphSource>(root))
+        {
+            if (source.IsDestroyed || source.Graph.Target is not { IsDestroyed: false } graph)
+                continue;
+            (graph.Packed.Value ? graphs.Parked : graphs.Open).Add(source);
+        }
+        return graphs;
+    }
+
+    // brings out every card under the slot and opens its material graphs
+    public static List<ScriptGraphNode> UnpackAll(Slot root, out string? error)
+    {
+        error = null;
+        var opened = new List<ScriptGraphNode>();
+        var world = root?.World;
+        if (root == null || root.IsDestroyed || world == null)
+        {
+            error = "that object is gone";
+            return opened;
+        }
+        var graphs = GraphsUnder(root);
+        var undo = FindUndo(world);
+        using (undo != null ? undo.BeginBatch(UnpackStep) : default)
+        {
+            opened = Unpack(graphs.Packed, out error);
+            foreach (var source in graphs.Parked)
+            {
+                if (!ShaderGraphMaterials.SetOpen(source, true))
+                    error ??= $"you may not open the graph of {source.Slot.Name.Value}";
+            }
+        }
+        return opened;
+    }
+
+    // if the cards would come out where the opener can't see them or too small to read, the whole lot moves to the
+    // opener, placed as one
+    public static List<ScriptGraphNode> Unpack(IReadOnlyList<ScriptGraphNode> nodes, out string? error)
+    {
+        error = null;
+        var opened = new List<ScriptGraphNode>();
+        if (nodes.Count == 0 || nodes[0].World is not { } world)
+            return opened;
+        var record = new ScriptPackUndo(UnpackStep);
+        int refused = 0;
+        Slot? refusedOn = null;
+        var live = nodes.Where(node => !node.IsDestroyed && node.Slot is { IsDestroyed: false }).ToList();
+        var opener = world.LocalUser?.Root;
+        var moves = opener != null ? BringToOpener(live, opener) : null;
+        foreach (var node in live)
+        {
+            bool done = false;
+            try
+            {
+                record.Around(node, () =>
+                {
+                    SetPacked(node, false);
+                    if (!node.Packed.Value && moves != null && moves.TryGetValue(node, out var pose))
+                        pose.Apply(node.Slot);
+                });
+                done = !node.Packed.Value;
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+            if (done)
+            {
+                opened.Add(node);
+            }
+            else
+            {
+                refused++;
+                refusedOn ??= node.Slot;
+            }
+        }
+        if (refused > 0)
+            error = Refusal(world, refusedOn, "unpack", refused);
+        if (record.Count > 0)
+            InspectorUndo.Record(world, record);
+        return opened;
+    }
+
+    // one graph's nodes in the plane of its first node, scale and all, with its bounds there
+    private sealed class OpenedBlock
+    {
+        public readonly List<ScriptGraphNode> Nodes = new();
+        public readonly float3 Origin;
+        public readonly floatQ Rotation;
+        public readonly floatQ Inverse;
+        public readonly float Size;
+        public float Left = float.MaxValue, Right = float.MinValue, Top = float.MinValue, Bottom = float.MaxValue;
+        public float X, Y;
+
+        public OpenedBlock(Slot first)
+        {
+            Origin = first.GlobalPosition;
+            Rotation = first.GlobalRotation.Normalized;
+            Inverse = Rotation.Inverse;
+            float size = first.GlobalScale.x;
+            Size = MathF.Abs(size) < 1e-5f ? 1f : size;
+        }
+
+        public float Width => Right - Left;
+
+        public float Height => Top - Bottom;
+
+        public float3 Local(Slot slot) => Inverse * (slot.GlobalPosition - Origin) / Size;
+
+        public void Add(ScriptGraphNode node)
+        {
+            Nodes.Add(node);
+            var at = Local(node.Slot);
+            var layout = ScriptCardLayout.For(node, 0);
+            Left = MathF.Min(Left, at.x);
+            Right = MathF.Max(Right, at.x + layout.Width * ScriptEditorStyle.CardScale);
+            Top = MathF.Max(Top, at.y);
+            Bottom = MathF.Min(Bottom, at.y - layout.Height * ScriptEditorStyle.CardScale);
+        }
+    }
+
+    // metres between graphs stood side by side, and how tall and wide the wall of them may grow
+    private const float WallGap = 0.3f;
+    private const float WallAspect = 2f;
+    private const float TallestWall = 6f;
+    private const float WidestWall = 48f;
+
+    // place only cards being opened, leaving readable cards and disabled objects alone.
+    // keep each graph in its own plane and arrange multiple graphs side by side facing the opener - xlinka
+    private static Dictionary<ScriptGraphNode, ScriptGraphPlacement.Frame>? BringToOpener(List<ScriptGraphNode> nodes, UserRoot opener)
+    {
+        var blocks = new List<OpenedBlock>();
+        var byHome = new Dictionary<Slot, OpenedBlock>();
+        foreach (var node in nodes)
+        {
+            if (node.Slot is not { IsActive: true } slot)
+                continue;
+            var home = node.Place ?? slot;
+            if (!byHome.TryGetValue(home, out var block))
+            {
+                block = new OpenedBlock(slot);
+                byHome[home] = block;
+                blocks.Add(block);
+            }
+            block.Add(node);
+        }
+        if (blocks.Count == 0)
+            return null;
+        float own = ScriptGraphPlacement.SizeOf(opener);
+        bool fine = true;
+        foreach (var block in blocks)
+        {
+            var middle = new float3((block.Left + block.Right) * 0.5f, (block.Top + block.Bottom) * 0.5f, 0f);
+            float ratio = MathF.Abs(block.Size) / own;
+            if (ratio is < 0.25f or > 4f || !ScriptGraphPlacement.InReach(opener, block.Origin + block.Rotation * (middle * block.Size), block.Rotation, MathF.Abs(block.Size)))
+            {
+                fine = false;
+                break;
+            }
+        }
+        if (fine)
+            return null;
+
+        var wall = blocks.Count == 1
+            ? new ShaderGraphBuilder.Bounds(blocks[0].Left, blocks[0].Right, blocks[0].Top, blocks[0].Bottom)
+            : Shelve(blocks);
+        if (blocks.Count == 1)
+        {
+            blocks[0].X = blocks[0].Left;
+            blocks[0].Y = blocks[0].Top;
+        }
+        var frame = ScriptGraphPlacement.InFrontOf(opener, wall, LowStrip(blocks, wall));
+        var moves = new Dictionary<ScriptGraphNode, ScriptGraphPlacement.Frame>();
+        foreach (var block in blocks)
+        {
+            var shift = new float3(block.X - block.Left, block.Y - block.Top, 0f);
+            foreach (var node in block.Nodes)
+            {
+                var at = block.Local(node.Slot) + shift;
+                moves[node] = new ScriptGraphPlacement.Frame(frame.Position + frame.Rotation * (at * frame.Scale),
+                    (frame.Rotation * (block.Inverse * node.Slot.GlobalRotation)).Normalized, node.Slot.GlobalScale.x / block.Size * frame.Scale);
+            }
+        }
+        return moves;
+    }
+
+    // what the opener faces on a wall taller than a room, the cards along its foot, at eye height. the middle of a
+    // converted table's sixty metre tall wall was empty air at eye level, nothing in sight right after the unpack -xlinka
+    private const float StripHeight = 2.5f;
+
+    private static float2? LowStrip(List<OpenedBlock> blocks, ShaderGraphBuilder.Bounds wall)
+    {
+        if (wall.Height <= StripHeight)
+            return null;
+        double sum = 0;
+        int count = 0;
+        foreach (var block in blocks)
+        {
+            var shift = new float3(block.X - block.Left, block.Y - block.Top, 0f);
+            foreach (var node in block.Nodes)
+            {
+                var at = block.Local(node.Slot) + shift;
+                if (at.y > wall.Bottom + StripHeight)
+                    continue;
+                sum += at.x;
+                count++;
+            }
+        }
+        if (count == 0)
+            return null;
+        return new float2((float)(sum / count), wall.Bottom + StripHeight * 0.5f);
+    }
+
+    // rows of graphs, tallest first, left to right and top down, about twice as wide as tall and widened while it stands
+    // taller than a room. bounds of the lot with its top left on the origin
+    private static ShaderGraphBuilder.Bounds Shelve(List<OpenedBlock> blocks)
+    {
+        blocks.Sort(static (a, b) => b.Height != a.Height ? b.Height.CompareTo(a.Height) : b.Nodes.Count.CompareTo(a.Nodes.Count));
+        double area = 0;
+        float widest = 0f;
+        foreach (var block in blocks)
+        {
+            area += (block.Width + WallGap) * (double)(block.Height + WallGap);
+            widest = MathF.Max(widest, block.Width);
+        }
+        float limit = MathF.Max(widest, (float)System.Math.Sqrt(area * WallAspect));
+        float right, bottom;
+        while (true)
+        {
+            float across = 0f, rowTop = 0f, rowHeight = 0f;
+            right = 0f;
+            foreach (var block in blocks)
+            {
+                if (across > 0f && across + block.Width > limit)
+                {
+                    rowTop -= rowHeight + WallGap;
+                    across = 0f;
+                    rowHeight = 0f;
+                }
+                block.X = across;
+                block.Y = rowTop;
+                across += block.Width + WallGap;
+                rowHeight = MathF.Max(rowHeight, block.Height);
+                right = MathF.Max(right, block.X + block.Width);
+            }
+            bottom = rowTop - rowHeight;
+            if (-bottom <= TallestWall || limit >= WidestWall)
+                break;
+            limit = MathF.Min(WidestWall, limit * 1.25f);
+        }
+        return new ShaderGraphBuilder.Bounds(0f, right, 0f, bottom);
+    }
+
+    public static string? PackInto(IEnumerable<ScriptGraphNode> nodes, Slot target)
+    {
+        if (target == null || target.IsDestroyed || target.IsRootSlot || target.World is not { } world)
+            return "pick an object to pack into";
+        var going = Scripts(nodes);
+        if (going.Count == 0)
+            return "there are no nodes to pack";
+        foreach (var node in going)
+        {
+            if (ReferenceEquals(target, node.Slot) || target.IsDescendantOf(node.Slot))
+                return "those nodes cannot pack into themselves";
+        }
+        return PutAway(world, going, target, inPlace: false);
+    }
+
+    // packs under the slot most of them already sit on, or in place if that's only the world root
+    public static string? PackInPlace(IEnumerable<ScriptGraphNode> nodes)
+    {
+        var going = Scripts(nodes);
+        if (going.Count == 0 || going[0].World is not { } world)
+            return "there are no nodes to pack";
+        var counts = new Dictionary<Slot, int>();
+        foreach (var node in going)
+        {
+            if (node.Place is { IsRootSlot: false } place)
+                counts[place] = counts.GetValueOrDefault(place) + 1;
+        }
+        Slot? most = null;
+        int best = 0;
+        foreach (var (slot, count) in counts)
+        {
+            if (count > best)
+            {
+                best = count;
+                most = slot;
+            }
+        }
+        return PutAway(world, going, most, inPlace: true);
+    }
+
+    private static List<ScriptGraphNode> Scripts(IEnumerable<ScriptGraphNode> nodes)
+    {
+        var scripts = new List<ScriptGraphNode>();
+        foreach (var node in nodes)
+        {
+            if (node is { IsDestroyed: false } && node.ShaderSpace == null && !scripts.Contains(node))
+                scripts.Add(node);
+        }
+        return scripts;
+    }
+
+    // copied wires do not authorize taking nodes from another object
+    // an unpacked card may return to the object it was packed into - xlinka
+    private static bool Gathers(ScriptGraphNode node, Slot under, bool inPlace)
+    {
+        bool onObject = false;
+        for (var at = node.Place; at != null && !at.IsRootSlot; at = at.Parent)
+        {
+            bool body = OwnParts.IsBody(at);
+            if (!body && !ObjectBoundary.IsObjectRoot(at))
+                continue;
+            if (OwnParts.IsUnder(under, at))
+                return true;
+            onObject = true;
+            if (body)
+                break;
+        }
+        return !onObject || (!inPlace && !node.Packed.Value);
+    }
+
+    // one undo step. a node held by another user is skipped and reported
+    private static string? PutAway(World world, List<ScriptGraphNode> nodes, Slot? under, bool inPlace)
+    {
+        var record = new ScriptPackUndo(PackStep);
+        int held = 0, refused = 0;
+        Slot? refusedOn = null;
+        foreach (var node in nodes)
+        {
+            if (node.Slot.GetComponent<Grabbable>() is { IsGrabbed: true } grab)
+            {
+                if (grab.Grabber is not { } hand || !ReferenceEquals(hand.OwningUser, world.LocalUser))
+                {
+                    held++;
+                    continue;
+                }
+                hand.Release(grab);
+            }
+            // a refused move or write leaves things as they were with no bloody throw, so read the result back. a
+            // node refused the move and packed where it stood reads as done -xlinka
+            bool done = true;
+            try
+            {
+                record.Around(node, () =>
+                {
+                    if (under != null && !ReferenceEquals(node.Slot.Parent, under) && Gathers(node, under, inPlace))
+                        done = node.Slot.TrySetParent(under, preserveGlobalTransform: true);
+                    if (done)
+                    {
+                        SetPacked(node, true);
+                        done = node.Packed.Value;
+                    }
+                });
+            }
+            catch (UnauthorizedAccessException)
+            {
+                done = false;
+            }
+            if (!done)
+            {
+                refused++;
+                refusedOn ??= under ?? node.Slot;
+            }
+        }
+        if (record.Count > 0)
+            InspectorUndo.Record(world, record);
+        if (refused > 0)
+            return Refusal(world, refusedOn, "pack", refused);
+        if (held > 0)
+            return held == 1 ? "one node is in someone else's hand" : $"{held} nodes are in someone else's hands";
+        return null;
+    }
+
+    // under another users root with no consent, return the ask-first message not a bare refusal
+    private static string Refusal(World world, Slot? on, string what, int count)
+    {
+        if (SessionEditConsent.PersonOf(on, world.LocalUser) is { } person && !SessionEditConsent.Allows(person, world.LocalUser))
+            return EditConsentLocale.ReadOnlyTip(person.UserName.Value ?? "someone").Resolve();
+        return count == 1 ? $"you may not {what} one of those nodes" : $"you may not {what} {count} of those nodes";
+    }
+
+    // unpack from a flow. no undo step here, the caller records its own
+    internal static int UnpackFor(ScriptContext ctx, Slot? root)
+    {
+        if (!ScriptReads.Reached(ctx, root, "slot"))
+            return 0;
+        int count = 0;
+        foreach (var node in GraphsUnder(root).Packed)
+        {
+            ScriptWrites.Write(ctx, node.Packed, false);
+            if (!node.Packed.Value)
+            {
+                FitNodeBody(node);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    internal static int PackFor(ScriptContext ctx, Slot? root)
+    {
+        if (!ScriptReads.Reached(ctx, root, "slot"))
+            return 0;
+        int count = 0;
+        foreach (var node in GraphsUnder(root).Shown)
+        {
+            ScriptWrites.Write(ctx, node.Packed, true);
+            if (node.Packed.Value)
+            {
+                FitNodeBody(node);
+                count++;
+            }
+        }
+        return count;
+    }
+}
