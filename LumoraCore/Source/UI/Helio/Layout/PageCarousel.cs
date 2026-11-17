@@ -4,14 +4,10 @@
 using System;
 using Lumora.Core;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Helio.UI.Layout;
 
-// A row of pages under one parent, one shown at a time, sliding from one to the next: the tabs of a picker, the
-// steps of a wizard. The current page fills the parent, its neighbours sit just off either side, and a page
-// more than one step away is switched off. A change of page eases over SlideTime seconds.
-//
-// Idle once a slide has landed: nothing is written until the index or a member changes again. -xlinka
 [ComponentCategory("UI/Helio/Layout")]
 [DefaultUpdateOrder(-50)]
 public class PageCarousel : Component
@@ -26,6 +22,7 @@ public class PageCarousel : Component
 
     public readonly Sync<int> Index;
 
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> SlideTime;
 
     public readonly Sync<SlideDirection> Direction;
@@ -77,7 +74,7 @@ public class PageCarousel : Component
         if (!shown)
             return;
 
-        // Ease out of and into rest so a slide starts and lands softly.
+        // smootherstep, slides start and land soft
         float a = MathF.Abs(at);
         float eased = a * a * a * (a * (a * 6f - 15f) + 10f) * MathF.Sign(at);
         var (min, max) = Direction.Value switch

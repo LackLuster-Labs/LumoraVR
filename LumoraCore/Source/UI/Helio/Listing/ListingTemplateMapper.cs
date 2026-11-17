@@ -7,8 +7,8 @@ using Lumora.Core;
 
 namespace Helio.UI.Listing;
 
-// One live row. Built ONCE per pooled instance and rebound as the list scrolls, so every handler a
-// template wires must read this.Item at fire time - never close over the item it first saw. -xlinka
+// built once per pooled instance and rebound as the list scrolls
+// every handler a template wires must read this.Item at fire time, never close over the first item it saw -xlinka
 public abstract class ListingRow
 {
     public ListingView View { get; internal set; } = null!;
@@ -20,7 +20,7 @@ public abstract class ListingRow
 
     public virtual void OnSelectionChanged() { }
 
-    // Drop anything that would otherwise keep the previous item alive while this row sits pooled.
+    // drop anything that would keep the previous item alive while pooled
     public virtual void Unbind() { }
 }
 
@@ -30,12 +30,12 @@ public abstract class ListingRowTemplate
 
     public virtual float HeightFor(ListingItem item) => Height;
 
-    // False leaves the row's pill transparent (section headers, separators). The view still attaches
-    // the BorderedImage - a row has to own one graphic or its chunk bakes empty - it just never tints it.
+    // false = transparent pill for section headers and separators. the BorderedImage still gets attached untinted, a
+    // row needs one graphic or its chunk bakes empty
     public virtual bool UsesRowBackground => true;
 
-    // Runs once per pooled row instance, before Build. Default is the house pill row (label left,
-    // controls right); override for a stacked or gridded row.
+    // once per pooled row before Build. default is the pill row, label left and controls right, override for stacked
+    // or grid rows
     public virtual void ConfigureRow(Slot row, ListingStyle style)
     {
         var layout = row.GetComponent<Layout.HorizontalLayout>() ?? row.AttachComponent<Layout.HorizontalLayout>();
@@ -46,14 +46,11 @@ public abstract class ListingRowTemplate
         layout.ForceExpandHeight.Value = true;
     }
 
-    // The row slot already carries its RectTransform, its GraphicChunkRoot and its background; fill
-    // the contents. Anchoring is the view's business - a template writing the row rect would fight
-    // the virtual placement.
+    // row slot already has its RectTransform, GraphicChunkRoot and background, fill the contents
+    // never write the row rect, the view anchors it and a write fights the virtual placement
     public abstract ListingRow Build(ListingView view, UIBuilder builder, Slot row);
 }
 
-// item type (and optional kind key) -> row template. Screens declare these once and the view stops
-// caring what kinds of rows it is scrolling.
 public sealed class ListingTemplateMapper
 {
     private readonly Dictionary<Type, ListingRowTemplate> _byType = new();
@@ -84,9 +81,9 @@ public sealed class ListingTemplateMapper
         return this;
     }
 
-    // Kind wins over type so one item class can be routed at several looks. Then exact type, then the
-    // base chain (a screen can map ListingItem once and catch everything it did not name), then the
-    // fallback. Null means the view skips the item entirely rather than rendering a blank row. -xlinka
+    // Kind beats type so one item class can route to several looks. then exact type, then the base chain, map
+    // ListingItem once to catch everything unnamed, then the fallback
+    // null = the view skips the item, no blank row -xlinka
     public ListingRowTemplate? Resolve(ListingItem item)
     {
         if (item.Kind.Length > 0 && _byKind.TryGetValue(item.Kind, out var byKind))

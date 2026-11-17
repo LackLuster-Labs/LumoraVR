@@ -7,28 +7,18 @@ using Helio.UI;
 
 namespace Helio.UI.Layout;
 
-// Pins a scroll content's HEIGHT the way the working scrollers do (code editor / session / helio scroll test):
-// top-anchored content, set OffsetMin.y = -height, and touch NOTHING else (no computed-rect override, no
-// re-anchoring - that churn re-meshes the content chunk and wipes the scroll's clip_offset).
-//
-// The height is dynamic (inspector rows expand/collapse), and this runs in OnUpdate - OUTSIDE the layout pass -
-// so we CANNOT read the content container's aggregate metric (Measured.Preferred on a container needs its child
-// list, only populated during ComputeRects; it reads 0 here, which is the bug that left content pinned at 100px).
-// Instead we sum the CHILD rows' actual laid-out heights (LocalComputeRect.height), which ARE valid after a pass.
-//
-// LATCH on the row COUNT: a height that keeps wobbling by a few px from the async rebuild must not keep re-pinning
-// (each write re-meshes the chunk). Re-pin only when the row set changes or the content grows past the pin; then
-// go quiet so clip_offset holds. A section collapsing in place (count unchanged, height shrinks) leaves a little
-// slack until the next structural change - deliberate. -xlinka
+// top-anchored content, only write OffsetMin.y. rect or anchor writes re-mesh the chunk and wipe clip_offset
+// runs outside the layout pass where a containers Measured.Preferred reads 0, so sum the child rows heights
+// latch on row count cause each write re-meshes. a section collapsing in place leaves slack till a structural change -xlinka
 [SingleInstancePerSlot]
 [ComponentCategory("UI/Helio/Layout")]
 public class ScrollContentSizer : Component
 {
     private const float MinContentHeight = 1f;
 
-    // Frames the latch stays open after Invalidate. One isn't enough: the sum reads the children's
-    // LAST laid-out rects, so the frame the caller changes its content still measures the old shape
-    // and would re-latch it. Four covers the measure/arrange round trip with room to spare.
+    // frames the latch stays open after Invalidate. one isnt enough, the sum reads the childrens last laid-out rects
+    // so the frame the content changes still measures the old shape and re-latches it
+    // four covers the measure/arrange round trip with room to spare
     private const int ReprobeFrames = 4;
 
     private float _lastPinned = float.NaN;
@@ -45,10 +35,7 @@ public class ScrollContentSizer : Component
         if (target < MinContentHeight)
             return;
 
-        // Never pin SHORTER than the viewport (the ScrollRect host, our parent). Flex-height children squish to
-        // whatever the content currently is - pinning below the viewport would cram them into a strip at the top
-        // and the sizer would then read that squished height back forever. At >= viewport the content behaves
-        // like a Fill until real rows overflow it. -xlinka
+        // never pin below the viewport the flex children squash to a strip and the sizer keeps reading that bloody strip back forever - xlinka
         var viewportRect = Slot?.Parent?.GetComponent<RectTransform>();
         if (viewportRect != null)
         {
@@ -65,10 +52,10 @@ public class ScrollContentSizer : Component
 
         _lastCount = counted;
         _lastPinned = target;
-        // Sync fields have no equality gate, so an unchanged write still dirties the rect and re-meshes
-        // the content chunk. Compare first, or a reprobe window costs a re-mesh per frame for nothing.
-        // Every peer measures the same rows; on a panel in somebody else's hand the pin is theirs to write,
-        // and asking first keeps a refusal from reaching the host when it races the pickup. -xlinka
+        // sync fields have no equality gate so an unchanged write still dirties the rect and re-meshes the chunk,
+        // compare first
+        // panel in another users hand means the holder writes the pin. check first or a pickup race sends the host a
+        // refusal -xlinka
         var offsetMin = rect.OffsetMin.Value;
         float drift = offsetMin.y + target;
         if ((drift > 0.01f || drift < -0.01f) && rect.OffsetMin.IsWriteAllowedQuietly())
@@ -78,16 +65,15 @@ public class ScrollContentSizer : Component
             rect.OffsetMax.Value = new float2(offsetMax.x, 0f);
     }
 
-    // opens the latch for a few frames so the pin re-derives from a fresh measure. content that
-    // SHRINKS without changing its direct-child count has to say so - a nested tree collapsing
-    // inside one child row looks like "same rows, shorter", which the latch deliberately ignores.
+    // opens the latch a few frames so the pin re-derives from a fresh measure. content that SHRINKS with the same
+    // direct-child count has to call this, the latch ignores a collapse nested inside one row
     public void Invalidate()
     {
         _reprobe = ReprobeFrames;
     }
 
-    // true row-sum height (spacing/padding included), independent of the viewport floor the pin
-    // applies. lets a host panel size itself to its content.
+    // real row-sum height incl. spacing/padding, ignores the viewport floor the pin applies. for host panels sizing
+    // to their content
     public float MeasureContentHeight(out int rowCount) => ComputeContentHeight(out rowCount);
 
     private float ComputeContentHeight(out int counted)
@@ -107,7 +93,7 @@ public class ScrollContentSizer : Component
             var childRect = child.GetComponent<RectTransform>();
             if (childRect == null || LayoutSizing.IsIgnored(childRect))
                 continue;
-            // Prefer the real laid-out height; fall back to the intrinsic metric for a row not laid out yet.
+            // max of laid-out height and measured preferred, covers rows not laid out yet
             float laidOut = childRect.LocalComputeRect.height;
             float measured = LayoutSizing.Measured(childRect, LayoutDirection.Vertical).Preferred;
             float h = laidOut > measured ? laidOut : measured;

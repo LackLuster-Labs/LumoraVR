@@ -7,11 +7,7 @@ using Lumora.Core.Math;
 
 namespace Helio.UI.Listing;
 
-// Palette + metrics handed to every template so a screen's rows all come out of one place. Defaults
-// are the dashboard house dark theme; a screen overrides what it needs before building.
-//
-// Font is not optional in practice: text with no font renders NOTHING, so a template that forgets to
-// pull it off here produces an invisible row rather than an ugly one. -xlinka
+// text with no font renders fuck all, a template that skips Font gives you an invisible row -xlinka
 public sealed class ListingStyle
 {
     public IAssetProvider<FontSet>? Font;
@@ -93,12 +89,8 @@ public sealed class ListingStyle
     }
 
     // EQUALITY-GATED WRITES
-    //
-    // Sync fields have no equality gate of their own: an unchanged write still dirties the rect and
-    // re-meshes the owning chunk. A listing rebinds every visible row whenever anything asks it to
-    // (a periodic value refresh, a selection change), so an ungated Bind would re-tessellate the
-    // whole visible page several times a second for values that never moved. Templates write through
-    // these. -xlinka
+    // sync fields have no equality gate so an unchanged write still dirties the rect and re-meshes the chunk, for
+    // fucks sake -xlinka
     public static void SetText(Text text, string value)
     {
         if (text.Content.Value != value)

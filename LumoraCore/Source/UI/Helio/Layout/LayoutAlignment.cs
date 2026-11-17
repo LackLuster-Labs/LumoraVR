@@ -3,9 +3,7 @@
 
 namespace Helio.UI.Layout;
 
-// Where a child sits on the layout's CROSS axis when it isn't force-expanded to fill it. Start/End are
-// axis-relative (Start = left for a VerticalLayout's horizontal cross axis, top for a HorizontalLayout's
-// vertical cross axis); Center is the middle (the historical hardcoded default). -xlinka
+// When not force-expanded, Start/End are cross-axis relative: left/right in VerticalLayout, top/bottom in HorizontalLayout. Default is Center.
 public enum LayoutAlignment
 {
     Start,

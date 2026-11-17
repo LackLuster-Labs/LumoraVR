@@ -5,15 +5,13 @@ using System.Collections.Generic;
 
 namespace Helio.UI.Layout;
 
-// TODO - xlinka: full multi-pass metrics solver. concrete subclasses currently only fill
-// ArrangeChildren and rely on the canvas pump to call it.
+// TODO full multi-pass metrics solver, subclasses only fill ArrangeChildren and the canvas pump calls it -xlinka
 public abstract class LayoutController : UIComputeComponent, ILayoutElement
 {
-    // simple layout hook: position children into the layout's own LocalComputeRect.
-    // canvas pump calls this after parents' anchor-rects are resolved. - xlinka
+    // positions children into the layout's own LocalComputeRect. canvas pump calls it after parent anchor rects are
+    // resolved -xlinka
     public virtual void ArrangeChildren(IReadOnlyList<RectTransform> children) { }
 
-    // concrete layouts write these in PrepareCompute, ILayoutElement getters read them - xlinka
     protected float _minWidth;
     protected float _preferredWidth;
     protected float _flexibleWidth;
@@ -36,7 +34,6 @@ public abstract class LayoutController : UIComputeComponent, ILayoutElement
 
     public LayoutMetric ChangedMetrics { get; protected set; }
 
-    /// <summary>True if this layout must be re-run every frame even when nothing flagged a change.</summary>
     public virtual bool AlwaysRecalculateHorizontal => false;
     public virtual bool AlwaysRecalculateVertical => false;
 

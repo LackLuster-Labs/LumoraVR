@@ -10,8 +10,6 @@ using Lumora.Core.Math;
 
 namespace Helio.UI.Listing;
 
-// A section title inside the list. Virtualization means groups cannot be nested containers any more -
-// a header is just another row, which is also why it scrolls at exactly the right speed. -xlinka
 public sealed class ListingHeader : ListingItem
 {
     public ListingHeader(string key, LocaleText label) : base(key)
@@ -23,8 +21,7 @@ public sealed class ListingHeader : ListingItem
 
 public static class ListingTemplates
 {
-    // Every built-in item type mapped to its house row. A screen adds its own templates on top and
-    // overrides any of these by mapping the same type again.
+    // screens add their own templates on top, mapping the same type again overrides one of these
     public static ListingTemplateMapper Standard(ListingStyle style)
     {
         var mapper = new ListingTemplateMapper { DefaultHeight = style.RowHeight };
@@ -151,16 +148,15 @@ public static class ListingTemplates
             var state = Style.Label(builder, string.Empty, Style.ValueSize, Style.TextDim, TextHorizontalAlignment.Left);
 
             var listingRow = new ToggleRow { Label = label, Box = checkbox, State = state, Style = Style };
-            // Reads the row's CURRENT item, never the one it was first built for: this instance is
-            // recycled across the whole list.
+            // read the row's current item, never the first one it was built for, this instance is recycled across the list
             checkbox.ValueChanged += (_, isChecked) =>
             {
                 if (listingRow.Item is not ListingToggle toggle || !toggle.Interactable)
                     return;
                 toggle.Write(isChecked);
                 bool applied = toggle.Read();
-                ListingStyle.SetText(state, applied ? "On" : "Off");
-                // The write can refuse or clamp; show what the setting actually holds, not the click.
+                ListingStyle.SetText(state, (applied ? ListingLocale.On : ListingLocale.Off).Resolve());
+                // the write can refuse or clamp, show what the setting holds, not the click
                 if (applied != isChecked)
                     checkbox.IsChecked.Value = applied;
             };
@@ -181,7 +177,7 @@ public static class ListingTemplates
                 if (Box.IsChecked.Value != value)
                     Box.IsChecked.Value = value;
                 ListingStyle.SetInteractable(Box, item.Interactable);
-                ListingStyle.SetText(State, value ? "On" : "Off");
+                ListingStyle.SetText(State, (value ? ListingLocale.On : ListingLocale.Off).Resolve());
                 ListingStyle.SetTextColor(State, item.Interactable ? Style.TextDim : Style.TextDisabled);
             }
         }
@@ -199,7 +195,7 @@ public static class ListingTemplates
             var label = Style.Label(builder, string.Empty, Style.LabelSize, Style.TextPrimary, TextHorizontalAlignment.Left);
 
             var slider = builder.Slider(0f, 0f, 1f);
-            // Slider() hard-sets a 96px cell; widen it or the track renders as a stub in a full row.
+            // Slider() hard-sets a 96px cell, widen it or the track is a pathetic stub in a full row
             var element = slider.Slot.GetComponent<LayoutElement>() ?? slider.Slot.AttachComponent<LayoutElement>();
             element.MinWidth.Value = 120f;
             element.PreferredWidth.Value = 240f;
@@ -217,8 +213,7 @@ public static class ListingTemplates
                 item.Write(snapped);
                 float applied = item.Read();
                 ListingStyle.SetText(value, item.Describe(applied));
-                // The write can clamp or bucket the value; put the handle where the setting actually
-                // landed instead of where the finger did.
+                // the write can clamp or bucket, put the handle where the setting landed, not where the finger did
                 if (applied != raw)
                 {
                     slider.Value.Value = applied;
@@ -254,9 +249,9 @@ public static class ListingTemplates
 
     private sealed class ChoiceTemplate : StyledTemplate
     {
-        // Segments are built on demand and never destroyed, only hidden: a recycled row lands on
-        // items with different option counts and rebuilding the strip each time would churn slots
-        // inside a live chunk every scroll step. -xlinka
+        // segments are built on demand and only ever hidden, never destroyed. recycled rows land on items with
+        // different option counts
+        // rebuilding the strip each time churns slots inside a live chunk every scroll step -xlinka
         private const int InitialSegments = 4;
 
         public ChoiceTemplate(ListingStyle style) : base(style) { }
@@ -382,7 +377,7 @@ public static class ListingTemplates
             {
                 ListingStyle.SetText(Label, item.Label);
                 var action = item as ListingAction;
-                ListingStyle.SetText(ButtonText, action != null ? action.ButtonLabel.Resolve() : "Apply");
+                ListingStyle.SetText(ButtonText, (action != null ? action.ButtonLabel : ListingLocale.Apply).Resolve());
                 ListingStyle.SetTint(Background, !item.Interactable
                     ? Style.DisabledFill
                     : action != null && action.Destructive ? Style.WarningFill : Style.NeutralFill);

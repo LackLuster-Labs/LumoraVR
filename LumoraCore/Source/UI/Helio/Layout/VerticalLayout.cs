@@ -7,7 +7,6 @@ using Lumora.Core.Math;
 
 namespace Helio.UI.Layout;
 
-// arranges children top-to-bottom within the layout's rect.
 [ComponentCategory("UI/Helio/Layout")]
 public class VerticalLayout : LayoutController
 {
@@ -18,9 +17,9 @@ public class VerticalLayout : LayoutController
     public readonly Sync<float> PaddingBottom;
     public readonly Sync<bool> ForceExpandWidth;
     public readonly Sync<bool> ForceExpandHeight;
-    // Where children sit on the cross (horizontal) axis when not force-expanded. Default Center = prior behavior.
+    // horizontal cross axis placement when not force-expanded, default Center
     public readonly Sync<LayoutAlignment> CrossAlignment;
-    // How children distribute along the main (vertical) axis when not force-expanded (justify-content).
+    // vertical main axis distribution when not force-expanded, like justify-content
     public readonly Sync<MainAxisAlignment> MainAlignment;
 
     private float _spacing;
@@ -51,8 +50,8 @@ public class VerticalLayout : LayoutController
 
     protected override void FlagChanges(RectTransform rect)
     {
-        // A VerticalLayout also sizes children on the cross (horizontal) axis (PaddingLeft/Right,
-        // ForceExpandWidth, CrossAlignment), so a change invalidates BOTH axes' metrics. -xlinka
+        // also sizes children on the horizontal cross axis via PaddingLeft/Right, ForceExpandWidth and
+        // CrossAlignment, so invalidate both axes -xlinka
         rect.MarkInvalidateVerticalLayout();
         rect.MarkInvalidateHorizontalLayout();
     }
@@ -73,12 +72,12 @@ public class VerticalLayout : LayoutController
     public override void ArrangeChildren(IReadOnlyList<RectTransform> all)
     {
         if (RectTransform == null) return;
-        // A child that ignores layout takes no place and no spacing; the canvas anchors it to this rect.
+        // an IgnoreLayout child takes no place or spacing, the canvas anchors it to this rect
         var children = LayoutSizing.Arranged(all, _arranged);
         if (children.Count == 0) return;
 
-        // Arranged in the rect as placed: a RectLerp on this slot moves the rect and what is anchored to it,
-        // not what this layout arranges.
+        // arrange in the placed rect, a RectLerp on this slot moves the rect and whats anchored to it, not what this
+        // layout arranges
         var rect = RectTransform.PlacedComputeRect;
         float innerHeight = rect.height - _padTop - _padBottom;
         if (innerHeight < 0f) innerHeight = 0f;
@@ -126,17 +125,17 @@ public class VerticalLayout : LayoutController
             {
                 var horizontal = LayoutSizing.Measured(children[i], LayoutDirection.Horizontal);
                 childWidth = horizontal.Flexible > 0f ? cellWidth : Max(horizontal.Min, Min(horizontal.Preferred, cellWidth));
-                // Per-metric rules let a child's minimum stand past the column; otherwise it is cut to the column.
+                // per-metric rules let a child's min overflow the column, otherwise it's clamped to the column
                 if (RectTransform.Canvas is not { PerMetricPriority.Value: true })
                     childWidth = Clamp(childWidth, 0f, cellWidth);
-                // Cross-axis (horizontal): Start=left, End=right, Center=middle.
+                // cross axis is horizontal, Start=left End=right Center=middle
                 float align = _crossAlignment switch { LayoutAlignment.Start => 0f, LayoutAlignment.End => 1f, _ => 0.5f };
                 childX = xMin + margin.x + (cellWidth - childWidth) * align;
             }
 
             float childHeight = element.Size - mainMargin;
             if (childHeight < 0f) childHeight = 0f;
-            // element.Offset/Size include the main-axis margins; inset by the bottom margin.
+            // element.Offset/Size include the main-axis margins, inset by the bottom margin
             float yBottom = rect.yMax - element.Offset - element.Size + margin.y;
             children[i].SetLocalComputeRect(new Rect(childX, yBottom, childWidth, childHeight));
         }
@@ -189,9 +188,9 @@ public class VerticalLayout : LayoutController
         {
             _minWidth = min + padding;
             _preferredWidth = preferred + padding;
-            // Cross-axis flexibility is the SUM of children's (Largest min/preferred + Sum flexible). The
-            // old flexible/count divisor silently eroded a nested flexible child's pull to ~0, collapsing
-            // it under a ForceExpand=false parent. -xlinka
+            // cross-axis flexible is the sum of the childrens, largest min/preferred + summed flexible. a
+            // flexible/count divisor erodes a nested flexible childs pull to ~0 and collapses it under a
+            // ForceExpand=false parent -xlinka
             _flexibleWidth = LayoutSizing.CrossFlexible(RectTransform, flexible, count);
         }
     }

@@ -6,9 +6,7 @@ using Lumora.Core.Math;
 
 namespace Helio.UI.Layout;
 
-// Drives a float2 with the size this slot's rect was laid out at, scaled: a texture sized to the panel it
-// fills, a value that follows a box the layout grows. Reads the last computed rect, so a layout change shows
-// up the frame after it lands; the drive itself only writes when the size moved.
+// Drives a scaled float2 rect size from the previous computed layout, so changes appear one frame later. Writes only when size changes.
 [ComponentCategory("UI/Helio/Layout")]
 [DefaultUpdateOrder(100)]
 public class RectSizeOutput : Component

@@ -3,9 +3,6 @@
 
 namespace Helio.UI.Layout;
 
-/// <summary>
-/// Direction along which a layout arranges its children or computes a metric.
-/// </summary>
 public enum LayoutDirection
 {
     Horizontal,

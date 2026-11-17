@@ -5,27 +5,22 @@ using Lumora.Core;
 
 namespace Helio.UI.Layout;
 
-/// <summary>
-/// Locks a rect to a width/height ratio (the CSS aspect-ratio). The Canvas applies
-/// it after content-fit: one dimension is derived from the other per <see cref="Mode"/>.
-/// </summary>
+// Canvas applies this after content-fit
 [SingleInstancePerSlot]
 [ComponentCategory("UI/Helio/Layout")]
 public class AspectRatioConstraint : UIComputeComponent
 {
     public enum AspectMode
     {
-        /// <summary>Keep width, set height = width / ratio.</summary>
+        // height = width / ratio
         WidthControlsHeight,
-        /// <summary>Keep height, set width = height * ratio.</summary>
+        // width = height * ratio
         HeightControlsWidth,
-        /// <summary>Shrink to fit inside the current box (letterbox).</summary>
         FitInParent,
-        /// <summary>Grow to cover the current box (crop).</summary>
         EnvelopeParent,
     }
 
-    /// <summary>Target ratio, width / height (e.g. 16f/9f).</summary>
+    // width / height
     public readonly Sync<float> AspectRatio;
     public readonly Sync<AspectMode> Mode;
 
@@ -37,7 +32,7 @@ public class AspectRatioConstraint : UIComputeComponent
 
     protected override void FlagChanges(RectTransform rect)
     {
-        // Changing the ratio resizes this rect and can reflow its parent.
+        // ratio change resizes this rect and can reflow the parent
         rect.NotifyComponentsChanged();
     }
 

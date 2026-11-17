@@ -9,7 +9,7 @@ namespace Helio.UI.Layout;
 [ComponentCategory("UI/Helio/Layout")]
 public sealed class LayoutElement : UIComputeComponent, ILayoutElement
 {
-    /// <summary>Outer margin (x=left, y=bottom, z=right, w=top), the CSS margin. Default zero.</summary>
+    // x=left, y=bottom, z=right, w=top
     public readonly Sync<float4> Margin;
 
     public readonly Sync<float> MinWidth;
@@ -59,11 +59,8 @@ public sealed class LayoutElement : UIComputeComponent, ILayoutElement
     public override void OnAwake()
     {
         base.OnAwake();
-        // PER-AXIS routing: a leaf element's width metrics are independent of its height metrics, so a width
-        // change invalidates only the HORIZONTAL axis and a height change only the VERTICAL - the measure pass
-        // then reuses the unaffected axis's cached metric. Area/Priority/UseZeroMetrics can affect either, so
-        // they invalidate both. These per-Sync handlers replace the catch-all FlagChanges (a no-op below);
-        // routing through FlagChanges would collapse every change back to both axes and defeat the skip. -xlinka
+        // per-axis handlers, routing through FlagChanges which is a no-op below collapses every change to both axes
+        // and nothing gets skipped -xlinka
         MinWidth.OnChanged += _ => RectTransform?.MarkInvalidateHorizontalLayout();
         PreferredWidth.OnChanged += _ => RectTransform?.MarkInvalidateHorizontalLayout();
         FlexibleWidth.OnChanged += _ => RectTransform?.MarkInvalidateHorizontalLayout();
@@ -73,7 +70,7 @@ public sealed class LayoutElement : UIComputeComponent, ILayoutElement
         Area.OnChanged += _ => RectTransform?.MarkChangeDirty();
         PriorityValue.OnChanged += _ => RectTransform?.MarkChangeDirty();
         UseZeroMetrics.OnChanged += _ => RectTransform?.MarkChangeDirty();
-        // Margin shifts/sizes the element on BOTH axes, so invalidate both.
+        // margin moves and sizes the element on both axes, invalidate both
         Margin.OnChanged += _ => RectTransform?.MarkChangeDirty();
     }
 
@@ -106,10 +103,7 @@ public sealed class LayoutElement : UIComputeComponent, ILayoutElement
 
     protected override void FlagChanges(RectTransform rect)
     {
-        // Per-axis routing is handled by the per-Sync OnChanged handlers wired in OnAwake (width->H,
-        // height->V, Area/Priority/UseZeroMetrics->both). Keeping this a no-op stops the catch-all from
-        // collapsing every metric change back to both axes, which is what enables the per-axis measure skip.
-        // Structural enable/disable/attach still routes through NotifyComponentsChanged (both axes). -xlinka
+        // no-op on purpose, per-Sync OnChanged handlers route per axis and a catch-all here collapses every change to both -xlinka
     }
 
     private LayoutMetric OverriddenMetrics

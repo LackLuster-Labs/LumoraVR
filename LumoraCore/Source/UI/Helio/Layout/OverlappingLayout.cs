@@ -7,11 +7,6 @@ using Lumora.Core.Math;
 
 namespace Helio.UI.Layout;
 
-// stacks every child in the same place, each filling the layout's inner rect. metrics are the
-// MAX of the children on both axes (not the sum), so the container shrink-wraps to its largest
-// child. useful for layered content (background + foreground, overlapping panels). An axis that does
-// not force-expand gives each child its own size there (all of it when flexible, else its preferred size
-// up to the room, never under its minimum) and places it by that axis's alignment. -xlinka
 [ComponentCategory("UI/Helio/Layout")]
 public class OverlappingLayout : LayoutController
 {
@@ -21,7 +16,7 @@ public class OverlappingLayout : LayoutController
     public readonly Sync<float> PaddingBottom;
     public readonly Sync<bool> ForceExpandWidth;
     public readonly Sync<bool> ForceExpandHeight;
-    // Start is left / top.
+    // Start = left / top
     public readonly Sync<LayoutAlignment> HorizontalAlignment;
     public readonly Sync<LayoutAlignment> VerticalAlignment;
 
@@ -68,8 +63,8 @@ public class OverlappingLayout : LayoutController
     {
         if (RectTransform == null || children.Count == 0) return;
 
-        // Arranged in the rect as placed: a RectLerp on this slot moves the rect and what is anchored to it,
-        // not what this layout arranges.
+        // arrange in the placed rect, a RectLerp on this slot moves the rect and whats anchored to it, not what this
+        // layout arranges
         var rect = RectTransform.PlacedComputeRect;
         float x = rect.xMin + _padLeft;
         float y = rect.yMin + _padBottom;
@@ -122,7 +117,7 @@ public class OverlappingLayout : LayoutController
             flexible = Max(flexible, metrics.Flexible);
             flexibleSum += metrics.Flexible;
         }
-        // Per-metric rules average the children's pull instead.
+        // per-metric rules average the children's flexible instead of summing
         if (RectTransform.Canvas is { PerMetricPriority.Value: true })
             flexible = count > 0 ? flexibleSum / count : 0f;
 

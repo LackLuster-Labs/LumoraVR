@@ -10,8 +10,7 @@ using Lumora.Core.Persistence;
 
 namespace Helio.UI.Layout;
 
-// One page of a PageCarousel: the anchors that place it and the switch that shows it. Members, so the drives
-// replicate and come back from a save.
+// Anchor and active-state drives must be sync members to survive saves and replication.
 public sealed class CarouselPage : SyncElement, ISyncMemberCopy
 {
     public override SyncMemberType MemberType => SyncMemberType.Object;

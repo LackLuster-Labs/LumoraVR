@@ -6,9 +6,8 @@ using System.Collections.Generic;
 
 namespace Helio.UI.Listing;
 
-// What the view asks a source for. Path is the category stack (empty = root), Search is pushed down
-// so a source backed by a query can filter at the far end instead of shipping everything back, and
-// Offset/Count are a page window. A list-backed source ignores the window and hands back the lot. -xlinka
+// Path = category stack, empty = root. Search pushed down so a query-backed source filters at the far end
+// Offset/Count = page window, a list-backed source ignores it and returns everything -xlinka
 public readonly struct ListingQuery
 {
     public static readonly IReadOnlyList<string> RootPath = Array.Empty<string>();
@@ -16,7 +15,7 @@ public readonly struct ListingQuery
     public readonly IReadOnlyList<string> Path;
     public readonly string Search;
     public readonly int Offset;
-    // 0 means "everything from Offset on".
+    // 0 = everything from Offset on
     public readonly int Count;
 
     public ListingQuery(IReadOnlyList<string>? path, string? search, int offset = 0, int count = 0)
@@ -49,11 +48,9 @@ public readonly struct ListingQuery
 
 public enum ListingFetch
 {
-    // The requested window is in the buffer (possibly short, which means end of data).
+    // requested window is in the buffer, short = end of data
     Ready,
-    // Source is still resolving. It raises Changed when the page lands; the view retries then. This is
-    // the whole reason Fetch isn't a plain "give me a list" call: a cloud-backed source can say
-    // "not yet" without the view having to grow an await. -xlinka
+    // source still resolving, raises Changed when the page lands and the view retries. cloud source defers without an await -xlinka
     Pending,
 }
 
@@ -61,11 +58,10 @@ public interface IListingSource
 {
     event Action<IListingSource, ListingChangeEvent>? Changed;
 
-    // Total items for the path+search, or -1 when the source cannot know until it has paged through.
-    // The view sizes its scroll extent off this and falls back to what it has materialized.
+    // -1 when unknown until paged through
     int TotalCount(in ListingQuery query);
 
-    // Append the requested window to page. Never clears it: the view owns that buffer.
+    // appends the window to page, never clears it, the view owns that buffer
     ListingFetch Fetch(in ListingQuery query, List<ListingItem> page);
 }
 

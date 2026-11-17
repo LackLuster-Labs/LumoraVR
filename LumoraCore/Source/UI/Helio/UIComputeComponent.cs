@@ -7,7 +7,7 @@ namespace Helio.UI;
 
 public abstract class UIComputeComponent : UIComponent
 {
-    // opt in if the component needs async work before layout (text shaping etc) - xlinka
+    // opt in if the component needs async work before layout like text shaping -xlinka
     public virtual bool RequiresPreLayoutCompute => false;
 
     public override void OnAwake()

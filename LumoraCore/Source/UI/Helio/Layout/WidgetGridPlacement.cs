@@ -5,10 +5,6 @@ using System.Collections.Generic;
 
 namespace Helio.UI.Layout;
 
-// Pure 2D bin-packing for the widget grid, in cell coordinates: seed a 1x1 at the cursor, try the
-// widget's preferred cell sizes, otherwise grow the seed outward (up/right/down/left) into the largest
-// collision-free rect and fit a preferred size inside it. No engine dependencies, so it is
-// unit-testable on its own. -xlinka
 public static class WidgetGridPlacement
 {
     public static bool IntersectsAny(in GridRect rect, IReadOnlyList<GridRect> occupied)
@@ -22,9 +18,9 @@ public static class WidgetGridPlacement
         return false;
     }
 
-    // Collision-free placement for a widget near the cursor cell. Tries each preferred size (largest
-    // first is the caller's job), else grows a 1x1 seed into the biggest free rect and fits the best
-    // preferred size in it. Null when even a 1x1 at the cursor collides.
+    // collision-free spot near the cursor cell. tries each preferred size, caller orders them largest first, else
+    // grows a 1x1 seed into the biggest free rect and fits the best preferred size in it
+    // null when even a 1x1 at the cursor collides
     public static GridRect? FindPlacement(
         int cursorX, int cursorY,
         int gridWidth, int gridHeight,
@@ -72,8 +68,8 @@ public static class WidgetGridPlacement
         return FitWithin(rect, fw, fh, cursorX, cursorY);
     }
 
-    // Grow a free seed rect outward one cell at a time in every direction until each side is stopped
-    // by an edge or another widget. The result is the free area a carried widget can negotiate into.
+    // grows the seed one cell per side until each side hits an edge or another widget. the free area a carried widget
+    // can fit into
     public static GridRect GrowFree(GridRect seed, int gridWidth, int gridHeight, IReadOnlyList<GridRect> occupied)
     {
         var rect = seed;
@@ -88,7 +84,7 @@ public static class WidgetGridPlacement
         return rect;
     }
 
-    // Place a w x h rect inside `free`, positioned to contain the cursor where possible, clamped to `free`.
+    // w x h inside free, over the cursor where possible
     public static GridRect FitWithin(in GridRect free, int w, int h, int cursorX, int cursorY)
     {
         int x = Clamp(cursorX - w / 2, free.X, free.Right - w);
@@ -96,7 +92,6 @@ public static class WidgetGridPlacement
         return new GridRect(x, y, w, h);
     }
 
-    // Center a w x h rect on the cursor, clamped into the [0,grid) canvas.
     public static GridRect CenterClamp(int cursorX, int cursorY, int w, int h, int gridWidth, int gridHeight)
     {
         int x = Clamp(cursorX - w / 2, 0, gridWidth - w);
@@ -140,9 +135,6 @@ public static class WidgetGridPlacement
         return true;
     }
 
-    // Scan the grid for the first cell a placement succeeds at, starting at (startX, startY) and walking
-    // row-first or column-first. Used to auto-place a newly added widget when no explicit cell is given.
-    // Null if the grid is full.
     public static GridRect? FindInsertion(
         int startX, int startY, int gridWidth, int gridHeight,
         IReadOnlyList<(int w, int h)> preferredSizes, int minWidth, int minHeight,
@@ -166,8 +158,7 @@ public static class WidgetGridPlacement
         return null;
     }
 
-    // Place a widget at a forced cell size anchored at its top-left, shrinking toward 1x1 until it is
-    // collision-free (null if even 1x1 at the origin collides).
+    // top-left anchored, shrinks toward 1x1 until collision-free. null if even 1x1 at the origin collides
     public static GridRect? FitForcedSize(
         int originX, int originY,
         int gridWidth, int gridHeight,

@@ -8,10 +8,6 @@ using Lumora.Core.Math;
 
 namespace Helio.UI.Layout;
 
-// Grid layout. Two modes:
-//  - Fixed column count (default): cell size = layout rect / column count (cells stretch to fill width).
-//  - Fixed cell size (set CellSize.x > 0): cells are a fixed size and the column count is derived from
-//    the available width, wrapping top-left - the right choice for card grids that shouldn't stretch.
 [ComponentCategory("UI/Helio/Layout")]
 public class GridLayout : LayoutController
 {
@@ -22,7 +18,7 @@ public class GridLayout : LayoutController
     public readonly Sync<float> PaddingTop;
     public readonly Sync<float> PaddingBottom;
 
-    // Canvas units. x > 0 switches to fixed-cell mode (y <= 0 = square).
+    // canvas units. x > 0 = fixed-cell mode, y <= 0 = square
     public readonly Sync<float2> CellSize;
 
     private int _columns;
@@ -72,7 +68,6 @@ public class GridLayout : LayoutController
         float xStart = rect.xMin + _padLeft;
         float yTop = rect.yMax - _padTop;
 
-        // Fixed-cell mode: cells keep their size and wrap based on available width (card grid).
         if (_cellSize.x > 0f)
         {
             float cellW = _cellSize.x;
@@ -91,7 +86,7 @@ public class GridLayout : LayoutController
             return;
         }
 
-        // Fixed-column mode: cells divide the rect evenly.
+        // fixed-column mode, cells split the rect evenly
         int columns = _columns;
         int rows = (children.Count + columns - 1) / columns;
 

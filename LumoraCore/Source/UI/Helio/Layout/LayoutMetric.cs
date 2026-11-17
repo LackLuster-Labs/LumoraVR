@@ -5,9 +5,6 @@ using System;
 
 namespace Helio.UI.Layout;
 
-/// <summary>
-/// Bit flags identifying which layout metrics of an element have changed and need recomputing.
-/// </summary>
 [Flags]
 public enum LayoutMetric
 {

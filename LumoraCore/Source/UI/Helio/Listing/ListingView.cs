@@ -8,31 +8,19 @@ using Lumora.Core.Math;
 
 namespace Helio.UI.Listing;
 
-// Virtualized list over a ScrollRect viewport: only the rows the viewport can see exist as slots, and
-// they are recycled as you scroll rather than destroyed and rebuilt.
-//
-// Rows are FREE-ANCHORED inside the content, not stacked by a VerticalLayout. That is deliberate: the
-// scroll POSITION lives in the content chunk's clip_offset (render-offset scrolling), the content's
-// SIZE is pinned here, and a layout controller arranging recycled rows would fight both. Every row's
-// top edge comes straight out of the offsets table, so a recycled row lands exactly where its new
-// index says it does. -xlinka
-//
-// Each row is its own GraphicChunkRoot: hover re-meshes one row instead of the page, and a row's
-// surface count stays well inside the per-chunk render-priority band. Virtualization keeps the number
-// of live chunks bounded by the viewport, so a 500-row source costs the same as a 20-row one.
+// rows free-anchored on purpose, a layout controller fights the clip_offset scroll and the pinned content size and
+// makes a right mess
 [SingleInstancePerSlot]
 [ComponentCategory("UI/Helio")]
 public sealed class ListingView : Component
 {
     private const float PlaceEpsilon = 0.01f;
-    // Rows either side of the visible band. Two is enough to hide a fast flick without doubling the
-    // realized set.
+    // rows each side of the visible band. two hides a fast flick without doubling the realized set
     private const int DefaultOverscan = 2;
     private const int PageSize = 128;
-    // Never let a zero viewport through or the window collapses to nothing.
+    // a zero viewport collapses the window to nothing
     private const float MinViewportHeight = 32f;
-    // At or below this a rect is still at the RectTransform 100x100 default, so no layout pass has touched
-    // it. Same floor the ScrollRect refuses to scroll against. See ViewportHeight.
+    // RectTransform 100x100 default, at or below this no layout pass has touched the rect
     private const float UnlaidRectHeight = 100f;
 
     private sealed class RowHandle
@@ -67,8 +55,7 @@ public sealed class ListingView : Component
 
     private readonly List<ListingItem> _items = new();
     private readonly List<ListingItem> _fetchBuffer = new();
-    // _tops[i] is row i's top edge measured down from the content top; _tops[Extent] is the total
-    // content height (no trailing spacing).
+    // _tops[i] = row i's top edge down from the content top, _tops[Extent] = total content height with no trailing spacing
     private readonly List<float> _tops = new();
 
     private readonly Dictionary<int, RowHandle> _live = new();
@@ -120,8 +107,8 @@ public sealed class ListingView : Component
         }
     }
 
-    // Builds the viewport (mask + scroll) and the scrolled content under host, then attaches the view.
-    // host keeps whatever layout metrics its parent gave it; nothing here writes the host's rect.
+    // viewport, mask + scroll, and scrolled content go under host. never writes hosts rect, it keeps the metrics its
+    // parent gave it
     public static ListingView Attach(Slot host, ListingStyle style, ListingTemplateMapper templates, IListingSource source)
     {
         var viewportRect = host.GetComponent<RectTransform>() ?? host.AttachComponent<RectTransform>();
@@ -129,8 +116,9 @@ public sealed class ListingView : Component
             host.AttachComponent<Mask>();
         var scroll = host.GetComponent<ScrollRect>() ?? host.AttachComponent<ScrollRect>();
         scroll.ScrollSensitivity.Value = new float2(1f, 1f);
-        // Rows act as the press lands, as every other control does. A drag that starts on a row still hands
-        // the scroll over once it travels; a list where a stray press costs more turns RowsActOnRelease on.
+        // rows act on press like every other control, a drag that starts on a row still passes to the scroll once it
+        // moves
+        // lists where a stray press is costly turn RowsActOnRelease on
 
         var contentSlot = host.AddSlot("Content");
         var contentRect = contentSlot.AttachComponent<RectTransform>();
@@ -204,16 +192,13 @@ public sealed class ListingView : Component
         return true;
     }
 
-    // Item set changed under us. Keeps the scroll where it is (it is normalized, so it holds its
-    // proportional place) and rebinds every live row: indices shift, so binding by index is the only
-    // correct answer after an insert or a remove. -xlinka
     public void Refresh()
     {
         _itemsDirty = true;
         _rebindDirty = true;
     }
 
-    // Value-only refresh: no structural work, just re-read every visible row's accessors.
+    // value-only refresh, no structural work, re-reads every visible row's accessors
     public void RefreshValues() => _rebindDirty = true;
 
     public void ResetToTop()
@@ -288,8 +273,8 @@ public sealed class ListingView : Component
         }
 
         ComputeWindow(out int first, out int last);
-        // Materializing can grow the extent when the source never told us a total, which moves every
-        // offset below it - re-derive the window once rather than realizing against a stale table.
+        // materializing can grow the extent with no reported total and move every offset below
+        // so re-derive the window once, dont realize against a stale table
         int before = _items.Count;
         EnsureMaterialized(last);
         if (_items.Count != before)
@@ -300,9 +285,8 @@ public sealed class ListingView : Component
 
         PinContentHeight(ContentHeight);
 
-        // The offsets table moving is enough on its own: every live row's top edge comes out of it, so an
-        // unchanged window over a changed table still has to re-Place or the rows keep the positions the old
-        // table gave them. -xlinka
+        // live rows take their top edge from the offsets table so an unchanged window over a changed table still has
+        // to re-Place -xlinka
         if (!_rebindDirty && !_offsetsChanged && first == _firstRealized && last == _lastRealized)
             return;
 
@@ -323,8 +307,8 @@ public sealed class ListingView : Component
 
         for (int index = first; index <= last; index++)
         {
-            // Past what the source has handed over yet (a page still in flight). Leave the gap: the
-            // row appears when the page lands and Changed brings us back.
+            // past what the source has delivered with the page still in flight, leave the gap. the row shows up when
+            // the page lands and Changed fires
             if (index >= _items.Count)
                 continue;
 
@@ -365,13 +349,8 @@ public sealed class ListingView : Component
         _spare.Clear();
     }
 
-    // Height of the band the viewport actually shows.
-    //
-    // A RectTransform that has not been through a layout pass still reports its 100x100 default. Sizing the
-    // window off that realizes a handful of rows and leaves the rest of a much taller viewport empty, and on a
-    // list that does not rebind every frame nothing ever comes back to widen it - the page reads as cut off a
-    // few rows in. Fall back to the nearest ancestor that HAS been laid out: over-realizing by a row or two
-    // costs nothing, under-realizing blanks the page. -xlinka
+    // a rect with no layout pass yet reports its bloody 100x100 default, fall back to the nearest laid-out ancestor
+    // under-realizing blanks the page, over-realizing a row or two costs nothing -xlinka
     private float ViewportHeight()
     {
         float height = _viewportRect?.LocalComputeRect.height ?? 0f;
@@ -405,7 +384,7 @@ public sealed class ListingView : Component
         if (last < first) last = first;
     }
 
-    // Largest index whose top edge is at or above y.
+    // largest index whose top edge is at or above y
     private int IndexAt(float y)
     {
         int extent = Extent;
@@ -466,8 +445,6 @@ public sealed class ListingView : Component
         for (int i = 0; i < extent; i++)
         {
             _tops.Add(y);
-            // Un-materialized rows measure at the mapper's default; the table re-derives once their
-            // page lands, so the extent is only ever briefly approximate.
             float height = i < _items.Count ? Templates.HeightFor(_items[i]) : Templates.DefaultHeight;
             y += height + Spacing;
         }
@@ -489,8 +466,8 @@ public sealed class ListingView : Component
         float top = _tops[index];
         float height = HeightOf(index);
         var rect = handle.Rect;
-        // Top-anchored strip: OffsetMax.y is the top edge (negative = down from the content top),
-        // OffsetMin.y the bottom. Same convention the session scrollbar handle uses.
+        // top-anchored strip, OffsetMax.y = top edge with negative = down from the content top, OffsetMin.y = bottom.
+        // same convention as the session scrollbar handle
         var anchorMin = new float2(0f, 1f);
         var anchorMax = new float2(1f, 1f);
         if (!rect.AnchorMin.Value.Equals(anchorMin))
@@ -500,8 +477,8 @@ public sealed class ListingView : Component
 
         var offsetMax = new float2(-SidePadding, -top);
         var offsetMin = new float2(SidePadding, -(top + height));
-        // Sync writes have no equality gate: an unchanged write still dirties the rect and re-meshes
-        // this row's chunk, which on a stationary list is a re-tessellation per frame for nothing.
+        // sync writes have no equality gate so an unchanged write still dirties the rect and re-meshes the row chunk
+        // on a still list thats a re-tessellation per frame for fuck all
         if (!Approximately(rect.OffsetMax.Value, offsetMax))
             rect.OffsetMax.Value = offsetMax;
         if (!Approximately(rect.OffsetMin.Value, offsetMin))
@@ -520,9 +497,9 @@ public sealed class ListingView : Component
         var offsetMax = rect.OffsetMax.Value;
         if (offsetMax.y != 0f || offsetMax.x != 0f)
             rect.OffsetMax.Value = float2.Zero;
-        // The rect only reports this size once the canvas re-measures it, and a page-height change reaches the
-        // canvas on the SCOPED relayout path, which never re-runs the scroll pass. Hand the number over so the
-        // scroll range and the drawn offset move with the page instead of a pass later, or never. -xlinka
+        // the rect only reports this size after a canvas re-measure and a page-height change takes the scoped
+        // relayout path, which never re-runs the scroll pass
+        // pass the number straight over so the scroll range and drawn offset move with the page, not a pass later or never -xlinka
         _scroll?.SetContentExtent(pinned);
     }
 
@@ -597,9 +574,8 @@ public sealed class ListingView : Component
     {
         var slot = _contentSlot!.AddSlot("Row");
         var rect = slot.AttachComponent<RectTransform>();
-        // Per-row chunk: see the class note. Rows are built lazily here, which is exactly the case the
-        // canvas warns about - attaching components raises MarkStructuralDirty, so the next root pass
-        // discovers the chunk and meshes it. -xlinka
+        // per-row chunk. rows are built lazily here, the case the canvas warns about. attaching components raises
+        // MarkStructuralDirty so the next root pass finds and meshes the chunk -xlinka
         slot.AttachComponent<GraphicChunkRoot>();
         var background = Style.ApplyPanel(slot, Style.RowFill, Style.RowBorder);
         if (!template.UsesRowBackground)
