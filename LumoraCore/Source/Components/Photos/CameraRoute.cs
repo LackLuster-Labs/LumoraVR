@@ -8,28 +8,24 @@ using Lumora.Core.Assets;
 using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.Meshes;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// A camera's glide through anchors, in order. The lens runs one smooth curve through every stop (centripetal
-// Catmull-Rom: close stops don't loop or overshoot), turns through the stops' rotations with no kink at any
-// stop and takes each stop's width of view along. The travel time is shared out by how far each leg goes and how
-// much it turns, so the whole route keeps one pace. A stop with a hold brings the camera to rest there for that
-// long; with EaseEnds it also starts and finishes from rest. The path is drawn for eyes only, like the anchors'
-// markers, so no camera films it. -xlinka
 [ComponentCategory("Interaction/Tools")]
 public class CameraRoute : Component
 {
     public readonly SyncRefList<CameraAnchor> Stops = new();
-    // Seconds on the move from the first stop to the last; holds come on top.
+    // seconds of travel first stop to last, holds are extra
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> Duration = new(12f);
     public readonly Sync<bool> Loop = new();
     public readonly Sync<bool> EaseEnds = new(true);
     public readonly Sync<bool> ShowPath = new(true);
 
-    // How long a start or a stop takes to ease, at most.
+    // max ease time for a start or stop, seconds
     public const float EaseSeconds = 1.6f;
-    // A turn or a zoom costs travel time too, or a pan on the spot would whip round in no time.
+    // turns and zooms cost travel time too, or a pan on the spot whips round instantly
     private const float TurnMetres = 0.6f;
     private const float ZoomMetresPerDegree = 0.02f;
     private const int SamplesPerLeg = 48;
@@ -73,7 +69,7 @@ public class CameraRoute : Component
     public static IReadOnlyList<CameraRoute> InWorld(World? world)
         => world != null && Registry.TryGetValue(world, out var list) ? list : Array.Empty<CameraRoute>();
 
-    // Two stops make a route; fewer is somewhere to sit, not a glide.
+    // needs two stops, fewer is a fixed spot, not a glide
     public bool HasPath
     {
         get
@@ -83,7 +79,7 @@ public class CameraRoute : Component
         }
     }
 
-    // Seconds from the start to the end, holds included; one lap when it loops.
+    // seconds start to end incl holds, one lap when looping
     public double Length
     {
         get
@@ -121,7 +117,6 @@ public class CameraRoute : Component
         return route;
     }
 
-    // A pace a person can follow, for a route nobody has timed yet.
     public static float SuggestedDuration(IReadOnlyList<CameraAnchor> stops)
     {
         float metres = 0f;
@@ -159,8 +154,7 @@ public class CameraRoute : Component
         UpdatePath();
     }
 
-    // Where a lens on the route is this many seconds after it set off. False once a route that does not loop
-    // has run out; the pose is then its last stop's.
+    // pose at this many seconds in. false once a non-looping route has run out, the pose is then the last stop's
     public bool Sample(double seconds, out float3 position, out floatQ rotation, out float fieldOfView)
     {
         Build();
@@ -238,7 +232,6 @@ public class CameraRoute : Component
                 continue;
             var root = stop.CameraRoot;
             var turn = root.GlobalRotation;
-            // Neighbours on the same side of the sphere, so the blend between them never takes the long way.
             if (_turns.Count > 0 && floatQ.Dot(_turns[^1], turn) < 0f)
                 turn = new floatQ(-turn.x, -turn.y, -turn.z, -turn.w);
             _points.Add(root.GlobalPosition);
@@ -286,7 +279,7 @@ public class CameraRoute : Component
             }
         }
 
-        // Rests split the route into runs; each run's share of the time is its share of the effort.
+        // rests split the route into runs, each run gets time in proportion to its effort
         int count = _points.Count;
         bool ends = EaseEnds.Value && !closed;
         bool Rests(int stop) => _holds[stop] > 0f || (ends && (stop == 0 || stop == count - 1));
@@ -302,7 +295,7 @@ public class CameraRoute : Component
             float travel = MathF.Max(1e-3f, (b - a) * pace);
             float easeIn = Rests(from) ? MathF.Min(EaseSeconds, travel * 0.5f) : 0f;
             float easeOut = Rests(stop) ? MathF.Min(EaseSeconds, travel * 0.5f) : 0f;
-            // A loop's last stop is its first: that hold waits at the top of the next lap instead.
+            // a loop's last stop is its first, its hold happens at the start of the next lap
             float hold = closed && stop == count - 1 ? _holds[0] : _holds[stop];
             _runs.Add(new Run { Start = clock, Travel = travel, From = a, To = b, EaseIn = easeIn, EaseOut = easeOut, HoldAfter = hold });
             clock += travel + hold;
@@ -330,10 +323,8 @@ public class CameraRoute : Component
         return hash.ToHashCode();
     }
 
-    // Every channel (where the lens is, where it looks, how wide) is one centripetal Catmull-Rom over the same knots,
-    // spaced by the root of how far and how much each leg moves and turns. Sharing the knots keeps the speed and the
-    // turn rate continuous through every stop; a separate spacing per channel put a jolt at each anchor. The legs
-    // are kept as bezier handles too, so the drawn path is the same curve.
+    // one centripetal Catmull-Rom over shared knots, a separate spacing per channel jolts at each anchor
+    // legs kept as bezier handles so the drawn path is the same curve
     private void Shape(bool closed)
     {
         int count = _points.Count;
@@ -377,8 +368,7 @@ public class CameraRoute : Component
         }
     }
 
-    // The stops either side of stop k and the knot spans to them; -1 past the end of an open route, where the
-    // curve carries straight on.
+    // -1 past the end of an open route
     private void Around(int k, bool closed, out int before, out int after, out float dBefore, out float dAfter)
     {
         int count = _points.Count;
@@ -457,8 +447,8 @@ public class CameraRoute : Component
         Pose(leg, along - leg, out position, out rotation, out fov);
     }
 
-    // How far into a run (in effort) after this many seconds: steady in the middle, and from or to rest along
-    // a half cosine of speed at an eased end, so the pull away and the stop carry no jolt.
+    // effort covered after t seconds, constant speed in the middle and a half-cosine speed ramp at eased ends so
+    // start and stop dont jolt
     private static float Covered(float t, in Run run)
     {
         float length = run.To - run.From;
@@ -477,9 +467,7 @@ public class CameraRoute : Component
     }
 
     // THE DRAWN PATH
-    //
-    // Built on every machine for its own eyes, one bezier tube a leg, at the world root so it sits on the
-    // anchors wherever this slot was left.
+    // at the world root so it sits on the anchors wherever this slot was left
 
     private void UpdatePath()
     {
@@ -495,7 +483,7 @@ public class CameraRoute : Component
         if (_path is { IsDestroyed: false } && _pathSignature == _signature)
             return;
         _pathSignature = _signature;
-        // A dragged anchor only bends the legs; the tubes are remade when the count of legs changes.
+        // dragging an anchor only bends the legs, tubes are rebuilt when the leg count changes
         if (_path is not { IsDestroyed: false } || _tubes.Count != _legs)
         {
             if (_path is { IsDestroyed: false })

@@ -10,12 +10,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Social;
 
-// The social routes and the live feed through the client the engine signs in with.
-//
-// The client says it is signed in before it knows who as: on a fresh sign in the account id only comes back
-// with the account key, after Authenticated. So the id is asked for on both, and SignedIn is raised once per
-// account rather than once per event; signing straight into another account raises it again with the new id.
-// -xlinka
+// account id turns up with the account key after Authenticated, so fetch on both and raise SignedIn once per account -xlinka
 public sealed class CloudSocialBackend : ISocialBackend, IDisposable
 {
     private readonly LumoraClient _client;
@@ -165,6 +160,15 @@ public sealed class CloudSocialBackend : ISocialBackend, IDisposable
     public Task<ApiResponse<List<ChatInviteStateInfo>>> GetInviteStatesAsync(string userId, IReadOnlyList<string> messageIds)
         => _client.GetChatInviteStates(userId, messageIds);
     public Task<bool> SendTypingAsync(string userId) => _hub.SendTypingAsync(userId);
+
+    public async Task<ApiResponse<string>> UploadContentAsync(byte[] data, string extension, string? contentType)
+    {
+        string hash = VoiceMessages.HashOf(data);
+        var answer = await _client.UploadContent(data, hash, extension, contentType).ConfigureAwait(false);
+        return answer.Success ? ApiResponse<string>.Ok(hash) : ApiResponse<string>.Fail(answer.Status, answer.Message);
+    }
+
+    public Task<ApiResponse<byte[]>> FetchContentAsync(string hash) => _client.FetchContent(hash);
 
     public void Dispose()
     {

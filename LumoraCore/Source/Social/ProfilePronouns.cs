@@ -7,11 +7,8 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Social;
 
-// Pronouns as a profile shows them: two or three words of letters split by '/', like she/her or xe/xem/xyr.
-// The editor offers the common sets and takes a typed one through the same rule the accounts service holds,
-// so Save never sends something it would refuse. Spaces around a slash go, the text is NFC so an accent typed
-// two ways is one letter, and nothing but letters (at most two accents on one) gets through: no markup,
-// links, digits or invisible characters riding along beside a name. -xlinka
+// same rule as the accounts service so Save never sends what it refuses
+// NFC so an accent typed two ways is one letter -xlinka
 public static class ProfilePronouns
 {
     public static readonly string[] Common =
@@ -19,7 +16,7 @@ public static class ProfilePronouns
         "she/her", "he/him", "they/them", "she/they", "he/they", "they/she", "they/he", "any/all", "xe/xem", "ze/zir", "it/its",
     };
 
-    // The stored form, "" for none, or null when it breaks the rule.
+    // stored form, "" for none, null when it breaks the rule
     public static string? Normalize(string? value)
     {
         var text = (value ?? string.Empty).Trim();

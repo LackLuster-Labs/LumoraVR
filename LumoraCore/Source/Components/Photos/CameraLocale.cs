@@ -5,7 +5,6 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Core.Components;
 
-// The camera's route strings, kept in one place for the locale sweep.
 public static class CameraLocale
 {
     public static readonly LocaleText NewRoute = "Camera.Route.New".AsLocale("New route");
@@ -13,4 +12,9 @@ public static class CameraLocale
     public static readonly LocaleText RouteNeedsAnchors = "Camera.Route.NeedsAnchors".AsLocale("A route needs two anchors here");
     public static readonly LocaleText RouteRefused = "Camera.Route.Refused".AsLocale("This world does not let you add a route");
     public static readonly LocaleText AnchorsAndRoutes = "Camera.Route.Caption".AsLocale("Anchors and routes here");
+    public static readonly LocaleText CameraRefused = "Camera.Director.CameraRefused".AsLocale("This world does not let you add a camera");
+    public static readonly LocaleText AnchorRefused = "Camera.Director.AnchorRefused".AsLocale("This world does not let you add an anchor");
+    public static readonly LocaleText ViewfinderKeys = "Camera.Viewfinder.Keys".AsLocale("Trigger: photo    B: timer");
+    public static readonly LocaleText LetGoTimer = "Camera.Viewfinder.LetGoTimer".AsLocale("Let go to start the timer");
+    public static readonly LocaleText LetGoPhoto = "Camera.Viewfinder.LetGoPhoto".AsLocale("Let go to take the photo");
 }

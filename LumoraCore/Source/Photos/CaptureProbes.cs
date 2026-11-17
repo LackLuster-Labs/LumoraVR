@@ -8,14 +8,12 @@ using System.Text;
 
 namespace Lumora.Core.Photos;
 
-// Hands the name of every process running on this machine to the scan. False when it cannot look.
 public interface ICaptureProbe
 {
     bool Scan(CaptureScan scan);
 }
 
-// One Toolhelp snapshot: a single call into the kernel, the names read straight out of the entry with no
-// string made for any of them. Needs no rights past the user's own. Under Wine it sees the prefix only.
+// Toolhelp snapshot, no rights past the users, no strings made. under Wine it only sees the bloody prefix
 internal sealed unsafe class WindowsProcessProbe : ICaptureProbe
 {
     private const uint SnapProcess = 0x00000002;
@@ -72,9 +70,8 @@ internal sealed unsafe class WindowsProcessProbe : ICaptureProbe
     }
 }
 
-// /proc on Linux, and the host's /proc from inside Wine through its root drive, where a program running
-// natively next to the game is otherwise out of sight. Each process is named by the file name of its first
-// argument rather than its comm, which the kernel cuts to fifteen letters.
+// read argv[0] because comm truncates names to 15 characters
+// Wine must inspect the hosts /proc rather than only prefix processes - xlinka
 internal sealed class ProcProbe : ICaptureProbe
 {
     private readonly string _root;
@@ -113,7 +110,7 @@ internal sealed class ProcProbe : ICaptureProbe
             int slash = name.LastIndexOfAny('/', '\\');
             if (slash >= 0)
                 name = name[(slash + 1)..];
-            // A program that rewrote its arguments into one line keeps them after a space.
+            // a program that rewrote its args into one line keeps them after a space
             int space = name.IndexOf(' ');
             if (space > 0)
                 name = name[..space];

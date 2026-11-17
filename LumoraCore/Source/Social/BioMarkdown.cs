@@ -11,19 +11,11 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Social;
 
-// A bio's markdown, turned into the rich text Helio's Text draws. The subset: paragraphs (a blank line
-// between), **bold** / __bold__, *italic* / _italic_, ~~strike~~, `code`, lists (- * + and 1. or 1)), and
-// links, [words](https://...) or a bare https:// address. A link shows its address beside its words and opens
-// nothing on its own: the profile puts a pill under the bio per address, and the pill asks first.
-//
-// Everything the person typed is text. The only character that starts markup in the rich text is '<', and
-// every one they typed goes out as <noparse><</noparse>, so no tag they wrote ever reaches the parser: not a
-// colour, a size, a sprite, a font, nothing. Characters that change how the text around them reads without
-// showing themselves (direction overrides, zero widths, the sprite slot) are dropped first, so an address
-// cannot be turned round or hidden in. Images, headings, quotes and raw HTML stay as typed. -xlinka
+// escape typed < before markup parsing and remove bidi controls, hidden spacing and sprite codes
+// render link destinations visibly and require confirmation before opening - xlinka
 public static class BioMarkdown
 {
-    // The service holds a bio to BioMax; anything past twice that is not a bio, and is not read.
+    // service caps a bio at BioMax, anything past twice that isn't a bio and isn't read
     public const int SourceMax = SocialLimits.BioMax * 2;
     public const int LinesMax = 60;
     public const int LinksMax = 4;
@@ -71,8 +63,7 @@ public static class BioMarkdown
         return new BioRender { Rich = text, Plain = RichTextParser.Plain(text), Links = state.Links };
     }
 
-    // The text with what cannot be trusted on screen taken out. Line breaks of every kind become '\n', a tab
-    // four spaces.
+    // strips what can't be trusted on screen. every kind of line break becomes a newline, a tab four spaces
     public static string Clean(string? source)
     {
         if (string.IsNullOrEmpty(source))
@@ -115,9 +106,8 @@ public static class BioMarkdown
         return built.ToString();
     }
 
-    // Shown as nothing, but each changes the text beside it: marks and overrides of direction, zero widths
-    // (the joiner stays, emoji are built with it), the soft hyphen, the byte order mark, and the object mark
-    // the text shaper keeps for sprites.
+    // invisible but each changes the text around it, sneaky shits. direction marks and overrides, zero widths bar ZWJ
+    // which emoji need, soft hyphen, BOM, the object mark the shaper uses for sprites
     private static bool Hidden(char c)
         => c is (char)0x00AD or (char)0x200B or (char)0x200C or (char)0x200E or (char)0x200F or (char)0xFEFF or (char)0xFFFC
             || (c >= (char)0x202A && c <= (char)0x202E)
@@ -165,7 +155,6 @@ public static class BioMarkdown
         return false;
     }
 
-    // INLINE
 
     private enum Kind { Literal, Markup, Delimiter }
 
@@ -284,7 +273,7 @@ public static class BioMarkdown
                     Kind = Kind.Delimiter,
                     Char = c,
                     Count = run,
-                    // an underscore inside a word is part of the word: snake_case stays as typed
+                    // an underscore inside a word is part of the word so snake_case stays as typed
                     CanOpen = c == '_' ? left && (!right || IsPunctuation(before)) : left,
                     CanClose = c == '_' ? right && (!left || IsPunctuation(after)) : right,
                 });
@@ -298,10 +287,6 @@ public static class BioMarkdown
         return nodes;
     }
 
-    // Left to right, each closing run takes the nearest opening run of its own character. What lies between
-    // the two can no longer pair with anything outside them, so it stays as typed, and every span closes
-    // inside the one around it: the tags always nest. A run of two on both sides is bold, otherwise italic;
-    // tildes only ever pair in twos.
     private static void Emphasis(List<Node> nodes, State state)
     {
         var openers = new List<Node>();
@@ -341,8 +326,7 @@ public static class BioMarkdown
         }
     }
 
-    // [words](address): no brackets inside the words, the address one piece with no spaces, parentheses
-    // in it balanced.
+    // [words](address) = no brackets in the words, no spaces in the address, its parentheses balanced
     private static bool TryLink(string text, int start, out int end, out string label, out Uri? uri)
     {
         end = start;
@@ -394,8 +378,7 @@ public static class BioMarkdown
         return true;
     }
 
-    // An address written out in the text. The punctuation that ends a sentence, and a closing bracket the
-    // address never opened, belong to the sentence.
+    // bare address in the text. trailing sentence punctuation and a closing bracket the address never opened stay outside it
     private static bool TryBare(string text, int start, out int end, out Uri? uri)
     {
         end = start;
@@ -406,7 +389,7 @@ public static class BioMarkdown
         int k = start;
         while (k < text.Length && !char.IsWhiteSpace(text[k]) && text[k] is not ('<' or '>' or '"' or '`'))
             k++;
-        // too long to be an address: as text, rather than a link to the first part of it
+        // too long for an address, stays text, never a link to the first part of it
         if (k - start > AddressMax + 8)
             return false;
         while (k > start)
@@ -430,8 +413,7 @@ public static class BioMarkdown
         return true;
     }
 
-    // Only http and https, with a host and no name or password in front of it (https://trusted@elsewhere
-    // goes to elsewhere).
+    // http and https only, needs a host, no user or password before it, https://trusted@elsewhere goes to elsewhere ffs
     public static bool TryAddress(string address, out Uri? uri)
     {
         uri = null;
@@ -454,8 +436,7 @@ public static class BioMarkdown
         return true;
     }
 
-    // What the address says, the way it goes: the host in its ASCII form, so a name built from lookalike
-    // letters shows as the xn-- name it really is.
+    // host in ASCII form so a lookalike-letter name shows as its real xn-- name
     public static string Display(Uri uri)
     {
         var shown = new StringBuilder();
@@ -509,7 +490,7 @@ public static class BioMarkdown
         return k - start;
     }
 
-    // The start of the next run of exactly length characters c at or after from, or -1.
+    // start of the next run of exactly length c chars at or after from, or -1
     private static int FindRun(string text, int from, char c, int length)
     {
         int k = from;
@@ -567,7 +548,6 @@ public static class BioMarkdown
 
         public string Code(string code) => "<mark=" + _mark + "><color=" + _code + ">" + Escaped(code) + "</color></mark>";
 
-        // The words underlined in the link ink, then the address they go to, dimmer, unless the words are it.
         public string Link(string label, Uri uri)
         {
             string shown = Display(uri);

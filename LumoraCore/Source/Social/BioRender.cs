@@ -6,8 +6,6 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Social;
 
-// A bio after BioMarkdown: the rich text a Text with RichText on draws, the characters it shows (for sizing),
-// and the web addresses it links to, each in full, for the link pills under it.
 public sealed class BioRender
 {
     public static readonly BioRender Empty = new();

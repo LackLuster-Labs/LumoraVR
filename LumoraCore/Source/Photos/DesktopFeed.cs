@@ -5,16 +5,13 @@ using Lumora.Core.Assets;
 
 namespace Lumora.Core.Photos;
 
-// What the desktop window shows in place of the headset's eye while one is set: a camera's view, for whoever
-// watches the monitor or streams it. One at a time; the last to ask has it, and only it can take it back.
-// -xlinka
 public static class DesktopFeed
 {
     private static object? _owner;
 
     public static RenderTexture? Shown { get; private set; }
 
-    // Where that picture is seen from: the filming camera, looking down its -Z.
+    // viewpoint of the shown picture, the filming camera looking down its -Z
     public static Slot? Viewpoint { get; private set; }
 
     public static void Show(object owner, RenderTexture? texture, Slot? viewpoint = null)

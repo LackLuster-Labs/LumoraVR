@@ -17,37 +17,17 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Chat;
 
-// THE CHAT BOX, on a screen
-//
-// The focused world's chat in the bottom left corner of the window. Open (Open Chat, G as shipped) it is a
-// pane of glass with the history on it, newest at the bottom, and a field under it with the keyboard: Enter
-// sends and stays open, Escape drops what is typed, and Escape or Enter with nothing typed closes it. Shut,
-// the last few lines stand there on their own for a while after each new one and then fade out.
-//
-// While the field has the keyboard nothing else hears a key: a focused field gates the whole keyboard off
-// the action map (TextFocusHeld), which takes walking, the tool keys and the dash with it.
-//
-// Drawn the way the dash is on a screen: a Helio canvas in this world's hidden band, captured by its own
-// offscreen camera only when it changed, and laid over the window by the platform (ChatBoxOverlay) rather
-// than hung in front of the camera, so nothing about the view can make it swim. Never in a headset.
-//
-// Open, it takes the mouse too: the cursor goes free and the view holds still, and a name in the history is a
-// way to that person's profile like a name anywhere else (ProfileLink). The box is a picture on the window
-// that no ray can reach, so the platform says where it put it (SetScreenRect) and a portal in userspace
-// (ChatBoxPortal) turns the cursor's ray into a point on the canvas. A press anywhere in the box keeps the
-// field; a press out in the world is a click away and shuts it. Opened from a pad the cursor stays locked,
-// as the context menu leaves it. -xlinka
 [ComponentCategory("Hidden")]
 [UserspaceOnly]
 public sealed class DesktopChatBox : Component, IKeepsTextFocus
 {
-    // The canvas, in pixels at a 1080-line window. The platform scales it with the window.
+    // canvas in pixels at a 1080-line window, the platform scales it with the window
     public const float CanvasWidth = 460f;
     public const float CanvasHeight = 300f;
     private const float CanvasScale = 0.001f;
     private const float CaptureDistance = 1f;
     private const int Supersample = 2;
-    // Far from the dash's rig, so neither capture sees the other.
+    // far from the dash rig so neither capture sees the other
     private static readonly float3 RigWorldPosition = new float3(0f, 1100f, 0f);
 
     private const float Inset = 10f;
@@ -62,29 +42,29 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
     private const float FeedHeight = CanvasHeight - Inset * 2f - FieldHeight - FieldGap;
     private const float RowTextWidth = CanvasWidth - Inset * 2f - RowPadX * 2f;
 
-    // Shut, a new line keeps the box up this long, then it fades over the next.
+    // shut, a new line keeps the box up ShowSeconds then fades over FadeSeconds
     private const float ShowSeconds = 9f;
     private const float FadeSeconds = 1.5f;
 
-    // A field with text in it and no key for this long stops saying you are typing.
     private const float TypingIdleSeconds = 8f;
 
-    // A name takes presses where it is drawn and this much past its end.
+    // names take presses where drawn plus this much past the end
     private const float NameSlack = 3f;
     private const float TipHeight = 24f;
     private const float TipPadX = 9f;
     private const float TipGap = 2f;
-    // How far in front of the canvas the pointer's ray starts, in metres at the rig.
+    // ray start in front of the canvas, metres at the rig
     private const float PointerReach = 0.5f;
     private const UIInteractionSource PointerSource = UIInteractionSource.Desktop;
 
     private static readonly color RowFill = DashTheme.GlassCard;
     private static readonly color OwnRowFill = new color(DashTheme.Accent.r, DashTheme.Accent.g, DashTheme.Accent.b, 0.26f);
+    private static readonly color WorldRowFill = new color(WorldChat.WorldInk.r, WorldChat.WorldInk.g, WorldChat.WorldInk.b, 0.2f);
 
     public static DesktopChatBox? LocalInstance { get; private set; }
 
-    // Holds the capture so it is made at all: a provider only makes its asset while something refers to it, and
-    // the window composite reads the texture straight off the provider rather than through a material.
+    // holds the capture so it gets made at all, a provider only makes its asset while something refers to it
+    // and the window composite reads the texture straight off the provider not through a material
     public readonly AssetRef<TextureAsset> Capture;
 
     private Slot? _rig;
@@ -143,11 +123,10 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
     private bool _freesCursor;
     private bool _holdsPointer;
     private UserInputState? _heldState;
-    private bool _heldInput;
     private int _pointerId = -1;
     private float _wheel;
 
-    // Where the platform drew the box, as shares of the window, top left first.
+    // where the platform drew the box, as window fractions, top left first
     private float2 _screenMin;
     private float2 _screenSize;
 
@@ -168,10 +147,8 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
     public TextInput? Input => _input;
     public WorldChat? Chat => _chat;
 
-    // What the box holds right now, oldest first, for anything checking it from outside.
     public IReadOnlyList<WorldChatLine> VisibleLines => _visibleLines;
 
-    // Whether the box has the cursor loose for itself, and whether the cursor's ray reaches it now.
     public bool HoldsPointer => _holdsPointer;
     public bool TakesPointer
     {
@@ -184,7 +161,7 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         }
     }
 
-    // The tip showing over the history, null when none is.
+    // tip showing over the history, null when none
     public string? ShownTip => _tipSlot != null && _tipSlot.ActiveSelf.Value ? _tipText?.Content.Value : null;
 
     public override void OnStart()
@@ -215,7 +192,17 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         _freesCursor = Engine.Current?.InputInterface?.Actions?.HintDevice != InputDeviceKind.Gamepad;
     }
 
-    // The platform's placement of the box on the window, as shares of its width and height from the top left.
+    // text waiting in the field for the next open, open or shut, nothing sends. userspace thread
+    public void SetDraft(string? text)
+    {
+        if (_input == null || _input.IsDestroyed)
+            return;
+        string draft = ChatText.Clean(text);
+        if (!string.Equals(_input.Text.Value, draft, StringComparison.Ordinal))
+            _input.Text.Value = draft;
+    }
+
+    // box placement on the window as fractions of width and height from the top left
     public void SetScreenRect(float left, float top, float width, float height)
     {
         _screenMin = new float2(left, top);
@@ -249,8 +236,8 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
 
     // THE MOUSE
 
-    // Open, the cursor goes loose and the view stops following the mouse, as the context menu does. Held on
-    // the input state it was taken on, so a world switch while open lets go of the right one.
+    // open = cursor goes loose and the view stops following the mouse, like the context menu
+    // held on the input state it was taken on so a world switch while open releases the right one
     private void HoldPointer(bool hold)
     {
         if (hold == _holdsPointer)
@@ -264,35 +251,20 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
             _heldState = state;
             if (state == null)
                 return;
-            if (input?.DesktopExternalCameraAim == true)
-            {
-                state.SetDesktopInputSuppressed(this, true);
-                _heldInput = true;
-            }
-            else
-            {
-                // The view's own hold, not the third-person look flag: a camera switch while the box is open
-                // must not leave either one stuck. -xlinka
-                state.SetViewHeld(this, true);
-            }
+            // the views own hold not the third-person look flag, a camera switch while the box is open mustnt leave
+            // either stuck. view only in every camera, the feet keep walking -xlinka
+            state.SetViewHeld(this, true);
             return;
         }
 
         input?.SetCursorFree(this, false);
         var held = _heldState;
         _heldState = null;
-        if (_heldInput)
-        {
-            _heldInput = false;
-            if (held is { IsDestroyed: false })
-                held.SetDesktopInputSuppressed(this, false);
-        }
         if (held is { IsDestroyed: false })
             held.SetViewHeld(this, false);
     }
 
-    // Where a ray from the desktop camera crosses the window, as a point on the canvas (its centre at zero, y
-    // up). False for a ray turned away from the view; inside says whether the point is on the box.
+    // canvas point, centre at zero, y up
     internal bool TryCanvasPoint(in float3 direction, out float2 point, out bool inside)
     {
         point = default;
@@ -318,7 +290,19 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         return true;
     }
 
-    // A pointer on the canvas at a point, from in front of it, the way the dash feeds its own.
+    // fields rest span on the window with no keyboard pushing the box up, as fractions of height from the top
+    public bool TryFieldSpan(out float top, out float bottom)
+    {
+        top = bottom = 0f;
+        if (!(_screenSize.y > 0f))
+            return false;
+        float boxTop = _screenMin.y + KeyboardLift.Share;
+        bottom = boxTop + _screenSize.y * (CanvasHeight - Inset) / CanvasHeight;
+        top = boxTop + _screenSize.y * (CanvasHeight - Inset - FieldHeight) / CanvasHeight;
+        return true;
+    }
+
+    // pointer on the canvas at a point, from in front of it, same as the dash feeds its own
     internal void Point(int pointerId, in float2 point, bool pressed)
     {
         var canvas = _canvas;
@@ -342,7 +326,7 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
             canvas.ClearPointer(PointerSource, pointerId, World?.LocalUser);
     }
 
-    // The wheel over the history, open only: up goes back.
+    // wheel over the history, open only, up goes back
     internal void Wheel(float notches)
     {
         if (!_open || !float.IsFinite(notches))
@@ -384,12 +368,12 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         rootRect.OffsetMax.Value = new float2(CanvasWidth * 0.5f, CanvasHeight * 0.5f);
         _canvas = _canvasSlot.AttachComponent<Canvas>();
 
-        // The pane only while open. Shut, each line stands on its own card.
+        // glass pane only while open, shut each line gets its own card
         _glass = SettingsUI.Fill(_canvasSlot, "Glass");
         SettingsUI.Panel(_glass, DashTheme.GlassWindow, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
         _glass.ActiveSelf.Value = false;
 
-        // Their own chunks, over the pane: inside one chunk a rounded panel can land over what follows it.
+        // separate chunks, within one chunk a rounded panel can land over whatever follows
         var feed = SettingsUI.Fill(_canvasSlot, "Feed", Inset, Inset + FieldHeight + FieldGap, Inset, Inset);
         feed.AttachComponent<GraphicChunkRoot>();
         feed.AttachComponent<Mask>().ShowMaskGraphic.Value = false;
@@ -412,8 +396,8 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         _hint.InteractionTarget.Value = false;
         _fieldSlot.ActiveSelf.Value = false;
 
-        // Solid rather than glass, over the rows: through glass the line under it reads as a ghost behind the
-        // words. A band of its own, since two nested chunks on one band draw in no set order.
+        // solid not glass over the rows, through glass the line under it ghosts behind the words
+        // own band since two nested chunks on one band draw in no set bloody order
         _tipSlot = SettingsUI.Child(_canvasSlot, "Tip", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), float2.Zero, float2.Zero);
         _tipRect = _tipSlot.GetComponent<RectTransform>();
         _tipSlot.AttachComponent<GraphicChunkRoot>().OverlayLevel = 1;
@@ -428,8 +412,7 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
 
         _capture = _rig.AttachComponent<RenderTextureProvider>();
         _capture.Size.Value = new int2((int)CanvasWidth * Supersample, (int)CanvasHeight * Supersample);
-        // A clear capture: the UI comes out with its colour multiplied by its own coverage, which is what the
-        // window composite expects.
+        // transparent clear, UI comes out premultiplied by its coverage which the window composite expects
         _capture.ClearColor.Value = color.Transparent;
         _capture.CullMask.Value = RenderLayerOverride.HiddenLayer;
         _capture.OrthographicSize.Value = CanvasHeight * CanvasScale;
@@ -438,7 +421,6 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         Capture.Target = _capture;
     }
 
-    // UPDATE
 
     public override void OnUpdate(float delta)
     {
@@ -466,8 +448,8 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
             return;
         }
 
-        // A frame after the key, so the letter that opened the box is not typed into it: the field reads this
-        // frame's typed text in its own update, which can come after this one.
+        // a frame after the key so the opening letter isnt typed in, the field reads this frames text in its own
+        // update which can run after this one
         if (_focusPending && _input != null)
         {
             _focusPending = false;
@@ -526,7 +508,7 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         if (world == null)
             return;
 
-        // The chat is that world's: made inside its own update, never from here.
+        // chat belongs to that world, made inside its own update, never from here
         _chat = WorldChat.Find(world);
         if (_chat == null && !ReferenceEquals(_requestedFor, world))
         {
@@ -548,8 +530,7 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
             _scrollBack = System.Math.Max(0, _scrollBack - ScrollStep);
     }
 
-    // Typing while the field holds anything and a key went down lately; every change goes to the record, and
-    // nothing else does.
+    // typing = field not empty and a key went down lately. every change goes to the record, nothing else does
     private void UpdateTyping(double now)
     {
         string draft = _input?.Text.Value ?? string.Empty;
@@ -573,7 +554,7 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         _chat?.SetTyping(typing);
     }
 
-    // The hint names the keys of whatever was pressed last, the pad's when that was the pad.
+    // hint shows the keys of whatever was pressed last, pad keys if it was the pad
     private bool? _hintPad;
 
     private void NameHintKeys()
@@ -590,12 +571,9 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
 
     private void OnFocusLost(TextInput input, string text)
     {
-        if (_closing || !_open)
+        if (_closing || !_open || input.Submitting)
             return;
         var keyboard = Engine.Current?.InputInterface?.Keyboard;
-        // Enter: the submit that comes straight after this decides.
-        if (keyboard != null && (keyboard.IsKeyJustPressed(Key.Return) || keyboard.IsKeyJustPressed(Key.KeypadEnter)))
-            return;
         if (keyboard != null && keyboard.IsKeyJustPressed(Key.Escape) && !string.IsNullOrEmpty(text))
         {
             input.Text.Value = string.Empty;
@@ -615,7 +593,7 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
             Close();
             return;
         }
-        // A full queue keeps the line in the field to go again.
+        // full queue keeps the line in the field to retry
         if (_chat != null && _chat.TrySend(value))
             input.Text.Value = string.Empty;
         _scrollBack = 0;
@@ -698,8 +676,8 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
             element.FlexibleHeight.Value = 0f;
             element.FlexibleWidth.Value = 1f;
             var panel = SettingsUI.Panel(slot, RowFill, DashTheme.Outline, DashTheme.RadiusControl);
-            // Top down, so the name laid over the line's first one sits on it however many lines the line takes.
-            // The row's two spare units split one above the text, one below.
+            // top aligned so the name laid over the first line sits on it however many lines wrap. the rows two
+            // spare units split one above, one below
             var text = SettingsUI.Label(slot, "Text", _font, FontSize, DashTheme.Text, TextHorizontalAlignment.Left,
                 float2.Zero, float2.One, new float2(RowPadX, RowPadY), new float2(-RowPadX, -RowPadY - 1f));
             text.VerticalAlignment.Value = TextVerticalAlignment.Top;
@@ -730,13 +708,13 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
             row.Element.MinHeight.Value = height;
         if (row.Element.PreferredHeight.Value != height)
             row.Element.PreferredHeight.Value = height;
-        SettingsUI.SetFill(row.Panel, line.Own ? OwnRowFill : RowFill);
-        string name = ChatText.Clean(line.Name);
-        string content = Markup(name, ChatText.Clean(line.Text));
+        SettingsUI.SetFill(row.Panel, line.FromWorld ? WorldRowFill : line.Own ? OwnRowFill : RowFill);
+        string name = NameOf(line);
+        string content = Markup(name, ChatText.Clean(line.Text), line.FromWorld);
         if (!string.Equals(row.Text.Content.Value, content, StringComparison.Ordinal))
             row.Text.Content.Value = content;
 
-        string shown = "<b><noparse=" + name.Length.ToString(CultureInfo.InvariantCulture) + ">" + name;
+        string shown = (line.FromWorld ? "<b><i><noparse=" : "<b><noparse=") + name.Length.ToString(CultureInfo.InvariantCulture) + ">" + name;
         if (!string.Equals(row.Name.Content.Value, shown, StringComparison.Ordinal))
             row.Name.Content.Value = shown;
         var size = MeasureName(name);
@@ -746,22 +724,27 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
             row.NameRect.OffsetMin.Value = min;
         if (row.NameRect.OffsetMax.Value != max)
             row.NameRect.OffsetMax.Value = max;
-        row.Link.Bind(line.AccountId, line.Ink);
+        row.Link.Bind(line.FromWorld ? string.Empty : line.AccountId, line.FromWorld ? WorldChat.WorldInk : line.Ink);
     }
 
-    // The line with its name held clear: the name is drawn by a text of its own laid over the gap, which can
-    // light up and take a press on its own, and the line still wraps exactly as it would with the name in it.
-    // Both runs go in literal, so nothing in either can be read as a tag even if a clean somewhere missed one.
-    private string Markup(string name, string text)
+    // world lines take the label in the current language, slanted and in their own tint so no name can pass for it
+    private static string NameOf(WorldChatLine line)
+        => line.FromWorld ? ChatText.Clean(ChatLocale.World.Resolve()) : ChatText.Clean(line.Name);
+
+    // the line with a gap held for the name. the name is its own text over the gap so it can highlight and take
+    // presses
+    // and the line wraps as if the name were in it. both runs go in literal so nothing reads as a tag even if a clean missed one
+    private string Markup(string name, string text, bool world)
     {
         var builder = _builder;
         builder.Clear();
-        builder.Append("<b><alpha=#00><noparse=").Append(name.Length.ToString(CultureInfo.InvariantCulture)).Append('>').Append(name)
-            .Append("</alpha></b>  <noparse=").Append(text.Length.ToString(CultureInfo.InvariantCulture)).Append('>').Append(text);
+        builder.Append(world ? "<b><i><alpha=#00><noparse=" : "<b><alpha=#00><noparse=").Append(name.Length.ToString(CultureInfo.InvariantCulture))
+            .Append('>').Append(name).Append(world ? "</alpha></i></b>  <noparse=" : "</alpha></b>  <noparse=")
+            .Append(text.Length.ToString(CultureInfo.InvariantCulture)).Append('>').Append(text);
         return builder.ToString();
     }
 
-    // A name's width and line height off the face it is drawn with; a guess until the face is in.
+    // name width and line height off its font, a guess until the font loads
     private float2 MeasureName(string name)
     {
         var font = _font?.Asset;
@@ -777,9 +760,6 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
 
     // TIP
 
-    // "View profile" over a name the pointer has rested on, as the beam's own label says it out in the world:
-    // the beam's label is drawn in the room, under this picture on the window, so the box draws its own. Gone
-    // on a press until the pointer goes to another name.
     private void UpdateTip(double now)
     {
         Row? hovered = null;
@@ -845,7 +825,7 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
 
         float width = MeasureTip(tip) + TipPadX * 2f;
         float left = System.Math.Clamp(name.xMin - 2f, canvas.xMin + 2f, System.MathF.Max(canvas.xMin + 2f, canvas.xMax - 2f - width));
-        // Just above the name's card, or under it where the top of the box leaves no room.
+        // just above the names card, or under it when the box top leaves no room
         float bottom = card.yMax + TipGap;
         if (bottom + TipHeight > canvas.yMax - 2f)
             bottom = card.yMin - TipGap - TipHeight;
@@ -878,18 +858,18 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         return _shaper.Lines.Count > 0 ? _shaper.Lines[0].Width : tip.Length * DashTheme.FontSmall * 0.55f;
     }
 
-    // A row's height off the same shaper the text draws with, so the stack is exact the frame a line lands
-    // instead of waiting on a layout pass. Without the face yet, a generous guess.
+    // row height off the same shaper the text draws with so the stack is exact the frame a line lands, no layout
+    // pass wait. no font yet = generous guess
     private float MeasureRow(WorldChatLine line)
     {
-        string plain = ChatText.Clean(line.Name) + "  " + ChatText.Clean(line.Text);
+        string plain = NameOf(line) + "  " + ChatText.Clean(line.Text);
         var font = _font?.Asset;
         int lines;
         float lineHeight;
         if (font != null && font.IsValid)
         {
             TextShaper.RequestGlyphs(font, plain, FontSize);
-            // A little narrower than the row: the name is bold and runs wider than it shapes here.
+            // a bit narrower than the row, the name is bold and runs wider than it shapes here
             _shaper.Shape(font, plain, FontSize, wrap: true, maxWidth: RowTextWidth - 8f);
             lines = System.Math.Max(1, _shaper.Lines.Count);
             lineHeight = font.GetLineHeight(FontSize);
@@ -911,12 +891,12 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         IsShown = shown;
         if (_rig != null && !_rig.IsDestroyed && _rig.ActiveSelf.Value != shown)
             _rig.ActiveSelf.Value = shown;
-        // A parked rig coming back does not dirty its canvas by itself.
+        // a parked rig coming back doesn't dirty its canvas by itself
         if (shown && !_wasShown)
             _canvas?.MarkDirty();
         _wasShown = shown;
 
-        // The asset can turn up a few frames after the first show, so this follows the asset, not the edge.
+        // the asset can turn up a few frames after the first show, so this tracks the asset, not the show edge
         var asset = _capture?.Asset;
         if (asset == null || (ReferenceEquals(asset, _appliedAsset) && _appliedRender == shown))
             return;
@@ -927,7 +907,7 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
             asset.RequestRender();
     }
 
-    // The capture renders only when the canvas changed, and once more after new glyphs reach the atlas.
+    // capture renders only when the canvas changed, plus once after new glyphs reach the atlas
     private void PumpCapture(int fontGeneration)
     {
         var canvas = _canvas;

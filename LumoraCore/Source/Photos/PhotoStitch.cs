@@ -7,32 +7,14 @@ using System.Threading.Tasks;
 
 namespace Lumora.Core.Photos;
 
-// Rig frame: forward is local -Z, up +Y, right +X (right-handed, Y up).
-//
-// Face order and basis in the rig's local frame, right = forward x up:
-//   0 front  forward -Z  up +Y  right +X
-//   1 right  forward +X  up +Y  right +Z
-//   2 back   forward +Z  up +Y  right -X
-//   3 left   forward -X  up +Y  right -Z
-//   4 up     forward +Y  up +Z  right +X  (image top points at the rig's back)
-//   5 down   forward -Y  up -Z  right +X  (image top points at the rig's front)
-//
-// Face i is rendered by a square 90 degree camera that looks down its own -Z with +Y up and
-// +X right, with world rotation rigRotation * FaceRotation(i). FaceRotation maps camera -Z onto
-// the face forward and camera +Y onto the face up. floatQ.LookRotation cannot build it: it aims
-// +Z and returns the inverse rotation.
-//
-// Face pixels are RGBA8 with row 0 at the top. Pixel (px, py) of an N square face sees
-//   a = (px + 0.5) / N * 2 - 1
-//   b = 1 - (py + 0.5) / N * 2
-//   dir = forward + a * right + b * up
-// so image x grows toward camera +X and row 0 is camera +Y. Readbacks that arrive bottom-up
-// must be flipped before stitching.
-//
-// Equirect is W x W/2, row 0 straight up. Column x is longitude ((x + 0.5) / W - 0.5) * 360
-// degrees: 0 at the centre column along rig forward, +90 three quarters across looking right
-// (+X), +-180 at the edges looking back. Row y is latitude 90 - (y + 0.5) / H * 180.
-//   dir = (cos lat * sin lon, sin lat, -cos lat * cos lon) -xlinka
+// right-handed rig axes: forward -Z, up +Y, right +X
+// faces front/right/back/left/up/down use forwards -Z/+X/+Z/-X/+Y/-Y and ups +Y/+Y/+Y/+Y/+Z/-Z
+// right = forward x up; square cameras use 90 degrees and rotation rigRotation * FaceRotation(i)
+// FaceRotation maps camera -Z to face forward and +Y to face up; LookRotation aims +Z and returns the inverse
+// RGBA8 row 0 is top; flip bottom-up readbacks before stitching
+// face ray = forward + a*right + b*up, a=2*(x+0.5)/N-1, b=1-2*(y+0.5)/N
+// equirect is W by W/2; longitude=((x+0.5)/W-0.5)*360 and latitude=90-(y+0.5)/H*180 degrees
+// ray = (cos(lat)*sin(lon), sin(lat), -cos(lat)*cos(lon)) - xlinka
 public static class PhotoStitch
 {
     public readonly record struct FaceView(float ForwardX, float ForwardY, float ForwardZ, float UpX, float UpY, float UpZ)
@@ -54,7 +36,7 @@ public static class PhotoStitch
         new(0f, -1f, 0f, 0f, 0f, -1f),
     };
 
-    // Right and up per face, flattened so the per-pixel loop skips the cross products.
+    // right and up per face, flattened so the per-pixel loop skips the cross products
     static readonly float[] Basis = BuildBasis();
 
     static float[] BuildBasis()
@@ -81,7 +63,7 @@ public static class PhotoStitch
         return Faces[index];
     }
 
-    // Hamilton quaternion (X, Y, Z, W) in rig space for a camera that looks down its own -Z.
+    // Hamilton quaternion (X, Y, Z, W) in rig space for a camera looking down its own -Z
     public static (float X, float Y, float Z, float W) FaceRotation(int index)
     {
         var f = Face(index);
@@ -215,8 +197,8 @@ public static class PhotoStitch
         }
     }
 
-    // Clamping to texel centres keeps samples inside the face, so the outer half texel holds
-    // the edge colour instead of blending with the opposite side or reading out of range.
+    // clamp to texel centres so samples stay inside the face, the outer half texel holds the edge colour, no blending
+    // with the opposite side or reading out of range
     static void Sample(byte[] p, int n, float fx, float fy, byte[] output, int o)
     {
         float max = n - 1;

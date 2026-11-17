@@ -8,20 +8,16 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Social;
 
-// What SocialService needs from the cloud: the account signing in and out, the routes, and the live feed.
-// CloudSocialBackend is the real one; a check can stand one in memory in for it and push feed events by hand.
-// Every event here may come from any thread.
+// events may arrive on any thread - xlinka
 public interface ISocialBackend
 {
-    // The signed-in account's id when it is already known, null otherwise. Read once a listener is on
-    // SignedIn, so a sign in that finished before it was listening is not missed.
+    // null until known. read it after subscribing to SignedIn so a sign in that finished earlier isn't missed
     string? AccountId { get; }
 
-    // the account's id, once it is known
     event Action<string>? SignedIn;
     event Action? SignedOut;
 
-    // The live feed came up, the first time or after a drop. It replays nothing it pushed while down.
+    // feed connected, first time or after a drop. nothing pushed while down gets replayed
     event Action? FeedConnected;
 
     event Action<FriendRequestInfo>? FriendRequestReceived;
@@ -64,6 +60,13 @@ public interface ISocialBackend
     Task<ApiResponse> ClearChatAsync(string userId);
     Task<ApiResponse> DeleteMessageAsync(string userId, string messageId, bool forBoth);
     Task<ApiResponse<List<ChatInviteStateInfo>>> GetInviteStatesAsync(string userId, IReadOnlyList<string> messageIds);
-    // over the live feed; false when it could not go
+    // over the live feed, false when it couldnt go
     Task<bool> SendTypingAsync(string userId);
+
+    // uploads to the content store, returns the hash. voice message audio goes up this way -xlinka
+    Task<ApiResponse<string>> UploadContentAsync(byte[] data, string extension, string? contentType)
+        => Task.FromResult(ApiResponse<string>.Fail(System.Net.HttpStatusCode.NotImplemented, SocialLocale.NoContentStore.Resolve()));
+
+    Task<ApiResponse<byte[]>> FetchContentAsync(string hash)
+        => Task.FromResult(ApiResponse<byte[]>.Fail(System.Net.HttpStatusCode.NotImplemented, SocialLocale.NoContentStore.Resolve()));
 }

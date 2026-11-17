@@ -11,20 +11,12 @@ using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.Interaction;
 using Lumora.Core.Components.Meshes;
 using Lumora.Core.Input;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Photos;
 
 namespace Lumora.Core.Components;
 
-// A camera made with one hand. An L with the left hand, index up and thumb out to the side, the other fingers
-// curled and nothing held, opens a viewfinder in the corner the L makes: what shows in it is what the photo
-// takes, from the eye through the frame, wider the closer the hand. While it is open the right hand works it
-// and nothing else: its trigger takes the photo, its other button starts a timed one, which leaves the frame
-// where it is and counts down so its taker can walk into the picture. Everyone in the world sees the frame and
-// what is in it, from either side, unless photos are kept out of the world; the photo lands in the world in the
-// frame's place. On a screen there are no hands: the photo key held shows the frame in front of the view and
-// letting go takes what the screen shows, the timed key starts the count instead. On the user's root, working
-// only in the world in focus; does nothing on anyone else's machine. -xlinka
 [ComponentCategory("Users")]
 public class HandViewfinder : Component
 {
@@ -33,20 +25,21 @@ public class HandViewfinder : Component
     private const int PreviewWidth = 640;
     private const int PreviewHeight = 360;
     private const float Aspect = 16f / 9f;
-    // A lens this close to the eye films the way the eye sees. Any other camera sees the wearer's own head there
-    // from the inside, because that head is hidden from the eyes alone and shows to mirrors and cameras: a photo
-    // from the eye came out as a mirror's view of your own skull. -xlinka
+    // a lens this close to the eye films what the eye sees. the head is only hidden from the eyes, mirrors and
+    // cameras still render it
+    // so any other camera here films the inside of the wearers own fucking skull -xlinka
     private const float AtTheEye = 0.3f;
-    // Everyone's copy of the preview films from the photographer's eye too, and starts past that head. -xlinka
     private const float PreviewNearAtTheEye = 0.15f;
-    // The far side's picture and line sit behind the rim from the eye's side. -xlinka
+    // far side picture and text sit behind the rim as seen from the eye -xlinka
     private const float BackOffset = -0.002f;
+    // lens and preview this far past the farthest hand joint, metres at user scale 1. avatar fingers sit a few cm off
+    // the tracked ones -xlinka
+    private const float HandClear = 0.08f;
     private const double AskPatience = 0.3;
     private const double AskOverlap = 1.0;
     private const double AskStale = 2.0;
 
-    // A screen's frame films from the eye at the screen's own width of view; a hand's from the frame itself,
-    // as wide as the frame looks from the eye.
+    // Screen frame uses eye origin and screen FOV; hand frame uses its own origin and the angle it subtends at the eye.
     private readonly record struct Frame(float3 Eye, float3 Center, float3 Up, float3 Side, float Width, float Height, float ScreenFov = 0f)
     {
         public float3 Looking => (Center - Eye).Normalized;
@@ -57,9 +50,8 @@ public class HandViewfinder : Component
         public float3 CameraPosition => ScreenFov > 0f ? Eye : Center + Looking * 0.02f;
     }
 
-    // A photo asked for from outside the photo keys, the platform's own screenshot key. The viewfinder in the
-    // world in focus takes it from the screen, unless the photo keys were at work round the same moment: the
-    // platform's key is often the photo key too, and that press makes its own photo. -xlinka
+    // photo request from the platform screenshot key. focused worlds viewfinder takes it from the screen unless photo
+    // keys fired around the same moment, the platform key is often a photo key too and makes its own bloody photo -xlinka
     private static long _askedAt;
 
     public static void AskForPhoto() => Interlocked.Exchange(ref _askedAt, Stopwatch.GetTimestamp());
@@ -93,8 +85,8 @@ public class HandViewfinder : Component
         var world = World;
         var root = Slot?.ActiveUserRoot;
         var input = Engine.Current?.InputInterface;
-        // Every world the user is in has one of these and every one hears the keys. Only the world on screen takes
-        // the photo: one in the background would film the world in view from wherever its own body stands. -xlinka
+        // one per joined world and they all get the keys. only the on-screen world shoots, a background one would
+        // film the world in view from its own bodys position -xlinka
         if (world == null || root == null || input == null || !ReferenceEquals(root.ActiveUser, world.LocalUser) || !world.IsFocused)
         {
             Close(input);
@@ -136,7 +128,7 @@ public class HandViewfinder : Component
         }
         if (shaped)
             _held = frame;
-        Show(_held, _armed ? Ready(now) : Arming, _armed ? "Trigger: photo    B: timer" : string.Empty, string.Empty, _charge);
+        Show(_held, _armed ? Ready(now) : Arming, _armed ? CameraLocale.ViewfinderKeys : LocaleText.Empty, LocaleText.Empty, _charge);
 
         if (!_armed)
             return;
@@ -149,7 +141,7 @@ public class HandViewfinder : Component
             StartTimer(now);
     }
 
-    // The photo keys: held, the frame shows in front of the view; let go, the photo or the count.
+    // photo keys, held shows the frame in front of the view and release takes the photo or starts the count
     private void Screen(InputInterface input, UserRoot root, double now)
     {
         var keys = input.Actions?.Camera;
@@ -158,10 +150,11 @@ public class HandViewfinder : Component
         bool framing = keys.TakePhoto.Held || keys.TimedPhoto.Held;
         if (framing && ScreenFrame(input, root) is { } frame)
         {
-            // A timed chord let go of its modifier first leaves the plain key down: once seen, the frame is a timed one. -xlinka
+            // releasing a timed chord's modifier first leaves the plain key down, so once timed is seen the frame
+            // stays timed -xlinka
             _screenTimed |= keys.TimedPhoto.Held;
             _held = frame;
-            Show(frame, ReadyColor, _screenTimed ? "Let go to start the timer" : "Let go to take the photo", string.Empty, 1f);
+            Show(frame, ReadyColor, _screenTimed ? CameraLocale.LetGoTimer : CameraLocale.LetGoPhoto, LocaleText.Empty, 1f);
             return;
         }
         bool timed = _screenTimed;
@@ -197,7 +190,7 @@ public class HandViewfinder : Component
         Take(frame, "Screen");
     }
 
-    // Twenty centimetres in front of what the screen shows, a third of its height. In a headset, the head.
+    // 20 cm in front of the screen view, a third of its height. in a headset, from the head
     private static Frame? ScreenFrame(InputInterface input, UserRoot root)
     {
         bool screen = !input.IsVRActive;
@@ -228,7 +221,7 @@ public class HandViewfinder : Component
 
     private color Ready(double now) => now < _flashUntil ? color.White : ReadyColor;
 
-    // The L: index straight and up, thumb straight and out across it, the rest curled, the hand empty.
+    // L pose = index straight up, thumb straight out across it, others curled, hand empty
     private bool ReadL(InputInterface input, UserRoot root, out Frame frame)
     {
         frame = default;
@@ -264,8 +257,27 @@ public class HandViewfinder : Component
         float height = reach * 1.6f;
         float width = height * Aspect;
         var center = knuckle + side * (width * 0.5f) + index * (height * 0.5f);
-        frame = new Frame(root.HeadPosition, center, index, side, width, height);
+        frame = PastTheHand(hand, new Frame(root.HeadPosition, center, index, side, width, height), root);
         return true;
+    }
+
+    // 2 cm past the middle of the L puts the knuckles and curled fingers in the shot when the hand isnt square to the
+    // eye
+    // so lens and preview go out along the eye line past the farthest hand joint, frame scaled to look the same size
+    // from the eye -xlinka
+    private static Frame PastTheHand(HandDevice hand, Frame frame, UserRoot root)
+    {
+        var looking = frame.Looking;
+        float far = float3.Dot(hand.Palm.Position - frame.Center, looking);
+        foreach (var finger in hand)
+        {
+            foreach (var segment in finger)
+                far = MathF.Max(far, float3.Dot(segment.Tracked.Position - frame.Center, looking));
+        }
+        float from = MathF.Max((frame.Center - frame.Eye).Length, 0.01f);
+        float to = from + MathF.Max(far, 0f) + HandClear * MathF.Max(root.GlobalScale, 0.01f);
+        float grow = to / from;
+        return frame with { Center = frame.Eye + looking * to, Width = frame.Width * grow, Height = frame.Height * grow };
     }
 
     private static float Bones(HandFinger finger)
@@ -283,13 +295,13 @@ public class HandViewfinder : Component
         return sum;
     }
 
-    // Its tip pulled back toward its knuckle.
+    // tip pulled back toward the knuckle
     private static bool Curled(HandFinger finger)
         => (finger.Tip.Tracked.Position - finger.Proximal.Tracked.Position).Length < Bones(finger) * 0.6f;
 
     private static bool HoldingLeft(UserRoot root)
     {
-        foreach (var tool in root.Slot.GetComponentsInChildren<HandTool>())
+        foreach (var tool in OwnParts.Components<HandTool>(root.Slot))
         {
             if (tool.Side.Value == Chirality.Left && tool.IsHoldingObjects)
                 return true;
@@ -316,7 +328,7 @@ public class HandViewfinder : Component
         Claim(Engine.Current?.InputInterface, false);
     }
 
-    // The frame stays put while it counts down, blinking faster at the end, then takes the photo.
+    // frame stays put during the countdown, blinks faster near the end, then shoots
     private void Counting(double now, UserRoot root)
     {
         double left = _timerEnds - now;
@@ -332,7 +344,7 @@ public class HandViewfinder : Component
         Show(_held, lit ? ReadyColor : new color(1f, 0.6f, 0.1f, 1f), count, count, 1f);
     }
 
-    // Others see the frame and its picture too, unless photos are kept out of the world. -xlinka
+    // other users see the frame and picture too, unless photos are kept out of the world -xlinka
     private bool Shares => !_shareRefused && (CameraDirector.Local?.SpawnPhotosInWorld ?? true);
 
     private bool AtEye(float3 position)
@@ -360,6 +372,8 @@ public class HandViewfinder : Component
                     new PhotoLens(frame.FieldOfView, size.Width, size.Height) { LeaveOut = leaveOut, WearerView = wearer });
                 if (frames?[0] is { } picture)
                 {
+                    // a 4k png is a second or two of work, off the world's thread
+                    await WorldContext.ToBackground();
                     var (image, written) = PhotoEncoder.Encode(picture.Rgba, picture.Width, picture.Height, encoding, PhotoShot.Quality(encoding));
                     if (image != null)
                         await PhotoPrint.MakeAsync(world, image, written, frame.Center, frame.FacingEye, frame.Width,
@@ -376,9 +390,9 @@ public class HandViewfinder : Component
         });
     }
 
-    // The preview in the frame, a rim behind it in the state's colour, a line of help under it; the far side's
-    // line is what the others need, the count.
-    private void Show(Frame frame, color rimColor, string hint, string othersHint, float grow)
+    // preview in the frame, rim behind it in the state colour, hint line under it
+    // the far side's line is the count, for other users
+    private void Show(Frame frame, color rimColor, in LocaleText hint, in LocaleText othersHint, float grow)
     {
         Build();
         if (_view == null || _picture == null || _pictureQuad == null || _rimQuad == null || _rim == null || _camera == null)
@@ -390,8 +404,8 @@ public class HandViewfinder : Component
         _pictureQuad.Size.Value = new float2(frame.Width, frame.Height);
         _rimQuad.Size.Value = new float2(frame.Width * 1.04f, frame.Height * 1.06f);
         _rim.TintColor.Value = new colorHDR(rimColor.r, rimColor.g, rimColor.b, 1f);
-        Line(_hint, hint, frame.Height, 0f);
-        Line(_hintBack, othersHint, frame.Height, BackOffset);
+        Line(_hint, in hint, frame.Height, 0f);
+        Line(_hintBack, in othersHint, frame.Height, BackOffset);
         var cameraSlot = _camera.Slot;
         cameraSlot.GlobalPosition = frame.CameraPosition;
         cameraSlot.GlobalRotation = frame.CameraRotation;
@@ -406,16 +420,16 @@ public class HandViewfinder : Component
         Filming(true);
     }
 
-    private static void Line(TextRenderer? line, string text, float frameHeight, float depth)
+    private static void Line(TextRenderer? line, in LocaleText text, float frameHeight, float depth)
     {
         if (line == null || line.IsDestroyed)
             return;
-        line.Text.Value = text;
+        LocaleTextRegistry.Bind(line.Text, in text);
         line.Slot.LocalPosition.Value = new float3(0f, -frameHeight * 0.62f, depth);
         line.Size.Value = frameHeight * 0.1f;
     }
 
-    // The feed draws only while the frame shows; a switched-off slot alone does not stop it.
+    // feed renders only while the frame shows, an inactive slot alone doesn't stop it
     private void Filming(bool on)
     {
         if (_feed?.Asset is RenderTexture texture && texture.RenderEnabled != on)
@@ -434,20 +448,18 @@ public class HandViewfinder : Component
         }
         catch (UnauthorizedAccessException)
         {
-            // Nothing may go up under this body here, so the frame stays its owner's alone. -xlinka
+            // can't spawn anything under this user's root here, so the frame stays local to its owner -xlinka
             DestroyParts();
             _shareRefused = true;
             BuildParts(false);
         }
     }
 
-    // Shared, the parts ride under the user's own root: everyone gets them and they go when the user does. -xlinka
     private void BuildParts(bool share)
     {
         _builtShared = share;
         var holder = share ? Slot : World.RootSlot;
         _view = Part(holder, "Viewfinder", share);
-        // The frame is interface: every eye sees it, cameras leave it out unless told to film it.
         _view.AttachComponent<RenderLayerOverride>().Layer.Value = RenderLayerOverride.PrivateLayer;
 
         var rimSlot = Part(_view, "Rim", share);
@@ -470,14 +482,15 @@ public class HandViewfinder : Component
         _camera.TargetTexture.Target = feed;
         _camera.ExcludeRender.Add(_view);
 
-        // One picture each side, both facing out, so the far side reads the right way round instead of mirrored. -xlinka
+        // one picture per side, both facing out, so the far side isn't mirrored -xlinka
         _picture = Part(_view, "Picture", share);
         _pictureQuad = _picture.AttachComponent<QuadMesh>();
         var renderer = _picture.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = _pictureQuad;
         var material = _picture.AttachComponent<UnlitMaterial>();
         material.Texture.Target = feed;
-        material.Culling.Value = Culling.Back;
+        // a quad reads from +Z, the renderer thinks thats its back, so Front culls the side that reads mirrored -xlinka
+        material.Culling.Value = Culling.Front;
         renderer.Material.Target = material;
         var back = Part(_view, "Picture Back", share);
         back.LocalPosition.Value = new float3(0f, 0f, BackOffset);
@@ -486,7 +499,7 @@ public class HandViewfinder : Component
         backRenderer.Mesh.Target = _pictureQuad;
         backRenderer.Material.Target = material;
 
-        // Text with no font draws nothing.
+        // text with no font draws nothing
         var fontSlot = Part(_view, "Font", share);
         var font = fontSlot.AttachComponent<FontProvider>();
         font.URL.Value = Lumora.Core.Components.UI.DashTheme.FontRegular;

@@ -14,12 +14,10 @@ namespace Lumora.Core.Social;
 public enum InviteProblem
 {
     None,
-    // this user may not invite in this world (the right's Bar says why)
     Bar,
     Refused,
     NoAnswer,
     NotListed,
-    // the service said no; Message has its words
     Service,
 }
 
@@ -28,21 +26,14 @@ public sealed record InviteOutcome(string UserId, InviteProblem Problem, string?
     public bool Sent => Problem == InviteProblem.None;
 }
 
-// SENDING INVITES
-//
-// In this order, because each step is what the next one stands on: the inviter's right in this world, a hidden
-// listing for a world nobody lists yet (its host only), the host putting each account on its book where the
-// level would turn them away, one upload of the world's picture, then one chat message per friend. A friend
-// the host turned down, or never answered for, gets no message, so nobody is sent to a door that will not
-// open. Asks go in batches the size of the ask record, since a record only carries its last few. -xlinka
+// order: access check, hidden listing for the host, host book entries, one picture, friend messages
+// send no message for declined or unanswered admissions; batch within record limits - xlinka
 public static class InviteSender
 {
     public static readonly TimeSpan ListWait = TimeSpan.FromSeconds(12);
     public static readonly TimeSpan AnswerWait = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan WorldWait = TimeSpan.FromSeconds(5);
 
-    // Puts the world's picture in the content store and answers its hash, null when it could not. A test
-    // stands in for the store here.
     public static Func<byte[], Task<string?>> PreviewUpload { get; set; } = UploadAsync;
 
     public static async Task<IReadOnlyList<InviteOutcome>> SendAsync(World world, IReadOnlyList<string> userIds, CancellationToken cancellationToken = default)
@@ -162,7 +153,7 @@ public static class InviteSender
     private static async Task<string?> UploadAsync(byte[] picture)
     {
         var client = Engine.Current?.CDNClient;
-        // Held until the email is verified, the invite goes without its picture rather than not at all.
+        // saves held till the email is verified, send the invite without its picture, dont drop it
         if (client == null || !client.IsAuthenticated || picture.Length == 0 || AccountEmail.SavesHeld)
             return null;
         string hash = Convert.ToHexString(SHA256.HashData(picture)).ToLowerInvariant();
@@ -170,7 +161,6 @@ public static class InviteSender
         return answer.Success ? hash : null;
     }
 
-    // Runs on the world's own update and hands the answer back; Ok false when the world never ran it.
     private static async Task<(bool Ok, T Value)> OnWorld<T>(World world, Func<T> read)
     {
         if (world == null || world.IsDisposed || world.IsDestroyed)

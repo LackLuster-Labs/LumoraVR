@@ -3,8 +3,7 @@
 
 namespace Lumora.Core.Photos;
 
-// What the streaming program on this machine said it is doing, weakest first, through its own link, its own
-// log, or a helper it only runs while it writes. The nametag shows the strongest.
+// weakest first, the nametag shows the strongest
 public enum CaptureState : byte
 {
     None,

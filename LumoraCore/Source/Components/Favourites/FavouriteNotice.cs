@@ -12,11 +12,6 @@ using LumoraMeshes = Lumora.Core.Components.Meshes;
 
 namespace Lumora.Core.Components;
 
-// A quiet word when a favourite could not be used and the built-in one stands in for it. It is this
-// machine's business only, so it lives on a local slot: nobody else in the world sees it. It comes up
-// beside the thing that was made (in front of the user when there is nothing to stand by), holds a few
-// seconds, folds away and is gone. The pink stripe down its left edge is the favourites colour, the same
-// pink as the badge on a favourite's inventory card. -xlinka
 [ComponentCategory("Hidden")]
 public sealed class FavouriteNotice : Component
 {
@@ -38,7 +33,7 @@ public sealed class FavouriteNotice : Component
 
     private float _age;
 
-    // Must run on the world's thread.
+    // world thread only
     public static void Show(World? world, Slot? near, string title, string text)
     {
         Logging.Logger.Log($"Favourites: {title}. {text}");
@@ -56,7 +51,6 @@ public sealed class FavouriteNotice : Component
         notice.Compose(title, text);
     }
 
-    // Between the thing and the user's eyes, a little under them; in front of the user when there is no thing.
     private static float3 Where(World world, Slot? near)
     {
         var root = world.LocalUser?.Root;

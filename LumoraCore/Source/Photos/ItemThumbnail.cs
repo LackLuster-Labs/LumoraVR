@@ -6,23 +6,17 @@ using System.Threading.Tasks;
 using Lumora.Core.Assets;
 using Lumora.Core.Components;
 using Lumora.Core.Components.Avatar;
+using Lumora.Core.Components.Files;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Photos;
 
-// The picture a saved thing's card shows: the thing alone on a clear background, from three-quarters round
-// and a little above, in a studio's light whatever the world around it is doing. An avatar is taken from its
-// front, anything else from the corner of its own box nearest the side its saver is looking at. Filmed
-// through PhotoShot by a camera of this machine's own at twice the size, then cut to a square around what
-// actually drew and brought down, which keeps the framing tight whatever the bounds got wrong. Null with no
-// renderer behind the camera, when nothing of it drew, or when the picture takes too long; a save goes ahead
-// without one. -xlinka
 public static class ItemThumbnail
 {
     public const int Size = 256;
     private const int Film = Size * 2;
     private const float FieldOfView = 30f;
-    // Of the picture's side, clear on each side of the thing.
+    // fraction of the picture side left clear around the object, each side
     private const float Margin = 0.07f;
     private const float Deg = MathF.PI / 180f;
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(8);
@@ -58,10 +52,10 @@ public static class ItemThumbnail
     private static async Task<byte[]?> TakeAsync(World world, Slot slot)
     {
         await WorldContext.ToWorld();
-        if (slot.IsDestroyed || !Frame(world, slot, out var centre, out var look, out float distance, out float radius))
+        if (slot.IsDestroyed || !Frame(world, slot, out var centre, out var look, out var up, out float distance, out float radius))
             return null;
-        // A first picture that runs off an edge is taken again from further back, once. One that still does
-        // is not the thing alone: a camera with no band left to borrow films everything.
+        // a first shot that runs off an edge is retaken from further back, once
+        // still clipped means no free render band was left and the camera filmed everything
         for (int attempt = 0; ; attempt++)
         {
             var lens = new PhotoLens(FieldOfView, Film, Film)
@@ -71,8 +65,8 @@ public static class ItemThumbnail
                 Studio = true,
                 NearClip = MathF.Max(0.001f, (distance - radius) * 0.5f),
             };
-            var frames = await PhotoShot.TakeRawAsync(world, new[] { (centre - look * distance, PhotoShot.Looking(look, float3.Up)) }, lens);
-            // Gone while it was filmed, the camera had nothing left to keep to and filmed the world.
+            var frames = await PhotoShot.TakeRawAsync(world, new[] { (centre - look * distance, PhotoShot.Looking(look, up)) }, lens);
+            // slot destroyed mid-shot, the camera had nothing to isolate and filmed the world
             if (slot.IsDestroyed || frames?[0] is not { } frame || frame.Width <= 0 || frame.Height <= 0)
                 return null;
             await WorldContext.ToBackground();
@@ -89,13 +83,12 @@ public static class ItemThumbnail
                     return null;
                 continue;
             }
-            // PNG, the one encoding here that keeps the clear background.
+            // PNG, the only encoding here that keeps the transparent background
             return PhotoEncoder.Encode(square, Size, Size, ImageEncoding.Png, 1f).Bytes;
         }
     }
 
-    // A picture's own card: the image whole, fitted into the square and centred, clear around it. Null when
-    // the file does not read as an image.
+    // card for a picture file, whole image fitted and centred in the square, clear around it. null when it isnt an image
     public static byte[]? FromImage(byte[] encoded)
     {
         byte[]? rgba;
@@ -111,7 +104,7 @@ public static class ItemThumbnail
         if (rgba == null || w <= 0 || h <= 0)
             return null;
 
-        // Weighted by coverage while filtering, like a film frame, so a clear edge pulls in no dark rim.
+        // coverage-weighted while filtering so a clear edge pulls in no dark rim
         for (int i = 0; i < rgba.Length; i += 4)
         {
             int a = rgba[i + 3];
@@ -155,16 +148,24 @@ public static class ItemThumbnail
         return PhotoEncoder.Encode(output, Size, Size, ImageEncoding.Png, 1f).Bytes;
     }
 
-    // Where the camera stands: turned round from the side it is seen from and lifted, then back far enough
-    // that every corner of the thing's box is in view.
-    private static bool Frame(World world, Slot slot, out float3 centre, out float3 look, out float distance, out float radius)
+    // camera placement, round from the viewed side and raised then back till every corner of the objects box is in view
+    private static bool Frame(World world, Slot slot, out float3 centre, out float3 look, out float3 up, out float distance, out float radius)
     {
         centre = float3.Zero;
         look = float3.Backward;
+        up = float3.Up;
         distance = 0f;
         radius = 0f;
-        if (!SlotBoundsHelper.TryComputeLocalBounds(slot, out var box))
+        var face = slot.GetComponent<CarriedFile>()?.FaceSize ?? slot.GetComponent<LinkCard>()?.FaceSize;
+        bool file = face.HasValue;
+        if (!SlotBoundsHelper.TryComputeLocalBounds(slot, out var box) && !file)
             return false;
+        if (face is { } size)
+        {
+            var half = size * 0.5f;
+            box.Encapsulate(new float3(-half.x, -half.y, 0f));
+            box.Encapsulate(new float3(half.x, half.y, 0f));
+        }
         Span<float3> corners = stackalloc float3[8];
         centre = slot.LocalPointToGlobal(box.Center);
         for (int i = 0; i < 8; i++)
@@ -178,42 +179,52 @@ public static class ItemThumbnail
         if (!(radius > 1e-5f) || float.IsInfinity(radius))
             return false;
 
-        bool avatar = slot.GetComponentInChildren<AvatarForm>() != null;
-        float3 front = avatar
-            ? slot.GlobalRotation * float3.Backward
-            : (world.LocalUser?.Root?.HeadPosition ?? centre + slot.GlobalRotation * float3.Backward) - centre;
-        front.y = 0f;
-        if (front.LengthSquared < 1e-8f)
-            front = slot.GlobalRotation * float3.Backward;
-        front.y = 0f;
-        front = front.LengthSquared < 1e-8f ? float3.Backward : front.Normalized;
-
-        float3 round;
-        if (avatar || !TryDiagonal(slot, front, out round))
+        float3 toward;
+        if (file)
         {
-            float turn = (avatar ? 25f : 35f) * Deg;
-            round = new float3(front.x * MathF.Cos(turn) + front.z * MathF.Sin(turn), 0f, front.z * MathF.Cos(turn) - front.x * MathF.Sin(turn));
+            // flat things shoot straight at their reading side, three-quarters on a flat card is just a sliver
+            toward = slot.GlobalRotation * float3.Forward;
+            up = slot.GlobalRotation * float3.Up;
         }
-        float rise = (avatar ? 8f : 24f) * Deg;
-        var toward = (round * MathF.Cos(rise) + float3.Up * MathF.Sin(rise)).Normalized;
+        else
+        {
+            bool avatar = OwnParts.Component<AvatarForm>(slot) != null;
+            float3 front = avatar
+                ? slot.GlobalRotation * float3.Backward
+                : (world.LocalUser?.Root?.HeadPosition ?? centre + slot.GlobalRotation * float3.Backward) - centre;
+            front.y = 0f;
+            if (front.LengthSquared < 1e-8f)
+                front = slot.GlobalRotation * float3.Backward;
+            front.y = 0f;
+            front = front.LengthSquared < 1e-8f ? float3.Backward : front.Normalized;
+
+            float3 round;
+            if (avatar || !TryDiagonal(slot, front, out round))
+            {
+                float turn = (avatar ? 25f : 35f) * Deg;
+                round = new float3(front.x * MathF.Cos(turn) + front.z * MathF.Sin(turn), 0f, front.z * MathF.Cos(turn) - front.x * MathF.Sin(turn));
+            }
+            float rise = (avatar ? 8f : 24f) * Deg;
+            toward = (round * MathF.Cos(rise) + float3.Up * MathF.Sin(rise)).Normalized;
+        }
         look = -toward;
 
-        var rotation = PhotoShot.Looking(look, float3.Up);
-        var right = rotation * float3.Right;
-        var up = rotation * float3.Up;
+        var rotation = PhotoShot.Looking(look, up);
+        var viewRight = rotation * float3.Right;
+        var viewUp = rotation * float3.Up;
         float tan = MathF.Tan(FieldOfView * 0.5f * Deg);
         foreach (var corner in corners)
         {
             var d = corner - centre;
-            float reach = MathF.Max(MathF.Abs(float3.Dot(d, right)), MathF.Abs(float3.Dot(d, up)));
+            float reach = MathF.Max(MathF.Abs(float3.Dot(d, viewRight)), MathF.Abs(float3.Dot(d, viewUp)));
             distance = MathF.Max(distance, reach / tan + float3.Dot(d, toward));
         }
         distance = MathF.Max(distance * 1.08f, radius * 1.05f);
         return true;
     }
 
-    // Of a thing standing about upright, the corner of its own box nearest the side it is seen from, so the
-    // picture is three-quarters of its shape and not of wherever its saver happened to stand.
+    // for a roughly upright object, the box corner nearest the viewed side so the shot is three-quarters on its
+    // shape not on wherever the saver stood
     private static bool TryDiagonal(Slot slot, float3 seen, out float3 diagonal)
     {
         diagonal = seen;
@@ -240,10 +251,8 @@ public static class ItemThumbnail
         return true;
     }
 
-    // The film cut to a square round everything that drew, with a margin, and brought down to Size. The
-    // film comes back with its colours already scaled by coverage at the edges, so it is filtered like that
-    // and divided out after. Clear pixels by an edge take the colour of the nearest drawn one, or filtering
-    // on the card would pull a dark rim into every edge. Null when nothing drew. -xlinka
+    // film colours are already scaled by coverage so filter as is, divide out after
+    // clear pixels by an edge take the nearest drawn colour or card filtering pulls a shitty dark rim into every edge -xlinka
     private static byte[]? Cut(PixelFrame frame, out bool clipped)
     {
         clipped = false;
@@ -350,7 +359,7 @@ public static class ItemThumbnail
         return v <= 0.0031308f ? v * 12.92f : 1.055f * MathF.Pow(v, 1f / 2.4f) - 0.055f;
     }
 
-    // A few pixels out is all filtering reaches; the clear rest stays black and costs the file nothing.
+    // filtering only reaches a few pixels out, the clear rest stays black and costs the file nothing
     private static void Bleed(byte[] rgba)
     {
         const int Reach = 3;

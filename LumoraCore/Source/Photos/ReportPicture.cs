@@ -9,7 +9,6 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Photos;
 
-// A picture ready to go with a report: the file, how it is written, its size in pixels.
 public sealed record ReportImage(byte[] Bytes, ImageEncoding Encoding, int Width, int Height)
 {
     public string ContentType => Encoding switch
@@ -22,9 +21,7 @@ public sealed record ReportImage(byte[] Bytes, ImageEncoding Encoding, int Width
     public string FileName => "picture" + Encoding.Extension();
 }
 
-// The picture for a report: what this person sees right now, or one of their photos, small enough for the
-// service. Either way the pixels are written out again, which also drops whatever else the file carried
-// (where and when a photo was taken). -xlinka
+// pixels always written out again so it drops whatever else the file carried, like where and when a photo was taken -xlinka
 public static class ReportPicture
 {
     public const int MaxSide = 1920;
@@ -34,9 +31,6 @@ public static class ReportPicture
     private const float Quality = 0.85f;
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
-    // The local user's view of a world from their eyes (from the desktop camera itself in third person or
-    // free cam). No camera ever films the dash or any other private interface, so the form that asked is
-    // not in it. Null when the renderer gave nothing back in time.
     public static async Task<ReportImage?> TakeAsync(World world)
     {
         if (world == null || world.IsDisposed || world.IsDestroyed)
@@ -106,7 +100,7 @@ public static class ReportPicture
         return true;
     }
 
-    // A photo's file made fit to send. Null when it does not read as an image.
+    // null when it isn't an image
     public static Task<ReportImage?> PrepareAsync(byte[] encoded) => Task.Run(() => Prepare(encoded));
 
     public static ReportImage? Prepare(byte[] encoded)
@@ -126,8 +120,8 @@ public static class ReportPicture
         return Fit(rgba, width, height);
     }
 
-    // No wider or taller than MaxSide, then written as a JPEG; one still over the service's limit (or a PNG,
-    // which is all a machine with no renderer can write) is brought down a quarter at a time until it fits.
+    // capped at MaxSide then JPEG. still over the service limit, or PNG which is all a no-renderer machine can write,
+    // shrinks a quarter at a time till it fits
     public static ReportImage? Fit(byte[] rgba, int width, int height)
     {
         if (rgba.Length < width * height * 4)
@@ -147,8 +141,7 @@ public static class ReportPicture
         return null;
     }
 
-    // JPEG keeps no alpha, so anything see-through sits on white rather than on whatever colour its clear
-    // pixels happened to hold.
+    // JPEG has no alpha so see-through pixels go on white not whatever colour the clear pixels held
     private static void Flatten(byte[] rgba)
     {
         for (int i = 0; i < rgba.Length; i += 4)
@@ -164,7 +157,6 @@ public static class ReportPicture
         }
     }
 
-    // Each output pixel the average of the source pixels under it.
     private static byte[] Shrink(byte[] rgba, int width, int height, int w, int h)
     {
         var output = new byte[w * h * 4];

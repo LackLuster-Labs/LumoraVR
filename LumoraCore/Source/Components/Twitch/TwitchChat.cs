@@ -9,17 +9,11 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components.Twitch;
 
-// One channel's live chat, read as a guest. Every peer opens its own connection: chat is public, needs
-// no account, and relaying it through the session would only add a hop and a host that can drop it.
-// The channel name is the only thing that replicates. Everything the relay says (messages, subs,
-// raids, gifts, announcements, timeouts, deletions, room mode) arrives on the world thread as a typed
-// event so other components can build on it without touching the socket. -xlinka
 [ComponentCategory("Media/Twitch")]
 public sealed class TwitchChat : Component
 {
     public readonly Sync<string> Channel;
 
-    // Messages kept for a panel that opens after the stream has been running a while.
     public readonly Sync<int> HistoryLength;
 
     private TwitchChatClient? _client;
@@ -30,15 +24,13 @@ public sealed class TwitchChat : Component
     public IReadOnlyList<TwitchChatMessage> History => _history;
     public IReadOnlyList<TwitchChatEvent> RecentEvents => _events;
 
-    // Name to image URL for the channel's third-party emotes (global set plus the channel's own),
-    // filled once the relay has told us the room id. Empty until then.
     public IReadOnlyDictionary<string, string> ThirdPartyEmotes => _thirdPartyEmotes;
     private IReadOnlyDictionary<string, string> _thirdPartyEmotes = new Dictionary<string, string>();
     private string? _emotesRoomId;
     public event Action<TwitchChat>? EmotesChanged;
 
-    // "set/version" to image URL for the channel: its own art where it has some, the stock art
-    // elsewhere. Empty until the fetch lands, and the stock table covers that gap.
+    // "set/version" to image url, channel art where it has some, stock art elsewhere
+    // empty until the fetch lands, the stock table covers that
     private IReadOnlyDictionary<string, string> _badges = new Dictionary<string, string>();
     public event Action<TwitchChat>? BadgesChanged;
 
@@ -60,7 +52,7 @@ public sealed class TwitchChat : Component
     public event Action<TwitchChat, TwitchChatClear>? ChatCleared;
     public event Action<TwitchChat, TwitchRoomState>? RoomStateChanged;
     public event Action<TwitchChat>? StatusChanged;
-    // The history was thrown away: a channel switch or a disable.
+    // history cleared on a channel switch or disable
     public event Action<TwitchChat>? HistoryReset;
 
     public TwitchChat()
@@ -87,7 +79,7 @@ public sealed class TwitchChat : Component
         base.OnDestroy();
     }
 
-    // Login name from whatever was typed or pasted: "#name", "Name", or a channel URL.
+    // login name from "#name", "Name" or a channel url
     public static string NormalizeChannel(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
@@ -107,8 +99,6 @@ public sealed class TwitchChat : Component
         return text.Trim().ToLowerInvariant();
     }
 
-    // A channel page is the only twitch.tv URL with a live chat behind it. Recordings, clips, categories
-    // and the site's own pages have none, so they return nothing rather than a bogus login.
     public static string ChannelFromUrl(Uri? uri)
     {
         if (uri == null || !uri.IsAbsoluteUri)
@@ -239,9 +229,8 @@ public sealed class TwitchChat : Component
         try { StatusChanged?.Invoke(this); } catch (Exception) { }
     }
 
-    // Every relay callback lands on the reader's thread; the world is the only place a component may
-    // touch its state or raise an event, so each one is re-posted there and dropped if the component
-    // went away in the meantime.
+    // relay callbacks land on the reader thread. state and events are world thread only
+    // so each one is re-posted there and dropped if the component is gone
     private void Post(Action action)
     {
         var world = World;
@@ -340,7 +329,7 @@ public sealed class TwitchChat : Component
             var channel = await SevenTvEmotes.GetChannelAsync(roomId).ConfigureAwait(false);
             var merged = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var pair in global) merged[pair.Key] = pair.Value;
-            // The channel's own set wins a name clash, which is how the site resolves it too.
+            // channel's own set wins a name clash, matches the site
             foreach (var pair in channel) merged[pair.Key] = pair.Value;
             Post(() =>
             {

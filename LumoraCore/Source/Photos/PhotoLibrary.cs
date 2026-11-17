@@ -8,14 +8,17 @@ using Lumora.Core.Assets;
 
 namespace Lumora.Core.Photos;
 
-// Local photo files are independent of world permissions, sign-in and inventory settings.
+// local photo files ignore world permissions, sign-in and inventory settings
 public static class PhotoLibrary
 {
-    // The host supplies the OS Pictures directory (including redirected/XDG folders).
+    // the platform layer sets the OS Pictures folder, redirected/XDG ones too
     public static string? PicturesDirectory { get; set; }
 
-    // Platform libraries, such as Steam, receive the same encoded photo even if the disk save fails.
+    // platform libraries like Steam get the encoded photo even if the disk save fails
     public static event Action<byte[], ImageEncoding>? PhotoTaken;
+
+    // only set while a platform screenshot library like Steams runs, null = none to offer
+    public static IScreenshotLibrary? Screenshots { get; set; }
 
     public static async Task<string?> SaveAsync(byte[] image, ImageEncoding encoding)
     {
@@ -36,7 +39,7 @@ public static class PhotoLibrary
                 pictures = Path.Combine(home, "Pictures");
             }
             string folder = Path.GetFullPath(Path.Combine(pictures, "Lumora"));
-            // Include an ID so simultaneous shots never overwrite one another.
+            // guid in the name so simultaneous shots never overwrite each other
             string path = Path.Combine(folder, $"Lumora_{DateTime.Now:yyyy-MM-dd_HH-mm-ss-fff}_{Guid.NewGuid():N}{encoding.Extension()}");
             await Task.Run(async () =>
             {

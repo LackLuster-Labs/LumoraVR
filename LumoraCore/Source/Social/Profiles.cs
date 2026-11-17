@@ -12,9 +12,6 @@ public enum PersonView
     Report,
 }
 
-// Opening a person from anywhere: a name in a list, pointing at someone in the world, the account card. The
-// People window listens and shows them; nothing that asks needs to know where that window lives. A guest has
-// no account id and so no profile, and asking for one does nothing.
 public static class Profiles
 {
     public static event Action<string, PersonView>? OpenRequested;

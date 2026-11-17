@@ -11,26 +11,14 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Chat;
 
-// THE BUBBLE BESIDE SOMEBODY'S HEAD
-//
-// While they type, three dots bounce in it; once they send, it holds what they said for a while that grows
-// with the length of it, then fades. A newer line takes its place. It hangs on the viewer's right of the
-// head, a little over the eyes, turned to the viewer, so it never sits on a face, with two beads trailing
-// off its corner toward the head so it reads as theirs. Further than a few metres it grows, so it stays as
-// big on screen as it was close up, and it goes past the distance a name plate goes.
-//
-// LOCAL, like the name plate: one per user on every peer, every slot, mesh and renderer minted in this
-// machine's byte, built only the first time that user types, and drawn with the name plates' one shared
-// material. It reads only what already replicates (the user's chat record) and writes nothing anybody else
-// sees. Your own is drawn too, on the band your own eyes skip the way your own name plate is, so a mirror or
-// a camera shows it, facing the way you look, and third person or a free camera shows it outright. Never for
-// someone you blocked, and not at all with the setting off. -xlinka
 [ComponentCategory("Hidden")]
+// after the plate is put for the frame, or it rides last frames plate -xlinka
+[DefaultUpdateOrder(3100)]
 public sealed class ChatBubble : Component
 {
     public const string RootSlotName = "Chat Bubble";
 
-    // THE SHAPE, in metres at a bubble scale of one.
+    // THE SHAPE, metres at bubble scale 1
     private const float TextSize = 0.042f;
     private const float MaxTextWidth = 0.46f;
     private const int MaxLines = 4;
@@ -50,17 +38,21 @@ public sealed class ChatBubble : Component
     private const float PanelDepth = -0.004f;
     private const float InkDepth = -0.002f;
 
-    // Where it hangs, in metres at a user scale of one: the near edge this far to the side of the middle of
-    // the head, which clears a face, and the bottom edge this far over the eyes.
-    private const float SideGap = 0.15f;
-    private const float Lift = 0.02f;
+    // beside the plate on the viewers right, bottom on the plates bottom, near edge this far off the plates side,
+    // room for the tail
+    // metres at bubble scale 1 -xlinka
+    private const float SideGap = 0.04f;
+    // no plate up = bottom this far over the top of the head, that top no lower than this over the eyes. metres at
+    // user scale 1 -xlinka
+    private const float Lift = 0.03f;
+    private const float EyesToCrown = 0.12f;
 
-    // Grows past this distance, up to this much, and stops drawing at the last.
+    // grows past GrowFrom up to MaxGrow, stops drawing at ViewDistance
     private const float GrowFrom = 3f;
     private const float MaxGrow = 2f;
     private const float ViewDistance = 25f;
 
-    // How long a line stays up: a short one long enough to read, a long one longer, never forever.
+    // how long a line stays up, base plus per char, capped at HoldMax
     private const float HoldBase = 3.5f;
     private const float HoldPerChar = 0.055f;
     private const float HoldMax = 12f;
@@ -68,9 +60,9 @@ public sealed class ChatBubble : Component
     private const float PopSeconds = 0.14f;
     private const float PopFrom = 0.82f;
 
-    // The dots outlive the typing flag this long. The flag goes off as the line is sent, and the line itself can
-    // be a moment behind it, held back by the send pacing; without this the bubble blinks out in between and
-    // pops back in with the line.
+    // dots outlive the typing flag this long. the flag drops as the line is sent but the line can lag behind on send
+    // pacing
+    // without this the bloody bubble blinks out and pops back in with the line
     private const float TypingGrace = 0.7f;
 
     private static readonly color Fill = new color(DashTheme.Panel.r, DashTheme.Panel.g, DashTheme.Panel.b, 0.86f);
@@ -107,14 +99,13 @@ public sealed class ChatBubble : Component
     private bool _laidOutDots;
     private float2 _size;
 
-    // What the bubble shows right now, for anything that has to check it from outside.
     public bool IsShowing => _visible;
     public bool ShowsDots => _visible && _dotSlots[0] is { IsDestroyed: false } dot && dot.ActiveSelf.Value;
     public string ShownText => _visible && _label != null && !_label.IsDestroyed && _label.Slot.ActiveSelf.Value ? _label.Text.Value ?? string.Empty : string.Empty;
     public Slot? Visual => _visual;
     public User? Owner => _user;
 
-    // The bubble beside this user's head, once one was made.
+    // this user's bubble, null until one is made
     public static ChatBubble? Of(User? user)
     {
         var root = user?.Root?.Slot;
@@ -133,9 +124,6 @@ public sealed class ChatBubble : Component
         return null;
     }
 
-    // Whether a ray crosses the bubble as this machine draws it, and how far out. The bubble has no collider,
-    // so a beam goes straight through it; the ring asks this instead, and pointing at what somebody said is
-    // pointing at them. -xlinka
     public bool Crosses(in float3 origin, in float3 direction, out float distance)
     {
         distance = 0f;
@@ -156,14 +144,14 @@ public sealed class ChatBubble : Component
         return true;
     }
 
-    // One per user root, beside the name plate.
+    // one per user root, beside the name plate
     public static ChatBubble? Ensure(AvatarEquipManager manager)
     {
         var slot = manager?.Slot;
         if (slot == null || slot.IsDestroyed || manager!.World == null || manager.World.IsUserspace)
             return null;
 
-        // a local slot under a synced one is filed with the local children; under a local one, with the rest
+        // a local slot under a synced one is filed with the bloody local children, under a local one with the rest
         foreach (var child in slot.LocalChildren)
         {
             if (child.GetComponent<ChatBubble>() is { IsDestroyed: false } found)
@@ -215,8 +203,6 @@ public sealed class ChatBubble : Component
             _typingUntil = now + TypingGrace;
         bool typing = now < _typingUntil;
         var head = root.HeadSlot;
-        // Past where its words fade out there is nothing to see, and a crowd typing at the far end of a room
-        // bounced its dots every frame all the same. Behind the viewer it keeps up now and then. -xlinka
         var view = AvatarViewLod.Look(root.Slot);
         bool want = EngineSettings.ShowChatBubbles && !_user.IsBlockedByMe && (line || typing)
             && head != null && !head.IsDestroyed && head.IsActive && view.Distance <= ViewDistance + 2f;
@@ -280,7 +266,6 @@ public sealed class ChatBubble : Component
         var visual = Slot.AddLocalSlot("Bubble");
         visual.Persistent.Value = false;
         visual.ActiveSelf.Value = false;
-        // The name plates' band, so a camera told to leave plates out leaves these out with them.
         _layer = visual.AttachComponent<RenderLayerOverride>();
         _layer.Layer.Value = RenderLayerOverride.NameplateLayer;
         _visual = visual;
@@ -319,7 +304,7 @@ public sealed class ChatBubble : Component
             mesh.Size.Value = new float2(DotSize, DotSize);
             mesh.CornerRadius.Value = DotSize * 0.5f;
             mesh.Color = DotInk;
-            // On the glass: told to draw after it, or the glass sorts over them from some angles.
+            // draw after the glass, or the glass sorts over from some angles
             AttachRenderer(dot, mesh).SortingOrder.Value = 1;
             dot.ActiveSelf.Value = false;
             _dots[i] = mesh;
@@ -335,8 +320,7 @@ public sealed class ChatBubble : Component
         _label.VerticalAlign.Value = TextVerticalAlignment.Top;
         _label.Color.Value = Ink;
         _label.MaxViewDistance.Value = ViewDistance;
-        // Blended rather than cut: a cut letter vanishes halfway through the fade instead of fading with the
-        // glass under it.
+        // alpha blend not clip, a clipped letter vanishes halfway through the fade instead of fading with the glass under it
         _labelStyle = labelSlot.AttachComponent<TextMaterial>();
         _labelStyle.AlphaClip.Value = false;
         _labelStyle.BlendMode.Value = BlendMode.Alpha;
@@ -381,7 +365,7 @@ public sealed class ChatBubble : Component
 
     private int FontGeneration() => _theme?.Font?.Asset?.CacheGeneration ?? -1;
 
-    // The line, broken into rows here rather than by the text renderer, which only breaks where it is told.
+    // wrapped here, the bloody text renderer only breaks on explicit breaks
     private void Rewrap()
     {
         if (_shown == null || _label == null || _label.IsDestroyed)
@@ -437,7 +421,6 @@ public sealed class ChatBubble : Component
         if (showText && _label != null && !_label.IsDestroyed)
             _label.Slot.LocalPosition.Value = new float3(left, top, 0f);
 
-        // Dots alone sit in the middle of a small pill; under a line they start where the line starts.
         float dotsY = -height * 0.5f + PadY + DotRowHeight * 0.5f;
         float dotsX = showText ? left + DotSize * 0.5f : -DotPitch;
         for (int i = 0; i < _dotSlots.Length; i++)
@@ -448,10 +431,10 @@ public sealed class ChatBubble : Component
         }
         _dotsBaseY = dotsY;
 
-        // Two beads off the lower corner, toward the head, which sits beside and under that corner.
+        // two beads off the lower corner, toward the plate
         float inset = radius * (1f - 1f / System.MathF.Sqrt(2f));
         var corner = new float2(-width * 0.5f + inset, -height * 0.5f + inset);
-        var toward = new float2(-SideGap, -Lift).Normalized;
+        var toward = new float2(-1f, 0f);
         float along = TrailGap + TrailNear * 0.5f;
         for (int i = 0; i < _trailSlots.Length; i++)
         {
@@ -464,8 +447,8 @@ public sealed class ChatBubble : Component
 
     private float _dotsBaseY;
 
-    // Each dot hops in turn off the world clock: up and back down in the first half of its beat, resting for
-    // the second, the next one a little behind it.
+    // dots hop in turn off the world clock, up and down in the first half of the beat, rest for the second, each one
+    // a little behind the last
     private void BounceDots(double now)
     {
         for (int i = 0; i < _dotSlots.Length; i++)
@@ -483,8 +466,8 @@ public sealed class ChatBubble : Component
         }
     }
 
-    // Alpha goes onto the corners and the ink, in steps fine enough to read as a fade and coarse enough that a
-    // held bubble re-meshes nothing.
+    // alpha goes on the corners and ink, quantised fine enough to read as a fade and coarse enough that a held bubble
+    // re-meshes nothing
     private void ApplyAlpha(float alpha)
     {
         alpha = System.MathF.Round(System.Math.Clamp(alpha, 0f, 1f) * 48f) / 48f;
@@ -511,6 +494,20 @@ public sealed class ChatBubble : Component
 
     // PLACEMENT
 
+    private NameplateManager? _plates;
+
+    // plate this rides, the one under the same equip slot
+    private NameplateManager? Plates()
+    {
+        if (_plates is { IsDestroyed: false })
+            return _plates;
+        _plates = Slot?.Parent?.FindChild(NameplateManager.RootSlotName)?.GetComponent<NameplateManager>();
+        return _plates;
+    }
+
+    // not off the head bones middle, that sits inside big and tall heads. beside the plate it takes the plates
+    // turn, size and side edge, bottom on the plates
+    // no plate up, it clears the real top of the head -xlinka
     private void Place(UserRoot root, Slot head, double now)
     {
         var visual = _visual;
@@ -520,35 +517,54 @@ public sealed class ChatBubble : Component
         if (!TryViewpoint(World, out var viewer))
             return;
 
-        var anchor = head.GlobalPosition;
-        var toViewer = viewer - anchor;
-        float distance = toViewer.Length;
-        toViewer.y = 0f;
-        if (toViewer.LengthSquared < 1e-6f)
+        floatQ rotation;
+        float3 corner;
+        float size;
+        var plates = Plates();
+        var plate = plates?.PlateSlot;
+        var face = plates?.FaceSize ?? float2.Zero;
+        if (plate != null && !plate.IsDestroyed && plate.IsActive && face.x > 0f && face.y > 0f)
         {
-            toViewer = head.GlobalRotation * float3.Backward;
+            rotation = plate.GlobalRotation;
+            size = System.MathF.Max(0.01f, System.MathF.Abs(plate.GlobalScale.x));
+            corner = plate.GlobalPosition + rotation * new float3(face.x * 0.5f * size, -face.y * 0.5f * size, 0f);
+        }
+        else
+        {
+            var bone = root.GetRegisteredComponent<AvatarEquipManager>()?.AvatarHead is { IsDestroyed: false } avatarHead ? avatarHead : head;
+            var anchor = bone.GlobalPosition;
+            var toViewer = viewer - anchor;
             toViewer.y = 0f;
             if (toViewer.LengthSquared < 1e-6f)
-                toViewer = float3.Backward;
+            {
+                toViewer = head.GlobalRotation * float3.Backward;
+                toViewer.y = 0f;
+                if (toViewer.LengthSquared < 1e-6f)
+                    toViewer = float3.Backward;
+            }
+            // +Z at the viewer, +X is the viewer's right
+            rotation = floatQ.AxisAngle(float3.Up, System.MathF.Atan2(toViewer.x, toViewer.z));
+            size = System.MathF.Max(0.05f, root.GlobalScale);
+            float top = plate?.GetComponent<PositionAtUser>() is { IsDestroyed: false } reader ? reader.HeadTopOf(bone) : anchor.y;
+            top = System.MathF.Max(top, head.GlobalPosition.y + EyesToCrown * size);
+            corner = new float3(anchor.x, top + Lift * size, anchor.z);
         }
 
-        // +Z at the viewer, so +X is the viewer's right and the head is off the bubble's left.
-        var rotation = floatQ.AxisAngle(float3.Up, System.MathF.Atan2(toViewer.x, toViewer.z));
-        float user = System.MathF.Max(0.05f, root.GlobalScale);
+        float distance = (viewer - corner).Length;
         float grow = System.Math.Clamp(distance / GrowFrom, 1f, MaxGrow);
         float pop = (float)System.Math.Clamp((now - _poppedAt) / PopSeconds, 0.0, 1.0);
-        float scale = grow * (PopFrom + (1f - PopFrom) * (1f - (1f - pop) * (1f - pop)));
+        float scale = size * grow * (PopFrom + (1f - PopFrom) * (1f - (1f - pop) * (1f - pop)));
 
         var right = rotation * float3.Right;
-        var corner = anchor + right * (SideGap * user) + float3.Up * (Lift * user);
-        var center = corner + right * (_size.x * 0.5f * scale) + float3.Up * (_size.y * 0.5f * scale);
+        var up = rotation * float3.Up;
+        var near = corner + right * (SideGap * scale);
+        var center = near + right * (_size.x * 0.5f * scale) + up * (_size.y * 0.5f * scale);
 
         float parentScale = parent.GlobalScale.x;
         if (System.MathF.Abs(parentScale) < 1e-6f)
             parentScale = 1f;
 
-        // A remote user's root is not this machine's to write. These are local slots nobody else has, so the
-        // gate is stepped round the same way a name plate turning to face you steps round it.
+        // remote root isnt writable here but these are local slots so bypass the gate, same as a nameplate billboard
         using var bypass = World.DataModelPermissions?.EnterSystemBypass();
         visual.GlobalPosition = center;
         visual.GlobalRotation = rotation;
@@ -557,7 +573,7 @@ public sealed class ChatBubble : Component
             visual.LocalScale.Value = local;
     }
 
-    // The eye this machine renders from: the free or orbit camera when one is up, the user's head otherwise.
+    // local render viewpoint, free or orbit camera when one is up, else the users head
     private static bool TryViewpoint(World world, out float3 point)
     {
         var input = Engine.Current?.InputInterface;

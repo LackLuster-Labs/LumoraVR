@@ -4,22 +4,13 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Lumora.Core.Components.Avatar;
+using Lumora.Core.Components.UI;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Chat;
 
-// THE WORLD'S CHAT, AS THIS MACHINE SEES IT
-//
-// Nothing here replicates. What goes over the wire is each user's own record (User.ChatLog and
-// User.ChatTyping), written only by that user's machine; every peer reads every record and keeps its own
-// history from what it saw arrive. So the history is per viewer, in memory, and goes when the world goes.
-// Somebody who joins late starts from now: the lines already on a record when it is first read are taken
-// as seen.
-//
-// Sending goes through here rather than straight onto the record so it lands inside this world's update,
-// whoever asked (the chat box lives in another world), and so two lines a frame apart still go out half a
-// second apart. A record carries the last few lines with their numbers, which is what makes two lines that
-// reach a reader in one batch both arrive: a single "latest line" field would keep only the second. -xlinka
+// number chat rows so multiple lines in one batch survive
+// send on the target worlds update and prioritise user posts over world posts - xlinka
 [ComponentCategory("Hidden")]
 public sealed class WorldChat : Component
 {
@@ -27,11 +18,13 @@ public sealed class WorldChat : Component
 
     public const int HistoryDepth = 100;
 
-    // Seconds between two lines this machine puts on its record.
+    // seconds between two lines on the local record
     public const double SendInterval = 0.5;
 
-    // Lines waiting for their turn. Past this a send is refused and stays in the box.
     public const int MaxPending = ChatText.LogDepth;
+
+    // typing a graph or an OSC program turned on lapses after this without another on, nothing promises to send the off
+    public const double HeldTypingSeconds = 10.0;
 
     private static readonly ConditionalWeakTable<World, WorldChat> Instances = new();
 
@@ -48,16 +41,28 @@ public sealed class WorldChat : Component
     private readonly Dictionary<User, Peer> _peers = new();
     private readonly List<User> _users = new();
     private readonly List<User> _gone = new();
-    private readonly List<(int Seq, string Text)> _parsed = new();
-    private readonly List<(int Seq, string Text)> _mine = new();
+    private readonly List<(int Seq, string Text, bool World)> _parsed = new();
+    private readonly List<(int Seq, string Text, bool World)> _mine = new();
     private readonly Queue<string> _outbox = new();
+    private readonly Queue<string> _worldOutbox = new();
     private int _sentSeq = -1;
     private double _nextSendAt;
     private int _typingWanted = -1;
+    private int _heldWanted = -1;
+    private bool _boxTyping;
+    private bool _heldOn;
+    private double _heldUntil;
+
+    public static readonly color WorldInk = DashTheme.IconTeal;
 
     public IReadOnlyList<WorldChatLine> History => _history;
 
-    // Goes up by one for every line that lands, so a view knows when to look again.
+    // every line as it joins the history, world thread
+    public event System.Action<WorldChatLine>? LineAdded;
+
+    // the local users own line as it goes out whatever sent it, on the thread of the world it went out in
+    public static event System.Action<World, string>? LocalLineSent;
+
     public int Version { get; private set; }
 
     public int Pending
@@ -69,8 +74,7 @@ public sealed class WorldChat : Component
         }
     }
 
-    // The chat for a world, found or made on a local slot under its root. Call it from that world's own
-    // update; from anywhere else use Find, and ask the world to run this.
+    // call from that worlds own update, anywhere else use Find and have the world run this
     public static WorldChat? For(World? world)
     {
         var found = Find(world);
@@ -81,9 +85,8 @@ public sealed class WorldChat : Component
         if (world == null || root == null || root.IsDestroyed || world.IsUserspace || world.IsDestroyed)
             return null;
 
-        // Found by its component, never by name alone: a slot of the world's own that happens to carry the name
-        // is somebody's content.
-        // A local slot under the synced root is filed with its local children, never its children.
+        // find by component never name alone, a world slot with that name is user content
+        // a local slot under the synced root is filed with its local children not regular children
         WorldChat? chat = null;
         foreach (var child in root.LocalChildren)
         {
@@ -111,7 +114,6 @@ public sealed class WorldChat : Component
         return chat.IsDestroyed ? null : chat;
     }
 
-    // The ink a name is drawn in: the account's own colour, the quiet guest ink for nobody's, white otherwise.
     public static color InkOf(User? user)
     {
         if (user == null || user.IsDestroyed || user.IsGuest)
@@ -120,7 +122,7 @@ public sealed class WorldChat : Component
         return ink.a > 0f ? ink : color.White;
     }
 
-    // Cleans the line and puts it in the queue; false when nothing is left of it or the queue is full.
+    // cleans and queues the line, false when nothings left of it or the queue is full
     public bool TrySend(string? raw)
     {
         string text = ChatText.Clean(raw);
@@ -135,9 +137,26 @@ public sealed class WorldChat : Component
         return true;
     }
 
-    // Whether this machine's user is typing a line here. Written onto the record on this world's next update,
-    // and only when it differs from what the record already says.
+    // same cleaning and cap as a typed line but its own queue, a chatty world cant crowd out the local user
+    public bool TryPostAsWorld(string? raw)
+    {
+        string text = ChatText.Clean(raw);
+        if (text.Length == 0)
+            return false;
+        lock (_outbox)
+        {
+            if (_worldOutbox.Count >= MaxPending)
+                return false;
+            _worldOutbox.Enqueue(text);
+        }
+        return true;
+    }
+
+    // the chat box, held as given
     public void SetTyping(bool typing) => System.Threading.Volatile.Write(ref _typingWanted, typing ? 1 : 0);
+
+    // graphs and OSC, an on lasts HeldTypingSeconds or until the next line goes out
+    public void HoldTyping(bool typing) => System.Threading.Volatile.Write(ref _heldWanted, typing ? 1 : 0);
 
     public WorldChatLine? LatestFor(User? user)
         => user != null && _peers.TryGetValue(user, out var peer) ? peer.Latest : null;
@@ -167,34 +186,62 @@ public sealed class WorldChat : Component
         if (user == null || user.IsDestroyed)
             return;
 
-        int typing = System.Threading.Interlocked.Exchange(ref _typingWanted, -1);
-        if (typing >= 0 && user.ChatTyping.Value != (typing == 1))
-            user.ChatTyping.Value = typing == 1;
-
         double now = World.Time.TotalTime;
+        int typing = System.Threading.Interlocked.Exchange(ref _typingWanted, -1);
+        int held = System.Threading.Interlocked.Exchange(ref _heldWanted, -1);
+        bool asked = typing >= 0 || held >= 0;
+        if (typing >= 0)
+            _boxTyping = typing == 1;
+        if (held == 1)
+        {
+            _heldOn = true;
+            _heldUntil = now + HeldTypingSeconds;
+        }
+        else if (_heldOn && (held == 0 || now >= _heldUntil))
+        {
+            _heldOn = false;
+            asked = true;
+        }
+        if (asked && user.ChatTyping.Value != (_boxTyping || _heldOn))
+            user.ChatTyping.Value = _boxTyping || _heldOn;
+
         if (now < _nextSendAt)
             return;
         string? text;
+        bool world = false;
         lock (_outbox)
         {
             if (!_outbox.TryDequeue(out text))
-                return;
+            {
+                if (!_worldOutbox.TryDequeue(out text))
+                    return;
+                world = true;
+            }
         }
-        Write(user, text);
+        Write(user, text, world);
         _nextSendAt = now + SendInterval;
     }
 
-    private void Write(User user, string text)
+    private void Write(User user, string text, bool world)
     {
         if (_sentSeq < 0)
         {
             _sentSeq = ChatText.Parse(user.ChatLog.Value, _mine);
         }
         _sentSeq++;
-        _mine.Add((_sentSeq, text));
+        _mine.Add((_sentSeq, text, world));
         while (_mine.Count > ChatText.LogDepth)
             _mine.RemoveAt(0);
         user.ChatLog.Value = ChatText.Pack(_mine);
+        if (world)
+            return;
+        if (_heldOn)
+        {
+            _heldOn = false;
+            if (!_boxTyping && user.ChatTyping.Value)
+                user.ChatTyping.Value = false;
+        }
+        LocalLineSent?.Invoke(World, text);
     }
 
     // RECEIVING
@@ -221,8 +268,8 @@ public sealed class WorldChat : Component
 
             if (!peer.Baselined)
             {
-                // A record that has not arrived yet reads empty, and the full one landing a moment later would
-                // replay its lines as new. Somebody else's record counts once the host's figures for them are in.
+                // unarrived record reads empty, the full one landing would replay lines as new
+                // a remote record counts once the hosts figures for that user are in
                 if (!user.IsLocal && user.AllocationIDEnd.Value == 0)
                     continue;
                 peer.Baselined = true;
@@ -240,9 +287,9 @@ public sealed class WorldChat : Component
             }
             for (int j = 0; j < _parsed.Count; j++)
             {
-                var (seq, text) = _parsed[j];
+                var (seq, text, world) = _parsed[j];
                 if (seq > peer.LastSeq && text.Length > 0)
-                    Append(user, peer, seq, text);
+                    Append(user, peer, seq, text, world);
             }
             peer.LastSeq = highest;
         }
@@ -258,17 +305,29 @@ public sealed class WorldChat : Component
         _gone.Clear();
     }
 
-    private void Append(User user, Peer peer, int seq, string text)
+    // a world line has no user and no bubble, the machine that carried it is only kept for blocking
+    private void Append(User user, Peer peer, int seq, string text, bool world)
     {
-        string name = user.UserName.Value;
-        if (string.IsNullOrWhiteSpace(name))
-            name = "User";
-        var line = new WorldChatLine(user, user.AccountId.Value ?? string.Empty, ChatText.Clean(name), InkOf(user), text,
-            seq, World.Time.TotalTime, user.IsLocal);
+        string account = user.AccountId.Value ?? string.Empty;
+        WorldChatLine line;
+        if (world)
+        {
+            line = new WorldChatLine(null, string.Empty, ChatLocale.World.Resolve(), WorldInk, text, seq, World.Time.TotalTime,
+                false, true, account, user.IsLocal, System.DateTime.UtcNow);
+        }
+        else
+        {
+            string name = user.UserName.Value;
+            if (string.IsNullOrWhiteSpace(name))
+                name = "User";
+            line = new WorldChatLine(user, account, ChatText.Clean(name), InkOf(user), text, seq, World.Time.TotalTime,
+                user.IsLocal, false, account, user.IsLocal, System.DateTime.UtcNow);
+            peer.Latest = line;
+        }
         _history.Add(line);
         if (_history.Count > HistoryDepth)
             _history.RemoveRange(0, _history.Count - HistoryDepth);
-        peer.Latest = line;
         Version++;
+        LineAdded?.Invoke(line);
     }
 }

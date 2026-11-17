@@ -6,11 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Chat;
 
-// The chat box as something the desktop cursor can point at. The box is a picture the platform lays over the
-// window, out of reach of any ray, so this answers the userspace pointer's ray with where that ray crosses the
-// window: inside the box's corner it is a hit just in front of the camera (the box draws over everything), and
-// the point goes on to the box's canvas as a pointer there. Only with the cursor loose; the crosshair never
-// lands in that corner, and a press there with the cursor locked stays the world's. -xlinka
 [ComponentCategory("Hidden")]
 [UserspaceOnly]
 public sealed class ChatBoxPortal : Component, ILaserPointerTarget, ILaserAxisTarget
@@ -21,7 +16,7 @@ public sealed class ChatBoxPortal : Component, ILaserPointerTarget, ILaserAxisTa
 
     public int InteractionTargetPriority => 1000;
 
-    // No name: the beam's label is drawn in the room, under the box. The box shows its own tip.
+    // no name, the beam label is drawn in the room under the box and the box shows its own tip
     public InteractionDescription GetInteractionDescription(InteractionLaser laser)
         => new() { Cursor = LaserCursor.Default };
 
@@ -37,8 +32,8 @@ public sealed class ChatBoxPortal : Component, ILaserPointerTarget, ILaserAxisTa
         return true;
     }
 
-    // A press held here keeps coming, wherever the cursor goes, until it lets go: off the box the point is
-    // still on the canvas's plane, so a press that slides off a name lets go without opening anything.
+    // a held press keeps updating wherever the cursor goes until release. off the box the point is still on the
+    // canvas plane so a press that slides off a name releases without opening anything
     public void UpdateLaserPointer(InteractionLaser laser, int pointerId, in float3 rayOrigin, in float3 rayDirection, bool isPressed)
     {
         var box = Box();

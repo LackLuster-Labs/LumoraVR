@@ -11,19 +11,16 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Social;
 
-// Where this account is, told to the cloud for its friends while it is signed in.
-//
-// The service forgets a report after two and a half minutes, so one goes every minute whatever happens, and
-// another soon after anything in it changes: the focused world, its access, whether it has room, the status
-// mode. The report is built on the update, where the world may be read, and sent off it. A change right after
-// a send waits for the next look, a few seconds at most, so a session filling and emptying cannot hammer the
-// route. -xlinka
+// service forgets a report after 2.5 minutes so send one every minute plus one soon after a change
+// built on the update where the world can be read, sent off it -xlinka
 public sealed class PresenceReporter : IDisposable
 {
     private static readonly TimeSpan Every = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan LookEvery = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan Floor = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan AfterFailure = TimeSpan.FromSeconds(15);
+
+    private const string UnfindableWorld = "Private";
 
     private readonly ISocialBackend _backend;
     private readonly Func<PresenceReportBody> _build;
@@ -33,12 +30,13 @@ public sealed class PresenceReporter : IDisposable
     private int _run;
     private int _looking;
     private bool _sending;
+    private bool _sendAgain;
     private bool _quietFailure;
     private PresenceReportBody? _sent;
     private DateTime _sentAt = DateTime.MinValue;
     private DateTime _failedAt = DateTime.MinValue;
 
-    // build runs on the update; post hands an action to it.
+    // build runs on the update, post queues an action onto it
     public PresenceReporter(ISocialBackend backend, Func<PresenceReportBody> build, Action<Action> post)
     {
         _backend = backend;
@@ -46,7 +44,7 @@ public sealed class PresenceReporter : IDisposable
         _post = post;
     }
 
-    // What the service last took, null before the first report lands.
+    // last report the service accepted, null before the first one lands
     public PresenceReportBody? LastSent
     {
         get
@@ -81,15 +79,17 @@ public sealed class PresenceReporter : IDisposable
         }
     }
 
-    // Something the report reads changed: look now rather than at the next tick.
     public void Poke() => Look();
 
-    // The service dropped what we last sent (the live link went and the server cleared us when it did): send
-    // the next report whether or not it changed.
+    // forces the next report even if unchanged. for when the service dropped ours cos the live link went down and the
+    // server cleared us, or an input moved like the accounts status mode
     public void Resend()
     {
         lock (_gate)
+        {
             _sent = null;
+            _sendAgain = _sending;
+        }
         Look();
     }
 
@@ -156,11 +156,13 @@ public sealed class PresenceReporter : IDisposable
         lock (_gate)
         {
             _sending = false;
+            bool again = _sendAgain;
+            _sendAgain = false;
             if (run != _run)
                 return;
             if (answer.Success)
             {
-                _sent = body;
+                _sent = again ? null : body;
                 _sentAt = DateTime.UtcNow;
                 _quietFailure = false;
                 return;
@@ -169,24 +171,17 @@ public sealed class PresenceReporter : IDisposable
             warn = !_quietFailure;
             _quietFailure = true;
         }
-        // Once until it works again: a service that is down is down for every report.
+        // warn once until it works again, a down service fails every report
         if (warn)
             LumoraLogger.Warn($"PresenceReporter: could not report where we are: {answer.Message ?? answer.Status.ToString()}");
     }
 
-    // The report for one world: the focused one, or null in none. Only a session a friend could find (Anyone
-    // or Friends, as the directory names them Public or Contacts) carries its id and name at all; the service
-    // hides the rest anyway, and what is never sent cannot leak. Joinable also asks that the door is open,
-    // there is room, and a friend who is not in the group would get past a members-only group world.
-    // The userspace is never a place. The home is a hosted session like any other, private unless its access
-    // was opened.
-    public static PresenceReportBody Build(World? world, string? mode, string platform)
+    public static PresenceReportBody Build(World? world, string platform)
     {
         if (world == null || world.IsDestroyed || world.IsDisposed || world.IsUserspace)
         {
             return new PresenceReportBody
             {
-                Mode = mode,
                 AccessLevel = SessionVisibility.Private.ToString(),
                 Platform = platform,
             };
@@ -196,7 +191,8 @@ public sealed class PresenceReporter : IDisposable
         var level = settings?.AccessLevel.Value ?? World.WorldAccessLevel.Private;
         bool forGroup = !string.IsNullOrEmpty(settings?.HostGroupId.Value);
         var visibility = WorldSettings.ToVisibility(level, forGroup);
-        bool findable = visibility == SessionVisibility.Public || visibility == SessionVisibility.Contacts;
+        bool hidden = settings?.HideFromSessionLists.Value == true;
+        bool findable = !hidden && (visibility == SessionVisibility.Public || visibility == SessionVisibility.Contacts);
 
         var session = world.Session;
         string? sessionId = session != null && !session.IsDisposed ? session.SessionId : null;
@@ -209,10 +205,9 @@ public sealed class PresenceReporter : IDisposable
 
         return new PresenceReportBody
         {
-            Mode = mode,
             SessionId = findable ? sessionId : null,
-            WorldName = findable ? DisplayName(world) : null,
-            AccessLevel = visibility.ToString(),
+            WorldName = findable ? DisplayName(world) : WorldManager.IsLocalHome(world) ? null : UnfindableWorld,
+            AccessLevel = (hidden ? SessionVisibility.Private : visibility).ToString(),
             Joinable = joinable,
             Platform = platform,
         };

@@ -7,14 +7,6 @@ using System.IO;
 
 namespace Lumora.Core.Photos;
 
-// What the streaming program's own log says it is doing. It starts a new log file every run, keeps it open
-// for others to read, and writes a fixed banner the moment a recording, a stream or a replay buffer actually
-// starts and again when it stops, whatever the reason. Reading those needs no WebSocket server, no password
-// and no setup, so it answers for the program as most people run it.
-//
-// Only the bytes added since the last look are read, into one buffer kept for the purpose. A log in a
-// folder of its own (a portable install) is not found; the link answers for that one. Only asked while the
-// program is running, so a log left mid-recording by a crash says nothing. -xlinka
 public sealed class ObsLogTail
 {
     private const int MaxFirstRead = 8 * 1024 * 1024;
@@ -29,7 +21,7 @@ public sealed class ObsLogTail
     private bool _streaming;
     private bool _replay;
 
-    // Where to look; null looks where the program keeps its logs on this machine.
+    // log folders, null = OBS's default log folders on this machine
     public IReadOnlyList<string>? Folders
     {
         get => _folders;
@@ -84,7 +76,7 @@ public sealed class ObsLogTail
             int end = text.LastIndexOf((byte)'\n');
             if (end < 0)
             {
-                // A line longer than the buffer is no banner; drop it rather than stall on it.
+                // a line longer than the buffer isn't a banner, drop it or we stall on it
                 _carry = filled == _buffer.Length ? 0 : filled;
                 continue;
             }
@@ -178,7 +170,7 @@ public sealed class ObsLogTail
         if (OperatingSystem.IsWindows())
             Add(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "obs-studio", "logs");
 
-        // A native build beside the game: from Linux itself, or from inside Wine through its root drive.
+        // native OBS next to the game, from Linux itself or from inside Wine through its root drive
         string? home = Environment.GetEnvironmentVariable("HOME");
         string? config = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
         if (OperatingSystem.IsWindows())

@@ -12,22 +12,10 @@ using Lumora.Core.Components.Meshes;
 using Lumora.Core.Input;
 using Lumora.Core.Math;
 using Lumora.Core.Photos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// A camera to film and take photos with, the one a stream is shot through.
-//
-// Everyone sees the camera; its operator's machine moves it, by the mode: riding the subject's eyes, keeping
-// a distance from their face, pulling back to fit everyone standing with them, standing still and turning to
-// keep them framed, or carried by hand. Every mode but the last places the subject at the framing point on
-// the picture, eases in at the set speeds, and can step in front of walls rather than film through them. An
-// anchor takes the camera over and glides it to a fixed spot; a route glides it through anchors in turn.
-//
-// What it films is drawn on the operator's machine only, unless it is set to draw for everyone (then every
-// machine films it for its own screen). Name plates and lasers can be left out of the view by band, objects
-// by list. The body hides itself where it would be in the way: always while riding the eyes, and close to a
-// viewer's own head when it follows. Held, the holding hand's trigger takes a photo and the other button
-// starts the timer; the timer counts down on the camera where everyone can see it. -xlinka
 [ComponentCategory("Interaction/Tools")]
 public class PhotoCamera : Component
 {
@@ -36,36 +24,44 @@ public class PhotoCamera : Component
     public readonly Sync<bool> AnyoneCanOperate = new();
 
     public readonly Sync<PhotoCameraMode> Mode = new(PhotoCameraMode.ThirdPerson);
-    // Who is framed; nobody means the operator.
+    // framed user, null means the operator
     public readonly SyncRef<User> Subject = new();
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> FieldOfView = new(60f);
-    // Degrees round the subject from in front of their face, how far from it and how much higher.
+    // degrees round the subject from in front of its face, then distance and height
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> Orbit = new();
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Distance = new(1.5f);
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Height = new();
-    // Riding the eyes: degrees down and of roll, and how far ahead of the eyes, metres.
+    // eye mode, pitch and roll in degrees, offset ahead of the eyes in metres
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> Pitch = new(5f);
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> Roll = new();
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> EyeOffset = new(0.02f);
-    // Where on the picture the subject sits, from the left and from the top.
+    // subject position on the picture, from the left and from the top
     public readonly Sync<float2> Framing = new(new float2(0.5f, 0.33f));
-    // Frames a point half a metre in front of the face instead of the head itself.
+    // frames a point 0.5 m in front of the face, not the head
     public readonly Sync<bool> AimAhead = new();
     public readonly Sync<float> PositionSpeed = new(2f);
     public readonly Sync<float> AngleSpeed = new(0.25f);
     public readonly Sync<float> FramingSpeed = new(5f);
     public readonly Sync<bool> AvoidOcclusion = new(true);
-    // Group and stationary shots stay in the world rather than riding whatever the subject stands on.
+    // group and stationary shots stay in world space, not on whatever the subject stands on
     public readonly Sync<bool> KeepInWorld = new();
     public readonly Sync<bool> Wobble = new();
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> GroupRadius = new(2.5f);
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> GroupMargin = new(0.5f);
     public readonly SyncRefList<User> GroupInclude = new();
     public readonly SyncRefList<User> GroupExclude = new();
 
     public readonly Sync<bool> HideBody = new();
     public readonly Sync<bool> ShowFrustum = new();
-    // The operator's avatar looks at the camera whenever it is in front of them.
     public readonly Sync<bool> EyesOnCamera = new();
     public readonly Sync<bool> HideNameplates = new();
     public readonly Sync<bool> HideLasers = new();
@@ -78,8 +74,7 @@ public class PhotoCamera : Component
     public readonly Sync<bool> AnchorLinear = new();
     public readonly SyncRef<CameraRoute> Route = new();
 
-    // A countdown started by the operator, for everyone to see: its length, and a counter that moves on each
-    // start or stop.
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> CountdownSeconds = new();
     public readonly Sync<int> CountdownStamp = new();
 
@@ -89,7 +84,7 @@ public class PhotoCamera : Component
     public const int FeedWidth = 1920;
     public const int FeedHeight = 1080;
     public const float Aspect = 16f / 9f;
-    // Just past the glass: the feed and every photo film from here.
+    // just past the glass, feed and photos film from here
     public static readonly float3 LensOffset = new(0f, 0f, -(BodyDepth * 0.5f + 0.03f));
     private const float HideNearHead = 0.6f;
     private const float Deg = MathF.PI / 180f;
@@ -97,15 +92,15 @@ public class PhotoCamera : Component
 
     private static readonly ConditionalWeakTable<World, List<PhotoCamera>> Registry = new();
 
-    // Set by this machine's director for its own camera: films this machine's private interface too.
+    // set by the local director on its own camera, also films this machine's private UI
     public bool PrivateUIHere { get; set; }
     public bool Busy => _busy;
     public RenderTexture? Feed => _feedTexture?.Asset as RenderTexture;
     public float LiveFieldOfView => Route.Target != null && _routeAt != null ? _routeFov
         : Anchor.Target != null && _anchorAt != null ? _anchorFov : FieldOfView.Value;
-    // Put somewhere by an anchor or a route rather than by its mode.
+    // positioned by an anchor or route, not by its mode
     public bool Placed => Anchor.Target != null || Route.Target != null;
-    // Seconds along the route it is gliding, and whether a route that does not loop has reached its end.
+    // seconds along the route, and whether a non-looping route reached its end
     public double RouteTime => _routeAt != null ? System.Math.Max(0, _routeClock - _leadSeconds) : 0;
     public bool RouteFinished => _routeAt != null && _routeDone;
     public double CountdownLeft => _countdownEnds >= 0 && World != null ? System.Math.Max(0, _countdownEnds - World.Time.TotalTime) : -1;
@@ -162,7 +157,6 @@ public class PhotoCamera : Component
     public static IReadOnlyList<PhotoCamera> InWorld(World? world)
         => world != null && Registry.TryGetValue(world, out var list) ? list : Array.Empty<PhotoCamera>();
 
-    // The camera the local user runs in this world.
     public static PhotoCamera? MineIn(World? world)
     {
         var me = world?.LocalUser;
@@ -176,7 +170,6 @@ public class PhotoCamera : Component
         return null;
     }
 
-    // In front of the local user, looking where they look, its screen to them.
     public static PhotoCamera? Spawn(World world, bool keep = true)
     {
         var root = world.LocalUser?.Root;
@@ -266,8 +259,7 @@ public class PhotoCamera : Component
             if (grab.AllowGrab.Value != free)
                 grab.AllowGrab.Value = free;
         }
-        // Only a camera you can pick up stops a laser: one riding your eyes or flying round your face would
-        // otherwise sit in front of everything you point at.
+        // only grabbable modes block the laser, an eye or orbit camera would sit in front of everything you point at
         var collider = Slot.GetComponent<BoxCollider>();
         bool solid = !Placed && !HideBody.Value && Mode.Value is PhotoCameraMode.Manual or PhotoCameraMode.Stationary;
         if (collider != null && collider.Enabled.Value != solid)
@@ -318,18 +310,16 @@ public class PhotoCamera : Component
         }
     }
 
-    // The framed user, when the world lets this camera frame someone else; otherwise its operator.
     public UserRoot? SubjectRoot()
     {
         var world = World;
         var subject = Subject.Target;
-        if (subject == null || subject.IsDestroyed || RootOf(subject) == null || !CameraRules.FramingOthersAllowed(world))
+        if (subject == null || subject.IsDestroyed || RootOf(subject) == null || !CameraRules.FramingOthersAllowed(world, Operator.Target))
             subject = Operator.Target;
         return subject == null ? null : RootOf(subject);
     }
 
-    // A user's root as every machine sees it: the record only fills Root in on the host and on the user's
-    // own machine, the link carries it everywhere.
+    // user root on every machine, User.Root is only set on the host and the users own machine but UserRootRef carries it everywhere
     public static UserRoot? RootOf(User user)
         => user.Root is { IsDestroyed: false } root ? root : user.UserRootRef.Target is { IsDestroyed: false } linked ? linked : null;
 
@@ -426,7 +416,6 @@ public class PhotoCamera : Component
         return parent == null || ReferenceEquals(parent, World?.RootSlot) ? null : parent;
     }
 
-    // Everyone standing with the subject joins; a member stays until they walk past the margin.
     private void Gather(UserRoot root, float scale)
     {
         var subject = root.ActiveUser;
@@ -449,7 +438,6 @@ public class PhotoCamera : Component
         }
     }
 
-    // The middle of every member's head and the smallest ball round them all, with a head's width to spare.
     private float3 Centre(out float radius)
     {
         _heads.Clear();
@@ -500,8 +488,6 @@ public class PhotoCamera : Component
         return best;
     }
 
-    // Walls and floors between the subject and the camera bring it in front of them; people, props and the
-    // camera itself do not.
     private float3 Unblocked(float3 look, float3 wanted, float delta)
     {
         var world = World!;
@@ -541,7 +527,7 @@ public class PhotoCamera : Component
         return _occlusion < length ? look + direction * _occlusion : wanted;
     }
 
-    // A slow drift, as from a hand holding the camera, eased in and out over a second.
+    // slow handheld drift, eased in and out over a second
     private float3 Wobbling(float delta)
     {
         float target = Wobble.Value ? 1f : 0f;
@@ -553,7 +539,6 @@ public class PhotoCamera : Component
             * (0.2f * _wobbleWeight);
     }
 
-    // Turned so the point lands where the framing says on the picture, eased in the space it moves in.
     private void Aim(float3 from, float3 at, float3 up, float2 framing, float delta)
     {
         var toward = at - from;
@@ -572,7 +557,7 @@ public class PhotoCamera : Component
         Slot.GlobalRotation = _space == null ? _turn : _space.LocalRotationToGlobal(_turn);
     }
 
-    // Glides so the lens sits on the anchor, at the anchor's width of view; or jumps there.
+    // glides or jumps so the lens sits on the anchor at the anchor's FOV
     private void FollowAnchor(CameraAnchor anchor, float delta)
     {
         var root = anchor.CameraRoot;
@@ -616,11 +601,11 @@ public class PhotoCamera : Component
         Slot.GlobalRotation = turn;
     }
 
-    // Starts again from the top of the route on the next frame.
+    // restarts from the top of the route next frame
     public void RestartRoute() => _routeAt = null;
 
-    // Along the route at its own pace. With the glide on, a camera that starts away from the route first eases
-    // over onto its first stop; with it off the camera cuts straight there.
+    // follows the route at its own pace. glide on and a camera away from the route eases onto the first stop, off and
+    // it cuts straight there
     private void FollowRoute(CameraRoute route, float delta)
     {
         if (!ReferenceEquals(_routeAt, route))
@@ -656,7 +641,7 @@ public class PhotoCamera : Component
         _routeFov = fov;
     }
 
-    // Long enough to move and turn onto the route at about its own pace, between a moment and a few seconds.
+    // lead-in time to move and turn onto the route at about its pace, a moment to a few seconds
     private float LeadIn(CameraRoute route)
     {
         route.Sample(0, out var start, out var startTurn, out _);
@@ -668,8 +653,7 @@ public class PhotoCamera : Component
     }
 
     // SMOOTHING
-    //
-    // Two eased stages, the second chasing the first, so a move starts gently and settles gently.
+    // two eased stages, the second chasing the first, so moves start and settle gently
 
     private static void SmoothLerp(ref float3 current, float3 target, ref float3 middle, float d)
     {
@@ -701,7 +685,6 @@ public class PhotoCamera : Component
         return floatQ.Slerp(from, to, maxRadians / angle);
     }
 
-    // The turn that carries one direction onto another.
     private static floatQ FromTo(float3 from, float3 to)
     {
         float dot = float3.Dot(from, to);
@@ -726,7 +709,7 @@ public class PhotoCamera : Component
 
     private void UpdateFeed()
     {
-        // A world in the background is not being looked at, so its cameras stop filming.
+        // background worlds aren't being looked at, their cameras stop filming
         bool want = RendersHere && World?.Focus == World.WorldFocus.Focused;
         if (want && _feedCamera == null)
             BuildFeed();
@@ -797,9 +780,8 @@ public class PhotoCamera : Component
         _feedTexture = null;
     }
 
-    // WHAT EVERYONE SEES
-    //
-    // Built on every machine for itself, so each one can hide it for its own viewer without telling anyone.
+    // WHAT PEERS SEE
+    // built per machine, so each can hide it for its own viewer with no sync
 
     private void UpdateVisuals(double now)
     {
@@ -876,11 +858,11 @@ public class PhotoCamera : Component
         _lightMaterial = lightSlot.AttachComponent<UnlitMaterial>();
         lightRenderer.Material.Target = _lightMaterial;
 
-        // Text with no font draws nothing.
+        // text with no font draws nothing
         var fontSlot = _visuals.AddLocalSlot("Font");
         var font = fontSlot.AttachComponent<FontProvider>();
         font.URL.Value = Lumora.Core.Components.UI.DashTheme.FontRegular;
-        // Each count reads from its own side only; drawn from both, each side showed the other's mirrored. -xlinka
+        // each count renders one side only, drawn from both each side showed the other's mirrored -xlinka
         var oneSided = fontSlot.AttachComponent<TextMaterial>();
         oneSided.Culling.Value = Culling.Back;
         _countFront = Count(_visuals, "Count Front", new float3(0f, BodyHeight * 0.5f + 0.035f, -BodyDepth * 0.5f), floatQ.Identity, font, oneSided);
@@ -907,7 +889,7 @@ public class PhotoCamera : Component
         return text;
     }
 
-    // What the lens takes in, as edges reaching two metres out.
+    // lens frustum as edges reaching 2 m out
     private void ShapeFrustum(float fov)
     {
         if (_frustum == null)
@@ -973,7 +955,6 @@ public class PhotoCamera : Component
 
     // HANDS ON THE CAMERA
 
-    // Held by someone allowed to work it, the holding hand's buttons are the camera's.
     private void HoldControls()
     {
         var input = Engine.Current?.InputInterface;
@@ -1005,7 +986,7 @@ public class PhotoCamera : Component
 
     // COUNTDOWN
 
-    // Starts the count, or stops one already running. The machine that started it takes the photo.
+    // starts the count or stops a running one, the machine that started it takes the photo
     public void StartCountdown(PhotoShape shape, float seconds)
     {
         var world = World;
@@ -1042,9 +1023,6 @@ public class PhotoCamera : Component
 
     // PHOTOS
 
-    // A photo through the lens, the way the view is filmed, printed above the camera turned to whoever took
-    // it, or in front of them; a world that will not take it, or a photo not wanted in the world, goes
-    // straight to the inventory.
     public void Capture(PhotoShape shape, bool inWorld = true, bool inFront = false)
     {
         var world = World;
@@ -1102,6 +1080,8 @@ public class PhotoCamera : Component
                     Logging.Logger.Warn("Photos: the camera gave back no picture");
                     return;
                 }
+                // a 4k png takes half a second to a couple of seconds to write, never on the world's thread -xlinka
+                await WorldContext.ToBackground();
                 var (bytes, written) = PhotoEncoder.Encode(picture.Rgba, picture.Width, picture.Height, encoding, PhotoShot.Quality(encoding));
                 if (bytes == null)
                     return;
@@ -1132,7 +1112,7 @@ public class PhotoCamera : Component
         return frames?[0];
     }
 
-    // One picture per eye, an eye's width apart, side by side: left, then right.
+    // one picture per eye, an eye's width apart, side by side, left then right
     private static async System.Threading.Tasks.Task<PixelFrame?> Stereo(World world, float3 lens, floatQ rotation, float scale,
         (int Width, int Height) size, float fov, int mask, List<Slot> leaveOut, bool eyes)
     {
@@ -1141,10 +1121,11 @@ public class PhotoCamera : Component
             new PhotoLens(fov, size.Width, size.Height) { Mask = mask, LeaveOut = leaveOut, WearerView = eyes });
         if (frames?[0] is not { } left || frames[1] is not { } right || left.Width != right.Width || left.Height != right.Height)
             return null;
+        await WorldContext.ToBackground();
         return new PixelFrame(left.Width * 2, left.Height, PhotoStitch.SideBySide(left.Rgba, right.Rgba, left.Width, left.Height));
     }
 
-    // All the way round from the lens, level, its middle where the camera faces.
+    // full 360 from the lens, level, centred on the camera's facing
     private static async System.Threading.Tasks.Task<PixelFrame?> Panorama(World world, float3 lens, floatQ rotation,
         (int Width, int Height) size, int mask, List<Slot> leaveOut, bool eyes)
     {
@@ -1169,10 +1150,11 @@ public class PhotoCamera : Component
                 return null;
             faces[i] = frame.Rgba;
         }
+        await WorldContext.ToBackground();
         return new PixelFrame(width, width / 2, PhotoStitch.Equirect(faces, face, width));
     }
 
-    // Whatever the lens points at, alone on a clear background, framed to fit.
+    // the object the lens points at, alone on a transparent background, framed to fit
     private static async System.Threading.Tasks.Task<PixelFrame?> Alone(World world, float3 lens, floatQ rotation, float fov,
         (int Width, int Height) size, Slot self)
     {
@@ -1194,14 +1176,12 @@ public class PhotoCamera : Component
         var toward = centre - lens;
         var direction = toward.LengthSquared > 1e-6f ? toward.Normalized : rotation * Ahead;
         var position = centre - direction * distance;
-        // Filmed alone, the world's lights sit on bands this camera does not draw, so it brings a studio's.
+        // filmed alone, the world's lights sit on bands this camera doesn't draw, so it uses studio lights
         var frames = await PhotoShot.TakeRawAsync(world, new[] { (position, PhotoShot.Looking(direction, rotation * float3.Up)) },
             new PhotoLens(fov, size.Width, size.Height) { Only = target, Transparent = true, Studio = true, NearClip = MathF.Max(0.005f, (distance - radius) * 0.5f) });
         return frames?[0];
     }
 
-    // One object: a person whole, else the nearest marked or grabbable slot above the hit, else the top of
-    // its pile under the world root. Never the world itself.
     private static Slot? ObjectAt(Slot hit)
     {
         if (hit.ActiveUserRoot?.Slot is { } person)
@@ -1219,8 +1199,6 @@ public class PhotoCamera : Component
 
     // EYES
 
-    // Where a wearer's eyes go when one of their cameras wants them: the nearest such lens within 75 degrees
-    // of where they face.
     public static bool TryEyeTarget(User wearer, float3 head, float3 facing, out float3 target)
     {
         target = default;

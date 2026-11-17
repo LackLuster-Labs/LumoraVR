@@ -9,25 +9,24 @@ using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.Interaction;
 using Lumora.Core.Components.Meshes;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// A spot a camera can be sent to: the camera glides there, lens on the anchor, looking where it looks, at its
-// width of view, and stays until another mode is picked. A laser press on it sends yours there. Its marker is
-// drawn for eyes only, so no camera ever films one. In use while a camera sits on it; one camera to an
-// anchor. Routes string anchors together (CameraRoute) and never hold one. -xlinka
 [ComponentCategory("Interaction/Tools")]
 public class CameraAnchor : Component
 {
-    // Where the lens goes; nothing means this slot.
+    // lens position, null means this slot
     public readonly SyncRef<Slot> Root = new();
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> FieldOfView = new(60f);
-    // Seconds a route's glide rests here; nothing means it flows straight through.
+    // seconds a route pauses here, 0 passes straight through
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> Hold = new();
 
     private static readonly ConditionalWeakTable<World, List<CameraAnchor>> Registry = new();
 
-    // Above the grabbable beside it, so a press is the anchor's; a grab still finds the grabbable.
+    // above the grabbable beside it so a press hits the anchor, a grab still finds the grabbable
     private const int RayPriority = 10;
 
     private Slot? _marker;
@@ -39,7 +38,7 @@ public class CameraAnchor : Component
     public static IReadOnlyList<CameraAnchor> InWorld(World? world)
         => world != null && Registry.TryGetValue(world, out var list) ? list : Array.Empty<CameraAnchor>();
 
-    // The camera sitting on it, if any.
+    // camera currently on this anchor, null if none
     public PhotoCamera? User
     {
         get
@@ -55,10 +54,9 @@ public class CameraAnchor : Component
 
     public bool InUse => User != null;
 
-    // Sends the local user's camera here.
+    // moves the local user's camera here
     public void Activate() => CameraDirector.Local?.UseAnchor(this);
 
-    // Where a camera's lens is now, at its width of view.
     public static CameraAnchor? Spawn(World world, float3 position, floatQ rotation, float fieldOfView)
     {
         if (world.RootSlot == null)
@@ -93,7 +91,7 @@ public class CameraAnchor : Component
         }
         BuildMarker();
 
-        // The target is saved with the anchor and what a press does is not, so it is hooked up every session.
+        // the RayTarget saves with the anchor but its press handler doesn't, so hook it up every session
         _ray = Slot.GetComponent<RayTarget>() ?? (World?.IsAuthority == true ? AttachRay() : null);
         if (_ray != null)
         {
