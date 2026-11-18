@@ -1,6 +1,4 @@
 shader_type spatial;
-// The bar under a staff member's name: their colour with a glint sweeping along it, the bar's half of the
-// light that crosses the name. Off the clock, one material for every staff plate. -xlinka
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
 
 uniform vec4 glint_color : source_color = vec4(0.88, 0.98, 1.0, 1.0);

@@ -1,6 +1,4 @@
-// Cuts whatever is behind the surface to two levels per channel at threshold, with a ramp transition
-// wide between them: (c - threshold) / transition, nudged up by half the transition and clamped, so a
-// package's threshold and transition land the same. -xlinka
+// half-transition nudge so a package's threshold and transition land the same -xlinka
 
 #include "res://Shaders/ScreenFilter_Raster.gdshaderinc"
 

@@ -1,11 +1,3 @@
-// PBS pushed and lit by how close it is to up to sixteen points. Every point adds a displacement that runs
-// from DisplaceMagnitudeFrom at DisplaceFrom metres to DisplaceMagnitudeTo at DisplaceTo, and an emission that
-// runs from EmissionColorFrom to EmissionColorTo over its own pair of distances, tinted by the point's colour.
-// The defaults push out and glow as a point comes within a metre.
-//
-// A non-zero grid snaps the position being measured to cells of that size per axis, so the surface moves and
-// lights in blocks; a zero axis is not snapped. Displacement runs along the vertex normal, or along
-// override_displacement_direction in the mesh's own space when that is not zero. -xlinka
 #define PBS_DISTANCE_LERP
 
 uniform vec3 grid_size = vec3(0.0);
@@ -22,7 +14,7 @@ uniform vec4 emission_color_from : source_color = vec4(0.0);
 uniform vec4 emission_color_to : source_color = vec4(1.5, 1.5, 1.5, 0.0);
 
 uniform vec3 override_displacement_direction = vec3(0.0);
-// Points in the mesh's own space instead of world space.
+// points in the mesh's own space, not world space
 uniform bool local_space = false;
 
 uniform int point_count = 0;
@@ -61,13 +53,13 @@ uniform vec4 point_tint15 : source_color = vec4(1.0);
 
 varying vec3 distance_emission;
 
-// A from equal to its to is a step, not a division by zero.
+// from == to is a step, not a divide by zero
 float distance_span(float from, float to) {
 	float span = to - from;
 	return abs(span) < 1e-6 ? 1e-6 : span;
 }
 
-// x is the displacement, yzw the added emission.
+// x = displacement, yzw = added emission
 vec4 distance_lerp(vec3 p) {
 	vec3 snapped = round((p + grid_offset) / grid_size) * grid_size;
 	p = mix(snapped, p, equal(grid_size, vec3(0.0)));

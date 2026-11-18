@@ -1,10 +1,12 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
 // Dissolve: the fragment dissolve and the helpers the vertex height offset shares. The geometry shader
 // dissolve is not ported.
 
 #if !defined(POI_FX_SMOOTHSTEP)
 #define POI_FX_SMOOTHSTEP
-// smoothstep as the source evaluates it: reversed or equal edges stay defined.
+// reversed or equal edges stay defined
 float poiFxSmoothstep(float edge0, float edge1, float x)
 {
 	float t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
@@ -18,7 +20,7 @@ const float DISSOLVE_BLEND_MAX = 0.999999;
 float dissolveDotNoise(vec3 position)
 {
 	const float PHI = 1.618033988;
-	// Columns of the source's row-major GOLD.
+	// columns of a row-major GOLD
 	const mat3 GOLD = mat3(
 		vec3(-0.571464913, -0.278044873, 0.772087367),
 		vec3(0.814921382, -0.303026659, 0.494042493),
@@ -192,8 +194,7 @@ float getSphericalGradient(vec3 localPos)
 	return clamp(gradient, 0.0, 1.0);
 }
 
-// fragment() has no light of its own: mode 3 reads the direction the fragment-side light setup left in
-// poiLight.direction, and the dot products are taken here from the normals as the source defines them.
+// fragment() has no light of its own so mode 3 reads whatever direction the light setup left in poiLight.direction
 float getCenterOutGradient(in PoiMesh poiMesh, in PoiLight poiLight, in PoiCam poiCam)
 {
 	float gradient = 0.5;
@@ -425,7 +426,7 @@ void applyDissolve(inout PoiFragData poiFragData, in PoiMesh poiMesh, inout PoiM
 			edgeColor = mix(edgeColor, color2, band1);
 			edgeColor = mix(edgeColor, color3, band2);
 		}
-		// Shift the composed gradient so all three stops rotate together.
+		// shift the composed gradient so all three stops rotate together
 		if (_DissolveEdgeHueShiftEnabled >= 0.5)
 		{
 			edgeColor = hueShift(edgeColor, _DissolveEdgeHueShift + POI_TIME.x * _DissolveEdgeHueShiftSpeed, _DissolveEdgeHueShiftColorSpace, _DissolveEdgeHueSelectOrShift);

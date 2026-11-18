@@ -1,35 +1,27 @@
-// Shared body of the blur: samples the screen behind the surface and either blurs it (gaussian), quantizes it
-// (pixelate) or averages a scatter of taps across a spread, then dims toward tint_color.
-//
-// Blur.gdshader is the UI backdrop's state: depth ignored, both sides, nothing written but colour. A blur
-// standing in the world tests and writes depth, culls and blends as its material says, through generated
-// source over this body (BlurMaterial). Defines it can set:
-//   BLUR_SCATTER  compiles the scatter, which reads the scene's depth; the backdrop never needs either
-//   BLUR_NEVER    draws nothing, for a depth test that never passes
-// -xlinka
+// BLUR_SCATTER compiles the scatter, which reads scene depth. the backdrop never needs either
+// BLUR_NEVER draws nothing, for a depth test that never passes -xlinka
 
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear, repeat_disable;
 #ifdef BLUR_SCATTER
 uniform sampler2D scene_depth : hint_depth_texture, filter_nearest;
 #endif
 
-// 0 = Gaussian, 1 = Pixelate, 2 = Scatter.
+// 0 = Gaussian, 1 = Pixelate, 2 = Scatter
 uniform int blur_mode = 0;
-// Gaussian: per-tap sample spread in px. Pixelate: block size in px.
+// Gaussian = per-tap sample spread in px. Pixelate = block size in px
 uniform float blur_radius : hint_range(0.0, 64.0) = 6.0;
-// Dim/wash applied over the blurred result; alpha = how far to mix toward the color.
+// dim/wash over the blurred result, alpha = how far to mix toward the color
 uniform vec4 tint_color : source_color = vec4(0.03, 0.03, 0.06, 0.55);
-// Overall opacity of the backdrop. < 1.0 lets the content behind show through (dimmed) - important
-// because the dashboard UI is transparent and is NOT in the screen copy the blur samples, so the
-// frost alone would just hide it. Keeping this translucent makes the panel read as a modal. - xlinka
+// Screen copy excludes transparent dashboard UI; partial backdrop alpha preserves it.
 uniform float opacity : hint_range(0.0, 1.0) = 0.85;
 
 uniform bool rect_clip = false;
 uniform vec4 rect = vec4(0.0);
 
-// SCATTER. iterations taps across spread, a fraction of the screen per axis: on a ring at its edge, or
-// filling the disc. The spread texture scales it per pixel from red and green, and it shrinks to nothing as
-// the surface meets what is behind it, over depth_fade_divisor metres.
+// SCATTER = iterations taps across spread, a fraction of the screen per axis, on a ring at its edge or filling the
+// disc
+// the spread texture scales it per pixel from red and green and it shrinks to nothing as the surface meets whats
+// behind it, over depth_fade_divisor metres
 uniform int iterations = 10;
 uniform vec2 spread = vec2(0.005);
 uniform sampler2D spread_magnitude_texture : filter_linear_mipmap_anisotropic, repeat_enable;
@@ -39,7 +31,7 @@ uniform vec2 spread_texture_offset = vec2(0.0);
 uniform bool use_poisson_disc = true;
 uniform float depth_fade_divisor = 0.1;
 
-// Bends the screen read by the surface's view-space normal, more for nearer surfaces.
+// bends the screen read by the surface's view-space normal, more for nearer surfaces
 uniform bool use_refraction = false;
 uniform float refraction_strength = 0.05;
 uniform sampler2D normal_map : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -58,8 +50,7 @@ float rect_alpha(vec2 pos, vec4 clip_rect) {
 	return clamp(left * bottom * right * top, 0.0, 1.0);
 }
 
-// 5x5 weighted gaussian in a single pass. Cheap enough for a full-screen backdrop that
-// only renders while a dialog is open. blur_radius scales the tap spacing. - xlinka
+
 vec3 gaussian(vec2 uv, vec2 px) {
 	vec3 sum = vec3(0.0);
 	float total = 0.0;
@@ -74,7 +65,7 @@ vec3 gaussian(vec2 uv, vec2 px) {
 	return sum / max(total, 0.0001);
 }
 
-// Quantize the screen UV into blur_radius-sized blocks and sample the block center.
+
 vec3 pixelate(vec2 uv, vec2 px) {
 	vec2 block = px * max(blur_radius, 1.0);
 	vec2 snapped = (floor(uv / block) + 0.5) * block;
@@ -82,8 +73,8 @@ vec3 pixelate(vec2 uv, vec2 px) {
 }
 
 #ifdef BLUR_SCATTER
-// The disc fills by the golden angle, each tap at the radius that keeps equal area per tap, out to the radius
-// of a disc as large as the square of side two, so a disc and a square scatter reach about as far.
+// disc fills by the golden angle, each tap at the radius that keeps equal area per tap, out to the radius of a disc
+// as large as the square of side two, so disc and square scatter reach about as far
 vec3 scatter(vec2 uv, vec2 reach) {
 	int taps = clamp(iterations, 1, 128);
 	vec3 sum = vec3(0.0);
@@ -120,6 +111,7 @@ void fragment() {
 			vec3 n = normalize(NORMAL);
 			if (use_normal_map) {
 				vec3 tn = texture(normal_map, UV * normal_texture_scale + normal_texture_offset).xyz * 2.0 - 1.0;
+				tn.z = sqrt(max(1.0 - dot(tn.xy, tn.xy), 0.0));
 				n = normalize(TANGENT * tn.x + BINORMAL * tn.y + NORMAL * tn.z);
 			}
 			uv -= n.xy / frag_dist * refraction_strength;

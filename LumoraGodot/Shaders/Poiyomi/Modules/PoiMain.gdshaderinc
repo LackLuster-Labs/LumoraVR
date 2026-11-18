@@ -1,27 +1,16 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
-// Main color and texture, color adjust, alpha options, dithering and alpha to coverage, video effects,
-// main, second and detail normals, global masks, the UV set (UV settings, polar, panosphere,
-// world, local, view normal, screen space, distortion), UDIM discard, parallax, black light masking,
-// skin, vertex color, back face and the RGB mask.
-//
-// Handedness: imported content arrives with X negated against the source's left-handed world and object
-// spaces, so the mappings from a world or object coordinate to a UV (world UV, local UV, panosphere,
-// distortion flow) and authored object-space directions read X negated, and the view-normal UV builds
-// its right axis for a right-handed world. Distances and dot products need nothing.
-//
-// Derivatives: calculatePolarCoordinate and calculatePanosphereUV pick their seam-free branch with
-// fwidth, as Poiyomi does. light() may call them: there the pick is only defined where the whole
-// pixel quad runs that light (directional lights always, omni and spot inside one cluster), the same
-// condition the implicit-LOD fetches in light() already live under. -xlinka
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
+// imported content arrives X negated: world/object to UV mappings and object-space directions read X negated
+// polar and panosphere branch on fwidth: in light() that is defined only where the whole quad runs that light -xlinka
 
 vec3 poiLeftHanded(vec3 v)
 {
 	return vec3(-v.x, v.y, v.z);
 }
 
-// Clamped reads where the source samples with a clamping sampler but the material sampler repeats:
-// keep the coordinate on the edge texel centres. A macro: sampler parameters only take one filter and
-// repeat setting per shader.
+// clamped reads where the material sampler repeats, coordinate kept on the edge texel centres
+// macro cos sampler parameters take one filter and repeat setting per shader, bloody godot
 #define poiMainClampUV(tex, uv) clamp((uv), 0.5 * poiTexelSize(tex).xy, 1.0 - 0.5 * poiTexelSize(tex).xy)
 
 #if defined(POI_UDIMDISCARD)
@@ -41,7 +30,7 @@ float shouldPerformUDIMDiscard(vec2 udim, vec4 UDIMDiscardRows[4])
 	// never discard outside 4x4 grid in pos coords
 	shouldDiscard *= float(udim.y >= 0.0 || udim.y < 4.0 || udim.x >= 0.0 || udim.x < 4.0);
 
-	// Use a threshold so that there's some room for animations to be close to 0, but not exactly 0
+	// threshold so animations get some room to be close to 0 but not exactly 0
 	const float threshold = 0.001;
 	return threshold - shouldDiscard;
 }
@@ -143,10 +132,9 @@ void applyDithering(inout PoiFragData poiFragData, in PoiCam poiCam)
 	}
 }
 
-// Fragment only: derivatives.
+// fragment only, uses derivatives
 void ApplyAlphaToCoverage(inout PoiFragData poiFragData, in PoiMesh poiMesh)
 {
-	// Force Model Opacity to 1 if desired
 	if (_Mode == 1.0)
 	{
 		if (_AlphaSharpenedA2C >= 0.5 && _AlphaToCoverage >= 0.5)
@@ -188,7 +176,6 @@ float PoiSpecularOcclusionBentNormal(vec3 reflectionDir, vec3 bentNormal, float 
 #endif
 
 #if defined(POI_VIDEO_EFFECTS)
-// Shared Screen / Video Effects Core Helpers
 struct PoiScreenEffect
 {
 	int type;
@@ -228,7 +215,7 @@ vec3 poiScreenViewAngleTN(vec3 tex, in PoiCam poiCam, in PoiMesh poiMesh)
 	vec3 reflectionVector = normalize(reflect(poiCam.eyeViewDir.rgb, poiMesh.normals[1].rgb));
 	float upwardShift = dot(reflectionVector, poiMesh.binormal[0]);
 	float sideShift = dot(reflectionVector, poiMesh.tangent[0]);
-	// pow(x, 3) with a literal exponent compiles to x * x * x in the source, so negatives keep their sign.
+	// pow(x, 3) with a literal exponent compiles to x * x * x in Poiyomi so negatives keep their sign
 	sideShift *= sideShift * sideShift * sideShift;
 	tex = LinearToGammaSpace(tex);
 	tex = clamp(mix(vec3(0.5), tex, upwardShift + 1.0), 0.0, 1.0);
@@ -251,7 +238,6 @@ float poiScreenCRTBrightness(vec2 uv, in PoiScreenEffect se)
 	return clamp(se.crtPixelEnergizedTime - timeSince, 0.0, 1.0);
 }
 
-// Shared Screen Dispatcher
 void poiApplyScreenEffect(inout vec4 color, in PoiScreenEffect se, vec3 pixels, vec2 uv, in PoiCam poiCam, in PoiMesh poiMesh)
 {
 	vec3 rgb = color.rgb;
@@ -305,9 +291,10 @@ void poiApplyScreenEffect(inout vec4 color, in PoiScreenEffect se, vec3 pixels, 
 	color.rgb = rgb;
 }
 
-// Fragment only: derivatives. The pixel grid belongs to the screen, not to the main texture's own UV,
-// so a view dependent main UV reads as content shown on the screen instead of swimming under a lattice
-// welded to the mesh. Both selectors are uniforms, so the branch is uniform for the derivatives inside.
+// fragment only, uses derivatives
+// pixel grid is in screen space not the main textures own UV so a view dependent main UV reads as content on the
+// screen and doesnt swim under a lattice welded to the mesh
+// both selectors are uniforms so the branch stays uniform for the derivatives inside
 void applyVideoEffectsMainTex(inout vec4 mainTexture, in PoiMesh poiMesh)
 {
 	if (_VideoPixelateToResolution >= 0.5)
@@ -317,7 +304,7 @@ void applyVideoEffectsMainTex(inout vec4 mainTexture, in PoiMesh poiMesh)
 #if defined(PROP_VIDEOPIXELTEXTURE)
 		int gridUV = int(_VideoPixelTextureUV);
 #else
-		// Property stripped; 0 is its default, so the grid stays on UV0.
+		// property stripped, its default is 0 so the grid stays on UV0
 		int gridUV = 0;
 #endif
 
@@ -335,7 +322,7 @@ void applyVideoEffectsMainTex(inout vec4 mainTexture, in PoiMesh poiMesh)
 
 		vec2 uvs = poiUV(snappedUV, _MainTex_ST) + POI_TIME.x * _MainTexPan;
 
-		// One video pixel, and the un-snapped UV, both in _MainTex space.
+		// one video pixel and the unsnapped UV, both in _MainTex space
 		vec2 videoPixel = abs(_MainTex_ST.xy) * cellFootprint;
 		vec2 continuousUV = poiUV(rawUV, _MainTex_ST) + POI_TIME.x * _MainTexPan;
 
@@ -508,24 +495,21 @@ void applyMainColor(inout PoiFragData poiFragData, inout PoiMesh poiMesh, inout 
 		vec3 tintInputLinear = poiFragData.baseColor;
 		vec3 tintColorLinear = finalTintColor;
 
-		// Get tint color's hue and saturation factor
 		vec3 tintOklab = linear_srgb_to_oklab(tintColorLinear);
 		float tintHue = atan(tintOklab.z, tintOklab.y);
 		float tintMin = min(tintColorLinear.r, min(tintColorLinear.g, tintColorLinear.b));
 		float tintMax = max(tintColorLinear.r, max(tintColorLinear.g, tintColorLinear.b));
 		float tintSatFactor = (tintMax > 0.0001) ? 1.0 - (tintMin / tintMax) : 0.0;
 
-		// Get input's lightness and chroma
 		vec3 inputOklab = linear_srgb_to_oklab(tintInputLinear);
 		float inputL = inputOklab.x;
 		float inputChroma = length(inputOklab.yz);
 
-		// Combine: input's L, tint's H, input's C scaled by tint saturation
+		// combine input L, tint H, input C scaled by tint saturation
 		float newChroma = inputChroma * tintSatFactor;
 		vec3 tintedOklab = vec3(inputL, newChroma * cos(tintHue), newChroma * sin(tintHue));
 		vec3 tintedLinear = clamp(oklab_to_linear_srgb(tintedOklab), 0.0, 1.0);
 
-		// Lerp by alpha
 		tintInputLinear = mix(tintInputLinear, tintedLinear, finalTintAlpha);
 
 		poiFragData.baseColor = tintInputLinear;
@@ -734,7 +718,7 @@ void ApplyGlobalMaskModifiers(in PoiMesh poiMesh, inout PoiMods poiMods, in PoiC
 
 	if (_GlobalMaskModifiersMirrorEnable >= 0.5)
 	{
-		// Both visibility modes test the oblique mirror projection; there is no separate mirror-mode signal.
+		// both visibility modes test the oblique mirror projection, theres no separate mirror-mode signal to go off
 		float mirrorMode = IsInMirror(poiCam) ? 1.0 : 0.0;
 		mirrorMode += 1.0;
 		// _GlobalMaskMirror is 0 for ignore, 1 for outside mirror only, 2 for in mirror only
@@ -750,7 +734,7 @@ void ApplyGlobalMaskModifiers(in PoiMesh poiMesh, inout PoiMods poiMods, in PoiC
 
 	if (_GlobalMaskModifiersCameraEnable >= 0.5)
 	{
-		// No capture-camera signal here: always outside the camera.
+		// no capture-camera signal, always counts as outside the camera
 		float isCamera = 0.0;
 		isCamera += 1.0;
 		// _GlobalMaskCamera is 0 for ignore, 1 for outside camera only, 2 for in camera only
@@ -833,19 +817,18 @@ vec2 applyUVSettings(vec2 uv, vec2 tiling, vec2 offset, float angle, vec2 pan, f
 	return uv;
 }
 
-// fwidth: see the header.
+// Fragment only: uses fwidth.
 vec2 calculatePolarCoordinate(in PoiMesh poiMesh)
 {
 	vec2 delta = poiMesh.uv[int(_PolarUV)] - _PolarCenter;
 	float dist = length(delta);
 	float radius = 0.0;
 
-	// Calculate radius based on mode
-	if (_PolarMode == 0.0) // Standard
+	if (_PolarMode == 0.0)
 	{
 		radius = dist * 2.0 * _PolarRadialScale;
 	}
-	else if (_PolarMode == 1.0) // Log Polar - preserves texture scale
+	else if (_PolarMode == 1.0) // Log Polar, preserves texture scale
 	{
 		radius = log(dist + 0.001) * _PolarRadialScale + 1.0;
 	}
@@ -854,7 +837,6 @@ vec2 calculatePolarCoordinate(in PoiMesh poiMesh)
 		radius = max(abs(delta.x), abs(delta.y)) * 2.0 * _PolarRadialScale;
 	}
 
-	// Calculate angle
 	float angle = atan(delta.x, delta.y);
 	float phi = angle / (PI * 2.0);
 	float phi_frac = fract(phi);
@@ -910,7 +892,7 @@ vec2 calculatelocalUV(in PoiMesh poiMesh)
 	return vec2(localUVs[int(_UVModLocalPos0)], localUVs[int(_UVModLocalPos1)]);
 }
 
-// fwidth: see the header.
+// Fragment only: uses fwidth.
 vec2 calculatePanosphereUV(in PoiMesh poiMesh, in PoiCam poiCam, int panoUseBothEyes, int stereoLayout)
 {
 	bool useCenterEye = panoUseBothEyes <= 0;
@@ -927,25 +909,23 @@ vec2 calculatePanosphereUV(in PoiMesh poiMesh, in PoiCam poiCam, int panoUseBoth
 vec2 calculateViewNormalUV(in PoiMesh poiMesh, in PoiCam poiCam)
 {
 	vec3 worldViewUp = normalize(vec3(0.0, 1.0, 0.0) - poiCam.viewDir * dot(poiCam.viewDir, vec3(0.0, 1.0, 0.0)));
-	// Operands swapped from the source: in a right-handed world this is the view's right.
+	// operands swapped cos in a right-handed world this is the views right
 	vec3 worldViewRight = normalize(cross(worldViewUp, poiCam.viewDir));
 	return vec2(dot(worldViewRight, poiMesh.normals[0]), dot(worldViewUp, poiMesh.normals[0])) * 0.5 + 0.5;
 }
 
-// clipPos is the fragment position (pixel xy, depth, w), as the source's SV_Position.
+// clipPos is the fragment position, pixel xy, depth, w
 vec2 calculateScreenSpaceUV(in PoiCam poiCam, vec4 clipPos)
 {
 	vec4 poiScreenSpaceUV = poiTransformClipSpacetoScreenSpaceFrag(poiCam, clipPos);
 	vec2 screenUV = poiScreenSpaceUV.xy / poiScreenSpaceUV.w;
 
-	// Per-eye optical center (projection principal point) in UV. Centering the square here instead of
-	// the raw screen center (0.5) anchors the texture center to the same forward direction in both eyes
-	// so it fuses in stereo. The forward axis projects to NDC -P[2].xy; NDC y runs down the screen
-	// (SCREEN_UV * 2 - 1) and screen UV here runs up.
+	// per-eye principal point not screen center 0.5 so the texture center fuses in stereo
+	// forward axis projects to NDC -P[2].xy. NDC y runs down the screen, screen UV here runs up, ffs
 	vec2 ndcCenter = -vec2(poiCam.projectionMatrix[2][0], poiCam.projectionMatrix[2][1]);
 	vec2 poiEyeOpticalCenter = vec2(0.5 + 0.5 * ndcCenter.x, 0.5 - 0.5 * ndcCenter.y);
 
-	// Stretch the long axis from eye space so the UV stays square.
+	// stretch the long axis from eye space so the UV stays square
 	float poiViewAspect = abs(poiCam.projectionMatrix[1][1]) / max(abs(poiCam.projectionMatrix[0][0]), 0.000001);
 	vec2 poiScreenSquareScale = vec2(1.0 / max(poiViewAspect, 1.0), min(poiViewAspect, 1.0));
 
@@ -986,7 +966,6 @@ vec2 computeSimplexFlow(vec2 pos, float time)
 	return vec2(n1, n2) * _DistortionSimplexStrength;
 }
 
-// Voronoi noise
 vec2 poiUVD_voronoiHash(vec2 p)
 {
 	p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
@@ -1136,10 +1115,9 @@ vec2 distortedUV(in PoiMesh poiMesh)
 #endif
 
 #if defined(POI_UDIMDISCARD)
-// facing: 1 front, 0 back.
+// facing 1 front, 0 back
 void applyUDIMDiscard(in VertexOut i, uint facing)
 {
-	// UDIM Discard
 	if (_UDIMDiscardMode == 1.0) // Don't run if in vertex mode
 	{
 		vec2 udim = floor(vertexUV(i, int(_UDIMDiscardUV)));
@@ -1158,8 +1136,7 @@ void applyUDIMDiscard(in VertexOut i, uint facing)
 		}
 	}
 
-	// UDIM Face Discard
-	if (_EnableUDIMFaceDiscardOptions >= 0.5 && float(min(facing, 1u)) == _UDIMFaceDiscardFace) // Run if Face Discard enabled & this is the face to discard
+	if (_EnableUDIMFaceDiscardOptions >= 0.5 && float(min(facing, 1u)) == _UDIMFaceDiscardFace)
 	{
 		vec2 faceUdim = floor(vertexUV(i, int(_UDIMFaceDiscardUV)));
 
@@ -1180,7 +1157,7 @@ void applyUDIMDiscard(in VertexOut i, uint facing)
 #endif
 
 #if defined(POI_PARALLAX) && defined(PROP_HEIGHTMAP)
-// The source's height map argument is dropped: its body always reads _HeightMap.
+
 float SampleHeightAnisotropic(vec2 uv, vec2 dx, vec2 dy, float mipBias, float anisotropyScale)
 {
 	float mipScale = pow(2.0, mipBias);
@@ -1209,7 +1186,7 @@ void CalculateAnisotropicDerivatives(vec2 baseUV, vec2 currentUV, vec2 baseDx, v
 	dy = baseDy * anisotropicFactor;
 }
 
-// Fragment only: derivatives.
+// fragment only, uses derivatives
 vec2 ParallaxOcclusionMapping(in PoiCam poiCam, in PoiLight poiLight, in PoiMesh poiMesh, inout PoiMods poiMods, vec3 worldViewDir, vec3 viewDirTan, int minSamples, int maxSamples, float parallaxStrength, float heightOffset, vec2 curvature)
 {
 	if (parallaxStrength <= 0.0)
@@ -1217,7 +1194,7 @@ vec2 ParallaxOcclusionMapping(in PoiCam poiCam, in PoiLight poiLight, in PoiMesh
 		return poiMesh.uv[int(_ParallaxUV)];
 	}
 
-	// Check mask first - saves work if masked out
+	// Check mask first, saves work if masked out
 	float heightMask = 1.0;
 #if defined(PROP_HEIGHTMASK)
 	vec2 maskUV = poiUV(poiMesh.uv[int(_HeightmaskUV)], _Heightmask_ST) + _HeightmaskPan * POI_TIME.x;
@@ -1326,7 +1303,6 @@ vec2 ParallaxOcclusionMapping(in PoiCam poiCam, in PoiLight poiLight, in PoiMesh
 		}
 	}
 
-	// Binary search to find exact intersection point
 	if (intersectionFound)
 	{
 		int binarySteps = int(_ParallaxBinarySteps);
@@ -1386,8 +1362,7 @@ void applyParallax(inout PoiMesh poiMesh, in PoiLight poiLight, in PoiCam poiCam
 #endif
 
 #if defined(POI_BLACKLIGHTMASKING)
-// The source keys black lights off its per-vertex point lights. Every light here is per pixel, which is
-// the source's no-vertex-light path: each assigned mask takes 0.
+// every light here is per pixel so no vertex-light path, each assigned mask takes 0
 void calculateBlackLightMasks(in PoiMesh poiMesh, inout PoiMods poiMods)
 {
 	if (_BlackLightMasking0GlobalMaskIndex > 0.0)
@@ -1457,7 +1432,7 @@ void ApplyDetailNormal(inout PoiMods poiMods, inout PoiMesh poiMesh)
 
 #if defined(POI_SKIN)
 #if defined(PROP_POISKINLUT)
-// The source's LUT argument is dropped: its one caller passes _PoiSkinLUT.
+
 vec3 PoiSampleSkinLUT(float melanin, float melaninRedness, float hemoglobin)
 {
 	// Skip non-monotonic zones at LUT edges
@@ -1500,7 +1475,7 @@ void applySkin(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiMods poi
 	}
 #endif
 
-	// Tan - increases melanin, shifts redness toward eumelanin
+	// Tan, increases melanin, shifts redness toward eumelanin
 	if (_PoiSkinTanEnabled >= 0.5)
 	{
 		float tanMask = 1.0;
@@ -1524,7 +1499,7 @@ void applySkin(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiMods poi
 	skinColor *= _PoiSkinBrightness;
 	skinColor *= poiThemeColor(poiMods, _PoiSkinColorTint.rgb, _PoiSkinColorTintThemeIndex);
 
-	// Mask (R channel) - black = no masking (full effect), white = masked out
+	// mask R channel, black = full effect, white = masked out
 	float skinBlend = _PoiSkinBlend;
 #if defined(PROP_POISKINDETAILMAP)
 	float mask = 1.0 - poiTex(_PoiSkinDetailMap, poiMesh.uv[0].xy).r;
@@ -1630,7 +1605,7 @@ void RGBABlendNormals(inout vec3 tangentSpaceNormal, in vec3 originalNormal, vec
 #if !defined(POI_PASS_OUTLINE)
 void calculateRGBNormals(inout PoiMesh poiMesh, inout PoiMods poiMods)
 {
-	// Only define this if we actually have any normal map textures. Can't do the same in color textures because users can tint
+	// only define this if theres actually a normal map texture, cant do the same for color textures cos users can tint
 #if defined(PROP_RGBNORMALR) || defined(PROP_RGBNORMALG) || defined(PROP_RGBNORMALB) || defined(PROP_RGBNORMALA)
 	vec4 rgbMask = vec4(1.0);
 

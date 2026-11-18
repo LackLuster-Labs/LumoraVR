@@ -1,24 +1,9 @@
-// Shared body of world-space text (nameplates, labels, signs). Same glyph coverage path as
-// UI_Text.gdshader but WITH depth testing so text occludes correctly behind world geometry.
-//
-// Text_Unlit.gdshader draws both faces with no stencil, which is what nearly all text wants. A text material
-// with culling, a stencil state or a colour mask that hides its colour writes its own few lines of render
-// state over this body (TextMaterial), compiled once per distinct state.
-//
-// Defines a variant can set before including:
-//   TEXT_STAMP    only what lies inside the glyphs is drawn, so a stencil write marks the letters and not
-//                 the quads they sit on
-//   TEXT_HIDDEN   the colour mask drops red, green and blue: nothing shows, the stencil and depth still go
-//   DEPTH_OFFSET  writes a biased depth, see DepthOffset.gdshaderinc
-// -xlinka
-
 #ifdef DEPTH_OFFSET
 #include "res://Shaders/DepthOffset.gdshaderinc"
 #endif
 
 uniform vec4 albedo_color : source_color = vec4(1.0);
-// Plain bilinear, no mipmaps, no aniso - see UI_Text.gdshader for why mip
-// selection at glancing angles destroys glyph alpha. - xlinka
+// plain bilinear, no mips, no aniso. mip selection at glancing angles wrecks glyph alpha, see UI_Text.gdshader -xlinka
 uniform sampler2D albedo_texture : filter_linear, repeat_disable;
 uniform bool use_albedo_texture = true;
 uniform bool use_vertex_color = true;
@@ -26,37 +11,33 @@ uniform bool use_vertex_color = true;
 uniform vec2 uv_scale = vec2(1.0);
 uniform vec2 uv_offset = vec2(0.0);
 
-// MSDF distance-field span in atlas texels (the font's msdf_pixel_range); drives the screen-space edge width
-// in the MSDF branch below. Set by the material from the atlas. - xlinka
+// MSDF field span in atlas texels (font's msdf_pixel_range), set by the material from the atlas
+// drives the screen-space edge width in the MSDF branch -xlinka
 uniform float pixel_range = 8.0;
 uniform float coverage_gamma : hint_range(0.5, 2.0) = 0.9;
-// The shared font atlas can be MSDF (distance field in RGB, alpha left opaque) OR plain coverage (shape in
-// alpha). Nameplates/labels render off the SAME atlas as Helio UI text, so branch per material: MSDF rebuilds
-// the glyph from median(RGB), coverage reads alpha. Miss this on an MSDF atlas and alpha is 1 everywhere, so
-// the whole quad fills solid - that is the "nametag is just a white block" regression. Set from atlas.IsMSDF. - xlinka
+// atlas is MSDF (RGB, opaque alpha) OR coverage (alpha). labels share the Helio atlas, branch per material
+// MSDF uses median(RGB), coverage alpha. reading alpha on MSDF fills the whole bloody quad solid. set from
+// atlas.IsMSDF - xlinka
 uniform bool use_msdf = false;
 
-// Glyph outline for floating text, a ring of outline_color outside the face, thickness in atlas texels;
-// 0 disables it. The face lies over the ring, so a face with almost no alpha leaves the glyph hollow.
+// outline ring outside the face for floating text, thickness in atlas texels, 0 = off
+// face draws over the ring, so a near-zero alpha face leaves the glyph hollow
 uniform vec4 outline_color : source_color = vec4(0.0);
 uniform float outline_thickness = 0.0;
-// Atlas texels the face edge moves out (bolder) or in, and texels of extra edge softening. Distance-field
-// atlases only; a coverage atlas has no distance to move.
+// face edge shift in atlas texels (+ bolder, - thinner) and extra edge softening in texels
+// distance-field atlases only, coverage has no distance to move
 uniform float face_dilate = 0.0;
 uniform float face_softness = 0.0;
-// What fills the glyph quad outside the letter, tinted by the vertex colour like the face. Off, the edge
-// fades out in the face's own colour. Distance-field atlases only.
+// fill for the glyph quad outside the letter, tinted by vertex colour like the face
+// off = edge fades out in the face colour. distance-field atlases only
 uniform bool use_background_color = false;
 uniform vec4 background_color : source_color = vec4(0.0);
 
-// A band of light that sweeps across the letters every few seconds, for marks that are given rather than
-// chosen (staff names). Strength 0 leaves the text exactly as it was. It runs in the text's own space off the
-// clock, so it moves the same in a mirror or a camera and costs nothing on the CPU. -xlinka
+// Text-space clock keeps the highlight aligned in mirrors and cameras; 0 disables it.
 uniform float shimmer = 0.0;
 uniform vec4 shimmer_color : source_color = vec4(1.0);
 
-// Crisp text at any distance/angle: smoothstep across the half-coverage
-// threshold using fwidth so the edge stays ~1px wide in screen space. - xlinka
+// smoothstep across the half-coverage threshold with fwidth, edge stays ~1px in screen space at any distance -xlinka
 uniform float alpha_cutoff : hint_range(0.0, 1.0) = 0.5;
 uniform bool alpha_clip = true;
 
@@ -73,7 +54,7 @@ uniform int z_write = 0;
 uniform int z_test = 4;
 
 varying vec2 local_pos;
-// Per-glyph edge push for bold letters, from UV2.x, in shares of the distance field; 0 for regular text.
+// per-glyph bold edge push from UV2.x, in distance-field units, 0 for regular text
 varying float glyph_dilate;
 
 float rect_alpha(vec2 pos, vec4 clip_rect) {
@@ -89,16 +70,15 @@ float median3(float a, float b, float c) {
 	return max(min(a, b), min(max(a, b), c));
 }
 
-// Screen pixels the atlas's pixel_range spans at this fragment. Converts the distance field's texel range into
-// screen space so the smoothstep edge stays ~1px wide however big/small/angled the glyph is drawn - keeps
-// world-space MSDF text crisp without mipmaps, same as UI_Text. - xlinka
+// screen pixels pixel_range covers at this fragment, keeps the smoothstep edge ~1px at any size or angle
+// that's what keeps world MSDF text crisp without mips, same as UI_Text -xlinka
 float msdf_screen_range(vec2 uv) {
 	vec2 unit_range = vec2(pixel_range) / vec2(textureSize(albedo_texture, 0));
 	vec2 screen_tex_size = vec2(1.0) / max(fwidth(uv), vec2(1e-6));
 	return max(0.5 * dot(unit_range, screen_tex_size), 1.0);
 }
 
-// Four samples once a pixel spans more than two atlas texels, same as UI_Text.gdshader. -xlinka
+// four samples once a pixel spans more than two atlas texels, same as UI_Text.gdshader -xlinka
 float msdf_face(vec2 uv, float edge, float aa, float softness) {
 	vec2 dx = dFdx(uv);
 	vec2 dy = dFdy(uv);
@@ -132,16 +112,14 @@ void fragment() {
 		out_color *= COLOR;
 	}
 
-	// How much of this fragment is glyph, for the stamp below.
+	
 	float shape = 1.0;
 	if (use_msdf) {
-		// Distance-field glyph: rebuild coverage from the median of the 3 MSDF channels, anti-aliased in
-		// SCREEN space so the edge stays ~1px at any size/distance. Alpha is opaque on an MSDF atlas, so the
-		// coverage=texture().a path below would fill the whole quad solid (that was the white-block bug). - xlinka
+		// coverage from the median of the 3 MSDF channels, AA in screen space so the edge stays ~1px at any size
+		// alpha is opaque on an MSDF atlas, the texture().a path below would fill the whole quad solid -xlinka
 		float range_px = max(pixel_range, 0.0001);
-		// Shifts are in atlas texels; one texel is 1 / pixel_range of the field. The face and its ring stay
-		// within 0.35 of the edge: past that the threshold drops under the field's floor at the glyph quad's
-		// padding and the "ring" becomes the entire quad - a nameplate row of solid boxes. -xlinka
+		// atlas texel shifts divide by pixel_range keep max(dilate, 0) + ring <= 0.35
+		// push the outline further and it spills into the bloody quad padding - xlinka
 		float dilate = clamp(face_dilate / range_px + glyph_dilate, -0.45, 0.3);
 		float ring = clamp(outline_thickness / range_px, 0.0, 0.35 - max(dilate, 0.0));
 		float aa = 1.0 / msdf_screen_range(UV);
@@ -153,8 +131,8 @@ void fragment() {
 		if (outline_thickness > 0.0) {
 			float outer = msdf_face(UV, face_edge - ring, aa, softness);
 			shape = outer;
-			// Inside the face the face colour shows, in the ring the outline's, and the alpha follows the
-			// colour that shows: a face with almost no alpha leaves an outlined glyph hollow. -xlinka
+			// face colour inside the face, outline colour in the ring, alpha follows whichever shows
+			// so a near-zero alpha face leaves an outlined glyph hollow -xlinka
 			vec4 ringed = mix(out_color, outline_color, 1.0 - face);
 			out_color = vec4(ringed.rgb, ringed.a * outer);
 		} else {
@@ -170,7 +148,7 @@ void fragment() {
 		if (use_albedo_texture) {
 			coverage = texture(albedo_texture, UV).a;
 			coverage = pow(clamp(coverage, 0.0, 1.0), coverage_gamma);
-			// Crisped on the glyph's own coverage, before the colour, same as UI_Text.gdshader. -xlinka
+			// crisp on raw glyph coverage before the colour, same as UI_Text.gdshader -xlinka
 			if (alpha_clip) {
 				float width = max(fwidth(coverage), 0.001);
 				coverage *= smoothstep(alpha_cutoff - width, alpha_cutoff + width, coverage);
@@ -178,8 +156,7 @@ void fragment() {
 		}
 		out_color.a *= coverage;
 
-		// Outline post-step: leaves the glyph face untouched (face_a dominates where the glyph is
-		// solid) and fills the dilated ring around it with outline_color. Gated on thickness.
+		// outline post-step, fills the dilated ring with outline_color, face untouched (face_a wins where the glyph is solid)
 		if (outline_thickness > 0.0 && use_albedo_texture) {
 			vec2 ts = outline_thickness / vec2(textureSize(albedo_texture, 0));
 			float dil = 0.0;
@@ -203,8 +180,7 @@ void fragment() {
 	out_color.a *= clip_alpha;
 
 	if (shimmer > 0.0) {
-		// Metres along the line, leaning a little so the band reads as light rather than a wipe. The sweep
-		// overshoots both ends so the name rests unlit between passes.
+		// Sweep extends beyond both ends so letters remain unlit between passes.
 		float sweep = fract(TIME * 0.4) * 1.6 - 0.8;
 		float d = (local_pos.x + local_pos.y * 0.5 - sweep) / 0.06;
 		float band = exp(-d * d);
@@ -223,8 +199,8 @@ void fragment() {
 	if (((color_mask / 8) % 2) == 0) out_color.a = 0.0;
 
 #if !defined(TEXT_STAMP) && !defined(TEXT_HIDDEN)
-	// Empty atlas padding and glyph holes must not write depth. Keep partially covered edge pixels
-	// blended; stencil-only text uses the shape test above even when its colour is invisible.
+	// empty atlas padding and glyph holes must not write depth, partial edge pixels stay blended
+	// stencil-only text uses the shape test above even when its colour is invisible
 	if (out_color.a <= 0.001) {
 		discard;
 	}

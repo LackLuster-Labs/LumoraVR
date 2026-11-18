@@ -9,9 +9,7 @@ uniform sampler2D normal_map : hint_normal, filter_linear_mipmap_anisotropic, re
 uniform bool use_normal_map = false;
 uniform float normal_scale : hint_range(0.0, 4.0) = 1.0;
 
-// Both maps are read off one channel each so a packed occlusion/roughness/metallic texture works when
-// plugged into both slots (G = roughness, B = metallic, the glTF packing the rest of the engine already
-// assumes), and a plain greyscale map works too because its channels are equal. -xlinka
+// glTF packing: green=roughness, blue=metallic. One packed map can serve both slots.
 uniform sampler2D roughness_map : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool use_roughness_map = false;
 uniform sampler2D metallic_map : filter_linear_mipmap_anisotropic, repeat_enable;
@@ -23,10 +21,9 @@ uniform vec4 emissive_color : source_color = vec4(0.0, 0.0, 0.0, 1.0);
 
 uniform vec3 tiling = vec3(1.0);
 uniform vec3 offset = vec3(0.0);
-// Exponent on the |normal| weights. 1 is a wide mush, 8 is a hard seam. 4 reads as a clean blend.
+// Exponent on absolute-normal weights; larger values sharpen seams.
 uniform float blend_sharpness : hint_range(1.0, 16.0) = 4.0;
-// Project in world space (texture stays put while the object moves) or object space (texture rides
-// along with it). World is the usual choice for terrain and level geometry.
+// World-space projection stays fixed while the object moves; object-space projection follows it.
 uniform bool world_space = true;
 
 uniform bool alpha_clip = false;
@@ -55,9 +52,8 @@ vec4 tri_sample(sampler2D tex, vec3 p, vec3 w) {
 	return texture(tex, p.zy) * w.x + texture(tex, p.xz) * w.y + texture(tex, p.xy) * w.z;
 }
 
-// Whiteout blend: each plane's tangent normal is folded onto the surface normal before the weighted
-// sum, which keeps detail on the two planes that are not facing the camera instead of washing it out
-// the way a straight per-channel average does.
+// whiteout blend, each planes tangent normal is folded onto the surface normal before the weighted sum, keeps detail
+// on the two planes not facing the camera where a straight per-channel average washes it out
 vec3 tri_normal_sample(sampler2D tex, vec3 p, vec3 n, vec3 w, float scale) {
 	vec3 tx = texture(tex, p.zy).xyz * 2.0 - 1.0;
 	vec3 ty = texture(tex, p.xz).xyz * 2.0 - 1.0;
@@ -99,8 +95,8 @@ void fragment() {
 	EMISSION = emissive_color.rgb * emissive_color.a;
 
 	if (use_normal_map) {
-		// The perturbed normal comes out in the projection space (world or object), so it has to be
-		// carried back to view space by hand; there is no tangent frame to hand to NORMAL_MAP here.
+		// the perturbed normal comes out in projection space, world or object, so its carried back to view space by hand.
+		// theres no tangent frame to give NORMAL_MAP here
 		vec3 pn = tri_normal_sample(normal_map, tri_pos, n, w, normal_scale);
 		mat3 to_view = world_space ? mat3(VIEW_MATRIX) : mat3(VIEW_MATRIX * MODEL_MATRIX);
 		NORMAL = normalize(to_view * pn);

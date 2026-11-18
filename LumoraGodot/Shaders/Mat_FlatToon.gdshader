@@ -7,18 +7,17 @@ uniform bool use_albedo_texture = false;
 uniform vec2 texture_scale = vec2(1.0);
 uniform vec2 texture_offset = vec2(0.0);
 
-// Colour the surface takes where a light does not reach it. Multiplies albedo, so a neutral grey
-// darkens and a blue-grey gives the usual cool shadow.
+// Multiplies albedo where no light reaches.
 uniform vec4 shade_color : source_color = vec4(0.4, 0.42, 0.55, 1.0);
 
-// Number of flat bands between shadow and light. 1 gives the hard two-tone cel look.
+// flat bands between shadow and light, 1 = hard two-tone cel look
 uniform int steps : hint_range(1, 8) = 2;
-// Where the first band breaks, and how wide the crossfade at each break is. Softness is in
-// wrapped-N.L units, not pixels, so it does not change with distance.
+// where the first band breaks and how wide the crossfade at each break is. softness is in wrapped-N.L units, not
+// pixels, so it doesn't change with distance
 uniform float shade_threshold : hint_range(0.0, 1.0) = 0.5;
 uniform float shade_softness : hint_range(0.001, 0.5) = 0.03;
 
-// Optional ramp: the wrapped N.L drives U, so the texture replaces the step quantiser entirely.
+// optional ramp, wrapped N.L drives U and the texture replaces the step quantiser entirely
 uniform sampler2D ramp_texture : source_color, filter_linear, repeat_disable;
 uniform bool use_ramp_texture = false;
 
@@ -52,18 +51,18 @@ void fragment() {
 
 	if (use_normal_map) {
 		vec3 tn = texture(normal_map, UV).xyz * 2.0 - 1.0;
+		tn.z = sqrt(max(1.0 - dot(tn.xy, tn.xy), 0.0));
 		tn.xy *= normal_scale;
 		NORMAL = normalize(TANGENT * tn.x + BINORMAL * tn.y + NORMAL * tn.z);
 	}
 
-	// Rim rides on emission so it survives being in shadow, which is the point of a rim light.
+	
 	float rim = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), rim_power);
 	EMISSION = rim_color.rgb * rim * rim_color.a;
 }
 
 void light() {
-	// Wrapped N.L (half-lambert) rather than raw, so the terminator lands somewhere adjustable instead
-	// of always on the exact silhouette; shade_threshold then picks where the first band breaks.
+	// Half-Lambert drives the ramp; shade_threshold places its first break.
 	float ndl = dot(normalize(NORMAL), normalize(LIGHT)) * 0.5 + 0.5;
 
 	float band;
@@ -72,8 +71,7 @@ void light() {
 	} else {
 		float t = clamp((ndl - shade_threshold) / max(1.0 - shade_threshold, 0.0001), 0.0, 1.0);
 		float f = float(steps);
-		// floor(t*f)/f is the flat band; the smoothstep re-softens only the break itself so the edge
-		// antialiases instead of crawling.
+		// floor(t*f)/f is the flat band, the smoothstep re-softens only the break so the edge antialiases and doesn't crawl
 		float stepped = floor(t * f) / f;
 		float frac_t = fract(t * f);
 		band = stepped + smoothstep(0.5 - shade_softness * f, 0.5 + shade_softness * f, frac_t) / f;

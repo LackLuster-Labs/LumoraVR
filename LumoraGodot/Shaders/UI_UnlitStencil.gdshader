@@ -1,8 +1,4 @@
 shader_type spatial;
-// Stencil-TESTED content variant of UI_Unlit. Identical to UI_Unlit except it only draws where the stencil
-// buffer equals the mask reference value (written first by UI_StencilWrite). That's what clips content to a
-// mask's exact SHAPE (circle/rounded/arbitrary geometry) instead of an axis-aligned rect. Drawn AFTER the
-// mask writer (the chunk's render_priority ordering guarantees this). Godot 4.5+ stencil_mode. -xlinka
 render_mode unshaded, blend_mix, depth_draw_never, cull_front;
 stencil_mode read, compare_equal, 1;
 
@@ -12,8 +8,9 @@ uniform bool use_albedo_texture = false;
 
 uniform vec2 uv_scale = vec2(1.0);
 uniform vec2 uv_offset = vec2(0.0);
-// A texture that is a sheet of frames, frame_columns to a row: the quad's UV covers the first frame and the
-// clock picks which one shows, so an animated picture costs no mesh update. One frame means a still. -xlinka
+// sprite sheet, frame_columns per row. quad UV covers frame 0 and the clock picks the frame, so animation needs no
+// mesh update
+// frame_count 1 = still -xlinka
 uniform int frame_count = 1;
 uniform int frame_columns = 1;
 uniform float frame_rate = 10.0;
@@ -22,12 +19,10 @@ uniform bool use_vertex_color = true;
 uniform bool alpha_clip = false;
 uniform float alpha_cutoff : hint_range(0.0, 1.0) = 0.01;
 
-// Rect clip stays available so a stencil-shaped mask can ALSO carry a rectangular bound (stencil = shape,
-// rect = orthogonal AABB bound, applied together). -xlinka
+// rect clip on top of the stencil, stencil = shape, rect = AABB bound, both apply -xlinka
 uniform bool rect_clip = false;
 uniform vec4 rect = vec4(0.0);
-// Scroll offset, same as UI_Unlit: a masked picture inside a scrolled list has to slide with the rest of
-// its chunk. Without it the frame and the text moved and the art, chips and letter stayed behind. -xlinka
+// Masked pictures must use the same scroll offset as their chunk and text.
 uniform vec2 clip_offset = vec2(0.0);
 
 uniform int color_mask = 15;

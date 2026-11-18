@@ -1,7 +1,7 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
-// Poiyomi Toon. A material's shader defines its features (POI_*), the textures it assigns
-// (PROP_*), its alpha handling (POI_ALPHA_*) and its render modes, then includes this file (or
-// PoiyomiToonOutline.gdshaderinc for the outline pass).
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
+// a material shader defines POI_*, PROP_*, POI_ALPHA_* and render modes, then includes this file
 
 #if defined(POI_DEPTH_RIM) || defined(POI_DEPTHBULGE) || defined(POI_DEPTH_FX)
 #define POI_NEEDS_DEPTH_TEXTURE

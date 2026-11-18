@@ -1,27 +1,18 @@
-// Shared by the Gamma, Grayscale, Invert, Pixelate, Posterize and Depth filters: each reads what is BEHIND its
-// surface from hint_screen_texture at SCREEN_UV and writes a changed copy over it.
-//
-// The pass is always the transparent one and the blend is always a plain replace, because the colour being
-// blended onto is the very colour the filter already read: additive and multiply are done here against that
-// read, not by the blend unit, and culling is a uniform for the same reason. What is behind means the opaque
-// scene; transparent surfaces drawn earlier are not in the screen copy.
-//
-// The canvas state lives here too: clipping to a rect, the colour write mask, and drawing nothing at all,
-// which a generated variant switches on (ScreenFilterShader). The mask needs no blend state of its own: a
-// channel the filter may not write keeps what it read. With every colour channel masked the surface writes no
-// colour and still lays down its depth and stencil, which is all such a surface is for. -xlinka
+// transparent pass + plain replace always, additive and multiply act on the read not the blend unit
+// screen copy holds the opaque scene only, earlier transparent surfaces arent in it
+// colour mask needs no blend state, masked channel keeps what it read. all masked still writes depth and stencil -xlinka
 
 uniform sampler2D screen_behind : hint_screen_texture, filter_linear;
 
-// Set by the material hook. 0 Opaque, 1 Cutout, 2 Alpha, 3 Transparent, 4 Additive, 5 Multiply.
+// set by the material hook. 0 Opaque, 1 Cutout, 2 Alpha, 3 Transparent, 4 Additive, 5 Multiply
 uniform int blend_mode = 0;
-// Set by the material hook. 0 culls back faces, 1 front faces, 2 neither.
+// set by the material hook. 0 culls back faces, 1 front faces, 2 neither
 uniform int cull_mode = 0;
 
-// Set by the material: x and y in the mesh's own space, min then max. Outside it nothing draws.
+// set by the material, x and y in the meshs own space, min then max. nothing draws outside it
 uniform bool rect_clip = false;
 uniform vec4 rect = vec4(0.0);
-// Set by the material. 1 red, 2 green, 4 blue, 8 alpha.
+// set by the material, bits 1 red 2 green 4 blue 8 alpha
 uniform int color_mask = 15;
 
 varying vec2 filter_local;
@@ -41,8 +32,7 @@ bool filter_skipped(bool front_facing) {
 #endif
 }
 
-// The opaque scene behind carries full alpha, so alpha and premultiplied blending land on the filtered colour
-// unchanged.
+// scene behind is opaque (alpha 1), so alpha and premultiplied blend output the filtered colour unchanged
 vec3 filter_output(vec3 filtered, vec3 behind) {
 	vec3 blended = filtered;
 	if (blend_mode == 4) {

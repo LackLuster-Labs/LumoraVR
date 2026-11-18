@@ -1,14 +1,3 @@
-// FogBoxVolume body, shared by the blend variants. Fog filling a unit cube (-0.5..0.5 in object
-// space), thickest where the view ray crosses the most of it.
-//
-// Drawn from the cube's BACK faces with the depth test off, so it still renders with the eye inside
-// the box and behind whatever stands in it; the depth buffer is what cuts it short instead. Object
-// space measures the ray from where it enters the cube (or the eye, inside it) to the back face or
-// the scene, whichever is nearer, in object units. World space fogs everything seen through the box
-// by its depth from the eye, in metres, and only uses the cube to skip what is in front of it.
-//
-// gamma_curve raises the result's colour last; 1 leaves it linear. -xlinka
-
 uniform vec4 base_color : source_color = vec4(0.0, 0.0, 0.0, 1.0);
 uniform vec4 accumulation_color : source_color = vec4(1.0);
 uniform vec4 accumulation_color_bottom : source_color = vec4(1.0, 0.0, 0.0, 1.0);
@@ -23,12 +12,12 @@ uniform float gamma_curve = 1.0;
 uniform bool world_space = false;
 // 0 Constant, 1 VerticalGradient.
 uniform int color_mode = 0;
-// 0 Unrestricted, 1 SaturateAlpha, 2 SaturateColor.
+// 0 Unrestricted, 1 SaturateAlpha, 2 SaturateColor
 uniform int saturation_mode = 1;
-// 0 Linear, 1 Exponential, 2 ExponentialSquared.
+// 0 Linear, 1 Exponential, 2 ExponentialSquared
 uniform int accumulation_mode = 0;
 
-// Set by the material hook. 0 Opaque, 1 Cutout, 2 Alpha, 3 Transparent, 4 Additive, 5 Multiply.
+// set by the material hook. 0 Opaque, 1 Cutout, 2 Alpha, 3 Transparent, 4 Additive, 5 Multiply
 uniform int blend_mode = 4;
 
 uniform sampler2D scene_depth : hint_depth_texture, filter_nearest;
@@ -51,7 +40,7 @@ void keep_nearest(vec3 from, vec3 hit, vec2 on_face, inout vec3 best, inout floa
 	}
 }
 
-// The nearest point to p where the line through it along d meets a face of the cube.
+// nearest point to p where the line through it along d meets a cube face
 vec3 intersect_unit_cube(vec3 p, vec3 d) {
 	vec3 i0 = line_plane(p, d, vec3(-0.5, 0.0, 0.0), vec3(-1.0, 0.0, 0.0));
 	vec3 i1 = line_plane(p, d, vec3(0.5, 0.0, 0.0), vec3(1.0, 0.0, 0.0));
@@ -100,7 +89,7 @@ void fragment() {
 	if (!world_space) {
 		vec3 ndir = normalize(fog_obj_pos - eye_obj);
 		start = clamp_inside_unit_cube(eye_obj, ndir);
-		// Both depths lie on the same ray, so their ratio is the ratio of distances along it.
+		// both depths lie on the same ray, so their ratio is the ratio of distances along it
 		float end_ratio = min(scene_z / part_z, 1.0);
 		end = eye_obj + ndir * distance(eye_obj, fog_obj_pos) * end_ratio;
 		origin = eye_obj;
@@ -112,7 +101,7 @@ void fragment() {
 		vec3 frag_world = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		vec3 ndir = normalize(frag_world - eye_world);
 		start = eye_world;
-		// Depth taken as distance, so the fog reads by depth across the view.
+		// depth taken as distance so the fog reads by depth across the view
 		end = eye_world + scene_z * ndir;
 		origin = eye_world;
 	}

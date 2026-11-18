@@ -1,17 +1,9 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
-// Poiyomi's per-fragment state, the vertex-to-fragment and fragment-to-light handoffs, and texture
-// fetches in Poiyomi's UV space.
-//
-// UV space: Poiyomi's UVs run with v up from the bottom-left corner, the way its decal positions,
-// flipbook rows, panning and text expect. Mesh UVs are turned into that space as they are read
-// (poiUvToPoi), and every 2D fetch turns them back (poiTex and friends), so a texture lands where it
-// would on the source while asymmetric parameters keep their meaning. Screen positions follow the same
-// rule: y up from the bottom of the view.
-//
-// Stages: Godot's per-object and per-view built-ins exist only inside vertex(), fragment() and light(),
-// and varyings may only be written there, so each stage captures what Poiyomi reads into these structs
-// with the POI_CAPTURE_* macros, and fragment() hands its structs to light() with POI_HANDOFF_STORE.
-// light() lacks the camera position, eye offset and view index; they travel in the handoff. -xlinka
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
+// UVs run v up from bottom-left: mesh UVs convert on read (poiUvToPoi), every 2D fetch converts back (poiTex).
+// built-ins exist only in vertex/fragment/light: capture with POI_CAPTURE_*, hand off with POI_HANDOFF_STORE.
+// light() lacks camera position, eye offset and view index: those travel in the handoff. -xlinka
 
 #define POI_TIME vec4(TIME / 20.0, TIME, TIME * 2.0, TIME * 3.0)
 #define POI_PAN_UV(uv, pan) ((uv) + POI_TIME.x * (pan))
@@ -33,9 +25,8 @@
 #define POI_PASS_BASE
 #endif
 
-// UV sets 4-10 (panosphere, world, polar, distorted, local, view normal, screen) exist where a selector can
-// pick one: the generator defines POI_NEEDS_DERIVED_UVS when one of the material's picks 4 or above, and
-// distortion writes its own. Elsewhere the array holds the four mesh UVs. -xlinka
+// UV sets 4-10 exist only with POI_NEEDS_DERIVED_UVS or distortion; otherwise the array holds four mesh UVs.
+// The generator sets POI_NEEDS_DERIVED_UVS when a selector uses 4 or above. -xlinka
 #if defined(POI_NEEDS_DERIVED_UVS) || defined(POI_DISTORTION)
 #define POI_UV_DERIVED_SETS
 #define POI_UV_COUNT 11
@@ -45,7 +36,7 @@
 
 struct PoiMesh
 {
-	// 0 vertex normal, 1 fragment normal; world space.
+	// 0 vertex normal, 1 fragment normal, world space
 	vec3 normals[2];
 	vec3 objNormal;
 	vec3 tangentSpaceNormal;
@@ -59,8 +50,7 @@ struct PoiMesh
 	float objectScale;
 	float isFrontFace;
 	vec4 vertexColor;
-	// 0-3 UV0-UV3, 4 panosphere, 5 world xz, 6 polar, 7 distorted, 8 local position, 9 matcap,
-	// 10 screen space.
+	// 0-3 UV0-UV3, 4 panosphere, 5 world xz, 6 polar, 7 distorted, 8 local position, 9 matcap, 10 screen space
 	vec2 uv[POI_UV_COUNT];
 	vec2 parallaxUV;
 	vec2 dx;
@@ -68,13 +58,13 @@ struct PoiMesh
 	uint isRightHand;
 	mat4 modelMatrix;
 	mat4 invModelMatrix;
-	// -1 when the object's transform mirrors it.
+	// -1 when the object transform mirrors it
 	float worldTransformSign;
 };
 
 struct PoiCam
 {
-	// eyeViewDir is this eye's; viewDir is the centre eye's, for stable shading.
+	// eyeViewDir is this eye, viewDir the centre eye for stable shading
 	vec3 eyeViewDir;
 	vec3 viewDir;
 	vec3 forwardDir;
@@ -156,9 +146,9 @@ struct PoiLight
 	int lightType;
 	int isAdditive;
 	bool isDirectional;
-	// The engine lights the ambient side as ALBEDO * ambient * AO. fragment() writes
-	// ALBEDO = baseColor * ambientTint and light() divides each light's share by it, so the shading mode
-	// can tint the indirect term the way the source tints its indirect color.
+	// engine lights the ambient side as ALBEDO * ambient * AO. fragment() writes ALBEDO = baseColor * ambientTint and
+	// light() divides each lights share by it
+	// so the shading mode can tint the indirect term
 	vec3 ambientTint;
 };
 
@@ -204,7 +194,7 @@ struct MochieBRDFData
 	vec3 pbrBSelect;
 };
 
-// The vertex program's input, read from Godot's built-ins with POI_APPDATA_READ inside vertex().
+// Filled by POI_APPDATA_READ in vertex().
 struct appdata
 {
 	vec4 vertex;
@@ -218,9 +208,8 @@ struct appdata
 	uint vertexId;
 };
 
-// The vertex program's output. vertex() ends with POI_VERTEX_OUT_WRITE(o); fragment() starts with
-// POI_VERTEX_OUT_READ(i). pos is the fragment position as the source's fragment stage sees it: pixel,
-// depth, clip-space w.
+// POI_VERTEX_OUT_WRITE stores this at the end of vertex(); POI_VERTEX_OUT_READ restores it in fragment().
+// pos contains pixel xy, depth and clip-space w.
 struct VertexOut
 {
 	vec4 pos;
@@ -427,7 +416,7 @@ VertexOut VertexOut_zero()
 
 #define PoiInitStruct(type, name) name = type##_zero();
 
-// Godot mesh UV to Poiyomi UV space, and back for a fetch.
+// Mesh UVs and Poiyomi sampling use opposite V directions.
 vec2 poiUvToPoi(vec2 uv)
 {
 	return vec2(uv.x, 1.0 - uv.y);
@@ -438,15 +427,13 @@ vec2 poiUvToTexture(vec2 uv)
 	return vec2(uv.x, 1.0 - uv.y);
 }
 
-// The fetches are macros: a function taking a sampler may only ever be called with textures of one filter
-// and repeat setting, and the material's textures mix them.
+// Macros preserve each texture sampler; sampler parameters share one filter and repeat setting.
 #define poiTex(tex, uv) texture(tex, poiUvToTexture(uv))
 #define poiTexBias(tex, uv, bias) texture(tex, poiUvToTexture(uv), bias)
 #define poiTexLod(tex, uv, lod) textureLod(tex, poiUvToTexture(uv), lod)
 #define poiTexGrad(tex, uv, dx, dy) textureGrad(tex, poiUvToTexture(uv), vec2((dx).x, -(dx).y), vec2((dy).x, -(dy).y))
 
-// POI2D_SAMPLER_PAN and its relatives: the source's sampler argument has no counterpart, each texture
-// carries its own sampler state.
+// POI2D_SAMPLER_PAN and relatives, sampler argument is unused, each texture carries its own sampler state
 #define poiTexPan(tex, uv, pan) poiTex(tex, POI_PAN_UV(uv, pan))
 #define poiTexPanGrad(tex, uv, pan, dx, dy) poiTexGrad(tex, POI_PAN_UV(uv, pan), dx, dy)
 
@@ -454,10 +441,10 @@ vec2 poiUvToTexture(vec2 uv)
 #define poiTexArrayLod(tex, uvw, lod) textureLod(tex, vec3(poiUvToTexture((uvw).xy), (uvw).z), lod)
 #define poiTexArrayGrad(tex, uvw, dx, dy) textureGrad(tex, vec3(poiUvToTexture((uvw).xy), (uvw).z), vec2((dx).x, -(dx).y), vec2((dy).x, -(dy).y))
 
-// _TexelSize: (1 / width, 1 / height, width, height).
+// _TexelSize = (1 / width, 1 / height, width, height)
 #define poiTexelSize(tex) vec4(1.0 / vec2(textureSize(tex, 0)), vec2(textureSize(tex, 0)))
 
-// Tangent-space normal from a normal map fetch. Z is rebuilt, so two-channel normal maps read the same.
+// z is rebuilt, so two-channel normal maps read the same
 vec3 poiUnpackNormal(vec4 packednormal, float scale)
 {
 	vec3 n;
@@ -466,7 +453,7 @@ vec3 poiUnpackNormal(vec4 packednormal, float scale)
 	return n;
 }
 
-// Screen textures. uv is in Poiyomi's screen space (y up).
+// screen textures, uv in Poiyomi screen space (y up)
 #if defined(POI_NEEDS_DEPTH_TEXTURE)
 uniform sampler2D poi_DepthTexture : hint_depth_texture, filter_nearest, repeat_disable;
 #endif
@@ -479,7 +466,7 @@ vec2 poiScreenToTexture(vec2 uv)
 	return vec2(uv.x, 1.0 - uv.y);
 }
 
-// Raw depth (1 at the near plane, 0 at the far plane), 0 when no effect asked for the depth texture.
+// raw depth, 1 at the near plane, 0 at the far plane. 0 when no effect requested the depth texture
 float poiSampleScreenDepth(vec2 screenUV)
 {
 #if defined(POI_NEEDS_DEPTH_TEXTURE)
@@ -498,7 +485,7 @@ bool poiDepthTextureExists()
 #endif
 }
 
-// View-space distance along the view axis for a raw depth sample.
+// view-space distance along the view axis from a raw depth sample
 float poiLinearEyeDepth(in PoiCam poiCam, float rawDepth)
 {
 	vec4 v = poiCam.invProjectionMatrix * vec4(0.0, 0.0, rawDepth, 1.0);
@@ -514,8 +501,8 @@ vec4 poiSampleScreen(vec2 screenUV, float lod)
 #endif
 }
 
-// Camera and view, for vertex() and fragment(). The other eye sits mirrored about the centre eye.
-// Depth is reversed: 1 at the near plane.
+// for vertex() and fragment(). other eye is mirrored about the centre eye
+// depth is reversed, 1 at the near plane
 #define POI_CAPTURE_CAMERA(cam) \
 	cam.viewMatrix = VIEW_MATRIX; \
 	cam.invViewMatrix = INV_VIEW_MATRIX; \
@@ -541,8 +528,7 @@ vec4 poiSampleScreen(vec2 screenUV, float lod)
 	mesh.worldTransformSign = determinant(mat3(MODEL_MATRIX)) < 0.0 ? -1.0 : 1.0; \
 	mesh.objectPosition = MODEL_MATRIX[3].xyz;
 
-// vertex(): the source's appdata from Godot's attributes. UV2 and UV3 share CUSTOM1.xy/zw.
-// tangent.w is the bitangent's handedness.
+// UV2/UV3 share CUSTOM1.xy/zw; tangent.w carries bitangent handedness.
 #define POI_APPDATA_READ(v) \
 	v.vertex = vec4(VERTEX, 1.0); \
 	v.normal = NORMAL; \
@@ -554,16 +540,14 @@ vec4 poiSampleScreen(vec2 screenUV, float lod)
 	v.uv3 = poiUvToPoi(CUSTOM1.zw); \
 	v.vertexId = uint(VERTEX_ID);
 
-// Godot spends its own varyings on UV, UV2, COLOR, NORMAL, TANGENT, BINORMAL and the view-space
-// position, so the vertex output rides those: vertex() writes them (model space) and fragment() reads the
-// world position back from VERTEX. Only what has no built-in home gets a slot here.
+// Built-in varyings carry model-space vertex data; fragment() reads world position from VERTEX.
+// These slots hold the remaining outputs.
 varying vec4 poi_vo_uv23;
 varying vec4 poi_vo_localPos;
-// x worldDir, y renderer scale (normal.w), z worldPos.w, w spare.
+// x worldDir, y renderer scale (normal.w), z worldPos.w, w spare
 varying vec4 poi_vo_misc;
 
-// End of vertex(): the outputs the built-ins do not carry. vertex() writes VERTEX, NORMAL, TANGENT and
-// BINORMAL itself (model space), from the program's world-space results.
+// Call at the end of vertex(), after writing model-space VERTEX, NORMAL, TANGENT and BINORMAL.
 #define POI_VERTEX_OUT_WRITE(o) \
 	UV = poiUvToTexture(o.uv[0].xy); \
 	UV2 = poiUvToTexture(o.uv[0].zw); \
@@ -572,9 +556,8 @@ varying vec4 poi_vo_misc;
 	poi_vo_localPos = o.localPos; \
 	poi_vo_misc = vec4(o.worldDir, o.normal.w, o.worldPos.w, 0.0);
 
-// Start of fragment(), before anything writes NORMAL: the vertex output as the source's fragment program
-// receives it. tangent.w is the object-space handedness, as in the source; the mirror sign is applied
-// where the source applies it.
+// Call before fragment() writes NORMAL. tangent.w retains object-space handedness;
+// consumers apply the mirror sign.
 #define POI_VERTEX_OUT_READ(i) \
 	i = VertexOut_zero(); \
 	i.pos = vec4(FRAGCOORD.xy, FRAGCOORD.z, 1.0 / FRAGCOORD.w); \
@@ -587,11 +570,8 @@ varying vec4 poi_vo_misc;
 	i.vertexColor = COLOR; \
 	i.worldDir = poi_vo_misc.x;
 
-// fragment() to light(). These count against the same slots as the vertex outputs (Godot leaves a shader
-// 17 of its 32), so only values fragment() makes cross here, packed: they are never interpolated, so
-// colors and masks travel as half pairs and positions as raw float bits. light() rebuilds the rest from its
-// own built-ins (POI_HANDOFF_LOAD) and the light pipeline redoes the cheap derived values (UVs, view
-// directions) with the functions fragment() used.
+// fragment() and light() share vertex slots; 17 of 32 remain available.
+// Flat varyings pack colors and masks as half pairs, positions as raw float bits.
 varying flat uvec4 poi_fl_h[8];
 #if defined(POI_BENTNORMALMAP)
 varying flat uvec2 poi_fl_bent;
@@ -607,7 +587,7 @@ uint poiHalf2(float a, float b)
 	return packHalf2x16(vec2(a, b));
 }
 
-// Flags: eye index, then front face, orthographic, mirror, right hand.
+// flags = eye index, then front face, orthographic, mirror, right hand
 uint poiPackHandoffFlags(int eyeIndex, float isFrontFace, bool isOrthographic, bool isMirror, uint isRightHand)
 {
 	return uint(eyeIndex & 1) | (isFrontFace > 0.5 ? 2u : 0u) | (isOrthographic ? 4u : 0u) | (isMirror ? 8u : 0u) | (isRightHand != 0u ? 16u : 0u);
@@ -624,10 +604,6 @@ uint poiPackHandoffFlags(int eyeIndex, float isFrontFace, bool isOrthographic, b
 	poi_fl_h[7] = uvec4(poiHalf2(poiMods.globalMask[8], poiMods.globalMask[9]), poiHalf2(poiMods.globalMask[10], poiMods.globalMask[11]), poiHalf2(poiMods.globalMask[12], poiMods.globalMask[13]), poiHalf2(poiMods.globalMask[14], poiMods.globalMask[15])); \
 	POI_HANDOFF_STORE_BENT(poiMesh)
 
-// light(): the structs back. The world position comes from the fragment depth, the fragment normal from
-// NORMAL (view space); uv[0..3] are the mesh UVs before the UV settings. uv[4..10], the view directions,
-// the fragment normal's tangent frame, the vertex color and the light's own fields are
-// left for the light pipeline to fill.
 #define POI_HANDOFF_LOAD(poiMesh, poiCam, poiMods, poiFragData, poiLight) \
 	poiMesh = PoiMesh_zero(); \
 	poiCam = PoiCam_zero(); \

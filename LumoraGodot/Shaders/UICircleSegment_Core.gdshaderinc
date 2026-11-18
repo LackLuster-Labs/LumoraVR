@@ -1,21 +1,5 @@
-// A ring segment drawn on a quad that carries its shape per vertex, so one material serves every segment of a
-// radial menu. The data, as a segment mesh lays it out:
-//   UV          the point relative to the ring's centre, before the segment's turn
-//   UV2         x the segment's start angle, y its sweep, radians
-//   UV3 (CUSTOM1.xy)  x the inner radius, y the outer
-//   UV4 (CUSTOM1.zw)  x the outline thickness, y the corner rounding
-//   COLOR       the fill
-// The outline is outline_tint alone: a vertex tangent cannot carry a colour here, its direction is packed on the
-// way to the GPU. Edges are anti-aliased over one pixel of the distance to them.
-//
-// Mat_UICircleSegment is the alpha-blended file; every other state is source the material writes over this body
-// (SpecialMaterialSource). Defines a variant sets before including:
-//   TRANSPARENT_PASS  writes ALPHA
-//   BLEND_ADDITIVE    adds the colour whatever its alpha
-//   SEGMENT_OVERLAY   tints what is hidden behind the scene by overlay_tint, for a menu drawn through walls
-//   ZTEST_NEVER       draws nothing
-//   DEPTH_OFFSET      writes a biased depth, see DepthOffset.gdshaderinc
-// -xlinka
+// UV point from centre, UV2 start, sweep (radians), UV3 inner, outer radius, UV4 outline, corner rounding
+// outline is outline_tint alone, a vertex tangent cant carry a colour since its direction is packed for the GPU -xlinka
 
 #ifdef DEPTH_OFFSET
 #include "res://Shaders/DepthOffset.gdshaderinc"
@@ -45,15 +29,15 @@ void vertex() {
 	segment_angles = UV2;
 	segment_extent = CUSTOM1;
 	segment_local = VERTEX.xy;
-	// Turned so the middle of the sweep sits opposite the angle's zero, where atan() is continuous.
+	// rotate so the sweep middle sits opposite angle zero, where atan() is continuous
 	float turn = UV2.x - (SEGMENT_PI - UV2.y * 0.5);
 	float c = cos(turn);
 	float s = sin(turn);
 	segment_uv = vec2(UV.x * c - UV.y * s, UV.x * s + UV.y * c);
 }
 
-// How far inside an edge this pixel is, in pixels, clamped to 0..1. Within corner of two edges at once the
-// distance is to a rounded corner instead.
+// distance inside the nearest edge in pixels, clamped 0..1
+// within corner of two edges at once it measures to a rounded corner
 float segment_coverage(float along_angle, float along_radius, float corner) {
 	float dist;
 	if (along_angle < corner && along_radius < corner) {
@@ -78,14 +62,13 @@ void fragment() {
 	float thickness = segment_extent.z;
 
 	float radius = length(segment_uv);
-	// 0 at the start of the sweep, the sweep at its end, once the vertex turn is taken back off.
+	// 0 at sweep start, sweep at its end, with the vertex turn undone
 	float angle = atan(-segment_uv.y, segment_uv.x) + sweep * 0.5;
-	// Distances to the two straight edges, as arc length at this radius, and to the two curved ones.
+	// distance to the two straight edges (arc length at this radius) and to the two curved ones
 	float along_angle = min(angle, sweep - angle) * radius;
 	float along_radius = min(radius - inner, outer - radius);
 
-	// What is left of the circle past the sweep caps how wide the outline and the rounding can grow, so a near
-	// full ring does not eat its own gap.
+	// the gap left past the sweep caps outline and rounding width, else a near-full ring eats its own gap
 	float gap = (SEGMENT_TAU - sweep) * inner;
 	float corner = min(segment_extent.w, gap);
 	float outline = min(thickness, gap);

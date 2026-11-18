@@ -1,6 +1,5 @@
 shader_type spatial;
-// Both sides are drawn, so culling is off for the life of this shader. Godot already flips NORMAL for
-// back faces under cull_disabled, which is what makes the back side light correctly on its own.
+// cull_disabled flips back-face NORMAL before lighting.
 render_mode blend_mix, depth_prepass_alpha, cull_disabled;
 
 uniform vec4 front_albedo_color : source_color = vec4(1.0);
@@ -66,6 +65,7 @@ void fragment() {
 		vec3 tn = front
 			? texture(front_normal_map, UV).xyz * 2.0 - 1.0
 			: texture(back_normal_map, UV).xyz * 2.0 - 1.0;
+		tn.z = sqrt(max(1.0 - dot(tn.xy, tn.xy), 0.0));
 		tn.xy *= normal_scale;
 		NORMAL = normalize(TANGENT * tn.x + BINORMAL * tn.y + NORMAL * tn.z);
 	}

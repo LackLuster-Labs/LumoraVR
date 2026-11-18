@@ -1,8 +1,4 @@
 shader_type spatial;
-// Color-picker gradient surface. Same UI layer conventions as UI_Unlit (depth-tested but never
-// depth-written, ordering by render_priority, rect_clip + clip_offset so it composes inside Helio
-// panels) - only the fragment body swaps the albedo texture for a procedurally generated gradient
-// picked by gradient_mode. HSV->RGB is done in-shader so a picker never needs a baked ramp. - xlinka
 render_mode unshaded, blend_mix, depth_draw_never, cull_front;
 
 // 0 = saturation/value square (x=sat 0->1 L->R, y=val 1->0 T->B) for the hue below.
@@ -10,13 +6,14 @@ render_mode unshaded, blend_mix, depth_draw_never, cull_front;
 // 2 = two-color lerp color_a->color_b along the axis.
 // 3 = color_a alpha 0->1 over a procedural checkerboard (transparency preview).
 uniform int gradient_mode = 0;
-// Hue in DEGREES [0,360) that the saturation/value square (mode 0) is drawn for.
+// hue in DEGREES [0,360) for the sat/val square (mode 0)
 uniform float hue : hint_range(0.0, 360.0) = 0.0;
-// Axis select for the strip/lerp/ramp modes: false = horizontal (UV.x), true = vertical (UV.y).
+// strip/lerp/ramp axis: false = horizontal (0 at left), true = vertical (0 at bottom, rising like the square's value
+// and the pad handles) -xlinka
 uniform bool vertical = false;
 uniform vec4 color_a : source_color = vec4(0.0, 0.0, 0.0, 1.0);
 uniform vec4 color_b : source_color = vec4(1.0, 1.0, 1.0, 1.0);
-// Checkerboard cell size in canvas pixels for the alpha-ramp background (mode 3).
+// checker cell size in canvas pixels, alpha ramp background (mode 3)
 uniform float checker_px : hint_range(1.0, 128.0) = 8.0;
 
 uniform vec2 uv_scale = vec2(1.0);
@@ -24,8 +21,7 @@ uniform vec2 uv_offset = vec2(0.0);
 
 uniform bool rect_clip = false;
 uniform vec4 rect = vec4(0.0);
-// Added to the vertex position before the rect test, same as UI_Unlit: for scrolled content whose
-// chunk is moved by a transform the clip window stays pinned to the viewport. Zero for static UI. -xlinka
+// Apply scroll offset before clipping against the fixed canvas rect; zero for static UI.
 uniform vec2 clip_offset = vec2(0.0);
 
 uniform int color_mask = 15;
@@ -41,7 +37,7 @@ float rect_alpha(vec2 pos, vec4 clip_rect) {
 	return clamp(left * bottom * right * top, 0.0, 1.0);
 }
 
-// Standard branchless HSV->RGB. h,s,v all in [0,1].
+// branchless HSV->RGB, h s v all 0..1
 vec3 hsv2rgb(vec3 c) {
 	vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
 	vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
@@ -57,13 +53,12 @@ void vertex() {
 void fragment() {
 	float clip_alpha = rect_clip ? rect_alpha(local_pos, rect) : 1.0;
 
-	// Axis parameter for the 1D modes (strip / lerp / ramp).
-	float axis = vertical ? UV.y : UV.x;
+	// UV.y is 0 on the top edge, flipped for vertical so the hue and alpha bars count up like their handles -xlinka
+	float axis = vertical ? 1.0 - UV.y : UV.x;
 
 	vec4 out_color = vec4(1.0);
 
 	if (gradient_mode == 0) {
-		// Saturation across X, value down Y, for the fixed hue.
 		float sat = UV.x;
 		float val = 1.0 - UV.y;
 		out_color = vec4(hsv2rgb(vec3(hue / 360.0, sat, val)), 1.0);
@@ -72,7 +67,6 @@ void fragment() {
 	} else if (gradient_mode == 2) {
 		out_color = mix(color_a, color_b, axis);
 	} else {
-		// Alpha ramp of color_a composited over a procedural checkerboard background.
 		vec2 cell = floor(local_pos / max(checker_px, 1.0));
 		float checker = mod(cell.x + cell.y, 2.0);
 		vec3 bg = mix(vec3(0.4), vec3(0.6), checker);

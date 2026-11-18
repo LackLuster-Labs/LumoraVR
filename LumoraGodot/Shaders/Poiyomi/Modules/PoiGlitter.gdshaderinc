@@ -1,4 +1,6 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
 // applyGlitter runs in fragment() with poiGlowUnlitLight; applyGlitterLight runs the glitter again per
 // light, with and without the light, and adds the difference (PoiEmission.gdshaderinc). -xlinka
 
@@ -219,7 +221,7 @@ void processGlitterParticle(
 	}
 }
 
-// applyGlitter with the light state to read.
+
 void poiApplyGlitter(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCam poiCam, in PoiLight poiLight, in PoiMods poiMods)
 {
 	PoiGlitterData poiGlitterData;
@@ -294,7 +296,7 @@ void poiApplyGlitter(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCa
 
 		if (_GlitterFullCoverage >= 0.5)
 		{
-			// Process every cell whose particle could overlap this fragment.
+			// every cell whose particle could overlap this fragment
 			for (int poiCell0 = 0; poiCell0 < 9; poiCell0++)
 			{
 				vec2 neighbor = vec2(float(poiCell0 % 3 - 1), float(poiCell0 / 3 - 1));
@@ -306,7 +308,7 @@ void poiApplyGlitter(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCa
 		}
 		else
 		{
-			// Default: find the closest cell and process its particle only.
+			// default is the closest cells particle only
 			float m_distSq = 100.0;
 			vec2 randoPoint = vec2(0.0);
 			vec2 closestDiff = vec2(0.0);
@@ -341,8 +343,8 @@ bool poiGlitterUsesLight()
 	return _GlitterMode == 2.0 || _GlitterHideInShadow != 0.0 || _GlitterScaleWithLighting != 0.0 || (_GlitterMode == 1.0 && _GlitterLinearLightDirection != 0.0);
 }
 
-// Light reflection mode, hide in shadow, scale with lighting and the linear mode's light direction. The
-// unlit run is skipped where it adds nothing (fully masked, or no light to reflect).
+// light reads = reflection mode, hide in shadow, scale with lighting, the linear modes light direction
+// unlit run gets skipped where it adds nothing, fully masked or no light to reflect
 #if defined(POI_GLITTER_READS_LIGHT)
 #define POI_HAS_LIGHT_HOOK_GLITTER
 #endif

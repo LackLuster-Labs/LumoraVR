@@ -1,8 +1,4 @@
 shader_type spatial;
-// The dual-sided material in the specular workflow: albedo, normal map and emission per face side, one
-// reflectance colour for both. Both sides are drawn, so culling is off for the life of this shader. Godot
-// already flips NORMAL for back faces under cull_disabled, which is what makes the back side light correctly
-// on its own. Mat_PBS_DualSided is the metallic member.
 render_mode blend_mix, depth_prepass_alpha, cull_disabled;
 
 uniform vec4 front_albedo_color : source_color = vec4(1.0);
@@ -26,7 +22,7 @@ uniform bool use_back_emissive_map = false;
 uniform vec2 texture_scale = vec2(1.0);
 uniform vec2 texture_offset = vec2(0.0);
 uniform float normal_scale : hint_range(0.0, 4.0) = 1.0;
-// RGB is the reflectance at normal incidence, A the smoothness.
+// RGB = reflectance at normal incidence, A = smoothness
 uniform vec4 specular_color : source_color = vec4(0.2, 0.2, 0.2, 0.25);
 
 uniform bool alpha_clip = false;
@@ -51,7 +47,7 @@ void fragment() {
 		discard;
 	}
 
-	// What the specular lobe reflects is not left for the diffuse, by the strongest channel.
+	// what the specular lobe reflects isn't left for the diffuse, by the strongest channel
 	float reflectivity = max(max(specular_color.r, specular_color.g), specular_color.b);
 	spec_f0 = specular_color.rgb;
 	ALBEDO = base.rgb * (1.0 - reflectivity);
@@ -74,6 +70,7 @@ void fragment() {
 		vec3 tn = front
 			? texture(front_normal_map, UV).xyz * 2.0 - 1.0
 			: texture(back_normal_map, UV).xyz * 2.0 - 1.0;
+		tn.z = sqrt(max(1.0 - dot(tn.xy, tn.xy), 0.0));
 		tn.xy *= normal_scale;
 		NORMAL = normalize(TANGENT * tn.x + BINORMAL * tn.y + NORMAL * tn.z);
 	}

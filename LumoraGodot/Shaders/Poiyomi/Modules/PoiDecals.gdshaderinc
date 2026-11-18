@@ -1,4 +1,6 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
 // Decals 0-3. Nothing here reads the light (nDotVCentered is view only), so decals run whole in fragment()
 // and have no light hook. The video layer keeps its options but has no video source: it never samples.
 
@@ -10,12 +12,10 @@ vec2 decalUV(float uvNumber, vec2 position, float rotation, float rotationSpeed,
 	scaleOffset = vec4(-scaleOffset.x, scaleOffset.y, -scaleOffset.z, scaleOffset.w);
 	vec2 centerOffset = vec2((scaleOffset.x + scaleOffset.y) / 2.0, (scaleOffset.z + scaleOffset.w) / 2.0);
 	vec2 uv = poiMesh.uv[int(uvNumber)];
-	// Copy
 	if (symmetryMode == 1.0) uv.x = abs(uv.x - 0.5) + 0.5;
-	// Flip
+	
 	if (symmetryMode == 2.0 && uv.x < 0.5) uv.x = uv.x + 0.5;
 	if ((mirroredUVMode == 1.0 || mirroredUVMode == 4.0) && poiMesh.isRightHand != 0u) uv.x = 1.0 - uv.x;
-	// Hide
 	if (mirroredUVMode == 2.0 && poiMesh.isRightHand != 0u) uv.x = -1.0;
 	if ((mirroredUVMode == 3.0 || mirroredUVMode == 4.0) && poiMesh.isRightHand == 0u) uv.x = -1.0;
 
@@ -194,11 +194,10 @@ PoiDecal PoiDecal_zero()
 	return r;
 }
 
-// PoiDecal's member functions in the source, taking the decal as their first parameter.
 void PoiDecal_Init(inout PoiDecal d, in vec4 DecalMask)
 {
-	// Only the first four decals map onto the shared RGBA mask; the rest have no channel of
-	// their own and are left unmasked rather than falling back onto someone else's.
+	// only the first four decals map onto the shared RGBA mask, the rest have no channel and stay unmasked
+	// rather than falling back onto another decals
 	d.decalMask = d.m_DecalMaskChannel > 3.0 ? vec4(1.0) : DecalMask;
 	d.m_DecalMaskChannel = min(d.m_DecalMaskChannel, 3.0);
 	d.decalScale = d.m_DecalScale.xy;
@@ -222,8 +221,8 @@ void PoiDecal_ApplyAspectRatio(inout PoiDecal d, vec2 texDimensions)
 	}
 }
 
-// The decal's own texture by slot: a function may not take the texture itself, every sampler a shader passes
-// to one function must share its filter and repeat settings.
+// decal texture by slot index, the texture cant be passed cos every sampler passed to one function must share filter
+// and repeat settings, fucking godot
 vec4 poiDecalTexGrad(int decalIndex, vec2 uv, vec2 dx, vec2 dy)
 {
 #if defined(POI_DECAL_0)
@@ -250,7 +249,7 @@ void PoiDecal_SampleDecalLayers(inout PoiDecal d, int decalIndex, bool videoEnab
 		d.decalChannelOffset += d.m_DecalChannelSeparation + d.m_DecalChannelSeparationAngleStrength * (d.m_DecalChannelSeparationAngleStrength > 0.0 ? (1.0 - poiLight.nDotVCentered) : poiLight.nDotVCentered);
 		positionOffset = d.decalChannelOffset * 0.01 * (d.decalScale.x + d.decalScale.y) * vec2(cos(d.m_DecalChannelSeparationVertical), sin(d.m_DecalChannelSeparationVertical));
 	}
-	// Share UV and color processing across local/video layers and separated channels.
+	
 	for (int layer = 0; layer < 2; ++layer)
 	{
 		bool videoLayer = layer == 1;
@@ -273,7 +272,7 @@ void PoiDecal_SampleDecalLayers(inout PoiDecal d, int decalIndex, bool videoEnab
 				{
 					vec4 derivatives = any(greaterThan(fwidth(sampleUV), vec2(0.5))) ? vec4(0.001) : vec4(dFdx(sampleUV) * d.m_DecalTexture_ST.xy, dFdy(sampleUV) * d.m_DecalTexture_ST.xy);
 					vec2 textureUV = poiUV(sampleUV, d.m_DecalTexture_ST) + d.m_DecalTexturePan * POI_TIME.x;
-					// The video layer has no source to fetch.
+					// video layer has no texture to fetch
 					if (!videoLayer)
 					decalSampleColor *= poiDecalTexGrad(decalIndex, textureUV, derivatives.xy, derivatives.zw);
 				}
@@ -281,7 +280,7 @@ void PoiDecal_SampleDecalLayers(inout PoiDecal d, int decalIndex, bool videoEnab
 				decalSampleColor.rgb = decalColorAdjust(d.m_DecalColorAdjustEnabled, decalSampleColor.rgb, d.m_DecalSaturation, d.m_DecalChromatize, d.m_DecalBrightness, d.m_DecalGamma);
 				samples[sampleIndex] = decalSampleColor;
 				clips[sampleIndex] = applyTilingClipping(d.m_DecalTiled, sampleUV);
-				// Preserve the original channel-separation path's handling of the stored UV.
+				// separated layers leave the stored d.uv alone
 				if (!separatedLayer) d.uv = sampleUV;
 			}
 			if (separatedLayer)
@@ -311,7 +310,6 @@ void PoiDecal_Apply(inout PoiDecal d, inout PoiFragData poiFragData, in PoiMesh 
 		d.decalColor.a = maskBlend(d.decalColor.a, poiMods.globalMask[int(d.m_DecalGlobalMask) - 1], d.m_DecalGlobalMaskBlendType);
 	}
 
-	// Hide
 	if (d.m_DecalMirroredUVMode == 2.0 && poiMesh.isRightHand != 0u) d.decalColor.a = 0.0;
 	if ((d.m_DecalMirroredUVMode == 3.0 || d.m_DecalMirroredUVMode == 4.0) && poiMesh.isRightHand == 0u) d.decalColor.a = 0.0;
 
@@ -337,7 +335,6 @@ void PoiDecal_Apply(inout PoiDecal d, inout PoiFragData poiFragData, in PoiMesh 
 		float finalAlpha = decalAlphaMixed;
 		float maskWeight = d.decalMask[int(d.m_DecalMaskChannel)];
 
-		// Apply global mask if set
 		if (d.m_DecalGlobalMask > 0.0)
 		{
 			maskWeight = maskBlend(maskWeight, poiMods.globalMask[int(d.m_DecalGlobalMask) - 1], d.m_DecalGlobalMaskBlendType);
@@ -370,13 +367,13 @@ void PoiDecal_Apply(inout PoiDecal d, inout PoiFragData poiFragData, in PoiMesh 
 	poiFragData.baseColor.rgb = mix(poiFragData.baseColor.rgb, customBlend(poiFragData.baseColor.rgb, d.decalColor.rgb, d.m_DecalBlendType, 1.0), decalAlphaMixed);
 	if (d.useScreenEffect != 0.0)
 	{
-		// Opaque screen decal occludes emission already on the surface (the main Video Effects glow of
-		// the texture below) so it can't bleed through. Then contributes its own screen glow.
+		// opaque screen decal covers the emission already on the surface, the main Video Effects glow, so it cant bleed
+		// through, then adds its own screen glow
 		poiFragData.emission = mix(poiFragData.emission, d.screenEmission, decalAlphaMixed);
 	}
 	else
 	{
-		// Mix the incoming emission so it doesn't bleed through
+		
 		poiFragData.emission *= (1.0 - decalAlphaMixed);
 		poiFragData.emission += d.decalColor.rgb * d.decalColor.a * max(d.m_DecalEmissionStrength, 0.0);
 	}
@@ -401,7 +398,7 @@ void PoiDecal_ApplyVideoEffects(inout PoiDecal d, float useVideoEffects, in PoiC
 		decalScreenPixels = poiTex(_VideoPixelTexture, poiUV(poiMesh.uv[int(_VideoPixelTextureUV)], _VideoPixelTexture_ST) * decalSE.resolution).rgb;
 #endif
 
-		// Drive the screen UV from the mesh's main-tex UV (scale-independent), matching the main effect.
+		// screen UV from the mesh main-tex UV so its scale independent, same as the main effect
 		vec2 screenUV = poiMesh.uv[int(_MainTexUV)];
 		if (_VideoPixelateToResolution >= 0.5)
 		{

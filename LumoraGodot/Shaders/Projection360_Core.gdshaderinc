@@ -1,21 +1,9 @@
-// Projection360 body, shared by every variant. A panorama or a cubemap picked by DIRECTION rather
-// than by mesh UV: the direction to the eye in object space (View) or world space (WorldspaceView),
-// the surface normal (Normal), or a pinhole camera laid across the mesh UVs (Perspective).
-//
-// Directions are worked in the left-handed frame the content was authored in, X mirrored on the way
-// in, so the panorama mapping and the angle offsets land where the author put them. A cubemap is
-// sampled in ours, the way the sky samples one. Equirect UVs are worked v-up, as authored, and turned
-// to our top-origin rows only on the fetch.
-//
-// Culling is a uniform here, not a render_mode: the variants all draw both faces and the culled one
-// is discarded, which keeps the file count to blend and depth write. -xlinka
-
 const float P360_PI = 3.14159265359;
 const float P360_TAU = 6.28318530718;
 
-// 0 View, 1 WorldspaceView, 2 Normal, 3 Perspective.
+// 0 View, 1 WorldspaceView, 2 Normal, 3 Perspective
 uniform int projection_mode = 0;
-// xy the angular span, zw the angle offset, all radians.
+// xy the angular span, zw the angle offset, all radians
 uniform vec4 field_of_view = vec4(6.28318530718, 3.14159265359, 0.0, 0.0);
 uniform vec4 perspective_fov = vec4(0.785398, 0.785398, 0.0, 0.0);
 
@@ -33,7 +21,7 @@ uniform bool use_second_cube = false;
 uniform bool use_cube_lod = false;
 uniform float cube_lod = 0.0;
 
-// On with a secondary picture or any lerp at all; an absent secondary lerps toward clear black.
+// on with a secondary picture or any lerp at all, an absent secondary lerps toward clear black
 uniform bool secondary_blend = false;
 uniform float texture_lerp = 0.0;
 
@@ -41,7 +29,7 @@ uniform vec4 main_texture_transform = vec4(1.0, 1.0, 0.0, 0.0);
 uniform bool stereo_texture_transform = false;
 uniform vec4 right_eye_transform = vec4(1.0, 1.0, 0.0, 0.0);
 
-// 0 Clip, 1 Color, 2 Clamp. Only the equirect path can fall outside.
+// 0 Clip, 1 Color, 2 Clamp. only the equirect path can fall outside
 uniform int outside_mode = 0;
 uniform vec4 outside_color : source_color = vec4(0.0, 0.0, 0.0, 1.0);
 
@@ -51,7 +39,7 @@ uniform float gamma = 1.0;
 uniform bool clamp_intensity = false;
 uniform float max_intensity = 4.0;
 
-// 0 Direct multiplies by the texture, 1 Lerp picks between tint0 and tint1 by its red channel.
+// 0 Direct multiplies by the texture, 1 Lerp picks between tint0 and tint1 by its red channel
 uniform sampler2D tint_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform bool use_tint_texture = false;
 uniform int tint_texture_mode = 0;
@@ -59,7 +47,7 @@ uniform vec4 tint_texture_transform = vec4(1.0, 1.0, 0.0, 0.0);
 uniform vec4 tint0 : source_color = vec4(0.0);
 uniform vec4 tint1 : source_color = vec4(0.0);
 
-// Turns the lookup direction by the offset texture's red/green, times the mask, times the magnitude.
+// turns the lookup direction by the offset texture's red/green, times the mask, times the magnitude
 uniform sampler2D offset_texture : filter_linear_mipmap, repeat_enable;
 uniform bool use_offset_texture = false;
 uniform sampler2D offset_mask_texture : hint_default_white, filter_linear_mipmap, repeat_enable;
@@ -67,14 +55,14 @@ uniform bool use_offset_mask_texture = false;
 uniform vec4 offset_texture_transform = vec4(1.0, 1.0, 0.0, 0.0);
 uniform vec2 offset_magnitude = vec2(0.0174533);
 
-// Set by the material hook. 0 culls back faces, 1 front faces, 2 neither.
+// set by the material hook. 0 culls back faces, 1 front faces, 2 neither
 uniform int cull_mode = 1;
 
 varying vec3 p360_obj_pos;
 varying vec3 p360_obj_normal;
 varying vec3 p360_obj_eye;
 
-// Pitch about X by rotate.y, then yaw about Y by rotate.x.
+// pitch about X by rotate.y, then yaw about Y by rotate.x
 vec3 p360_rotate(vec3 d, vec2 rotate) {
 	float s = sin(rotate.y);
 	float c = cos(rotate.y);
@@ -84,7 +72,7 @@ vec3 p360_rotate(vec3 d, vec2 rotate) {
 	return vec3(c * d.x + s * d.z, d.y, -s * d.x + c * d.z);
 }
 
-// Direction to v-up equirect UV over the authored span. Inside the span lands in 0..1.
+// direction to v-up equirect UV over the authored span, inside the span lands in 0..1
 vec2 p360_uv(vec3 d) {
 	vec2 angle = vec2(atan(d.x, d.z), acos(clamp(d.y, -1.0, 1.0)) - P360_PI * 0.5);
 	angle += field_of_view.xy * 0.5;
@@ -110,7 +98,7 @@ void fragment() {
 
 	vec3 dir;
 	if (projection_mode == 3) {
-		// The authored y flip and our top-origin UV rows cancel.
+		// the authored y flip and our top-origin UV rows cancel
 		vec2 plane = (UV - 0.5) * 2.0;
 		dir = normalize(vec3(tan(perspective_fov.xy * 0.5) * plane, 1.0));
 		dir = p360_rotate(dir, perspective_fov.zw);
@@ -163,7 +151,7 @@ void fragment() {
 		uv = uv * st.xy + st.zw;
 		vec2 rows = p360_rows(uv);
 
-		// A picture that carries its own right-eye frame shows it to the right eye.
+		
 		if (use_main_texture_right && VIEW_INDEX == VIEW_RIGHT) {
 			c = textureLod(main_texture_right, rows, 0.0);
 		} else if (use_main_texture) {
@@ -179,7 +167,7 @@ void fragment() {
 			if (tint_texture_mode == 0) {
 				c *= textureLod(tint_texture, rows, 0.0);
 			} else {
-				// The offset is read w then z, as content was authored against.
+				// offset read w then z, matches how the content was authored
 				vec2 tint_uv = uv * tint_texture_transform.xy + tint_texture_transform.wz;
 				float l = textureLod(tint_texture, p360_rows(tint_uv), 0.0).r;
 				c *= mix(tint0, tint1, l);
@@ -187,8 +175,7 @@ void fragment() {
 		}
 	}
 
-	// Fades out what is closer than 15 cm, gone by 5 cm, so a sphere around the head does not clip
-	// through the eye.
+	// fades out closer than 15 cm, gone by 5 cm, so a sphere around the head doesn't clip through the eye
 	float fade = clamp(clamp(-VERTEX.z - 0.05, 0.0, 0.1) * 10.0, 0.0, 1.0);
 	vec4 t = tint;
 	t.a *= fade;

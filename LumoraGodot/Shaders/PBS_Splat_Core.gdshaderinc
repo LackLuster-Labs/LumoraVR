@@ -1,14 +1,3 @@
-// Four PBS layers painted across a surface by a splat map, terrain style: the map's RGBA says how much of
-// layers 0 to 3 shows, normalised so the four always add up to one. All four layers share one tiling; the map
-// has its own.
-//
-// A packed height map (one height per layer in RGBA) sharpens the blend: each layer's height is weighed by the
-// map, and only the layers within height_transition_range of the tallest survive, so stones poke through sand
-// instead of the two smearing into each other. Normals come packed two layers to a texture (xy and zw), the
-// height rebuilt from the slope; metallic and smoothness likewise (metallic_map01 holds layers 0 and 1 as
-// metal, smoothness pairs) and scale the values. A packed emission map holds one mask per layer, otherwise
-// each layer has its own map. -xlinka
-
 #include "res://Shaders/PBS_Surface_Common.gdshaderinc"
 
 uniform sampler2D color_map : filter_linear_mipmap_anisotropic, repeat_enable;
@@ -88,7 +77,7 @@ uniform int metallic_map01_profile = 0;
 uniform int metallic_map23_profile = 0;
 #endif
 
-// A slope-only normal rebuilt to unit length.
+// slope-only normal rebuilt to unit length
 vec3 splat_normal(vec2 packed_slope, float scale) {
 	vec2 slope = (packed_slope * 2.0 - 1.0) * scale;
 	return vec3(slope, sqrt(1.0 - clamp(dot(slope, slope), 0.0, 1.0)));
@@ -97,7 +86,7 @@ vec3 splat_normal(vec2 packed_slope, float scale) {
 void fragment() {
 	vec2 uv = UV * texture_scale + texture_offset;
 
-	// With no map every layer shows equally.
+	// no map, every layer shows equally
 	vec4 w = use_color_map ? texture(color_map, UV * color_map_scale + color_map_offset) : vec4(1.0);
 	if (use_packed_height_map) {
 		vec4 heights = texture(packed_height_map, uv) * w;

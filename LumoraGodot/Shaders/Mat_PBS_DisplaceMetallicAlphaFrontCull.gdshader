@@ -1,5 +1,4 @@
 shader_type spatial;
-// Displace PBS, metallic workflow, front faces culled. Blended, premultiplied.
 render_mode blend_premul_alpha, depth_prepass_alpha, cull_front;
 
 #define TRANSPARENT_PASS

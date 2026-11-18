@@ -1,16 +1,14 @@
 shader_type spatial;
-// Frosted glass for a panel's backing: the screen behind is blurred and washed toward a tint, and
-// unlike the modal blur this one keeps the depth test, so a hand or a laser in front of the panel
-// stays in front of it. The shape comes from the mesh; corners are the mesh's corners. - xlinka
+// Depth-tested panel backing; foreground hands/lasers remain visible. Mesh geometry defines corners.
 render_mode unshaded, blend_mix, depth_draw_opaque, cull_disabled;
 
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear, repeat_disable;
 
-// Per-tap sample spread in px for the 5x5 gaussian.
+// per-tap sample spread in px for the 5x5 gaussian
 uniform float blur_radius : hint_range(0.0, 64.0) = 8.0;
-// The wash over the blurred result; alpha is how far to mix toward it.
+// wash over the blurred result, alpha = how far to mix toward it
 uniform vec4 tint_color : source_color = vec4(0.15, 0.14, 0.22, 0.6);
-// Overall opacity; below 1.0 the unblurred scene bleeds through a little, which reads as glass.
+// overall opacity, below 1 the unblurred scene bleeds through a bit and reads as glass
 uniform float opacity : hint_range(0.0, 1.0) = 0.92;
 
 vec3 gaussian(vec2 uv, vec2 px) {

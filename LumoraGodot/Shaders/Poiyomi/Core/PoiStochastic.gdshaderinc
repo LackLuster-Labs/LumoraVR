@@ -1,11 +1,10 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
-// Stochastic texture sampling (POI_STOCHASTIC_DELIOT_HEITZ or POI_STOCHASTIC_HEXTILE) behind
-// poiTexStochastic / poiTexPanStochastic / poiTexPanGradStochastic. useStochastic is the texture's
-// *Stochastic toggle; with no mode defined they are plain poiTex fetches. The fetches are macros over
-// sampler-free math: a function may only take textures that share one filter and repeat setting, and
-// these read every kind. Matrices hold the source's rows as columns, so M[i] is row i.
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
+// macros: a function may only take textures sharing one filter and repeat setting, these read every kind.
+// matrices hold rows as columns: M[i] is row i.
 
-// Classic Magic Numbers fracsin
+
 #if !defined(POI_STOCHASTIC_NONE)
 vec2 StochasticHash2D2D(vec2 s)
 {
@@ -13,7 +12,7 @@ vec2 StochasticHash2D2D(vec2 s)
 }
 #endif
 
-// Deliot, Heitz 2019 - Fast, but non-histogram-preserving (ends up looking a bit blurry and lower contrast)
+// Deliot, Heitz 2019: fast, not histogram-preserving (a bit blurry and lower contrast)
 // https://eheitzresearch.wordpress.com/738-2/
 #if defined(POI_STOCHASTIC_DELIOT_HEITZ)
 // UV Offsets and blend weights
@@ -25,7 +24,6 @@ mat3 DeliotHeitzStochasticUVBW(vec2 uv)
 	mat2 stochasticSkewedGrid = mat2(vec2(1.0, 0.0), vec2(-0.57735027, 1.15470054));
 	vec2 skewUV = stochasticSkewedGrid * (uv * 3.4641 * _StochasticDeliotHeitzDensity);
 
-	// Vertex IDs and barycentric coords
 	vec2 vxID = floor(skewUV);
 	vec3 bary = vec3(fract(skewUV), 0.0);
 	bary.z = 1.0 - bary.x - bary.y;
@@ -45,7 +43,7 @@ mat3 DeliotHeitzStochasticUVBW(vec2 uv)
 	return (bary.z > 0.0) ? pos : neg;
 }
 
-// Offset UV and blend weight of sample k (0..2).
+// offset UV and blend weight of sample k (0..2)
 vec2 DeliotHeitzSampleUV(vec2 uv, int k)
 {
 	mat3 UVBW = DeliotHeitzStochasticUVBW(uv);
@@ -58,7 +56,6 @@ float DeliotHeitzSampleWeight(vec2 uv, int k)
 	return UVBW[k].z;
 }
 
-//blend samples with calculated weights
 #define DeliotHeitzSampleTextureGrad(tex, uv, dx, dy) (poiTexGrad(tex, DeliotHeitzSampleUV(uv, 0), dx, dy) * DeliotHeitzSampleWeight(uv, 0) + \
 	poiTexGrad(tex, DeliotHeitzSampleUV(uv, 1), dx, dy) * DeliotHeitzSampleWeight(uv, 1) + \
 	poiTexGrad(tex, DeliotHeitzSampleUV(uv, 2), dx, dy) * DeliotHeitzSampleWeight(uv, 2))
@@ -78,7 +75,7 @@ vec2 HextileMakeCenUV(vec2 vertex)
 	return (stochasticInverseSkewedGrid * vertex) * 0.288675;
 }
 
-// Rows (cs, -si) and (si, cs); applied to row vectors as R * v.
+// rows (cs, -si) and (si, cs), applied to row vectors as R * v
 mat2 HextileLoadRot2x2(vec2 idx, float rotStrength)
 {
 	float angle = abs(idx.x * idx.y) + abs(idx.x + idx.y) + PI;
@@ -101,8 +98,7 @@ mat2 HextileLoadRot2x2(vec2 idx, float rotStrength)
 // UVBWR[3].xyz = Blend Weights (w unused) - needs luminance weighting
 mat4 HextileUVBWR(vec2 uv)
 {
-	// Create Triangle Grid
-	// Skew input space into simplex triangle grid (3.4641 ~= 2*sqrt(3))
+	// skew into the simplex triangle grid (3.4641 ~= 2*sqrt(3))
 	mat2 stochasticSkewedGrid = mat2(vec2(1.0, 0.0), vec2(-0.57735027, 1.15470054));
 	vec2 skewedCoord = stochasticSkewedGrid * (uv * 3.4641 * _StochasticHexGridDensity);
 
@@ -141,7 +137,7 @@ mat4 HextileUVBWR(vec2 uv)
 	);
 }
 
-// Offset UV of sample k (0..2).
+// offset UV of sample k (0..2)
 vec2 HextileSampleUV(vec2 uv, int k)
 {
 	mat4 UVBWR = HextileUVBWR(uv);
@@ -164,19 +160,15 @@ vec4 HextileBlendSamples(vec2 uv, vec4 c0, vec4 c1, vec4 c2)
 {
 	mat4 UVBWR = HextileUVBWR(uv);
 
-	// Weights
 	vec3 W = UVBWR[3].xyz;
 
-	// Blend samples using luminance
-	// This is technically incorrect for normal maps, but produces very similar
-	// results to blending using normal map gradients (steepness)
+	// blend by luminance. strictly wrong for normal maps but close to blending by normal map gradients, ie steepness
 	const vec3 Lw = vec3(0.299, 0.587, 0.114);
 	vec3 Dw = vec3(dot(c0.xyz, Lw), dot(c1.xyz, Lw), dot(c2.xyz, Lw));
 
 	Dw = mix(vec3(1.0), Dw, _StochasticHexFallOffContrast);
 	W = Dw * pow(W, vec3(_StochasticHexFallOffPower));
-	// In the original hextiling there's a Gain3 step here, but it seems to slow things down
-	// and cause the UVs to break, so I've omitted it. Looks fine without
+	// Gain3 is omitted after observed slowdown and apparent hex-UV distortion.
 
 	W /= (W.x + W.y + W.z);
 	return W.x * c0 + W.y * c1 + W.z * c2;
@@ -204,7 +196,7 @@ vec4 HextileBlendSamples(vec2 uv, vec4 c0, vec4 c1, vec4 c2)
 #define poiTexPanGradStochastic(tex, uv, pan, dx, dy, useStochastic) (poiTexPanGrad(tex, uv, pan, dx, dy))
 #endif
 
-// The source's macros; texSampler has no counterpart (each texture carries its sampler).
+// texSampler is unused, each texture carries its sampler
 #define POI2D_SAMPLER_STOCHASTIC(tex, texSampler, uv, useStochastic) poiTexStochastic(tex, uv, useStochastic)
 #define POI2D_SAMPLER_PAN_STOCHASTIC(tex, texSampler, uv, pan, useStochastic) poiTexPanStochastic(tex, uv, pan, useStochastic)
 #define POI2D_SAMPLER_PANGRAD_STOCHASTIC(tex, texSampler, uv, pan, dx, dy, useStochastic) poiTexPanGradStochastic(tex, uv, pan, dx, dy, useStochastic)

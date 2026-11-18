@@ -1,5 +1,4 @@
-// Inverts whatever is behind the surface, lerp_amount of the way from the colour to its opposite. Light past
-// white inverts to black rather than below it. -xlinka
+// Clamp inverted HDR values at zero.
 
 #include "res://Shaders/ScreenFilter_Raster.gdshaderinc"
 

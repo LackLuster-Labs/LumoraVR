@@ -1,23 +1,19 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
-// Poiyomi's fragment program. fragment() runs the source's frag through to its outputs; light() runs the
-// per-light part (light data, shading, light dependent modules and the module light hooks) once for every
-// light that reaches the pixel.
-//
-// fragment() keeps the source's finalColor as two parts: poiFragData.baseColor is the lit part (ALBEDO,
-// which the engine lights with its ambient and every light()), poiFragData.finalColor the unlit part
-// (EMISSION). Post-lighting multiplies scale both and are tracked in poiPostScale, which light() applies to
-// what it adds as SPECULAR_LIGHT, so a light's adds see them too. Without shading (or an unlit outline)
-// the source's finalLighting is 1: the lit part goes out as EMISSION and ALBEDO is black. -xlinka
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
+// poiFragData.baseColor is the lit part (ALBEDO), poiFragData.finalColor the unlit part (EMISSION).
+// poiPostScale tracks post-lighting multiplies, light() applies it to what it adds as SPECULAR_LIGHT.
+// no shading or unlit outline: finalLighting 1, lit part goes out as EMISSION, ALBEDO black. -xlinka
 
-// FRAG's own fragment-to-light values: x, y the post-lighting scale (rgb) and the additive lights' detail
-// shadow as halves; z flags (bit 0 set: fragment() left early, light() adds nothing); w the vertex color.
+// fragment() to light() handoff, x, y = post-lighting scale (rgb) and additive light detail shadow as halves
+// z = flags (bit 0 = fragment() exited early, light() adds nothing), w = vertex color
 varying flat uvec4 poi_fl_frag;
 #if defined(POI_PARALLAX) && defined(PROP_HEIGHTMAP) && !defined(POI_PASS_OUTLINE)
-// The parallax UV replaces one UV channel; light() puts it back instead of marching the height map again.
+// parallax UV replaces one UV channel, light() restores it from here so the height map isn't marched again
 varying flat uvec2 poi_fl_parallax;
 #endif
 #if defined(POI_PASS_OUTLINE)
-// Outline color before the light dependent rim light blend and highlight (rgb), then the highlight color.
+// outline rgb before the light dependent rim blend and highlight, then the highlight color
 varying flat uvec3 poi_fl_outline;
 #endif
 
@@ -31,21 +27,20 @@ vec3 poiOutlineColorAdjust(vec3 color)
 	color = hueShift(color, hue, _OutlineHueShiftColorSpace, 1.0);
 	if (int(_OutlineSaturationMethod) == 0)
 	{
-		// Saturation/Value (old)
+		
 		color = ModifyViaHSV(color, 0.0, _OutlineSaturation, _OutlineValue);
 	}
 	else if (int(_OutlineSaturationMethod) == 1)
 	{
-		// Saturation/Brightness (new)
+		
 		color = mix(color, vec3(dot(color, vec3(0.3, 0.59, 0.11))), -_OutlineSaturation);
 		color = clamp(color * (_OutlineBrightness + 1.0), 0.0, 1.0);
 	}
 	return pow(abs(color), vec3(_OutlineGamma));
 }
 
-// The source blends toward the main light's color (Rim Light mode) and lerps in the screen space highlight
-// here; both need the light, so this keeps the color before them in outlineBase and the highlight color in
-// outlineHighlight for applyOutlineColorLight, and applies only the light-free part.
+// Rim Light mode and the screen space highlight need the light
+// kept in outlineBase and outlineHighlight for applyOutlineColorLight
 void applyOutlineColor(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiLight poiLight, in PoiMods poiMods, in PoiCam poiCam, inout vec3 outlineBase, inout vec3 outlineHighlight)
 {
 	if (_EnableOutlines - 0.01 < 0.0)
@@ -100,7 +95,7 @@ void applyOutlineColor(inout PoiFragData poiFragData, in PoiMesh poiMesh, in Poi
 		{
 			highlightColor *= outlineHighlightTint;
 		}
-		// Applied here rather than earlier so the highlight sees the same tex * color input the body does
+		// applied here so the highlight gets the same tex * color input as the body
 		if (_OutlineHueShift >= 0.5)
 		{
 			highlightColor = poiOutlineColorAdjust(highlightColor);
@@ -127,8 +122,8 @@ void applyOutlineColor(inout PoiFragData poiFragData, in PoiMesh poiMesh, in Poi
 	poiFragData.emission += poiFragData.baseColor * emission;
 }
 
-// The outline's light dependent part for one directional light: the Rim Light blend toward the light's color
-// and the highlight, added as the difference to what applyOutlineColor left in the base color and emission.
+// light dependent outline part for one directional light, Rim Light blend toward the light colour plus the highlight
+// added as a delta on what applyOutlineColor left in base color and emission
 void applyOutlineColorLight(inout PoiLight poiLight, inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCam poiCam, inout PoiMods poiMods, vec3 outlineBase, vec3 outlineHighlight, bool lit)
 {
 	bool rimBlend = int(_OutlineExpansionMode) == 2;
@@ -146,8 +141,7 @@ void applyOutlineColorLight(inout PoiLight poiLight, inout PoiFragData poiFragDa
 	float highlightAmount = 0.0;
 	if (_OutlineHighlightEnabled >= 0.5)
 	{
-		// Screen space N dot L: the outline is a hull with no visible shading of its own,
-		// so the highlight is driven by where the light sits around the silhouette.
+		// screen space N.L, the outline hull has no visible shading so the highlight follows where the light sits around the silhouette
 		vec3 viewNormal = mat3(poiCam.viewMatrix) * poiMesh.normals[0];
 		vec3 viewLight = mat3(poiCam.viewMatrix) * poiLight.direction;
 		vec2 highlightN = length(viewNormal.xy) > 1e-6 ? normalize(viewNormal.xy) : vec2(0.0, 1.0);
@@ -172,7 +166,7 @@ void applyOutlineColorLight(inout PoiLight poiLight, inout PoiFragData poiFragDa
 void PoiLightingNoLoopModules(inout PoiLight poiLight, inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCam poiCam, inout PoiMods poiMods)
 {
 #if defined(POI_DECAL_0) || defined(POI_DECAL_1) || defined(POI_DECAL_2) || defined(POI_DECAL_3)
-	// Sampled once and handed to every decal; each picks a channel with its Mask Channel property.
+	// sampled once for all decals, each picks a channel via its Mask Channel property
 	vec4 poiDecalMask = vec4(1.0);
 #if defined(PROP_DECALMASK)
 	poiDecalMask = poiTexPan(_DecalMask, poiUV(poiMesh.uv[int(_DecalMaskUV)], _DecalMask_ST), _DecalMaskPan);
@@ -197,7 +191,7 @@ void PoiLightingNoLoopModules(inout PoiLight poiLight, inout PoiFragData poiFrag
 #endif
 }
 
-// The light hooks of the modules PoiLightingNoLoopModules runs, for light().
+
 void PoiLightingNoLoopModulesLight(inout PoiLight poiLight, inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCam poiCam, inout PoiMods poiMods)
 {
 #if defined(POI_HAS_LIGHT_HOOK_DECALS)
@@ -210,7 +204,7 @@ void PoiLightingNoLoopModulesLight(inout PoiLight poiLight, inout PoiFragData po
 
 void PoiLightingDependantModules(inout PoiLight poiLight, inout PoiFragData poiFragData, inout MochieBRDFData mochieBRDFData, in PoiMesh poiMesh, in PoiCam poiCam, inout PoiMods poiMods)
 {
-	// The outline pass has none of these.
+	// outline pass has none of these
 #if !defined(POI_PASS_OUTLINE)
 #if defined(POI_ANISOTROPICS)
 	applyAnisotropics(poiFragData, poiLight, poiCam, poiMesh, poiMods);
@@ -230,9 +224,8 @@ void PoiLightingDependantModules(inout PoiLight poiLight, inout PoiFragData poiF
 #endif
 }
 
-// The light hooks of the modules frag runs after the lighting point, in the source's order. Emission, rim,
-// matcap, cubemap and glitter compile theirs only under POI_<module>_READS_LIGHT, which the generator sets
-// when the material's values make the hook read the light. -xlinka
+// Poiyomi's order. emission, rim, matcap, cubemap, glitter compile only under POI_<module>_READS_LIGHT
+// the generator sets it when the material's values make the hook read the light -xlinka
 void PoiLightingPostModulesLight(inout PoiLight poiLight, inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCam poiCam, inout PoiMods poiMods)
 {
 #if defined(POI_HAS_LIGHT_HOOK_CUBEMAP)
@@ -261,7 +254,6 @@ void PoiLightingPostModulesLight(inout PoiLight poiLight, inout PoiFragData poiF
 #endif
 }
 
-// Eye and centre-eye view directions and the tangent space view direction, as frag sets them up.
 void poiFragViewSetup(inout PoiCam poiCam, inout PoiMesh poiMesh, inout vec3 poiCenterCameraPosition, inout float poiCenterViewDistanceSq, inout float poiCenterViewInvDistance)
 {
 	poiCam.eyeViewDir = !IsOrthographicCamera(poiCam) ? (getCameraPosition(poiCam, false) - poiMesh.worldPos) : poiCam.invViewMatrix[2].xyz;
@@ -325,7 +317,7 @@ void poiFragUVSetup(inout PoiMesh poiMesh, in PoiCam poiCam, vec4 clipPos)
 #endif
 }
 
-// frag's camera data block; poiCam.worldPos becomes the centre eye from here on, as in the source.
+// poiCam.worldPos becomes the centre eye from here on
 void poiFragCameraData(inout PoiCam poiCam, in PoiMesh poiMesh, vec3 poiCenterCameraPosition, float poiCenterViewDistanceSq, float poiCenterViewInvDistance, vec4 clipPos, float worldDir)
 {
 	poiCam.forwardDir = getCameraForward(poiCam);
@@ -343,7 +335,7 @@ void poiFragCameraData(inout PoiCam poiCam, in PoiMesh poiMesh, vec3 poiCenterCa
 	poiCam.worldDirection.w = worldDir;
 }
 
-// Proximity color factor on finalColor (Override Color and Back Face), and on the emission.
+// proximity color factor on finalColor (Override Color and Back Face) and on emission
 void poiProximityColor(in PoiMesh poiMesh, in PoiCam poiCam, in PoiMods poiMods, inout vec3 colorScale, inout vec3 emissionScale)
 {
 	vec3 position = _FXProximityColorType != 0.0 ? poiMesh.worldPos : poiMesh.objectPosition;
@@ -384,8 +376,7 @@ void fragment()
 {
 	VertexOut i;
 	POI_VERTEX_OUT_READ(i)
-	// Under cull_front and cull_disabled the engine hands a back face its normal flipped; the source's is the
-	// interpolated vertex normal.
+	// cull_front, cull_disabled, engine flips the bloody normal on a back face, this needs the interpolated vertex normal
 	if (!FRONT_FACING)
 	{
 		i.normal.xyz = -i.normal.xyz;
@@ -437,7 +428,6 @@ void fragment()
 		applyNormalCorrect(poiMesh, i);
 	}
 
-	// Mesh Data
 	poiMesh.objNormal = mat3(poiMesh.invModelMatrix) * i.normal.xyz;
 	poiMesh.normals[0] = i.normal.xyz;
 	poiMesh.objectScale = i.normal.w;
@@ -552,8 +542,7 @@ void fragment()
 #if defined(POI_BENTNORMALMAP) && defined(PROP_BENTNORMALMAP)
 	vec4 bentNormalTexel = poiTexPanStochastic(_BentNormalMap, poiUV(poiMesh.uv[int(_BentNormalMapUV)], _BentNormalMap_ST), _BentNormalMapPan, _BentNormalMapStochastic);
 	vec3 bentNormalTS = poiUnpackNormal(bentNormalTexel, 1.0);
-	// Convert from tangent space to world space using vertex TBN frame
-	// (bent normals are baked relative to geometric normal, not detail normal)
+	// bent normals are baked against the geometric normal, not the detail normal, so use the vertex TBN
 	poiMesh.bentNormal = normalize(
 		bentNormalTS.x * poiMesh.tangent[0] +
 		bentNormalTS.y * poiMesh.binormal[0] +
@@ -566,7 +555,6 @@ void fragment()
 	poiMesh.normals[1] = poiMesh.normals[0];
 #endif
 
-	// Camera data
 	poiFragCameraData(poiCam, poiMesh, poiCenterCameraPosition, poiCenterViewDistanceSq, poiCenterViewInvDistance, i.pos, i.worldDir);
 
 #if defined(POI_BLACKLIGHTMASKING)
@@ -577,7 +565,6 @@ void fragment()
 	poiLight.lightingCapEnabled = _LightingCapEnabled;
 	poiLight.lightingMonochromatic = _LightingMonochromatic;
 
-	// Detail Shadows
 	float poiDetailShadowMain = 1.0;
 #if defined(PROP_LIGHTINGDETAILSHADOWMAPS)
 	vec4 DetailShadows = poiTexPan(_LightingDetailShadowMaps, poiUV(poiMesh.uv[int(_LightingDetailShadowMapsUV)], _LightingDetailShadowMaps_ST), _LightingDetailShadowMapsPan);
@@ -591,10 +578,9 @@ void fragment()
 		poiDetailShadowMain = maskBlend(poiDetailShadowMain, poiMods.globalMask[int(_LightDataDetailShadowGlobalMaskR) - 1], _LightDataDetailShadowGlobalMaskBlendTypeR);
 	}
 
-	// The main light's here; light() swaps in poiDetailShadowAdditional for omni and spot lights.
+	// main light's value, light() swaps in poiDetailShadowAdditional for omni and spot
 	poiLight.detailShadow = poiDetailShadowMain;
 
-	// Shadow Masks
 #if defined(PROP_LIGHTINGSHADOWMASKS)
 	vec4 ShadowMasks = poiTexPan(_LightingShadowMasks, poiUV(poiMesh.uv[int(_LightingShadowMasksUV)], _LightingShadowMasks_ST), _LightingShadowMasksPan);
 	poiLight.toonShadowMask = mix(1.0, ShadowMasks.r, _LightingShadowMaskStrengthR) * mix(1.0, ShadowMasks.g, _LightingShadowMaskStrengthG) * mix(1.0, ShadowMasks.b, _LightingShadowMaskStrengthB) * mix(1.0, ShadowMasks.a, _LightingShadowMaskStrengthA);
@@ -607,7 +593,6 @@ void fragment()
 		poiLight.toonShadowMask = maskBlend(poiLight.toonShadowMask, poiMods.globalMask[int(_LightDataShadowMaskGlobalMaskR) - 1], _LightDataShadowMaskGlobalMaskBlendTypeR);
 	}
 
-	// Ambient Occlusion
 #if defined(PROP_LIGHTINGAOMAPS)
 	vec4 AOMaps = poiTexPan(_LightingAOMaps, poiUV(poiMesh.uv[int(_LightingAOMapsUV)], _LightingAOMaps_ST), _LightingAOMapsPan);
 	poiLight.occlusion = min(min(min(mix(1.0, AOMaps.r, _LightDataAOStrengthR), mix(1.0, AOMaps.g, _LightDataAOStrengthG)), mix(1.0, AOMaps.b, _LightDataAOStrengthB)), mix(1.0, AOMaps.a, _LightDataAOStrengthA));
@@ -625,7 +610,7 @@ void fragment()
 	PoiShadingParams poiShadingParams;
 	PoiInitStruct(PoiShadingParams, poiShadingParams)
 	PoiLightDataSetup(poiLight, poiFragData, poiMesh, poiCam, poiMods, poiShadingParams);
-	// The source returns here: POI_SAFE_RGB1, or the light data debug color (light() adds each light's).
+	// early out on POI_SAFE_RGB1 or the light data debug color, light() adds each lights
 	bool poiEarlyOut = poiShadingParams.exitCode != 0u || _LightDataDebugEnabled >= 0.5;
 	if (poiShadingParams.exitCode != 0u)
 	{
@@ -682,7 +667,7 @@ void fragment()
 		applyShadeMapping(poiFragData, poiMesh, poiLight);
 #endif
 
-		// The outline pass runs applyOutlineColor first thing in each PoiLightingNoLoopModules call.
+		// outline pass runs applyOutlineColor first thing in every PoiLightingNoLoopModules call
 		bool skipShading = false;
 #if defined(POI_PASS_OUTLINE)
 		if (_OutlineLit < 0.5)
@@ -694,8 +679,8 @@ void fragment()
 #if defined(POI_SHADING)
 		if (!skipShading)
 		{
-			// Here PoiCalculateShading shades the ambient state from PoiLightDataSetup into ambientTint; each
-			// light's share and PoiLightingDependantModules run in light().
+			// PoiCalculateShading here only shades the ambient state from PoiLightDataSetup into ambientTint
+			// each light's share and PoiLightingDependantModules run in light()
 			PoiCalculateShading(poiLight, poiFragData, poiMods, poiMesh, poiCam);
 #if defined(POI_PASS_OUTLINE)
 			applyOutlineColor(poiFragData, poiMesh, poiLight, poiMods, poiCam, poiOutlineBase, poiOutlineHighlight);
@@ -726,7 +711,7 @@ void fragment()
 		poiLight.indirectLuminance = dot(poiLight.indirectColor, vec3(0.299, 0.587, 0.114));
 		poiLight.finalLuminance = dot(poiLight.finalLighting, vec3(0.299, 0.587, 0.114));
 
-		// Without shading the source runs the no-loop modules a second time here.
+		// without shading the no-loop modules run a second time here
 #if !defined(POI_SHADING)
 		PoiShadingGlobalMasks(poiMods, poiLight);
 #if defined(POI_PASS_OUTLINE)
@@ -875,8 +860,7 @@ void fragment()
 			poiFragData.baseColor *= clamp(poiFragData.alpha, 0.0, 1.0);
 		}
 
-		// The source's finalColor = baseColor * finalLighting: the lit part stays in baseColor, the unlit part
-		// starts empty.
+		// lit part stays in baseColor, unlit part starts empty
 		poiFragData.finalColor = vec3(0.0);
 
 #if defined(POI_MOCHIE_BRDF)
@@ -960,7 +944,7 @@ void fragment()
 		}
 #endif
 
-		// clip(alpha - _Cutoff): compiled for the cutout and blended modes (see notes).
+		
 #if defined(POI_ALPHA_CUTOUT) || defined(POI_ALPHA_BLENDED)
 		if (poiFragData.alpha - _Cutoff < 0.0)
 		{
@@ -977,7 +961,7 @@ void fragment()
 
 		poiFragData.finalColor += poiFragData.emission * poiMods.globalEmission;
 
-		// The engine's environment specular inputs: the cloth mode's probe term, then the reflection modules'.
+		// godots environment specular inputs, cloth mode probe term first then the reflection modules
 #if defined(POI_SHADING) && defined(POI_LIGHTING_CLOTH)
 		PoiClothReflectionOutputs(poiMesh, poiPbrOut);
 #endif
@@ -989,7 +973,6 @@ void fragment()
 #endif
 	}
 
-	// Outputs
 #if defined(POI_HAS_REFLECTION_OUTPUTS)
 	RADIANCE = poiRadianceOut;
 #endif
@@ -1004,7 +987,7 @@ void fragment()
 	vec3 poiLit = poiFragData.baseColor;
 	vec3 poiUnlitColor = poiFragData.finalColor;
 #if defined(POI_BLEND_2X)
-	// 2x Multiplicative (DstColor, SrcColor) is 2 * src * dst: blend_mul with the color doubled.
+	// 2x Multiplicative (DstColor, SrcColor) = 2 * src * dst, so blend_mul with the color doubled
 	poiLit *= 2.0;
 	poiUnlitColor *= 2.0;
 	poiPostScale *= 2.0;
@@ -1028,13 +1011,13 @@ void fragment()
 	AO = poiLight.occlusion;
 	NORMAL = normalize(mat3(VIEW_MATRIX) * poiMesh.normals[1]);
 #if defined(POI_ALPHA_OVERRIDE)
-	// Additive with a source factor of One: the engine's blend_add weighs the color by ALPHA.
+	// additive with source factor One, godot's blend_add weights the color by ALPHA
 	ALPHA = POI_ALPHA_OVERRIDE;
 #elif defined(POI_ALPHA_BLENDED)
 	ALPHA = poiFragData.alpha;
 #elif defined(POI_FORCE_ALPHA_PASS)
-	// Drawn in the alpha pass so the depth texture holds the opaque scene (and, with depth_prepass_alpha, this
-	// surface), as the source's depth effects expect.
+	// drawn in the alpha pass so the depth texture holds the opaque scene (and, with depth_prepass_alpha, this
+	// surface), the depth effects need that
 	ALPHA = 1.0;
 #endif
 #if defined(POI_ALPHA_TO_COVERAGE)
@@ -1051,9 +1034,8 @@ void fragment()
 	POI_HANDOFF_STORE(poiMesh, poiCam, poiMods, poiFragData, poiLight)
 }
 
-// Poiyomi's per-light path for one light. fragData is poi_fl_frag; parallaxUV and outline carry the parallax UV
-// and the outline colors (zero when the pass has none). Adds this light's diffuse share (before ALBEDO) and its
-// unlit adds.
+// fragData is poi_fl_frag. parallaxUV and outline are zero when unused.
+// Diffuse output is before ALBEDO multiplication; unlit additions are separate.
 void poiLightProgram(inout PoiMesh poiMesh, inout PoiCam poiCam, inout PoiMods poiMods, inout PoiFragData poiFragData, inout PoiLight poiLight, uvec4 fragData, vec2 parallaxUV, uvec3 outline, vec4 clipPos, float worldDir, vec3 lightDirection, vec3 lightColor, float attenuation, bool isDirectional, inout vec3 diffuseLight, inout vec3 specularLight)
 {
 	if ((fragData.z & POI_FRAG_FLAG_EXIT) != 0u)
@@ -1065,10 +1047,10 @@ void poiLightProgram(inout PoiMesh poiMesh, inout PoiCam poiCam, inout PoiMods p
 	vec3 poiPostScale = max(vec3(poiPostRG, poiPostB.x), vec3(0.0));
 	float poiDetailShadowAdditional = poiPostB.y;
 
-	// COLOR does not reach light(); the vertex color comes over at 8 bits per channel.
+	// COLOR doesn't reach light(), vertex color comes over at 8 bits per channel
 	poiMesh.vertexColor = unpackUnorm4x8(fragData.w);
 
-	// The view directions as fragment() had them: poiCam.worldPos is this eye until poiFragCameraData.
+	// poiCam.worldPos is this eye until poiFragCameraData
 	vec3 poiCenterCameraPosition = vec3(0.0);
 	float poiCenterViewDistanceSq = 0.0;
 	float poiCenterViewInvDistance = 0.0;
@@ -1079,13 +1061,13 @@ void poiLightProgram(inout PoiMesh poiMesh, inout PoiCam poiCam, inout PoiMods p
 	poiMesh.uv[int(_ParallaxUV)] = parallaxUV;
 #endif
 
-	// The fragment normal's tangent frame, as frag builds it.
+	// fragment normal tangent frame, built the same as frag
 	poiMesh.tangent[1] = normalize(cross(poiMesh.binormal[0], -poiMesh.normals[1]));
 	poiMesh.binormal[1] = normalize(cross(-poiMesh.normals[1], poiMesh.tangent[0]));
 
 	poiFragCameraData(poiCam, poiMesh, poiCenterCameraPosition, poiCenterViewDistanceSq, poiCenterViewInvDistance, clipPos, worldDir);
 
-	// Directional lights take the source's main light path, omni and spot lights its add pass path.
+	// directional lights take the main light path, omni and spot the add pass path
 	poiLight.isDirectional = isDirectional;
 	poiLight.isAdditive = isDirectional ? 0 : 1;
 	poiLight.lightType = isDirectional ? int(POI_DIRECTIONAL) : int(POI_POINT_SPOT);
@@ -1111,8 +1093,7 @@ void poiLightProgram(inout PoiMesh poiMesh, inout PoiCam poiCam, inout PoiMods p
 	PoiInitStruct(MochieBRDFData, mochieBRDFData)
 #if defined(POI_MOCHIE_BRDF) && !defined(POI_PASS_OUTLINE)
 	{
-		// fragment()'s init read the material's starting values (all 1); later changes to these do not reach
-		// the BRDF data in the source either.
+		// fragment()'s init read the material's starting values (all 1), later changes don't reach the BRDF data
 		PoiFragData mochieInitData = poiFragData;
 		mochieInitData.smoothness = 1.0;
 		mochieInitData.smoothness2 = 1.0;
@@ -1176,7 +1157,7 @@ void poiLightProgram(inout PoiMesh poiMesh, inout PoiCam poiCam, inout PoiMods p
 	PoiLightingPostModulesLight(poiLight, poiFragData, poiMesh, poiCam, poiMods);
 
 #if defined(POI_PASS_OUTLINE)
-	// The outline pass's light is the main light only.
+	// outline pass only takes the main light
 	if (isDirectional)
 	{
 		vec2 poiOutline0 = unpackHalf2x16(outline.x);
@@ -1186,7 +1167,7 @@ void poiLightProgram(inout PoiMesh poiMesh, inout PoiCam poiCam, inout PoiMods p
 	}
 #endif
 
-	// Post processing grades what the light adds, after everything else has added to it.
+	// post processing grades the light's contribution, after everything else has added to it
 #if defined(POI_HAS_LIGHT_HOOK_EFFECTS)
 	applyEffectsLight(poiLight, poiFragData, poiMesh, poiCam, poiMods);
 #endif

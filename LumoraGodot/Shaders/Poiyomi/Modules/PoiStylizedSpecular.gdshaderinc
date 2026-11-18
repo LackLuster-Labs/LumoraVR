@@ -1,9 +1,7 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
-// Stylized specular: the UTS2 highlight and lilToon's reflection, per light (light() through
-// PoiLightingDependantModules). light() cannot change the lit base color, so a base color edit reaches the
-// light's share as its change times finalLighting. lilToon's environment reflection and its metallic
-// darkening are fragment()'s: lilReflectionOutputs, through the engine's environment (see PoiReflections).
-// Also here: applyReflectionOutputs, which needs both modules.
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
+// light() can't change the lit base color: a base color edit reaches the light's share as change * finalLighting
 
 //ifex _StylizedSpecular==0
 #if defined(POI_STYLIZED_SPECULAR)
@@ -47,7 +45,7 @@ void CalculateUTSSpecular(inout PoiFragData poiFragData, in PoiCam poiCam, inout
 	}
 	specularMask = clamp(specularMask + _Tweak_HighColorMaskLevel, 0.0, 1.0);
 
-	// The source stores the ramped light map's lerp in a scalar: its first channel.
+	// the ramped light maps lerp lands in a scalar so first channel
 	float specMask = clamp(specMask1 + specMask2, 0.0, 1.0) * specularMask * mix(poiLight.rampedLightMap, vec3(1.0), _StylizedSpecularIgnoreShadow).x;
 	float specLightMap = poiLight.lightMap;
 	float attenuation = min(mix(poiLight.nDotLSaturated, 1.0, _StylizedSpecularIgnoreNormal), mix(mix(specLightMap, 1.0, _SSIgnoreCastedShadows), 1.0, _StylizedSpecularIgnoreShadow));
@@ -115,18 +113,16 @@ vec3 lilFresnelLerp(vec3 F0, vec3 F90, float cosA)
 	return mix(F0, F90, a2 * a2 * a);
 }
 
-// lilToon tags _Metallic and _Reflectance [Gamma] and uses the raw value, letting Unity
-// convert on upload. We cannot use [Gamma] here: ShaderOptimizer bakes Float/Range
-// constants without applying the flag, so a locked material would inline the unconverted
-// value and diverge from the same material unlocked. Convert in-shader instead, matching
-// Mathf.GammaToLinearSpace exactly rather than the pow(x, 2.2) approximation.
+// [Gamma] cant be used here, ShaderOptimizer bakes Float/Range constants without the flag so a locked material
+// inlines the unconverted value
+// and diverges from the same material unlocked, fucking brilliant. convert in-shader with the exact curve not the
+// pow(x, 2.2) approximation
 float lilGammaToLinear(float v)
 {
 	return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
 }
 
-// A macro: a sampler cannot be a function parameter here. Cubemaps are linear, so the source's
-// lilDecodeHDR is the identity.
+// macro cos a sampler cant be a function parameter here, ffs. cubemaps are linear so lilDecodeHDR is the identity
 #define lilCustomReflection(tex, viewDirection, normalDirection, perceptualRoughness) (textureLod(tex, reflect(-(viewDirection), (normalDirection)), (perceptualRoughness) * (10.2 - 4.2 * (perceptualRoughness))).rgb)
 
 vec3 lilCalcSpecular(in PoiMesh poiMesh, in PoiCam poiCam, vec3 L, vec3 specular, float attenuation, float roughness, vec3 N, float nv)
@@ -165,7 +161,6 @@ vec3 lilCalcSpecular(in PoiMesh poiMesh, in PoiCam poiCam, vec3 L, vec3 specular
 	return specularTerm * lilFresnelTerm(specular, lh);
 }
 
-// The material's smoothness, roughness and metallic as lilReflection reads them.
 void lilReflectionSurface(in PoiMesh poiMesh, inout float smoothness, inout float perceptualRoughness, inout float roughness, inout float metallic)
 {
 	perceptualRoughness = 1.0;
@@ -196,9 +191,8 @@ vec4 lilReflectionColor(in PoiFragData poiFragData, in PoiMesh poiMesh)
 	return reflectionColor;
 }
 
-// The specular, per light. poiLight is inout (the source passes a copy): the highlight's change to the base
-// color is added as this light's share. A directional light takes the base pass's rules, an omni or spot
-// light the add pass's.
+// per light. poiLight is inout so the highlights change to the base color gets added as this lights share
+// directional takes the base pass rules, omni or spot the add pass ones
 void lilReflection(inout PoiFragData poiFragData, in PoiCam poiCam, inout PoiLight poiLight, in PoiMesh poiMesh, in PoiMods poiMods)
 {
 	float perceptualRoughness = 1.0;
@@ -216,17 +210,16 @@ void lilReflection(inout PoiFragData poiFragData, in PoiCam poiCam, inout PoiLig
 	bool useReflection = poiLight.isDirectional ? _UseReflection >= 0.5 : (_UseReflection >= 0.5 && _ApplySpecular >= 0.5 && _ApplySpecularFA >= 0.5);
 	if (useReflection)
 	{
-		// The source's per-pass baseColor -= metallic * baseColor. Without Mochie it is the engine's
-		// (1 - METALLIC) on this light's diffuse; with Mochie, fragment() already took it from the base color.
+		// per-pass baseColor -= metallic * baseColor. without Mochie its the engines (1 - METALLIC) on this lights diffuse
+		// with Mochie fragment() already took it from the base color
 		vec3 litBase = poiFragData.baseColor;
 #if !defined(POI_MOCHIE_BRDF)
 		litBase = litBase - metallic * litBase;
 #endif
 
-		// Specular
 		if (!poiLight.isDirectional || _ApplySpecular >= 0.5)
 		{
-			// Directional: the source's shadowed main light (SHADOWS_SCREEN) path.
+			// directional = shadowed main light path
 			float specAttenuation = poiLight.isDirectional ? poiLight.rampedLightMap.x : poiLight.lightMapNoAttenuation;
 			vec3 reflectCol = lilCalcSpecular(poiMesh, poiCam, poiLight.direction, specular, specAttenuation, roughness, specularN, specularNV);
 			vec3 blendedBase = lilBlendColor(litBase, reflectionColor.rgb * poiLight.directColor, reflectCol * reflectionColor.a, _ReflectionBlendMode);
@@ -235,11 +228,6 @@ void lilReflection(inout PoiFragData poiFragData, in PoiCam poiCam, inout PoiLig
 	}
 }
 
-// fragment(): the metallic darkening and the environment reflection (the source's Reflection block).
-// Without Mochie this owns the engine's environment: METALLIC is the metallic (the engine's 1 - METALLIC is
-// the source's subtract and its F0 mixes toward the albedo the same way), SPECULAR gives the dielectric F0 the
-// Reflectance, ROUGHNESS the perceptual roughness. With Mochie (which owns those) the subtract lands on the base
-// color and only the material cubemap reflects, blended into the base color as lilToon does.
 void lilReflectionOutputs(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCam poiCam, in PoiLight poiLight, inout vec4 pbrOut, inout vec4 radianceOut)
 {
 	if (_UseReflection < 0.5)
@@ -256,7 +244,7 @@ void lilReflectionOutputs(inout PoiFragData poiFragData, in PoiMesh poiMesh, in 
 	vec4 reflectionColor = lilReflectionColor(poiFragData, poiMesh);
 	vec3 N = mix(poiMesh.normals[0], poiMesh.normals[1], _ReflectionNormalStrength);
 
-	// The material cubemap replaces the probe when overridden; the probe itself is always usable here.
+	// material cubemap replaces the probe when overridden, the probe is always usable here
 	bool useCube = _ReflectionCubeOverride >= 0.5;
 	vec3 envReflectionColor = vec3(0.0);
 	if (_ApplyReflection >= 0.5 && useCube)
@@ -264,7 +252,7 @@ void lilReflectionOutputs(inout PoiFragData poiFragData, in PoiMesh poiMesh, in 
 #if defined(PROP_REFLECTIONCUBETEX)
 		envReflectionColor = lilCustomReflection(_ReflectionCubeTex, poiCam.eyeViewDir, N, perceptualRoughness);
 #endif
-		// The source lights it with the main light's color; fragment() has only the unit light state.
+		// wants the main lights color but fragment() only has the unit light state
 		envReflectionColor *= _ReflectionCubeColor.rgb * mix(vec3(1.0), max(poiLight.directColor, poiLight.indirectColor), _ReflectionCubeEnableLighting);
 	}
 
@@ -280,7 +268,7 @@ void lilReflectionOutputs(inout PoiFragData poiFragData, in PoiMesh poiMesh, in 
 	}
 #else
 #if !defined(POI_SHADING)
-	// Unshaded, the lit part is emitted and the engine's darkening never reaches it.
+	// unshaded, the lit part is emitted so godots darkening never reaches it
 	poiFragData.finalColor -= metallic * poiFragData.baseColor;
 #endif
 	pbrOut.x = metallic;
@@ -300,7 +288,7 @@ void lilReflectionOutputs(inout PoiFragData poiFragData, in PoiMesh poiMesh, in 
 	}
 	else if (metallic > 0.0)
 	{
-		// The darkening without the reflection: no sky radiance.
+		// darkening without the reflection, no sky radiance
 		radianceOut = vec4(0.0, 0.0, 0.0, 1.0);
 	}
 #endif
@@ -311,8 +299,8 @@ void lilReflectionOutputs(inout PoiFragData poiFragData, in PoiMesh poiMesh, in 
 
 #if defined(POI_MOCHIE_BRDF) || defined(POI_CLEARCOAT) || defined(POI_ENVIRORIM) || (defined(POI_STYLIZED_SPECULAR) && defined(POI_STYLIZED_SPECULAR_LILTOON))
 #define POI_HAS_REFLECTION_OUTPUTS
-// fragment(), after everything that edits the base color and before ALBEDO and the handoff: the engine's
-// environment inputs (pbrOut = METALLIC, ROUGHNESS, SPECULAR; radianceOut = RADIANCE).
+// fragment(), after everything that edits the base color and before ALBEDO and the handoff
+// godot environment inputs, pbrOut = METALLIC, ROUGHNESS, SPECULAR, radianceOut = RADIANCE
 void applyReflectionOutputs(inout PoiFragData poiFragData, inout MochieBRDFData mochieBRDFData, in PoiMesh poiMesh, in PoiCam poiCam, inout PoiLight poiLight, inout PoiMods poiMods, inout vec4 pbrOut, inout vec4 radianceOut)
 {
 #if !defined(POI_PASS_OUTLINE)

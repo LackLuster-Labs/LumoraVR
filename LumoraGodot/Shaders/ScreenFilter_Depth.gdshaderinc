@@ -1,9 +1,3 @@
-// How far away whatever is behind the surface is, as grey: metres along the view, times depth_multiply, plus
-// depth_offset, held to 0..1. A plain one shows the first metre in shades and everything past it white. With
-// the clip range on, clip_start to clip_end is stretched over 0..1 first.
-//
-// Only the opaque scene has depth here, so transparent surfaces are looked through. -xlinka
-
 #include "res://Shaders/ScreenFilter_Raster.gdshaderinc"
 
 uniform sampler2D scene_depth : hint_depth_texture, filter_nearest;

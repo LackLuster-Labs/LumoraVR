@@ -1,16 +1,9 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
-// Poiyomi's shading: PoiCalculateShading for every lighting mode and the BRDF terms they use.
-//
-// The engine lights the surface as ALBEDO * (ambient * AO + sum of DIFFUSE_LIGHT), with
-// ALBEDO = baseColor * ambientTint. Each mode's formula therefore runs twice:
-// - in light(), once per engine light, with the light's data and no SH: finalLighting is that light's
-//   share (DIFFUSE_LIGHT += finalLighting / ambientTint);
-// - in fragment(), on the ambient state from PoiLightDataSetup (lightType 0): a unit ambient that reaches
-//   no surface directly. Its finalLighting is how the mode shades the ambient where no light falls, and
-//   becomes ambientTint (shadow colors, ramps, ignore-ambient, the color chain). The engine's AO carries
-//   the occlusion, so the formula sees occlusion 1 there.
-// Where the source reads the SH (wrapped, realistic, cloth), the ambient state stands in for it in
-// fragment() and it is zero in light(). -xlinka
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
+// engine lights ALBEDO * (ambient * AO + sum of DIFFUSE_LIGHT), with ALBEDO = baseColor * ambientTint.
+// each mode runs twice: light() per light, no SH, DIFFUSE_LIGHT += finalLighting / ambientTint.
+// fragment() on the ambient state: finalLighting becomes ambientTint, occlusion 1, engine AO carries it. -xlinka
 
 void PoiShadingGlobalMasks(inout PoiMods poiMods, in PoiLight poiLight)
 {
@@ -121,7 +114,7 @@ float Fd_Wrap(float NoL, float w)
 	return clamp((NoL + w) / pow(1.0 + w, 2.0), 0.0, 1.0);
 }
 
-// A lookup table: sampled at its top mip so the view-dependent coordinate picks no mip level.
+// LUT, sampled at mip 0 so the view-dependent coordinate can't pick a mip
 vec4 SampleDFG(float NoV, float perceptualRoughness)
 {
 	return poiTexLod(_ClothDFG, vec2(NoV, perceptualRoughness), 0.0);
@@ -168,7 +161,6 @@ vec3 Specular(float roughness, PoiLight poiLight, vec3 f0, vec3 normal, float cl
 	return (D * V) * F;
 }
 
-// The cloth map's metallic, roughness, reflectance and cloth mask, as PoiCalculateShading reads them.
 vec4 poiClothSurface(in PoiMesh poiMesh)
 {
 #if defined(PROP_CLOTHMETALLICSMOOTHNESSMAP)
@@ -187,9 +179,10 @@ vec4 poiClothSurface(in PoiMesh poiMesh)
 	return vec4(metallic, roughness, reflectance, clothmask);
 }
 
-// The cloth's reflection probe term (IndirectSpecular) becomes the engine's environment specular: FRAG
-// writes ROUGHNESS and SPECULAR from pbrOut (y, z) in cloth mode. The engine's 0.16 * SPECULAR^2 is the
-// source's dielectric f0; METALLIC stays 0 (the metallic scale is in ambientTint and the light shares).
+// cloth reflection probe term IndirectSpecular becomes godots environment specular, FRAG writes ROUGHNESS and
+// SPECULAR from pbrOut y, z in cloth mode
+// godots 0.16 * SPECULAR^2 = Poiyomis dielectric f0. METALLIC stays 0, the metallic scale lives in ambientTint and
+// the light shares
 void PoiClothReflectionOutputs(in PoiMesh poiMesh, inout vec4 pbrOut)
 {
 	vec4 cloth = poiClothSurface(poiMesh);
@@ -234,8 +227,8 @@ vec3 GreenWrapSHOpt(float fW) // optimised and normalized https://blog.selfshado
 	return r;
 }
 
-// ShadeSH9_wrapped's constant band weight: the engine's ambient carries its own directional terms, so
-// only the wrap's scale of L0 reaches the ambient.
+// ShadeSH9_wrapped constant band weight. godots ambient carries its own directional terms so only the wraps L0 scale
+// gets through to the ambient
 float poiWrappedSHScaleL0(float wrap)
 {
 	vec3 conv = mix(GreenWrapSH(wrap), GreenWrapSHOpt(wrap), _LightingWrappedNormalization);
@@ -245,7 +238,6 @@ float poiWrappedSHScaleL0(float wrap)
 #endif
 
 #if defined(POI_LIGHTING_SHADEMAP)
-// applyShadeMapping's color for the light map in poiLight; mainShadowMask is the source's.
 vec3 poiShadeMapColor(in PoiFragData poiFragData, in PoiMesh poiMesh, in PoiLight poiLight, out float mainShadowMask)
 {
 	float MainColorFeatherStep = _BaseColor_Step - _BaseShade_Feather;
@@ -265,8 +257,8 @@ vec3 poiShadeMapColor(in PoiFragData poiFragData, in PoiMesh poiMesh, in PoiLigh
 #endif
 	secondShadeMap = mix(secondShadeMap, firstShadeMap, _Use_1stAs2nd);
 
-	firstShadeMap.rgb *= _1st_ShadeColor.rgb * poiLight.occlusion; //* lighColor
-	secondShadeMap.rgb *= _2nd_ShadeColor.rgb * poiLight.occlusion; //* LightColor;
+	firstShadeMap.rgb *= _1st_ShadeColor.rgb * poiLight.occlusion;
+	secondShadeMap.rgb *= _2nd_ShadeColor.rgb * poiLight.occlusion;
 
 	float shadowMask = 1.0;
 	shadowMask *= _Use_1stShadeMapAlpha_As_ShadowMask != 0.0 ? (_1stShadeMapMask_Inverse != 0.0 ? (1.0 - firstShadeMap.a) : firstShadeMap.a) : 1.0;
@@ -291,14 +283,15 @@ vec3 poiShadeMapColor(in PoiFragData poiFragData, in PoiMesh poiMesh, in PoiLigh
 	return mix(poiFragData.baseColor.rgb, shadedColor, _ShadowStrength);
 }
 
-// The engine lights ALBEDO, the unshaded base: a shaded base reaches it as a ratio.
+// godot lights ALBEDO, the unshaded base, so a shaded base goes in as a ratio, bit shit
 vec3 poiShadeMapRatio(vec3 shadedColor, vec3 baseColor)
 {
 	return shadedColor / max(baseColor, vec3(1e-3));
 }
 
-// fragment(): the ambient state's shade tints the engine's ambient; baseColor stays unshaded, since every
-// light shades it again in PoiCalculateShading. In light() this does nothing for the same reason.
+// fragment(), the ambient states shade tints godots ambient. baseColor stays unshaded since every light shades it
+// again in PoiCalculateShading
+// no-op in light() for the same reason
 void applyShadeMapping(inout PoiFragData poiFragData, PoiMesh poiMesh, inout PoiLight poiLight)
 {
 	if (poiLight.lightType != 0)
@@ -313,8 +306,6 @@ void applyShadeMapping(inout PoiFragData poiFragData, PoiMesh poiMesh, inout Poi
 #endif
 
 #if defined(POI_LIGHTING_REALISTIC)
-// Unity's mobile BRDF (BRDF3). Its NHxRoughness lookup texture is the modified normalized Blinn-Phong
-// term it tabulates, evaluated here.
 struct PoiDirectLight
 {
 	vec3 color;
@@ -339,7 +330,7 @@ float poiNHxRoughness(float rlPow4, float perceptualRoughness)
 	return clamp(pow(nh, n) * normTerm, 0.0, LUT_RANGE) / LUT_RANGE;
 }
 
-// fragment(): the ambient state's unit SH (occlusion rides the engine's AO); light(): no SH.
+// fragment() = ambient states unit SH, occlusion rides godots AO. light() = no SH
 PoiIndirectLight CreateIndirectLight(in PoiMesh poiMesh, in PoiCam poiCam, in PoiLight poiLight)
 {
 	PoiIndirectLight indirectLight;
@@ -358,7 +349,7 @@ PoiIndirectLight CreateIndirectLight(in PoiMesh poiMesh, in PoiCam poiCam, in Po
 
 vec3 BRDF3_Direct(vec3 diffColor, vec3 specColor, float rlPow4, float smoothness)
 {
-	float LUT_RANGE = 16.0; // must match range in NHxRoughness() function in GeneratedTextures.cpp
+	float LUT_RANGE = 16.0; // must match the range the NHxRoughness LUT was generated with
 	float specular = poiNHxRoughness(rlPow4, 1.0 - smoothness) * LUT_RANGE;
 
 	return diffColor + specular * specColor;
@@ -376,7 +367,7 @@ vec4 POI_BRDF_PBS(vec3 diffColor, vec3 specColor, float oneMinusReflectivity, fl
 	vec3 reflDir = reflect(viewDir, normal);
 	// Vectorize Pow4 to save instructions
 	vec2 rlPow4AndFresnelTerm = Pow4(vec2(dot(reflDir, directLight.dir), 1.0 - nDotVSaturated));  // use R.L instead of N.H to save couple of instructions
-	float rlPow4 = rlPow4AndFresnelTerm.x; // power exponent must match kHorizontalWarpExp in NHxRoughness() function in GeneratedTextures.cpp
+	float rlPow4 = rlPow4AndFresnelTerm.x; // power exponent must match the warp exponent the NHxRoughness LUT was generated with
 	float fresnelTerm = rlPow4AndFresnelTerm.y;
 
 	float grazingTerm = clamp(smoothness + (1.0 - oneMinusReflectivity), 0.0, 1.0);
@@ -392,17 +383,16 @@ vec4 POI_BRDF_PBS(vec3 diffColor, vec3 specColor, float oneMinusReflectivity, fl
 
 float GetRemapMinValue(float scale, float offset)
 {
-	return clamp(-offset / scale, -0.01, 1.01); // Remap min
+	return clamp(-offset / scale, -0.01, 1.01);
 }
 
 float GetRemapMaxValue(float scale, float offset)
 {
-	return clamp((1.0 - offset) / scale, -0.01, 1.01); // Remap Max
+	return clamp((1.0 - offset) / scale, -0.01, 1.01);
 }
 
 #if defined(POI_SHADING)
-// See the file header for the two passes. The light's raw color (the source's unityLight.color) arrives in
-// rampedLightMap from the light data setup.
+// see the file header for the two passes. the lights raw color turns up in rampedLightMap from the light data setup
 void PoiCalculateShading(inout PoiLight poiLight, inout PoiFragData poiFragData, inout PoiMods poiMods, in PoiMesh poiMesh, in PoiCam poiCam)
 {
 	bool ambientPass = poiLight.lightType == 0;
@@ -484,7 +474,7 @@ void PoiCalculateShading(inout PoiLight poiLight, inout PoiFragData poiFragData,
 	{
 		rampUVs.y = (floor(poiMesh.uv[_ToonRampUVSelector].y * float(_ToonRampCount)) + 0.5) / float(_ToonRampCount);
 	}
-	// Top mip: the ramp's sharp steps would blur with a mip picked from the light map's slope.
+	// mip 0 cos the ramps sharp steps blur to shit with a mip picked from the light map slope
 	poiLight.rampedLightMap = mix(vec3(1.0), poiTexLod(_ToonRamp, rampUVs, 0.0).rgb, shadowStrength);
 	poiLight.finalLighting = mix(_LightingShadowColor * mix(ambientColor, poiLight.rampedLightMap * poiLight.directColor, ignoreAmbientColor) * poiLight.occlusion, poiLight.directColor, poiLight.rampedLightMap);
 #endif
@@ -498,7 +488,7 @@ void PoiCalculateShading(inout PoiLight poiLight, inout PoiFragData poiFragData,
 
 	vec4 lns = vec4(1.0, 1.0, 1.0, 1.0);
 
-	// This mode builds its own light map instead of ramping poiLight.lightMap
+	// This mode builds its own light map instead of applying a ramp to poiLight.lightMap.
 	float mlReceive = max(_ShadowReceive, max(_Shadow2ndReceive, _Shadow3rdReceive));
 	float mlCastDepth = mix(0.44, 0.15, mlReceive); // lower is lighter shadow
 	float mlCast = mix(1.0, exp2(-(1.0 - poiLight.attenShadows) * mlCastDepth), poiLight.attenStrength);
@@ -562,7 +552,7 @@ void PoiCalculateShading(inout PoiLight poiLight, inout PoiFragData poiFragData,
 	}
 	if (ambientPass)
 	{
-		// The ambient reaches no surface directly: no second set of bands from its direction.
+		// ambient reaches no surface directly, no second set of bands from its direction
 		lightMap = vec3(0.0);
 	}
 	if (_LightingMulitlayerNonLinear >= 0.5)
@@ -653,7 +643,7 @@ void PoiCalculateShading(inout PoiLight poiLight, inout PoiFragData poiFragData,
 
 #if defined(POI_LIGHTING_SHADEMAP)
 #if !defined(POI_PASS_OUTLINE)
-	// applyShadeMapping per light: the shade this light's light map gives the base.
+	// applyShadeMapping per light, the shade this light's light map gives the base
 	vec3 shadeMapRatio = vec3(1.0);
 	if (!ambientPass)
 	{
@@ -677,8 +667,8 @@ void PoiCalculateShading(inout PoiLight poiLight, inout PoiFragData poiFragData,
 #endif
 
 #if defined(POI_LIGHTING_REALISTIC)
-	// The ramp is the map mode term only - the cookie and the casted shadow ride on the light
-	// colour like every other mode, so _ShadowStrength scales the shading and nothing else.
+	// ramp is the map mode term only, cookie and cast shadow ride the light colour like every other mode
+	// so _ShadowStrength scales the shading and nothing else
 	float realisticLightMap = mix(1.0, clamp(poiLight.lightMapNoAttenuation, 0.0, 1.0), shadowStrength);
 
 	PoiDirectLight directLight;
@@ -729,12 +719,11 @@ void PoiCalculateShading(inout PoiLight poiLight, inout PoiFragData poiFragData,
 		vec3 indirectDiffuse = poiLight.indirectColor;
 		indirectDiffuse = max(vec3(0.0), indirectDiffuse);
 		indirectDiffuse = mix(indirectDiffuse, vec3(dot(indirectDiffuse, vec3(0.299, 0.587, 0.114))), poiLight.lightingMonochromatic);
-		// The reflection probe term is the engine's environment specular (PoiClothReflectionOutputs).
+		// reflection probe term is godots environment specular, see PoiClothReflectionOutputs
 		poiLight.finalLighting += indirectDiffuse * poiLight.occlusion;
 	}
 
-	// The source scales baseColor here; the engine lights ALBEDO, which keeps the unscaled base, so the
-	// scale also rides the share (and so the ambient tint).
+	// the engine lights ALBEDO which keeps the unscaled base, so the metallic scale rides the share too and so the ambient tint
 	poiLight.finalLighting *= (1.0 - metallic);
 	if (!ambientPass)
 	{
@@ -751,15 +740,15 @@ void PoiCalculateShading(inout PoiLight poiLight, inout PoiFragData poiFragData,
 	}
 	vec3 directColor = wrappedLightColor * clamp(RTWrapFunc(poiLight.nDotL, _LightingWrappedWrap, _LightingWrappedNormalization), 0.0, 1.0);
 	vec3 indirectColor = vec3(0.0);
-	// GetSHMaxL1: the SH at its brightest, the unit ambient in fragment().
+	// GetSHMaxL1 = the SH at its brightest, the unit ambient in fragment()
 	vec3 ShadeSH9Plus_2 = vec3(0.0);
 	if (poiLight.isAdditive == 0 && ambientPass)
 	{
 		indirectColor = vec3(poiWrappedSHScaleL0(_LightingWrappedWrap)) * poiLight.occlusion;
 		ShadeSH9Plus_2 = vec3(1.0);
 	}
-	directColor = mix(directColor, vec3(dot(directColor, vec3(0.299, 0.587, 0.114))), poiLight.lightingMonochromatic); // Duplicated from Lightdata due to recreating the light colour
-	indirectColor = mix(indirectColor, vec3(dot(indirectColor, vec3(0.299, 0.587, 0.114))), poiLight.lightingMonochromatic); // Ditto^
+	directColor = mix(directColor, vec3(dot(directColor, vec3(0.299, 0.587, 0.114))), poiLight.lightingMonochromatic); // Reapply monochrome after rebuilding the light colors.
+	indirectColor = mix(indirectColor, vec3(dot(indirectColor, vec3(0.299, 0.587, 0.114))), poiLight.lightingMonochromatic); 
 
 	float bw_topDirectLighting_2 = dot(wrappedLightColor, GREYSCALE_VECTOR);
 	float bw_directLighting = dot(directColor, GREYSCALE_VECTOR);
@@ -769,7 +758,7 @@ void PoiCalculateShading(inout PoiLight poiLight, inout PoiFragData poiFragData,
 	poiLight.lightMap = poiSmoothstepFromZero(bw_topIndirectLighting + bw_topDirectLighting_2, bw_indirectLighting + bw_directLighting) * min(poiLight.detailShadow, poiLight.attenShadowsStrength);
 	if (ambientPass)
 	{
-		// As in every mode, the ambient is shaded the way the source shades it where the light does not reach.
+		// ambient shades as if the light doesn't reach
 		poiLight.lightMap = 0.0;
 	}
 	poiLight.rampedLightMap = vec3(clamp((poiLight.lightMap - (1.0 - _LightingGradientEnd)) / clamp((1.0 - _LightingGradientStart) - (1.0 - _LightingGradientEnd) + 0.001, 0.0, 1.0), 0.0, 1.0));
@@ -788,7 +777,6 @@ void PoiCalculateShading(inout PoiLight poiLight, inout PoiFragData poiFragData,
 #if defined(POI_LIGHTING_SKIN)
 	poiLight.rampedLightMap = vec3(poiLight.nDotLSaturated);
 
-	// Scattering mask.
 #if defined(PROP_SKINTHICKNESSMAP)
 	float subsurface = 1.0 - poiTexPan(_SkinThicknessMap, poiUV(poiMesh.uv[int(_SkinThicknessMapUV)], _SkinThicknessMap_ST), _SkinThicknessMapPan).r;
 #else
@@ -855,10 +843,8 @@ void PoiCalculateShading(inout PoiLight poiLight, inout PoiFragData poiFragData,
 	}
 }
 
-// The source caps the main light's colors (and the SH) at _LightingCap and limits each add pass light on
-// its own. Directional lights reach light() before omni and spot lights, so capping the running total
-// after each directional light caps the main lights together and leaves the others alone. The realistic
-// mode lights with the raw light color and is not capped. Call after DIFFUSE_LIGHT += finalLighting / tint.
+// directional hits light() before omni and spot so capping the running total caps main lights together
+// realistic mode isnt capped. call after DIFFUSE_LIGHT += finalLighting / tint ffs
 vec3 PoiLightingCapDiffuse(vec3 diffuseLight, in PoiLight poiLight)
 {
 #if !defined(POI_LIGHTING_REALISTIC)

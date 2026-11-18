@@ -1,13 +1,13 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
-// Matcaps 0-3. fragment() has no light, so applyMatcap blends under a stand-in light
-// (poiSurfaceBaseLight). applyMatcapLight runs the same blend under each real light and under the stand-in
-// and adds the difference to that light's share: light color mix, light mask, the light UV mode and
-// Add To Light then follow every light the way the source's per-light passes do.
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
+// fragment() has no light: applyMatcap blends under stand-in poiSurfaceBaseLight.
+// applyMatcapLight runs it under each real light and the stand-in, adds the difference to that light's share
 
 #if defined(POI_MATCAP_0) || defined(POI_MATCAP_1) || defined(POI_MATCAP_2) || defined(POI_MATCAP_3)
 #if !defined(POI_SURFACE_LIGHT_HELPERS)
 #define POI_SURFACE_LIGHT_HELPERS
-// False where the source shades in one go with the light it already has: shading off, unlit outline.
+// false where shading runs in one go with the light at hand, so shading off or unlit outline
 bool poiSurfaceLightDeferred()
 {
 #if !defined(POI_SHADING)
@@ -20,7 +20,7 @@ bool poiSurfaceLightDeferred()
 #endif
 }
 
-// The light fragment() blends under: untinted, from straight above, reaching nothing.
+// stand-in light that fragment() blends under, untinted, from straight above and reaching nothing
 PoiLight poiSurfaceBaseLight(in PoiLight poiLight)
 {
 	PoiLight r = poiLight;
@@ -58,8 +58,8 @@ void blendMatcap(inout PoiLight poiLight, inout PoiFragData poiFragData, in PoiM
 	poiFragData.emission += matcapColor.rgb * emissionStrength * matcapAlpha;
 }
 
-// World axes and cross products below are those of the source's left-handed world as it lands here
-// (x mirrored), so the UVs match the source's.
+// world axes and cross products below are left-handed as they land here, x mirrored, so matcap UVs stay as authored,
+// bloody handedness
 void getMatcapUV(inout vec2 matcapUV, out vec2 matcapMaskUV, in vec2 matcapPan, in float matcapUVMode, in float matcapUVToBlend, in vec2 matCapBlendUV, in float matcapRotation, in float matcapBorder, in vec3 normal, in PoiCam poiCam, in PoiLight poiLight, in PoiMesh poiMesh, in float matcapNormalStrength, in float matcapVRParallaxStrength)
 {
 	vec2 uvPan = matcapPan * POI_TIME.x;
@@ -94,7 +94,6 @@ void getMatcapUV(inout vec2 matcapUV, out vec2 matcapMaskUV, in vec2 matcapPan, 
 			matcapUV = uv * matcapBorder + 0.5;
 			break;
 		}
-		// Gradient
 		case 3:
 		{
 			matcapUV = vec2(1.0 - abs(dot(normal, matcapViewDir)));
@@ -102,7 +101,6 @@ void getMatcapUV(inout vec2 matcapUV, out vec2 matcapMaskUV, in vec2 matcapPan, 
 		}
 		case 4:
 		{
-			// A solution to top pinch would be so awesome
 
 			vec3 worldUp = vec3(0.0, 1.0, 0.0);
 			vec3 tangent = normalize(cross(worldUp, normal));
@@ -128,7 +126,6 @@ void getMatcapUV(inout vec2 matcapUV, out vec2 matcapMaskUV, in vec2 matcapPan, 
 	}
 }
 
-// The source's applyMatcap, reading the light it is given.
 void poiMatcapApply(inout PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh poiMesh, inout PoiLight poiLight, in PoiMods poiMods)
 {
 	bool sceneHasReflections = SceneHasReflections();
@@ -148,7 +145,7 @@ void poiMatcapApply(inout PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh 
 	vec2 matcapMaskUV = vec2(0.0);
 	float matcapIntensity = 0.0;
 
-	// Matcap 1
+	
 #if defined(POI_MATCAP_0)
 	if (!(_MatcapHideWithReflProbe >= 0.5 && sceneHasReflections) && (!isOutlinePass || _MatcapShowInOutline >= 0.5))
 	{
@@ -220,16 +217,16 @@ void poiMatcapApply(inout PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh 
 		if (float(_MatcapApplyToAlphaEnabled) >= 0.5)
 		{
 			float matcapAlphaApplyValue = dot(matcap.rgb, vec3(0.299, 0.587, 0.114)); // Greyscale
-			if (_MatcapApplyToAlphaSourceBlend == 1) // Max
+			if (_MatcapApplyToAlphaSourceBlend == 1)
 			{
 				matcapAlphaApplyValue = poiMax(matcap.rgb);
 			}
-			if (_MatcapApplyToAlphaBlendType == 0) // Add
+			if (_MatcapApplyToAlphaBlendType == 0)
 			{
 				poiFragData.alpha += mix(0.0, matcapAlphaApplyValue, _MatcapApplyToAlphaBlending);
 				poiFragData.alpha = clamp(poiFragData.alpha, 0.0, 1.0);
 			}
-			else if (_MatcapApplyToAlphaBlendType == 1) // Multiply
+			else if (_MatcapApplyToAlphaBlendType == 1)
 			{
 				poiFragData.alpha *= mix(1.0, matcapAlphaApplyValue, _MatcapApplyToAlphaBlending);
 			}
@@ -238,7 +235,7 @@ void poiMatcapApply(inout PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh 
 		blendMatcap(poiLight, poiFragData, poiMods, _MatcapAdd, _MatcapAddToLight, _MatcapMultiply, _MatcapReplace, _MatcapMixed, _MatcapScreen, matcap, matcapMask, _MatcapEmissionStrength, _MatcapLightMask, uint(_MatcapMaskGlobalMask), _MatcapMaskGlobalMaskBlendType);
 	}
 #endif
-	// Matcap 2
+	
 #if defined(POI_MATCAP_1)
 	if (!(_Matcap2HideWithReflProbe >= 0.5 && sceneHasReflections) && (!isOutlinePass || _Matcap2ShowInOutline >= 0.5))
 	{
@@ -309,16 +306,16 @@ void poiMatcapApply(inout PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh 
 		if (float(_Matcap2ApplyToAlphaEnabled) >= 0.5)
 		{
 			float matcap2AlphaApplyValue = dot(matcap2.rgb, vec3(0.299, 0.587, 0.114)); // Greyscale
-			if (_Matcap2ApplyToAlphaSourceBlend == 1) // Max
+			if (_Matcap2ApplyToAlphaSourceBlend == 1)
 			{
 				matcap2AlphaApplyValue = poiMax(matcap2.rgb);
 			}
-			if (_Matcap2ApplyToAlphaBlendType == 0) // Add
+			if (_Matcap2ApplyToAlphaBlendType == 0)
 			{
 				poiFragData.alpha += mix(0.0, matcap2AlphaApplyValue, _Matcap2ApplyToAlphaBlending);
 				poiFragData.alpha = clamp(poiFragData.alpha, 0.0, 1.0);
 			}
-			else if (_Matcap2ApplyToAlphaBlendType == 1) // Multiply
+			else if (_Matcap2ApplyToAlphaBlendType == 1)
 			{
 				poiFragData.alpha *= mix(1.0, matcap2AlphaApplyValue, _Matcap2ApplyToAlphaBlending);
 			}
@@ -327,7 +324,7 @@ void poiMatcapApply(inout PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh 
 		blendMatcap(poiLight, poiFragData, poiMods, _Matcap2Add, _Matcap2AddToLight, _Matcap2Multiply, _Matcap2Replace, _Matcap2Mixed, _Matcap2Screen, matcap2, matcap2Mask, _Matcap2EmissionStrength, _Matcap2LightMask, uint(_Matcap2MaskGlobalMask), _Matcap2MaskGlobalMaskBlendType);
 	}
 #endif
-	// Matcap 3
+	
 #if defined(POI_MATCAP_2)
 	if (!(_Matcap3HideWithReflProbe >= 0.5 && sceneHasReflections) && (!isOutlinePass || _Matcap3ShowInOutline >= 0.5))
 	{
@@ -398,16 +395,16 @@ void poiMatcapApply(inout PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh 
 		if (float(_Matcap3ApplyToAlphaEnabled) >= 0.5)
 		{
 			float matcap3AlphaApplyValue = dot(matcap3.rgb, vec3(0.299, 0.587, 0.114)); // Greyscale
-			if (_Matcap3ApplyToAlphaSourceBlend == 1) // Max
+			if (_Matcap3ApplyToAlphaSourceBlend == 1)
 			{
 				matcap3AlphaApplyValue = poiMax(matcap3.rgb);
 			}
-			if (_Matcap3ApplyToAlphaBlendType == 0) // Add
+			if (_Matcap3ApplyToAlphaBlendType == 0)
 			{
 				poiFragData.alpha += mix(0.0, matcap3AlphaApplyValue, _Matcap3ApplyToAlphaBlending);
 				poiFragData.alpha = clamp(poiFragData.alpha, 0.0, 1.0);
 			}
-			else if (_Matcap3ApplyToAlphaBlendType == 1) // Multiply
+			else if (_Matcap3ApplyToAlphaBlendType == 1)
 			{
 				poiFragData.alpha *= mix(1.0, matcap3AlphaApplyValue, _Matcap3ApplyToAlphaBlending);
 			}
@@ -416,7 +413,7 @@ void poiMatcapApply(inout PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh 
 		blendMatcap(poiLight, poiFragData, poiMods, _Matcap3Add, _Matcap3AddToLight, _Matcap3Multiply, _Matcap3Replace, _Matcap3Mixed, _Matcap3Screen, matcap3, matcap3Mask, _Matcap3EmissionStrength, _Matcap3LightMask, uint(_Matcap3MaskGlobalMask), _Matcap3MaskGlobalMaskBlendType);
 	}
 #endif
-	// Matcap 4
+	
 #if defined(POI_MATCAP_3)
 	if (!(_Matcap4HideWithReflProbe >= 0.5 && sceneHasReflections) && (!isOutlinePass || _Matcap4ShowInOutline >= 0.5))
 	{
@@ -487,16 +484,16 @@ void poiMatcapApply(inout PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh 
 		if (float(_Matcap4ApplyToAlphaEnabled) >= 0.5)
 		{
 			float matcap4AlphaApplyValue = dot(matcap4.rgb, vec3(0.299, 0.587, 0.114)); // Greyscale
-			if (_Matcap4ApplyToAlphaSourceBlend == 1) // Max
+			if (_Matcap4ApplyToAlphaSourceBlend == 1)
 			{
 				matcap4AlphaApplyValue = poiMax(matcap4.rgb);
 			}
-			if (_Matcap4ApplyToAlphaBlendType == 0) // Add
+			if (_Matcap4ApplyToAlphaBlendType == 0)
 			{
 				poiFragData.alpha += mix(0.0, matcap4AlphaApplyValue, _Matcap4ApplyToAlphaBlending);
 				poiFragData.alpha = clamp(poiFragData.alpha, 0.0, 1.0);
 			}
-			else if (_Matcap4ApplyToAlphaBlendType == 1) // Multiply
+			else if (_Matcap4ApplyToAlphaBlendType == 1)
 			{
 				poiFragData.alpha *= mix(1.0, matcap4AlphaApplyValue, _Matcap4ApplyToAlphaBlending);
 			}
@@ -522,9 +519,7 @@ void applyMatcap(inout PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh poi
 	}
 }
 
-// Per light: the blend's difference to the stand-in light lands in this light's share, and Add To Light
-// plus the emission difference ride the main-light path only (directional lights), as the source's add
-// pass leaves them out.
+// per light. Add To Light and the emission difference only ride the main directional light path
 #if defined(POI_MATCAP_READS_LIGHT)
 #define POI_HAS_LIGHT_HOOK_MATCAP
 #endif

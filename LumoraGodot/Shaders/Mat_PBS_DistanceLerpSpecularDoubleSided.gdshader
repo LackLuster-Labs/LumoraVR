@@ -1,5 +1,5 @@
 shader_type spatial;
-// Distance lerp PBS, specular workflow, both sides drawn. Opaque: writes no ALPHA, stays in the opaque pass.
+// opaque, never write ALPHA here or it leaves the opaque pass
 render_mode blend_mix, cull_disabled;
 
 #define PBS_SPECULAR

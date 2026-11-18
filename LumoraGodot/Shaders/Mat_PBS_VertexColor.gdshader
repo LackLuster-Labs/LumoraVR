@@ -1,7 +1,5 @@
 shader_type spatial;
-// Opaque variant. Nothing here writes ALPHA, so Godot keeps the material in the opaque pass and it
-// sorts and depth-writes like any other solid surface. Mat_PBS_VertexColorTransparent is the same
-// body plus the vertex alpha; the hook picks between the two on UseVertexAlpha. -xlinka
+// Opaque variant must not write ALPHA; UseVertexAlpha selects the transparent variant.
 render_mode blend_mix, cull_back;
 
 uniform vec4 albedo_color : source_color = vec4(1.0);
@@ -14,8 +12,7 @@ uniform sampler2D normal_map : hint_normal, filter_linear_mipmap_anisotropic, re
 uniform bool use_normal_map = false;
 uniform float normal_scale : hint_range(0.0, 4.0) = 1.0;
 
-// G = roughness, B = metallic, matching the glTF packing the rest of the engine assumes. A plain
-// greyscale map also works because its channels are equal.
+// glTF packing: green=roughness, blue=metallic. One packed map can serve both slots.
 uniform sampler2D metallic_map : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool use_metallic_map = false;
 uniform float metallic : hint_range(0.0, 1.0) = 0.0;
@@ -47,6 +44,7 @@ void fragment() {
 
 	if (use_normal_map) {
 		vec3 tn = texture(normal_map, UV).xyz * 2.0 - 1.0;
+		tn.z = sqrt(max(1.0 - dot(tn.xy, tn.xy), 0.0));
 		tn.xy *= normal_scale;
 		NORMAL = normalize(TANGENT * tn.x + BINORMAL * tn.y + NORMAL * tn.z);
 	}

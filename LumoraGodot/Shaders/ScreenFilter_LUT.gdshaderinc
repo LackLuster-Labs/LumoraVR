@@ -1,14 +1,6 @@
-// Colour grade of whatever is behind the surface through a lookup table, and optionally a second
-// table blended in by lut_lerp.
-//
-// THE TABLE IS A 2D STRIP: N slices of N by N laid side by side, N*N wide and N tall, red across a
-// slice, green down it, blue picking the slice. The engine has no 3D textures, so a cube LUT arrives
-// in the strip layout Godot's own colour correction takes, and blue is blended between the two nearest
-// slices by hand.
-//
-// use_srgb reads the table with gamma-encoded coordinates and decodes what it returns, which is how
-// a grade authored on an image is meant to be applied to a linear scene. Off, the table maps linear
-// to linear. A table that is not there passes the colour through. -xlinka
+// THE TABLE IS A 2D STRIP, N slices of N by N side by side. red across, green down, blue picks the slice
+// no 3D textures, ffs, so blue is blended between the two nearest slices by hand
+// use_srgb = gamma-encoded coordinates, decoded result. off, the table maps linear to linear -xlinka
 
 #include "res://Shaders/ScreenFilter_Raster.gdshaderinc"
 
@@ -28,7 +20,7 @@ vec3 srgb_to_linear(vec3 c) {
 	return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
 }
 
-// Texel-centred coordinates of colour c in a strip whose height is n, one per neighbouring slice.
+// texel-centred coords of colour c in a strip of height n, one per neighbouring slice
 vec4 strip_coords(vec3 c, vec2 size) {
 	float n = size.y;
 	float slice = c.b * (n - 1.0);

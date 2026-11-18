@@ -1,19 +1,5 @@
-// Unlit, two looks blended by how far the surface is from a point: near_texture times near_color inside
-// lerp_distance of lerp_point, far_texture times far_color beyond it, crossing over a band transition_range
-// wide. The point is in world space, or in the mesh's own space with local_space. A texture left unset reads as
-// white.
-//
-// The crossover ratio is (distance past the edge) / band + band / 2, which starts the far look slightly inside
-// the edge. That is the curve a package's content was authored against, so it is kept.
-//
-// Mat_UnlitDistanceLerp is the opaque file; every other state is source the material writes over this body
-// (SpecialMaterialSource). Defines a variant sets before including:
-//   TRANSPARENT_PASS  writes ALPHA
-//   BLEND_ADDITIVE    adds the colour whatever its alpha
-//   ALPHA_CUTOUT      discards under alpha_cutoff
-//   ZTEST_NEVER       draws nothing
-//   DEPTH_OFFSET      writes a biased depth, see DepthOffset.gdshaderinc
-// -xlinka
+// crossover (past edge / band + band / 2) starts far look inside the edge cos package content is authored to it
+// variant defines before including = TRANSPARENT_PASS, BLEND_ADDITIVE, ALPHA_CUTOUT, ZTEST_NEVER, DEPTH_OFFSET -xlinka
 
 #ifdef DEPTH_OFFSET
 #include "res://Shaders/DepthOffset.gdshaderinc"
@@ -48,7 +34,7 @@ void fragment() {
 #ifdef ZTEST_NEVER
 	discard;
 #endif
-	// A zero band is a hard step at the edge, which a division by zero saturating would have given.
+	// zero band = hard step at the edge, same as a saturating divide by zero would give
 	float band = abs(transition_range) < 1e-6 ? 1e-6 : transition_range;
 	float past_edge = distance(lerp_position, lerp_point) - lerp_distance;
 	float t = clamp(past_edge / band + band * 0.5, 0.0, 1.0);

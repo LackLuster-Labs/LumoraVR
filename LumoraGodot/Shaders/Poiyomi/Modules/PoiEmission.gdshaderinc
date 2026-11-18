@@ -1,10 +1,8 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
-// Emission, rim lighting and glitter read Poiyomi's main light while they build the base color and the
-// emission. fragment() has no light, so their light-dependent terms are evaluated there with
-// poiGlowUnlitLight (the light behind the surface and black, i.e. full shadow), and each module's light
-// hook evaluates them again per light, with the light and with that same unlit state, and adds the
-// difference: the base color change lit by this light, and the emission change for directional lights
-// (Poiyomi's add pass drops emission and unlit adds). -xlinka
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
+// fragment() has no light: light terms run with poiGlowUnlitLight (behind the surface, black, full shadow).
+// each light hook reruns them and adds the difference: base color change lit, emission change directional only. -xlinka
 
 PoiLight poiGlowUnlitLight(in PoiLight poiLight, in PoiMesh poiMesh, in PoiCam poiCam)
 {
@@ -27,9 +25,9 @@ PoiLight poiGlowUnlitLight(in PoiLight poiLight, in PoiMesh poiMesh, in PoiCam p
 	return unlit;
 }
 
-// litDelta: base color change, lit by this light. unlitDelta: emission and unlit add change, main
-// (directional) light only. Unlit shading lights nothing per light (finalLighting is 1 there), so only
-// the main light's share applies.
+// litDelta = base color change lit by this light. unlitDelta = emission and unlit add change, main directional light
+// only
+// unlit shading lights nothing per light, finalLighting is 1, so only the main lights share applies
 void poiGlowAddLightShare(inout PoiLight poiLight, vec3 litDelta, vec3 unlitDelta)
 {
 	bool unlitShading = false;
@@ -88,9 +86,6 @@ float calculateBlinkingEmission(in float blinkMin, in float blinkMax, in float b
 	return sin((POI_TIME.y + offset) * blinkVelocity) * amplitude + base;
 }
 
-// The light-dependent end of applyEmission: fluorescence, hue shift (after it, as Poiyomi orders them)
-// and glow in the dark. Color and strength apart, so the light hook can keep a color that does not
-// depend on the light. -xlinka
 vec3 poiEmissionFinishColor(vec3 emissionColor, in PoiLight poiLight, float fluorescence, float hueShiftEnabled, float hueShiftAmount, float hueShiftSpeed, float hueShiftColorSpace, float hueSelectOrShift, float saturation)
 {
 	vec3 inverseLighting = clamp((1.0 - poiLight.directColor) * sqrt(poiLight.directColor), 0.0, 1.0);
@@ -118,7 +113,7 @@ vec3 poiEmissionFinish(vec3 emissionColor, float emissionStrength, in PoiLight p
 #endif
 
 #if defined(POI_EMISSION_0)
-// applyEmission's light-free part: the color before fluorescence and the strength before glow in the dark.
+// light-free part of applyEmission, color before fluorescence and strength before glow in the dark
 void poiEmissionInputs(in PoiFragData poiFragData, in PoiMesh poiMesh, in PoiLight poiLight, in PoiMods poiMods, out vec3 emissionColor0, out float emissionStrength0)
 {
 	float emissionAlpha = _EmissionColor.a;
@@ -547,9 +542,10 @@ vec3 applyEmission__3(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiL
 #endif
 
 #if defined(POI_EMISSION_0) || defined(POI_EMISSION_1) || defined(POI_EMISSION_2) || defined(POI_EMISSION_3)
-// Glow in the dark and fluorescence follow Poiyomi's main light: directional lights only. The base color
-// replace is redone with the lit emission. Slots without a light-dependent term still enter the replace sum.
-// Without fluorescence the color is the same lit and unlit, so its hue shift runs once. -xlinka
+// glow in the dark and fluorescence follow the Poiyomi main light, directional only
+// base color replace gets redone with the lit emission, slots with no light-dependent term still go in the replace
+// sum
+// no fluorescence means the color is the same lit and unlit so its hue shift runs once -xlinka
 #if defined(POI_EMISSION_READS_LIGHT)
 #define POI_HAS_LIGHT_HOOK_EMISSION
 #endif

@@ -33,11 +33,7 @@ void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
-// The ripple rings under each bubble used to be evaluated here: a loop over every bubble in every
-// pixel of the floor, which on a standalone headset was most of the frame. They are now one quad
-// per bubble inside the BubbleFieldMesh, drawn by LocalHomeRising.gdshader, so the floor only pays
-// for its own wave lines and edge. The blob_* uniforms stay declared so the material component
-// can keep writing them. - xlinka
+// blob_* uniforms stay declared so the material component can keep writing them - xlinka
 
 float mesh_edge(vec2 local_p) {
 	vec2 normalized = local_p / max(volume_extents, vec2(0.001));
