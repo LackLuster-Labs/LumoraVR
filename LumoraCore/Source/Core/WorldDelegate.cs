@@ -5,9 +5,6 @@ using System;
 
 namespace Lumora.Core;
 
-/// <summary>
-/// Identifies a delegate by target RefID, method name, and optional static type.
-/// </summary>
 public readonly struct WorldDelegate
 {
     public readonly RefID Target;

@@ -1,0 +1,314 @@
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+
+using System;
+using System.Runtime;
+using System.Threading;
+
+namespace Lumora.Core;
+
+// collect young allocations between frames to limit copying pauses during large loads - xlinka
+public static class GcPacer
+{
+    public const long BudgetBytes = 4L * 1024 * 1024;
+
+    public const long SteadyBudgetBytes = 16L * 1024 * 1024;
+
+    private static long _allocatedAt = -1;
+    private static int _youngSeen = -1;
+
+    // ONE COLLECTION THAT GIVES MEMORY BACK, ONCE A WORLD HAS ARRIVED. -xlinka
+    private const long QuietMs = 1500;
+
+    private static int _arrivalPending;
+    private static long _arrivalAllocatedAt;
+    private static long _quietSince = -1;
+
+    private static long ArrivalWorthSettling => Engine.UseConstrainedResources ? 128L << 20 : 512L << 20;
+
+    public static void WorldArriving()
+    {
+        if (Interlocked.Exchange(ref _arrivalPending, 1) == 0)
+            Volatile.Write(ref _arrivalAllocatedAt, GC.GetTotalAllocatedBytes(false));
+        Volatile.Write(ref _quietSince, -1);
+    }
+
+    private static void SettleAfterArrival()
+    {
+        var manager = Engine.Current?.WorldManager;
+        if (Assets.Asset.LoadingCount > 0 || (manager != null && manager.AnyWorldLoading()))
+        {
+            _quietSince = -1;
+            return;
+        }
+        long now = Environment.TickCount64;
+        if (_quietSince < 0)
+        {
+            _quietSince = now;
+            return;
+        }
+        if (now - _quietSince < QuietMs)
+            return;
+
+        Volatile.Write(ref _arrivalPending, 0);
+        _quietSince = -1;
+        if (GC.GetTotalAllocatedBytes(false) - Volatile.Read(ref _arrivalAllocatedAt) < ArrivalWorthSettling)
+            return;
+        var info = GC.GetGCMemoryInfo();
+
+        // background because a compacting pass stops the frame for a fucking 400 ms on a crowds heap at every avatar import -xlinka
+        StartLooking();
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        GC.Collect(2, GCCollectionMode.Forced, blocking: false, compacting: false);
+        long ms = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000 / System.Diagnostics.Stopwatch.Frequency;
+        Logging.Logger.Log($"GcPacer: a world arrived; a background collection started in {ms} ms ({info.TotalCommittedBytes >> 20} MB held)");
+    }
+
+    // freed objects can leave committed regions behind
+    // request spaced background collections while idle rather than a long compacting pause - xlinka
+    private const long GiveBackAfterCloseMs = 7000;
+    private const long GiveBackWaitMs = 10000;
+    private const long GiveBackSpacingMs = 60000;
+    private const long GiveBackStepMs = 2000;
+    private const int GiveBackSteps = 16;
+
+    private static long GiveBackWorth => Engine.UseConstrainedResources ? 256L << 20 : 1024L << 20;
+
+    // spare under this is what a running heap keeps anyway, more steps would only cost collections
+    private static long GiveBackDone => Engine.UseConstrainedResources ? 64L << 20 : 128L << 20;
+
+    private enum GiveBack
+    {
+        None,
+        WorldClosed,
+        Collecting,
+        Stepping,
+    }
+
+    private static int _stepsLeft;
+    private static long _nextStepAt;
+    private static long _stepsFrom;
+
+    // each pass is a full background collection, stops of a few ms on a small heap and of 660 ms each on a 7 GB one.
+    // a pass waits for the one before it to finish, and two passes in a row that hand nothing back end the steps
+    // -xlinka
+    private const long StepGainBytes = 32L << 20;
+    private static long _stepIndex = -1;
+    private static int _stepFull;
+    private static long _stepCommitted;
+    private static int _flatPasses;
+
+    private static int _giveBack;
+    private static long _giveBackDue;
+    private static long _giveBackSeen;
+    private static long _gaveBackAt = -GiveBackSpacingMs;
+
+    // past the time a released asset lingers, until then it's still in use
+    public static void WorldClosed()
+    {
+        Volatile.Write(ref _giveBackDue, Environment.TickCount64 + GiveBackAfterCloseMs);
+        Volatile.Write(ref _giveBack, (int)GiveBack.WorldClosed);
+    }
+
+    private static void StartLooking()
+    {
+        _giveBackSeen = GC.GetGCMemoryInfo(GCKind.Background).Index;
+        _giveBackDue = Environment.TickCount64 + GiveBackWaitMs;
+        Volatile.Write(ref _giveBack, (int)GiveBack.Collecting);
+    }
+
+    private static void GiveBackWhenDue(GiveBack stage)
+    {
+        var manager = Engine.Current?.WorldManager;
+        if (Assets.Asset.LoadingCount > 0 || (manager != null && manager.AnyWorldLoading()))
+            return;
+        long now = Environment.TickCount64;
+        if (stage == GiveBack.WorldClosed)
+        {
+            if (now < Volatile.Read(ref _giveBackDue))
+                return;
+            StartLooking();
+            GC.Collect(2, GCCollectionMode.Forced, blocking: false, compacting: false);
+            return;
+        }
+        if (stage == GiveBack.Stepping)
+        {
+            StepGiveBack(now);
+            return;
+        }
+        // only the started collection's info shows what's free, the last young one can't
+        if (GC.GetGCMemoryInfo(GCKind.Background).Index == _giveBackSeen && now < _giveBackDue)
+            return;
+        Volatile.Write(ref _giveBack, (int)GiveBack.None);
+
+        var info = GC.GetGCMemoryInfo();
+        long inUse = info.HeapSizeBytes - info.FragmentedBytes;
+        long spare = info.TotalCommittedBytes - inUse;
+        if (spare < GiveBackWorth || now - _gaveBackAt < GiveBackSpacingMs)
+            return;
+        if (NoBackgroundCollection)
+        {
+            // no background collection there so every step would stop the game, one pass it is. the stop grows with what it
+            // moves so only when it gets at least twice the live heap back -xlinka
+            if (spare < 2 * inUse)
+                return;
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            long ms = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000 / System.Diagnostics.Stopwatch.Frequency;
+            _gaveBackAt = Environment.TickCount64;
+            var after = GC.GetGCMemoryInfo();
+            Logging.Logger.Log($"GcPacer: gave memory back in {ms} ms: committed {info.TotalCommittedBytes >> 20} MB -> {after.TotalCommittedBytes >> 20} MB, {inUse >> 20} MB in use");
+            return;
+        }
+        _gaveBackAt = now;
+        _stepsLeft = GiveBackSteps;
+        _nextStepAt = now + GiveBackStepMs;
+        _stepsFrom = info.TotalCommittedBytes;
+        _stepIndex = -1;
+        _stepCommitted = info.TotalCommittedBytes;
+        _flatPasses = 0;
+        Volatile.Write(ref _giveBack, (int)GiveBack.Stepping);
+    }
+
+    private static void StepGiveBack(long now)
+    {
+        if (now < _nextStepAt)
+            return;
+        // the last pass still running, stacking another on it only makes the stops longer
+        if (_stepIndex >= 0 && GC.GetGCMemoryInfo(GCKind.Background).Index == _stepIndex && GC.CollectionCount(2) == _stepFull)
+        {
+            _nextStepAt = now + GiveBackStepMs;
+            return;
+        }
+        var info = GC.GetGCMemoryInfo();
+        long spare = info.TotalCommittedBytes - (info.HeapSizeBytes - info.FragmentedBytes);
+        if (_stepIndex >= 0)
+            _flatPasses = _stepCommitted - info.TotalCommittedBytes >= StepGainBytes ? 0 : _flatPasses + 1;
+        _stepCommitted = info.TotalCommittedBytes;
+        if (spare < GiveBackDone || _stepsLeft <= 0 || _flatPasses >= 2 || NearMemoryLimit())
+        {
+            Volatile.Write(ref _giveBack, (int)GiveBack.None);
+            Logging.Logger.Log($"GcPacer: gave memory back in {GiveBackSteps - _stepsLeft} background passes: committed {_stepsFrom >> 20} MB -> {info.TotalCommittedBytes >> 20} MB, {(info.HeapSizeBytes - info.FragmentedBytes) >> 20} MB in use");
+            return;
+        }
+        _stepsLeft--;
+        _nextStepAt = now + GiveBackStepMs;
+        _stepIndex = GC.GetGCMemoryInfo(GCKind.Background).Index;
+        _stepFull = GC.CollectionCount(2);
+        // on the pacer's thread like a sweep, the frame only eats the collection's two short pauses
+        Volatile.Write(ref _sweepDue, 1);
+        RequestYoungCollection();
+    }
+
+    public static void EndFrame()
+    {
+        // only a world or an import arms the settle. arming on every picture and mesh load would start a full
+        // collection
+        // plus its give-back passes in every quiet spell after one -xlinka
+        bool loading = Assets.Asset.LoadingCount > 0;
+        if (Volatile.Read(ref _arrivalPending) != 0)
+            SettleAfterArrival();
+        SweepWhileLoading(loading);
+        var giveBack = (GiveBack)Volatile.Read(ref _giveBack);
+        if (giveBack != GiveBack.None)
+            GiveBackWhenDue(giveBack);
+
+        long allocated = GC.GetTotalAllocatedBytes(false);
+        int young = GC.CollectionCount(0);
+        // first frame or the runtime collected on its own since the last check, count from here
+        if (_allocatedAt < 0 || young != _youngSeen)
+        {
+            if (_allocatedAt < 0)
+                KeepFullCollectionsInBackground();
+            _allocatedAt = allocated;
+            _youngSeen = young;
+            return;
+        }
+        long budget = Volatile.Read(ref _arrivalPending) != 0 || Assets.Asset.LoadingCount > 0 ? BudgetBytes : SteadyBudgetBytes;
+        if (allocated - _allocatedAt < budget)
+            return;
+        // a young collection can escalate to full so wait for it on a worker rather than the frame thread - xlinka
+        _allocatedAt = allocated;
+        if (NearMemoryLimit())
+            return;
+        RequestYoungCollection();
+    }
+
+    // NO FULL COLLECTION THAT STOPS THE GAME, UNLESS MEMORY IS RUNNING OUT. -xlinka
+    private static void KeepFullCollectionsInBackground()
+    {
+        try
+        {
+            if (GCSettings.LatencyMode is GCLatencyMode.Interactive or GCLatencyMode.Batch)
+                GCSettings.LatencyMode = GCLatencyMode.SustainedLowLatency;
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    // near the memory limit the runtime turns a young collection into a full blocking one and stops every bloody
+    // thread
+    // past the limit the runtime picks when. read from the last collection so only when one is due -xlinka
+    private static bool NearMemoryLimit()
+    {
+        var info = GC.GetGCMemoryInfo();
+        long threshold = info.HighMemoryLoadThresholdBytes;
+        return threshold > 0 && info.MemoryLoadBytes >= threshold - threshold / 32;
+    }
+
+    // loading discards large arrays that young collections cannot reclaim so request periodic background full collections - xlinka
+    private static long SweepBytes => Engine.UseConstrainedResources ? 128L << 20 : 512L << 20;
+
+    private static int _fullSeen = -1;
+    private static long _fullAllocatedAt;
+    private static int _sweepDue;
+
+    // android builds run on a runtime with no background collection, asking for one there stops the game
+    private static readonly bool NoBackgroundCollection = Type.GetType("Mono.RuntimeStructs") != null;
+
+    private static void SweepWhileLoading(bool loading)
+    {
+        if (NoBackgroundCollection)
+            return;
+        int full = GC.CollectionCount(2);
+        long allocated = GC.GetTotalAllocatedBytes(false);
+        if (full != _fullSeen)
+        {
+            _fullSeen = full;
+            _fullAllocatedAt = allocated;
+            return;
+        }
+        if (!loading || allocated - _fullAllocatedAt < SweepBytes || NearMemoryLimit())
+            return;
+        _fullAllocatedAt = allocated;
+        Volatile.Write(ref _sweepDue, 1);
+        RequestYoungCollection();
+    }
+
+    private static readonly AutoResetEvent _collectionDue = new(false);
+    private static Thread? _collector;
+
+    // only ever called from the frame, so the thread gets made once
+    private static void RequestYoungCollection()
+    {
+        if (_collector == null)
+        {
+            _collector = new Thread(CollectWhenDue) { IsBackground = true, Name = "GC pacer", Priority = ThreadPriority.AboveNormal };
+            _collector.Start();
+        }
+        _collectionDue.Set();
+    }
+
+    private static void CollectWhenDue()
+    {
+        while (true)
+        {
+            _collectionDue.WaitOne();
+            if (Interlocked.Exchange(ref _sweepDue, 0) == 1)
+                GC.Collect(2, GCCollectionMode.Forced, blocking: false, compacting: false);
+            else
+                GC.Collect(0, GCCollectionMode.Forced, blocking: true, compacting: false);
+        }
+    }
+}

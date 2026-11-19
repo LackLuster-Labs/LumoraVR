@@ -22,16 +22,11 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     private readonly List<Slot> _children = new();
     private readonly List<Slot> _localChildren = new();
-    // Which of its parent's two lists this slot is filed in, so neither list is walked to find out.
+    // which of the parent's two child lists holds this slot, so neither gets walked to find out
     private Slot? _filedUnder;
     private bool _filedLocal;
     private readonly List<Component> _components = new();
 
-    // Cached read-only views. Each is a LIVE window on its list, so one cached instance per list stays
-    // correct as the list changes - and we avoid allocating a fresh wrapper on every access. The UI hit-test
-    // and the laser raycast both read Components/Children/LocalChildren per slot, recursively, every frame, so
-    // these allocations were a major source of per-frame GC churn (and the resulting stutter). A foreach over
-    // one of these takes the list's own enumerator, which AsReadOnly's interface could not. -xlinka
     private ReadOnlyListView<Component>? _componentsReadOnly;
     private ReadOnlyListView<Slot>? _childrenReadOnly;
     private ReadOnlyListView<Slot>? _localChildrenReadOnly;
@@ -78,11 +73,9 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     public event Action<Slot, string> OnNameChanged = null!;
 
-    // Fired on a slot when one of its children changed places among the others. Adding and removing a
-    // child have their own events.
     public event Action<Slot> ChildOrderChanged = null!;
 
-    // Simplified event aliases for UI compatibility
+    // event aliases for UI code
     public event Action<Slot> ActiveChanged = null!;
     public event Action<Slot> ParentChanged = null!;
 
@@ -90,20 +83,15 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     public event Action<Slot> OrderOffsetChanged = null!;
 
-    // Before children/components are torn down.
+    // fires before children and components are torn down
     public event Action<Slot> OnPrepareDestroy = null!;
 
-    // Fired once per frame (deferred) when this slot's world transform changed - either its own
-    // local transform or that of an ancestor. Handlers run before hook/connector updates, so a
-    // handler that re-drives a transform takes effect the same frame. Subscribe to react to
-    // movement without polling every frame in OnUpdate.
-    //
-    // A listener's slot starts from a computed world transform and gets one again with every notice. The move
-    // cascade stops at a slot whose world transform nobody has computed since it last went stale, and so does
-    // everything under it; a listener on a subtree nothing reads (a collider on a bone of a model just
-    // imported) was skipped on every later move, and its body stayed where it was first put. Computing it
-    // here walks the parents too, so the whole chain down to the listener is open for the next move. -xlinka
+    // deferred, once per frame. handlers run before hook updates so a re-drive takes effect the same frame
+    // move cascade stops at a stale uncomputed slot so compute the listeners transform here, it walks parents too -xlinka
     private Action<Slot>? _worldTransformChanged;
+
+    // colliders here a cast should see where the slot is now, a move hands the slot to the next cast to place first
+    internal int QueryColliders;
 
     public event Action<Slot> WorldTransformChanged
     {
@@ -115,18 +103,9 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         remove => _worldTransformChanged -= value;
     }
 
-    // Fired on this slot and on every ancestor of it when a slot or a component is added to or
-    // removed from the subtree rooted here. The argument is the slot the change actually happened
-    // on, which is a descendant (or this slot itself).
-    // Structural only: transforms, field edits and asset swaps never fire it. Anything that caches
-    // a measurement of a whole subtree (bounds, counts, budgets) needs to know when the shape of
-    // that subtree changed without subscribing to every descendant individually, and re-subscribing
-    // on every add/remove costs more than the walk. The bubble is O(depth) with a null-delegate
-    // check per level, and it only runs on structural edits, never per frame. -xlinka
     public event Action<Slot> SubtreeStructureChanged = null!;
 
-    // Bubble from the slot that changed up to the root. Ancestors with no listener cost one null
-    // check each.
+    // bubbles to the root, ancestors with no listener cost one null check each
     private void RaiseSubtreeStructureChanged()
     {
         System.Threading.Interlocked.Increment(ref s_structureEpoch);
@@ -169,14 +148,9 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
     public readonly Sync<long> OrderOffset = new();
 
     // PERMISSION GATE VIEW
-    // A grab writes the held object's parent and pose, which land on the SLOT, not on the grab component.
-    // Only those four members can be grab traffic, and only the ones the grab component on this slot says
-    // its grab moves (a carried object all four, a hinge its rotation alone) - anything else here stays
-    // owner-gated. The component lookup is deliberately behind the member test so it only runs for a
-    // transform write. -xlinka
+    // a grab writes parent and pose on the slot not the grab component, so only those four can be grab traffic
+    // and only what this slots grab moves, carried all four or hinge rotation. the rest stays owner-gated -xlinka
 
-    // The grab component that answers for this slot: one being held first, else the first switched on.
-    // Every question below goes to the same one, so the answers cannot come from two different grabs.
     internal Components.ISlotGrabSurface? GrabSurface
     {
         get
@@ -199,9 +173,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     bool IPermissionGrabSurface.AllowsGrabBy(IPermissionActor actor) => GrabSurface?.AllowsGrabBy(actor) ?? false;
 
-    // Forwarded to the grab component rather than answered here. These used to be hard-coded false/null,
-    // which read as "unstealable and held by nobody" for every transform write in the engine. The slot is
-    // where the pose and parent writes LAND, but the grab component is where the answer lives. -xlinka
     bool IPermissionGrabSurface.AllowsSteal => GrabSurface?.AllowsSteal ?? false;
 
     IPermissionActor? IPermissionGrabSurface.CurrentHolder => GrabSurface?.CurrentHolder;
@@ -230,16 +201,27 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     public override bool IsPersistent => Persistent.Value;
 
-    // Protected slots refuse Destroy / RemoveFromHierarchy calls. Set via
-    // MarkProtected, propagates up the lineage so the whole chain to the
-    // protected slot stays alive. Used for world root, user roots, dashboard
-    // anchors, anything that should never be destroyed by gameplay code or
-    // remote peers. - xlinka
     public bool IsProtected { get; private set; }
 
-    // When true, Persistent flag is treated as forced-on. Set by passing
-    // forcePersistent=true to MarkProtected. The Persistent sync field stays
-    // writable but consumers should respect this when serializing.
+    // stays true while a destroy strips the panel's components ahead of the slot
+    public bool IsPanel { get; internal set; }
+
+    // on or under a panel left open in the world. a saved world's own persistent panels don't count
+    public bool IsInOpenPanel
+    {
+        get
+        {
+            for (var slot = this; slot != null && !slot.IsRootSlot; slot = slot.Parent)
+            {
+                if (slot.IsPanel && !slot.Persistent.Value)
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    // Persistent counts as forced on by MarkProtected forcePersistent. the Persistent field stays writable so
+    // serializers have to respect this
     public bool ForcedPersistent { get; private set; }
 
     public void MarkProtected(bool forcePersistent = false)
@@ -255,18 +237,9 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
     }
 
     // THE WORLD ROOT
-    //
-    // The root is the world. Nothing standing inside it may disable it, move it, unparent it, copy it or
-    // take it down, and that includes the host: a root that can be switched off or dragged under
-    // something is a world that can be bricked from one inspector row, and every peer inherits it.
-    //
-    // Two halves, because there are two ways at it. The member half marks the pose, the active and
-    // persistent flags, the ordering and the parent link host-only (no peer may author them),
-    // non-drivable (no drive may either) and config-locked (no local write lands outside an explicit edit
-    // scope, which nothing in-world opens for the root). The structural half is MarkProtected, which is
-    // what Destroy, DestroyPreservingAssets and RemoveFromHierarchy read.
-    //
-    // Name and Tag stay writable: renaming the world's root is cosmetic and harmless. -xlinka
+    // host included, no disable, move, unparent, copy or destroy. members host-only, non-drivable, config-locked
+    // MarkProtected covers Destroy, DestroyPreservingAssets and RemoveFromHierarchy. Name and Tag stay writable by
+    // hand, flows are refused both, see ScriptSlotWrites.Editable -xlinka
     internal void MarkAsWorldRoot()
     {
         MarkProtected();
@@ -287,8 +260,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         member.MarkConfigLocked();
     }
 
-    // One Warn per refusal reason per slot: a tool that retries (a drag that keeps proposing a reparent)
-    // would otherwise write the same line every frame.
+    // one Warn per refusal reason per slot, a retrying tool like a drag proposing a reparent every frame would spam
+    // the same line to hell
     private int _rootRefusalWarned;
 
     private bool RefuseOnRoot(string operation, int reasonBit)
@@ -309,35 +282,12 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
     private const int RootRefusalReparent = 1 << 3;
     private const int RootRefusalRemove = 1 << 4;
 
-    // Cached nearest-ancestor UserRoot for this slot. Components that need to
-    // know "which user does this belong to" should read ActiveUserRoot
-    // instead of climbing the hierarchy. UserRoot.OnAwake calls
-    // Slot.RegisterUserRoot(this); the slot propagates the reference down to
-    // its children. On reparent the inherited value re-resolves from the new
-    // parent. Slots that hold their own UserRoot keep that ref and ignore
-    // parent propagation. - xlinka
+    // read ActiveUserRoot dont climb. a slot with its own UserRoot ignores propagation -xlinka
     public UserRoot ActiveUserRoot { get; private set; } = null!;
 
     public User ActiveUser => (ActiveUserRoot?.ActiveUser) ?? null!;
 
     public event Action<Slot> ActiveUserRootChanged = null!;
-
-    // When this slot last went into or out of somebody's root (picked up, put down, pinned, worn), in world
-    // seconds. A write about it that a peer sent before its machine saw the move lands after it, and the gate
-    // does not hold that against the peer for this long. -xlinka
-    private double _changedHandsAt = double.NegativeInfinity;
-
-    public const double ChangedHandsWindow = 5.0;
-
-    public bool ChangedHandsRecently => World is { } world && world.TotalTime - _changedHandsAt < ChangedHandsWindow;
-
-    // A slot made where it stands never changed hands: nobody could have written to it from outside first.
-    private void SetActiveUserRoot(UserRoot? root)
-    {
-        ActiveUserRoot = root!;
-        if (World is { } world && !IsInInitPhase)
-            _changedHandsAt = world.TotalTime;
-    }
 
     internal void RegisterUserRoot(UserRoot userRoot)
     {
@@ -353,7 +303,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             return;
         }
 
-        SetActiveUserRoot(userRoot);
+        ActiveUserRoot = userRoot;
         PropagateActiveUserRootToChildren();
         ActiveUserRootChanged?.Invoke(this);
     }
@@ -363,14 +313,14 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         if (userRoot == null || userRoot != ActiveUserRoot)
             return;
 
-        SetActiveUserRoot(null);
+        ActiveUserRoot = null!;
         PropagateActiveUserRootToChildren();
         ActiveUserRootChanged?.Invoke(this);
     }
 
     private void RefreshActiveUserRootFromParent()
     {
-        // Slots holding their own UserRoot keep their ref; parent propagation skips them.
+        // slots with their own UserRoot keep their ref, parent propagation skips them
         if (ActiveUserRoot != null && ActiveUserRoot.Slot == this)
             return;
 
@@ -378,7 +328,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         if (inherited == ActiveUserRoot)
             return;
 
-        SetActiveUserRoot(inherited);
+        ActiveUserRoot = inherited!;
         PropagateActiveUserRootToChildren();
         ActiveUserRootChanged?.Invoke(this);
     }
@@ -431,16 +381,12 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     public bool IsRootSlot => World != null && ReferenceEquals(World.RootSlot, this);
 
-    // True if ParentSlotRef has a RefID but the Target hasn't resolved yet. Used to distinguish between true
-    // root slots and slots waiting for parent resolution.
     public bool HasPendingParent => _parent == null && ParentSlotRef != null && !ParentSlotRef.Value.IsNull;
 
-    // True if ParentSlotRef hasn't been decoded yet (still in init phase). During network decode, sync members
-    // are decoded separately from slots, so we can't know the parent until ParentSlotRef is decoded.
+    // sync members decode separately from slots so the parent is unknown till ParentSlotRef decodes
     public bool IsParentUnknown => _parent == null && ParentSlotRef != null && ParentSlotRef.IsInInitPhase;
 
-    // Unlike IsRootSlot, this returns false for slots waiting for parent resolution AND for slots where
-    // ParentSlotRef hasn't been decoded yet.
+    // unlike IsRootSlot, false for slots waiting on parent resolution AND slots whose ParentSlotRef hasn't decoded yet
     public bool IsTrueRootSlot => _parent == null &&
         ParentSlotRef != null &&
         !ParentSlotRef.IsInInitPhase &&
@@ -500,9 +446,24 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Cached owning-user lookup lives on ActiveUserRoot. Old GetUserRoot()
-    // hierarchy walk was replaced once UserRoot.OnAwake started registering
-    // into Slot.RegisterUserRoot. - xlinka
+    // authority alone is not enough: a guest avatar can sit at the world root while loading.
+    // only claim world content or content whose owner left, or the host can take a guest's fields - xlinka
+    public bool HostSetsUp
+    {
+        get
+        {
+            var world = World;
+            if (world is not { IsAuthority: true } || IsDestroyed)
+                return false;
+            if (IsLocalElement || ReferenceID.IsAuthorityID)
+                return true;
+            byte maker = ReferenceID.GetUserByte();
+            return !RefIDConstants.IsValidUserByte(maker) || world.LocalUser?.HoldsByte(maker) == true
+                || world.UserHoldingByte(maker) == null;
+        }
+    }
+
+    // cached on ActiveUserRoot, UserRoot.OnAwake registers through Slot.RegisterUserRoot -xlinka
     public UserRoot GetUserRoot() => ActiveUserRoot;
 
     #endregion
@@ -515,8 +476,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         set => SetParent(value, preserveGlobalTransform: false);
     }
 
-    // Writes ParentSlotRef, which drives the network sync and the internal state update.
-    // Warns when the parent changes during the init phase.
+    // writes ParentSlotRef, which drives network sync and the internal update. warns on a parent change during init
     public void SetParent(Slot newParent, bool preserveGlobalTransform = false)
     {
         if (IsRemoved)
@@ -524,8 +484,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             return;
         }
 
-        // The root has nowhere to go. A null target resolves to the root itself further down and is a
-        // silent no-op; anything else is somebody trying to hang the world off a prop. -xlinka
+        // root cant move. null target resolves to the root further down, silent no-op. otherwise the whole world ends
+        // up hung off a prop -xlinka
         if (IsRootSlot && newParent != null && !ReferenceEquals(newParent, this))
         {
             RefuseOnRoot("reparent", RootRefusalReparent);
@@ -553,12 +513,10 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             newParent = World?.RootSlot!;
         }
 
-        // A slot can never be its own parent, and the descendant check below does NOT catch it (a slot
-        // is not its own descendant). Without this the self-reference is WRITTEN to the synced
-        // ParentSlotRef and only unwound afterwards, so peers decode a self-parent in between and the
-        // slot briefly sits in its own child list - which renders as the same row twice. The world root
-        // reaches here through the null-parent fallback above (null resolves to the root, i.e. itself),
-        // so this also kills the pointless "tried to assign root slot parent" churn. -xlinka
+        // no self-parent, the descendant check misses it. a self-reference reaches synced ParentSlotRef, peers decode
+        // a
+        // self-parent and the slot briefly sits in its own child list, cursed. world root lands here through the
+        // null-parent fallback -xlinka
         if (ReferenceEquals(newParent, this))
         {
             return;
@@ -569,10 +527,26 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             return;
         }
 
-        // Nothing is hung on somebody else's body without their yes: the write is to this slot's own parent, so the
-        // gate never sees whose body it lands in unless asked here. Your own body may still sit in their seat. -xlinka
+        // no parenting onto another users body without consent. the write targets this slots parent so the gate cant
+        // see the body unless checked here. your own body can still sit in another users seat -xlinka
         if (newParent != null && !IsInInitPhase && World?.DataModelPermissions is { } gate && !gate.AllowsPlacingUnder(this, newParent))
             return;
+
+        // a part of another users protected item stays in it, consent lets them change it not carry it off -xlinka
+        if (newParent != null && !IsInInitPhase && World is { } here
+            && Security.ItemSeals.RefusesTakingOut(this, newParent, Security.ItemSeals.ActingAccount(here), out var keeping))
+        {
+            Security.ItemSeals.TellKept(here, keeping);
+            return;
+        }
+
+        // one owners Avatar Protection per thing, nobody elses goes into it or around it. engine work passes -xlinka
+        if (newParent != null && !IsInInitPhase && World is { } stackWorld && !Lumora.Warden.PermissionEngine.InSystemBypass
+            && Security.ItemSeals.WouldStack(this, newParent) is { } stacked)
+        {
+            Security.ItemSeals.TellStacked(stackWorld, stacked);
+            return;
+        }
 
         float3 globalPos = float3.Zero;
         floatQ globalRot = floatQ.Identity;
@@ -585,8 +559,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             globalScale = GlobalScale;
         }
 
-        // Update ParentSlotRef - this triggers OnParentSlotRefChanged which updates
-        // _parent, child collections, and fires events
+        // fires OnParentSlotRefChanged, which updates _parent and the child lists and raises events
         ParentSlotRef.Target = newParent!;
 
         InvalidateGlobalTransforms();
@@ -599,14 +572,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Guarded reparent for tooling: answers instead of throwing. Every refusal SetParent makes silently
-    // (removed slot, self-parent, a parent that is one of our own descendants, the init-phase rule) is
-    // decided here first so the caller learns which way it went, and the permission gate is asked BEFORE
-    // anything moves - a denial leaves this slot exactly where it was, still attached, never orphaned.
-    //
-    // A true reparent is one write to the synced parent reference, so there is no half-applied state to
-    // unwind: either the reference takes the new value or it keeps the old one. Callers that hand-rolled
-    // their own cycle refusal (the glue tool's ancestor walk) should come through here instead. -xlinka
     public bool TrySetParent(Slot newParent, bool preserveGlobalTransform = true)
     {
         if (IsRemoved || IsDestroyed)
@@ -644,8 +609,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return ReferenceEquals(_parent, newParent);
     }
 
-    // How many parents up it is from here to root, or -1 when root is not above this slot at all. Depth
-    // measures the same thing against the world root; this measures it against any slot you name.
+    // parents up to root, -1 when root isn't above this slot. like Depth but against any slot
     public int ComputeHierarchyDepth(Slot root)
     {
         int depth = 0;
@@ -662,11 +626,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     #region Active State
 
-    // Whether this slot and every slot above it is on, kept until any slot anywhere is switched, moved, loaded
-    // or removed. It was a walk to the root on every ask, and every component asks it every frame before it
-    // updates while a laser asks it of every target: an open converted graph is a thousand cards fifteen
-    // slots deep, so that was a few hundred thousand reads a frame for an answer that almost never moves.
-    // -xlinka
     private static int s_activeEpoch;
     private int _activeEpoch = -1;
     private bool _activeCached;
@@ -675,19 +634,18 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     internal static int ActiveEpoch => System.Threading.Volatile.Read(ref s_activeEpoch);
 
-    // Moves whenever any slot anywhere goes under another parent or out of the tree: what a cached walk up
-    // the tree checks before it trusts what it found.
+    // bumped when any slot reparents or leaves the tree. cached walks up the tree check it before trusting the hit
     private static int s_hierarchyEpoch;
 
     internal static int HierarchyEpoch => System.Threading.Volatile.Read(ref s_hierarchyEpoch);
 
-    // Moves whenever a component or a slot comes or goes anywhere, or children change order: what a cached
-    // search for a component above or below a slot checks before it trusts what it found.
+    // bumped when any component or slot is added or removed, or children reorder
+    // cached component searches above or below a slot check it before trusting the hit
     private static int s_structureEpoch;
 
     internal static int StructureEpoch => System.Threading.Volatile.Read(ref s_structureEpoch);
 
-    // Moves whenever any slot's name or tag changes: what a cached search by name or tag checks as well.
+    // bumped on any slot name or tag change, cached name/tag searches check it too
     private static int s_labelEpoch;
 
     internal static int LabelEpoch => System.Threading.Volatile.Read(ref s_labelEpoch);
@@ -708,10 +666,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     public bool IsActiveAndEnabled => IsActive && !IsDestroyed && !_isRemoved;
 
-    // When this slot's ActiveSelf flips, every descendant whose own ActiveSelf is true had its
-    // EFFECTIVE active state flip too - fire ActiveChanged on them so effective-active listeners
-    // (UI RectTransforms) react. Descendants that are themselves inactive stay inactive regardless,
-    // so their subtree is skipped. This is what makes ActiveChanged an EFFECTIVE-active signal.
     private void PropagateActiveChangedToDescendants()
     {
         foreach (var child in Children)
@@ -731,7 +685,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     public void SetActive(bool active, bool recursive = false)
     {
-        // The field's own handler announces the flip, to this slot and everything under it.
+        // the field's handler raises the change for this slot and everything under it
         ActiveSelf.Value = active;
 
         if (recursive)
@@ -743,32 +697,26 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Drawn on no screen of this machine while set, though the slot stays active: its components run, its
-    // colliders collide, and everyone else still sees it. The platform hides the slot's node, which takes
-    // everything under it along. Whatever sets it takes it off again; never replicated, never saved. -xlinka
+    // this machine only and the slot stays active so components run and colliders collide. never replicated or saved -xlinka
     public bool IsLocallyHidden => _localHides != 0;
 
-    // Who is hiding it. An arriving avatar, a blocked person and a far one drawn as a picture each hide the same
-    // slot for their own reasons, and one letting go must not show it while another still wants it gone.
     [System.Flags]
     public enum LocalHide : byte
     {
         Other = 1,
         StandIn = 2,
+        // past the viewers avatar budget, nothing drawn and its files let go, see AvatarBudget
+        Parked = 4,
     }
 
     private LocalHide _localHides;
 
-    // The platform draws this slot where its simulated body is, between physics steps too, so a position or
-    // rotation write leaves the drawn node alone instead of queueing a flush. Whatever sets it clears it and
-    // has the node take the slot's pose again. Never replicated, never saved.
+    // platform draws this slot at its simulated body, between physics steps too, so pose writes don't queue a flush
+    // the code that sets it also clears it and puts the node back on the slot pose. never replicated, never saved
     public bool NodePoseDriven { get; set; }
 
-    // Nothing the platform draws hangs off this slot or anything under it: a skeleton bone with no renderer or
-    // the like below it, carried to the skin by its skeleton. Its pose writes then queue no flush and its node is
-    // left where it was, cut loose from its parent; forty moving avatars pushed over two thousand bone poses a
-    // frame to nodes nothing read. Set by the skeleton that owns the bone, and clearing it writes the pose over
-    // in full. Never replicated, never saved. -xlinka
+    // no renderer under this slot so pose writes queue no flush and the node stays put, cut loose from its parent
+    // set by the owning skeleton, clearing writes the pose in full. never replicated, never saved -xlinka
     public bool NodePoseUnused
     {
         get => _nodePoseUnused;
@@ -783,8 +731,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     private volatile bool _nodePoseUnused;
 
-    // Every write of the local pose, counted. Something that writes the pose itself and wants to know whether
-    // anything else did since compares this with the count after its own write.
     public int PoseWrites { get; private set; }
 
     public void SetLocallyHidden(bool hidden) => SetLocallyHidden(LocalHide.Other, hidden);
@@ -908,9 +854,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Where a simulation put this slot, in world space, from the machine simulating it: written like any move
-    // (synced, saved, heard by whatever listens), without the checks a hand edit passes on every step of every
-    // body. A position or rotation something links still goes through its ordinary setter.
+    // skips hand-edit checks per step. a linked position or rotation still goes through its ordinary setter
     public void SetSimulatedPose(in float3 position, in floatQ rotation)
     {
         float3 local = position;
@@ -938,10 +882,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Set GlobalPosition WITHOUT generating a field sync (delta). Use when a stream on this slot is the transport
-    // for the position, so it isn't also replicated over the delta channel (mirrors how TrackedDevicePositioner
-    // writes stream-shared body nodes). Still fires change events for rendering / transform-dirty / stream
-    // sampling - it only skips the sync element going dirty. -xlinka
     public void SetGlobalPositionSilently(float3 value)
     {
         if (_parent == null)
@@ -976,7 +916,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Set GlobalRotation WITHOUT generating a field sync (delta). See SetGlobalPositionSilently. -xlinka
+    // no field sync delta, see SetGlobalPositionSilently -xlinka
     public void SetGlobalRotationSilently(floatQ value)
     {
         if (_parent == null)
@@ -991,6 +931,31 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         {
             _cachedGlobalRotation = value;
             _transformDirty &= ~DIRTY_GLOBAL_ROTATION;
+        }
+    }
+
+    // no field sync delta, see SetGlobalPositionSilently -xlinka
+    public void SetGlobalScaleSilently(float3 value)
+    {
+        if (_parent == null)
+        {
+            LocalScale.SetValueSilently(value, change: true);
+            _cachedGlobalScale = value;
+            _transformDirty &= ~DIRTY_GLOBAL_SCALE;
+            return;
+        }
+
+        var parentScale = _parent.GlobalScale;
+        LocalScale.SetValueSilently(new float3(
+            value.x / (parentScale.x == 0 ? 1 : parentScale.x),
+            value.y / (parentScale.y == 0 ? 1 : parentScale.y),
+            value.z / (parentScale.z == 0 ? 1 : parentScale.z)
+        ), change: true);
+
+        if ((_parent._transformDirty & DIRTY_GLOBAL_SCALE) == 0)
+        {
+            _cachedGlobalScale = value;
+            _transformDirty &= ~DIRTY_GLOBAL_SCALE;
         }
     }
 
@@ -1105,11 +1070,11 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     private void InvalidateGlobalTransforms()
     {
-        // Queue the deferred WorldTransformChanged for any slot that actually has a listener (cheap
-        // null check; the queue dedups). Done before the dirty early-return so this slot always
-        // registers; descendants register as the cascade visits them.
+        // before the dirty early-return so this slot always registers, the queue dedups
         if (_worldTransformChanged != null)
             World?.UpdateManager?.RegisterMovedSlot(this);
+        else if (QueryColliders != 0)
+            World?.UpdateManager?.RegisterMovedColliderSlot(this);
 
         if ((_transformDirty & DIRTY_ALL_GLOBAL) == DIRTY_ALL_GLOBAL)
             return;
@@ -1121,6 +1086,38 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         foreach (var child in _localChildren)
             child.InvalidateGlobalTransforms();
     }
+
+    // a transform worked out away from the slot, like a body solve on a worker, starts from what this slot holds and
+    // lands
+    // back the same way, dirty bits and cached values, so the next read here gives what this slot would have worked
+    // out
+    // itself. the locals have to already be the ones it was worked out from -xlinka
+    internal void ReadTransformState(out int dirty, out float4x4 trs, out float4x4 localToWorld, out float4x4 worldToLocal,
+        out float3 position, out floatQ rotation, out float3 scale)
+    {
+        dirty = _transformDirty;
+        trs = _cachedTRS;
+        localToWorld = _cachedLocalToWorld;
+        worldToLocal = _cachedWorldToLocal;
+        position = _cachedGlobalPosition;
+        rotation = _cachedGlobalRotation;
+        scale = _cachedGlobalScale;
+    }
+
+    internal void TakeTransformState(int dirty, in float4x4 trs, in float4x4 localToWorld, in float4x4 worldToLocal,
+        in float3 position, in floatQ rotation, in float3 scale)
+    {
+        _transformDirty = dirty;
+        _cachedTRS = trs;
+        _cachedLocalToWorld = localToWorld;
+        _cachedWorldToLocal = worldToLocal;
+        _cachedGlobalPosition = position;
+        _cachedGlobalRotation = rotation;
+        _cachedGlobalScale = scale;
+    }
+
+    // a write that ended up changing nothing still dirtied everything below on the way, so that has to happen here too
+    internal void DropTransformCache() => InvalidateTransformCache();
 
     internal void FireWorldTransformChanged()
     {
@@ -1212,10 +1209,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return GlobalRotation * localRotation;
     }
 
-    // ── Vector conversions (rotation + scale, no translation) ───────────────────
-    // Like the direction conversions but carry scale; the direction helpers above
-    // already use MultiplyVector, so these are the explicitly-named "vector" forms.
-
     public float3 LocalVectorToGlobal(in float3 localVector)
         => IsRootSlot ? localVector : LocalToWorld.MultiplyVector(in localVector);
 
@@ -1230,11 +1223,11 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
     public float3 GlobalScaleToLocal(in float3 globalScale)
         => IsRootSlot ? globalScale : globalScale / GlobalScale;
 
-    // Averages the components after conversion.
+    // averages the components after converting
     public float LocalScaleToGlobal(float localScale)
         => IsRootSlot ? localScale : AvgComponent(LocalScaleToGlobal(new float3(localScale, localScale, localScale)));
 
-    // Averages the components after conversion.
+    // averages the components after converting
     public float GlobalScaleToLocal(float globalScale)
         => IsRootSlot ? globalScale : AvgComponent(GlobalScaleToLocal(new float3(globalScale, globalScale, globalScale)));
 
@@ -1271,8 +1264,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         => IsRootSlot ? localScale : AvgComponent(LocalScale.Value * new float3(localScale, localScale, localScale));
 
     // ARBITRARY-SPACE CONVERSIONS (this slot's local space to and from another slot's)
-    // Composed through the cached global/local primitives, with shortcuts when the
-    // target space is this slot or its direct parent.
+    // built on the cached global/local primitives, shortcuts when the target space is this slot or its direct parent
 
     public float3 LocalPointToSpace(in float3 localPoint, Slot space)
     {
@@ -1333,7 +1325,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Euler angles in degrees.
+    // euler angles in degrees
     public void Rotate(float3 eulerAngles, bool worldSpace = false)
     {
         const float Deg2Rad = (float)(System.Math.PI / 180.0);
@@ -1400,15 +1392,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
     }
 
     // TRANSFORM BY ANOTHER
-    // "Where would this slot end up if the OTHER slot moved to a given pose and dragged this one along?"
-    // Take this slot's pose expressed in the other's space right now, then re-plant it against the virtual
-    // pose. The other slot is not touched, and this slot does not become its child - only the resulting
-    // world pose is handed over (or applied). Placing a grabbed object relative to a snap target and
-    // previewing a drag both want exactly this. -xlinka
-    //
-    // Worked in decomposed TRS rather than through matrices on purpose: this transform model IS a TRS
-    // triple, so composing matrices only to decompose them back would lose to shear the moment a
-    // non-uniform scale sat under a rotation, and would round-trip every exact value. -xlinka
+    // TRS since matrix round trips lose to shear under non-uniform scale + rotation and fuck up exact values -xlinka
 
     public void GetTransformedByAnother(Slot other, in float3 globalPosition, in floatQ globalRotation,
         in float3 globalScale, out float3 position, out floatQ rotation, out float3 scale)
@@ -1453,8 +1437,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         SetGlobalTransform(position, rotation, scale);
     }
 
-    // A zero on any axis makes the relative transform undefined. Substituting 1 keeps a flattened slot
-    // from turning the whole result into NaN, which is the failure people actually notice.
     private static float3 NonZero(in float3 value) => new float3(
         value.x == 0f ? 1f : value.x,
         value.y == 0f ? 1f : value.y,
@@ -1473,20 +1455,23 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         ParentSlotRef.CheckRemoteSets(AllowsRemoteMove);
     }
 
-    // SPAWN, for a move. Without the Spawn domain a user keeps what they build under their own things,
-    // and a slot they made under their root may not be carried out into the world afterwards any more
-    // than it could have been made there. Only the sender's own slots are this question; moving anything
-    // else is for the gate and the grab rules. A parent in the sender's byte may be new in the same batch,
-    // which the registry's own Spawn check follows up. -xlinka
+    // no Spawn domain, a senders own slot cant leave its root. other moves are for the gate and grab rules
+    // a parent in the senders byte might be new in the same batch, the registrys Spawn check follows up -xlinka
     private bool AllowsRemoteMove(User? sender, RefID claimed, Slot? newParent)
     {
         var world = World;
         if (world == null || sender == null)
             return true;
 
-        // The person boundary, asked of the sender: nothing goes under somebody who has not said yes to them.
         var permissions = world.DataModelPermissions;
         if (newParent != null && permissions != null && !permissions.AllowsPlacingUnder(this, newParent, sender))
+            return false;
+        // the host's half of the same rule, for a client that skips its own
+        if (newParent != null && world.IsAuthority
+            && Security.ItemSeals.RefusesTakingOut(this, newParent, Security.ItemSeals.AccountOf(sender), out _))
+            return false;
+        // any sender, merging two owners protected items is how an older one gets ahead of the items own
+        if (newParent != null && world.IsAuthority && Security.ItemSeals.WouldStack(this, newParent) != null)
             return false;
 
         byte senderByte = sender.AllocationID.Value;
@@ -1553,11 +1538,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             ActiveStateMoved();
             OnActiveChanged?.Invoke(this, ActiveSelf.Value);
             ActiveChanged?.Invoke(this);
-            // Effective active: descendants whose own ActiveSelf is true just had their effective
-            // active flip with this ancestor, so fire ActiveChanged on them too (ActiveChanged
-            // tracks EFFECTIVE active here, not just ActiveSelf). This is what lets a canvas re-render
-            // content shown by reactivating an ancestor (e.g. the dashboard's parked render rig)
-            // without any forced-rebuild hack. No listeners other than UI RectTransforms, so safe.
             PropagateActiveChangedToDescendants();
             OnChanged();
         };
@@ -1580,9 +1560,9 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
         ParentSlotRef.OnTargetChange += OnParentSlotRefChanged;
 
-        // When ParentSlotRef.Value changes (RefID decoded), trigger hook update
-        // This handles the case when ParentSlotRef is decoded as RefID.Null (true root slot)
-        // where OnTargetChange won't fire because there's no target to resolve
+        // value change hook covers ParentSlotRef decoding as RefID.Null for a true root slot, OnTargetChange never
+        // fires
+        // there with no target to resolve
         ParentSlotRef.OnChanged += OnParentSlotRefValueChanged;
     }
 
@@ -1614,7 +1594,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         OnChanged();
     }
 
-    // Used to trigger hook updates when parent info is first decoded from network.
     private void OnParentSlotRefValueChanged(RefID newValue)
     {
         if (Hook != null && !ParentSlotRef.IsInInitPhase)
@@ -1623,8 +1602,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Updates the internal _parent field and child collections. Don't apply null-to-RootSlot fallback during
-    // batch decode, as the real parent may not be registered yet.
+    // no null-to-RootSlot fallback during batch decode, the real parent may not be registered yet
     private void OnParentSlotRefChanged(SyncRef<Slot> syncRef)
     {
         if (IsDestroyed)
@@ -1634,13 +1612,13 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
         if (IsRootSlot)
         {
-            // A null here is the root's own shape, and a save writes it out like any other member, so a
-            // load reports it back every single time. Nothing is wrong and there is nothing to undo.
+            // null is the root's own value and saves write it like any member, so every load reports it. nothing
+            // wrong, nothing to undo
             if (syncRef.Target == null)
                 return;
 
             Logging.Logger.Warn($"Tried to assign root slot parent. NewParent={syncRef.Target}");
-            // The member is config-locked, so the correction needs the scope the engine's own paths use.
+            // config-locked member, the fix needs the WorldConfigEdit scope like the engine's own paths
             World?.RunSynchronously(() =>
             {
                 using (WorldConfigEdit.Enter())
@@ -1690,7 +1668,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         MoveUnder(target);
     }
 
-    // This peer's hierarchy half of a parent change: lists, cached transforms, events, the hook.
+    // local half of a parent change, lists, cached transforms, events, the hook
     private void MoveUnder(Slot target)
     {
         bool wasActive = IsActive;
@@ -1710,8 +1688,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         OnParentChanged?.Invoke(this, oldParent, target);
         ParentChanged?.Invoke(this);
 
-        // Moved under a parent that is off, or out from under one: the effective state changed with no
-        // field of its own moving, and whatever listens for it has to hear. -xlinka
         if (IsActive != wasActive)
         {
             OnActiveChanged?.Invoke(this, IsActive);
@@ -1726,10 +1702,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Moves this slot under a new parent in this peer's hierarchy only, leaving ParentSlotRef as it is. For
-    // a slot whose parent was destroyed out from under it: the authority writes the real move, and this
-    // keeps the slot alive and attached until that write lands. The replicated value then names the parent
-    // it already has, so it lands as a no-op. -xlinka
     internal void ReattachLocally(Slot newParent)
     {
         if (IsDestroyed || newParent == null || newParent.IsDestroyed || ReferenceEquals(newParent, _parent)
@@ -1747,10 +1719,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 		base.Initialize(world, _parent);
         EndInitializationStageForMembers();
 
-        // CRITICAL: Mark sync members dirty AFTER registration
-        // Values may have been set before Initialize() was called (e.g., Name.Value = "User X")
-        // At that time, InvalidateSyncElement() did nothing because World was null.
-        // Now that sync members are registered, we need to mark them dirty for network sync.
+        // mark sync members dirty after registration, values set before Initialize() didnt invalidate since World was null
         if (World?.State == World.WorldState.Running)
         {
             InvalidateSyncMembersForNewSlot();
@@ -1774,10 +1743,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         EndInitPhase();
 	}
 
-    // Initialize this Slot from network replication with a pre-assigned RefID.
-    // Used by SlotCollection when creating slots from network data.
-    // Runs on the sync thread: no Godot calls.
-    // Hook initialization is deferred to the main thread.
+    // sync thread: defer scene hook initialization to the main thread - xlinka
 	internal void InitializeFromReplicator(World world, RefID assignedId)
 	{
 		if (world == null)
@@ -1815,26 +1781,20 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             _cachedGlobalScale = LocalScale.Value;
         }
 
-        // DO NOT call InitializeHook() here! This runs on sync thread.
-        // Hook creation must be deferred to the main thread via World.RunSynchronously
+        // DO NOT call InitializeHook() here, this is the bloody sync thread. hook creation goes to the main thread
+        // via
+        // World.RunSynchronously
         World?.RunSynchronously(() =>
         {
             if (IsDestroyed || World == null)
                 return;
 
-            // Not RegisterExistingComponents() here.
-            // Network-created slots get their components through WorkerCollection network sync,
-            // not through pre-attached components. RegisterExistingComponents() is only
-            // for locally-created slots that had components attached before Initialize().
             InitializeHook();
         });
 
         EndInitPhase();
     }
 
-    // Mark all sync members as dirty after slot initialization: sync member values may have
-    // been set BEFORE Initialize() was called (e.g., slot.Name.Value = "User X"), when the sync
-    // member wasn't yet registered with SyncController, so InvalidateSyncElement() did nothing then.
     private void InvalidateSyncMembersForNewSlot()
     {
         Name?.InvalidateSyncElement();
@@ -1853,9 +1813,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         if (World == null) return;
         if (World.HookTypes.GetHookType(typeof(Slot)) == null) return;
 
-        // Inside a load scope the platform node is BUILT LATER, in budgeted bites, while the world is
-        // still held pre-Running. Queued in initialize order, which is parent-before-child, so a child's
-        // node never looks for a parent node that does not exist yet. -xlinka
+        // in a load scope the platform node is BUILT LATER in budgeted bites while the world is held pre-Running
+        // queued in init order (parent before child) so a child's node never looks for a parent node that isn't there yet -xlinka
         if (World.DeferHookCreation)
         {
             World.QueueHookCreation(CreateHook);
@@ -1865,11 +1824,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         CreateHook();
     }
 
-    // A component's hook wants its slot's platform node the moment it starts. Inside a load scope that
-    // node is queued rather than built, and in a world that is ALREADY RUNNING the component's startup
-    // can reach it before the drain does - so pull it forward, ancestors first, because a node still
-    // has to be parented under one that exists. The queued creation then no-ops on the Hook != null
-    // guard below. Pure-transform slots (most of a big graph) are untouched and keep spreading. -xlinka
+    // in a running world a components startup can beat the load-scope queue so build at once, ancestors first
+    // the queued creation then no-ops on the Hook != null guard -xlinka
     internal void EnsureHookCreated()
     {
         if (Hook != null || IsDestroyed || _isRemoved || World == null)
@@ -1883,8 +1839,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         if (IsDestroyed || _isRemoved || World == null || Hook != null)
             return;
 
-        // Deferred/network arrivals are not necessarily ordered by hierarchy. A child must not
-        // initialize its platform node before the ancestor hooks it attaches to exist.
+        // deferred and network arrivals aren't in hierarchy order, a child can't init its platform node before its
+        // ancestor hooks exist
         _parent?.EnsureHookCreated();
 
         Type hookType = World.HookTypes.GetHookType(typeof(Slot));
@@ -2022,9 +1978,9 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     public T GetComponent<T>() where T : Component
     {
-        // Hot path: the UI hit-test calls this per slot, twice per laser, every frame. A plain loop avoids
-        // the iterator allocation LINQ's OfType<T>().FirstOrDefault() makes on EVERY call - that allocation,
-        // multiplied across the whole UI tree each frame, was a big chunk of the UI's per-frame GC churn. -xlinka
+        // hot path, the UI hit-test calls this per slot, twice per laser, every frame
+        // plain loop, OfType<T>().FirstOrDefault() allocates an iterator EVERY call and across the UI tree thats a
+        // shit ton of per-frame GC churn -xlinka
         for (int i = 0; i < _components.Count; i++)
         {
             if (_components[i] is T match)
@@ -2053,7 +2009,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return _components;
     }
 
-    // Unlike GetComponents, this works with interface types.
+    // unlike GetComponents, works with interface types
     public IEnumerable<T> GetComponentsImplementing<T>() where T : class
     {
         return _components.OfType<T>();
@@ -2089,9 +2045,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
     public T GetComponentInParents<T>(bool includeSelf = true) where T : Component
         => GetComponentInParent<T>(includeSelf);
 
-    // Plain loops over both child lists: the child iterator made an enumerator at every slot the walk passed
-    // through, so a search of a user root cost about fifteen kilobytes a call, and the undo history made one a
-    // frame. -xlinka
+    // plain loops over both child lists, the child iterator allocates an enumerator per slot walked, about 15 KB a
+    // call on a user root, and undo history called it every bloody frame -xlinka
     public T GetComponentInChildren<T>(bool includeSelf = true) where T : Component
     {
         if (includeSelf)
@@ -2114,8 +2069,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return null!;
     }
 
-    // One walk with its own stack, depth first in the same order as before. Nested iterators handed every
-    // component up through each of its ancestors: on a package of 196612 slots a walk took 600 ms. -xlinka
+    // one walk with its own stack, depth first in the same order. nested iterators pass every component up through
+    // each ancestor, a fucking 600 ms for a walk on a 196612 slot package -xlinka
     public IEnumerable<T> GetComponentsInChildren<T>(bool includeSelf = true) where T : Component
     {
         if (includeSelf)
@@ -2142,7 +2097,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Shared children before local ones, each in order, for a walk that pops them off the top.
     private static void PushChildren(Stack<Slot> pending, Slot slot)
     {
         for (int i = slot._localChildren.Count - 1; i >= 0; i--)
@@ -2151,9 +2105,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             pending.Push(slot._children[i]);
     }
 
-    // Allocation-free variant of GetComponentsInChildren{T}: fills a caller-provided
-    // (ideally reused) list instead of allocating an iterator state machine + an OfType wrapper at EVERY
-    // slot. The per-frame laser raycast walks the whole world with this, so those allocations were real. -xlinka
+    // fills a caller-provided list, ideally reused, no iterator state machine + OfType wrapper per slot. the
+    // per-frame laser raycast walks the whole world with this -xlinka
     public void GetComponentsInChildren<T>(List<T> results, bool includeSelf = true) where T : Component
     {
         if (includeSelf)
@@ -2200,9 +2153,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             action(comp);
     }
 
-    // Filtered query overloads (predicate + skip-disabled). The filter is required so the
-    // parameterless calls above stay unambiguous; pass null to match any component.
-    // "Disabled" = the owning slot is inactive or the component's Enabled flag is false.
+    // filter is required so the parameterless overloads stay unambiguous, null matches anything
+    // disabled = owning slot inactive or the component's Enabled is false
 
     public T GetComponentInChildren<T>(Predicate<T>? filter, bool excludeDisabled = false) where T : Component
     {
@@ -2250,8 +2202,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // By index, not OfType: scoped variable lookups walk this up the tree thousands of times a frame, and the
-    // iterator pair per level was most of what a busy world's scripts allocated. -xlinka
+    // by index not OfType, scoped variable lookups walk this up the tree thousands of times a frame and the iterator
+    // pair per level was most of a busy worlds script allocations -xlinka
     public T GetComponentInParents<T>(Predicate<T>? filter, bool excludeDisabled = false) where T : Component
     {
         var current = this;
@@ -2336,12 +2288,9 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     #region Persistence
 
-    // Components and child slots are polymorphic/recursive, so they're serialized explicitly here
-    // rather than through the generic member loop; the "Components" member collection is excluded from it.
-    // Still chains to base so [NonPersistent] fields (Persistent itself among them) get the same
-    // treatment as everywhere else - a slot that made it into a save had Persistent=true already
-    // (its parent filters on IsPersistent before calling this), so a loaded slot's constructor default
-    // of true is exactly what would have round-tripped anyway.
+    // serialize polymorphic components and children here, excluding the Components member collection.
+    // base serialization still handles [NonPersistent] fields. Saved slots were filtered by Persistent,
+    // so the constructor's true default restores that state - xlinka
     protected override bool ShouldSerializeMember(ISyncMember member)
         => !ReferenceEquals(member, componentCollection) && base.ShouldSerializeMember(member);
 
@@ -2349,21 +2298,35 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
     {
         var dictionary = (DataTreeDictionary)base.Save(control);
 
-        // Components are type-tagged so the loader knows what to instantiate.
+        // a bone a chain swings on this machine goes in at rest, see DynamicBoneChain.RestForSave -xlinka
+        if (control.SwungBones != null && control.SwungBones.TryGetValue(this, out var rest))
+        {
+            if (rest.Turn is { } turn)
+                dictionary.AddOrUpdate(GetSyncMemberName(IndexOfMember(LocalRotation)), DataTreeCoder.Encode(turn));
+            if (rest.Position is { } position)
+                dictionary.AddOrUpdate(GetSyncMemberName(IndexOfMember(LocalPosition)), DataTreeCoder.Encode(position));
+        }
+
+        if (control.KeepAll && !Persistent.Value)
+            dictionary.Add(SaveControl.TransientKey, true);
+
         var componentList = new DataTreeList();
         foreach (var component in Components)
         {
             if (component == null || !control.Writes(component) || control.LeavesOut(component))
                 continue;
-            componentList.Add(WorkerSaveLoad.SaveWorker(component, control));
+            var entry = WorkerSaveLoad.SaveWorker(component, control);
+            if (control.KeepAll && !component.Persistent)
+                entry.Add(SaveControl.TransientKey, true);
+            componentList.Add(entry);
         }
         dictionary.Add("Components", componentList);
 
-        // Child slots recurse (always Slot type, so no tag needed).
+        // child slots recurse, always Slot so no type tag
         var childList = new DataTreeList();
         foreach (var child in Children)
         {
-            if (child == null || !child.IsPersistent || control.LeavesOut(child))
+            if (child == null || !control.Writes(child) || control.LeavesOut(child))
                 continue;
             childList.Add(child.Save(control));
         }
@@ -2390,9 +2353,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // The same load a slot at a time: this slot's own members and components now, and its children made in
-    // their saved order and handed back to be loaded later, so a big tree can go back over several frames.
-    // Siblings take their ids in saved order here as they do above, so they come out in the same order. -xlinka
+    // siblings take ids in saved order, as in the full load, so the order comes out the same -xlinka
     internal void LoadShallow(DataTreeNode node, LoadControl control, Queue<(Slot Slot, DataTreeNode Node)> later)
     {
         if (node is not DataTreeDictionary dictionary)
@@ -2410,9 +2371,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     private void LoadOwn(DataTreeDictionary dictionary, LoadControl control)
     {
-        // Members first (associates this slot's RefID with its saved GUID). The root's pose, flags and
-        // ordering are config-locked, so putting a save back into them needs the scope; scoped around the
-        // member pass only, so the subtree underneath loads under the ordinary rules. -xlinka
+        // members first, maps this slots RefID to its saved GUID
+        // root pose, flags and order are config-locked so the scope covers the member pass only, not the subtree -xlinka
         if (IsRootSlot)
         {
             using (WorldConfigEdit.Enter())
@@ -2421,8 +2381,13 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         else
         {
             base.Load(dictionary, control);
-            // A load sets the order offset without a change event, after the slot already took its place.
+            // a load sets the order offset without a change event, after the slot already took its place
             _parent?.Reposition(this);
+            // the pose loads with no change event either, so a pose cached before the load stays stale and so does
+            // every slot loaded under it. sounds and colliders read it, lovely -xlinka
+            InvalidateTransformCache();
+            if (IsTransient(dictionary))
+                Persistent.Value = false;
         }
 
         if (dictionary.TryGetList("Components") is { } componentList)
@@ -2441,21 +2406,23 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
                     Lumora.Core.Logging.Logger.Warn($"Slot.Load: skipped userspace-only component '{typeName}'.");
                     continue;
                 }
-                // A world's config components are single-instance and the world root usually already has
-                // them by the time a save is read into it (touching World.Configuration attaches one).
-                // Loading into the one that is there puts the SAVED settings back, where attaching a second
-                // put them on a component nothing reads and the single-instance guard then destroys. -xlinka
+                // config components are single-instance and usually already on the root so load into that one
+                // a second gets the saved settings on a component nothing reads, then the single-instance guard bins it -xlinka
                 var component = WorldConfigLock.IsConfigComponentType(type) ? GetComponent(type) : null;
-                // runOnAttachBehavior: false so the loaded state isn't overwritten by attach defaults.
+                // runOnAttachBehavior false so attach defaults don't overwrite the loaded state
                 component ??= AttachComponent(type, runOnAttachBehavior: false);
                 component.Load(data, control);
+                if (entry is DataTreeDictionary saved && IsTransient(saved))
+                    component.Persistent = false;
             }
         }
     }
 
-    // GRAPH SAVE / LOAD - serialize this slot's subtree as a self-contained graph (optionally with
-    // its asset dependencies). Lets an object be written to a file/record and loaded into ANY
-    // world (spawning, inventory, copy-paste).
+    private static bool IsTransient(DataTreeDictionary dictionary)
+        => dictionary.TryGetNode(SaveControl.TransientKey) is DataTreeValue { IsNull: false } marker && marker.Extract<bool>();
+
+    // GRAPH SAVE / LOAD
+    // subtree as a standalone graph, optionally with its asset deps. loads into any world, spawn, inventory, copy-paste
 
     public void GenerateHierarchy(HashSet<Slot> set)
     {
@@ -2467,8 +2434,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             _localChildren[i].GenerateHierarchy(set);
     }
 
-    // The part of that a save writes: this slot and every child reached through persistent ones, the same
-    // walk Save makes. A local or non-persistent child and everything under it never reaches the file.
+    // same walk as Save, a local or non-persistent child and everything under it is skipped
     public void GenerateSavedHierarchy(HashSet<Slot> set)
     {
         if (set == null || !set.Add(this))
@@ -2481,15 +2447,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
     }
 
     // DEPENDENCIES
-    // What this subtree points AT that does not live inside it. Both walks are transitive - a collected
-    // dependency is itself scanned, since an asset can reference another asset and a referenced slot can
-    // reference a third. This is the same collection the graph save runs; exposed so duplication, a
-    // "would this travel intact?" check, or an inventory pack can ask the question without saving.
-    //
-    // Two shapes because callers want two different answers. The SLOT walk answers "what else has to come
-    // with this for a full deep copy" and returns the outermost slot of each dependency subtree; the ASSET
-    // walk answers "what has to come with this to still LOOK right" and returns the individual provider
-    // components. References pointing INTO the subtree are not dependencies and are never listed. -xlinka
+    // references into the subtree are never listed -xlinka
 
     public List<Slot> CollectDependencies(bool includeNonPersistent = false)
     {
@@ -2511,8 +2469,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return output;
     }
 
-    // References that point outside the subtree (and its collected dependencies) are nulled so the graph stands
-    // alone.
+    // refs outside the subtree and its collected dependencies are nulled so the graph stands alone
     public SavedGraph SaveObject(DependencyHandling dependencyHandling = DependencyHandling.BreakExternal,
                                  bool saveNonPersistent = false, ReferenceTranslator? refTranslator = null)
     {
@@ -2520,14 +2477,31 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             throw new InvalidOperationException("Cannot SaveObject a slot that isn't in a world.");
 
         refTranslator ??= new ReferenceTranslator();
-        var control = new SaveControl(this, refTranslator) { SaveNonPersistent = saveNonPersistent };
+        var control = new SaveControl(this, refTranslator)
+        {
+            SaveNonPersistent = saveNonPersistent,
+            SwungBones = DynamicBoneChain.RestForSave(World),
+        };
 
         var rootHierarchy = new HashSet<Slot>();
         GenerateHierarchy(rootHierarchy);
 
-        // CollectAssets brings along referenced asset-provider components; CollectAll brings along
-        // every referenced slot (deep copy). dependencyHierarchy = all slots covered by collected
-        // slot-dependencies (used for the allow-set + dedup).
+        // loom cards out past this object that its graph is wired to go in the save packed under it, a packed card has
+        // no grab body. see ScriptGraphCopies
+        var outside = Scripting.ScriptGraphCopies.Outside(this, leaving: true)?.Taken;
+        outside?.RemoveAll(node => !saveNonPersistent && !node.Slot.IsPersistent);
+        if (outside != null)
+        {
+            foreach (var node in outside)
+            {
+                node.Slot.GenerateHierarchy(rootHierarchy);
+                if (!node.Packed.Value)
+                    control.LeaveOutComponents(node.Slot.Components.Where(component => component is Grabbable or BoxCollider).ToList());
+            }
+        }
+
+        // CollectAssets takes referenced asset providers, CollectAll takes every referenced slot as a deep copy
+        // dependencyHierarchy = every slot under the collected slot deps, used for the allow set and dedup
         List<Component>? assetDependencies = null;
         List<Slot>? slotDependencies = null;
         var dependencyHierarchy = new HashSet<Slot>();
@@ -2539,6 +2513,11 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             var seen = new HashSet<Component>();
             var savedHierarchy = new HashSet<Slot>();
             GenerateSavedHierarchy(savedHierarchy);
+            if (outside != null)
+            {
+                foreach (var node in outside)
+                    node.Slot.GenerateSavedHierarchy(savedHierarchy);
+            }
             CollectAssetDependencies(savedHierarchy, seen, assetDependencies);
             CollectAssetSlots(this, savedHierarchy, dependencyHierarchy, seen, assetDependencies, slotDependencies, saveNonPersistent);
         }
@@ -2548,8 +2527,14 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             CollectDependencySlots(rootHierarchy, dependencyHierarchy, slotDependencies, saveNonPersistent);
         }
 
-        // References may target anything inside the subtree or a collected dependency (slots, their
-        // components, and all their sync members); everything else is nulled for self-containment.
+        // deps go with the save, so a ref into another user's protected item can't carry its parts off -xlinka
+        if (Security.ItemSeals.RefusesCarrying(World, assetDependencies, slotDependencies, Security.ItemSeals.ActingAccount(World), out var carried))
+            throw new UnauthorizedAccessException(carried);
+        // another user's Avatar Protection stacked on it is left out, the save reloads with the object's own only
+        Security.ItemSeals.LeaveOutIntruders(control, this, slotDependencies);
+
+        // refs can target anything in the subtree or a collected dep, slots, their components, their sync members
+        // the rest is nulled
         var allowed = new HashSet<RefID>();
         foreach (var slot in rootHierarchy)
             AddSlotReferenceableIds(slot, allowed);
@@ -2560,10 +2545,15 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
                 AddReferenceableIds(dependency, allowed);
         control.ReferenceFilter = r => (r == RefID.Null || allowed.Contains(r)) ? r : RefID.Null;
 
-        // Claim identities for the members this graph points at, after the filter is in place so
-        // references leaving the subtree are skipped. Ordering inside the graph then stops mattering:
-        // a ref to a field resolves whether its holder was written before or after it.
+        // reserve ids after the filter is set so refs leaving the subtree are skipped
+        // then order inside the graph doesn't matter, a ref to a field resolves whether its holder was written before
+        // or after it
         control.ReserveSubtreeIdentities(this);
+        if (outside != null)
+        {
+            foreach (var node in outside)
+                control.ReserveSubtreeIdentities(node.Slot);
+        }
         if (slotDependencies != null)
         {
             foreach (var dependency in slotDependencies)
@@ -2576,7 +2566,21 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
 
         var dictionary = new DataTreeDictionary();
-        dictionary.Add("Object", Save(control));
+        var saved = (DataTreeDictionary)Save(control);
+        // held objects save world pose. Their local pose is relative to the hand and would spawn sideways
+        // or give a lying-down avatar measurement - xlinka
+        if (GetComponentInParents<Components.Interaction.Grabber>() != null)
+        {
+            saved.AddOrUpdate(GetSyncMemberName(IndexOfMember(LocalPosition)), DataTreeCoder.Encode(GlobalPosition));
+            saved.AddOrUpdate(GetSyncMemberName(IndexOfMember(LocalRotation)), DataTreeCoder.Encode(GlobalRotation));
+            saved.AddOrUpdate(GetSyncMemberName(IndexOfMember(LocalScale)), DataTreeCoder.Encode(GlobalScale));
+        }
+        if (outside is { Count: > 0 } && saved.TryGetList("Children") is { } children)
+        {
+            foreach (var node in outside)
+                children.Add(PackedUnder(node, control));
+        }
+        dictionary.Add("Object", saved);
 
         if (slotDependencies != null && slotDependencies.Count > 0)
         {
@@ -2602,6 +2606,29 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return new SavedGraph(dictionary);
     }
 
+    // an outside card saved as a packed child of this object at its pose to this one. its cut parent ref goes or the
+    // load hangs it off the world root a frame later
+    private DataTreeDictionary PackedUnder(Components.Scripting.ScriptGraphNode node, SaveControl control)
+    {
+        var slot = node.Slot;
+        var saved = (DataTreeDictionary)slot.Save(control);
+        saved.Remove(GetSyncMemberName(IndexOfMember(ParentSlotRef)));
+        saved.AddOrUpdate(GetSyncMemberName(IndexOfMember(LocalPosition)), DataTreeCoder.Encode(GlobalPointToLocal(slot.GlobalPosition)));
+        saved.AddOrUpdate(GetSyncMemberName(IndexOfMember(LocalRotation)), DataTreeCoder.Encode(GlobalRotationToLocal(slot.GlobalRotation)));
+        saved.AddOrUpdate(GetSyncMemberName(IndexOfMember(LocalScale)), DataTreeCoder.Encode(GlobalScaleToLocal(slot.GlobalScale)));
+        if (saved.TryGetList("Components") is { } components)
+        {
+            string packed = node.GetSyncMemberName(node.IndexOfMember(node.Packed));
+            foreach (var entry in components.Children)
+            {
+                if (entry is DataTreeDictionary component && component.TryGetNode("Type") is DataTreeValue type
+                    && type.Extract<string>() == node.WorkerTypeName && component.TryGetNode("Data") is DataTreeDictionary data)
+                    data.AddOrUpdate(packed, DataTreeCoder.Encode(true));
+            }
+        }
+        return saved;
+    }
+
     private static void AddReferenceableIds(Worker worker, HashSet<RefID> set)
     {
         set.Add(worker.ReferenceID);
@@ -2613,7 +2640,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // A list's elements, and the fields inside them, belong to the save as much as the list does.
     private static void AddReferenceableIds(ISyncMember member, HashSet<RefID> set)
     {
         set.Add(member.ReferenceID);
@@ -2621,10 +2647,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             AddReferenceableIds(inner, set);
     }
 
-    // Gather asset-provider (or PreserveWithAssets) components that what the save writes points at but does not
-    // write itself, recursively (assets can reference other assets). Written is the test, not "lives under the
-    // root": a material on a non-persistent child sits inside and never reaches the file, and a surface the save
-    // writes needs its material however that material is flagged, so either way it travels as an asset. -xlinka
+    // test is written not under root, a material on a non-persistent child travels as an asset -xlinka
     private static void CollectAssetDependencies(HashSet<Slot> savedHierarchy, HashSet<Component> seen,
                                                  List<Component> output)
     {
@@ -2643,15 +2666,12 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // A slot in the saved hierarchy is written, the save's own root too whatever its flag (SaveControl.Writes),
-    // so a component on one is written when its own flag says so.
     private static bool WrittenWith(Component component, HashSet<Slot> savedHierarchy)
         => component.Persistent && component.Slot != null && savedHierarchy.Contains(component.Slot);
 
     private static void CollectWorkerAssetRefs(Worker worker, HashSet<Slot> savedHierarchy,
         HashSet<Component> seen, List<Component> output)
     {
-        // Lists and the entries inside them hold assets too: a renderer's materials, a material's textures.
         var referenced = new List<IWorldElement>();
         for (int i = 0; i < worker.SyncMemberCount; i++)
         {
@@ -2674,9 +2694,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // A collected asset can need slots of its own to mean anything: a shader graph's material is made from the
-    // nodes of its graph. Those slots travel whole beside the object as its dependencies, with whatever assets
-    // they point at in turn. Never a slot the saved object already holds or hangs under. -xlinka
+    // a shader graphs material needs its graphs node slots so those travel whole beside the object
+    // never a slot the saved object already holds or hangs under -xlinka
     private static void CollectAssetSlots(Slot root, HashSet<Slot> savedHierarchy, HashSet<Slot> dependencyHierarchy,
         HashSet<Component> seen, List<Component> assets, List<Slot> output, bool saveNonPersistent)
     {
@@ -2703,7 +2722,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             }
         }
 
-        // One that lives in a carried slot is saved with that slot, not a second time on its own.
+        // an asset inside a carried slot saves with that slot, not twice
         assets.RemoveAll(asset => WrittenWith(asset, dependencyHierarchy));
     }
 
@@ -2714,8 +2733,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             AddReferenceableIds(component, set);
     }
 
-    // Gather every slot referenced from inside the subtree but living outside it, recursively
-    // (each collected dependency subtree is itself scanned for further external references).
+    // every slot outside the subtree that something inside references, recursive so each collected dep subtree is scanned too
     private static void CollectDependencySlots(HashSet<Slot> rootHierarchy, HashSet<Slot> dependencyHierarchy,
                                                List<Slot> output, bool saveNonPersistent)
     {
@@ -2732,13 +2750,9 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
     private static void ScanForDependencySlots(Worker worker, HashSet<Slot> rootHierarchy,
         HashSet<Slot> dependencyHierarchy, List<Slot> output, Queue<Slot> toScan, bool saveNonPersistent)
     {
-        // A slot's own parent is not something it DEPENDS on - it is where it currently happens to hang,
-        // and a loaded graph gets re-parented by whoever loads it. Following it would make the subtree
-        // root's parent a dependency, and since a dependency drags its whole subtree along, one slot's
-        // parent ref would pull in the entire world. -xlinka
+        // parent ref isnt a dependency, a dependency drags its subtree so following it pulls in the entire bloody world -xlinka
         var parentRef = (worker as Slot)?.ParentSlotRef;
 
-        // Lists and the entries inside them hold references too: a LOD level's renderers, a script's bindings.
         var targets = new List<IWorldElement>();
         for (int i = 0; i < worker.SyncMemberCount; i++)
         {
@@ -2759,8 +2773,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             if (!saveNonPersistent && !slot.IsPersistent)
                 continue;
 
-            // New top-level dependency: save the whole subtree it roots, drop any earlier-collected
-            // root that turns out to live inside it, and queue its (new) slots for further scanning.
             var subtree = new HashSet<Slot>();
             slot.GenerateHierarchy(subtree);
             output.RemoveAll(existing => subtree.Contains(existing));
@@ -2771,8 +2783,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Any collected "Assets" are attached under assetsRoot (or the object's own holder, ObjectAssetHolders) so
-    // their references resolve. Intended for an empty target slot (e.g. parent.AddSlot().LoadObject(…)).
+    // intended for an empty target slot. collected "Assets" attach under assetsRoot or the object's holder
     public void LoadObject(DataTreeDictionary node, Slot? assetsRoot = null, ReferenceTranslator? refTranslator = null)
     {
         if (IsDestroyed)
@@ -2783,11 +2794,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         refTranslator ??= new ReferenceTranslator();
         var control = new LoadControl(World, refTranslator);
 
-        // A big item lands as one frame of platform-node construction, which is the spawn spike. Past the
-        // threshold the nodes get COLLECTED instead and the world builds them in budgeted bites from its
-        // own update, so a full room drops in over a few frames instead of one stall. Small spawns are
-        // left strictly alone: a prop is fully built by the time this returns, which is what every
-        // spawn-then-configure caller in the codebase assumes. -xlinka
+        // past the threshold nodes are collected and built in budgeted bites from the worlds update
+        // small spawns stay inline, spawn-then-configure callers assume a prop is fully built on return -xlinka
         bool deferred = World.State == World.WorldState.Running
             && CountSavedSlots(node) >= DeferredSpawnSlotThreshold;
         if (deferred)
@@ -2798,8 +2806,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             if (node.TryGetDictionary("TypeVersions") is { } typeVersions)
                 control.LoadTypeVersions(typeVersions);
 
-            // The saved root's own parent reference was nulled by the filter; remember where this
-            // slot lives so loading the (parentless) object doesn't detach it from the hierarchy.
+            // the filter nulled the saved root's parent ref, keep the current parent so loading doesn't detach it
             var originalParent = _parent;
 
             if (node.TryGetNode("Object") is { } objectNode)
@@ -2826,20 +2833,9 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // THE SAME LOAD OVER SEVERAL FRAMES.
-    //
-    // A big object taken out of an inventory went into the world in one call, every slot, component and value:
-    // a fifth of a second of one frame for an avatar, and more for a room. This puts it back a slot at a time, a
-    // few milliseconds of each frame, the way a saved world goes back. Nothing in it starts until the last slot
-    // is in: started on half a tree, a skeleton watched bones that were not there yet and went over them again
-    // as each one arrived. The object stays switched on throughout, since switching a whole avatar on at the end
-    // was a half-second frame of its own; each bite's platform nodes are made afterwards in budgeted bites, as
-    // for any big spawn, and once the object is whole its components start a budgeted few a frame.
-    //
-    // Small objects, or a world not running, load in one call as before. scope is entered around every bite
-    // (whose allocation it is). whenStarted hears this slot once its own values are in, which is when the caller
-    // may move it; whenDone hears it once the whole object is, or null when the load failed or the slot went
-    // away meanwhile. -xlinka
+    // defer startup until every staged slot exists and re-enter scope for each slice
+    // small objects or stopped worlds load in one call; whenStarted permits placement after own fields load
+    // whenDone receives the complete object or null on failure or destruction - xlinka
     public void LoadObjectStaged(DataTreeDictionary node, Func<IDisposable?>? scope, Action<Slot>? whenStarted, Action<Slot?>? whenDone)
     {
         if (IsDestroyed)
@@ -2858,7 +2854,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     private sealed class StagedObjectLoad
     {
-        // A bite always gets this many slots in, so a load moves on in a frame that is already over.
+        // min slots per bite so a load still moves when the frame budget is already spent
         private const int MinSlotsPerBite = 16;
 
         private readonly Slot _root;
@@ -2938,8 +2934,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
                         }
                     }
 
-                    // A room carries its materials, meshes and pictures beside the tree, thousands of them: they go
-                    // in a bite at a time as well, after the last slot. -xlinka
                     if (_treeDone && !_root.IsDestroyed && _node.TryGetList("Assets") is { } assetList && _assetIndex < assetList.Children.Count
                         && System.Diagnostics.Stopwatch.GetTimestamp() < until)
                     {
@@ -2983,12 +2977,10 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Components saved on their own rather than as part of a slot: the assets a graph or a world carried beside
-    // its tree. Each is attached here and loaded.
     internal void AttachSavedComponents(DataTreeList list, LoadControl control)
         => AttachSavedComponents(list, control, 0, long.MaxValue);
 
-    // From entry start on, until the clock passes until (one entry at the least); the index to go on from.
+    // attaches from start until the clock passes until, at least one entry. returns the index to resume from
     internal int AttachSavedComponents(DataTreeList list, LoadControl control, int start, long until)
     {
         var entries = list.Children;
@@ -3019,8 +3011,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return i;
     }
 
-    // A slot written away from where it hangs, its parent not in the save: the parent reference is left out
-    // rather than written to resolve to nothing, and whoever loads it decides where it goes.
     internal DataTreeNode SaveDetached(SaveControl control)
     {
         var node = Save(control);
@@ -3029,9 +3019,11 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return node;
     }
 
-    // The saved object's parent, and each dependency's, lay outside the save and were cut. Loading that empty
-    // reference hands the slot to the world root a frame later, so it is left out and the slot stays where
-    // the load put it: the object where its caller made it, a dependency under the dependencies holder. -xlinka
+    // the save cut the parent refs of the object and each dep, and loading that null ref reparents to the world root
+    // a
+    // frame later. so its dropped and the slot stays where the load put it, the object where the caller made it and a
+    // dep
+    // under the dependencies holder -xlinka
     private DataTreeNode WithoutCutParent(DataTreeNode slotNode)
     {
         var key = GetSyncMemberName(IndexOfMember(ParentSlotRef));
@@ -3046,12 +3038,10 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return trimmed;
     }
 
-    // Slots big enough that building every platform node inline is a visible hitch. Tuned to sit well
-    // above anything the spawn-inline paths (and their probes) rely on and well below a real prop. -xlinka
+    // above what spawn-inline callers rely on, below a real prop -xlinka
     public const int DeferredSpawnSlotThreshold = 96;
 
-    // Counts the slots a saved graph will produce, without loading it: the object node plus every
-    // descendant in its Children lists. Cheap - it walks the parsed tree, it does not build anything.
+    // object node plus every descendant in its Children lists. walks the parsed tree only, builds nothing
     public static int CountSavedSlots(DataTreeDictionary node)
     {
         var objectNode = node.TryGetNode("Object") as DataTreeDictionary;
@@ -3082,12 +3072,14 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return total;
     }
 
-    // Set encrypt to store it AES-GCM encrypted at rest (inventory items / saved objects).
+    // encrypt stores it AES-GCM at rest, for inventory items and saved objects
     public void SaveObjectToFile(string path, DependencyHandling dependencyHandling = DependencyHandling.CollectAssets,
                                  bool saveNonPersistent = false, bool encrypt = false)
     {
         if (Security.ItemSeals.Refuses(this, Security.SealRule.Export, out var refusal))
             throw new UnauthorizedAccessException($"'{Name.Value}' cannot be written to a file: {refusal}");
+        if (PublishedWorldCopies.RefusesObject(this, null, out var copyRefusal))
+            throw new UnauthorizedAccessException($"'{Name.Value}' cannot be written to a file: {copyRefusal}");
         var graph = SaveObject(dependencyHandling, saveNonPersistent);
         var bytes = graph.SaveToBytes();
         if (encrypt)
@@ -3103,13 +3095,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             throw new InvalidDataException("File does not contain a saved object graph.");
     }
 
-    // Asynchronously load a graph from a local file: the bytes are read and decrypted off-thread, then the
-    // load itself runs on the world update thread (data-model mutations must happen there). Awaitable from
-    // anywhere - it opens its own context rather than needing a world task around it.
-    //
-    // This slot owns the context, so there is no destroyed check on the far side: a slot deleted while the
-    // file is still being read cancels the load on the way back instead of loading into a corpse. The
-    // caller sees that as a cancelled task rather than a silent no-op. -xlinka
     public async Task LoadObjectAsync(string path, Slot? assetsRoot = null, ReferenceTranslator? refTranslator = null)
     {
         WorldContext.Enter(World, this);
@@ -3146,7 +3131,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             return AddLocalSlot(name);
         }
 
-        // A new child under somebody else's body is a change to it, the same as a reparent into it.
         if (World.DataModelPermissions is { } gate && !gate.AllowsPlacingUnder(null, this))
             throw new UnauthorizedAccessException("another person's body and what they hold are theirs to change; ask them first");
 
@@ -3154,13 +3138,23 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         var slot = new Slot();
         slot.Name.Value = name;
         slot.Parent = this;
-        slot.Initialize(World);
-        World.RegisterSlot(slot);
+        try
+        {
+            slot.Initialize(World);
+            World.RegisterSlot(slot);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // refused into the registry it would hang here on this machine only and nobody else ever sees it, take it
+            // back out. never in the registry so its removal asks nobody -xlinka
+            if (!slot.IsDestroyed)
+                slot.Destroy();
+            throw;
+        }
 
         return slot;
     }
 
-    // Not synchronized.
     public Slot AddLocalSlot(string name = "LocalSlot")
     {
         if (World == null)
@@ -3177,8 +3171,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             return unscoped;
         }
 
-        // Initialize runs the slot's members and hook, and RegisterSlot runs the world's slot-added
-        // listeners; a throw out of either used to skip the end of the block. -xlinka
         using (refController.LocalAllocationScope())
         {
             var slot = new Slot();
@@ -3200,14 +3192,11 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         if (child == null)
             return;
 
-        // A locally-allocated child gets its local RefID only during Initialize, AFTER the first
-        // parent attach already filed it under _children. Re-file on the post-init attach so a
-        // local slot lives in exactly one list; otherwise it double-registers and leaks into
-        // Children (and from there into saves, duplication and the inspector tree). - xlinka
+        // a local child only gets its RefID in Initialize, after the first attach filed it under _children
+        // re-file or it double-registers and leaks into Children, saves, duplication and the inspector tree, what a mess -xlinka
         var list = ShouldStoreInLocalChildren(child) ? _localChildren : _children;
         bool local = !ReferenceEquals(list, _children);
-        // The child says where it is filed. Walking both lists to find out made every add under a slot
-        // slower than the last: 65536 children under one slot took 7 s. -xlinka
+        // child stores where its filed. walking both lists slows every add, 65536 children under one slot took 7 s ffs -xlinka
         bool filedHere = ReferenceEquals(child._filedUnder, this);
         bool refiled = filedHere && child._filedLocal != local
             && (child._filedLocal ? _localChildren.Remove(child) : RemoveOrdered(child));
@@ -3232,21 +3221,13 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
         else if (!local)
         {
-            // The attach Initialize repeats. The child was filed before it had a RefID and has one now.
             Reposition(child);
         }
     }
 
     // ORDER
-    //
-    // The shared child list is kept sorted by order offset, then RefID, both replicated, so every machine
-    // lists a slot's children the same way whatever order it heard about them in. A new slot takes offset 0
-    // and the newest RefID of its author, so things made one after another stay in the order they were
-    // made. A move writes offsets, which is how it reaches everyone. Local children of a shared slot are
-    // nobody else's business and stay in the order they came. -xlinka
+    // shared children sort by order offset, then RefID, both replicated. local children keep arrival order -xlinka
 
-    // Room left on either side of a written offset, so the next move usually finds space without
-    // renumbering anyone else.
     private const long OrderStep = 100;
 
     private static int CompareOrder(Slot a, Slot b)
@@ -3255,10 +3236,10 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return byOffset != 0 ? byOffset : OrderId(a).CompareTo(OrderId(b));
     }
 
-    // A slot filed before it has a RefID sorts as the newest.
+    // no RefID yet sorts as newest
     private static ulong OrderId(Slot slot) => slot.ReferenceID.IsNull ? ulong.MaxValue : slot.ReferenceID.RawValue;
 
-    // Where child belongs in the sorted list, after anything that sorts equal.
+    // insert index for child, after anything that sorts equal
     private int OrderedIndex(Slot child)
     {
         int low = 0;
@@ -3274,7 +3255,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return low;
     }
 
-    // A child's own place in the sorted list, found by its order key; a walk only if the key moved under it.
+    // finds the child by its order key, walks the list only if the key moved under it
     private bool RemoveOrdered(Slot child)
     {
         int at = OrderedIndex(child) - 1;
@@ -3286,7 +3267,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return _children.Remove(child);
     }
 
-    // Puts a child whose order key changed back where it belongs.
     private void Reposition(Slot child)
     {
         int at = _children.LastIndexOf(child);
@@ -3309,14 +3289,14 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         bool removed;
         if (ReferenceEquals(child._filedUnder, this))
         {
-            // A slot being destroyed empties its lists in one go once its children are gone; taking each
-            // out of the front first moved the rest of the list every time.
+            // a destroying slot clears its lists in one go after its children are gone, removing each from the front
+            // shifts the whole list every time
             removed = IsDestroyed || (child._filedLocal ? _localChildren.Remove(child) : RemoveOrdered(child));
             child._filedUnder = null;
         }
         else
         {
-            // Check both lists: the child's local flag can differ between attach and detach. - xlinka
+            // check both lists, the child's local flag can change between attach and detach -xlinka
             removed = _children.Remove(child);
             removed |= _localChildren.Remove(child);
         }
@@ -3353,8 +3333,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     public Slot FindChild(string name, bool recursive = false, int maxDepth = -1)
     {
-        // One level down by name is most of the asks, several a frame for some of them; it needs neither a
-        // predicate nor an enumerator. Same order as the walk below: children, then local children. -xlinka
+        // hot path, several a frame, so no predicate and no enumerator. same order as the walk below -xlinka
         if (!recursive)
         {
             foreach (var child in _children)
@@ -3486,8 +3465,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Moves a child to index among the others, clamped to the first or last place. Made by writing order
-    // offsets, so it reaches every machine.
+    // index clamps to first/last. writes order offsets so it replicates
     public void MoveChildToIndex(Slot child, int index)
     {
         var writes = new List<(Slot Slot, long Offset)>();
@@ -3497,10 +3475,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             slot.OrderOffset.Value = offset;
     }
 
-    // The offset writes that would put child at index. The child's own offset alone when its new neighbours
-    // leave room; otherwise the run from it out to one end of the list is renumbered too, whichever end
-    // takes fewer writes canWrite allows. False when child is not in the shared list here or no plan gets
-    // past canWrite; true with nothing to write when it is already there.
     public bool PlanChildMove(Slot child, int index, List<(Slot Slot, long Offset)> writes, Func<Slot, bool>? canWrite = null)
     {
         writes.Clear();
@@ -3525,8 +3499,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             return true;
         }
 
-        // Up from the slot before it to the end, or down from the slot after it to the start. With no
-        // neighbour on that side the run is the whole list, numbered from 0.
+        // up = from the slot before it to the end, down = from the slot after it to the start
+        // no neighbour on that side means the run is the whole list, numbered from 0
         var up = new List<(Slot Slot, long Offset)>();
         bool upFits = before == null
             ? PlanRun(order, 0, order.Count - 1, 0, up, canWrite)
@@ -3544,8 +3518,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return true;
     }
 
-    // An offset strictly between the two neighbours, or equal to one of them where the RefID still puts
-    // the child on the right side of it.
+    // offset strictly between the neighbours, or equal to one where the RefID tiebreak still puts the child on the right side
     private static bool TryOffsetBetween(Slot? before, Slot? after, Slot child, out long offset)
     {
         offset = 0;
@@ -3586,8 +3559,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return false;
     }
 
-    // Offsets rising by OrderStep across order[from..to] from first, leaving out the ones already right.
-    // False when they would run past a long or canWrite refuses one.
     private static bool PlanRun(List<Slot> order, int from, int to, long first, List<(Slot Slot, long Offset)> writes,
         Func<Slot, bool>? canWrite)
     {
@@ -3611,6 +3582,77 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return true;
     }
 
+    // child index as a swap, everyone else keeps their place. trading the two offsets writes nobody else when it
+    // lands both exactly. ties (fresh slots all start at 0) spread the whole list 100 apart in the swapped order
+    // once, so swaps after that are trades -xlinka
+    public bool PlanChildSwap(Slot a, Slot b, List<(Slot Slot, long Offset)> writes, Func<Slot, bool>? canWrite = null)
+    {
+        writes.Clear();
+        int ia = _children.IndexOf(a);
+        int ib = _children.IndexOf(b);
+        if (ia < 0 || ib < 0)
+            return false;
+        if (ia == ib)
+            return true;
+        if (ia > ib)
+        {
+            (a, b) = (b, a);
+            (ia, ib) = (ib, ia);
+        }
+
+        if (TradeLandsExactly(a, b, ia, ib))
+        {
+            if (canWrite != null && (!canWrite(a) || !canWrite(b)))
+                return false;
+            writes.Add((a, b.OrderOffset.Value));
+            writes.Add((b, a.OrderOffset.Value));
+            return true;
+        }
+
+        long offset = 0;
+        for (int i = 0; i < _children.Count; i++, offset += OrderStep)
+        {
+            var slot = i == ia ? b : i == ib ? a : _children[i];
+            if (slot.OrderOffset.Value == offset)
+                continue;
+            if (canWrite != null && !canWrite(slot))
+                return false;
+            writes.Add((slot, offset));
+        }
+        return true;
+    }
+
+    // a on b's offset and b on a's sit exactly where the other was, with every sibling still in its place
+    private bool TradeLandsExactly(Slot a, Slot b, int ia, int ib)
+    {
+        long oa = a.OrderOffset.Value;
+        long ob = b.OrderOffset.Value;
+        ulong idA = OrderId(a);
+        ulong idB = OrderId(b);
+        if (CompareKeys(oa, idB, ob, idA) >= 0)
+            return false;
+        for (int i = 0; i < _children.Count; i++)
+        {
+            if (i == ia || i == ib)
+                continue;
+            var sibling = _children[i];
+            long os = sibling.OrderOffset.Value;
+            ulong ids = OrderId(sibling);
+            int toB = CompareKeys(os, ids, oa, idB);
+            int toA = CompareKeys(os, ids, ob, idA);
+            bool kept = i < ia ? toB < 0 : i < ib ? toB > 0 && toA < 0 : toA > 0;
+            if (!kept)
+                return false;
+        }
+        return true;
+    }
+
+    private static int CompareKeys(long offsetX, ulong idX, long offsetY, ulong idY)
+    {
+        int byOffset = offsetX.CompareTo(offsetY);
+        return byOffset != 0 ? byOffset : idX.CompareTo(idY);
+    }
+
     public void InsertAtIndex(int index)
     {
         _parent?.MoveChildToIndex(this, index);
@@ -3626,8 +3668,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
         int indexA = a.SiblingIndex;
         int indexB = b.SiblingIndex;
-        // Move the lower-indexed slot's target first; each MoveChildToIndex re-clamps
-        // against the current list, so doing them in this order lands both correctly.
+        // move to the lower index first, MoveChildToIndex re-clamps against the current list so this order lands both
         if (indexA < indexB)
         {
             parent.MoveChildToIndex(b, indexA);
@@ -3718,31 +3759,29 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     #region Duplication
 
-    public Slot Duplicate(Slot newParent = null!, bool preserveGlobalTransform = false)
+    // bringGraph off leaves loom cards outside the object behind and the copy wired to them, see ScriptGraphCopies
+    public Slot Duplicate(Slot newParent = null!, bool preserveGlobalTransform = false, bool bringGraph = true)
     {
-        // Ahead of the parent resolution below: the root has no parent, so it would otherwise fall out of
-        // the next line with no word about why. -xlinka
+        // before parent resolution, the root has no parent and would fail below with no reason logged -xlinka
         if (RefuseOnRoot("duplicate", RootRefusalDuplicate))
             return null!;
         if (RefusedBySeal())
+            return null!;
+        if (RefusedCarriedFile())
             return null!;
         newParent ??= _parent;
         if (newParent == null || World == null)
             return null!;
         if (newParent == this || newParent.IsDescendantOf(this))
             return null!;
+        if (RefusedLeaving(newParent.World))
+            return null!;
+        if (RefusedStacking(newParent))
+            return null!;
 
         DemandCopyScope(newParent.World);
-        // Three phases:
-        //  1. Clone the slot/component tree and map every source element's RefID
-        //     to its clone.
-        //  2. Copy member values - leaves copy immediately; every member registers
-        //     its RefID in the map and every reference is deferred (a reference
-        //     can't bind before its target's clone exists).
-        //  3. Transfer references against the now-complete map, so a ref that
-        //     pointed inside the source tree points at its clone instead of the
-        //     original. This is what makes the copy a self-contained instance -
-        //     drives, color drivers and any field-targeting ref follow the clone.
+        // read before the first clone turns up, working the groups out mid copy would see half made nodes
+        var outside = bringGraph ? Scripting.ScriptGraphCopies.Outside(this, leaving: !ReferenceEquals(newParent.World, World)) : null;
         var elementMap = new Dictionary<RefID, RefID>();
         var slotPairs = new List<(Slot source, Slot clone)>();
         var componentPairs = new List<(Component source, Component target)>();
@@ -3751,6 +3790,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         var clone = DuplicateStructure(newParent, elementMap, slotPairs, componentPairs);
         if (clone == null)
             return null!;
+        HashSet<RefID>? cut = null;
+        var along = outside is { } found ? DuplicateOutside(found, newParent, elementMap, slotPairs, componentPairs, ref cut) : null;
 
         foreach (var (source, target) in slotPairs)
             CopySlotMembers(source, target, elementMap, deferredRefs);
@@ -3759,7 +3800,12 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             CopyComponentData(source, target, elementMap, deferredRefs);
 
         foreach (var (cloneRef, sourceRef) in deferredRefs)
+        {
+            // a wire to a node that couldnt come along stays empty, never shared with the original
+            if (cut != null && cut.Contains(sourceRef.Value))
+                continue;
             TransferReference(cloneRef, sourceRef, elementMap);
+        }
 
         if (preserveGlobalTransform)
         {
@@ -3768,8 +3814,18 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             clone.GlobalScale = GlobalScale;
         }
 
-        // Post-fixup hook: runs after all data and references are in place so
-        // components can rebind runtime state.
+        if (along != null)
+        {
+            foreach (var (source, copy) in along)
+            {
+                copy.GlobalPosition = clone.LocalPointToGlobal(GlobalPointToLocal(source.GlobalPosition));
+                copy.GlobalRotation = clone.LocalRotationToGlobal(GlobalRotationToLocal(source.GlobalRotation));
+                copy.GlobalScale = clone.LocalScaleToGlobal(GlobalScaleToLocal(source.GlobalScale));
+            }
+            Scripting.ScriptGraphCopies.Remember(clone, along.ConvertAll(pair => pair.Copy));
+        }
+
+        // runs after all data and refs are in place so components can rebind runtime state
         foreach (var (_, target) in componentPairs)
         {
             try
@@ -3785,13 +3841,98 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return clone;
     }
 
-    // A copy is a copy whoever asks for it, the host and a script included: an account's seal in or over this
-    // object refuses everyone but its owner (Security.ItemSeals).
+    // loom cards out past this object that its graph is wired to, copied in the same pass so the remap points the copys
+    // wires at them. see ScriptGraphCopies
+    private List<(Slot Source, Slot Copy)>? DuplicateOutside(Scripting.ScriptGraphCopies.OutsideNodes outside, Slot newParent,
+        Dictionary<RefID, RefID> elementMap, List<(Slot source, Slot clone)> slotPairs,
+        List<(Component source, Component target)> componentPairs, ref HashSet<RefID>? cut)
+    {
+        var destination = newParent.World;
+        foreach (var node in outside.Refused)
+            (cut ??= new HashSet<RefID>()).Add(node.ReferenceID);
+        List<(Slot Source, Slot Copy)>? along = null;
+        foreach (var node in outside.Taken)
+        {
+            var source = node.Slot;
+            var parent = ReferenceEquals(destination, World)
+                ? Scripting.ScriptGraphCopies.ParentFor(node, destination.RootSlot)
+                : destination.RootSlot;
+            if (destination.DataModelPermissions is { } gate && !gate.AllowsPlacingUnder(null, parent))
+                parent = newParent;
+            int slots = slotPairs.Count, components = componentPairs.Count;
+            Slot? copy = null;
+            try
+            {
+                source.DemandCopyScope(destination);
+                copy = source.DuplicateStructure(parent, elementMap, slotPairs, componentPairs);
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidOperationException)
+            {
+                copy = null;
+            }
+            if (copy != null)
+            {
+                (along ??= new List<(Slot Source, Slot Copy)>()).Add((source, copy));
+                continue;
+            }
+            // a refused attach leaves half a card behind, take it back out
+            for (int i = slotPairs.Count - 1; i >= slots; i--)
+                elementMap.Remove(slotPairs[i].source.ReferenceID);
+            for (int i = componentPairs.Count - 1; i >= components; i--)
+                elementMap.Remove(componentPairs[i].source.ReferenceID);
+            if (slotPairs.Count > slots)
+            {
+                var half = slotPairs[slots].clone;
+                slotPairs.RemoveRange(slots, slotPairs.Count - slots);
+                componentPairs.RemoveRange(components, componentPairs.Count - components);
+                try
+                {
+                    if (!half.IsDestroyed)
+                        half.Destroy();
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+            }
+            (cut ??= new HashSet<RefID>()).Add(node.ReferenceID);
+        }
+        return along;
+    }
+
+    // host and scripts too, an account seal in or over this object refuses all but its owner, see Security.ItemSeals
     private bool RefusedBySeal()
     {
         if (!Security.ItemSeals.Refuses(this, Security.SealRule.SaveCopy, out var reason))
             return false;
         Logging.Logger.Log($"Slot: refused to duplicate '{Name.Value}': {reason}");
+        return true;
+    }
+
+    // a duplicate is its maker's own, so a file copied in place could then be saved past the export rule
+    private bool RefusedCarriedFile()
+    {
+        if (GetComponentInChildren<global::Lumora.Core.Components.Files.CarriedFile>() == null
+            || global::Lumora.Core.Components.ItemProtection.AllowsFileTake(this, null, out var reason))
+            return false;
+        Logging.Logger.Log($"Slot: refused to duplicate '{Name.Value}': {reason}");
+        return true;
+    }
+
+    // refuses a copy carrying one user's Avatar Protection into an item protected for another user
+    private bool RefusedStacking(Slot parent)
+    {
+        if (World == null || Lumora.Warden.PermissionEngine.InSystemBypass || Security.ItemSeals.WouldStack(this, parent) is not { } stacked)
+            return false;
+        Logging.Logger.Log($"Slot: refused to duplicate '{Name.Value}' into '{parent.Name.Value}': it has Avatar Protection for someone else");
+        Security.ItemSeals.TellStacked(World, stacked);
+        return true;
+    }
+
+    private bool RefusedLeaving(World destination)
+    {
+        if (ReferenceEquals(destination, World) || !PublishedWorldCopies.RefusesObject(this, null, out var reason))
+            return false;
+        Logging.Logger.Log($"Slot: refused to copy '{Name.Value}' out of its world: {reason}");
         return true;
     }
 
@@ -3809,8 +3950,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         List<(Slot source, Slot clone)> slotPairs,
         List<(Component source, Component target)> componentPairs)
     {
-        // An active user's root - their body, tracking and input rig - must
-        // never be duplicated.
         if (ActiveUserRoot != null && ActiveUserRoot.Slot == this)
             return null;
 
@@ -3823,9 +3962,9 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             if (component.DontDuplicate)
                 continue;
 
-            // Attach behaviors stay off for clones: the copied data IS the
-            // state, and OnAttach side effects (auto-attached helpers, default
-            // setup) would fight it.
+            // attach behaviors off for clones, the copied data is the state and OnAttach side effects like
+            // auto-attached
+            // helpers and default setup would fight it
             var cloneComp = clone.AttachComponent(component.GetType(), runOnAttachBehavior: false);
             elementMap[component.ReferenceID] = cloneComp.ReferenceID;
             componentPairs.Add((component, cloneComp));
@@ -3839,11 +3978,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return clone;
     }
 
-    // All slot-level sync members copied generically (transform, name, tag,
-    // active state, and anything added later); only hierarchy plumbing is
-    // excluded.
-    // Found once and compiled to plain reads, so copying thousands of slots asks reflection nothing per slot.
-    // The parent reference is left out.
     private static (string Name, Func<Slot, ISyncMember?> Read)[]? _copiedSlotMembers;
 
     private static (string, Func<Slot, ISyncMember?>)[] CopiedSlotMembers()
@@ -3885,10 +4019,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Cached per-type member layout for duplication: exactly the members the worker syncs and saves, private
-    // ones included, less any marked DontCopy. Going by public fields and properties left every private
-    // reference of a copy empty, so a copied studio or tool rebuilt the parts it already had beside the
-    // copies. -xlinka
     private sealed class CopyPlan
     {
         public int[] SyncMembers = Array.Empty<int>();
@@ -3919,8 +4049,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
     {
         var plan = GetCopyPlan(source.GetType());
 
-        // By index from each worker's own member table, filled once at init, not by reflecting every field
-        // of every copied component.
+        // by index from the workers member table, filled once at init, no reflection per copied field
         foreach (int index in plan.SyncMembers)
         {
             try
@@ -3943,8 +4072,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Every member registers its RefID in the map so references aimed at it can be remapped; references
-    // themselves are deferred and resolved once the whole tree exists.
     private void CopySyncMemberValue(ISyncMember source, ISyncMember target,
         Dictionary<RefID, RefID> elementMap, List<(ISyncRef cloneRef, ISyncRef sourceRef)> deferredRefs)
     {
@@ -3953,25 +4080,22 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
         if (sourceType != targetType) return;
 
-        // Register this member (field, ref, or list element) so any reference in
-        // the tree that targets it can be relocated to the clone's member. Without
-        // this a ref aimed at a field stays bound to the original's field.
+        // register every member, field, ref, list element, so refs targeting it relocate to the clones member
+        // otherwise a ref to a field stays bound to the originals field
         elementMap[source.ReferenceID] = target.ReferenceID;
 
-        // A member only the host may author is left for the host to fill on a guest's copy. Copied here it went
-        // out as this guest's write, the host refused it as a host-only write, and the few on one scripted avatar
-        // were enough to have the guest kicked for wearing a copy of it. -xlinka
+        // host-only members are left for the host to fill on a guests copy
+        // copied here they go out as the guests write and the host refuses them as host-only writes -xlinka
         if (target is ConflictingSyncElement { IsHostOnly: true } hostOnly && hostOnly.World?.IsAuthority == false)
             return;
 
-        // References (SyncRef and subclasses like AssetRef) are deferred, not bound
-        // here: the target's clone may not exist yet. The transfer phase resolves
-        // them against the complete map.
+        // copied values suppress attach defaults even when links were cleared or pointed outside the copy - xlinka
+        if (target is SyncElement copiedElement)
+            copiedElement.ValueCameFromData = true;
+
+        // deferred, the targets clone might not exist yet. the transfer phase resolves against the complete map
         if (source is ISyncRef sourceRef && target is ISyncRef targetRef)
         {
-            // Delegates carry a method name (and possibly a static type) beside the
-            // target; copy that now so the clone keeps the same handler once its
-            // target is remapped in the transfer phase.
             if (source is ISyncDelegate sourceDelegate && target is ISyncDelegate targetDelegate)
                 targetDelegate.SetMethod(sourceDelegate.MethodName, sourceDelegate.StaticType);
 
@@ -3979,8 +4103,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             return;
         }
 
-        // Lists (SyncList/SyncAssetList): grow the clone's list and copy
-        // element-wise, recursing so elements register and nested refs defer.
+        // lists like SyncList/SyncAssetList grow the clones list and copy per element, recursing so elements register
+        // and nested refs defer
         if (source is ISyncList sourceList && target is ISyncList targetList)
         {
             int count = sourceList.Count;
@@ -3996,16 +4120,15 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             return;
         }
 
-        // Flat value collections and composite entries have no Value property and no elements to walk,
-        // so they copy themselves; the callback keeps nested references on the deferred path.
         if (source is ISyncMemberCopy && target is ISyncMemberCopy targetCopy)
         {
             targetCopy.CopyFromSource(source, (s, t) => CopySyncMemberValue(s, t, elementMap, deferredRefs));
             return;
         }
 
-        // A composite entry that does not copy itself (a LOD level, a gradient stop) is its members, walked like
-        // any other; passed over, every entry of a copy came out at its defaults. -xlinka
+        // a composite entry with no copy of its own like a LOD level or gradient stop gets its members walked like
+        // any
+        // other. skip it and every entry of a copy comes out at defaults -xlinka
         if (source is SyncElement { MemberType: SyncMemberType.Object })
         {
             var copied = new List<ISyncMember>();
@@ -4020,8 +4143,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             return;
         }
 
-        // A plain field takes the value through its own setter, the same one the reflected Value would reach,
-        // without looking the property up and invoking it for every member of every copy.
+        // plain field goes through its own setter, same one reflected Value hits, without a property lookup and
+        // invoke per member
         if (source is IField sourceField && target is IField targetField)
         {
             var boxed = sourceField.BoxedValue;
@@ -4055,10 +4178,9 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // The members a composite entry holds, found the way SyncMemberDiscovery finds them.
     private static readonly Dictionary<Type, MemberInfo[]> _compositeMembers = new();
 
-    private static MemberInfo[] CompositeMembers(Type type)
+    internal static MemberInfo[] CompositeMembers(Type type)
     {
         lock (_compositeMembers)
         {
@@ -4083,7 +4205,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    private static object? MemberValue(MemberInfo member, object owner)
+    internal static object? MemberValue(MemberInfo member, object owner)
     {
         try
         {
@@ -4100,11 +4222,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Resolve a deferred reference now that the whole clone tree and its member
-    // map exist. A ref whose target lived inside the source tree points at the
-    // clone of that target; an external non-link ref stays shared with the
-    // original (materials, fonts); an external link is left null - a forked link
-    // would fight the original over the same target.
+    // external link stays null, a forked link would fight the original over the target. other external refs stay shared
     private void TransferReference(ISyncRef cloneRef, ISyncRef sourceRef, Dictionary<RefID, RefID> elementMap)
     {
         var sourceTarget = sourceRef.Value;
@@ -4122,14 +4240,10 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return Duplicate(newParent, false);
     }
 
-    // Several slots copied in one pass, each under the parent given beside it: a reference from one of them into
-    // another follows the copy, the way one inside a single slot's tree does, and anything else is kept or left
-    // null exactly as Duplicate keeps or leaves it. The copies come back in the order given, null where one could
-    // not be made; a slot under another one given comes along inside that one's copy. -xlinka
     public static List<Slot?> DuplicateTogether(IReadOnlyList<Slot> sources, IReadOnlyList<Slot> parents, bool preserveGlobalTransform = false)
     {
-        // Validate every source before the first clone; a rejected personal panel must leave no
-        // partial copy of its local labels or contents in a shared world.
+        // validate every source before the first clone, a rejected personal panel must leave no partial copy of its
+        // local labels or contents in a shared world
         for (int i = 0; i < sources.Count && i < parents.Count; i++)
             if (sources[i] is { IsDestroyed: false } source && parents[i] is { IsDestroyed: false } parent)
                 source.DemandCopyScope(parent.World);
@@ -4147,7 +4261,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             Slot? clone = null;
             if (source != null && !source.IsDestroyed && source.World != null && parent != null && !parent.IsDestroyed
                 && !ReferenceEquals(parent, source) && !parent.IsDescendantOf(source) && !InsideAnother(source, sources)
-                && !source.RefuseOnRoot("duplicate", RootRefusalDuplicate) && !source.RefusedBySeal())
+                && !source.RefuseOnRoot("duplicate", RootRefusalDuplicate) && !source.RefusedBySeal() && !source.RefusedLeaving(parent.World)
+                && !source.RefusedStacking(parent))
             {
                 clone = source.DuplicateStructure(parent, elementMap, slotPairs, componentPairs);
                 if (clone != null)
@@ -4191,6 +4306,31 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
 
         return copies;
+    }
+
+    // copies one component next to itself the way a slot copy would. refs into the component follow to the copy, a
+    // drive
+    // aimed outside stays unset instead of fighting the original for its target -xlinka
+    public Component? DuplicateComponent(Component source)
+    {
+        if (source == null || source.IsDestroyed || !ReferenceEquals(source.Slot, this) || World == null)
+            return null;
+        ComponentExecutionPolicy.Demand(source.GetType(), World);
+        var clone = AttachComponent(source.GetType(), runOnAttachBehavior: false);
+        var elementMap = new Dictionary<RefID, RefID> { [source.ReferenceID] = clone.ReferenceID };
+        var deferredRefs = new List<(ISyncRef cloneRef, ISyncRef sourceRef)>();
+        CopyComponentData(source, clone, elementMap, deferredRefs);
+        foreach (var (cloneRef, sourceRef) in deferredRefs)
+            TransferReference(cloneRef, sourceRef, elementMap);
+        try
+        {
+            clone.OnDuplicate();
+        }
+        catch (Exception ex)
+        {
+            Logging.Logger.Warn($"OnDuplicate failed for {clone.GetType().Name}: {ex.Message}");
+        }
+        return clone;
     }
 
     private static bool InsideAnother(Slot slot, IReadOnlyList<Slot> sources)
@@ -4273,28 +4413,22 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     #region Destroy & Cleanup
 
-    // Applying another peer's destroy runs as the system, and whatever that sets off on this peer meanwhile
-    // (a prepare-destroy handler, anything else run inside it) destroying some other slot or component is
-    // judged as the peer that destroy speaks for: this peer on a client, where anything it destroys goes out
-    // as its own, and the sender on the host, where the bypass would otherwise hand a guest's destroy the
-    // host's reach. Under the bypass a client's handler took down something it did not own and sent it; the
-    // host refused it, counted it toward a kick and sent the slot back as an orphan. -xlinka
+    // destroys set off while applying a peer's destroy are judged as this peer on a client, the sender on host
+    // the plain bypass sends unowned destroys from a client and hands a guest's destroy the host's reach -xlinka
     [ThreadStatic] private static int s_replicatedDestroyDepth;
     [ThreadStatic] private static User? s_replicatedDestroyActor;
     private static bool s_loggedNestedRefusal;
 
     internal static bool InsideReplicatedDestroy => s_replicatedDestroyDepth > 0;
 
-    // Whether the actor this machine answers for right now may take a registry entry out: as things stand,
-    // or while a replicated destroy is being applied, as the peer it speaks for with the bypass set aside.
     internal static bool MayTakeOut<T>(Networking.Sync.ReplicatedDictionary<RefID, T> collection, in RefID id)
         where T : class, IWorldElement
         => s_replicatedDestroyDepth == 0
             ? collection.MayRemoveQuietly(id)
             : s_replicatedDestroyActor is { } actor && collection.MayRemoveQuietly(id, actor, unscoped: true);
 
-    // Whether this destroy is one a replicated destroy set off and the peer it speaks for may not make.
-    // Logged once, at debug level: the slot is left as it is, and its owner's own destroy still reaches it.
+    // true when a replicated destroy set this off and that peer isnt allowed to make it
+    // logged once at debug, the slot stays and its owners own destroy still reaches it
     private bool RefusedInsideReplicatedDestroy(World world)
     {
         if (s_replicatedDestroyDepth == 0 || IsLocalElement || world.SlotRegistry is not { } registry
@@ -4308,10 +4442,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return true;
     }
 
-    // What Destroy asks of the slot itself before it takes anything apart, asked without touching anything
-    // or saying a word: false for the world root, a protected slot, or a removal this actor may not make. An
-    // undoable delete asks it before parking, since parking is only a move and would go through where the
-    // destroy it stands for will not.
     public bool MayDestroy()
     {
         if (IsDestroyed)
@@ -4327,8 +4457,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             || !registry.ContainsKey(ReferenceID) || registry.MayRemoveQuietly(ReferenceID);
     }
 
-    // The same question asked for someone else, as they stand with no scope open: whether that user could
-    // take this down by hand.
     internal bool MayBeDestroyedBy(User actor)
     {
         if (IsDestroyed || IsProtected || World is not { } world || world.IsDisposed || world.IsDestroyed)
@@ -4337,8 +4465,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             || registry.MayRemoveQuietly(ReferenceID, actor, unscoped: true);
     }
 
-    // Someone other than this machine's user holding it in place: a lever or hinge part, which a grab leaves
-    // where it hangs. A carried object hangs under its holder's hand, outside whatever it was taken from.
     private static bool HeldByAnother(Slot slot)
     {
         var holder = ((IPermissionGrabSurface)slot).CurrentHolder;
@@ -4348,8 +4474,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
     public void Destroy()
     {
         if (IsDestroyed) return;
-        // Teardown is exempt: a world being disposed takes its root down with it, and by then the world
-        // has already said it is gone. Everything else asking is asking from inside a live world. -xlinka
         bool teardown = World == null || World.IsDisposed || World.IsDestroyed;
         if (IsProtected && !teardown)
         {
@@ -4362,10 +4486,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         if (!teardown && RefusedInsideReplicatedDestroy(World!))
             return;
 
-        // The slot's own removal is asked before anything is taken apart. Refused at the end, as it was, it
-        // left the slot marked destroyed with its components stripped on this machine and still registered
-        // everywhere; on the authority that was the world every later joiner got, a frozen world's props
-        // among it. -xlinka
+        // authorise removal before teardown or refusal leaves a registered slot with destroyed contents - xlinka
         if (!teardown && !IsLocalElement && World?.SlotRegistry is { IsLoading: false, IsInInitPhase: false } own
             && own.ContainsKey(ReferenceID) && !own.MayRemove(ReferenceID))
             throw new UnauthorizedAccessException("datamodel mutation denied: destroying this slot");
@@ -4373,20 +4494,16 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         IsDestroyed = true;
         OnPrepareDestroy?.Invoke(this);
 
-        // What the actor may not destroy is not destroyed: a child someone else owns or is holding moves to
-        // the world root instead, and a component the actor may not remove leaves this peer only, the authority's
-        // copy of the destroy taking it away everywhere else. This used to throw part way through, on a
-        // slot already marked destroyed and still registered. -xlinka
         var registry = World?.SlotRegistry;
         var survivorParent = SurvivorParent();
         foreach (var child in _children.ToArray())
         {
-            // Hung somewhere else while this slot was going: a seat or a carrier letting its rider down. The
-            // lists of a slot being destroyed are only emptied at the end, so the entry is still here.
+            // child got reparented mid-destroy, like a seat or carrier dropping its rider. a destroying slots lists
+            // only
+            // clear at the end so the entry is still here
             if (!ReferenceEquals(child._parent, this))
                 continue;
-            // A person riding or sitting on what goes keeps the body: it is let down onto the world. A user
-            // root goes only when it is destroyed itself.
+            // rider or sitter keeps the body, lowered onto the world. a user root only goes when destroyed itself
             if (!teardown && ((child.ActiveUserRoot is { IsDestroyed: false } body && ReferenceEquals(body.Slot, child))
                 || HeldByAnother(child)))
             {
@@ -4426,13 +4543,9 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         DisposeSlotSyncMembers();
     }
 
-    // A peer destroyed this slot, and the registry removal saying so has just been applied here. The
-    // destroying peer sent a removal for everything under it that it was allowed to destroy, children
-    // first, so whatever is still alive under this slot is what it could not: someone's held object,
-    // another user's things. Those survive at the world root. Components go with the slot. Nothing here
-    // sends a removal back out: every peer applies the same records, and an echo from a guest would read
-    // as that guest destroying other people's things. Runs as the system, on state the authority has
-    // already judged. -xlinka
+    // removals came children first so whats still alive here couldnt be destroyed and survives at the world root
+    // send nothing back, a guests echo reads as that guest destroying everyone elses things
+    // runs as the system, state already judged by the authority -xlinka
     internal void DestroyFromReplication(User? remover = null)
     {
         var world = World;
@@ -4485,30 +4598,27 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     private void DisposeSlotSyncMembers()
     {
-        // Removing a slot from the registry does not remove its fields from full-state snapshots.
-        // Package imports prune many temporary slots; their surviving fields otherwise refer to
-        // slots a joining peer will never receive. Release them on both local and replicated deletion.
+        // registry removal leaves a slot's fields in full-state snapshots, pointing at slots a joiner never receives
+        // release them on local and replicated deletion
         for (int i = 0; i < SyncMemberCount; i++)
             GetSyncMember(i)?.Dispose();
     }
 
-    // The world root, where they stay in place. Never up a level: whatever the destroyer could not
-    // destroy is by definition not theirs, and the level above can be inside the destroyer's own
-    // hierarchy, where a world object would read as structurally theirs to edit. -xlinka
+    // never up a level, inside the destroyers hierarchy a world object reads as the destroyers to edit -xlinka
     private Slot? SurvivorParent() => World?.RootSlot;
 
-    // The authority writes the move, as the system, so every peer ends up agreeing. Anyone else moves it
-    // with a real write when it may, which is how a holder lets go of what it holds, and otherwise only
-    // here, until the authority's write lands. A receiver never writes: the authority already has.
+    // authority writes the move as system so all peers converge. others use a real write when permitted, which is
+    // how a holder releases, otherwise local only till the authoritys write lands
+    // a receiver never writes, the authority already did
     private static void MoveSurvivorOut(Slot child, Slot? newParent, bool fromReplication)
     {
         if (newParent == null || child.IsDestroyed)
             return;
 
         var world = child.World;
-        // A person's body is moved by the person's own machine, where it stands; it streams its pose in the space it
-        // hangs from, so a move made anywhere else would be undone by the next sample. Elsewhere it hangs from
-        // the new parent on this machine only until the owner's move arrives.
+        // body only moves on the owners machine, pose streams in parent space so a move elsewhere is undone next
+        // sample
+        // elsewhere it sits on the new parent locally till the owners move arrives
         if (child.ActiveUserRoot is { IsDestroyed: false } body && ReferenceEquals(body.Slot, child) && body.ActiveUser is { } person)
         {
             if (person.IsLocal)
@@ -4537,29 +4647,13 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // An undoable delete parks the slot out of sight instead of destroying it, and what the destroy would
-    // leave standing went into the pen with the rest: a person riding it, something another person holds
-    // where it hangs, another user's thing the actor may not take down. These are what a park has to let
-    // out first. False when one of them can only be let out by some other machine (another person's body,
-    // a hold, a slot this one may not write): a park is a plain move nobody else answers, where a destroy is
-    // answered by every peer, so the caller destroys for real then. -xlinka
-    internal bool CollectParkSurvivors(List<Slot> into)
+    // what a destroy of this slot leaves standing, topmost of each. a body, another users hold, a slot this actor
+    // cant remove
+    // undo snapshots leave them out and hang them back on the rebuilt parent
+    internal void CollectSurvivors(List<Slot> into)
     {
         into.Clear();
         CollectSurvivors(this, into);
-        bool authority = World?.IsAuthority == true;
-        foreach (var survivor in into)
-        {
-            bool movable = survivor.ActiveUserRoot is { IsDestroyed: false } body && ReferenceEquals(body.Slot, survivor)
-                ? body.ActiveUser is { IsLocal: true }
-                : authority || (!HeldByAnother(survivor) && survivor.ParentSlotRef.IsWriteAllowedQuietly());
-            if (!movable)
-            {
-                into.Clear();
-                return false;
-            }
-        }
-        return true;
     }
 
     private static void CollectSurvivors(Slot slot, List<Slot> into)
@@ -4577,11 +4671,10 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Out to the world root, moved the way a destroy moves what it leaves standing.
+    // moves to the world root the same way a destroy moves survivors
     internal static void LetOut(Slot survivor) => MoveSurvivorOut(survivor, survivor.World?.RootSlot, fromReplication: false);
 
-    // And back again on undo, written the same way: as the system on the authority, else only where this
-    // machine may write it.
+    // undo side, same write rule. as system on the authority, else only where this machine can write
     internal static void HangBack(Slot survivor, Slot parent, float3 position, floatQ rotation, float3 scale)
     {
         var world = survivor.World;
@@ -4597,67 +4690,94 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // Surviving providers keep their slots, which get reparented under relocateAssets (created under the world
-    // root as "<name> - Assets" when null); everything else is destroyed.
-    public void DestroyPreservingAssets(Slot? relocateAssets = null, ISlotStripRecorder? recorder = null)
+    public void DestroyPreservingAssets(Slot? relocateAssets = null) => DestroyKeepingAssets(relocateAssets, out _);
+
+    // what the kept assets are in, made = a new holder at the root was made for them
+    internal Slot? DestroyKeepingAssets(Slot? relocateAssets, out bool made)
     {
+        made = false;
         if (RefuseOnRoot("destroy keeping assets", RootRefusalStrip))
-            return;
+            return null;
         if (IsDestroyed || IsProtected || World == null)
-            return;
+            return null;
         if (relocateAssets != null && (relocateAssets == this || relocateAssets.IsDescendantOf(this)))
-            return;
-        // Asked before the strip, as Destroy asks it: refused at the end, the strip had already taken the
-        // components off on this machine.
+            return null;
+        // check before the strip, refuse after it and the components are already gone on this machine
         if (!MayDestroy())
             throw new UnauthorizedAccessException("datamodel mutation denied: destroying this slot");
 
         var hierarchy = new HashSet<Slot>();
         GenerateHierarchy(hierarchy);
 
-        Slot? target = relocateAssets;
+        // a holder, or something in one, keeps what is still used right where it is. a new holder per delete of a
+        // holder chained forever -xlinka
+        Slot? target = relocateAssets ?? ObjectAssetHolders.HolderAround(this);
+        bool madeHolder = false;
         Slot GetRelocationTarget()
         {
             if (target != null)
                 return target;
-            target = World.RootSlot.AddSlot(Name.Value + " - Assets");
-            recorder?.HolderCreated(target);
+            // the deleters own like anything they spawn, so a guest in a Social world can delete it again later
+            target = World.AddSpawnSlot(World.RootSlot, ObjectAssetHolders.HolderName(Name.Value));
+            madeHolder = true;
             return target;
         }
 
-        var externallyReferenced = new Dictionary<IAssetProvider, bool>();
-        StripNonAssetComponents(hierarchy, externallyReferenced, recorder);
-        RelocateOrDestroyEmpty(GetRelocationTarget, recorder);
+        var memo = new Dictionary<IAssetProvider, Slot?>();
+        StripNonAssetComponents(hierarchy, memo);
+        if (ReferenceEquals(target, this))
+        {
+            for (int i = _children.Count - 1; i >= 0; i--)
+                _children[i].RelocateOrDestroyEmpty(GetRelocationTarget);
+            for (int i = _localChildren.Count - 1; i >= 0; i--)
+                _localChildren[i].RelocateOrDestroyEmpty(GetRelocationTarget);
+            if (_components.Count == 0 && _children.Count == 0 && _localChildren.Count == 0)
+            {
+                Destroy();
+                return null;
+            }
+        }
+        else
+        {
+            RelocateOrDestroyEmpty(GetRelocationTarget);
+        }
+        made = madeHolder;
+        return target;
     }
 
-    // The question DestroyPreservingAssets acts on, asked without touching anything: does something outside
-    // this subtree still wear an asset that lives in it.
-    public bool HasAssetsReferencedOutside()
+    public bool HasAssetsReferencedOutside() => AssetUsersOutside(firstOnly: true).Count > 0;
+
+    // one live user outside per asset under this slot that still has one
+    internal List<Slot> AssetUsersOutside(bool firstOnly = false)
     {
         var hierarchy = new HashSet<Slot>();
         GenerateHierarchy(hierarchy);
-        var memo = new Dictionary<IAssetProvider, bool>();
+        var memo = new Dictionary<IAssetProvider, Slot?>();
+        var users = new List<Slot>();
         foreach (var slot in hierarchy)
         {
             foreach (var component in slot.Components)
             {
-                if (component is IAssetProvider provider && !component.IsDestroyed
-                    && IsExternallyReferenced(provider, hierarchy, memo))
-                    return true;
+                if (component is not IAssetProvider provider || component.IsDestroyed || component.IsLocalElement
+                    || ExternalUser(provider, hierarchy, memo) is not { } user || users.Contains(user))
+                    continue;
+                users.Add(user);
+                if (firstOnly)
+                    return users;
             }
         }
-        return false;
+        return users;
     }
 
-    // Bottom-up: drop every component that is not an externally-referenced asset provider.
-    // Support components marked PreserveWithAssets ride along only next to a surviving provider.
-    private void StripNonAssetComponents(HashSet<Slot> hierarchy, Dictionary<IAssetProvider, bool> memo,
-        ISlotStripRecorder? recorder)
+    // bottom-up, drops every component that isn't an externally referenced asset provider
+    // PreserveWithAssets components stay only next to a surviving provider. a local provider never stays, moved under
+    // a world holder it left everyone else an empty one -xlinka
+    private void StripNonAssetComponents(HashSet<Slot> hierarchy, Dictionary<IAssetProvider, Slot?> memo)
     {
         for (int i = _children.Count - 1; i >= 0; i--)
-            _children[i].StripNonAssetComponents(hierarchy, memo, recorder);
+            _children[i].StripNonAssetComponents(hierarchy, memo);
         for (int i = _localChildren.Count - 1; i >= 0; i--)
-            _localChildren[i].StripNonAssetComponents(hierarchy, memo, recorder);
+            _localChildren[i].StripNonAssetComponents(hierarchy, memo);
 
         for (int i = _components.Count - 1; i >= 0; i--)
         {
@@ -4666,9 +4786,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
                 continue;
             if (component.PreserveWithAssets)
                 continue;
-            if (component is IAssetProvider provider && IsExternallyReferenced(provider, hierarchy, memo))
+            if (component is IAssetProvider provider && !component.IsLocalElement && ExternalUser(provider, hierarchy, memo) != null)
                 continue;
-            recorder?.ComponentStripped(component);
             component.Destroy();
         }
 
@@ -4686,68 +4805,69 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             for (int i = _components.Count - 1; i >= 0; i--)
             {
                 if (_components[i].PreserveWithAssets)
-                {
-                    recorder?.ComponentStripped(_components[i]);
                     _components[i].Destroy();
-                }
             }
         }
     }
 
-    // Bottom-up: slots stripped bare are destroyed; slots that kept components move (flattened)
-    // under the relocation target. A recorder can claim an emptied slot instead of losing it.
-    private void RelocateOrDestroyEmpty(Func<Slot> getRelocationTarget, ISlotStripRecorder? recorder)
+    // bottom-up, bare slots are destroyed, slots that kept components move flattened under the relocation target
+    private void RelocateOrDestroyEmpty(Func<Slot> getRelocationTarget)
     {
         for (int i = _children.Count - 1; i >= 0; i--)
-            _children[i].RelocateOrDestroyEmpty(getRelocationTarget, recorder);
+            _children[i].RelocateOrDestroyEmpty(getRelocationTarget);
         for (int i = _localChildren.Count - 1; i >= 0; i--)
-            _localChildren[i].RelocateOrDestroyEmpty(getRelocationTarget, recorder);
+            _localChildren[i].RelocateOrDestroyEmpty(getRelocationTarget);
 
         if (_components.Count == 0)
         {
-            if (recorder?.SlotEmptied(this) != true)
-                Destroy();
+            Destroy();
             return;
         }
 
-        var holder = getRelocationTarget();
-        recorder?.SlotRelocating(this, holder);
-        SetParent(holder);
+        var target = getRelocationTarget();
+        if (!ReferenceEquals(_parent, target))
+            SetParent(target);
     }
 
-    // A provider survives when a reference to it lives outside the doomed subtree, directly or
-    // through a chain of providers (a mesh referenced by a preserved material is preserved too).
-    // The memo doubles as the cycle guard: a provider currently being evaluated reads as
-    // not-external, so reference loops cannot recurse forever. - xlinka
-    private static bool IsExternallyReferenced(IAssetProvider provider, HashSet<Slot> hierarchy,
-        Dictionary<IAssetProvider, bool> memo)
+    // find live users outside this tree, including users reached through its providers
+    // ignore local previews, caches, destroyed components and parked undo slots - xlinka
+    private static Slot? ExternalUser(IAssetProvider provider, HashSet<Slot> hierarchy, Dictionary<IAssetProvider, Slot?> memo)
     {
-        if (memo.TryGetValue(provider, out bool cached))
+        if (memo.TryGetValue(provider, out var cached))
             return cached;
-        memo[provider] = false;
+        memo[provider] = null;
 
-        bool external = false;
+        Slot? user = null;
         foreach (var reference in provider.References)
         {
             var element = reference as IWorldElement;
             var owner = FindOwningSlot(element);
-            if (owner == null || owner.IsDestroyed)
+            if (owner == null || !UsesForReal(element!, owner))
                 continue;
             if (!hierarchy.Contains(owner))
             {
-                external = true;
+                user = owner;
                 break;
             }
-            var owningProvider = FindOwningProvider(element);
+            var owningProvider = FindOwningComponent(element) as IAssetProvider;
             if (owningProvider != null && !ReferenceEquals(owningProvider, provider)
-                && IsExternallyReferenced(owningProvider, hierarchy, memo))
+                && ExternalUser(owningProvider, hierarchy, memo) is { } through)
             {
-                external = true;
+                user = through;
                 break;
             }
         }
-        memo[provider] = external;
-        return external;
+        memo[provider] = user;
+        return user;
+    }
+
+    private static bool UsesForReal(IWorldElement element, Slot owner)
+    {
+        if (owner.IsDestroyed || owner.IsLocalElement || element.IsDestroyed || element is SyncElement { IsLocalElement: true })
+            return false;
+        if (FindOwningComponent(element) is { } component && (component.IsDestroyed || component.IsLocalElement))
+            return false;
+        return !owner.IsInOpenPanel && !UndoGraveyard.Holds(owner);
     }
 
     private static Slot? FindOwningSlot(IWorldElement? element)
@@ -4763,12 +4883,12 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         return null;
     }
 
-    private static IAssetProvider? FindOwningProvider(IWorldElement? element)
+    private static Component? FindOwningComponent(IWorldElement? element)
     {
         while (element != null)
         {
             if (element is Component component)
-                return component as IAssetProvider;
+                return component;
             element = (element as SyncElement)?.Parent;
         }
         return null;
@@ -4791,7 +4911,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         System.Threading.Interlocked.Increment(ref s_hierarchyEpoch);
     }
 
-    // Protected children are skipped; their Destroy() no-ops with a warning.
+    // protected children skip, their Destroy() no-ops with a warning
     public void DestroyChildren()
     {
         foreach (var child in _children.ToArray())
@@ -4816,7 +4936,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     public void DestroyDelayed(float seconds)
     {
-        int updates = (int)(seconds * 60); // Approximate 60 fps
+        int updates = (int)(seconds * 60); // assumes 60 fps
         RunInUpdates(updates, Destroy);
     }
 
@@ -4877,7 +4997,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             comp.Encode(writer);
         }
 
-        // Write children count (children encoded separately)
+        // count only, children are encoded separately
         writer.Write(_children.Count);
         foreach (var child in _children)
         {
@@ -4908,20 +5028,18 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             var type = Type.GetType(typeName);
             if (type != null)
             {
-                // Decoded data is the component's state; attach behaviors would
-                // overwrite it with defaults and auto-attach duplicate helpers.
+                // attach behaviors off, they'd overwrite the decoded state with defaults and attach duplicate helpers
                 var comp = AttachComponent(type, runOnAttachBehavior: false);
                 comp.Decode(reader);
                 refLookup[compRefId] = comp;
             }
         }
 
-        // Read children refs (resolved after all slots decoded)
+        // child refs resolve after all slots are decoded
         int childCount = reader.ReadInt32();
         for (int i = 0; i < childCount; i++)
         {
             var childRefId = new RefID(reader.ReadUInt64());
-            // Children are resolved in a second pass
         }
     }
 
@@ -4941,8 +5059,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     public void SaveToBinary(BinaryWriter writer)
     {
-        writer.Write("SLOT"); // Magic
-        writer.Write(1); // Version
+        writer.Write("SLOT"); // magic
+        writer.Write(1); // version
 
         writer.Write(Name.Value ?? "");
         writer.Write(ActiveSelf.Value);
@@ -4993,7 +5111,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             var type = Type.GetType(typeName);
             if (type != null)
             {
-                // Same as decode: loaded data is the state, attach behaviors off.
+                // same as decode, loaded data is the state so attach behaviors stay off
                 var comp = AttachComponent(type, runOnAttachBehavior: false);
                 LoadComponentFromBinary(reader, comp);
             }
@@ -5063,8 +5181,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         int propCount = reader.ReadInt32();
         for (int i = 0; i < propCount; i++)
         {
-            reader.ReadString(); // Property name
-            ReadValue(reader); // Value (discarded)
+            reader.ReadString(); // property name
+            ReadValue(reader); // value, discarded
         }
     }
 
@@ -5098,7 +5216,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
     {
         if (value == null)
         {
-            writer.Write((byte)0); // Null marker
+            writer.Write((byte)0); // null marker
             return;
         }
 
@@ -5207,7 +5325,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             11 => reader.ReadInt64(),
             12 => new RefID(reader.ReadUInt64()),
             13 => ReadEnumValue(reader),
-            255 => reader.ReadString(), // String fallback
+            255 => reader.ReadString(), // string fallback
             _ => null!
         };
     }

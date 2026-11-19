@@ -9,11 +9,6 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core;
 
-// What the first world open of a session otherwise does on the world thread, done once on a low priority
-// thread while the engine comes up: the Loom and shader node scans and every worker type's member table.
-// Each is a reflection read into a cache built under its own lock and never changed after, and a world that
-// gets there first just builds its own entry. Measured on the shader gallery: 248 ms of node scans and the
-// member tables of every type it uses left its first open. -xlinka
 public static class EngineWarmUp
 {
     private static int _started;
@@ -43,8 +38,6 @@ public static class EngineWarmUp
         }
         catch (Exception ex)
         {
-            // A static constructor or a reflection call fails as "Exception has been thrown by the target of an
-            // invocation", which names nothing; the inner one says what broke and where (seen on a Frame 10-30).
             var cause = ex;
             while (cause is System.Reflection.TargetInvocationException or TypeInitializationException && cause.InnerException != null)
                 cause = cause.InnerException;

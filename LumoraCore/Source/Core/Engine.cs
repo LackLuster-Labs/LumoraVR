@@ -61,10 +61,10 @@ public class EngineMetrics
 
     public long TotalFrames { get; private set; }
 
-    // Seconds.
+    // seconds
     public double TotalTime { get; private set; }
 
-    // Seconds.
+    // seconds
     public double LastFrameTime { get; private set; }
 
     public double AverageFrameTime { get; private set; }
@@ -73,7 +73,7 @@ public class EngineMetrics
 
     public double AverageFPS => AverageFrameTime > 0 ? 1.0 / AverageFrameTime : 0;
 
-    // Bytes.
+    // bytes
     public long PeakMemoryUsage { get; private set; }
 
     public long CurrentMemoryUsage => GC.GetTotalMemory(false);
@@ -135,15 +135,14 @@ public class Engine : IDisposable
     public Input.InputInterface InputInterface { get; private set; } = null!;
     public AssetManager AssetManager { get; private set; } = null!;
     public GlobalCoroutineManager CoroutineManager { get; private set; } = null!;
-    public EngineMixerManager AudioManager { get; private set; } = null!;
 
-    // The mixer everything audible goes through. The platform gives it a device after init.
+    // everything audible mixes through this, the platform sets its device after init
     public Lumora.Core.Audio.AudioSystem AudioSystem { get; private set; } = null!;
 
     public LumoraClient? CDNClient { get; private set; }
     public ContentCache? ContentCache { get; private set; }
 
-    // The signed-in account's friends, requests, blocks and chats. Null until the service is set up.
+    // friends, requests, blocks and chats of the signed-in account, null until the service is set up
     public Lumora.Core.Social.ISocialService? Social { get; set; }
 
     private Action<Lumora.Nexus.Cloud.Cdn.RepresentedGroupInfo?>? _representedGroupChanged;
@@ -151,31 +150,23 @@ public class Engine : IDisposable
     private Action<World>? _worldFocused;
     private int _accountRefresh;
 
-    // Work handed to the update from any thread. See RunOnUpdate.
+    // any thread can queue here, see RunOnUpdate
     private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _updateWork = new();
 
-    // The account this machine is signed into, as the accounts service shows it to everyone else. Null
-    // while signed out, and until the first answer lands after a sign in.
     public AccountCard? LocalAccount { get; private set; }
 
-    // The name this machine goes by: the account's when signed in, a guest name from the machine key when
-    // not. Hosts work it out for themselves from what a joiner proves; this is what we show for our own.
+    // for local display only, hosts work out a joiners name from what the joiner proves
     public string LocalUserName => LocalAccount?.Username
         ?? AccountCard.GuestName(Lumora.Core.Security.MachineIdentity.Local.MachineId);
 
     public LocalDB? LocalDB { get; set; }
 
-    // Set automatically when a session is created or joined; cleared on dispose. AssetFetcher uses this to pull
-    // remote local:// assets from peers.
     public Networking.Session.SessionAssetTransferer? ActiveSessionTransferer { get; set; }
 
     public string ResourceRoot { get; set; } = null!;
 
-    // A disk path under ResourceRoot back to its res:// form, the reverse of how a res:// URL is
-    // resolved. It works whether or not the file exists, and that is the point: in an export the
-    // path was built on a root that holds no such file, and the res:// form is the only address the
-    // resource pack answers to. Null for a path outside the root, which is a genuine external file.
-    // -xlinka
+    // exported files may exist only inside the resource pack, reached through res://.
+    // no disk file is required; paths outside the root return null - xlinka
     public string? TryGetResourcePath(string? diskPath)
     {
         var root = ResourceRoot;
@@ -226,32 +217,23 @@ public class Engine : IDisposable
 
     public static string Platform => Environment.OSVersion.Platform.ToString();
 
-    // What this build is actually RUNNING on, set once at startup by the platform layer.
-    //
-    // Environment.OSVersion.Platform above cannot answer this: it reports Unix for Linux AND for
-    // Android, which is precisely the distinction anything platform-gated needs. The core has no way to
-    // ask the renderer, so the renderer tells it, the same way the texture cache is told which block
-    // formats this device has. Defaults to the desktop case so a test with no platform layer behaves
-    // as it always did. -xlinka
+    // the platform must identify Android because OSVersion reports Unix for both Android and Linux - xlinka
     public static Lumora.Core.Platform CurrentPlatform { get; set; } = Lumora.Core.Platform.Windows;
 
     public static bool IsMobilePlatform => CurrentPlatform == Lumora.Core.Platform.Android;
 
-    // A mobile build that draws to its own screen (a phone) rather than handing every frame to a headset
-    // compositor. Set by the platform layer with CurrentPlatform.
+    // phone = a mobile build drawing to its own screen, no headset compositor. set by the platform layer with
+    // CurrentPlatform
     public static bool IsHandheld { get; set; }
 
-    // Linux on the headset is still Linux (Steam, file access and native libraries stay available).
+    // headset Linux is still Linux, Steam, file access and native libs stay available
     public static bool IsSteamFrameStandalone { get; set; }
 
     public static bool IsStandaloneHeadset => IsMobilePlatform && !IsHandheld || IsSteamFrameStandalone;
 
     public static bool UseConstrainedResources => IsMobilePlatform || IsStandaloneHeadset;
 
-    // Running on Wine or Proton, which reports itself as Windows in every other way. CurrentPlatform
-    // stays Windows on purpose, because the Win32 API this process is built against really is what it
-    // is talking to; this is the separate question of whether the MACHINE underneath is one. See
-    // WinePlatform for what changes on the answer.
+    // CurrentPlatform stays Windows on purpose, this process really does run against the Win32 API
     public static bool IsWine => WinePlatform.IsWine;
 
     public static bool IsProton => WinePlatform.IsProton;
@@ -260,26 +242,18 @@ public class Engine : IDisposable
 
     public static bool IsEditor { get; set; } = false;
 
-    // Builds the platform layer still has queued for the main thread (textures, meshes, skins handed back
-    // from worker threads). Read by the settle gate; the platform sets the provider.
+    // platform builds still queued for the main thread, textures meshes and skins back from worker threads
+    // the settle gate reads it, the platform sets the provider
     public static Func<int>? PlatformWorkPendingProvider { get; set; }
 
     public static int PlatformWorkPending => PlatformWorkPendingProvider?.Invoke() ?? 0;
 
-    // ONE allowance a frame for load work, shared by every queue that is draining a backlog: sync-action
-    // bursts, platform nodes behind a load scope, startup and change bursts, hook updates of a world still
-    // draining its arrival, queued provider refreshes and the platform's main-thread builds.
-    // Each queue's own constant budget, summed, let a join that filled them all at once take ~39 ms a
-    // frame against an 11 ms VR frame. Those constants stay as ceilings; between them the queues now get
-    // a quarter of the display's frame.
-    //
-    // Priority is how much of the allowance a queue may see spent before it stops. The decode backlog
-    // stops early, so startups, changes and the hooks that put things on screen still get a share after
-    // it in the same frame. Every queue keeps its own floor (its first item or its minimum count), so
-    // nothing stalls once the allowance is gone. Apart from the platform's build drain, a queue that is
-    // not in a burst never looks at it, which keeps the same-frame contract small queues have. The window
-    // opens at the top of Update; the platform's drain runs before that in the frame, so it takes
-    // whatever the worlds left. -xlinka
+    // main-thread flush before hooks so queued renderer work is not attributed to the first hook - xlinka
+    public static Func<double>? RendererQueueFlush { get; set; }
+
+    // one allowance a frame, a quarter of the displays, shared by all backlog queues. the constants stay ceilings
+    // priority = allowance spent before a queue stops. each queue keeps a floor. non-burst queues skip it except the
+    // platforms drain which runs before the window opens at the top of Update and takes what the worlds left -xlinka
     public const double LoadShareActions = 0.4;
     public const double LoadShareHookCreations = 0.5;
     public const double LoadShareStartups = 0.6;
@@ -291,19 +265,17 @@ public class Engine : IDisposable
     private static long _loadAllowanceTicks = LoadTicksFor(60.0);
     private static long _loadSpentTicks;
 
-    // A frame already far longer than the display's, under a heavy simulation say, gives load work the same
-    // share of the frame it really is, up to six display frames' worth. Ten thousand spawned props starting at
-    // their few milliseconds a frame, at ten frames a second, took half a minute to appear; each of those frames
-    // grows by about a quarter instead. Every queue's own ceiling scales with it.
     private const double MaxLoadScale = 6.0;
     private static double _displayFrameMs = 1000.0 / 60.0;
     private static double _loadScale = 1.0;
 
     public static double LoadScale => _loadScale;
 
+    public static double DisplayFrameMs => _displayFrameMs;
+
     public static double LoadAllowanceMs => _loadAllowanceTicks * 1000.0 / Stopwatch.Frequency;
 
-    // The headset's rate in VR, the monitor's otherwise. Anything not a real rate is ignored.
+    // headset rate in VR, monitor otherwise. anything that isn't a real rate is ignored
     public static void SetDisplayRefreshRate(double hz)
     {
         if (hz > 1.0 && !double.IsNaN(hz) && !double.IsInfinity(hz))
@@ -319,7 +291,7 @@ public class Engine : IDisposable
         return (long)(ms * Stopwatch.Frequency / 1000.0);
     }
 
-    // True once this frame's shared spend plus what the caller ran since startedTicks reaches its share.
+    // true once this frame's shared spend plus the caller's time since startedTicks reaches its share
     public static bool LoadAllowanceSpent(long startedTicks, double share)
         => Interlocked.Read(ref _loadSpentTicks) + (Stopwatch.GetTimestamp() - startedTicks)
            >= (long)(Interlocked.Read(ref _loadAllowanceTicks) * share * _loadScale);
@@ -353,7 +325,7 @@ public class Engine : IDisposable
 
     public bool IsRunning => State == EngineState.Running;
 
-    // Seconds.
+    // seconds
     public double TotalTime => _metrics.TotalTime;
 
     public long FrameCount => _metrics.TotalFrames;
@@ -362,7 +334,7 @@ public class Engine : IDisposable
 
     public double FixedTimestep { get; set; } = DefaultFixedTimestep;
 
-    // Caps the fixed-step catch-up so a long frame can't spiral.
+    // caps fixed-step catch-up so a long frame can't spiral
     public int MaxFixedUpdatesPerFrame { get; set; } = 8;
 
     public bool AutoHostLocalHome { get; set; } = true;
@@ -385,11 +357,11 @@ public class Engine : IDisposable
                 throw new InvalidOperationException("Engine instance already exists. Call Dispose() first.");
             _instance = this;
         }
+        // here not in WireNexus, the transports register before init and the QUIC probe reads it. ordering trap -xlinka
+        Lumora.Nexus.Security.P256.UseManaged = IsWine;
     }
 
-    // LumoraNexus sits below the engine and cannot see the logger or the version constant, so push both
-    // down before anything in it runs. Without this, transport and cloud lines go to the console only and
-    // the session directory advertises a placeholder version. -xlinka
+    // provide logging and version before LumoraNexus starts; it cannot reference the engine layer - xlinka
     private static void WireNexus()
     {
         Persistence.LocalEncryption.WireSealedStorage();
@@ -420,8 +392,6 @@ public class Engine : IDisposable
         EngineWarmUp.Start();
 
         WireNexus();
-        // Looks at every assembly on a worker while the rest starts, so the build identity is ready before anyone
-        // hosts or joins.
         Security.Integrity.GameIntegrity.Start();
 
         LumoraLogger.Log("=====================================");
@@ -468,6 +438,7 @@ public class Engine : IDisposable
                 CDNClient.BuildProvider = () => Security.Integrity.BuildIdentity.TryGetHash(out var build) ? build : null;
                 Security.Integrity.IntegrityGuard.Attach(this);
                 AccountSettings.Attach(CDNClient);
+                CloudVariables.Attach(CDNClient);
                 Favourites.Attach(CDNClient);
                 FavouriteAvatar.Attach();
                 FavouriteHome.Attach();
@@ -476,11 +447,11 @@ public class Engine : IDisposable
                 InventorySync.Attach(CDNClient);
                 AccountEmail.Attach(CDNClient);
                 OnlinePresence.Attach(CDNClient);
-                // Friends, requests, blocks and chats follow the account in through the client, and where this
-                // machine is goes out for its friends from whichever world has focus. -xlinka
+                // friends, requests, blocks and chats come in with the account through the client. presence goes out
+                // to friends from the focused world -xlinka
                 var platform = OnlinePresence.PlatformName(CurrentPlatform);
                 Social = new Lumora.Core.Social.SocialService(new Lumora.Core.Social.CloudSocialBackend(CDNClient), RunOnUpdate,
-                    mode => Lumora.Core.Social.PresenceReporter.Build(WorldManager?.FocusedWorld, mode, platform));
+                    () => Lumora.Core.Social.PresenceReporter.Build(WorldManager?.FocusedWorld, platform));
                 var cachePath = Lumora.Core.Persistence.PathResolver.Resolve("Cache");
                 ContentCache = new ContentCache(CDNClient, cachePath);
                 AssetCacheBudget.Start();
@@ -489,16 +460,9 @@ public class Engine : IDisposable
             }, cancellationToken);
 
             AudioSystem = new Lumora.Core.Audio.AudioSystem();
-            AudioManager = new();
-            foreach (string name in new string[] { "Music", "Effects" })
-            {
-                if (AudioManager.Mixer.TryCreateAudioBus(name, out var bus) && AudioManager.Mixer.TryGetAudioBusByName("Master", out var master))
-                    bus.Target = master;
-            }
 
 
-            // Physics is per-world and delegated to the platform engine (Godot/Jolt), accessed
-            // through World.Physics - there is no engine-level physics subsystem to initialize.
+            // physics is initialized per world through World.Physics - xlinka
 
             LumoraLogger.Log("Initializing world management...");
 
@@ -509,9 +473,6 @@ public class Engine : IDisposable
                 WorldLoadingService = new WorldLoadingService(this);
             }, cancellationToken);
 
-            // Wearing a different group has to show up on the nametag in every world this machine is in,
-            // not just the one that happened to be focused when the button was pressed. Hooked here rather
-            // than in the cloud client because the client knows nothing about worlds. -xlinka
             if (CDNClient != null)
             {
                 _representedGroupChanged = OnRepresentedGroupChanged;
@@ -525,7 +486,7 @@ public class Engine : IDisposable
                 WorldManager.WorldFocused += _worldFocused;
             }
 
-            // The mark over this user's name while the streaming program records or streams, off the frame.
+            // recording/streaming mark over the local user's name, watched off the frame
             Photos.CaptureWatch.Start(RunOnUpdate);
 
             LumoraLogger.Log("Post-initialization setup...");
@@ -619,12 +580,8 @@ public class Engine : IDisposable
             _localHomePort = SimpleIpHelpers.HostingPortUdp();
         }
 
-        // Load the saved home if one exists (build it into a blank world so the template's default
-        // content isn't duplicated); otherwise build the default from the LocalHome template. The save's
-        // read, decrypt, decompress and parse run on a task so startup doesn't freeze on them; only the
-        // tree integration happens on the world thread, once the parse lands. -xlinka
         var savePath = LocalHomeSavePath;
-        var world = File.Exists(savePath)
+        var world = Lumora.Core.Persistence.DurableFile.Exists(savePath)
             ? WorldManager?.StartSessionDeferred(
                 "LocalHome", (ushort)_localHomePort.Value, GetHostUserName(), "",
                 SessionVisibility.Private, 16,
@@ -641,7 +598,7 @@ public class Engine : IDisposable
                         LumoraLogger.Warn("Engine: LocalHome save failed to load; falling back to template.");
                         WorldTemplates.ApplyTemplate(w, "LocalHome");
                     }
-                    // The home as it opened is what Exit and Save compares against.
+                    // Exit and Save compares against the home as it opened
                     w.MarkContentSavedWhenSettled();
                 }))
             : WorldManager?.StartSession("LocalHome", (ushort)_localHomePort.Value, GetHostUserName(), "LocalHome",
@@ -674,10 +631,7 @@ public class Engine : IDisposable
 
     private string GetHostUserName() => LocalUserName;
 
-    // Fires off the cloud client's thread after a sign in has its key published, or after a sign out.
-    // The card is read back from the public record, the same answer any host gets about us, and then every
-    // world hears it: where we host, our own user changes in place; where we joined, the host is asked to
-    // check the new account. A newer change supersedes an older one still waiting on the service. -xlinka
+    // runs off the cloud client's thread. newer change replaces a waiting one -xlinka
     private void OnAccountIdentityChanged()
     {
         var client = CDNClient;
@@ -690,8 +644,8 @@ public class Engine : IDisposable
             AccountCard? card = null;
             try
             {
-                // Our own name needs no published key, only the account id, so a sign in whose key could
-                // not be published still names us in the worlds we host.
+                // our own name only needs the account id, no published key, so worlds we host still name us if key
+                // publishing failed
                 string? id = null;
                 if (client.IsAuthenticated)
                 {
@@ -700,7 +654,7 @@ public class Engine : IDisposable
                 }
                 if (!string.IsNullOrEmpty(id))
                 {
-                    // The account's own seals then check without a round trip.
+                    // prefetch so the account's own seals check without a round trip
                     Security.SealCloud.Directory?.Prefetch(id);
                     var answer = await client.GetPlatformUserAsync(id);
                     if (answer.Success)
@@ -754,9 +708,6 @@ public class Engine : IDisposable
         }
     }
 
-    // The card is the host's to write from the account's public record, so wearing a different group is
-    // the same as signing in again: our own card is read back, worlds we host change in place, and every
-    // host we joined is asked to check the account and read the record anew. -xlinka
     private void OnRepresentedGroupChanged(Lumora.Nexus.Cloud.Cdn.RepresentedGroupInfo? group)
         => OnAccountIdentityChanged();
 
@@ -771,8 +722,7 @@ public class Engine : IDisposable
         JoinThroughLoader(worldName, new UriBuilder("lnl", address, port).Uri);
     }
 
-    // Joins that do not start in the world browser come through here, so they get the same join
-    // indicator and the same focus hold as one that does. Main thread.
+    // main thread
     public void JoinThroughLoader(string worldName, Uri uri)
     {
         var loader = WorldLoadingService;
@@ -789,6 +739,21 @@ public class Engine : IDisposable
 
     #region Update Loop
 
+    // the input pass on its own, main thread, before a world frame is handed to the world thread. the drivers read the
+    // platform there and the frame then reads what they wrote, Update skips its own pass for that frame
+    public void CaptureInput(double delta)
+    {
+        if (State != EngineState.Running)
+            return;
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        InputInterface?.ProcessInput(delta);
+        _capturedInputMs = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        _inputCaptured = true;
+    }
+
+    private bool _inputCaptured;
+    private double _capturedInputMs;
+
     public void Update(double delta)
     {
         if (State != EngineState.Running)
@@ -801,23 +766,29 @@ public class Engine : IDisposable
 
         try
         {
-            // Engine-level phase timing. The first capture showed 31% of the frame - 9 ms of a 30 ms
-            // frame - sitting in NO phase at all, because everything the world profile measures happens
-            // inside WorldManager.Update and this method does four other things around it. An unmeasured
-            // third of the frame is not a profiler. -xlinka
-            long _ts = System.Diagnostics.Stopwatch.GetTimestamp();
+            // a frame parked on the world thread doesnt count the parking as its own cost
+            long _ts = WorldStepper.Clock();
             double _mspt = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-            double Lap() { long n = System.Diagnostics.Stopwatch.GetTimestamp(); double ms = (n - _ts) * _mspt; _ts = n; return ms; }
+            double Lap() { long n = WorldStepper.Clock(); double ms = (n - _ts) * _mspt; _ts = n; return ms; }
 
-            InputInterface?.ProcessInput(delta);
-            double msInput = Lap();
+            double msInput;
+            if (_inputCaptured)
+            {
+                _inputCaptured = false;
+                msInput = _capturedInputMs;
+                Lap();
+            }
+            else
+            {
+                InputInterface?.ProcessInput(delta);
+                msInput = Lap();
+            }
 
             CoroutineManager?.Update((float)delta);
             RunQueuedUpdateWork();
             double msCoroutines = Lap();
 
-            // Before the worlds: an output folds the group volumes into its own gain while it builds
-            // its parameters, so those numbers have to be this frame's.
+            // before the worlds, outputs fold group volumes into their gain while building params so those have to be this frames
             AudioSystem?.Update();
 
             WorldManager?.Update(delta);
@@ -842,14 +813,11 @@ public class Engine : IDisposable
 
         OnPostUpdate?.Invoke(delta);
         GcPacer.EndFrame();
+        MemoryWatch.Tick();
+        FrameWatch.Tick(this);
         _metrics.EndFrame(delta);
     }
 
-    // What Engine.Update spends its time on, outside any single world. Published every frame.
-    //
-    // InputMs is the input pass itself (driver polling, action evaluation, and QUEUEING the receiver
-    // callbacks) - the receivers' actual execution is charged to the world's sync phase, because
-    // RunSynchronously defers them there.
     public readonly struct EnginePhaseProfile
     {
         public readonly double InputMs;
@@ -872,10 +840,8 @@ public class Engine : IDisposable
 
     public EnginePhaseProfile LastEnginePhases { get; private set; }
 
-    // Runs the action on the engine's update, from whatever thread asks: once a frame, after the coroutines and
-    // before the worlds update, so what it changes in the dash shows the same frame. Whatever is queued when a
-    // pass begins runs in it; anything that work queues waits for the next frame rather than spinning this
-    // one. Nothing runs while the engine is not running. -xlinka
+    // any thread. runs after coroutines, before world updates. work queued during a pass waits for the next frame.
+    // nothing runs while the engine is not running -xlinka
     public void RunOnUpdate(Action action)
     {
         if (action != null)
@@ -909,7 +875,7 @@ public class Engine : IDisposable
             fixedUpdates++;
         }
 
-        // Prevent spiral of death
+        // stop the spiral of death
         if (_fixedTimeAccumulator > FixedTimestep * MaxFixedUpdatesPerFrame)
         {
             _fixedTimeAccumulator = 0;
@@ -921,7 +887,6 @@ public class Engine : IDisposable
         WorldManager?.FixedUpdate(fixedDelta);
     }
 
-    // Called automatically by Update; can also be driven manually for a custom fixed step.
     public void FixedUpdate(double fixedDelta)
     {
         if (State != EngineState.Running)
@@ -951,12 +916,10 @@ public class Engine : IDisposable
         Dispose();
     }
 
-    // Raised by RequestQuit. The platform layer subscribes to close the app
-    // (which tears the engine down through the normal exit path).
+    // the platform layer closes the app on this, which tears the engine down through the normal exit path
     public event Action? QuitRequested;
 
-    // Request the application quit. Fires QuitRequested rather than disposing
-    // inline, so it's safe to call from UI during a world update.
+    // fires QuitRequested, doesn't dispose inline, so it's safe from UI during a world update
     public void RequestQuit() => QuitRequested?.Invoke();
 
     public void Dispose()
@@ -988,21 +951,22 @@ public class Engine : IDisposable
 
         DisposeSubsystem("CaptureWatch", Photos.CaptureWatch.Stop);
 
-        // Every way out comes through here, the window's own close button included, so this is where the
-        // last setting lands on disk and the account hears of it, before the client it goes through is gone.
+        // every exit path ends here including the window close button, so the last setting reaches disk and the
+        // account
+        // before the client is gone
         DisposeSubsystem("Settings", () =>
         {
             EngineSettings.Commit();
             AccountSettings.Flush(TimeSpan.FromSeconds(3));
+            CloudVariables.Flush(TimeSpan.FromSeconds(3));
         });
 
-        // Dispose in reverse initialization order
+        // dispose in reverse init order
         DisposeSubsystem("WorldManager", () => { WorldManager?.Dispose(); WorldManager = null!; });
         DisposeSubsystem("AudioSystem", () => { AudioSystem?.Dispose(); AudioSystem = null!; });
-        DisposeSubsystem("AudioManager", () => { AudioManager.Dispose(); });
-        // The live feed and the presence reports stop before the client they go through.
+        // social feed and presence reports stop before the client they go through
         DisposeSubsystem("Social", () => { (Social as IDisposable)?.Dispose(); Social = null; });
-        // The queue stops before the client it sends through goes; what it had not sent waits for next run.
+        // queue stops before its client, anything unsent waits for the next run
         DisposeSubsystem("InventorySync", () => InventorySync.Use(null));
         DisposeSubsystem("OnlinePresence", OnlinePresence.Stop);
         DisposeSubsystem("ContentCache", () => { AssetCacheBudget.Stop(); CacheSealing.Stop(); ContentCache?.Dispose(); ContentCache = null; CDNClient?.Dispose(); CDNClient = null; });

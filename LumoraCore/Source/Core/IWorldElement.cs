@@ -21,11 +21,8 @@ public interface IWorldElement : IPermissionTarget
 	string ParentHierarchyToString();
 
 	// PERMISSION GATE VIEW
-	// The gate lives below the engine and knows nothing about these types, so every fact it needs is
-	// answered here, once, instead of the gate type-switching on engine classes. Keep these as pure
-	// reads: the moment one of them starts deciding something, the policy has leaked back into the
-	// thing it is supposed to be gating. The switch ORDER is load-bearing - Slot and Component are both
-	// Workers, and a Worker inherits its parent's ownership while those two carry their own. -xlinka
+	// pure reads, no policy. switch order is load-bearing so dont fuck with it, Slot and Component are Workers too
+	// and a Worker inherits parent ownership, those two dont -xlinka
 
 	ulong IPermissionTarget.Id => ReferenceID.RawValue;
 
@@ -64,30 +61,52 @@ public interface IWorldElement : IPermissionTarget
 
 	bool IPermissionTarget.IsWearerMachinery => ObjectBoundary.IsWearerMachinery(this);
 
+	bool IPermissionTarget.IsSlotPlacement => this is Networking.Sync.SyncElement { Parent: Slot slot } member
+		&& (ReferenceEquals(member, slot.ParentSlotRef) || ReferenceEquals(member, slot.OrderOffset));
+
 	bool IPermissionTarget.IsUiState => this is SyncElement { IsUiState: true };
+
+	bool IPermissionTarget.IsHostKept => this is SyncElement { IsHostKept: true };
 
 	bool IPermissionTarget.IsInside(IPermissionTarget other)
 	{
 		var slot = ObjectBoundary.SlotOf(this);
 		var top = ObjectBoundary.SlotOf(other as IWorldElement);
-		return slot != null && top != null && (ReferenceEquals(slot, top) || slot.IsDescendantOf(top));
+		return slot != null && top != null && OwnParts.IsUnder(slot, top);
 	}
 
-	bool IPermissionTarget.ChangedHandsRecently => ObjectBoundary.SlotOf(this) is { ChangedHandsRecently: true };
+	bool IPermissionTarget.IsOwnPartOf(IPermissionTarget keeper)
+	{
+		var slot = ObjectBoundary.SlotOf(this);
+		var top = ObjectBoundary.SlotOf(keeper as IWorldElement);
+		if (slot == null || top == null || top.IsRootSlot)
+			return false;
+		for (var at = slot; ; at = at.Parent)
+		{
+			if (at == null || OwnParts.IsBody(at))
+				return false;
+			if (ReferenceEquals(at, top))
+				break;
+			if (ObjectBoundary.IsObjectRoot(at))
+				return false;
+		}
+		return OwnParts.Above<Components.UserRoot>(top) == null;
+	}
 
-	// The nearest no-copy marker at or above this element. Walks up through the component's slot and then
-	// the slot lineage, so marking a container protects everything inside it without every child carrying
-	// its own marker. Only ever asked on an explicit save/export, never on a per-write path. -xlinka
+	bool IPermissionTarget.IsFreeToRemove => this is Slot { IsLocalElement: false, IsInOpenPanel: true };
+
+	bool IPermissionTarget.IsWorldGiven => Components.Avatar.WorldInjected.Covers(this);
+
+	// only on an explicit save/export, never on a per-write path -xlinka
 	IPermissionCopyProtection? IPermissionTarget.CopyProtection
 	{
 		get
 		{
-			// A marker that currently blocks nothing (disabled, or both toggles off) must not shadow an
-			// enabled one further up the lineage. -xlinka
+			// a marker that blocks nothing, disabled or both toggles off, mustnt shadow an enabled one further up -xlinka
 			if (this is IPermissionCopyProtection own && (own.BlocksSaveCopy || own.BlocksExport))
 				return own;
 
-			// A member's owner is whatever it hangs off; climb until a slot turns up or the chain runs out.
+			// climb owners until a slot turns up or the chain ends
 			IWorldElement? node = this;
 			for (int depth = 0; node != null && node is not Slot && depth < 8; depth++)
 				node = (node as Component)?.Slot ?? (node as SyncElement)?.Parent ?? (node as Worker)?.Parent;
@@ -106,11 +125,9 @@ public interface IWorldElement : IPermissionTarget
 		}
 	}
 
-	// A user owns everything parented under their own UserRoot - avatar, body nodes, tools, nameplate. This is
-	// the STRUCTURAL ownership signal, and the reliable one: a user's allocation byte reads as 0 on their own
-	// client until the host-authored AllocationID syncs across, and the cached ActiveUserRoot lags a beat behind
-	// the body being built - both of which otherwise (wrongly) deny a user the right to drive their own
-	// head/hands/nameplate. The User -> UserRoot link (UserRootRef) is replicated and set on both ends. -xlinka
+	// structural ownership since a users allocation byte reads 0 on its own client till AllocationID syncs and
+	// ActiveUserRoot lags the body, both would deny your own head/hands/nameplate. UserRootRef is set on both ends
+	// the nearest user root owns, a user seated on an avatar hangs under the wearers root and stays their own -xlinka
 	bool IPermissionTarget.IsUnderActorRoot(IPermissionActor actor)
 	{
 		if (actor?.RootElement is not Slot rootSlot)
@@ -118,19 +135,17 @@ public interface IWorldElement : IPermissionTarget
 			return false;
 		}
 
-		// A component is under the root when its SLOT is; a component with no slot yet is under nothing.
+		// a component is under the root when its SLOT is, no slot yet = under nothing
 		var slot = this as Slot ?? (this as Component)?.Slot;
 		if (slot == null)
 		{
 			return false;
 		}
 
-		return ReferenceEquals(slot, rootSlot) || slot.IsDescendantOf(rootSlot);
+		return OwnParts.IsUnder(slot, rootSlot);
 	}
 
-	// Up from this element's slot to the actor's root, looking for a grab the actor is holding: whatever is
-	// under a held object came along with it. Only asked of something that already reads as under the
-	// actor's root, so the walk ends there. -xlinka
+	// only called for elements already under the actor's root, so the walk ends there -xlinka
 	bool IPermissionTarget.IsCarriedBy(IPermissionActor actor)
 	{
 		if (actor?.RootElement is not Slot rootSlot)
@@ -141,6 +156,9 @@ public interface IWorldElement : IPermissionTarget
 			node = (node as Component)?.Slot ?? (node as SyncElement)?.Parent ?? (node as Worker)?.Parent;
 
 		var slot = node as Slot;
+		// someone riding a chair the actor holds is still under their own root first, never carried -xlinka
+		if (slot?.ActiveUserRoot?.Slot is { } nearest && !ReferenceEquals(nearest, rootSlot))
+			return false;
 		for (int depth = 0; slot != null && !ReferenceEquals(slot, rootSlot) && depth < 512; depth++)
 		{
 			if (slot.GrabSurface is { } surface && ReferenceEquals(surface.CurrentHolder, actor))

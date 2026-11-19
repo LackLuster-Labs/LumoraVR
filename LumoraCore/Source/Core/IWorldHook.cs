@@ -3,9 +3,6 @@
 
 namespace Lumora.Core;
 
-/// <summary>
-/// Interface for World hooks (platform-specific world rendering).
-/// </summary>
 public interface IWorldHook
 {
     World Owner { get; }

@@ -88,11 +88,15 @@ public class World : IPermissionWorldFacts
 
 		public double PeakUpdateTimeMs { get; internal set; }
 
+		// every update and late pass summed, a window's real cost is the difference. the average above jumps 5% of
+		// any stall and times a run count reads that one stall into every frame
+		public double TotalUpdateMs { get; internal set; }
+
 		public double GodotFps { get; set; }
 
 		public double GodotFrameTimeMs { get; set; }
 
-		// Godot CPU process time. Named RenderTimeMs for compatibility.
+		// renderer CPU process time; keep the existing name for compatibility - xlinka
 		public double RenderTimeMs { get; set; }
 
 		public double PhysicsTimeMs { get; set; }
@@ -127,22 +131,15 @@ public class World : IPermissionWorldFacts
 	private readonly Dictionary<string, List<Slot>> _slotsByTag = new();
 	private readonly List<Slot> _rootSlots = new();
 	private readonly List<User> _users = new();
-	// Written under the users lock wherever the list changes. UI asks for the count every frame, and
-	// taking that lock for one int read showed up spinning in a frame trace. -xlinka
+	// written under the users lock wherever the list changes, UI reads it every frame without the lock -xlinka
 	private int _userCount;
 	private readonly List<User> _joinedUsers = new();
 	private readonly List<User> _leftUsers = new();
-	// Who is here, as this machine sees it, on every machine: the join and leave events above run on the
-	// authority only. Raised on the world thread in the update after the user list changed, which may be on
-	// a network thread. -xlinka
+	// local roster on every machine, the join/leave events above are authority only
+	// raised on the world thread the update after the list changed, the change itself can be on a network thread -xlinka
 	public event Action<User>? UserAdded;
 	public event Action<User>? UserRemoved;
 	private readonly System.Collections.Concurrent.ConcurrentQueue<(User User, bool Added)> _rosterChanges = new();
-	// Users whose body hasn't finished appearing yet. A joined user only counts as SPAWNED once its
-	// UserRoot is bound AND that root has a head node - on the authority that lands right after the
-	// scaffold build, on a peer whenever the replicated subtree finishes arriving, and this is the only
-	// test that answers the same way on both. Watched instead of hooked because no single call site owns
-	// the completion on every peer. The watch only runs while something is actually listening. -xlinka
 	private readonly List<User> _awaitingSpawn = new();
 	private readonly List<User> _spawnedUsers = new();
 	private readonly List<string> _savedWorldPaths = new();
@@ -150,10 +147,6 @@ public class World : IPermissionWorldFacts
 	private Networking.Sync.ReplicatedSlotCollection? _slotCollection;
 	private Networking.Sync.ReplicatedUserCollection? _userCollection;
 
-	// The flat world slot registry. Exposed so the permission gate can tell a guest's own-byte slot
-	// REGISTRATION (allowed - that's how a user spawns its own content) from an own-byte add onto a
-	// host-owned per-slot collection like a component list (denied - that would bolt components onto host
-	// geometry). See DataModelPermissions.Authorize. -xlinka
 	internal IWorldElement? SlotRegistryElement => _slotCollection;
 
 	internal Networking.Sync.ReplicatedSlotCollection? SlotRegistry => _slotCollection;
@@ -170,91 +163,79 @@ public class World : IPermissionWorldFacts
 	private Queue<Action> _synchronousActions = new Queue<Action>();
 	private object _syncLock = new object();
 
-	// Set by StartSessionDeferred; returns true once the payload landed and the world finished starting.
-	// Polled by the world manager, always on the world thread.
+	// polled on the world thread until deferred payload loading and startup finish - xlinka
 	private Func<bool>? _pendingSessionStart;
 
-	// A bulk load or a join queues one deferred hook creation per slot, and the drain used to run the whole
-	// backlog in a single update - that is the startup flush that stalls the first frames and has tripped a
-	// driver-level race on the first 3D frame. While a backlog exists the drain takes one time-boxed bite per
-	// update; the moment it comes up empty the flag clears for good and RunSynchronously is back to its
-	// same-frame semantics. The minimum action count keeps small worlds (and tests) draining in one
-	// go regardless of how slow the machine is. -xlinka
+	// one time-boxed bite per update, a full flush stalls first frames and has tripped a driver-level race ffs
+	// once empty the flag clears for good. the minimum action count lets small worlds drain in one go -xlinka
 	private const double StartupDrainBudgetMs = 4.0;
 	private const int StartupDrainMinActions = 64;
 	private bool _startupActionBacklog = true;
 
-	// The startup flag alone only covers the FIRST backlog. A join's full batch arrives long after that
-	// has cleared - one RunSynchronously per replicated slot, thousands of them, landing in a single
-	// update - and so does a big inventory spawn. So any queue that turns up this large gets the same
-	// time-boxed treatment, and keeps it until it is empty, whenever it happens. Anything under the
-	// threshold still runs same-frame, which is what the spawn path's inline contract depends on. -xlinka
+	// the startup flag only covers the first backlog, a queue this big stays time-boxed till empty
+	// under the threshold runs same-frame, which the spawn path's inline contract depends on -xlinka
 	private const int BurstDrainThreshold = 256;
 	private bool _burstDraining;
 
 	// LOCAL LOAD HOOK BACKLOG
-	// Integrating a saved tree used to build one platform node per slot inline inside Slot.Initialize, so a
-	// 500-slot world paid all 500 node creations in the frame that integrated it. Inside a deferral scope
-	// each slot queues its creation here instead, and the scope's owner drains it in time-boxed bites while
-	// the world is still held pre-Running - nothing user-visible can read a half-hooked tree, because
-	// nothing ticks yet. Untouched outside a scope, so a spawn, an import or a mid-session load still gets
-	// its hook the moment the slot initializes. -xlinka
+	// inside a deferral scope slots queue hook creation here, drained while the world is held pre-Running
+	// outside a scope a slot gets its hook the moment it initializes -xlinka
 	private readonly Queue<Action> _deferredHookCreations = new();
 	private int _deferHookDepth;
 
-	// Coroutines ticked once per Update (see StartCoroutine) and time-delayed one-shots (see
-	// RunInSeconds). The buffered add list lets a coroutine start another without mutating the live
-	// list mid-tick. All guarded by _syncLock.
+	// coroutines tick once per Update, delayed one-shots come from RunInSeconds
+	// the add buffer lets a coroutine start another without touching the live list mid-tick. all under _syncLock
 	private readonly List<CoroutineRunner> _coroutines = new();
 	private readonly List<CoroutineRunner> _coroutinesToAdd = new();
 	private readonly List<DelayedAction> _delayedActions = new();
 	private readonly List<UpdateAction> _updateActions = new();
 	private readonly List<NextUpdateAction> _nextUpdateActions = new();
-	// Guards the WhenRunning/WhenDestroyed deferred-or-immediate accessors so a late subscriber can't
-	// slip between the state flip and the fan-out. Separate from _syncLock on purpose - _syncLock is held
-	// while running queued user actions and must not be entangled with this. -xlinka
+	// guards WhenRunning/WhenDestroyed deferred-or-immediate accessors so a late subscriber cant slip between the state
+	// flip and fan-out
+	// separate from _syncLock on purpose, thats held while queued user actions run -xlinka
 	private readonly object _stateLock = new object();
 	private readonly WorldMetrics _metrics = new WorldMetrics();
 	private readonly DataModelPermissionController _dataModelPermissions;
 
-	// Owned-namespace build is armed once the local user's allocation byte is known. Gated so a per-peer
-	// spawn that runs a frame too early falls back to NOT building (and retries) instead of minting into
-	// authority byte 0 and resurrecting the permission-bypass problem. -xlinka
+	// armed once the local users allocation byte is known. a per-peer spawn a frame early skips the build and retries
+	// or it mints into authority byte 0 and bypasses permissions, great -xlinka
 	private bool _localAllocationReady;
-	// First valid local-user assignment wins for the session. Guards a stray second SetLocalUser from
-	// silently re-pointing the actor mid-session. -xlinka
+	// first valid local user wins for the session, a stray second SetLocalUser can't repoint the actor -xlinka
 	private bool _localUserSet;
-	// The host user's item byte, reserved with the host user and never handed to a joiner. 0 on a client.
+	// host's item byte, reserved with the host user, never given to a joiner. 0 on a client
 	private byte _hostItemByte;
-	// When the client entered data-model init (join window opened). Diagnostics + bounded-wait logging. 0 = not joining. -xlinka
+	// when the client entered data-model init, join window opened. diagnostics + bounded-wait logging. 0 = not joining -xlinka
 	private double _dataModelInitStartTime;
-	// Bounded deferral of Running on a client while we wait for the local user to resolve. -xlinka
+	// frames a client has held off Running waiting for the local user, bounded -xlinka
 	private int _awaitingLocalUserFrames;
-	// Set only once the full state is in and Running waits on the user alone. The pump used to promote
-	// whenever the user resolved, and the user's own record lands early in a world handed over in slices,
-	// so a join went Running on a half-built world. -xlinka
+	// wait for complete state because the user record can arrive before the rest of a sliced handover - xlinka
 	private bool _awaitingLocalUser;
 	private const int MaxAwaitLocalUserFrames = 120; // ~2s @60, generous for a slow initial decode
-	// Missing-root respawn watchdog state - re-fires spawn if a set LocalUser never gets a body. -xlinka
-	private int _missingRootFrames;
+	// missing-root watchdog, gets a set LocalUser a body when it hasnt got one -xlinka
+	private bool _rootMissing;
+	private double _nextRootTryAt;
 	private int _respawnAttempts;
-	private const int MissingRootGraceFrames = 180; // ~3s
-	private const int MaxRespawnAttempts = 3;
+	private const double MissingRootGraceSeconds = 3.0;
+	// nothing to wait on in userspace, the rig is built on this machine
+	private const double UserspaceRigGraceSeconds = 0.25;
+	// gap doubles each try up to 3s << this, so 24s
+	private const int RespawnBackoffSteps = 3;
+	private const int RespawnLoudAfter = 3;
 
-	// Seconds since this client began data-model init, or 0 on the authority / before join. -xlinka
+	// seconds since data-model init began, 0 on the authority or before join -xlinka
 	public double TimeSinceDataModelInit => _dataModelInitStartTime <= 0 ? 0 : TotalTime - _dataModelInitStartTime;
 
-	// Static global hook type registry (shared across all worlds)
+	// shared across all worlds
 	private static HookTypeRegistry _staticHookTypes = new HookTypeRegistry();
 
 	public IWorldHook Hook { get; set; } = null!;
 
-	// Godot scene access - set by WorldHook
+	// scene handle supplied by WorldHook - xlinka
 	public object GodotSceneRoot { get; set; } = null!;
 
 	private Physics.WorldPhysics _physics = null!;
 
-	// The platform owns the simulation.
+	// the platform owns the simulation
 	public Physics.WorldPhysics Physics => _physics ??= new Physics.WorldPhysics(this);
 
 	public Management.WorldManager WorldManager { get; internal set; } = null!;
@@ -267,14 +248,12 @@ public class World : IPermissionWorldFacts
 
 	private Action<World>? _whenRunning;
 
-	// Fires once the world is Running. If it's ALREADY running when you subscribe, your handler runs
-	// immediately (inline, on the calling thread); otherwise it's queued and fires at the transition.
-	// Either way a late subscriber never misses the running edge. Unsubscribe with -=. -xlinka
+	// already Running = handler runs inline on the calling thread. otherwise it fires at the transition, a late
+	// subscriber never misses it -xlinka
 	public event Action<World> WhenRunning
 	{
 		add
 		{
-			// Fast path: already running, run it now without holding the lock.
 			if (_state == WorldState.Running)
 			{
 				value(this);
@@ -282,7 +261,7 @@ public class World : IPermissionWorldFacts
 			}
 			lock (_stateLock)
 			{
-				// Re-check under the lock: the transition may have landed between the check above and here.
+				// re-check under the lock, the transition can land between the check above and here
 				if (_state == WorldState.Running)
 					value(this);
 				else
@@ -300,9 +279,8 @@ public class World : IPermissionWorldFacts
 
 	private Action<World>? _whenDestroyed;
 
-	// Fires once the world is destroyed. If it's ALREADY destroyed when you subscribe, your handler runs
-	// immediately; otherwise it's queued and fires at teardown. A late subscriber never misses the
-	// destroyed edge - handy for cleanup that may register after the world is already gone. -xlinka
+	// already destroyed means the handler runs straight away, otherwise it fires at teardown so late cleanup never
+	// misses it -xlinka
 	public event Action<World> WhenDestroyed
 	{
 		add
@@ -331,16 +309,13 @@ public class World : IPermissionWorldFacts
 
 	public WorldState State => _state;
 
-	// Set at host time from the world's allowed modes and applied to the permission gate when the world starts
-	// running. Not a live toggle - the Social/Event lock is enforced host-authoritatively and cannot be turned
-	// off in-session.
+	// mode is fixed at host startup and cannot relax Social/Event restrictions during the session - xlinka
 	public WorldMode Mode
 	{
 		get => Configuration?.Mode?.Value ?? WorldMode.Builder;
 		set
 		{
-			// Baked at host time, not a live toggle. Once the world is running the mode is fixed for
-			// the session - re-host (or load a differently-moded world) to change it.
+			// fixed once running, re-host or load another world to change it
 			if (_state == WorldState.Running)
 			{
 				if (value != Mode)
@@ -356,8 +331,7 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// False in Social/Event worlds. This is a UX/availability hint - the actual lock is the host-authoritative
-	// SocialLock gate, which reads the same floor.
+	// false in Social/Event worlds. UI hint only, the real lock is the host's SocialLock gate, same floor
 	public bool AllowsWorldEditing => !WorldModePolicy.SocialLockFloor(Mode);
 
 	public bool AllowsItemSpawning => WorldModePolicy.AllowsOwnItems(Mode);
@@ -368,10 +342,6 @@ public class World : IPermissionWorldFacts
 
 	public Slot RootSlot { get; private set; } = null!;
 
-	// Live collider registry for this world, maintained by Collider on attach/destroy. Lets raycasts
-	// iterate a flat list instead of walking the entire slot tree every frame, per laser. Holds ALL
-	// colliders (active or not); raycast callers filter by their own candidacy checks, so a momentarily
-	// stale entry (e.g. a just-destroyed collider) can't produce a wrong hit. -xlinka
 	private readonly HashSet<Components.Collider> _colliders = new();
 
 	public void RegisterCollider(Components.Collider collider)
@@ -386,7 +356,6 @@ public class World : IPermissionWorldFacts
 			_colliders.Remove(collider);
 	}
 
-	// Copy the live colliders into a caller-provided (reusable) buffer - allocation-free. -xlinka
 	public void CopyCollidersTo(List<Components.Collider> buffer)
 	{
 		buffer.Clear();
@@ -394,12 +363,6 @@ public class World : IPermissionWorldFacts
 			buffer.Add(c);
 	}
 
-	// Live interaction-target registry for this world, maintained centrally by ComponentBase on init/destroy
-	// (so EVERY IInteractionTarget component is in here, no per-implementer opt-in to forget). Lets the laser
-	// iterate a flat list instead of walking the entire slot tree every frame, per laser. Holds ALL targets
-	// (active, disabled, even momentarily stale); the laser filters each candidate by enabled/active/hierarchy
-	// at use-site, so a stale entry can't produce a wrong hit. A target moved across worlds re-registers via
-	// its re-init (same caveat as the collider registry). -xlinka
 	private readonly HashSet<Components.Interaction.IInteractionTarget> _interactionTargets = new();
 	private Components.Interaction.IInteractionTarget[]? _interactionTargetArray;
 
@@ -409,6 +372,8 @@ public class World : IPermissionWorldFacts
 		{
 			_interactionTargetArray = null;
 			_liveInteractionTargets = null;
+			_looseTargets.Add(target);
+			_liveLoose = null;
 		}
 	}
 
@@ -418,12 +383,11 @@ public class World : IPermissionWorldFacts
 		{
 			_interactionTargetArray = null;
 			_liveInteractionTargets = null;
+			if (_looseTargets.Remove(target))
+				_liveLoose = null;
 		}
 	}
 
-	// Copy the live interaction targets into a caller-provided (reusable) buffer. The set is copied out once each
-	// time it changes and handed over in one block after that: every laser and every fingertip asks for it each
-	// frame. -xlinka
 	public void CopyInteractionTargetsTo(List<Components.Interaction.IInteractionTarget> buffer)
 	{
 		buffer.Clear();
@@ -442,14 +406,20 @@ public class World : IPermissionWorldFacts
 		return array;
 	}
 
-	// Only the targets whose slots are on, for the asks that skip the rest anyway (a beam, a fingertip). Made again
-	// when the set changes or any slot anywhere is switched; most of a crowded world's targets sit under switched-off
-	// slots, and every beam walked past them every frame. -xlinka
 	private Components.Interaction.IInteractionTarget[]? _liveInteractionTargets;
 	private int _liveTargetsEpoch;
 	private readonly List<Components.Interaction.IInteractionTarget> _liveScratch = new();
 
 	public void CopyLiveInteractionTargetsTo(List<Components.Interaction.IInteractionTarget> buffer)
+	{
+		var live = LiveInteractionTargets();
+		buffer.Clear();
+		buffer.AddRange(live);
+	}
+
+	// the same snapshot without copying it, each hand scans it every frame and copying a few thousand targets into a
+	// list was a fair chunk of the scan. a rebuild swaps in a new array, this one is never written, so read only -xlinka
+	internal Components.Interaction.IInteractionTarget[] LiveInteractionTargets()
 	{
 		int epoch = Slot.ActiveEpoch;
 		var live = _liveInteractionTargets;
@@ -466,15 +436,47 @@ public class World : IPermissionWorldFacts
 			_liveInteractionTargets = live;
 			_liveTargetsEpoch = epoch;
 		}
-		buffer.Clear();
-		buffer.AddRange(live);
+		return live;
+	}
+
+	// query graph cards through their spatial view index rather than the general target list - xlinka
+	private readonly HashSet<Components.Interaction.IInteractionTarget> _looseTargets = new();
+	private Components.Interaction.IInteractionTarget[]? _liveLoose;
+	private int _liveLooseEpoch;
+
+	internal void GroupInteractionTarget(Components.Interaction.IInteractionTarget target, bool grouped)
+	{
+		if (target == null || !_interactionTargets.Contains(target))
+			return;
+		if (grouped ? _looseTargets.Remove(target) : _looseTargets.Add(target))
+			_liveLoose = null;
+	}
+
+	internal Components.Interaction.IInteractionTarget[] LiveLooseInteractionTargets()
+	{
+		int epoch = Slot.ActiveEpoch;
+		var live = _liveLoose;
+		if (live == null || epoch != _liveLooseEpoch)
+		{
+			_liveScratch.Clear();
+			foreach (var target in _looseTargets)
+			{
+				if (target is Component { IsDestroyed: false, Slot: { IsActive: true } })
+					_liveScratch.Add(target);
+			}
+			live = _liveScratch.ToArray();
+			_liveScratch.Clear();
+			_liveLoose = live;
+			_liveLooseEpoch = epoch;
+		}
+		return live;
 	}
 
 	public Sync<string> WorldName { get; private set; }
 
 	public Sync<string> SessionID { get; private set; }
 
-	// -1 means local-only world.
+	// -1 = local-only world
 	public int AuthorityID { get; set; } = -1;
 
 	public int LocalID { get; set; } = -1;
@@ -483,8 +485,7 @@ public class World : IPermissionWorldFacts
 
 	public Session Session => _session;
 
-	// A local preview also exists for private/offline worlds and worlds joined as a guest.
-	// It belongs to this world only and is not part of its saved or replicated content.
+	// local preview, also for private/offline worlds and guest joins. not saved or replicated
 	public string? LocalThumbnailBase64 { get; set; }
 	public string? PreviewThumbnailBase64 => LocalThumbnailBase64 ?? _session?.Metadata?.ThumbnailBase64;
 
@@ -492,11 +493,9 @@ public class World : IPermissionWorldFacts
 
 	public SyncController SyncController { get; private set; } = null!;
 
-	// Tracks fields that just lost their driving link so the sync loop can re-broadcast their
-	// real current value to peers (authority only).
 	public LinkManager LinkManager { get; private set; } = null!;
 
-	// Running scripts, on the authority. Made on first use, so a world without scripts carries nothing.
+	// authority side, made on first use so a world with no scripts carries nothing
 	public Scripting.ScriptScheduler Scripts => _scripts ??= new Scripting.ScriptScheduler(this);
 
 	internal Scripting.ScriptScheduler? ScriptsIfAny => _scripts;
@@ -517,14 +516,11 @@ public class World : IPermissionWorldFacts
 
 	public UpdateManager UpdateManager => _updateManager;
 
-	// This world's ears and sounds. One AudioSpace in the engine's mixer, activated while the world is
-	// heard and left alone while it is not.
 	public Audio.WorldAudioManager Audio { get; private set; } = null!;
 
 	public User LocalUser { get; private set; } = null!;
 
-	// The clip-plane source the local user's worn avatar registered, or null for the engine defaults.
-	// Read by the head output once a frame.
+	// clip-plane source from the local user's worn avatar, null = engine defaults. the head output reads it once a frame
 	public Components.Avatar.IRenderSettingsSource? LocalUserRenderSettings
 		=> LocalUser is { IsDestroyed: false } user && user.Root is { IsDestroyed: false } root
 			? root.ActiveRenderSettings
@@ -532,49 +528,49 @@ public class World : IPermissionWorldFacts
 
 	public float TimeScale { get; set; } = 1.0f;
 
-	// Per-world clock: frame deltas (raw/clamped/smoothed), total time, update index, FPS. Read this instead of
-	// threading deltas through call chains.
+	// per-world clock = deltas raw/clamped/smoothed, total time, update index, FPS. read this, dont thread deltas
+	// through call chains
 	public WorldClock Time { get; } = new WorldClock();
 
-	// Seconds.
+	// seconds
 	public double TotalTime => Time.TotalTime;
 
-	// Anything whose PHASE has to match across peers - a spinner's angle, an animator's anchor - reads
-	// SessionSeconds from here instead of the world clock, which starts at zero per peer, or wall clock, which
-	// only agrees as well as the machines happen to.
+	// PHASE matched across peers reads SessionSeconds, not the world clock, zero per peer
+	// or wall clock, only as close as the machines happen to be
 	public SessionClock SessionClock { get; } = new SessionClock();
 
 	public double SessionSeconds => SessionClock.SessionSeconds;
 
-	// Incremented every sync cycle.
 	public ulong SyncTick { get; private set; }
 
-	// Incremented whenever the authority makes a state change.
+	// bumped on every authority state change
 	public ulong StateVersion { get; private set; }
 
 	public bool IsDestroyed { get; internal set; }
 
 	public bool IsDisposed { get; private set; }
 
-	// Managed id of the thread that drives this world's update loop, or 0 before the first update. Stamped
-	// rather than assumed: a world is built on whatever thread the loader happened to be on, and only the
-	// update loop settles the answer. 0 never matches a real id, so an unknown thread reads as "not the
-	// world thread", which is the safe way for a context switch to be wrong. -xlinka
+	// managed id of this worlds update thread, 0 before the first update. worlds get built on any loader thread
+	// 0 matches no real id, unknown reads as not the world thread, the safe failure for a context switch -xlinka
 	public int WorldThreadId { get; private set; }
 
 	public bool IsOnWorldThread => WorldThreadId == Environment.CurrentManagedThreadId;
 
-	// On the world thread AND inside its hold on the world: an update, a late update, or before the world runs.
-	// The world thread between updates is not enough. The main loop's own context hands awaits back there
-	// outside any hold, while the sync thread may be holding the world. -xlinka
+	// world thread AND inside the world hold, an update, a late update or before the world runs
+	// world thread between updates isnt enough, the main loops context resumes awaits there outside any hold while the
+	// sync thread may hold the world ffs -xlinka
 	public bool IsInsideWorldHold => IsOnWorldThread && (_state != WorldState.Running || (_hookManager?.HeldByCurrentThread ?? false));
 
-	// Seconds.
+	// seconds
 	public float LastDelta => Time.RawDelta;
 
 	public string Name => WorldName?.Value ?? "Unknown";
 
 	public bool IsFocused => _focus == WorldFocus.Focused;
+
+	// this machines tracking reaches only a world nobody put behind another, overlays included for the dash
+	// a world behind holds the last pose it got, fingers and face too -xlinka
+	public bool TakesLiveTracking => _focus != WorldFocus.Background;
 
 	public int UserCount => System.Threading.Volatile.Read(ref _userCount);
 
@@ -595,13 +591,8 @@ public class World : IPermissionWorldFacts
 
 	public WorldMetrics Metrics => _metrics;
 
-	// The Session dash's way into the world's config. Opens the config lock and, on the authority, lifts a
-	// Social or Event world's freeze for the length of the edit: the freeze stops people editing the authored
-	// world, and the host changing who can join or what a role may do is not that. Without the lift every
-	// Session tab went dead the moment a world was Social or Event, host included. The lift is the gate's
-	// authored-content scope with the root as its source, so it reaches authority-authored content only,
-	// only on the authority, and scripts refuse to start inside it. A guest gets the lock scope alone, and
-	// the host refuses a guest's config writes anyway. -xlinka
+	// authority also lifts a Social or Event freeze for the edit or Session tabs go dead, host included
+	// lift = gates authored-content scope, root as source, authority-authored content only, scripts refuse to start -xlinka
 	public IDisposable EnterConfigEdit()
 	{
 		var lockScope = WorldConfigEdit.Enter();
@@ -631,8 +622,7 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// On the authority it's created on first access; on a client it's null until state-synced - callers that
-	// may run client-side should null-check.
+	// authority creates it on first access. null on a client until synced, null-check client-side
 	public WorldSettings Configuration
 	{
 		get
@@ -643,8 +633,8 @@ public class World : IPermissionWorldFacts
 			var settings = root.GetComponent<WorldSettings>();
 			if (settings == null && IsAuthority)
 			{
-				// The engine's own attach of the world's config: inside the edit scope, because attaching it
-				// runs its constructor-seeded defaults through members the lock covers. -xlinka
+				// engine attach of the world config goes inside the edit scope, attaching runs the ctor-seeded defaults through
+				// locked members -xlinka
 				using var configEdit = WorldConfigEdit.Enter();
 				settings = root.AttachComponent<WorldSettings>();
 				settings.SeededByEngine = true;
@@ -655,10 +645,8 @@ public class World : IPermissionWorldFacts
 
 	public DataModelPermissionController DataModelPermissions => _dataModelPermissions;
 
-	// The host's replicated permission config: role assignments, per-role capability toggles, escalation
-	// thresholds. Created on demand on the authority, null on a client until state-synced - same shape as
-	// Configuration, and null-check it the same way. Made inside the world's own config edit, or a world
-	// hosted Social or Event refuses it at the start and never runs.
+	// created on demand on the authority, null on a client until synced
+	// made inside the config edit or a world hosted Social or Event refuses it at start and never runs
 	public WorldPermissionConfig PermissionConfig
 	{
 		get
@@ -677,9 +665,7 @@ public class World : IPermissionWorldFacts
 	}
 
 	// PERMISSION GATE VIEW
-	// The gate reads world state through these, and only these. They are explicit so nothing else picks
-	// them up by accident, and every one of them is host-authoritative state the local client cannot
-	// author for itself. -xlinka
+	// every one is host-authoritative state a local client can't author -xlinka
 
 	bool IPermissionWorldFacts.IsRunning => _state == WorldState.Running;
 
@@ -691,29 +677,23 @@ public class World : IPermissionWorldFacts
 		=> ReferenceController?.GetObjectOrNull(new RefID(id)) as IPermissionTarget
 			?? (s_leavingSlot is { } leaving && leaving.ReferenceID.RawValue == id ? leaving : null);
 
-	// The slot whose registry entry is being removed right now on this thread. It is already out of the id table
-	// by then, and the gate still has to see whose body it was part of. -xlinka
+	// already out of the id table by then, and the gate still has to see whose body it was part of -xlinka
 	[ThreadStatic] private static Slot? s_leavingSlot;
 
-	// The delta batch the authority is validating right now, or null. Set by SyncController for the length
-	// of ValidateDeltaMessages and read only by BatchClaimsGrab. It exists because a grab is authored as
-	// several records in ONE batch and the authority judges every record before it decodes any of them, so
-	// "is this user the holder" is answered by pre-batch state at the exact moment a pickup needs it to be
-	// answered by post-batch state. -xlinka
+	// batch under validation or null. set by SyncController in ValidateDeltaMessages, read only by BatchClaimsGrab
+	// a grab is several records in one batch, all judged before any decode, holder checks see pre-batch state, a pickup
+	// needs post-batch -xlinka
 	internal Networking.Sync.BinaryMessageBatch? ValidatingBatch { get; set; }
 
-	// Whether the batch under validation also carries a record that would make this actor the holder of
-	// that grabbable. Peeks at another record in the same stream, so it saves and restores the shared
-	// reader position - the caller is mid-record and the decode path re-seeks by offset. -xlinka
+	// true when the batch under validation also has a record making this actor the holder of that grabbable
+	// peeks at another record in the same stream so it saves and restores the shared reader position, the caller is
+	// mid-record and decode re-seeks by offset -xlinka
 	bool IPermissionWorldFacts.BatchClaimsGrab(IPermissionGrabSurface surface, IPermissionActor actor)
 	{
 		var batch = ValidatingBatch;
 		if (batch == null || surface == null || actor is not User claimant)
 			return false;
 
-		// The holder ref lives on whichever grab surface the write landed on - a Grabbable, a dynamic
-		// bone chain, anything implementing the holder seam - so ask the surface instead of assuming
-		// the prop case. -xlinka
 		var holderCarrier = surface as Components.IGrabHolderSurface
 			?? (surface as Slot)?.GrabSurface as Components.IGrabHolderSurface;
 		if (holderCarrier == null || (holderCarrier is Component holderComponent && holderComponent.IsDestroyed))
@@ -736,7 +716,7 @@ public class World : IPermissionWorldFacts
 		}
 		catch (Exception)
 		{
-			// A truncated record proves nothing; the record carrying it is refused on its own merits.
+			// a truncated record proves nothing, the record itself gets judged separately
 			return false;
 		}
 		finally
@@ -750,28 +730,28 @@ public class World : IPermissionWorldFacts
 	}
 
 	// PERSISTENCE
-	// Serialize/restore the whole world (its slot tree) to/from a data tree. Permissions are NOT
-	// serialized: they're a hard runtime policy derived from ownership/authority, applied live.
-	// The local home is hosted by the local user (authority), so save/load pass the permission gate.
+	// permissions arent serialized, runtime policy derived from ownership and authority
 
 	private const int WorldFormatVersion = 1;
 
-	public DataTreeDictionary SaveWorld() => SaveWorld(new ReferenceTranslator());
+	// real save so On Saving runs first and what it sets gets written
+	// the content hash below is not a save and runs nothing
+	public DataTreeDictionary SaveWorld()
+	{
+		Scripting.ScriptLifecycle.Saving(this, RootSlot);
+		return SaveWorld(new ReferenceTranslator());
+	}
 
-	// What SaveWorld writes, as a hash, with references numbered from their RefIDs so an unchanged world
-	// hashes the same every time. Equal hashes mean saving would write nothing new.
+	// references numbered from RefIDs so an unchanged world hashes the same. equal hashes, saving writes nothing new
 	public byte[] ContentHash()
 		=> System.Security.Cryptography.SHA256.HashData(DataTreeConverter.SaveToBytes(SaveWorld(ReferenceTranslator.Numbered())));
 
-	// The hash of what the world held when it was last saved or opened. Null until one is taken, which reads
-	// as unsaved, so a world nobody took one for keeps its save on offer.
 	private byte[]? _savedContent;
 
 	public void MarkContentSaved() => _savedContent = ContentHash();
 
-	// The baseline for a world just opened, taken once it has run a moment: its first update still attaches
-	// and settles things of its own (a spawn's assembler, a mesh's bounds), which would otherwise read as a
-	// change nobody made. A save that lands first has taken its own and this one stands down.
+	// taken after a moment, first update still settles spawn assembler and mesh bounds stuff that reads as edits
+	// a save landing first took its own baseline, this one stands down
 	public void MarkContentSavedWhenSettled()
 		=> RunInSeconds(2f, () =>
 		{
@@ -779,30 +759,71 @@ public class World : IPermissionWorldFacts
 				MarkContentSaved();
 		});
 
-	// Whether a save now would write anything the last save or open did not; a change undone again counts as
-	// nothing. Hashes the whole world, so it is for an occasional check, not every frame. A world still
-	// loading has nothing to save yet.
+	// hashes the whole world, occasional check, not every frame. a change undone again counts as nothing
 	public bool HasUnsavedChanges()
 		=> !IsSessionStartPending && (_savedContent == null || !ContentHash().AsSpan().SequenceEqual(_savedContent));
 
-	// The inventory item this world was opened from or last saved as, so Save changes writes over it. Only
-	// this machine knows it, and only for the account that owns the item. -xlinka
-	public string? SavedItemId { get; set; }
+	public string? SavedItemId
+	{
+		get => _savedItemId;
+		set
+		{
+			if (_savedItemId == value)
+				return;
+			_savedItemId = value;
+			// bans go by the record, a first save takes the ones this session already made along
+			if (IsAuthority)
+				Security.BanManager.KeyOf(this);
+			Session?.RefreshWorldClaim();
+		}
+	}
+	private string? _savedItemId;
+
+	// published world opened on this machine, id, listing ticket, mature flag
+	// local only, never in the save, the id belongs to the record not the file
+	public string? PublishedWorldId { get; private set; }
+	public string? PublishedWorldTicket { get; private set; }
+	public bool PublishedWorldMature { get; private set; }
+
+	public void SetPublishedWorld(string worldId, string ticket, bool mature)
+	{
+		PublishedWorldId = worldId;
+		PublishedWorldTicket = ticket;
+		PublishedWorldMature = mature;
+		if (IsAuthority)
+			Security.BanManager.KeyOf(this);
+		Session?.RefreshWorldClaim();
+	}
+
+	// 18+ if the published world is mature or the host marked the session. GetComponent on the root, attaches nothing
+	public bool SessionMature => PublishedWorldMature || RootSlot?.GetComponent<WorldSettings>()?.Mature.Value == true;
+
+	public string? ListingWorldId => PublishedWorldId ?? (string.IsNullOrEmpty(_savedItemId) ? null : "L-" + _savedItemId);
+
+	// minted locally, never on the wire, so no host can claim another sessions. see AccessWorld
+	public string SessionAccessId => _sessionAccessId ??= Networking.Web.AccessWorld.SessionPrefix + Guid.NewGuid().ToString("N");
+	private string? _sessionAccessId;
 	public string? SavedItemAccount { get; set; }
 	public string? SavedItemName { get; set; }
+	// name the session was hosted under if it had its own. lasts the session, saves write it and a first save names the
+	// item with it
+	public string? OwnWorldName { get; set; }
 	public string? SavedItemFolder { get; set; }
-	// The group or sharer the item belongs to, null when it is the account's own.
+	// group or sharer owning the item, null when it's the account's own
 	public string? SavedItemOwner { get; set; }
+	// item version this world stands on, from opening it or this machine's last save. null = unknown, a save goes over
+	// whatever is there
+	public long? SavedItemVersion { get; set; }
 
 	private DataTreeDictionary SaveWorld(ReferenceTranslator translator)
 	{
-		var control = new SaveControl(RootSlot, translator);
+		// bones a chain swings here go in at rest, a swinging tail isnt an unsaved change either -xlinka
+		var control = new SaveControl(RootSlot, translator) { SwungBones = Components.DynamicBoneChain.RestForSave(this) };
 
-		// Another account's protected objects stay out of a save made by this one, broken ones too.
+		// another account's protected objects stay out of this account's save, broken ones too
 		Security.ItemSeals.LeaveOutOfWorldSave(this, control);
 
-		// Claim an identity for every member the tree points at before any of it serializes. Without
-		// this a plain reference resolves on load only when its target happened to be written first.
+		// reserve ids for every referenced member before serializing or a plain ref only resolves on load if its target was written first
 		control.TrackReferencedAssets();
 		control.ReserveSubtreeIdentities(RootSlot);
 		var kept = new List<Component>();
@@ -813,7 +834,7 @@ public class World : IPermissionWorldFacts
 		foreach (var asset in kept)
 			control.ReserveWorkerIdentities(asset);
 
-		// Save the tree first so type versions are collected before they're stored.
+		// tree first so type versions are collected before they're stored
 		var rootNode = RootSlot.Save(control);
 
 		DataTreeList? carriedNode = null;
@@ -833,14 +854,12 @@ public class World : IPermissionWorldFacts
 
 		var dictionary = new DataTreeDictionary();
 		dictionary.Add("FormatVersion", WorldFormatVersion);
-		dictionary.Add("Name", WorldName.Value);
+		dictionary.Add("Name", OwnWorldName ?? WorldName.Value);
 
 		var typeVersions = new DataTreeDictionary();
 		control.StoreTypeVersions(typeVersions);
 		dictionary.Add("TypeVersions", typeVersions);
 
-		// World settings persist as the WorldSettings component on the root slot (part of rootNode),
-		// so there's no separate "Config" blob.
 		dictionary.Add("Root", rootNode);
 		if (carriedNode != null)
 			dictionary.Add(KeptSlotsKey, carriedNode);
@@ -849,9 +868,6 @@ public class World : IPermissionWorldFacts
 		return dictionary;
 	}
 
-	// Assets the tree pointed at without holding them (see SaveControl.CollectUnsavedAssets), and the slots
-	// they need, go back under one slot at the root. From there they are ordinary content, so the next save
-	// writes them with the rest.
 	private const string KeptAssetsKey = "Assets";
 	private const string KeptSlotsKey = "Dependencies";
 	private const string KeptAssetsSlotName = "Kept Assets";
@@ -872,10 +888,6 @@ public class World : IPermissionWorldFacts
 			holder.AttachSavedComponents(assets, control);
 	}
 
-	// The whole load runs inside the config edit scope. The two config components install their own
-	// scope around their own Load, which covers a load that reaches them through Worker.Load; this covers
-	// the rest of the path (the root slot re-attaching them, a re-publish, the mode re-apply) in one
-	// place rather than leaving each of those to remember. -xlinka
 	public void LoadWorld(DataTreeDictionary dictionary)
 	{
 		using var configEdit = WorldConfigEdit.Enter();
@@ -894,30 +906,21 @@ public class World : IPermissionWorldFacts
 				RootSlot.Load(rootNode, control);
 			LoadKeptAssets(dictionary, control);
 
-			// The WorldSettings component (with the persisted Mode) is now loaded under the root. If
-			// we loaded into an already-running authority world, re-apply the mode's permission preset
-			// (otherwise StartRunning applies it).
+			// loaded into a running authority world so re-apply the modes preset, otherwise StartRunning does it
 			if (_state == WorldState.Running && IsAuthority)
 			{
 				WorldModePermissions.Apply(this, Mode);
-				// The saved role assignments and toggles came up with the tree; push them at the gate now
-				// that the mode preset underneath them has been re-applied.
 				RootSlot?.GetComponent<WorldPermissionConfig>()?.Republish();
 			}
 		}
 		finally
 		{
-			// Always resolve deferred refs + report leftovers, even if a sub-load threw, so a
-			// partial load doesn't leave dangling waiters. A thrown load still propagates to the
-			// caller (WorldStorage.LoadFromFile) so it can fall back to the template.
+			// always resolve deferred refs and report leftovers, even after a throw, or a partial load leaves dangling waiters
+			// the throw still reaches WorldStorage.LoadFromFile so it can fall back to the template
 			control.FinishLoad();
 		}
 	}
 
-	// Work put into a world held before it runs, a few milliseconds a frame, pumped by whoever holds the world
-	// until a bite says it is done: a saved world's tree going back a slot at a time, or a template building a
-	// step at a time. A big world never stops one frame for the whole of it; the platform nodes are made
-	// after the last bite, as for any load. -xlinka
 	public const double StagedLoadBudgetMs = 6.0;
 
 	public static long StagedBudgetTicks => (long)(StagedLoadBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
@@ -926,8 +929,6 @@ public class World : IPermissionWorldFacts
 	private Func<int>? _stagedLeft;
 	private int _stagedLoadCount;
 
-	// A bite returns true once nothing is left; until then it is called again every frame. left, when the work
-	// can tell, is how much is still queued.
 	public void BeginStagedWork(Func<bool> bite, Func<int>? left = null)
 	{
 		_stagedLoadCount = 0;
@@ -935,16 +936,15 @@ public class World : IPermissionWorldFacts
 		_stagedLoad = bite;
 	}
 
-	// How much staged work is done so far, for the loading line.
+	// staged work done so far, for the loading line
 	public void CountStagedWork(int done) => _stagedLoadCount += done;
 
 	public bool IsStagedLoading => _stagedLoad != null;
 	public int StagedLoadCount => _stagedLoadCount;
 
-	// Staged work still queued, or -1 when the work cannot say.
 	public int StagedLoadLeft => _stagedLoad != null && _stagedLeft != null ? _stagedLeft() : -1;
 
-	// One bite of staged work; true when none is left. A bite that throws ends the work.
+	// one bite, true when nothing is left. a bite that throws ends the load
 	public bool StepStagedLoad()
 	{
 		var bite = _stagedLoad;
@@ -966,8 +966,6 @@ public class World : IPermissionWorldFacts
 		return done;
 	}
 
-	// A saved tree put back a slot at a time: what LoadWorld does in one call. whenDone hears whether the tree
-	// went back whole.
 	public void BeginStagedLoad(DataTreeDictionary dictionary, Action<bool>? whenDone = null)
 	{
 		var control = new LoadControl(this, new ReferenceTranslator());
@@ -1011,7 +1009,7 @@ public class World : IPermissionWorldFacts
 			{
 				LumoraLogger.Error($"World: loading '{Name}' failed: {ex}");
 			}
-			// Done, whole or not: references resolve and leftovers are reported either way, as LoadWorld does.
+			// done whole or not, refs resolve and leftovers get reported either way, same as LoadWorld
 			control.FinishLoad();
 			whenDone?.Invoke(whole);
 			return true;
@@ -1054,12 +1052,10 @@ public class World : IPermissionWorldFacts
 		_hookTypes = new HookTypeRegistry();
 		_updateManager = new UpdateManager(this);
 		_dataModelPermissions = new DataModelPermissionController(this);
-		// Names the two config components at the gate so a modified client's attach or remove aimed at
-		// them is refused by a rule that says so, not only by id arithmetic that happens to agree. -xlinka
 		_dataModelPermissions.AddRule(new WorldConfigProtectionRule(this));
-		// And the slot the pair sits on: a remote destroy or unparent of the world root is refused by a
-		// rule that names it, not only by whatever ownership happens to say. -xlinka
 		_dataModelPermissions.AddRule(new WorldRootProtectionRule(this));
+		_dataModelPermissions.AddRule(new UserPartProtectionRule());
+		_dataModelPermissions.AddRule(new SimulatedBodyRule(this));
 		Audio = new Audio.WorldAudioManager(this);
 
 		int length = Enum.GetValues(typeof(WorldEvent)).Length;
@@ -1070,8 +1066,8 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// This capability is minted only by the userspace bootstrap. Names, focus, local slot IDs,
-	// saves and network data cannot grant it, and assigning WorldManager.UserspaceWorld cannot either.
+	// only the userspace bootstrap sets this. names, focus, local slot ids, saves, network data and assigning
+	// WorldManager.UserspaceWorld can't grant it
 	public bool IsUserspace { get; private init; }
 
 	internal static World CreateUserspace(Engine engine, Action<World> init)
@@ -1084,17 +1080,17 @@ public class World : IPermissionWorldFacts
 	{
 		var world = new World { IsUserspace = userspace };
 		world.WorldName.Value = name;
-		world.AuthorityID = -1; // Local-only (no authority)
+		world.AuthorityID = -1; // local-only, no authority
 		world.LocalID = -1;
 		world.IsDestroyed = false;
 		world.IsDisposed = false;
 
 		world.Initialize();
 
-		// Run initialization callback first so event receivers (like SimpleUserSpawn) are registered
+		// init callback first so event receivers like SimpleUserSpawn are registered
 		init?.Invoke(world);
 
-		// Create local user (this triggers OnUserJoined after SimpleUserSpawn is ready)
+		// fires OnUserJoined, SimpleUserSpawn is ready by now
 		world.CreateHostUser("LocalUser");
 
 		world.StartRunning();
@@ -1119,16 +1115,15 @@ public class World : IPermissionWorldFacts
 	{
 		var world = BeginSession(name, port, hostUserName, visibility, maxUsers);
 
-		// Run initialization callback first so event receivers (like SimpleUserSpawn) are registered
+		// init callback first so event receivers like SimpleUserSpawn are registered
 		init?.Invoke(world);
 
 		world.CompleteSessionStart(name, port, hostUserName, visibility);
 		return world;
 	}
 
-	// Everything a hosted session needs before its content exists: data model, configuration and the
-	// network listener. Split out of StartSession so a saved world can have its payload prepared off-thread
-	// between this and CompleteSessionStart. -xlinka
+	// data model, config and network listener, before any content exists
+	// split from StartSession so a saved world's payload can be prepared off-thread before CompleteSessionStart -xlinka
 	private static World BeginSession(
 		string name,
 		ushort port,
@@ -1138,23 +1133,19 @@ public class World : IPermissionWorldFacts
 	{
 		var world = new World();
 		world.WorldName.Value = name;
-		world.AuthorityID = 0; // This instance is authority
+		world.AuthorityID = 0; // this instance is authority
 		world.LocalID = 0;
 		world.IsDestroyed = false;
 		world.IsDisposed = false;
 
 		world.Initialize();
 
-		// World creation is an engine path, so it seeds the config inside the edit scope. -xlinka
+		// engine path, seeds the config inside the edit scope -xlinka
 		using (WorldConfigEdit.Enter())
 		{
 			world.Configuration.MaxUsers.Value = global::System.Math.Max(1, maxUsers);
 			world.Configuration.AllowJoin.Value = true;
 			world.Configuration.IsPublic.Value = visibility == SessionVisibility.Public;
-			// Seed the access level from the hosted visibility so the Settings radio shows the right selection
-			// and later live toggles have the correct baseline. This runs before the world is Running, so the
-			// AccessLevel.OnChanged beacon handler (Running-gated) won't fire here - the initial beacon still
-			// comes from the metadata visibility below. -xlinka
 			world.Configuration.AccessLevel.Value = visibility switch
 			{
 				SessionVisibility.LAN => WorldAccessLevel.LAN,
@@ -1173,7 +1164,7 @@ public class World : IPermissionWorldFacts
 			MaxUsers = world.Configuration.MaxUsers.Value
 		};
 
-		// Start session network (creates LNL listener) but don't create user yet
+		// creates the LNL listener, no user yet
 		world.StartSessionNetwork(port, metadata);
 
 		world.SessionID.Value = world._session?.Metadata?.SessionId ?? SessionIdentifier.Generate();
@@ -1183,32 +1174,26 @@ public class World : IPermissionWorldFacts
 
 	private void CompleteSessionStart(string name, ushort port, string hostUserName, SessionVisibility visibility)
 	{
-		// Seeded after the content is in, so the name it was hosted under wins over one a loaded save carried:
-		// the world, the listing and every guest then say the same thing. -xlinka
+		// after the content is in, so the hosted name wins over one a loaded save carried -xlinka
 		if (!string.IsNullOrWhiteSpace(name) && Configuration is { } config)
 		{
 			using (WorldConfigEdit.Enter())
 				config.SessionName.Value = name;
 		}
-		// Always this session's, over whatever id a loaded save carried from the last time it was hosted.
+		// always this session's id, overriding one a loaded save carried from its last host
 		if (Configuration is { } settings)
 		{
 			using (WorldConfigEdit.Enter())
 				settings.SessionId.Value = _session?.Metadata?.SessionId ?? string.Empty;
 		}
 
-		// Now create the host user (triggers OnUserJoined after SimpleUserSpawn is ready)
 		CreateHostUser(hostUserName);
 
 		StartRunning();
 		LumoraLogger.Log($"Session '{name}' started on port {port} with visibility {visibility}");
 	}
 
-	// Same as StartSession, except the caller's payload is built on a task (file read, decompress, parse -
-	// nothing that touches the world) while frames keep drawing. The world is held pre-Running until the
-	// payload lands, so nothing ticks a half-built world; integration, the host user and StartRunning then
-	// all happen on the world thread in the same order as the synchronous path. The manager pumps the
-	// pending start each frame. -xlinka
+	// payload runs on a task so no world access in it. world stays pre-Running till it lands -xlinka
 	public static World StartSessionDeferred<T>(
 		Engine engine,
 		string name,
@@ -1241,9 +1226,9 @@ public class World : IPermissionWorldFacts
 					LumoraLogger.Error($"World: preparing '{name}' failed: {ex}");
 				}
 
-				// Platform node creation is collected rather than run, so integrating the tree costs the
-				// data model only. The nodes get built below, a bite per frame, and the world stays
-				// pre-Running for all of it. A staged load keeps the collection open until its last bite.
+				// platform node creation is collected, not run, so integrating the tree costs data model work only
+				// nodes get built below a bite per frame with the world held pre-Running. a staged load keeps collecting until
+				// its last bite
 				world.BeginDeferredHookCreation();
 				try
 				{
@@ -1251,8 +1236,7 @@ public class World : IPermissionWorldFacts
 				}
 				catch (Exception ex)
 				{
-					// The synchronous path let this bubble to the manager, which dropped the world. Here the
-					// world is already registered, so an empty-but-live world beats a zombie one. -xlinka
+					// the world is already registered here, so log and keep an empty live world. bubbling up would leave a zombie -xlinka
 					LumoraLogger.Error($"World: integrating '{name}' failed: {ex}");
 				}
 
@@ -1280,8 +1264,7 @@ public class World : IPermissionWorldFacts
 			if (!world.DrainDeferredHookCreations())
 				return false;
 
-			// Cleared before the world starts running, so anything reacting to Running already sees a
-			// world that is done loading.
+			// cleared before Running so Running handlers see a fully loaded world
 			world._pendingSessionStart = null;
 			world.CompleteSessionStart(name, port, hostUserName, visibility);
 			return true;
@@ -1290,12 +1273,10 @@ public class World : IPermissionWorldFacts
 		return world;
 	}
 
-	// True while a deferred session start is still waiting on its payload. The world exists but has no host
-	// user yet, so it must not be focused or ticked.
+	// deferred start still waiting on its payload. no host user yet, so don't focus or tick it
 	public bool IsSessionStartPending => _pendingSessionStart != null;
 
-	// Pumped by the world manager, once a frame, on the world thread. Public for the same reason Update is:
-	// it is one of the world's tick entry points, not something a component should be calling.
+	// the world manager calls it once a frame on the world thread. public like Update, a tick entry point, not for components
 	public void TickPendingSessionStart()
 	{
 		var pending = _pendingSessionStart;
@@ -1324,18 +1305,18 @@ public class World : IPermissionWorldFacts
 	{
 		var world = new World();
 		world.WorldName.Value = name;
-		world.SessionID.Value = "Unknown"; // Will be set by server
-		world.AuthorityID = 0; // Server is authority
-		world.LocalID = -1; // Will be assigned by server
+		world.SessionID.Value = "Unknown"; // will be set by server
+		world.AuthorityID = 0; // server is authority
+		world.LocalID = -1; // will be assigned by server
 		world.IsDestroyed = false;
 		world.IsDisposed = false;
 
-		// Initialize world as CLIENT (uses LOCAL RefID space to avoid collisions with host's Authority RefIDs)
+		// client init, LOCAL RefID space so ids don't collide with the host's authority ids
 		world.Initialize(isAuthority: false);
 
 		world.JoinSession(address);
 
-		// World will transition to Running when connection succeeds
+		// goes Running once the connection succeeds
 		LumoraLogger.Log($"Joining session at {address}");
 
 		return world;
@@ -1345,13 +1326,13 @@ public class World : IPermissionWorldFacts
 	{
 		var world = new World();
 		world.WorldName.Value = name;
-		world.SessionID.Value = "Unknown"; // Will be set by server
-		world.AuthorityID = 0; // Server is authority
-		world.LocalID = -1; // Will be assigned by server
+		world.SessionID.Value = "Unknown"; // will be set by server
+		world.AuthorityID = 0; // server is authority
+		world.LocalID = -1; // will be assigned by server
 		world.IsDestroyed = false;
 		world.IsDisposed = false;
 
-		// Initialize world as CLIENT (uses LOCAL RefID space to avoid collisions with host's Authority RefIDs)
+		// client init, LOCAL RefID space so ids don't collide with the host's authority ids
 		world.Initialize(isAuthority: false);
 
 		var joined = await world.JoinSessionAsync(address);
@@ -1364,7 +1345,6 @@ public class World : IPermissionWorldFacts
 		return world;
 	}
 
-	// Initialize the World and create the root Slot.
 	public void Initialize(bool isAuthority = true)
 	{
 		if (_state != WorldState.Created) return;
@@ -1373,56 +1353,47 @@ public class World : IPermissionWorldFacts
 		InitializationFailureReason = "";
 		LumoraLogger.Debug($"World initializing data model (isAuthority={isAuthority})");
 
-		// Create reference controller BEFORE anything else
+		// create reference controller BEFORE anything else
 		ReferenceController = new ReferenceController(this);
 
-		// Create sync controller first (doesn't need RefID)
+		// sync controller next, needs no RefID
 		SyncController = new SyncController(this);
 		LumoraLogger.Debug("SyncController initialized");
 
-		// Link arbitration + released-drive tracker. Rides alongside the sync controller: every drive link
-		// asks it for its target, and it feeds released drives back into the sync loop. -xlinka
 		LinkManager = new LinkManager(this);
 		LumoraLogger.Debug("LinkManager initialized");
 
-		// Create worker manager for type encoding/decoding during sync
-		// Needs SyncController available so the type index table registers for replication.
+		// needs SyncController up so the type index table registers for replication
 		Workers = new WorkerManager(this);
 
-		// Always create network replicators with consistent RefIDs
-		// This ensures both client and host use the same RefIDs for replicators
+		// replicators get the same RefIDs on client and host
 		_slotCollection = new Networking.Sync.ReplicatedSlotCollection();
 		_slotCollection.Initialize(this, null);
 		_userCollection = new Networking.Sync.ReplicatedUserCollection();
 		_userCollection.Initialize(this, null);
 		LumoraLogger.Debug($"Network Collection initialized: SlotCollection={_slotCollection.ReferenceID}, UserCollection={_userCollection.ReferenceID}");
 
-		// Clients must create shared world structures (RootSlot) in authority RefID space
-		// so incoming ParentSlotRef and other references resolve correctly.
-		// Local-only structures should explicitly use LocalAllocationBlockBegin where created.
+		// clients make shared structures like RootSlot in authority RefID space so incoming ParentSlotRef and other refs
+		// resolve
+		// local-only structures use LocalAllocationBlockBegin where theyre made
 		if (!isAuthority)
 		{
 			LumoraLogger.Debug("Client: Using authority RefID space for shared world structures");
 		}
 
-		// Create root Slot (uses Authority RefID space on both host and client)
+		// authority RefID space on host and client
 		RootSlot = new Slot();
 		RootSlot.SlotName.Value = "Root";
 		RootSlot.Initialize(this);
-		// Before anything else can reach it, and on the guest as well as the host: a fresh world with no
-		// users in it is still a world whose root nobody gets to switch off, move or take down. -xlinka
+		// first thing on guest and host, even an empty worlds root cant be disabled, moved or destroyed -xlinka
 		RootSlot.MarkAsWorldRoot();
 		RegisterSlot(RootSlot);
 
-		// Godot scene attachment is the WorldDriver wrapper's job.
-		// World itself is pure C# and doesn't use AddChild
+		// WorldDriver owns scene attachment; World stays independent of scene nodes - xlinka
 
-		// Network session is started via StartSession() or JoinSession()
-		// No automatic network initialization
+		// network starts via StartSession() or JoinSession(), never automatically
 
-		// DON'T transition to Running here for clients!
-		// Clients need to wait for full state download.
-		// Only local/authority worlds can go to Running immediately.
+		// clients never go Running here, they wait for the full state. only local/authority worlds go Running immediately
 		if (_slotCollection != null && _slotCollection.IsInInitPhase)
 		{
 			_slotCollection.EndInitPhase();
@@ -1434,8 +1405,6 @@ public class World : IPermissionWorldFacts
 		LumoraLogger.Log($"World '{WorldName.Value}' initialized successfully - state={_state}, initState={_initState}");
 	}
 
-	// Get or create the Users container slot (NOT a UserRoot component!) - just a container; each user gets
-	// their own UserRootComponent via SimpleUserSpawn.
 	public Slot GetOrCreateUsersSlot()
 	{
 		var usersSlot = FindSlotsByTag("UserRoot").FirstOrDefault();
@@ -1447,8 +1416,7 @@ public class World : IPermissionWorldFacts
 			LumoraLogger.Debug("Created Users container slot in world");
 		}
 
-		// NO UserRootComponent here! Users container is just a parent slot.
-		// Each individual user gets UserRootComponent via SimpleUserSpawn!
+		// no UserRootComponent here, the users container is a plain parent. each user gets one from SimpleUserSpawn
 
 		return usersSlot;
 	}
@@ -1458,14 +1426,15 @@ public class World : IPermissionWorldFacts
 	{
 		if (slot == null) return;
 
-		// Only register if not already registered (InitializeFromReplicator may have already registered)
+		// InitializeFromReplicator may have registered it already
 		if (!ReferenceController.ContainsObject(slot.ReferenceID))
 		{
 			ReferenceController?.RegisterObject(slot);
 		}
 		Metrics.SlotCount++;
+		if (_heldReactions is { } held && _heldReactionsThread == Environment.CurrentManagedThreadId)
+			held.Slots.Add(slot);
 
-		// Add to slot replicator for network sync (skip local-only slots)
 		if (!slot.IsLocalElement && _slotCollection != null && !_slotCollection.ContainsKey(slot.ReferenceID))
 		{
 			_slotCollection.Add(slot.ReferenceID, slot, isNewlyCreated: true, skipSync: false);
@@ -1600,7 +1569,6 @@ public class World : IPermissionWorldFacts
 
 		_state = WorldState.Destroyed;
 
-		// Destroy all root slots (which will cascade to children)
 		foreach (var slot in _rootSlots.ToArray())
 		{
 			slot.Destroy();
@@ -1615,16 +1583,16 @@ public class World : IPermissionWorldFacts
 
 		ReferenceController?.Reset();
 
-		// Godot scene cleanup is the WorldDriver wrapper's job.
+		// WorldDriver owns scene cleanup - xlinka
 	}
 
 	public void AddUser(User user)
 	{
 		if (user == null) return;
 
-		// Reject banned users (host-authoritative). Never ban-check our own/host user.
+		// host rejects banned users, never ban-checks its own user
 		if (IsAuthority && LocalUser != null && user != LocalUser
-			&& Security.BanManager.IsBanned(user.AccountId?.Value, user.MachineID?.Value, WorldName?.Value))
+			&& Security.BanManager.IsBanned(user.AccountId?.Value, user.MachineID?.Value, this))
 		{
 			LumoraLogger.Warn($"Rejecting banned user '{user.UserName.Value}'");
 			return;
@@ -1637,27 +1605,24 @@ public class World : IPermissionWorldFacts
 				_users.Add(user);
 				System.Threading.Volatile.Write(ref _userCount, _users.Count);
 				_rosterChanges.Enqueue((user, true));
-				// Only register if not already registered (User constructor may have already registered)
+				// the User ctor may have registered it already
 				if (!ReferenceController.ContainsObject(user.ReferenceID))
 				{
 					ReferenceController?.RegisterObject(user);
 				}
 
-				// Add to user replicator for network sync (only if not already present)
 				if (_userCollection != null && !_userCollection.ContainsKey(user.ReferenceID))
 				{
 					using (EnterUserListScope())
 						_userCollection.Add(user.ReferenceID, user, isNewlyCreated: true, skipSync: false);
 				}
 
-				// A peer's copy of a user is made before its fields decode, so its name is not there yet.
-				var shownName = string.IsNullOrEmpty(user.UserName.Value) ? "(name still decoding)" : user.UserName.Value;
-				LumoraLogger.Log($"User added to world: {shownName} {user.ReferenceID}");
+				// a peer's user copy exists before its fields decode, so the name can be empty here
+				if (string.IsNullOrEmpty(user.UserName.Value))
+					LumoraLogger.Debug($"User added to world: (name still decoding) {user.ReferenceID}");
+				else
+					LumoraLogger.Log($"User added to world: {user.UserName.Value} {user.ReferenceID}");
 
-				// Trigger user joined event - ONLY on authority!
-				// Only host fires OnUserJoined events. Host's SimpleUserSpawn creates
-				// avatar slots in authority namespace, which are then synced to clients.
-				// If clients also fired OnUserJoined, they'd create duplicate slots.
 				if (IsAuthority)
 				{
 					TriggerUserJoinedEvent(user);
@@ -1682,18 +1647,10 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// The user list is the authority's record of who is in the session, kept by the engine as people arrive
-	// and leave. No script or edit writes it, and a Social or Event world's freeze is about the authored
-	// world, not about who may be in it: under the freeze every joiner was turned away at the door and
-	// nobody who left was ever taken off. Only the list operation itself runs in the scope; the joined and
-	// left events it leads to are queued and run outside it. -xlinka
+	// user list sits outside the Social/Event freeze, under it joiners are turned away and leavers never removed
+	// only the list operation runs in the scope, joined and left events are queued and run outside it -xlinka
 	private IDisposable? EnterUserListScope() => IsAuthority ? _dataModelPermissions?.EnterSystemBypass() : null;
 
-	// Rig parts the host's machine adds to its own body after the body is built (a hand's grabber and holder,
-	// its beam, a tracker's slot) are minted in the host's item byte like the rest of its equipment, so they
-	// read as the host's own under a frozen world's freeze with no pass through the gate. Opens only on the
-	// authority, only while the world is frozen and only where the nearest body is the host's own; anywhere
-	// else, a guest's rig included, it opens nothing. -xlinka
 	internal IDisposable? EnterHostRigScope(Slot? under)
 	{
 		if (HostItemByte == 0 || under == null || under.IsDestroyed || LocalUser is not { } host || !ReferenceEquals(under.ActiveUser, host))
@@ -1701,10 +1658,6 @@ public class World : IPermissionWorldFacts
 		return EnterLocalUserAllocation();
 	}
 
-	// The byte the host mints its own things in right now: its item byte while the world is frozen, else 0.
-	// In a world being built what the host makes is the world, so there it mints in the authority byte as it
-	// always has. A frozen world keeps the host's belongings apart from the world it serves, so the freeze
-	// that holds the world still leaves the host what it brought. 0 on every client. -xlinka
 	internal byte HostItemByte => _hostItemByte != 0 && IsAuthority && _dataModelPermissions.SocialLock ? _hostItemByte : (byte)0;
 
 	public void RemoveUser(User user)
@@ -1723,22 +1676,20 @@ public class World : IPermissionWorldFacts
 			using (EnterUserListScope())
 				listed = _userCollection?.Remove(user.ReferenceID) ?? false;
 
-			// The user list hands its removal straight back here (UnregisterUser), so every leave came through
-			// twice and every user-left listener heard it twice. Only the call that took the user out goes on.
+			// user list calls UnregisterUser back here so a leave arrives twice, only the removing call goes on
 			if (!removed && !listed)
 				return;
 
 			LumoraLogger.Log($"User removed from world: {user.UserName.Value}");
 
-			// Trigger user left event - ONLY on authority!
-			// Same reason as OnUserJoined - host handles user lifecycle events.
+			// authority only, host handles user lifecycle events
 			if (IsAuthority)
 			{
 				var userByte = user.AllocationID.Value;
 				if (!RefIDConstants.IsValidUserByte(userByte))
 					userByte = user.ReferenceID.GetUserByte();
 
-				// An item byte goes with its user, the same as the byte it joined on.
+				// the item byte leaves with its user, same as the join byte
 				var itemByte = user.ItemAllocationID.Value;
 				if (RefIDConstants.IsValidUserByte(itemByte) && itemByte != userByte)
 				{
@@ -1748,25 +1699,44 @@ public class World : IPermissionWorldFacts
 						_hostItemByte = 0;
 				}
 
-				// Purge ALL of this user's objects (streams, body slots, etc.) from the RefID registry, not
-				// just the User object above. Otherwise the leftovers stay registered and the next joiner who
-				// recycles this byte collides ("RefID collision! User[NNN]:... already registered"). -xlinka
+				// purge ALL of this users objects, streams, body slots, from the RefID registry not only the User
+				// leftovers stay registered and the next joiner on this byte collides, "RefID collision! User[NNN]:... already
+				// registered" -xlinka
 				ReferenceController?.PurgeUserByte(userByte);
 
-				// Hand this user's byte back to the allocator so a long session with join/leave churn
-				// doesn't run the 253 user-byte space dry. Authority owns allocation, so only it reclaims. -xlinka
-				_refIDAllocator?.ReleaseUserAllocation(userByte);
+				// released bytes stay reserved for their session owner and can be reclaimed only by the authority.
+				// never reuse another owner's byte while any of their objects remain - xlinka
+				if (!HandOnToSameHolder(user, userByte))
+					_refIDAllocator?.ReleaseUserAllocation(userByte);
 
-				// Drives the leaver granted stop with them: nobody is behind their byte to vouch for them.
-				// Their scripts too.
 				LinkManager?.ScheduleGrantRecheck();
-				_scripts?.ScheduleRecheck();
 
 				TriggerUserLeftEvent(user);
 			}
 
 			_session?.OnUserCountChanged(_users.Count);
 		}
+	}
+
+	// holder is still here on another visit, a rejoin before this one timed out or a second machine on the same account,
+	// with no item byte, so this byte becomes it and what was made in it stays theirs. caller holds _users -xlinka
+	private bool HandOnToSameHolder(User leaver, byte userByte)
+	{
+		var holder = _refIDAllocator?.HolderOf(userByte);
+		if (string.IsNullOrEmpty(holder))
+			return false;
+		for (int i = 0; i < _users.Count; i++)
+		{
+			var other = _users[i];
+			if (ReferenceEquals(other, leaver) || other.IsDestroyed || other.ItemAllocationID.Value != 0
+				|| RefIDAllocator.HolderKey(other.AccountId.Value, other.MachineID.Value) != holder)
+				continue;
+			using (EnterUserListScope())
+				other.ItemAllocationID.Value = userByte;
+			LumoraLogger.Log($"User byte {userByte} stays with '{other.UserName.Value}', the same person on another visit");
+			return true;
+		}
+		return false;
 	}
 
 	internal void RegisterUser(User user) => AddUser(user);
@@ -1781,9 +1751,9 @@ public class World : IPermissionWorldFacts
 			return;
 		}
 
-		// One-shot: first valid assignment wins. A redundant call with the SAME user is a quiet no-op (the
-		// grant-claim path and User.Initialize both race to set it), a DIFFERENT user is a bug (mismatched
-		// grant / wrong RefID) and is rejected loudly rather than silently re-pointing the actor. -xlinka
+		// one-shot, first valid assignment wins. the SAME user again is a quiet no-op, grant claim and User.Initialize race
+		// to set it
+		// a DIFFERENT user is a bug, mismatched grant or wrong RefID, rejected loudly, the actor never gets repointed -xlinka
 		if (_localUserSet)
 		{
 			if (!ReferenceEquals(LocalUser, user))
@@ -1795,36 +1765,25 @@ public class World : IPermissionWorldFacts
 		_localUserSet = true;
 		LocalUser = user;
 
-		// Only this machine knows what it is running on, so it stamps its own platform here rather than
-		// letting the host guess: the host authors what it can see, the peer authors what only it can
-		// know. -xlinka
 		if (user.UserPlatform.Value != Engine.CurrentPlatform)
 			user.UserPlatform.Value = Engine.CurrentPlatform;
 
 
-		// Only configure streams if world is already Running. For clients, streams are decoded AFTER
-		// SetLocalUser during FullBatch processing, so StartRunning() configures them instead.
+		// clients decode streams AFTER SetLocalUser during FullBatch, so StartRunning configures them
 		if (_state == WorldState.Running)
 			user.ConfigureLocalTrackingStreams();
 
 		AddUser(user);
 		LumoraLogger.Debug($"Local user set: {user.UserName.Value}");
 
-		// Arm owned-namespace building now we have the local user. No-op until the allocation byte is
-		// resolvable, the spawn driver retries if AllocationID hasn't synced yet. -xlinka
+		// no-op till the allocation byte resolves, the spawn driver retries if AllocationID hasnt synced -xlinka
 		InitializeAllocationForLocalUser();
 
-		// On a client this is the moment we definitively know our own user - fire the joined event so the
-		// per-peer spawn builds OUR equipment under the (replicated) scaffold. The host already fires it for
-		// every user via AddUser, so only do this on a client to avoid a double-fire. -xlinka
+		// client only, the host fires joined for every user through AddUser so firing here too double-fires -xlinka
 		if (!IsAuthority)
 			TriggerUserJoinedEvent(user);
 	}
 
-	// Resolve which RefID byte the local user's own content should mint into. On the host it is the host's
-	// item byte while the world is frozen, else the authority byte (in a world being built the host's things
-	// are the world). On a client it's the local user's allocation byte once known, else the byte carried in
-	// the user's own RefID (set even before AllocationID syncs), else authority as a last resort. -xlinka
 	private byte ResolveOwnedAllocationByte()
 	{
 		var u = LocalUser;
@@ -1844,9 +1803,9 @@ public class World : IPermissionWorldFacts
 		return RefIDConstants.IsValidUserByte(b) ? b : RefIDConstants.AUTHORITY_BYTE;
 	}
 
-	// Arm owned-namespace building for the local user. Idempotent. Must run AFTER LocalUser is set and its
-	// allocation byte is resolvable, BEFORE any per-peer spawn builds the user's own equipment, so that
-	// equipment lands in the owned namespace. Host short-circuits true (it authors in authority byte 0). -xlinka
+	// idempotent. must run AFTER LocalUser is set and its byte resolves, BEFORE any per-peer spawn builds the users
+	// equipment, or the equipment misses the owned namespace, ffs
+	// host returns true straight away, it authors in authority byte 0 -xlinka
 	public bool InitializeAllocationForLocalUser()
 	{
 		if (IsAuthority)
@@ -1870,26 +1829,13 @@ public class World : IPermissionWorldFacts
 		return true;
 	}
 
-	// True once owned-namespace building is armed for the local user (or we're the host). -xlinka
+	// true once owned-namespace building is armed, always true on the host -xlinka
 	public bool IsLocalAllocationReady => _localAllocationReady || IsAuthority;
 
-	// Run an action with the allocation context scoped to the local user's own namespace, so everything
-	// built inside - slots, components, sub-slots - is minted into and OWNED by the local user. The entry
-	// point a per-peer spawn uses to build its own equipment. On the host this is its item byte while the
-	// world is frozen, else the authority byte (a no-op scope). -xlinka
 	public IDisposable EnterLocalUserAllocation() => new OwnedAllocationScope(this, ResolveOwnedAllocationByte());
 
-	// Create a slot in the local user's own RefID namespace under the given parent. Networked (others see
-	// it) but OWNED by the local user, so the permission gate lets them keep mutating it with no system
-	// bypass. For a joining user's own equipment - NOT shared world content (that stays host-authoritative
-	// via AddSlot). -xlinka
 	public Slot AddLocalUserSlot(Slot parent, string name = "Slot") => AddSlotIn(parent, name, ResolveOwnedAllocationByte());
 
-	// What the local user brings into the world, a spawn, an import, a copy, a photo, is minted like its
-	// own equipment, with one difference on the host: its item byte takes only what the host may bring in
-	// at all. Where its role or the world's mode refuses spawning (an event) it stays in the world's byte,
-	// where the freeze refuses it as it always has. A guest's right to spawn is judged by the host when its
-	// things arrive. -xlinka
 	public IDisposable EnterSpawnAllocation() => new OwnedAllocationScope(this, ResolveSpawnAllocationByte());
 
 	public Slot AddSpawnSlot(Slot parent, string name = "Slot") => AddSlotIn(parent, name, ResolveSpawnAllocationByte());
@@ -1914,8 +1860,7 @@ public class World : IPermissionWorldFacts
 		finally { ReferenceController.OwnedAllocationBlockEnd(b); }
 	}
 
-	// Scoped owned-allocation block. Authority byte means no scope (host already owns everything), so we
-	// skip begin/end entirely and the dispose is a no-op. -xlinka
+	// authority byte = no scope, the host owns everything already, so no begin/end and dispose does nothing -xlinka
 	private sealed class OwnedAllocationScope : IDisposable
 	{
 		private readonly World _world;
@@ -1951,7 +1896,7 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// The user in the session an allocation byte is handed to, joined on it or minting its items in it.
+	// user holding this byte, as its join byte or its item byte
 	internal User? UserHoldingByte(byte userByte)
 	{
 		if (!RefIDConstants.IsValidUserByte(userByte))
@@ -1967,8 +1912,7 @@ public class World : IPermissionWorldFacts
 		return null;
 	}
 
-	// Same snapshot into a list the caller owns. The allocating overload above is fine for a one-off UI
-	// pass and is an allocation per frame per caller for anything that runs every frame. -xlinka
+	// same snapshot into the caller's list. the allocating overload is fine for one-off UI, per-frame callers use this -xlinka
 	public void GetAllUsers(List<User> target)
 	{
 		if (target == null)
@@ -1987,7 +1931,7 @@ public class World : IPermissionWorldFacts
 		CreateHostUser(hostUserName);
 	}
 
-	// Lets the init callback run before user creation.
+	// split out so the init callback runs before user creation
 	private void StartSessionNetwork(ushort port, SessionMetadata metadata = null!)
 	{
 		if (IsUserspace)
@@ -2010,13 +1954,12 @@ public class World : IPermissionWorldFacts
 			{
 				_session = Session.NewSession(this, port);
 			}
-			AuthorityID = -1; // This is the host
+			AuthorityID = -1; // this is the host
 
 			_refIDAllocator.Reset();
 
-			// State stays InitializingNetwork here.
-			// The caller (StartSession factory) will set Running AFTER init callback completes.
-			// This allows the init callback to modify the world before the DataModel lock check kicks in.
+			// state stays InitializingNetwork, the StartSession factory sets Running AFTER the init callback
+			// so the callback can modify the world before the data model lock check kicks in
 
 			LumoraLogger.Log($"Started session network on port {port}");
 		}
@@ -2031,29 +1974,26 @@ public class World : IPermissionWorldFacts
 	{
 		var (rangeStart, rangeEnd) = _refIDAllocator.GetAuthorityIDRange();
 
-		// Reserve the next RefID without advancing the allocation cursor.
-		// User.InitializeWorker will advance the cursor for the user and its sync members.
+		// peek the next RefID without advancing, User.InitializeWorker advances it for the user and its members
 		var userRefId = ReferenceController.PeekID();
 		var hostUser = new User();
-		// The host names itself the way it names a joiner: the account it is signed into, or a guest name
-		// from its machine key. Only a world with no engine behind it (a bare test) keeps the label it
-		// was handed. -xlinka
+		// host names itself the same way it names a joiner, the account its signed into or a guest name from its machine
+		// key
+		// only a world with no engine behind it keeps the label it was handed -xlinka
 		var engine = Engine.Current;
 		if (engine != null)
 			hostUser.ApplyAccount(engine.LocalAccount, Lumora.Core.Security.MachineIdentity.Local.MachineId);
 		else
 			hostUser.UserName.Value = string.IsNullOrWhiteSpace(userName) ? System.Environment.MachineName : userName;
 		hostUser.UserID.Value = userRefId.ToString();
-		hostUser.MachineID.Value = System.Environment.MachineName;
-		// Declared since the User class was written and never once assigned, so every user in every
-		// session reported the enum's default regardless of what they were on.
+		// same anonymous id a joiner sends, never the computer name, everyone in the session sees it -xlinka
+		hostUser.MachineID.Value = engine != null ? Lumora.Core.Security.MachineIdentity.Local.MachineId : string.Empty;
 		hostUser.UserPlatform.Value = Engine.CurrentPlatform;
 		hostUser.AllocationIDStart.Value = rangeStart;
 		hostUser.AllocationIDEnd.Value = rangeEnd;
 		hostUser.AllocationID.Value = userRefId.GetUserByte();
 
-		// The host's item byte comes out of the same pool joiners are given theirs from, so no joiner can
-		// ever be handed it. It gets the same start and script range a joiner's byte would. -xlinka
+		// same pool as joiners' bytes, so no joiner can ever be handed it. same start and script range -xlinka
 		var items = _refIDAllocator.AllocateUserIDRange(hostUser);
 		_hostItemByte = items.UserByte;
 		ReferenceController.SetOwnedStartPosition(items.UserByte, items.Start.GetPosition());
@@ -2070,7 +2010,7 @@ public class World : IPermissionWorldFacts
 		hostUser.UserPlatform.Value = GetCurrentPlatform();
 
 		LocalUser = hostUser;
-		_localUserSet = true; // host's local user is final - keep SetLocalUser's one-shot guard consistent. -xlinka
+		_localUserSet = true; // host's local user is final, keep SetLocalUser's one-shot guard consistent -xlinka
 		AddUserToCollection(hostUser, userRefId, isNewlyCreated: true);
 		hostUser.ConfigureLocalTrackingStreams();
 		LumoraLogger.Debug($"Created host user '{hostUser.UserName.Value}' with RefID {userRefId}");
@@ -2149,8 +2089,7 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// Transitions from WaitingForJoinGrant to InitializingDataModel. Note: Allocation context switch is handled
-	// in SessionSyncManager before SetLocalUser.
+	// WaitingForJoinGrant to InitializingDataModel. the allocation context switch happens in SessionSyncManager before SetLocalUser
 	public void OnJoinGrantReceived()
 	{
 		lock (_joinGrantGate)
@@ -2160,16 +2099,12 @@ public class World : IPermissionWorldFacts
 				StartDataModelInit();
 		}
 
-		// The full-state batch (data channel) can be applied BEFORE this JoinGrant (control channel) sets the
-		// local-user target. When that happens our own User was added to the collection while the target was
-		// still null, so User.Initialize() skipped the local-user match and nothing retried it - the client
-		// ends up with no LocalUser (no actor -> its avatar/hands/laser/movement get permission-denied). Now
-		// that the target RefID is known, claim an already-present user here. If it hasn't synced yet this is a
-		// no-op and User.Initialize() catches it on add. -xlinka
+		// full-state batch can land before this JoinGrant, User.Initialize skipped the match and nothing retries it,
+		// leaving no LocalUser. not synced yet, no-op here, User.Initialize catches it on add -xlinka
 		TryClaimPendingLocalUser();
 	}
 
-	// Order-independent companion to the per-user check in User.Initialize().
+	// order-independent twin of the per-user check in User.Initialize()
 	private void TryClaimPendingLocalUser()
 	{
 		if (LocalUser != null)
@@ -2190,15 +2125,14 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// Transitions InitializingDataModel to Running.
+	// InitializingDataModel to Running
 	public void OnFullStateReceived()
 	{
 		if (_state != WorldState.InitializingDataModel)
 			return;
 
-		// A client needs an actor before going Running, or the whole session is headless (no LocalUser ->
-		// no permission actor -> avatar/equipment denied). If the user isn't claimed yet, defer Running a
-		// bounded number of pumps and keep retrying. The host never reaches here. -xlinka
+		// a client needs an actor before Running. no LocalUser -> no permission actor -> avatar/equipment denied
+		// unclaimed user, defer Running a bounded number of pumps and retry. the host never gets here -xlinka
 		if (IsAuthority || TryReadyLocalUserForRunning())
 		{
 			StartRunning();
@@ -2220,9 +2154,9 @@ public class World : IPermissionWorldFacts
 		return LocalUser != null;
 	}
 
-	// Pumped from the session control-drain while we deferred Running waiting for the local user. Promotes
-	// to Running the moment the user lands, after the bound it goes Running anyway but logs a LOUD error so
-	// a genuinely-missing local user is a visible failure, never silent. -xlinka
+	// pumped from the session control drain while Running waits on the local user, goes Running the moment the user
+	// lands
+	// past the bound it goes Running anyway and logs LOUD, a missing local user must never be silent -xlinka
 	private void TickAwaitingLocalUser()
 	{
 		if (_state != WorldState.InitializingDataModel || IsAuthority)
@@ -2244,40 +2178,57 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// Pumped each session control-drain so join progress advances while the world is still pre-Running. -xlinka
+	// pumped every session control drain so the join moves while the world is pre-Running -xlinka
 	public void PumpJoinProgress()
 	{
 		if (_state == WorldState.InitializingDataModel && _awaitingLocalUser)
 			TickAwaitingLocalUser();
 	}
 
-	// If LocalUser is set but never gets a Root (spawn never ran, or the body tree never decoded), re-fire
-	// spawn after a grace window so a one-frame race doesn't leave the user permanently bodyless. Bounded so
-	// a genuinely un-spawnable user doesn't loop forever. Healthy sessions reset every frame and never fire. -xlinka
+	// allow a grace window for one-frame spawn races, then keep retrying a missing or broken user root.
+	// back off to a capped interval and limit logs; a bodyless user cannot save, leave or respawn from the dash - xlinka
 	private void TickMissingRootWatchdog()
 	{
 		var lu = LocalUser;
-		if (lu == null || lu.Root != null)
+		if (lu == null || LocalBodyWatch.IsWhole(lu, lu.Root))
 		{
-			_missingRootFrames = 0;
+			if (lu != null && _respawnAttempts > 0)
+				LumoraLogger.Log($"Missing-root watchdog: local user '{lu.UserName.Value}' has a body in '{Name}' again after {_respawnAttempts} attempt(s)");
+			_rootMissing = false;
+			_respawnAttempts = 0;
 			return;
 		}
 
-		if (++_missingRootFrames < MissingRootGraceFrames)
-			return;
-		_missingRootFrames = 0;
-
-		if (_respawnAttempts >= MaxRespawnAttempts)
+		double now = TotalTime;
+		if (!_rootMissing)
 		{
-			LumoraLogger.Error($"Missing-root watchdog gave up after {_respawnAttempts} attempts for local user " +
-				$"'{lu.UserName.Value}' ({lu.ReferenceID}); user remains bodyless.");
+			_rootMissing = true;
+			_nextRootTryAt = now + (IsUserspace ? UserspaceRigGraceSeconds : MissingRootGraceSeconds);
 			return;
 		}
+		if (now < _nextRootTryAt)
+			return;
 
 		_respawnAttempts++;
-		LumoraLogger.Warn($"Missing-root watchdog: local user '{lu.UserName.Value}' has no Root after grace - " +
-			$"re-firing spawn (attempt {_respawnAttempts}/{MaxRespawnAttempts}).");
-		TriggerUserJoinedEvent(lu);
+		_nextRootTryAt = now + MissingRootGraceSeconds * (1 << global::System.Math.Min(_respawnAttempts, RespawnBackoffSteps));
+		if (_respawnAttempts == 1)
+			LumoraLogger.Warn($"Missing-root watchdog: local user '{lu.UserName.Value}' ({lu.ReferenceID}) has no body in '{Name}', getting one");
+		else if (_respawnAttempts == RespawnLoudAfter)
+			LumoraLogger.Error($"Missing-root watchdog: local user '{lu.UserName.Value}' ({lu.ReferenceID}) still has no body in '{Name}' after " +
+				$"{_respawnAttempts} attempts, still trying every {MissingRootGraceSeconds * (1 << RespawnBackoffSteps):0}s");
+		GetLocalUserABody(lu);
+	}
+
+	// straight to a fresh body, never a replayed join. the spawner skips a join for a user it still holds a slot for,
+	// and every join handler would fire again for a user already in the world -xlinka
+	private void GetLocalUserABody(User user)
+	{
+		if (IsUserspace)
+			Templates.Userspace.RebuildPointerRig(this);
+		else if (IsAuthority)
+			RespawnUser(user);
+		else
+			_bodyWatch.AskNow(this, user);
 	}
 
 	public void NetworkInitStart()
@@ -2289,10 +2240,8 @@ public class World : IPermissionWorldFacts
 		OnStateChanged?.Invoke(oldState, _state);
 	}
 
-	// The grant and the wait for it meet here from two threads: the grant on the session's sync thread the moment it
-	// arrives, the wait wherever the join resumed after starting the session, which in the engine is the main thread
-	// at the end of a frame. A host that answered within a long frame had its grant handled before anything waited,
-	// and the wait that came after it waited for good. Whichever comes second now moves the join on. -xlinka
+	// grant on sync thread, wait on the join thread, main end of frame, a fast host grants before the wait
+	// whichever comes second moves the join on or the wait never fucking ends -xlinka
 	private readonly object _joinGrantGate = new();
 	private bool _joinGrantSeen;
 
@@ -2306,8 +2255,7 @@ public class World : IPermissionWorldFacts
 
 		lock (_joinGrantGate)
 		{
-			// Turned down already (the joiner itself saw other game files in the host's challenge, on the sync thread,
-			// before this wait began): a failed join stays failed instead of waiting out the timeout.
+			// sync can fail the join before this wait starts so exit immediately instead of waiting for timeout - xlinka
 			if (_initState == InitializationState.Failed)
 				return;
 			if (_joinGrantSeen)
@@ -2335,7 +2283,7 @@ public class World : IPermissionWorldFacts
 		var oldState = _state;
 		_initState = InitializationState.InitializingDataModel;
 		_state = WorldState.InitializingDataModel;
-		_dataModelInitStartTime = TotalTime; // join window opened - clock for bounded local-user wait. -xlinka
+		_dataModelInitStartTime = TotalTime; // join window opened, clock for bounded local-user wait. -xlinka
 		LumoraLogger.Debug("Starting data model initialization");
 		OnStateChanged?.Invoke(oldState, _state);
 	}
@@ -2348,10 +2296,8 @@ public class World : IPermissionWorldFacts
 		if (!IsAuthority && LocalUser == null)
 			LumoraLogger.Error("StartRunning: client going Running with no LocalUser - see prior JOIN error.");
 
-		// A session's sync thread runs before the world does and takes the world every cycle, and once the
-		// state reads Running a write from here that lands inside one of its cycles is refused. So everything
-		// from the flip on happens holding the world, unless this thread holds it already: a client goes
-		// Running from its own sync cycle, and a start can be pumped from inside an update. -xlinka
+		// once state reads Running a write landing inside a sync cycle gets refused, hold the world from the flip on
+		// unless this thread already holds it, client goes Running from its sync cycle, start pumped from an update -xlinka
 		var hooks = _hookManager;
 		bool hold = hooks != null && !hooks.HeldByCurrentThread;
 		if (hold)
@@ -2371,32 +2317,26 @@ public class World : IPermissionWorldFacts
 	{
 		var oldState = _state;
 		_initState = InitializationState.Finished;
+		using var hold = WorldStepper.HoldPark();
 		lock (_stateLock)
 		{
 			_state = WorldState.Running;
-			// Fan out to anyone who subscribed before we flipped. Snapshot-and-null so it can't re-fire. -xlinka
 			var running = _whenRunning;
 			_whenRunning = null;
 			running?.Invoke(this);
 		}
 		LumoraLogger.Log("World is now running");
 
-		// Configure the permission gate for this world's mode. Authority-only: the lock is enforced on
-		// the authority (it rejects unauthorized client deltas), and a client never escapes it because
-		// the host is the one that accepts/rebroadcasts changes.
+		// permission gate for the world mode, authority only. the authority rejects unauthorized client deltas and does the
+		// rebroadcast so a client cant dodge it
 		if (IsAuthority)
 		{
 			WorldModePermissions.Apply(this, Mode);
 
-			// Stand the config component up on the authority so a host that never opens the session screen
-			// still has somewhere for role assignments to persist, and so it is in the world's full state
-			// for the first joiner. The mode preset above runs FIRST: config toggles resolve on top of the
-			// mode's caps, never the other way round. -xlinka
+			// mode preset above runs FIRST, config toggles resolve on top of the modes caps -xlinka
 			PermissionConfig?.Republish();
 		}
 
-		// For clients: configure local user's tracking streams now that all sync members are decoded.
-		// This was deferred from SetLocalUser because streams weren't decoded yet during FullBatch processing.
 		if (!IsAuthority && LocalUser != null)
 		{
 			LocalUser.ConfigureLocalTrackingStreams();
@@ -2416,10 +2356,17 @@ public class World : IPermissionWorldFacts
 		OnStateChanged?.Invoke(oldState, _state);
 	}
 
-	// Thread-safe for cross-thread calls.
+	// thread-safe
 	public void RunSynchronously(Action action)
 	{
 		if (IsDisposed) return;
+
+		var held = _heldReactions;
+		if (held != null && _heldReactionsThread == Environment.CurrentManagedThreadId)
+		{
+			held.Actions.Add(action);
+			return;
+		}
 
 		lock (_syncLock)
 		{
@@ -2427,14 +2374,49 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// Counts real updates. The old version chained RunSynchronously calls, and the synchronous drain
-	// loops until its queue is empty, so a countdown that re-queued itself was picked straight back up
-	// inside the same drain and the whole count burned off in the update that scheduled it: every
-	// "in ten updates" retry in the engine was running immediately. Same list shape as the seconds timer,
-	// ticked once per update in the same place. -xlinka
-	// Work run every update after the components and before the moved-slot events and the hooks, on the world
-	// thread: a pass that looks at many things at once (AvatarColliderPass) instead of each of them listening on its
-	// own. -xlinka
+	private volatile HeldReactions? _heldReactions;
+	private int _heldReactionsThread;
+
+	// while the sync thread applies part of a delta batch whatever it sets off for the world thread waits in held
+	// startups, change passes, world actions. this thread only, until EndReactionHold
+	internal void HoldReactions(HeldReactions held)
+	{
+		_heldReactionsThread = Environment.CurrentManagedThreadId;
+		_heldReactions = held;
+		_updateManager?.HoldStartups(held.Startups);
+		_updateManager?.HoldChanges(held.Changes);
+	}
+
+	internal void EndReactionHold()
+	{
+		_heldReactions = null;
+		_updateManager?.EndStartupHold();
+		_updateManager?.EndChangeHold();
+	}
+
+	// batch is whole so everything it held goes to the world thread in the order it was set off
+	internal void ReleaseReactions(HeldReactions held)
+	{
+		_updateManager?.ReleaseStartups(held.Startups);
+		_updateManager?.ReleaseChanges(held.Changes);
+		held.Startups.Clear();
+		held.Changes.Clear();
+		held.Slots.Clear();
+		if (held.Actions.Count > 0)
+		{
+			lock (_syncLock)
+			{
+				for (int i = 0; i < held.Actions.Count; i++)
+					_synchronousActions.Enqueue(held.Actions[i]);
+			}
+			held.Actions.Clear();
+		}
+	}
+
+	// counts real updates, chained RunSynchronously drains its own requeues in the same update, burning the count
+	// ticked once per update like the seconds timer
+	// per-update work after components, before moved-slot events and hooks, on the world thread
+	// for passes over many things at once, AvatarColliderPass -xlinka
 	private readonly List<Action> _framePasses = new();
 
 	internal void AddFramePass(Action pass)
@@ -2474,10 +2456,8 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// Runs during the NEXT update, wherever in the frame it was scheduled from. RunInUpdates counts its
-	// wait down inside UpdateCoroutines, which sits midway through the frame, so a one-update wait armed
-	// before that point burns off in the same frame it was armed in; this keys off the clock's update
-	// index instead and always costs a real frame. Thread-safe. -xlinka
+	// a one-update RunInUpdates armed before UpdateCoroutines burns off same frame, ffs
+	// this keys off the clocks update index instead. thread-safe -xlinka
 	internal void RunOnNextUpdate(Action action)
 	{
 		if (IsDisposed || action == null) return;
@@ -2488,7 +2468,7 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// Scaled world time. Thread-safe.
+	// scaled world time, thread-safe
 	public void RunInSeconds(float seconds, Action action)
 	{
 		if (IsDisposed || action == null) return;
@@ -2499,7 +2479,7 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// Scaled world time. Awaitable from a worker task.
+	// scaled world time, awaitable from a worker task
 	public Task DelaySeconds(float seconds)
 	{
 		var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2507,14 +2487,9 @@ public class World : IPermissionWorldFacts
 		return tcs.Task;
 	}
 
-	// Runs with this world as its context, so the body can await WorldContext.ToWorld() / ToBackground() /
-	// NextUpdate() to move itself between threads instead of posting closures back through
-	// RunSynchronously. Nothing ties the task to a component, so it runs until the world goes; use
-	// Worker.StartTask when it should die with the thing that started it. Exceptions are logged.
 	public void StartTask(Func<Task> task) => WorldContext.Start(this, null, task);
 
-	// A step may yield: null (wait one update), a number (wait that many scaled seconds), or a Task (wait until
-	// it completes). Thread-safe.
+	// yield null = one update, a number = that many scaled seconds, a Task = until it completes. thread-safe
 	public void StartCoroutine(IEnumerator routine)
 	{
 		if (IsDisposed || routine == null) return;
@@ -2524,7 +2499,6 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// One running coroutine: either counting down a time wait or blocked on a task between steps.
 	private sealed class CoroutineRunner
 	{
 		public IEnumerator Routine = null!;
@@ -2550,8 +2524,7 @@ public class World : IPermissionWorldFacts
 		public Action Action = null!;
 	}
 
-	// Continuations parked by an await on the next update (see WorldContext.NextUpdate). Drained ahead of
-	// the synchronous action queue so anything one of them posts still lands in the same frame.
+	// drained ahead of the action queue, so anything posted from one lands in the same frame
 	private void ProcessNextUpdateActions()
 	{
 		List<Action>? ready = null;
@@ -2582,8 +2555,8 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// Sync-phase attribution: the actions are few per frame, so timing each is free, and the slowest
-	// one's method is what a "sync=45" line needs next to it. -xlinka
+	// sync phase attribution, few actions per frame so timing each is free, the slowest ones method goes next to the
+	// "sync=45" line -xlinka
 	private Action? _worstAction;
 	private long _worstActionTicks;
 	private void RunTimed(Action? action)
@@ -2612,6 +2585,8 @@ public class World : IPermissionWorldFacts
 	}
 	private void ProcessSynchronousActions()
 	{
+		// actions run under _syncLock and main takes it to queue more, so nothing in here parks
+		using var hold = WorldStepper.HoldPark();
 		bool budgeted;
 		lock (_syncLock)
 		{
@@ -2660,20 +2635,14 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// True while a load scope is collecting hook creations instead of running them. Read by Slot when it
-	// would otherwise build its platform node inline.
 	public bool DeferHookCreation => _deferHookDepth > 0;
 
-	// Slots left over from a drained backlog. Only meaningful while a deferred load is in flight.
+	// slots still queued, only meaningful while a deferred load is in flight
 	public int PendingHookCreations
 	{
 		get { lock (_syncLock) { return _deferredHookCreations.Count; } }
 	}
 
-	// A deferred scope that somebody else opened (a big object spawn, a join) leaves platform nodes
-	// queued behind it. The session-start pump only covers worlds that have not started yet, so a
-	// RUNNING world drains its own leftovers here, one budgeted bite per update, exactly like a load.
-	// No scope open and nothing queued is the normal case and costs a count check. -xlinka
 	private void DrainLoadBacklog()
 	{
 		if (_deferHookDepth > 0)
@@ -2686,15 +2655,12 @@ public class World : IPermissionWorldFacts
 		DrainDeferredHookCreations();
 	}
 
-	// What this world is doing while it is not yet somewhere you can stand. Read by the world browser
-	// row and the loading overlay; both want the same sentence, so it lives here rather than being
-	// spelled out twice. -xlinka
 	public LocaleText LoadStateDescription
 	{
 		get
 		{
-			// Order matters: a world can be Running and STILL have platform nodes queued behind a big
-			// spawn, and "Ready" over a backlog is the lie this whole readout exists to stop. -xlinka
+			// order matters, a world can be Running and STILL have platform nodes queued behind a big spawn so never show
+			// Ready over a backlog -xlinka
 			int pending = PendingHookCreations;
 			if (pending > 0)
 				return "WorldLoad.Building".AsLocale("Building {0} remaining", pending);
@@ -2722,13 +2688,9 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// True while this world is still assembling itself - pre-Running, mid-integrate, or with platform
-	// nodes still queued behind a load scope.
+	// pre-Running, mid-integrate, or platform nodes still queued behind a load scope
 	public bool IsLoading => IsSessionStartPending || _state != WorldState.Running || PendingHookCreations > 0;
 
-	// True while this world is still working through the backlog its arrival (or a big spawn) queued:
-	// a burst of synchronous actions, platform nodes behind a load scope, or a startup, change or hook
-	// backlog. Decides whether its hook updates share the frame's load allowance.
 	public bool IsDrainingArrival
 	{
 		get
@@ -2743,27 +2705,24 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// True while a RUNNING world has not settled yet: its own arrival backlog, provider refreshes still
-	// waiting, or main-thread builds and shader compiles the platform still has queued. The world manager
-	// holds a new world's first focus on this, so the fill runs behind the world the user is standing in.
-	// Deliberately not IsLoading: that one means "still decoding" to everything that already reads it.
-	// The platform counts are global, so another world's uploads hold it too; the hold has a timeout. -xlinka
 	public bool IsSettling
 	{
 		get
 		{
 			if (_state != WorldState.Running || IsDestroyed)
 				return false;
+			// a change burst ends once a pass drains it, so a join still landing hundreds of objects a frame wont read busy
+			// through the burst flag, count them instead. a few a frame from something animating isnt a load -xlinka
 			return IsDrainingArrival
 				|| Assets.AssetRefreshQueue.PendingFor(this) > 0
 				|| Engine.PlatformWorkPending > 0
-				|| Assets.ShaderBuildStatus.Pending > 0;
+				|| Assets.ShaderBuildStatus.Pending > 0
+				|| CountSettle().Objects >= BurstDrainThreshold;
 		}
 	}
 
-	// What settling is still waiting on: objects still to set up (queued actions, component startups and
-	// changes, hook updates, asset refreshes), platform uploads and shader compiles. Uploads and shaders are
-	// counted for the whole platform, so another world's work shows here too.
+	// queued actions, component startups and changes, hook updates, asset refreshes, platform uploads, shader compiles
+	// uploads and shaders count platform-wide, so another world's work shows here too
 	public WorldSettleCounts CountSettle()
 	{
 		int actions;
@@ -2778,7 +2737,7 @@ public class World : IPermissionWorldFacts
 		return new WorldSettleCounts(objects, Engine.PlatformWorkPending, Assets.ShaderBuildStatus.Pending);
 	}
 
-	// The same, as one line for the join indicator and the load readouts. Empty when nothing is left to count.
+	// one line for the join indicator and load readouts, empty when nothing is left
 	public string DescribeSettle()
 	{
 		var counts = CountSettle();
@@ -2802,9 +2761,8 @@ public class World : IPermissionWorldFacts
 		}
 	}
 
-	// Nestable so a load that triggers another load doesn't drop the outer scope. The scope only decides
-	// WHERE creations go; whoever opened it owns draining them, and must not let the world run until
-	// DrainDeferredHookCreations has come up empty.
+	// nestable, a nested load keeps the outer scope. scope only picks WHERE creations go. opener owns draining, world
+	// must not run until DrainDeferredHookCreations comes up empty
 	public void BeginDeferredHookCreation() => _deferHookDepth++;
 
 	public void EndDeferredHookCreation()
@@ -2813,9 +2771,9 @@ public class World : IPermissionWorldFacts
 			_deferHookDepth--;
 	}
 
-	// One time-boxed bite. Returns true when the backlog is empty. Creation order is preserved, which is
-	// what keeps a child slot's node from looking for a parent node that hasn't been built yet: a parent
-	// slot always initializes (and so queues) before its children. -xlinka
+	// one time-boxed bite, true when the backlog is empty
+	// creation order is kept, a parent slot initializes and queues before its children so a childs node never looks for
+	// an unbuilt parent node -xlinka
 	public bool DrainDeferredHookCreations()
 	{
 		long started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -2875,8 +2833,7 @@ public class World : IPermissionWorldFacts
 		SyncTick++;
 	}
 
-	// Only the authority owns the state version, and only by incrementing it. A non-authority calling
-	// this is a bug.
+	// authority only, a non-authority call is a bug
 	public void IncrementStateVersion()
 	{
 		if (!IsAuthority)
@@ -2886,10 +2843,6 @@ public class World : IPermissionWorldFacts
 		StateVersion++;
 	}
 
-	// The host never adopts a foreign version (it only increments), and the version can only move forward - a
-	// stale/reordered or out-of-range lower version is rejected so a peer can't roll our view of authority
-	// state backward. We log-and-ignore rather than throw, so a stale batch doesn't abort the rest of the sync
-	// drain.
 	public void SetStateVersion(ulong version)
 	{
 		if (IsAuthority)
@@ -2899,18 +2852,12 @@ public class World : IPermissionWorldFacts
 		}
 		if (version < StateVersion)
 		{
-			LumoraLogger.Warn($"Rejecting a backward state version: have {StateVersion}, asked to set {version}. Ignoring (anti-rewind).");
+			LumoraLogger.Debug($"Rejecting a backward state version: have {StateVersion}, asked to set {version}. Ignoring (anti-rewind).");
 			return;
 		}
 		StateVersion = version;
 	}
 
-	// Slow-frame accounting. One summary line per window instead of a warning per frame: a warning is a
-	// stack-traced push on the platform side, and an import or a spawn burst produces dozens of legitimately
-	// slow frames in a row. A stall logs at once so a lockup always leaves its timing behind; every other
-	// slow frame is folded into the window's count with the worst breakdown and the hook types behind it,
-	// and the window reports even when it saw only one. Startup gets a grace period: the first seconds of a
-	// world are all hitches by nature. -xlinka
 	private const double SlowFrameMs = 25.0;
 	private const double StallFrameMs = 250.0;
 	private const double SlowReportWindowSeconds = 30.0;
@@ -2930,34 +2877,91 @@ public class World : IPermissionWorldFacts
 			_slowWorstMs = 0;
 		}
 		_slowFrameCount++;
+		string gc = DescribeGcThisFrame();
 		if (total > _slowWorstMs)
 		{
 			_slowWorstMs = total;
-			string who = DescribeWorstPhase(sync, comp, change, hooks, pre);
+			string who = DescribeWorstPhase(sync, comp, change, hooks, pre, scripts);
 			_slowWorstDetail = $"sync={sync:F0} pre={pre:F0} scripts={scripts:F0} comp={comp:F0} change={change:F0} hooks={hooks:F0} end={end:F0}"
-				+ (who.Length > 0 ? $" [{who}]" : "");
+				+ (who.Length > 0 ? $" [{who}]" : "") + gc;
 		}
-		// A sixty second stall once reported "0 slow frames" when the only line for it waited on a second
-		// slow frame that never came. A stall is never folded away. -xlinka
+		// never fold a stall away, its only line would wait on a second slow frame that may never come -xlinka
 		if (total >= StallFrameMs)
-			LumoraLogger.Log($"World.Update stalled {total:F0}ms: sync={sync:F0} pre={pre:F0} scripts={scripts:F0} comp={comp:F0} change={change:F0} hooks={hooks:F0} end={end:F0}");
+		{
+			string lap = scripts >= total * 0.5 && _scripts != null ? $" [{_scripts.DescribeLastFrame()}]" : "";
+			LumoraLogger.Log($"World.Update '{Name}' ({Focus}) stalled {total:F0}ms: sync={sync:F0} pre={pre:F0} scripts={scripts:F0} comp={comp:F0} change={change:F0} hooks={hooks:F0} end={end:F0}{lap}{gc}");
+		}
 		if (Time.TotalTime - _slowWindowStart >= SlowReportWindowSeconds)
 			FlushSlowFrameReport();
 	}
 
-	// Name the heaviest phase's heaviest item. Hooks are always timed by type; components, change
-	// applications and sync actions only while attribution is armed, which every slow frame does for
-	// the next SlowAttributionFrames frames. So the first stall of a burst shows phases and the rest
-	// show names. -xlinka
+	// A STOP THAT ISNT OURS. -xlinka
+	// a collection stops every thread so whatever was running gets the blame, a capsule collider taking 120 ms is
+	// rarely the collider. pause time and counts are process wide and cheap to read, so every frame
+	private long _gcPauseTicksAtStart;
+	private int _gen0AtStart, _gen1AtStart, _gen2AtStart;
+
+	private void MarkGcAtFrameStart()
+	{
+		_gcPauseTicksAtStart = GC.GetTotalPauseDuration().Ticks;
+		_gen0AtStart = GC.CollectionCount(0);
+		_gen1AtStart = GC.CollectionCount(1);
+		_gen2AtStart = GC.CollectionCount(2);
+	}
+
+	private string DescribeGcThisFrame()
+	{
+		double pausedMs = (GC.GetTotalPauseDuration().Ticks - _gcPauseTicksAtStart) / (double)TimeSpan.TicksPerMillisecond;
+		int gen2 = GC.CollectionCount(2) - _gen2AtStart;
+		int gen1 = GC.CollectionCount(1) - _gen1AtStart - gen2;
+		int gen0 = GC.CollectionCount(0) - _gen0AtStart - gen1 - gen2;
+		if (pausedMs < 1.0 && gen0 + gen1 + gen2 == 0)
+			return "";
+		string kind = "";
+		if (gen2 > 0)
+		{
+			var last = GC.GetGCMemoryInfo(GCKind.Any);
+			if (last.Generation == 2)
+				kind = last.Concurrent ? " background" : last.Compacted ? " blocking compacting" : " blocking";
+		}
+		return $" gc paused {pausedMs:F0}ms ({gen0} young, {gen1} gen1, {gen2}{kind} gen2)";
+	}
+
+	private double _compStartupsMs, _compUpdatesMs, _compAudioMs;
+	private double _hookPassesMs, _hookMovedMs, _hookQueueMs;
+
+	private string DescribeCompParts()
+	{
+		if (_compAudioMs >= _compUpdatesMs && _compAudioMs >= _compStartupsMs)
+			return $"world audio {_compAudioMs:F0}ms";
+		if (_compStartupsMs >= _compUpdatesMs)
+			return $"startups {_compStartupsMs:F0}ms";
+		return $"component updates {_compUpdatesMs:F0}ms, none timed";
+	}
+
+	private string DescribeHookParts(double hooks)
+	{
+		string named = _updateManager?.DescribeHookCost() ?? "";
+		double inHooks = _updateManager?.HookMsThisFrame ?? 0.0;
+		double outside = hooks - inHooks - _hookPassesMs - _hookMovedMs - _hookQueueMs;
+		double most = System.Math.Max(System.Math.Max(_hookPassesMs, _hookMovedMs), System.Math.Max(_hookQueueMs, outside));
+		string rest = most == _hookQueueMs ? $"renderer queue from other threads {_hookQueueMs:F0}ms"
+			: most == _hookPassesMs ? $"frame passes {_hookPassesMs:F0}ms"
+			: most == _hookMovedMs ? $"moved slots {_hookMovedMs:F0}ms"
+			: $"{outside:F0}ms in the flush outside any hook";
+		if (inHooks >= hooks * 0.5)
+			return named;
+		return named.Length > 0 ? $"{named}; {rest}" : rest;
+	}
+
 	private const int SlowAttributionFrames = 600;
 
-	// The pre phase is seven steps under one number; a slow one says which. Timestamps only, every frame.
 	private static readonly string[] PrePartNames = { "fetch queue and world events", "streams", "type registration", "input", "coroutines", "physics", "link grants" };
 	private readonly double[] _preParts = new double[7];
 
 	private void PrePart(int part, ref long since)
 	{
-		long now = System.Diagnostics.Stopwatch.GetTimestamp();
+		long now = WorldStepper.Clock();
 		_preParts[part] = (now - since) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 		since = now;
 	}
@@ -2973,18 +2977,27 @@ public class World : IPermissionWorldFacts
 		return _preParts[worst] < 0.5 ? "" : $"{PrePartNames[worst]} {_preParts[worst]:F0}ms";
 	}
 
-	private string DescribeWorstPhase(double sync, double comp, double change, double hooks, double pre = 0)
+	private string DescribeWorstPhase(double sync, double comp, double change, double hooks, double pre = 0, double scripts = 0)
 	{
-		_updateManager?.ArmAttribution(SlowAttributionFrames);
 		double top = System.Math.Max(System.Math.Max(System.Math.Max(sync, comp), System.Math.Max(change, hooks)), pre);
+		// left out before so a 250 ms scripts lap got named after whatever component happened to be next biggest -xlinka
+		if (scripts > top)
+			return _scripts?.DescribeLastFrame() ?? "";
 		if (top <= 0)
 			return "";
+		// only the update and change passes are timed per component, a stall anywhere else arming it just put a clock
+		// read on every component for 600 frames for nothing -xlinka
+		if (top == comp || top == change)
+			_updateManager?.ArmAttribution(SlowAttributionFrames);
 		if (top == pre)
 			return DescribePreCost();
 		if (top == hooks)
-			return _updateManager?.DescribeHookCost() ?? "";
+			return DescribeHookParts(hooks);
 		if (top == comp)
-			return _updateManager?.DescribeUpdateCost() ?? "";
+		{
+			string who = _updateManager?.DescribeUpdateCost() ?? "";
+			return who.Length > 0 ? who : DescribeCompParts();
+		}
 		if (top == change)
 			return _updateManager?.DescribeChangeCost() ?? "";
 		return DescribeActionCost();
@@ -2992,7 +3005,7 @@ public class World : IPermissionWorldFacts
 	private void FlushSlowFrameReport()
 	{
 		if (_slowFrameCount > 0)
-			LumoraLogger.Log($"World.Update: {_slowFrameCount} slow frame{(_slowFrameCount == 1 ? "" : "s")} in {Time.TotalTime - _slowWindowStart:F1}s, worst {_slowWorstMs:F0}ms ({_slowWorstDetail})");
+			LumoraLogger.Log($"World.Update '{Name}' ({Focus}): {_slowFrameCount} slow frame{(_slowFrameCount == 1 ? "" : "s")} in {Time.TotalTime - _slowWindowStart:F1}s, worst {_slowWorstMs:F0}ms ({_slowWorstDetail})");
 		_slowFrameCount = 0;
 		_slowWorstMs = 0;
 		_slowWorstDetail = "";
@@ -3002,10 +3015,6 @@ public class World : IPermissionWorldFacts
 	private readonly LocalBodyWatch _bodyWatch = new();
 	private ulong _trafficReceived, _trafficSent, _downloaded, _uploaded;
 
-	// What only this machine knows about its own user, written once a second when it changes: whether it is
-	// in VR and wearing the headset, what it shows on, its round trip to the host and its traffic in this
-	// session. Everyone else reads these; nobody else can know them. -xlinka
-	// The Respawn action for this peer's own user: a fresh body from the host, whatever state this one is in.
 	public void RequestLocalRespawn()
 	{
 		var user = LocalUser;
@@ -3013,8 +3022,6 @@ public class World : IPermissionWorldFacts
 			_bodyWatch.AskNow(this, user);
 	}
 
-	// The host's half of a respawn. A world with no spawn point left gets one at its root, so a user who
-	// lost their body is never stuck without one because somebody deleted the spawner too. -xlinka
 	public void RespawnUser(User user)
 	{
 		if (!IsAuthority || user == null || user.IsDestroyed || IsUserspace)
@@ -3050,6 +3057,11 @@ public class World : IPermissionWorldFacts
 		var device = input?.CurrentHeadOutputDevice ?? HeadOutputDevice.Screen;
 		if (user.HeadDevice.Value != device)
 			user.HeadDevice.Value = device;
+		// a focus move sets this as it happens. a world joined or opened behind another never had one and kept the
+		// hosts present from the join, so it comes back in line here. no input = nobody in front of anything -xlinka
+		bool present = _focus != WorldFocus.Background;
+		if (input != null && user.IsPresent.Value != present)
+			user.IsPresent.Value = present;
 		LocalUserReport.Write(user, input);
 
 		var connections = _session?.Connections;
@@ -3059,8 +3071,7 @@ public class World : IPermissionWorldFacts
 		if (user.Ping.Value != ping)
 			user.Ping.Value = ping;
 
-		// Totals only ever grow: a guest leaving the host takes its connection's bytes out of the sum, so
-		// only what was added since the last look counts.
+		// a guest leaving takes its connection's bytes out of the sum, so count only growth since the last read
 		var (received, sent) = connections.TrafficTotals();
 		ulong down = received >= _trafficReceived ? received - _trafficReceived : 0;
 		ulong up = sent >= _trafficSent ? sent - _trafficSent : 0;
@@ -3096,16 +3107,16 @@ public class World : IPermissionWorldFacts
 			var scaledDelta = delta * TimeScale;
 			Time.Advance(scaledDelta);
 
-			// Unscaled delta: the correction is chasing another machine's clock, which does not care
-			// what this world's time scale is set to.
+			// unscaled delta, the correction chases another machines clock so the world time scale doesnt apply
 			SessionClock.Advance(delta);
 
-			// Replicated FPS for the session UI: only the local user writes, rounded so it isn't a
-			// per-frame sync churn source. -xlinka
+			// replicated FPS for the session UI, the local user writes it, rounded so it doesn't churn sync every frame -xlinka
 			var localUser = LocalUser;
 			if (localUser != null && Time.UpdateIndex % 30 == 0)
 			{
-				float fps = MathF.Round(Time.FramesPerSecond);
+				// machine rate not this worlds clock, a background world ticks at 10 Hz and 140 fps reads as 9
+				double machine = Engine.Current?.Metrics.AverageFPS ?? 0.0;
+				float fps = MathF.Round(machine > 0.0 ? (float)machine : Time.FramesPerSecond);
 				if (System.Math.Abs(localUser.FPS.Value - fps) >= 1f)
 					localUser.FPS.Value = fps;
 			}
@@ -3119,20 +3130,17 @@ public class World : IPermissionWorldFacts
 			if (IsAuthority)
 				UserLinkStats.Refresh(this);
 
-			// Per-stage timing so a frame can say WHICH stage ate it instead of leaving it to guesswork.
-			// GetTimestamp is allocation-free. These used to be discarded unless the frame broke 25 ms, and
-			// then only into a log line - so the ordinary "why is this world at 40 fps" case, where no single
-			// frame is slow enough to trip the threshold, had no numbers at all. They are now published every
-			// frame on LastFrameProfile whatever the cost, and the log threshold only governs the LOG. -xlinka
 			_updateManager?.BeginFrameProfiling();
 			_updateManager?.BeginFrameAttribution();
 			_worstAction = null;
 			_worstActionTicks = 0;
-			long _ts = System.Diagnostics.Stopwatch.GetTimestamp();
+			MarkGcAtFrameStart();
+			// time parked on the world thread while the view runs ahead isnt this frames work
+			long _ts = WorldStepper.Clock();
 			double _mspt = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-			double Lap() { long n = System.Diagnostics.Stopwatch.GetTimestamp(); double ms = (n - _ts) * _mspt; _ts = n; return ms; }
+			double Lap() { long n = WorldStepper.Clock(); double ms = (n - _ts) * _mspt; _ts = n; return ms; }
 
-			// Poll network transport so packets are dispatched before any world logic runs
+			// poll first so packets dispatch before any world logic
 			_session?.Poll();
 
 			ProcessNextUpdateActions();
@@ -3142,17 +3150,16 @@ public class World : IPermissionWorldFacts
 
 			long _pre = _ts;
 			Networking.AssetFetcher.ProcessQueue();
+			Assets.AssetLoadOrder.Tick(this);
 
 			RunWorldEvents();
 			PrePart(0, ref _pre);
 
-			// Streams before anything reads one. A stream's own tick is where an interpolated value
-			// lands on this frame's number and where an audio ring gets resized, so a component that
-			// reads a stream in its update has to run after this, not alongside it. -xlinka
+			// streams before anything reads one, their tick lands interpolated values on this frame and resizes audio rings
+			// components reading a stream must run after this -xlinka
 			_updateManager?.UpdateStreams();
 			PrePart(1, ref _pre);
 
-			// Register any newly used worker types (authority only)
 			if (IsAuthority)
 			{
 				Workers?.RegisterTypes();
@@ -3168,21 +3175,16 @@ public class World : IPermissionWorldFacts
 			UpdateCoroutines((float)scaledDelta);
 			PrePart(4, ref _pre);
 
-			// The bodies still moving bring their last physics step into the data model before anything reads
-			// a pose this frame.
+			// before anything reads a pose this frame
 			Physics.Step();
 			PrePart(5, ref _pre);
 
-			// Hand out link grants before anything reads a drive. A link whose target resolved since the
-			// last frame (arrived over the wire, finished loading, or was freed by another driver letting
-			// go) becomes active here, so a component reading IsLinkValid in its update sees the settled
-			// answer instead of lagging a frame behind. -xlinka
 			LinkManager?.GrantLinks();
 			PrePart(6, ref _pre);
 			double msPre = Lap();
 
-			// The script phase: after grants, so a script reads settled drives; before components, so its
-			// writes are in place before anything reads them this frame.
+			// scripts after grants so they read settled drives, before components so their writes land before anything reads
+			// them this frame
 			_scripts?.Update((float)scaledDelta);
 			double msScripts = Lap();
 
@@ -3192,13 +3194,19 @@ public class World : IPermissionWorldFacts
 			_updateManager?.RunChangeApplications();
 			double msChange = Lap();
 
+			// the moved pass and the avatar pass place everything that moved up to here, a cast only needs what moves after
+			_updateManager?.ForgetMovedColliders();
 			RunFramePasses();
+			long _passesEnd = WorldStepper.Clock();
 
-			// Fire deferred WorldTransformChanged events. Before hooks, so a handler
-			// that re-drives a transform gets pushed to the engine this same frame.
+			// deferred WorldTransformChanged before hooks, so a handler re-driving a transform reaches the engine this frame
 			_updateManager?.ProcessMovedSlots();
+			long _movedEnd = WorldStepper.Clock();
 
+			_hookQueueMs = Engine.RendererQueueFlush?.Invoke() ?? 0.0;
 			_updateManager?.ProcessHookUpdates((float)scaledDelta);
+			_hookPassesMs = (_passesEnd - _ts) * _mspt;
+			_hookMovedMs = (_movedEnd - _passesEnd) * _mspt;
 			double msHooks = Lap();
 
 			ProcessDestructions();
@@ -3208,16 +3216,14 @@ public class World : IPermissionWorldFacts
 
 			double msTotal = msSync + msPre + msScripts + msComp + msChange + msHooks + msEnd;
 
-			// LateMs is the previous frame's late pass, because LateUpdate has not run yet this frame and a
-			// background world skips it entirely - waiting for it would mean never publishing at all. One
-			// frame stale on one field beats a hole in the data. -xlinka
+			// publish the previous late-pass duration because background worlds skip LateUpdate - xlinka
 			LastFrameProfile = new FrameProfile(
 				Time.UpdateIndex, msTotal, msSync, msPre, msComp, msChange, msHooks, msEnd, _lastLateMs, msScripts);
 
 			Metrics.UpdatesProcessed++;
+			Metrics.TotalUpdateMs += msTotal;
 			Metrics.PeakUpdateTimeMs = System.Math.Max(Metrics.PeakUpdateTimeMs, msTotal);
-			// Exponential average: no ring buffer to carry, and it tracks a world that gets heavier as it
-			// loads instead of being dragged down forever by the first quiet second.
+			// exponential average, no ring buffer, and it follows a world getting heavier as it loads
 			Metrics.AverageUpdateTimeMs = Metrics.AverageUpdateTimeMs <= 0.0
 				? msTotal
 				: Metrics.AverageUpdateTimeMs * 0.95 + msTotal * 0.05;
@@ -3227,15 +3233,13 @@ public class World : IPermissionWorldFacts
 			else if (_slowFrameCount > 0 && Time.TotalTime - _slowWindowStart >= SlowReportWindowSeconds)
 				FlushSlowFrameReport();
 
-			// Signal sync manager that world refresh is complete
-			// Sync thread waits for this before new-user initialization
-			// This ensures OnUserJoined events have fired and avatars are created
+			// the sync thread waits for this before new-user init, so OnUserJoined has fired and avatars exist
 			if (_session?.Sync != null)
 			{
 				_session.Sync.SignalRefreshFinished();
 			}
 
-			// missing-root respawn watchdog - heals a bodyless local user. -xlinka
+			// missing-root respawn watchdog, heals a bodyless local user. -xlinka
 			TickMissingRootWatchdog();
 		}
 		finally
@@ -3246,8 +3250,8 @@ public class World : IPermissionWorldFacts
 
 	public void FixedUpdate(double fixedDelta)
 	{
-		// Physics is delegated to the platform layer and nothing engine-side consumes a fixed tick.
-		// Kept as a stable entry point for the world manager's pacing loop. -xlinka
+		// physics is on the platform layer and nothing here uses a fixed tick. kept as an entry point for the world
+		// manager's pacing loop -xlinka
 	}
 
 	public void LateUpdate(double delta)
@@ -3261,21 +3265,19 @@ public class World : IPermissionWorldFacts
 		{
 			var scaledDelta = delta * TimeScale;
 
-			long lateStart = System.Diagnostics.Stopwatch.GetTimestamp();
+			long lateStart = WorldStepper.Clock();
 
 			_updateManager?.RunLateUpdates((float)scaledDelta);
 
-			// Same order as the main pass: anything a late component moved fires its WorldTransformChanged
-			// before the hooks flush, so a collider or a follower riding a slot that only gets its final pose
-			// here (a laser-held object, say) resyncs this frame instead of the next. -xlinka
+			// main pass order, a late components moves fire WorldTransformChanged before the hooks flush -xlinka
 			_updateManager?.ProcessMovedSlots();
 
 			_updateManager?.ProcessHookUpdates((float)scaledDelta);
 
-			// The late pass runs a SECOND full hook flush and was completely untimed, so any cost here was
-			// invisible to every frame number we had. -xlinka
-			_lastLateMs = (System.Diagnostics.Stopwatch.GetTimestamp() - lateStart)
+			// the late pass runs a SECOND full hook flush, time it or its cost never shows in the frame numbers -xlinka
+			_lastLateMs = (WorldStepper.Clock() - lateStart)
 				* 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+			Metrics.TotalUpdateMs += _lastLateMs;
 		}
 		finally
 		{
@@ -3285,7 +3287,6 @@ public class World : IPermissionWorldFacts
 
 	private double _lastLateMs;
 
-	// One frame's cost, split by stage. Published every frame.
 	public readonly struct FrameProfile
 	{
 		public readonly ulong UpdateIndex;
@@ -3323,9 +3324,8 @@ public class World : IPermissionWorldFacts
 
 	private void UpdateCoroutines(float delta)
 	{
-		// Promote staged coroutines and fire any elapsed delayed actions. Both lists are mutated under
-		// _syncLock from any thread; snapshot the ready work under the lock, run it outside so a
-		// callback that schedules more (or starts a coroutine) doesn't re-enter the lock. -xlinka
+		// both lists change under _syncLock from any thread. snapshot ready work under the lock, run it outside so a
+		// callback scheduling more doesn't re-enter the lock -xlinka
 		List<Action>? readyActions = null;
 		lock (_syncLock)
 		{
@@ -3367,8 +3367,8 @@ public class World : IPermissionWorldFacts
 			}
 		}
 
-		// Tick coroutines: one step per coroutine per update. Iterate a snapshot so a step that starts
-		// another coroutine (staged above, promoted next update) doesn't disturb this pass.
+		// one step per coroutine per update. a coroutine started mid-pass is staged and promoted next update, so this pass
+		// isn't disturbed
 		if (_coroutines.Count == 0)
 			return;
 
@@ -3415,13 +3415,21 @@ public class World : IPermissionWorldFacts
 
 	private void UpdateComponents(float delta)
 	{
+		long started = System.Diagnostics.Stopwatch.GetTimestamp();
 		_updateManager?.RunStartups();
-		_updateManager?.RunStartupRetries(); // re-drive anything whose startup threw (transient join-window denials)
+		_updateManager?.RunStartupRetries(); // re-drive anything whose startup threw, transient join-window denials
+		long startupsEnd = System.Diagnostics.Stopwatch.GetTimestamp();
 		_updateManager?.RunUpdates(delta);
+		long updatesEnd = System.Diagnostics.Stopwatch.GetTimestamp();
 
-		// After the components, because an emitter that moved itself this frame must hand the mixer
-		// where it ended up, not where it started.
-		Audio?.Update(delta);
+		// after components, an emitter that moved this frame must give the mixer its end position
+		Audio?.Update();
+		long audioEnd = System.Diagnostics.Stopwatch.GetTimestamp();
+
+		double toMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+		_compStartupsMs = (startupsEnd - started) * toMs;
+		_compUpdatesMs = (updatesEnd - startupsEnd) * toMs;
+		_compAudioMs = (audioEnd - updatesEnd) * toMs;
 	}
 
 	private void ProcessDestructions()
@@ -3464,18 +3472,20 @@ public class World : IPermissionWorldFacts
 		_awaitingSpawn.Remove(user);
 	}
 
-	// Raise OnWorldSaved for a save that actually landed. Deliberately NOT called from the serializer:
-	// a data tree that built fine but never reached disk is not a save, and a handler that trusts this
-	// event (a "last saved" stamp, a dirty flag being cleared) would be lying. -xlinka
+	// OnWorldSaved only for a save that reached disk, never from the serializer, handlers clear dirty flags on this -xlinka
 	public void NotifyWorldSaved(string path)
 	{
 		_savedWorldPaths.Add(path ?? string.Empty);
 	}
 
-	// Write this world to a file and raise OnWorldSaved on success. The one entry point that keeps the
-	// event honest, so prefer it over calling the storage API directly.
+	// raises OnWorldSaved on success. use this, not the storage API directly, or the event lies
 	public bool SaveToFile(string path, bool encrypt = false)
 	{
+		if (PublishedWorldCopies.Refuses(this, out var copyRefusal))
+		{
+			LumoraLogger.Warn($"World: refused to write '{Name}' to a file: {copyRefusal}");
+			return false;
+		}
 		if (!Persistence.WorldStorage.SaveToFile(this, path, encrypt))
 			return false;
 		NotifyWorldSaved(path);
@@ -3483,11 +3493,8 @@ public class World : IPermissionWorldFacts
 		return true;
 	}
 
-	// A user counts as spawned once its root is bound and that root has a head node. The empty-list check
-	// is the whole cost on a normal frame; while a user IS pending it is a couple of null tests per frame
-	// for the few frames a body takes to appear. NOT gated on there being a receiver, deliberately: the
-	// world's own startup dispatches events before component startups run, so a receiver registering in
-	// the same frame as a join would miss a spawn that had already been thrown away. -xlinka
+	// NOT gated on a receiver, startup dispatches events before component startups run
+	// so a receiver registering in the frame of a join would miss the spawn -xlinka
 	private void ProcessPendingUserSpawns()
 	{
 		if (_awaitingSpawn.Count == 0)
@@ -3610,10 +3617,7 @@ public class World : IPermissionWorldFacts
 	}
 
 	// REFERENCE REMAPPING
-	// Re-aim every reference in the world that points at one element so it points at another. Walks the
-	// flat element registry rather than the slot tree: it is one dictionary pass instead of a recursive
-	// descent, and it also catches references held by elements that are not currently parented under a
-	// slot, which a tree walk silently misses. -xlinka
+	// element registry not the slot tree, a tree walk misses references on elements not parented under a slot -xlinka
 
 	public int ReplaceReferenceTargets(IWorldElement currentTarget, IWorldElement newTarget, bool clearIfIncompatible)
 	{
@@ -3624,16 +3628,14 @@ public class World : IPermissionWorldFacts
 		return ReplaceReferenceTargets(single, clearIfIncompatible);
 	}
 
-	// A reference whose declared target type will not accept the replacement cannot be re-aimed; with
-	// clearIfIncompatible it is emptied instead, because pointing at a dead element is worse than pointing
-	// at nothing. Driven references are left alone - the drive owns them and would overwrite us anyway.
+	// driven references left alone, the drive would overwrite
+	// incompatible target type, not re-aimed, clearIfIncompatible empties it
 	public int ReplaceReferenceTargets(IReadOnlyDictionary<RefID, IWorldElement> replacements, bool clearIfIncompatible)
 	{
 		if (replacements == null || replacements.Count == 0 || ReferenceController == null)
 			return 0;
 
-		// Snapshot first: a re-aim fires change callbacks, and a callback that touches the data model
-		// would invalidate an in-flight enumeration of the registry.
+		// snapshot first, a re-aim fires change callbacks that can touch the data model mid-enumeration
 		var found = new List<ISyncRef>();
 		foreach (var entry in ReferenceController.AllObjects)
 		{
@@ -3664,8 +3666,7 @@ public class World : IPermissionWorldFacts
 			}
 			catch (Exception)
 			{
-				// Denied by the permission gate, or refused by the member itself. Count it and keep going:
-				// abandoning the sweep halfway would leave a worse mess than a partial one. -xlinka
+				// gate denied or the member refused. count it and keep going, stopping halfway leaves a worse mess -xlinka
 				refused++;
 			}
 		}
@@ -3715,14 +3716,14 @@ public class World : IPermissionWorldFacts
 		}
 
 		LumoraLogger.Log($"World: Disposing world '{WorldName.Value}'");
+		using var hold = WorldStepper.HoldPark();
 
 		IsDestroyed = true;
 		IsDisposed = true;
 
-		// Fire the destroyed edge for late-or-early subscribers. This is the real teardown path (the
-		// WorldManager drains its destroy queue into Dispose), so it's the load-bearing fire site.
-		// Snapshot-and-null under the lock means it fires exactly once even if something flipped the
-		// state earlier. -xlinka
+		if (_sessionAccessId != null)
+			Networking.Web.WebAccess.ForgetSession(_sessionAccessId);
+
 		Action<World>? destroyed;
 		lock (_stateLock)
 		{
@@ -3749,9 +3750,8 @@ public class World : IPermissionWorldFacts
 			}
 		}
 
-		// Anything parked on an update that will never come. Running them here is what lets a task waiting
-		// on NextUpdate unwind through its own finally blocks; IsDisposed is already set, so the awaiter
-		// cancels the task instead of letting it back into a dead world. -xlinka
+		// parked continuations, running these lets a NextUpdate waiter unwind its finally blocks
+		// IsDisposed is set so the awaiter cancels the task instead of reentering a dead world -xlinka
 		List<Action> parked;
 		lock (_syncLock)
 		{
@@ -3801,8 +3801,7 @@ public class World : IPermissionWorldFacts
 		try
 		{
 			RootSlot?.Destroy();
-			// Destroy queues component OnDestroy callbacks; flush them before managers
-			// and the ReferenceController are cleared so components can unregister cleanly.
+			// Destroy queues OnDestroy callbacks, flush them before managers and the ReferenceController clear so components can unregister
 			_updateManager?.RunDestructions();
 			RootSlot = null!;
 		}
@@ -3813,8 +3812,7 @@ public class World : IPermissionWorldFacts
 
 		try
 		{
-			// After the destructions above: the components unregister their own voices first, and this
-			// only has to hand the space back.
+			// after the destructions above, each component unregisters its own voices first
 			Audio?.Dispose();
 			Audio = null!;
 		}
@@ -3853,7 +3851,6 @@ public class World : IPermissionWorldFacts
 
 		try
 		{
-			// TrashBin doesn't have Dispose, just clear reference
 			_trashBin = null!;
 		}
 		catch (Exception ex)
@@ -3863,7 +3860,6 @@ public class World : IPermissionWorldFacts
 
 		try
 		{
-			// UpdateManager doesn't have Dispose, just clear reference
 			_updateManager = null!;
 		}
 		catch (Exception ex)
@@ -3892,6 +3888,7 @@ public class World : IPermissionWorldFacts
 		}
 
 		LumoraLogger.Log($"World: Disposed world '{WorldName.Value}'");
+		GcPacer.WorldClosed();
 	}
 }
 
