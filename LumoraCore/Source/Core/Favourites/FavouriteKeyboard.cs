@@ -14,24 +14,11 @@ using Lumora.Core.Templates;
 
 namespace Lumora.Core;
 
-// The user's favourite keyboard in place of the built-in one. A keyboard is made in a world (Create New >
-// Object > Keyboard, a KeyboardDesign), changed there with the usual tools, saved and made the favourite; this
-// brings it into the user's own space and VrKeyboard takes it up exactly as it takes up the built-in, so
-// showing, hiding, docking, poking, repeat, the preview and focus all work the same.
-//
-// Your own space holds the dash, the account and every field you type into, so what a keyboard brings in is
-// fenced: what draws it and what makes its keys keys, nothing that acts on its own. No Loom graph runs in it
-// (its scripts are left out, and say so), nothing that makes sound, moves physics or talks to the network, and
-// nothing that only your own space may hold. Its keys type through VrKeyboard into the focused field and
-// nowhere else, the same as the built-in ones, and its preview shows what the built-in's does.
-//
-// A favourite that cannot be had (gone, unreadable, no keys, too big, broken on the way in) leaves the built-in
-// standing, so nobody in a headset is ever left without a keyboard; the reason waits for the next time the
-// keyboard comes up. The swap itself waits for the keyboard to be put away. -xlinka
+// favourite keyboards may import drawing and key controls only into userspace
+// defer swapping until the current keyboard closes - xlinka
 public static class FavouriteKeyboard
 {
-    // A keyboard is a few hundred parts. Past this it is not one, and loading it would stall every frame of
-    // the user's own space for it.
+    // a keyboard is a few hundred parts. past this it isnt one and loading it would stall the userspace every frame
     public const int MostParts = 3000;
 
     private static readonly string[] Categories =
@@ -66,7 +53,7 @@ public static class FavouriteKeyboard
         Favourites.Ready += Refresh;
     }
 
-    // May run on any thread.
+    // any thread
     public static void Refresh()
     {
         int generation = Interlocked.Increment(ref _generation);
@@ -95,7 +82,6 @@ public static class FavouriteKeyboard
         });
     }
 
-    // The keyboard came up: whatever went wrong with the favourite since is said now, where the user is.
     public static void Shown()
     {
         if (_toSay is not { } say)
@@ -105,7 +91,7 @@ public static class FavouriteKeyboard
         world?.RunSynchronously(() => FavouriteNotice.Show(world, null, say.Title, say.Text));
     }
 
-    // VrKeyboard could not take its layout up. The favourite goes and the built-in comes back.
+    // VrKeyboard failed to load its layout, drop the favourite, back to the built-in
     public static void Broken(VrKeyboard keyboard, string why)
     {
         var space = keyboard.World;
@@ -131,7 +117,6 @@ public static class FavouriteKeyboard
             BuiltIn(space, generation, (FavouriteSpawn.BuiltIn(FavouriteKind.Keyboard), fetched.Problem ?? FavouriteLocale.KeyboardNoKeys(name).Resolve()));
             return;
         }
-        // The same file already in use: a sign in or a settings pull saying again what is known.
         if (_favourite is { IsDestroyed: false } && string.Equals(_loadedFrom, fetched.Path, StringComparison.Ordinal))
             return;
 
@@ -163,7 +148,6 @@ public static class FavouriteKeyboard
         });
     }
 
-    // The built-in back, when a favourite is up. say waits for the next time the keyboard comes up.
     private static void BuiltIn(World space, int generation, (string Title, string Text)? say)
     {
         if (say != null)
@@ -181,7 +165,6 @@ public static class FavouriteKeyboard
         }, null);
     }
 
-    // Never under someone's hands: a keyboard that is up stays until it is put away.
     private static void WhenPutAway(World space, int generation, Action swap, Action? dropped)
     {
         if (generation != _generation || space.IsDestroyed)
@@ -209,7 +192,7 @@ public static class FavouriteKeyboard
         }
     }
 
-    // The fenced load, parked hidden under the user's own space. Null and the reason when it is no keyboard.
+    // fenced load, parked hidden in userspace. not a keyboard, loaded is null and the reason is returned
     private static string? Load(World space, DataTreeDictionary tree, string name, out Slot? loaded, out List<string> leftOut)
     {
         loaded = null;
@@ -249,7 +232,7 @@ public static class FavouriteKeyboard
         slot.ActiveSelf.Value = false;
         slot.Persistent.Value = false;
 
-        // Second fence, on what actually loaded: whatever a type migration made of a part is judged as well.
+        // second fence on what actually loaded, so parts a type migration produced get checked too
         foreach (var component in new List<Component>(slot.GetComponentsInChildren<Component>()))
         {
             if (!component.IsDestroyed && !Allowed(component.GetType()))
@@ -267,8 +250,7 @@ public static class FavouriteKeyboard
         return null;
     }
 
-    // Takes every part the fence refuses out of the saved tree, before anything of it is made, and counts the
-    // slots. Never the kept copy of another kind: each keyboard load reads its own.
+    // strip before anything is made. never the kept copy of another kind, each keyboard load reads its own
     private static int Fence(World space, DataTreeDictionary tree, List<string> leftOut)
     {
         var control = new LoadControl(space, new ReferenceTranslator());

@@ -9,15 +9,11 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core;
 
-// Which kinds an inventory item can be the favourite of. An avatar is an avatar and a world can be a home,
-// both known from the listing; anything else is whatever its saved object holds at the top, read once per
-// file. Only the object itself counts, not what it drags along: a dependency lands beside it when spawned,
-// so a player that is only in there would never be the one a menu gets. -xlinka
 public static class FavouriteFit
 {
     private static readonly ConcurrentDictionary<string, IReadOnlyList<FavouriteKind>> Looked = new(StringComparer.OrdinalIgnoreCase);
 
-    // Null when the saved object has to be read first.
+    // null when the saved object must be read first
     public static IReadOnlyList<FavouriteKind>? Known(in InventoryEntry entry)
     {
         if (entry.IsFolder || entry.IsImage)
@@ -29,7 +25,6 @@ public static class FavouriteFit
         return !string.IsNullOrEmpty(entry.Hash) && Looked.TryGetValue(entry.Hash, out var kinds) ? kinds : null;
     }
 
-    // A fetch that did not go through is not remembered, so the next look asks again.
     public static async Task<IReadOnlyList<FavouriteKind>> KindsAsync(InventoryEntry entry)
     {
         if (Known(entry) is { } known)

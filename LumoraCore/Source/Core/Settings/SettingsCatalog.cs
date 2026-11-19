@@ -1,0 +1,181 @@
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+
+using System;
+using System.Collections.Generic;
+
+namespace Lumora.Core;
+
+public readonly struct SettingRange
+{
+    public readonly float Min;
+    public readonly float Max;
+
+    // UI increment, 0 = not shown as a slider
+    public readonly float Step;
+
+    // off-or-range, FPS cap 0 is uncapped and 1 is absurd so anything above off snaps up to this. zero = no off state
+    public readonly float Floor;
+
+    public SettingRange(float min, float max, float step = 0f)
+    {
+        Min = min;
+        Max = max;
+        Step = step;
+        Floor = 0f;
+    }
+
+    public SettingRange(float min, float max, float step, float floor)
+    {
+        Min = min;
+        Max = max;
+        Step = step;
+        Floor = floor;
+    }
+
+    public float Clamp(float value) => System.Math.Clamp(value, Min, Max);
+
+    public int ClampInt(int value) => System.Math.Clamp(value, (int)Min, (int)Max);
+
+    // off, or inside [Floor, Max]. one shared rule so engine and slider cant drift, hand written copies ended up with
+    // the engine at a 480 fps cap vs a 240 slider and 240 vs 120 for the background cap, ffs -xlinka
+    public float ClampOptional(float value)
+        => value <= Min ? Min : System.Math.Clamp(value, Floor, Max);
+
+    public int ClampOptionalInt(int value)
+        => value <= (int)Min ? (int)Min : System.Math.Clamp(value, (int)Floor, (int)Max);
+}
+
+public readonly struct SettingChoice<T> where T : struct, Enum
+{
+    private readonly T[] _options;
+    public readonly T Default;
+
+    public SettingChoice(T fallback, params T[] options)
+    {
+        Default = fallback;
+        _options = options;
+    }
+
+    public IReadOnlyList<T> Options => _options;
+
+    public int IndexOf(T value) => Array.IndexOf(_options, value);
+
+    public T Clamp(T value) => IndexOf(value) >= 0 ? value : Default;
+
+    public T At(int index) => index >= 0 && index < _options.Length ? _options[index] : Default;
+}
+
+public static class SettingsCatalog
+{
+    public static readonly SettingRange MouseSensitivity = new(0.05f, 10f, 0.01f);
+    public static readonly SettingRange MouseSmoothing = new(0f, 0.95f, 0.01f);
+    public static readonly SettingRange StickLookSpeed = new(0.25f, 3f, 0.05f);
+    public static readonly SettingRange LaserSmoothing = new(0f, 1f, 0.05f);
+    public static readonly SettingRange TrackerSmoothing = new(0f, 1f, 0.05f);
+    public static readonly SettingRange HapticsStrength = new(0f, 1f, 0.05f);
+    public static readonly SettingRange NoclipSpeed = new(1f, 30f, 0.5f);
+    public static readonly SettingRange UserHeight = new(0.5f, 2.5f, 0.01f);
+    public static readonly SettingRange ArmReach = new(1.08f, 1.5f, 0.02f);
+    // 0 until measured, then headset height over the floor while seated. measured, never a slider
+    public static readonly SettingRange SeatedHeadHeight = new(0f, 2.5f);
+    public static readonly SettingRange MasterVolume = new(0f, 1f, 0.05f);
+    public static readonly SettingRange SoundEffectVolume = new(0f, 1f, 0.05f);
+    public static readonly SettingRange MultimediaVolume = new(0f, 1f, 0.05f);
+    public static readonly SettingRange VoiceVolume = new(0f, 1f, 0.05f);
+    public static readonly SettingRange UIVolume = new(0f, 1f, 0.05f);
+
+    // world volume while whispering, and what a whisperer hears the rest of the room at. 5% steps like every other gain
+    public static readonly SettingRange WhisperAttenuationVolume = new(0f, 1f, 0.05f);
+
+    // starting bitrate for an in-world stream, kbit/s. floor is the lowest the codec takes seriously, ceiling is well
+    // past transparent for stereo
+    // so it's a bandwidth lever, not a quality one
+    public static readonly SettingRange DefaultStreamBitrateKbps = new(2f, 500f, 1f);
+
+    // gate threshold is peak amplitude not decibels, thats what the filter measures. times are seconds -xlinka
+    public static readonly SettingRange NoiseGateThreshold = new(0f, 0.2f, 0.002f);
+    public static readonly SettingRange NoiseGateAttack = new(0f, 0.2f, 0.002f);
+    public static readonly SettingRange NoiseGateHold = new(0f, 0.2f, 0.002f);
+    public static readonly SettingRange NoiseGateRelease = new(0f, 0.2f, 0.002f);
+    public static readonly SettingRange NormalizationThreshold = new(0.01f, 0.2f, 0.002f);
+    // leveller target as voiced speech RMS dBFS, mic gain ahead of it in dB. gain spans the same -12..+24 as the leveller
+    public static readonly SettingRange VoiceTargetLevel = new(-30f, -12f, 0.5f);
+    public static readonly SettingRange MicrophoneGain = new(-12f, 24f, 0.5f);
+    public static readonly SettingRange RenderScale = new(0.5f, 2f, 0.05f);
+    public static readonly SettingRange FieldOfView = new(10f, 120f, 1f);
+    public static readonly SettingRange Upscaler = new(0f, 2f);
+    public static readonly SettingRange LodBias = new(0.25f, 4f, 0.05f);
+    public static readonly SettingRange ShadowDistanceScale = new(0.25f, 4f, 0.05f);
+    // metres. 0 = never. nonzero is at least the floor so an avatar never vanishes at arms length
+    public static readonly SettingRange AvatarShadowDistance = new(0f, 60f, 1f, 3f);
+    public static readonly SettingRange AvatarDrawDistance = new(0f, 300f, 5f, 10f);
+    public static readonly SettingRange AvatarStandInDistance = new(0f, 150f, 5f, 10f);
+    public static readonly SettingRange AvatarFullDetailCount = new(0f, 64f, 1f, 2f);
+    public static readonly SettingRange AvatarsDrawn = new(0f, 64f, 1f, 2f);
+    public static readonly SettingRange AvatarMemoryLimit = new(0f, 4000f, 100f, 100f);
+    public static readonly SettingRange AvatarFullMemory = new(0f, 32000f, 500f, 500f);
+    // point and spot lights casting shadows at once, desktop and headset. 16 is already past the renderers cap of 64
+    // shadow passes a frame, about ten point lights
+    public static readonly SettingRange ShadowedLights = new(0f, 16f, 1f);
+    // shadow updates per second for moving things, 0 = every frame, else at least 5
+    public static readonly SettingRange MovingShadowRate = new(0f, 60f, 5f, 5f);
+    public static readonly SettingRange Bloom = new(0f, 2f, 0.05f);
+    // off at 0. the renderer uses a wider scale, the applier maps it
+    public static readonly SettingRange AmbientOcclusion = new(0f, 1f, 0.05f);
+    public static readonly SettingRange SnapTurnAngle = new(10f, 90f, 5f);
+    public static readonly SettingRange PhotoTimerSeconds = new(2f, 30f, 1f);
+    public static readonly SettingRange SmoothTurnSpeed = new(30f, 360f, 5f);
+    public static readonly SettingRange ReticleSize = new(2f, 48f, 1f);
+    // off at 0, otherwise floored. Max is what the ENGINE accepts and what the slider must offer
+    public static readonly SettingRange MaxFps = new(0f, 480f, 10f, 30f);
+    public static readonly SettingRange BackgroundFps = new(0f, 240f, 10f, 5f);
+    public static readonly SettingRange MeshLodThreshold = new(0f, 8f, 0.5f, 0.5f);
+
+    public static readonly SettingRange ReticleThickness = new(1f, 8f, 0.5f);
+
+    // seconds of hover before a tooltip shows
+    public static readonly SettingRange TooltipDelay = new(0.2f, 2f, 0.1f);
+
+    // headset dash placement limits in the users own metres, ahead of the eyes, height, size vs stock
+    // moved by hand, never sliders. near enough to reach, far enough to read
+    public static readonly SettingRange DashDistance = new(0.2f, 1.6f);
+    public static readonly SettingRange DashHeight = new(-1f, 1f);
+    public static readonly SettingRange DashSize = new(0.5f, 2f);
+
+    public static readonly SettingRange VideoMaxHeight = new(360f, 2160f, 120f);
+
+    // GB of disk for downloaded and received assets. floor still holds a busy world, ceiling is far past anything a session pulls
+    public static readonly SettingRange AssetCacheGigabytes = new(1f, 200f, 1f);
+
+    // 0 = any free port, else a first port with room above it for further hosted worlds
+    public static readonly SettingRange HostingPort = new(0f, 65504f, 0f, 1024f);
+
+    // Babble app listen port, under 1024 belongs to the system
+    public static readonly SettingRange BabblePort = new(1024f, 65535f);
+    public const int DefaultBabblePort = 8888;
+
+    // Steam Link listen port while SteamVR's OSC port is Custom, its default 9000 is heard too
+    public static readonly SettingRange SteamLinkPort = new(1024f, 65535f);
+    public const int DefaultSteamLinkPort = 9015;
+
+    // chat over OSC on this machine, in and reply. clear of the face tracker ports, 9000 included
+    public static readonly SettingRange ChatOscPort = new(1024f, 65535f);
+    public const int DefaultChatOscPort = 9030;
+    public const int DefaultChatOscReplyPort = 9031;
+
+    // 1 = as the tracker sends. floored above 0, at 0 an eye never arrives
+    public static readonly SettingRange EyeSpeed = new(0.1f, 1f, 0.05f);
+    public static readonly SettingRange BlinkSpeed = new(0.1f, 1f, 0.05f);
+
+    // desktop page screen brightness, floored so the picture can't be dimmed away
+    public static readonly SettingRange DesktopBrightness = new(0.2f, 1f, 0.05f);
+
+    // starting join level for hosted worlds, the levels the Session screen offers an ordinary world. Private by default
+    public static readonly SettingChoice<World.WorldAccessLevel> DefaultJoinLevel = new(World.WorldAccessLevel.Private,
+        World.WorldAccessLevel.Private, World.WorldAccessLevel.LAN, World.WorldAccessLevel.Contacts,
+        World.WorldAccessLevel.ContactsPlus, World.WorldAccessLevel.Anyone);
+
+    public static readonly SettingChoice<World.WorldAccessLevel> GroupJoinLevel = new(World.WorldAccessLevel.GroupMembers,
+        World.WorldAccessLevel.GroupMembers, World.WorldAccessLevel.GroupPublic);
+}

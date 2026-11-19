@@ -7,7 +7,6 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core;
 
-// A favourite brought down to be used: its saved tree (or, for a home, its file), or why not.
 public sealed class FavouriteFetched
 {
     public required FavouriteItem Item;
@@ -18,27 +17,22 @@ public sealed class FavouriteFetched
     public bool Ok => Problem == null;
 }
 
-// Looks the favourite up in the inventory before using it, so a deleted item gives the built-in back rather
-// than a copy the service still holds for a while, and an item that was moved, renamed or saved over is
-// found and used as it is now. Only a listing that answered can say an item is gone; with the service out
-// of reach the copy last seen is fetched. All of it off the world thread. -xlinka
 public static class FavouriteFetch
 {
-    // Null when there is no favourite of that kind for the signed in account.
+    // null when the signed-in account has no favourite of that kind
     public static async Task<FavouriteFetched?> FetchAsync(FavouriteKind kind, bool readTree = true)
     {
         if (Favourites.Get(kind) is not { } item)
             return null;
-        string noun = kind.Noun();
         var (entry, gone) = await LocateAsync(item).ConfigureAwait(false);
         if (gone)
-            return new FavouriteFetched { Item = item, Problem = $"Your favourite {noun} \"{item.Name}\" is no longer in your inventory." };
+            return new FavouriteFetched { Item = item, Problem = FavouriteLocale.Gone(kind, item.Name).Resolve() };
         if (entry is { } found)
             Favourites.Seen(kind, found);
 
         var (path, problem) = await Inventory.FetchToCacheAsync(entry ?? item.ToEntry()).ConfigureAwait(false);
         if (path == null)
-            return new FavouriteFetched { Item = item, Problem = $"Your favourite {noun} \"{item.Name}\" could not be fetched: {problem ?? "no reason given"}" };
+            return new FavouriteFetched { Item = item, Problem = FavouriteLocale.NotFetched(kind, item.Name, problem ?? FavouriteLocale.NoReason.Resolve()).Resolve() };
         if (!readTree)
             return new FavouriteFetched { Item = item, Path = path };
 
@@ -52,16 +46,14 @@ public static class FavouriteFetch
             problem = ex.Message;
         }
         if (tree == null)
-            return new FavouriteFetched { Item = item, Path = path, Problem = $"Your favourite {noun} \"{item.Name}\" could not be read{(problem != null ? ": " + problem : ".")}" };
+            return new FavouriteFetched { Item = item, Path = path, Problem = (problem != null
+                ? FavouriteLocale.UnreadableWhy(kind, item.Name, problem)
+                : FavouriteLocale.Unreadable(kind, item.Name)).Resolve() };
         if (!FavouriteFit.Holds(tree, kind))
-            return new FavouriteFetched { Item = item, Path = path, Problem = $"Your favourite {noun} \"{item.Name}\" has no {noun} in it any more." };
+            return new FavouriteFetched { Item = item, Path = path, Problem = FavouriteLocale.Emptied(kind, item.Name).Resolve() };
         return new FavouriteFetched { Item = item, Tree = tree, Path = path };
     }
 
-    // gone is true only when the inventory answered and the item was nowhere in it, or what led to it says it
-    // is no longer shared. Something of another inventory is looked for through this account's own rows first
-    // (the share or link it was picked from, then any other row reaching it), then in its owner's inventory,
-    // which only answers while this account may still read it.
     private static async Task<(InventoryEntry? entry, bool gone)> LocateAsync(FavouriteItem item)
     {
         if (item.Owner == null && InventorySync.Find(item.Id) is { } row && row.State != InventoryRowState.Synced)
@@ -110,8 +102,6 @@ public static class FavouriteFetch
         return (null, answered);
     }
 
-    // The row that is the item or leads to it, while it still does. unshared says a row led to it once and
-    // the share behind it is gone.
     private static InventoryEntry? Pick(InventoryListing listing, FavouriteItem item, out bool unshared)
     {
         unshared = false;

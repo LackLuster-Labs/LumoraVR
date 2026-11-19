@@ -10,13 +10,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core;
 
-// The favourite avatar goes on whenever the user's body is built in a world: a world hosted or joined, a
-// respawn. The first time an account's favourites are known after a sign in, it also goes on in every world
-// where the user still wears the default, which is what puts it on in the home the game opened before the
-// sign in finished. It is put on the way the inventory's Equip does it, by this machine and as the user's
-// own item, and only over the default: an avatar somebody chose themselves is never swapped out from under them.
-// A world that keeps props out still lets avatars in, an event among them, so there it is loaded straight onto
-// the user instead of into the world. -xlinka
 public static class FavouriteAvatar
 {
     private static readonly HashSet<World> Wearing = new();
@@ -24,7 +17,7 @@ public static class FavouriteAvatar
 
     public static void Attach() => Favourites.Ready += OnReady;
 
-    // The local user's body was just built in this world. World thread.
+    // called once the local user's body is built in this world. world thread
     public static void Arrived(World world)
     {
         if (Favourites.Has(FavouriteKind.Avatar))
@@ -55,15 +48,14 @@ public static class FavouriteAvatar
     {
         if (world.IsDestroyed || Wearing.Contains(world))
             return;
-        // A hosted world gets its mode, and with it what users may bring, just before it starts running, and a
-        // body can be built before that. The answer is only read once the world runs.
+        // hosted world gets its mode just before Running, a body can build earlier, only read this once running
         if (world.State != World.WorldState.Running)
         {
             world.RunInUpdates(10, () => Wear(world));
             return;
         }
         var manager = ManagerIn(world);
-        if (manager == null || !manager.IsUsingDefaultAvatar.Value)
+        if (manager == null || !manager.IsUsingDefaultAvatar.Value || !AvatarAssembler.FavouriteAllowed(world))
             return;
         Wearing.Add(world);
         _ = FetchThenWear(world);
@@ -79,7 +71,7 @@ public static class FavouriteAvatar
         catch (Exception ex)
         {
             fetched = Favourites.Get(FavouriteKind.Avatar) is { } item
-                ? new FavouriteFetched { Item = item, Problem = $"Your favourite avatar could not be fetched: {ex.Message}" }
+                ? new FavouriteFetched { Item = item, Problem = FavouriteLocale.AvatarNotFetched(ex.Message).Resolve() }
                 : null;
         }
         world.RunSynchronously(() =>
@@ -93,19 +85,17 @@ public static class FavouriteAvatar
             if (fetched.Tree == null)
             {
                 Wearing.Remove(world);
-                FavouriteNotice.Show(world, null, FavouriteSpawn.BuiltIn(FavouriteKind.Avatar), fetched.Problem ?? "Your favourite avatar did not load.");
+                FavouriteNotice.Show(world, null, FavouriteSpawn.BuiltIn(FavouriteKind.Avatar), fetched.Problem ?? FavouriteLocale.AvatarDidNotLoad.Resolve());
                 return;
             }
-            // Something else went on while it came down.
+            // another avatar got worn while this downloaded
             if (!manager.IsUsingDefaultAvatar.Value)
             {
                 Wearing.Remove(world);
                 return;
             }
             string name = fetched.Item.Name;
-            // The world stays marked until the load lands: a second ask while a big avatar loads over several
-            // frames (the sign in landing as the body is built) loaded a second copy into the world. A respawn
-            // meanwhile gets this one, or a fresh try when the old body took the load down with it. -xlinka
+            // the world stays marked till the load lands, a second request mid-load would load a second copy -xlinka
             Action<Slot?> wear = loaded =>
             {
                 Wearing.Remove(world);
@@ -115,10 +105,11 @@ public static class FavouriteAvatar
                     if (manager.IsDestroyed && wearer is { IsDestroyed: false })
                         Wear(world);
                     else
-                        FavouriteNotice.Show(world, null, FavouriteSpawn.BuiltIn(FavouriteKind.Avatar), $"Your favourite avatar \"{name}\" did not load.");
+                        FavouriteNotice.Show(world, null, FavouriteSpawn.BuiltIn(FavouriteKind.Avatar), FavouriteLocale.DidNotLoad(FavouriteKind.Avatar, name).Resolve());
                     return;
                 }
-                if (wearer == null || wearer.IsDestroyed || !wearer.IsUsingDefaultAvatar.Value)
+                // the world's pick can land after the fetch started
+                if (wearer == null || wearer.IsDestroyed || !wearer.IsUsingDefaultAvatar.Value || !AvatarAssembler.FavouriteAllowed(world))
                 {
                     loaded.Destroy();
                     return;
@@ -127,7 +118,7 @@ public static class FavouriteAvatar
                 {
                     if (!loaded.IsDestroyed)
                         loaded.Destroy();
-                    FavouriteNotice.Show(world, null, FavouriteSpawn.BuiltIn(FavouriteKind.Avatar), $"Your favourite avatar \"{name}\" would not go on.");
+                    FavouriteNotice.Show(world, null, FavouriteSpawn.BuiltIn(FavouriteKind.Avatar), FavouriteLocale.AvatarWouldNotGoOn(name).Resolve());
                 }
             };
             var spawned = FavouriteSpawn.Allows(world)
@@ -136,7 +127,7 @@ public static class FavouriteAvatar
             if (spawned == null)
             {
                 Wearing.Remove(world);
-                FavouriteNotice.Show(world, null, FavouriteSpawn.BuiltIn(FavouriteKind.Avatar), $"Your favourite avatar \"{name}\" did not load.");
+                FavouriteNotice.Show(world, null, FavouriteSpawn.BuiltIn(FavouriteKind.Avatar), FavouriteLocale.DidNotLoad(FavouriteKind.Avatar, name).Resolve());
             }
         });
     }
