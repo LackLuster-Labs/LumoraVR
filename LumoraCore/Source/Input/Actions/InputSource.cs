@@ -7,21 +7,18 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Input.Actions;
 
-// Reads one device family by control id. This is the only place in the action layer that knows what
-// a key or a thumbstick actually is.
 public interface IInputSource
 {
     InputDeviceKind Kind { get; }
 
-    // False when the hardware is absent or something else owns it; bindings on it read as rest.
+    // false when absent or owned elsewhere, bindings on it read as rest
     bool IsAvailable { get; }
 
     bool ReadDigital(in ControlRef control);
     float ReadAnalog(in ControlRef control);
     float2 ReadAnalog2D(in ControlRef control);
 
-    // First control that went active this frame, for the rebind listener. Returns false when
-    // nothing on this device moved.
+    // first control active this frame for the rebind listener, false when nothing moved
     bool TryCaptureControl(out ControlRef control);
 }
 
@@ -29,10 +26,6 @@ public sealed class KeyboardSource : IInputSource
 {
     private readonly InputInterface _input;
 
-    // Raised while a focused text field is consuming keystrokes. Everything bound to the keyboard
-    // reads as released for the duration, so typing "was" into a name box does not walk you into a
-    // wall or fire a tool. Other device families are untouched: a controller still works while
-    // someone types. -xlinka
     public bool TextFocusHeld
     {
         get => _textFocusHeld;
@@ -56,9 +49,8 @@ public sealed class KeyboardSource : IInputSource
 
     private bool _textFocusHeld;
 
-    // Keys still down when the field let go. The Escape that left a field, or the last letter typed into
-    // it, has to come up before it drives anything; read straight away it lands as a fresh press the
-    // frame the gate lifts, and Escape opened the dash as it closed the field. -xlinka
+    // keys held when text focus ends must be released before driving actions, or Escape and the last
+    // typed letter become fresh gameplay presses when the gate lifts - xlinka
     private readonly System.Collections.Generic.HashSet<Key> _downFromText = new();
 
     public InputDeviceKind Kind => InputDeviceKind.Keyboard;
@@ -89,8 +81,7 @@ public sealed class KeyboardSource : IInputSource
     public float ReadAnalog(in ControlRef control) => ReadDigital(control) ? 1f : 0f;
     public float2 ReadAnalog2D(in ControlRef control) => float2.Zero;
 
-    // Escape, read past the text gate. It is the rebind listener's cancel and the dashboard's toggle,
-    // so it has to answer even while a field is eating keystrokes.
+    // read past the text gate, rebind cancel and dashboard toggle must fire while a field is eating keystrokes
     public bool CaptureEscape() => _input?.Keyboard?.IsKeyJustPressed(Key.Escape) == true;
 
     private static bool IsModifier(Key key) => key is Key.LeftControl or Key.RightControl
@@ -101,8 +92,8 @@ public sealed class KeyboardSource : IInputSource
         Key.LeftControl, Key.RightControl, Key.LeftAlt, Key.RightAlt, Key.LeftShift, Key.RightShift
     };
 
-    // Snapshot the whole chord while its keys are down. Keep the letter last even when a modifier
-    // was pressed after it; the snapshot survives release for both capture and the last-input readout.
+    // snapshots the chord while its keys are down, letter last even if a modifier came after it
+    // the snapshot outlives release, for capture and the last-input readout
     public InputBinding CaptureChord(ControlRef primary)
     {
         var keyboard = _input?.Keyboard;
@@ -140,8 +131,7 @@ public sealed class KeyboardSource : IInputSource
         return true;
     }
 
-    // Between movement directions, let Ctrl/Shift/Alt stay held but require the direction keys to
-    // come up. Otherwise a previous direction can accidentally become part of the next chord.
+    // between directions Ctrl/Shift/Alt may stay held but direction keys must come up, or the last one joins the next chord
     public bool ChordKeysStillHeld(InputBinding chord)
     {
         if (HeldNonModifier(chord.Control))
@@ -167,7 +157,7 @@ public sealed class KeyboardSource : IInputSource
 
         foreach (var key in InputControlCatalog.Keys)
         {
-            // Escape is the listener's cancel; it can never be captured as a binding.
+            // Escape cancels the listener, never captured
             if (key == Key.Escape)
                 continue;
             if (keyboard.IsKeyJustPressed(key))
@@ -245,7 +235,6 @@ public sealed class MouseSource : IInputSource
     }
 }
 
-// Two of these exist, one per hand, and bindings pick by chirality.
 public sealed class VRControllerSource : IInputSource
 {
     private readonly InputInterface _input;
@@ -264,6 +253,50 @@ public sealed class VRControllerSource : IInputSource
         _side = side;
     }
 
+    // a round pad in place of a stick reads a resting thumb as a push, so it only counts pressed. a press landing in
+    // the middle is the stick button, one landing off centre is a direction, decided as it goes down and held till
+    // it comes up so walking across the middle never jumps -xlinka
+    private const float PadCentre = 0.35f;
+
+    private enum PadPress
+    {
+        None,
+        Centre,
+        Edge,
+    }
+
+    private PadPress _padPress;
+    private bool _clickPad;
+    private string? _padProfile;
+    private bool _padProfileIsClick;
+
+    // once a pass before anything reads
+    internal void Step()
+    {
+        var controller = Controller;
+        _clickPad = controller != null && StickIsClickPad();
+        if (!_clickPad || !controller!.ThumbstickPressed)
+        {
+            _padPress = PadPress.None;
+            return;
+        }
+        if (_padPress == PadPress.None)
+            _padPress = controller.ThumbstickPosition.LengthSquared() < PadCentre * PadCentre ? PadPress.Centre : PadPress.Edge;
+    }
+
+    private bool StickIsClickPad()
+    {
+        var driver = _input?.ActiveVRDriver;
+        var profile = _side == Chirality.Left ? driver?.LeftInteractionProfile : driver?.RightInteractionProfile;
+        if (ReferenceEquals(profile, _padProfile))
+            return _padProfileIsClick;
+        _padProfile = profile;
+        _padProfileIsClick = profile != null
+            && (profile.Contains("/htc/vive_controller", StringComparison.OrdinalIgnoreCase)
+                || profile.Contains("/huawei/controller", StringComparison.OrdinalIgnoreCase));
+        return _padProfileIsClick;
+    }
+
     public bool ReadDigital(in ControlRef control)
     {
         var controller = Controller;
@@ -272,8 +305,8 @@ public sealed class VRControllerSource : IInputSource
         return control.Control switch
         {
             InputControlCatalog.VRTrigger => controller.TriggerPressed,
-            // The latch only. The analog grip is finger curl and reads above half from a relaxed
-            // hold on a force-sensing handle, so it can never stand in for a press. -xlinka
+            // latch only. analog grip is finger curl and reads above half from a relaxed hold on a force-sensing
+            // handle, never a press -xlinka
             InputControlCatalog.VRGrip => controller.GripPressed,
             InputControlCatalog.VRPrimary => controller.PrimaryButtonPressed,
             InputControlCatalog.VRSecondary => controller.SecondaryButtonPressed,
@@ -281,7 +314,7 @@ public sealed class VRControllerSource : IInputSource
             InputControlCatalog.VRFaceUp => controller.FaceUpPressed,
             InputControlCatalog.VRShoulder => controller.ShoulderPressed,
             InputControlCatalog.VRMenu => controller.MenuButtonPressed,
-            InputControlCatalog.VRStickPress => controller.ThumbstickPressed,
+            InputControlCatalog.VRStickPress => _clickPad ? _padPress == PadPress.Centre : controller.ThumbstickPressed,
             InputControlCatalog.VRStickTouch => controller.ThumbstickTouched,
             InputControlCatalog.VRPadPress => controller.TouchpadPressed,
             InputControlCatalog.VRSelectPress => ReadSelectPress(controller),
@@ -292,13 +325,14 @@ public sealed class VRControllerSource : IInputSource
     }
 
     private bool ReadSelectPress(VRController controller)
-        => SelectionUsesTouchpad(_input, _side) ? controller.TouchpadPressed : controller.ThumbstickPressed;
+        => SelectionUsesTouchpad(_input, _side) ? controller.TouchpadPressed
+            : _clickPad ? _padPress == PadPress.Centre : controller.ThumbstickPressed;
 
     internal static bool SelectionUsesTouchpad(InputInterface input, Chirality side)
     {
         var driver = input.ActiveVRDriver;
         var profile = side == Chirality.Left ? driver?.LeftInteractionProfile : driver?.RightInteractionProfile;
-        // Index has both controls: selection belongs to the pad, leaving its stick click available.
+        // Index has both, selection goes to the pad and the stick click stays free
         return profile?.Contains("/valve/index_controller", StringComparison.OrdinalIgnoreCase) == true;
     }
 
@@ -315,7 +349,7 @@ public sealed class VRControllerSource : IInputSource
         };
     }
 
-    // The trigger's deep level and its one-frame edges, for an action bound to the trigger.
+    // deep level plus its one-frame edges, for actions bound to the trigger
     public (bool Held, bool Pressed, bool Released) ReadTriggerDepth()
     {
         var controller = Controller;
@@ -332,6 +366,8 @@ public sealed class VRControllerSource : IInputSource
         switch (control.Control)
         {
             case InputControlCatalog.VRStick:
+                if (_clickPad && _padPress == PadPress.None)
+                    return float2.Zero;
                 var stick = controller.ThumbstickPosition;
                 return new float2(stick.X, stick.Y);
             case InputControlCatalog.VRPad:
@@ -377,12 +413,10 @@ public sealed class VRControllerSource : IInputSource
     }
 }
 
-// Absent until one is plugged in, at which point its bindings wake up.
 public sealed class GamepadSource : IInputSource
 {
     private readonly InputInterface _input;
 
-    // Stick deflection a rebind listener needs before it counts a stick as "the input".
     private const float CaptureThreshold = 0.7f;
 
     public InputDeviceKind Kind => InputDeviceKind.Gamepad;

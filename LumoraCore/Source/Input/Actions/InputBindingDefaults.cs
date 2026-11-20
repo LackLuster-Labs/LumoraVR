@@ -5,34 +5,9 @@ namespace Lumora.Core.Input.Actions;
 
 using Cat = InputControlCatalog;
 
-// The shipped binding table.
-//
-// This reproduces what the engine did before there were actions, control for control, so nobody who
-// updates has to relearn anything: desktop primary is still left click, tool secondary is still R,
-// the context menu is still middle click OR T, held objects still ride the wheel with shift to
-// scale, VR is still trigger/grip/secondary per hand. Anything that reads differently from the old
-// hardcoded version is a bug in this file, not a design decision.
-//
-// VR face buttons: A/X is the dash, B/Y is the tool secondary, which is also what summons the
-// context menu when no tool claims it. A controller with no face buttons folds both onto its one
-// menu button, hold for the dash and tap for the menu, through the charge on the controller. The
-// stick click is jump, and doubles as the scale modifier for a laser-held object on that hand.
-//
-// The gamepad column is laid out for a pad alone on a screen, a Steam Deck first: the left stick walks
-// and the right stick looks, the way every first-person game on a pad does. A and B are the keyboard's
-// Space and C (jump and crouch, up and down in flight), L3 runs until you stop, R3 hops back. The
-// triggers are the hand (RT uses, LT grabs), RB is the tool's secondary, Y the radial menu, X holds a
-// carried object still to turn it with the right stick and LB with the d-pad resizes it. The d-pad's
-// up and down push and pull a carried object or scroll what the laser rests on, left and right walk through the
-// number-key tools. Menu opens the dash and View the chat. With the dash open the left stick is a
-// cursor, A clicks, B backs out and the right stick scrolls; those live in the Menu set, which shuts
-// walking off while the dash is up, so A there never jumps.
-//
-// Desktop input only ever drives the RIGHT hand - there is one mouse - so the left-hand set gets VR
-// bindings only. -xlinka
 public static class InputBindingDefaults
 {
-    // Where the backstep went when G became the chat key. The binding store moves old saved overrides here.
+    // G is the chat key, backstep is B. the binding store moves saved overrides off G to this
     public const Key BlinkBackstepKey = Key.B;
     public const Key OldBlinkBackstepKey = Key.G;
 
@@ -43,8 +18,7 @@ public static class InputBindingDefaults
     private static readonly ControlRef LeftShift = ControlRef.Key(Key.LeftShift);
     private static readonly ControlRef RightShift = ControlRef.Key(Key.RightShift);
 
-    // The free camera's down key. It was ctrl until ctrl became the camera's chord key; the binding store moves
-    // saved overrides off ctrl onto this.
+    // free camera down. ctrl is the camera chord key, the binding store moves saved overrides off ctrl onto this
     public const Key FlyDownKey = Key.C;
 
     public static void Apply(InputBindingMap map)
@@ -56,7 +30,7 @@ public static class InputBindingDefaults
         }
     }
 
-    // Assumes the action's list was already cleared.
+    // assumes the action's bindings are already cleared
     public static void ApplyTo(InputBindingMap map, InputAction action)
     {
         switch (action.Set?.Name)
@@ -79,6 +53,12 @@ public static class InputBindingDefaults
             case "Editing":
                 ApplyEditing(map, action);
                 break;
+            case "Voice":
+                ApplyVoice(map, action);
+                break;
+            case "Tools":
+                ApplyTools(map, action);
+                break;
         }
 
         foreach (var binding in action.Bindings)
@@ -97,8 +77,8 @@ public static class InputBindingDefaults
         }
         else if (action == loco.Turn)
         {
-            // A headset's turn only. On a screen the pad's right stick is the view (Look), and a snap turn on
-            // the same stick would jerk the camera round a step on every hard push.
+            // headset turn only. on a screen the pad's right stick is Look, a snap turn there jerks the camera a step
+            // on every hard push
             action.Bind(ControlRef.VR(Chirality.Right, Cat.VRStick), BindingAxis.X);
         }
         else if (action == loco.Look)
@@ -109,21 +89,20 @@ public static class InputBindingDefaults
         {
             action.Bind(ControlRef.Key(Key.Space), scale: 1f);
             action.Bind(ControlRef.Key(Key.C), scale: -1f);
-            // The right stick's spare axis: turn owns X, so Y is free for altitude.
+            // turn owns right stick X, Y is free for altitude
             action.Bind(ControlRef.VR(Chirality.Right, Cat.VRStick), BindingAxis.Y);
-            // The pad's Space and C, same as the keys: jump climbs and crouch sinks.
+            // pads Space and C, same as the keys, jump climbs, crouch sinks
             action.Bind(ControlRef.Pad(Cat.PadFaceDown), scale: 1f);
             action.Bind(ControlRef.Pad(Cat.PadFaceRight), scale: -1f);
-            // Matches the old helper: anything under a fifth of a stick's travel is noise, and the
-            // remaining range is NOT rescaled so a light push still means a slow climb.
+            // under a fifth of stick travel is noise. range NOT rescaled so a light push is still a slow climb
             loco.Fly.Deadzone = 0.2f;
             loco.Fly.RescaleDeadzone = false;
         }
         else if (action == loco.Jump)
         {
             action.Bind(ControlRef.Key(Key.Space));
-            // Stick click, not the face buttons: A/X on both hands both jumping left nothing for the
-            // context menu and equip actions to sit on. -xlinka
+            // stick click not face buttons, A/X jumping on both hands leaves nothing for the context menu and equip
+            // actions -xlinka
             action.Bind(ControlRef.VR(Chirality.Left, Cat.VRStickPress));
             action.Bind(ControlRef.VR(Chirality.Right, Cat.VRStickPress));
             action.Bind(ControlRef.Pad(Cat.PadFaceDown));
@@ -135,19 +114,19 @@ public static class InputBindingDefaults
         }
         else if (action == loco.SprintToggle)
         {
-            // A thumb on the stick cannot also hold its click down, so the pad's sprint is a click that lasts
-            // until the stick comes back to rest. Shift stays a hold.
+            // a thumb on the stick can't also hold the click, so pad sprint latches on click until the stick returns
+            // to rest. Shift stays a hold
             action.Bind(ControlRef.Pad(Cat.PadLeftStickPress));
         }
         else if (action == loco.Crouch)
         {
-            // C, not ctrl: ctrl is the desktop resize modifier and cannot double as crouch.
+            // C not ctrl, ctrl is the desktop resize modifier
             action.Bind(ControlRef.Key(Key.C));
             action.Bind(ControlRef.Pad(Cat.PadFaceRight));
         }
         else if (action == loco.SlowWalk)
         {
-            // Plain Z only: with ctrl held the undo shortcut owns the letter.
+            // plain Z only, ctrl+Z is undo
             action.Bind(ControlRef.Key(Key.Z));
         }
         else if (action == loco.ToggleMouseCapture)
@@ -156,7 +135,7 @@ public static class InputBindingDefaults
         }
         else if (action == loco.Respawn)
         {
-            // A chord, so it owns R while ctrl is down and never also fires the tool's secondary on R.
+            // chord so it owns R while ctrl is down and never also fires the tool secondary
             BindChord(action, ControlRef.Key(Key.R), LeftCtrl, RightCtrl);
         }
         else if (action == loco.ScaleUser)
@@ -166,8 +145,8 @@ public static class InputBindingDefaults
         }
         else if (action == loco.LeftStick)
         {
-            // Per-hand raw sticks stay VR-only. A pad's left stick already means "walk", and letting
-            // it also read as a hand tilt would make strafing turn you as well.
+            // per-hand raw sticks stay VR-only. a pad's left stick already walks, reading it as a hand tilt too makes
+            // strafing turn
             action.Bind(ControlRef.VR(Chirality.Left, Cat.VRStick));
         }
         else if (action == loco.RightStick)
@@ -177,13 +156,13 @@ public static class InputBindingDefaults
         else if (action == loco.BlinkAim)
         {
             action.Bind(ControlRef.Key(Key.T));
-            // LB is also the carry's resize modifier. A carrying hand holds it for itself, so a resize never
-            // aims an arc and lets go into a hop.
+            // LB is also the carry resize modifier. a carrying hand holds it, so a resize never aims an arc and drops
+            // into a hop
             action.Bind(ControlRef.Pad(Cat.PadLeftShoulder));
         }
         else if (action == loco.BlinkBackstep)
         {
-            // B, not G: G opens the world's chat.
+            // B not G, G opens chat
             action.Bind(ControlRef.Key(BlinkBackstepKey));
             action.Bind(ControlRef.Pad(Cat.PadRightStickPress));
         }
@@ -192,7 +171,7 @@ public static class InputBindingDefaults
     private static void ApplyInteraction(InputBindingMap map, InputAction action, Chirality side)
     {
         var hand = map.Interaction(side);
-        // One mouse, one keyboard: the desktop hand is the right one. The left hand is VR-only.
+        // one mouse, one keyboard, desktop hand is the right one, left is VR-only
         bool desktopHand = side == Chirality.Right;
 
         if (action == hand.Primary)
@@ -215,8 +194,7 @@ public static class InputBindingDefaults
         }
         else if (action == hand.Secondary)
         {
-            action.Bind(ControlRef.VR(side, Cat.VRSecondary));
-            action.Bind(ControlRef.VR(side, Cat.VRMenuTap));
+            action.Bind(ControlRef.VR(side, Cat.VRSelectPress));
             if (desktopHand)
             {
                 action.Bind(ControlRef.Key(Key.R));
@@ -229,8 +207,8 @@ public static class InputBindingDefaults
         }
         else if (action == hand.ContextMenu)
         {
-            // Middle click and T each toggle on their own edge, which is why both are here rather
-            // than one being a modifier of the other.
+            action.Bind(ControlRef.VR(side, Cat.VRSecondary));
+            action.Bind(ControlRef.VR(side, Cat.VRMenuTap));
             if (desktopHand)
             {
                 action.Bind(ControlRef.Mouse(Cat.MouseMiddle));
@@ -248,10 +226,6 @@ public static class InputBindingDefaults
         }
         else if (action == hand.HoldModifier)
         {
-            // Stick click, not B/Y: secondary opens the context menu even mid-carry now, so B plus
-            // stick was popping the menu instead of scaling. The click reads as the trackpad click on
-            // a wand, so one binding covers every profile. Jump shares the click and is gated off in
-            // the reader while a hand carries on its laser in VR. -xlinka
             action.Bind(ControlRef.VR(side, Cat.VRStickPress));
             if (desktopHand)
             {
@@ -272,9 +246,8 @@ public static class InputBindingDefaults
         }
         else if (action == hand.HoldAxis)
         {
-            // A pace, not notches: the wheel's distance control moves a share of the distance per notch,
-            // which a held d-pad would deliver every frame. So the pad pushes and pulls here, at the
-            // headset stick's steady rate, and resizes with the modifier the same way.
+            // a held d-pad needs a rate, not wheel notches, or it applies the wheel distance every frame.
+            // use the headset stick rate for push/pull and modified resize - xlinka
             action.Bind(ControlRef.VR(side, Cat.VRStick));
             if (desktopHand)
             {
@@ -299,7 +272,7 @@ public static class InputBindingDefaults
         }
         else if (action == hand.NextTool)
         {
-            // The number row has no pad, so the d-pad steps through the same tools in the same order.
+            // pad has no number row, the d-pad steps through the same tools in the same order
             if (desktopHand)
                 action.Bind(ControlRef.Pad(Cat.PadDPadRight));
         }
@@ -307,6 +280,10 @@ public static class InputBindingDefaults
         {
             if (desktopHand)
                 action.Bind(ControlRef.Pad(Cat.PadDPadLeft));
+        }
+        else if (action == hand.Strength)
+        {
+            action.Bind(ControlRef.VR(side, Cat.VRTrigger));
         }
     }
 
@@ -316,9 +293,8 @@ public static class InputBindingDefaults
         {
             action.Bind(ControlRef.Key(Key.Escape));
             action.Bind(ControlRef.Pad(Cat.PadStart));
-            // Not the raw menu button: on a controller with no face buttons a menu press is a tap or
-            // a hold, decided on release or at full charge, and a raw edge would pop the dash before
-            // the two could be told apart. -xlinka
+            // not the raw menu button, no face buttons means tap or hold, decided on release or full charge
+            // a raw edge would open the dash before that -xlinka
             action.Bind(ControlRef.VR(Chirality.Left, Cat.VRPrimary));
             action.Bind(ControlRef.VR(Chirality.Right, Cat.VRPrimary));
             action.Bind(ControlRef.VR(Chirality.Left, Cat.VRMenuHold));
@@ -326,10 +302,19 @@ public static class InputBindingDefaults
         }
         else if (action == map.Menu.OpenChat)
         {
-            // A screen thing: a headset has no box to open. A Deck has no G, so View opens it there.
+            // screen only, a headset has no chat box. Deck has no G so View opens it
             action.Bind(ControlRef.Key(Key.G));
             action.Bind(ControlRef.Pad(Cat.PadBack));
         }
+        // tabs in a browser. shift steps back, so ctrl + tab also fires on ctrl + shift + tab and the keys take the
+        // previous one first
+        else if (action == map.Menu.NextWorld)
+            BindChord(action, ControlRef.Key(Key.Tab), LeftCtrl, RightCtrl);
+        else if (action == map.Menu.PreviousWorld)
+            BindCtrlShift(action, ControlRef.Key(Key.Tab));
+        // three keys so a stray press never leaves anything -xlinka
+        else if (action == map.Menu.LeaveWorld)
+            BindCtrlShift(action, ControlRef.Key(Key.Q));
         else if (action == map.Menu.Click)
             action.Bind(ControlRef.Pad(Cat.PadFaceDown));
         else if (action == map.Menu.Back)
@@ -355,8 +340,7 @@ public static class InputBindingDefaults
         }
         else if (action == camera.FlyVertical)
         {
-            // C sinks, as it crouches on foot: ctrl is the chord key for the camera's drag and focus now, and a
-            // held ctrl sinking the camera under the floor while you look round was the old trap.
+            // C sinks not ctrl, ctrl is the chord key for the cameras drag and focus
             action.Bind(ControlRef.Key(Key.Space), scale: 1f);
             action.Bind(ControlRef.Key(FlyDownKey), scale: -1f);
             action.Bind(ControlRef.Pad(Cat.PadFaceDown), scale: 1f);
@@ -370,8 +354,8 @@ public static class InputBindingDefaults
         }
         else if (action == camera.OrbitZoom)
             action.Bind(ControlRef.Mouse(Cat.MouseWheel));
-        // The photo keys are chords too, so shift + F12 is the timer alone and ctrl or shift + P never reaches
-        // anything on a plain P. -xlinka
+        // photo keys are chords too, shift + F12 is only the timer, ctrl/shift + P never reaches a plain P binding
+        // -xlinka
         else if (action == camera.TakePhoto)
         {
             action.Bind(ControlRef.Key(Key.F12));
@@ -382,9 +366,9 @@ public static class InputBindingDefaults
             BindChord(action, ControlRef.Key(Key.F12), LeftShift, RightShift);
             BindChord(action, ControlRef.Key(Key.P), LeftShift, RightShift);
         }
-        // The view keys are chords on ctrl and alt, and a chord owns its control while it is held (see
-        // InputBindingMap.Evaluate), so ctrl + click focuses a panel without also pressing what is under the
-        // pointer, and ctrl + right drags the camera without also grabbing.
+        // view keys are ctrl/alt chords and a chord owns its control while held, see InputBindingMap.Evaluate
+        // so ctrl + click focuses a panel without pressing whats under the pointer, ctrl + right drags the camera
+        // without grabbing
         else if (action == camera.Focus)
             BindChord(action, ControlRef.Key(Key.F), LeftCtrl, RightCtrl);
         else if (action == camera.Unfocus)
@@ -413,12 +397,52 @@ public static class InputBindingDefaults
             action.Bind(new InputBinding(key, modifiers: new[] { LeftCtrl }));
             action.Bind(new InputBinding(key, modifiers: new[] { RightCtrl }));
         }
+        else if (action == map.Editing.ToggleEditMode)
+            action.Bind(ControlRef.Key(Key.F2));
+        else if (action == map.Editing.DeleteHeld)
+            action.Bind(ControlRef.Key(Key.Delete));
+    }
+
+    // no headset or pad talk control, every button there already has a job. bindable from Controls
+    private static void ApplyVoice(InputBindingMap map, InputAction action)
+    {
+        if (action == map.Voice.Talk)
+        {
+            // ctrl + V is paste, a chord owns V while ctrl is down so pasting never opens the mic
+            action.Bind(ControlRef.Key(Key.V));
+            action.Bind(ControlRef.Mouse(Cat.MouseButton5));
+        }
+        else if (action == map.Voice.ToggleMute)
+            action.Bind(ControlRef.Key(Key.M));
+    }
+
+    private static void ApplyTools(InputBindingMap map, InputAction action)
+    {
+        var keys = map.Tools.ByKey;
+        for (int i = 0; i < keys.Count; i++)
+        {
+            if (action == keys[i])
+                action.Bind(ControlRef.Key((Key)((int)Key.Alpha0 + i)));
+        }
+        // minus is held for a tool not built yet, till then it puts the tool away like 1
+        if (action == map.Tools.PutAway)
+            action.Bind(ControlRef.Key(Key.Minus));
     }
 
     private static void BindChord(InputAction action, ControlRef control, ControlRef left, ControlRef right)
     {
         action.Bind(new InputBinding(control, modifiers: new[] { left }));
         action.Bind(new InputBinding(control, modifiers: new[] { right }));
+    }
+
+    // ctrl + shift on either side
+    private static void BindCtrlShift(InputAction action, ControlRef control)
+    {
+        foreach (var ctrl in new[] { LeftCtrl, RightCtrl })
+        {
+            foreach (var shift in new[] { LeftShift, RightShift })
+                action.Bind(new InputBinding(control, modifiers: new[] { ctrl, shift }));
+        }
     }
 
     private static void BindWasd(InputAction action)

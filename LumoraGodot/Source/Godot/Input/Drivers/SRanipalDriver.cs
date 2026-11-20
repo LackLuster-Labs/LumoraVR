@@ -10,59 +10,45 @@ using SR = Lumora.Source.Godot.Input.Drivers.SRanipalNative;
 
 namespace Lumora.Source.Godot.Input.Drivers;
 
-// Eye and lip tracking from HTC's SRanipal runtime: the Vive Pro Eye's eye cameras and the Vive
-// Facial Tracker's mouth camera.
-//
-// OpenXREyeGaze is the floor - one combined gaze ray, any runtime, nothing to install. This is the
-// ceiling on the hardware that has it: a direction PER EYE measured rather than inferred from one
-// ray, eyelid openness, pupil diameter, the widen/squeeze/frown expression channels, and the mouth.
-// It writes the same HeadDevice and MouthDevice fields, so everything downstream - the eye and mouth
-// streams, the gaze driver, the blink driver, the expression drivers - reads it with no idea which
-// source filled them, and this one runs at UpdateOrder 100 so it lands after the gaze floor and wins
-// where both are live.
-//
-// THE MOUTH IS THE PART NOTHING ELSE COULD FILL. MouthDevice has been sitting at fourteen zeroes
-// since it was written, with a stream manager and an expression driver behind it, because no hardware
-// hook existed to feed it. The facial tracker is that hook. -xlinka
+// UpdateOrder 100 so it lands after OpenXREyeGaze and wins where both are live -xlinka
 public sealed class SRanipalDriver : IInputDriver
 {
-    // After the VR driver, which owns the head pose and the OpenXR gaze floor this replaces.
+    // after the VR driver, which owns the head pose and the OpenXR gaze this replaces
     public int UpdateOrder => 100;
 
-    // Whether real per-eye hardware is feeding HeadDevice right now. OpenXREyeGaze reads this and
-    // stands down, so the two never write the same fields in one frame.
+    // true while this holds the head device's eyes, only one source can. highest rank, a face tracker or headset gaze
+    // takes them back once this lets go
     public static bool EyesLive { get; private set; }
 
     private const string ForceFlag = "--sranipal";
     private const string DisableFlag = "--no-sranipal";
 
-    // A human pupil runs about 2 mm in bright light to 8 mm fully dark-adapted. PupilDilation is a
-    // 0..1 channel, so the measured millimetres are mapped across that span.
+    // pupils run about 2 mm in bright light to 8 mm dark-adapted, PupilDilation is 0..1 so the mm map across that span
     private const float MinPupilMm = 2.0f;
     private const float MaxPupilMm = 8.0f;
 
-    // Sanity bounds on the IPD derived from the two gaze origins. Outside these the eye cameras have
-    // lost one eye and the number is noise, not a measurement.
+    // sanity bounds on the IPD from the two gaze origins. outside these the cameras lost an eye and the number is noise
     private const float MinIpd = 0.045f;
     private const float MaxIpd = 0.085f;
 
     private InputInterface _input = null!;
     private Thread? _worker;
     private readonly AutoResetEvent _pollSignal = new(false);
-    // The waits before polling starts sleep on this, not on _pollSignal, which the frame thread sets
-    // every frame once either module is up.
+    // pre-poll waits sleep on this, not _pollSignal, which the frame thread sets every frame once either module is up
     private readonly ManualResetEventSlim _stopSignal = new(false);
     private readonly object _dataLock = new();
 
-    // Serialises the native calls themselves. The worker polls while the frame thread can be
-    // releasing a module out from under it on shutdown, and SRanipal does not promise to survive
-    // that. Separate from _dataLock, which the frame thread takes every frame and must not sit
-    // behind a native call for.
+    // worker polls while the frame thread can release a module on shutdown, SRanipal may not survive that, fragile
+    // shit
+    // apart from _dataLock, the frame thread takes that every frame and must not wait on a native call
     private readonly object _apiLock = new();
 
     private volatile bool _eyeReady;
     private volatile bool _lipReady;
     private volatile bool _stopping;
+    private bool _closed;
+    private bool _unusable;
+    private bool _lipsFed;
 
     private SR.EyeDataV2 _eyeScratch;
     private SR.LipDataV2 _lipScratch;
@@ -75,13 +61,9 @@ public sealed class SRanipalDriver : IInputDriver
     private bool _lipAnnounced;
     private bool _calibrationChecked;
 
-    // A service that answers Work with a sample that never changes is not tracking anyone. The eye
-    // module comes up on a machine whose headset has no eye cameras, or with eye tracking switched
-    // off in the vendor console, and hands back the same frame with its validity bits set for as
-    // long as it runs. Taking that as live froze the avatar's eyes dead ahead, in VR and on the
-    // desktop alike, whenever the runtime happened to be running. Real eyes never hold a bit-identical
-    // direction, openness and pupil for this long, so a sample that has not moved inside the window
-    // means the vendor path stands down and the procedural gaze keeps the avatar alive. -xlinka
+    // no eye cameras or tracking off and the module repeats one frame with validity bits set, cheers, which would
+    // freeze the eyes
+    // bit-identical for this long means stale, vendor path stands down and procedural gaze takes over -xlinka
     private const long StaleAfterMs = 750;
     private SR.EyeDataV2 _lastEyeSample;
     private bool _haveEyeSample;
@@ -89,18 +71,33 @@ public sealed class SRanipalDriver : IInputDriver
     private long _lastEyeMoveMs;
     private bool _eyeStaleLogged;
 
-    // WHETHER TO RUN AT ALL
-    //
-    // Deliberately NOT gated on being in VR. Registration happens once at startup and there is no
-    // second chance: gating on the headset being up at that instant means anyone who boots flat and
-    // puts a headset on afterwards never gets eye tracking for the rest of the session. The hardware
-    // check is the honest question.
-    //
-    // Nor on the active OpenXR runtime, which used to veto it whenever a streaming runtime was the
-    // active one. That is one machine-wide registry value naming the runtime a headset session would go
-    // through. It says nothing about what is plugged into the PC, and a flat launch goes through no
-    // runtime at all, so a facial tracker on such a machine never got as far as being asked: every
-    // launch logged "skipped" and the face never moved. -xlinka
+    // last reading per channel, held through a frame that can't read it
+    private EyeReading _reading = EyeReading.Open;
+    private long _eyesSeenMs;
+    private int _lastSequence;
+    private long _sequenceMovedMs;
+
+    // a frame with no eye at all after live eyes = a blink the cameras lost, shut for this long. past it the headset
+    // is off or the eyes are out of view
+    private const long NoEyesHoldMs = 1000;
+
+    // eyes that never came up log nothing on their own so one line per reason with what the module sent, and again 10 s in
+    private const int MaxEyeReasonLines = 12;
+    private const long EyeReportAfterMs = 10000;
+    private string? _eyeReason;
+    private int _eyeReasonLines;
+    private long _eyeReportAtMs;
+    private volatile bool _wantCalibrationCheck;
+
+    // a module the runtime lost gets Initial again while the runtime runs, Initial would start it and thats an admin
+    // prompt out of nowhere
+    private const long ModuleRetryMs = 5000;
+    private const int MaxModuleRetries = 12;
+    private long _eyeRetryAtMs;
+    private long _lipRetryAtMs;
+    private int _moduleRetries;
+
+    // Registration runs once at startup, before VR may start. Gate on hardware rather than current VR state or the active OpenXR registry entry. - xlinka
     public static bool ShouldRegister()
     {
         if (!OperatingSystem.IsWindows())
@@ -119,9 +116,8 @@ public sealed class SRanipalDriver : IInputDriver
             return true;
         }
 
-        // Wine says Windows to every question, and SRanipal is not an API, it is a Windows SERVICE
-        // talking to USB cameras on a Windows MACHINE. Under Proton there is nothing on the other end
-        // of the pipe, so the whole probe is seconds spent on a certain no. -xlinka
+        // Wine looks like Windows but SRanipal is a Windows service talking to USB cameras, under Proton the probe
+        // just burns seconds for fuck all -xlinka
         if (Lumora.Core.WinePlatform.IsWine)
         {
             LumoraLogger.Log($"SRanipal: skipped, running under {Lumora.Core.WinePlatform.Describe()} " +
@@ -151,14 +147,9 @@ public sealed class SRanipalDriver : IInputDriver
     }
 
     // WHO STARTS THE RUNTIME
-    //
-    // Initial() starts sr_runtime.exe itself when it is not running, and the runtime's manifest asks
-    // for elevation. On a machine with nothing plugged in that is an admin prompt nobody asked for, then
-    // minutes inside Initial waiting on a runtime that never comes up: measured on a machine with the
-    // runtime installed and not running, three minutes and then InitialFailed, for the eyes alone, with
-    // the lips queued behind them. So Initial is only called while the runtime is running, with one
-    // exception: a machine with the hardware plugged in, or the force flag, may start it, once.
-    // Otherwise the worker waits for the runtime and attaches the moment someone starts it. -xlinka
+    // Initial() starts sr_runtime.exe if not running and the manifest elevates, admin prompt, 3 min to InitialFailed.
+    // bloody joke
+    // call Initial only while it runs, except once with hardware plugged in or the force flag. else the worker waits -xlinka
     private static bool _mayStartRuntime;
     private bool _startSpent;
     private bool _waitLogged;
@@ -169,16 +160,40 @@ public sealed class SRanipalDriver : IInputDriver
     public void RegisterInputs(InputInterface inputInterface)
     {
         _input = inputInterface;
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => Shutdown();
+    }
+
+    // Initial() talks to the SRanipal service and can block for seconds while the service starts or a camera
+    // enumerates, so never on the frame thread
+    private void StartWorker()
+    {
+        if (_closed || _unusable || _worker is { IsAlive: true })
+            return;
 
         if (!SR.IsLibraryUsable())
         {
+            _unusable = true;
             LumoraLogger.Warn("SRanipal: the runtime is installed but SRanipal.dll could not be loaded; " +
                               "eye and lip tracking stay off.");
             return;
         }
 
-        // Initial() talks to the SRanipal service and can sit there for seconds when the service is
-        // starting or a camera is enumerating. It does not go on the frame thread.
+        _stopping = false;
+        _stopSignal.Reset();
+        lock (_dataLock)
+        {
+            _eyeResult = SR.SRError.NotInitial;
+            _lipResult = SR.SRError.NotInitial;
+        }
+        _haveEyeSample = false;
+        _eyeSampleMoved = false;
+        _eyeAnnounced = false;
+        _lipAnnounced = false;
+        _eyeStaleLogged = false;
+        _eyeReason = null;
+        _eyeReportAtMs = 0;
+        _waitLogged = false;
+
         _worker = new Thread(Worker)
         {
             Name = "SRanipal",
@@ -186,18 +201,36 @@ public sealed class SRanipalDriver : IInputDriver
             IsBackground = true,
         };
         _worker.Start();
+    }
 
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => Shutdown();
+    // off in Settings. the worker releases the modules on its own thread since it can sit in a native call for bloody
+    // minutes and the frame must not wait. the face rests now
+    private void TurnOff()
+    {
+        _stopping = true;
+        _stopSignal.Set();
+        _pollSignal.Set();
+        EyesLive = false;
+        _reading = EyeReading.Open;
+        _input?.HeadDevice?.ReleaseEyes(this);
+        DropLips();
+        LumoraLogger.Log("SRanipal: off in settings, letting go of the modules.");
     }
 
     public void Shutdown()
     {
-        if (_stopping)
+        if (_closed)
             return;
+        _closed = true;
         _stopping = true;
         _stopSignal.Set();
         _pollSignal.Set();
+        ReleaseModules();
+        EyesLive = false;
+    }
 
+    private void ReleaseModules()
+    {
         try
         {
             lock (_apiLock)
@@ -206,24 +239,36 @@ public sealed class SRanipalDriver : IInputDriver
                     SR.Release(SR.AnipalTypeEye);
                 if (_lipReady)
                     SR.Release(SR.AnipalTypeLip);
+                _eyeReady = false;
+                _lipReady = false;
             }
         }
         catch (Exception ex)
         {
-            LumoraLogger.Warn($"SRanipal: release failed on shutdown ({ex.Message}).");
+            _eyeReady = false;
+            _lipReady = false;
+            LumoraLogger.Warn($"SRanipal: release failed ({ex.Message}).");
         }
-
-        _eyeReady = false;
-        _lipReady = false;
-        EyesLive = false;
     }
 
     // THE WORKER
-    //
-    // Brings both modules up, then polls exactly once per frame: the frame thread signals after it
-    // has taken the last sample, this wakes, fetches, and goes back to sleep. No busy loop burning a
-    // core, and no sample older than one frame.
+    // polls once per frame, frame thread signals after taking the last sample and this wakes and fetches
     private void Worker()
+    {
+        try
+        {
+            RunWorker();
+        }
+        finally
+        {
+            // stopped or a native call threw, release everything. the frame thread has to stop reading this snapshot
+            // and signalling a dead thread
+            ReleaseModules();
+            EyesLive = false;
+        }
+    }
+
+    private void RunWorker()
     {
         InitializeModules();
         if (_stopping)
@@ -235,7 +280,6 @@ public sealed class SRanipalDriver : IInputDriver
             return;
         }
 
-        // Prime, so the first frame that asks has something.
         _pollSignal.Set();
 
         while (!_stopping)
@@ -256,6 +300,8 @@ public sealed class SRanipalDriver : IInputDriver
                     if (result == SR.SRError.Work)
                         _eyeLatest = _eyeScratch;
                 }
+                if (ModuleGone(result))
+                    BringBack(SR.AnipalTypeEye, ref _eyeRetryAtMs);
             }
 
             if (_lipReady)
@@ -270,23 +316,30 @@ public sealed class SRanipalDriver : IInputDriver
                     if (result == SR.SRError.Work)
                         _lipLatest = _lipScratch;
                 }
+                if (ModuleGone(result))
+                    BringBack(SR.AnipalTypeLip, ref _lipRetryAtMs);
+            }
+
+            if (_wantCalibrationCheck)
+            {
+                _wantCalibrationCheck = false;
+                CheckCalibration();
             }
         }
-
-        // Out of the loop means stopping, or a native call that threw. Either way nothing is feeding
-        // these any more, so the frame thread must stop reading a snapshot that will never change and
-        // signalling a thread that is gone.
-        _eyeReady = false;
-        _lipReady = false;
-        EyesLive = false;
     }
 
-    // The service can be up before the camera is, so a first failure is worth waiting out. Bounded,
-    // because a machine that simply has no facial tracker must not retry forever.
-    //
-    // The two modules take turns rather than one after the other. The eyes used to run all their
-    // attempts first, and a facial tracker on a headset without eye cameras waited behind every one of
-    // them before it was asked at all. -xlinka
+    private static bool ModuleGone(SR.SRError result) => result is SR.SRError.NotInitial or SR.SRError.UnknownModule;
+
+    private void BringBack(int anipalType, ref long retryAtMs)
+    {
+        long now = Environment.TickCount64;
+        if (now < retryAtMs || _moduleRetries >= MaxModuleRetries || !SR.IsRuntimeRunning())
+            return;
+        retryAtMs = now + ModuleRetryMs;
+        _moduleRetries++;
+        TryInitialize(anipalType, 1, last: false);
+    }
+
     private void InitializeModules()
     {
         const int MaxAttempts = 6;
@@ -315,7 +368,7 @@ public sealed class SRanipalDriver : IInputDriver
         }
     }
 
-    // False when shutting down.
+    // false when shutting down
     private bool AwaitRuntime()
     {
         if (_stopping)
@@ -338,12 +391,12 @@ public sealed class SRanipalDriver : IInputDriver
         {
             if (SR.IsRuntimeRunning())
             {
-                // A process that has just appeared is still bringing its cameras and ports up, and an
-                // answer it gives in that moment can settle a module for the whole session.
+                // a process that just appeared is still bringing up cameras and ports, an early result can settle a
+                // module for the whole session
                 LumoraLogger.Log("SRanipal: the runtime is running.");
                 return !_stopSignal.Wait(RuntimeSettleMs);
             }
-            // Hardware plugged in after launch gets the same one start it would have had at launch.
+            // hardware plugged in after launch gets the same one start it would have had at launch
             if (!_startSpent && SR.IsVendorDevicePresent())
             {
                 _startSpent = true;
@@ -354,7 +407,6 @@ public sealed class SRanipalDriver : IInputDriver
         return false;
     }
 
-    // True when this module is settled: up, or answered in a way another attempt will not change.
     private bool TryInitialize(int anipalType, int attempt, bool last)
     {
         bool isLip = anipalType == SR.AnipalTypeLip;
@@ -379,8 +431,6 @@ public sealed class SRanipalDriver : IInputDriver
             return true;
         }
 
-        // Nothing plugged in. Not an error worth shouting about and not worth retrying at all for
-        // the facial tracker, which most people do not own.
         if (result is SR.SRError.UnknownModule or SR.SRError.DeviceNotFound or SR.SRError.ServiceNotFound
                    or SR.SRError.DisabledByUser or SR.SRError.NotSupportEyeTracking)
         {
@@ -401,6 +451,27 @@ public sealed class SRanipalDriver : IInputDriver
 
     public void UpdateInputs(float deltaTime)
     {
+        // the worker ending or shutdown clears the flag off this thread, so the eyes are released here
+        if (!EyesLive)
+            _input?.HeadDevice?.ReleaseEyes(this);
+        // and the lip module going the same way, or its last frame holds the mouth for good
+        if (!_lipReady && _lipsFed)
+            DropLips();
+
+        if (!Lumora.Core.EngineSettings.SRanipalTracking)
+        {
+            if (_worker != null && !_stopping)
+                TurnOff();
+            return;
+        }
+
+        // off then on again waits here for the last worker to finish, without blocking the frame
+        if (_worker == null || _stopping)
+        {
+            StartWorker();
+            return;
+        }
+
         if (!_eyeReady && !_lipReady)
             return;
 
@@ -421,7 +492,6 @@ public sealed class SRanipalDriver : IInputDriver
         if (_lipReady)
             ApplyLips(in lip, lipResult);
 
-        // Ask for the next sample now that this one is consumed.
         _pollSignal.Set();
     }
 
@@ -431,11 +501,12 @@ public sealed class SRanipalDriver : IInputDriver
         if (head == null)
             return;
 
-        // NoUser means the headset is off a face. Not a tracking failure, so the fields are simply
-        // left where they are and the procedural gaze takes the avatar back over.
-        if (result != SR.SRError.Work || data.NoUser != 0)
+        // no_user decides nothing, a set flag must not cost a working tracker its eyes. off a face the frames carry
+        // no valid gaze and the checks below hand the avatar back
+        if (result != SR.SRError.Work)
         {
             DropEyes(head);
+            SayWhyNoEyes($"the module answers {result}", in data);
             return;
         }
 
@@ -443,19 +514,40 @@ public sealed class SRanipalDriver : IInputDriver
         bool leftOk = IsUsable(in verbose.Left);
         bool rightOk = IsUsable(in verbose.Right);
         bool combinedOk = IsUsable(in verbose.Combined.EyeData);
-
-        if (!combinedOk && !leftOk && !rightOk)
+        bool leftLid = verbose.Left.IsValid(SR.EyeValidity.EyeOpenness);
+        bool rightLid = verbose.Right.IsValid(SR.EyeValidity.EyeOpenness);
+        long now = Environment.TickCount64;
+        if (data.FrameSequence != _lastSequence)
         {
-            DropEyes(head);
-            return;
+            _lastSequence = data.FrameSequence;
+            _sequenceMovedMs = now;
         }
 
-        // Live means the sample is still changing, not just that the service answered.
-        long now = Environment.TickCount64;
+        // Hold the last gaze while eyelid data remains live. With no gaze or lids, briefly hold closed eyes; release on stale frames or a gap beyond the blink window. - xlinka
+        if (!combinedOk && !leftOk && !rightOk)
+        {
+            bool shut = leftLid || rightLid;
+            bool held = EyesLive && (shut || now - _eyesSeenMs <= NoEyesHoldMs) && now - _sequenceMovedMs <= StaleAfterMs;
+            if (!held)
+            {
+                DropEyes(head);
+                SayWhyNoEyes("no gaze in its frames", in data);
+                return;
+            }
+            if (shut)
+                _eyesSeenMs = now;
+            _reading.LeftOpenness = leftLid ? Clamp01(verbose.Left.EyeOpenness) : 0f;
+            _reading.RightOpenness = rightLid ? Clamp01(verbose.Right.EyeOpenness) : 0f;
+            head.WriteEyes(this, in _reading);
+            return;
+        }
+        _eyesSeenMs = now;
+
         if (!_haveEyeSample)
         {
             _haveEyeSample = true;
             _lastEyeSample = data;
+            _lastEyeMoveMs = now;
         }
         else if (!SameEyeSample(in data, in _lastEyeSample))
         {
@@ -466,7 +558,7 @@ public sealed class SRanipalDriver : IInputDriver
         if (!_eyeSampleMoved || now - _lastEyeMoveMs > StaleAfterMs)
         {
             DropEyes(head);
-            if (!_eyeStaleLogged)
+            if (!_eyeStaleLogged && now - _lastEyeMoveMs > StaleAfterMs)
             {
                 _eyeStaleLogged = true;
                 LumoraLogger.Log("SRanipal: the eye module is up but its data never changes (no eye tracker is feeding it); the procedural gaze stays in charge.");
@@ -474,53 +566,74 @@ public sealed class SRanipalDriver : IInputDriver
             return;
         }
 
-        if (combinedOk)
-            head.CombinedEyeGazeDirection = ToHeadLocal(verbose.Combined.EyeData.GazeDirectionNormalized);
-        if (leftOk)
-            head.LeftEyeGazeDirection = ToHeadLocal(verbose.Left.GazeDirectionNormalized);
-        if (rightOk)
-            head.RightEyeGazeDirection = ToHeadLocal(verbose.Right.GazeDirectionNormalized);
+        if (!head.TakeEyes(this, HeadDevice.RankEyeTracker))
+            return;
 
-        // A combined ray is only missing when one eye is lost; average what is left rather than
-        // leaving the avatar's shared gaze on a stale frame.
+        if (combinedOk)
+            _reading.CombinedGaze = ToHeadLocal(verbose.Combined.EyeData.GazeDirectionNormalized);
+        if (leftOk)
+            _reading.LeftGaze = ToHeadLocal(verbose.Left.GazeDirectionNormalized);
+        if (rightOk)
+            _reading.RightGaze = ToHeadLocal(verbose.Right.GazeDirectionNormalized);
+
+        // combined ray only goes missing when one eye is lost, average what's left instead of leaving the shared gaze
+        // on a stale frame
         if (!combinedOk && leftOk && rightOk)
         {
-            var mid = head.LeftEyeGazeDirection + head.RightEyeGazeDirection;
+            var mid = _reading.LeftGaze + _reading.RightGaze;
             if (mid.LengthSquared() > 1e-6f)
-                head.CombinedEyeGazeDirection = System.Numerics.Vector3.Normalize(mid);
+                _reading.CombinedGaze = System.Numerics.Vector3.Normalize(mid);
         }
 
-        if (verbose.Left.IsValid(SR.EyeValidity.EyeOpenness))
-            head.LeftEyeOpenness = Clamp01(verbose.Left.EyeOpenness);
-        if (verbose.Right.IsValid(SR.EyeValidity.EyeOpenness))
-            head.RightEyeOpenness = Clamp01(verbose.Right.EyeOpenness);
+        if (leftLid)
+            _reading.LeftOpenness = Clamp01(verbose.Left.EyeOpenness);
+        if (rightLid)
+            _reading.RightOpenness = Clamp01(verbose.Right.EyeOpenness);
 
-        ApplyPupil(head, in verbose);
+        ApplyPupil(ref _reading, in verbose);
         ApplyIpd(head, in verbose, leftOk, rightOk);
 
         ref readonly var expr = ref data.Expression;
-        head.LeftEyeWiden = Clamp01(expr.Left.EyeWide);
-        head.RightEyeWiden = Clamp01(expr.Right.EyeWide);
-        head.LeftEyeSqueeze = Clamp01(expr.Left.EyeSqueeze);
-        head.RightEyeSqueeze = Clamp01(expr.Right.EyeSqueeze);
-        head.LeftEyeFrown = Clamp01(expr.Left.EyeFrown);
-        head.RightEyeFrown = Clamp01(expr.Right.EyeFrown);
+        _reading.LeftWiden = Clamp01(expr.Left.EyeWide);
+        _reading.RightWiden = Clamp01(expr.Right.EyeWide);
+        _reading.LeftSqueeze = Clamp01(expr.Left.EyeSqueeze);
+        _reading.RightSqueeze = Clamp01(expr.Right.EyeSqueeze);
+        _reading.LeftFrown = Clamp01(expr.Left.EyeFrown);
+        _reading.RightFrown = Clamp01(expr.Right.EyeFrown);
 
-        head.HasEyeTracking = true;
+        head.WriteEyes(this, in _reading);
         EyesLive = true;
+        _eyeReason = null;
 
         if (!_eyeAnnounced)
         {
             _eyeAnnounced = true;
             LumoraLogger.Log("SRanipal: eye tracking live (per-eye direction, openness, pupil, expression).");
-            CheckCalibration();
+            _wantCalibrationCheck = true;
         }
     }
 
-    // Pupil diameter is the one channel that is genuinely a measurement rather than a blend weight,
-    // and the expression driver falls back to a procedural dilation without it. Both eyes when both
-    // are reporting, since they dilate together.
-    private static void ApplyPupil(HeadDevice head, in SR.VerboseData verbose)
+    private void SayWhyNoEyes(string reason, in SR.EyeDataV2 data)
+    {
+        long now = Environment.TickCount64;
+        bool newReason = reason != _eyeReason;
+        bool stillDown = !_eyeAnnounced && _eyeReportAtMs != 0 && now >= _eyeReportAtMs;
+        if (_eyeReportAtMs == 0)
+            _eyeReportAtMs = now + EyeReportAfterMs;
+        if ((!newReason && !stillDown) || _eyeReasonLines >= MaxEyeReasonLines)
+            return;
+
+        if (stillDown)
+            _eyeReportAtMs = long.MaxValue;
+        _eyeReason = reason;
+        _eyeReasonLines++;
+        ref readonly var verbose = ref data.Verbose;
+        LumoraLogger.Log($"SRanipal: eyes not in use, {reason}: frame {data.FrameSequence}, no_user {data.NoUser}, " +
+                         $"valid bits left {verbose.Left.ValidityBitMask} right {verbose.Right.ValidityBitMask} combined {verbose.Combined.EyeData.ValidityBitMask}.");
+        _wantCalibrationCheck = true;
+    }
+
+    private static void ApplyPupil(ref EyeReading reading, in SR.VerboseData verbose)
     {
         float sum = 0f;
         int count = 0;
@@ -538,12 +651,11 @@ public sealed class SRanipalDriver : IInputDriver
             return;
 
         float mm = sum / count;
-        head.PupilDilation = Clamp01((mm - MinPupilMm) / (MaxPupilMm - MinPupilMm));
+        reading.PupilDilation = Clamp01((mm - MinPupilMm) / (MaxPupilMm - MinPupilMm));
     }
 
-    // The two gaze origins are the eyeballs themselves, so the distance between them is the wearer's
-    // real IPD. Nothing else in the engine can measure it; the headset's own reported value is the
-    // lens separation the person dialled in, which is a different number.
+    // gaze origins are the eyeballs so the distance is the wearers real IPD, nothing else in the engine measures it
+    // headsets reported value is the dialled-in lens separation, a different number entirely
     private static void ApplyIpd(HeadDevice head, in SR.VerboseData verbose, bool leftOk, bool rightOk)
     {
         if (!leftOk || !rightOk)
@@ -571,27 +683,28 @@ public sealed class SRanipalDriver : IInputDriver
         try
         {
             byte need = 0;
-            SR.IsUserNeedCalibration(ref need);
+            lock (_apiLock)
+                SR.IsUserNeedCalibration(ref need);
             if (need != 0)
                 LumoraLogger.Warn("SRanipal: this user has not calibrated their eyes. Gaze will be off until " +
                                   "the Vive eye calibration is run from the SteamVR dashboard.");
         }
         catch
         {
-            // Older runtimes do not export it. Nothing depends on the answer.
+            // older runtimes dont export it, nothing depends on the result
         }
     }
 
-    private static void DropEyes(HeadDevice head)
+    private void DropEyes(HeadDevice head)
     {
+        _reading = EyeReading.Open;
         if (!EyesLive)
             return;
         EyesLive = false;
-        head.HasEyeTracking = false;
+        head.ReleaseEyes(this);
     }
 
-    // Exact comparison on purpose: a repeated or synthesized frame is bit-identical, a measured one
-    // never is.
+    // exact compare on purpose, a repeated or synthesized frame is bit-identical and a measured one never is
     private static bool SameEyeSample(in SR.EyeDataV2 a, in SR.EyeDataV2 b)
         => SameEye(in a.Verbose.Combined.EyeData, in b.Verbose.Combined.EyeData)
         && SameEye(in a.Verbose.Left, in b.Verbose.Left)
@@ -614,11 +727,8 @@ public sealed class SRanipalDriver : IInputDriver
         return d.X * d.X + d.Y * d.Y + d.Z * d.Z > 0.25f;
     }
 
-    // SRanipal reports in a right-handed frame with +X LEFT, +Y up and +Z FORWARD, relative to the
-    // headset. Godot is also right-handed but with +X right and -Z forward, so the conversion is a
-    // half turn about up: negate X and Z. Negating X alone is the conversion into a left-handed space
-    // with +Z forward, and here it would put every gaze a mirror image out. These come out head-local
-    // already, which is exactly what EyeGazeDriver wants. -xlinka
+    // SRanipal is right-handed, +X LEFT, +Y up, +Z FORWARD, cursed. to Godot = half turn about up, negate X and Z
+    // negating X alone mirrors every gaze. results are head-local -xlinka
     private static System.Numerics.Vector3 ToHeadLocal(in SR.SRVector3 v)
         => new(-v.X, v.Y, -v.Z);
 
@@ -630,24 +740,22 @@ public sealed class SRanipalDriver : IInputDriver
     }
 
     // THE MOUTH
-    //
-    // SRanipal's 37 lip shapes onto the device-agnostic ones MouthDevice carries. The first fourteen
-    // average the left/right pairs they have one channel for; the rest carry each pair side by side and
-    // the shapes those fourteen had no channel for. The ape shape (jaw open behind closed lips) has no
-    // counterpart and is left alone rather than approximated out of something that means something else.
+    // rests it only while this still owns it, another source that took it keeps what it wrote
+    private void DropLips()
+    {
+        _lipsFed = false;
+        _input?.MouthDevice?.ReleaseMouth(this);
+    }
+
     private void ApplyLips(in SR.LipDataV2 data, SR.SRError result)
     {
         var mouth = _input?.MouthDevice;
         if (mouth == null)
             return;
 
-        if (result != SR.SRError.Work)
+        if (result != SR.SRError.Work || !mouth.TakeMouth(this, MouthDevice.RankHeadsetRuntime))
         {
-            if (mouth.IsTracking)
-            {
-                mouth.IsTracking = false;
-                mouth.ClearWeights();
-            }
+            DropLips();
             return;
         }
 
@@ -668,8 +776,6 @@ public sealed class SRanipalDriver : IInputDriver
         mouth.SetWeight(MouthShape.CheekPuff, Clamp01((w[SR.LipCheekPuffLeft] + w[SR.LipCheekPuffRight]) * 0.5f));
         mouth.SetWeight(MouthShape.TongueOut, Clamp01(w[SR.LipTongueLongStep1]));
 
-        // The same shapes again where the set above folds a pair, and the ones it had no channel for, so an avatar
-        // that names a shape for each of them gets the tracker's own reading.
         mouth.SetWeight(MouthShape.UpperUpLeft, Clamp01(w[SR.LipMouthUpperUpLeft]));
         mouth.SetWeight(MouthShape.UpperUpRight, Clamp01(w[SR.LipMouthUpperUpRight]));
         mouth.SetWeight(MouthShape.LowerDownLeft, Clamp01(w[SR.LipMouthLowerDownLeft]));
@@ -697,13 +803,13 @@ public sealed class SRanipalDriver : IInputDriver
         mouth.SetWeight(MouthShape.TongueDownLeft, Clamp01(w[SR.LipTongueDownLeft]));
         mouth.SetWeight(MouthShape.TongueDownRight, Clamp01(w[SR.LipTongueDownRight]));
 
-        // MouthWide is a lip-corner STRETCH, and SRanipal has no shape that means that. Filling it
-        // from the smile pair would double-count a smile that is already going to SmileLeft and
-        // SmileRight, so it stays at rest until a tracker that measures it shows up. A cheek suck has
-        // its own channel; CheekPuff cannot go negative, so it reads as no puff there.
+        // MouthWide stays at rest, its a lip-corner STRETCH with no SRanipal shape and the smile pair would
+        // double-count
+        // CheekPuff cant go negative so cheek suck reads as no puff
 
         mouth.IsTracking = true;
         mouth.IsWorn = true;
+        _lipsFed = true;
 
         if (!_lipAnnounced)
         {

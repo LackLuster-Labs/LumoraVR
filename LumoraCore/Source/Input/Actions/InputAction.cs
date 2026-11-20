@@ -14,11 +14,9 @@ public enum InputActionKind
     Analog2D
 }
 
-// A named thing the game asks for ("Jump", "Primary") with a list of bindings behind it. Call sites
-// read the action; nothing above this layer names a key, a button or a hand.
 public abstract class InputAction
 {
-    // Used as the persistence key, so do not rename lightly.
+    // persistence key, don't rename
     public string Name { get; }
 
     public string Label { get; }
@@ -27,13 +25,13 @@ public abstract class InputAction
 
     public InputActionSet Set { get; internal set; } = null!;
 
-    // "Locomotion/Jump". Persistence key and conflict identity.
+    // eg Locomotion/Jump, persistence key and conflict identity
     public string Path => Set == null ? Name : $"{Set.Name}/{Name}";
 
-    // Independent of the set's gate.
+    // independent of the set's gate
     public bool Enabled { get; set; } = true;
 
-    // False for actions whose control only makes sense as-shipped (raw pointer deltas).
+    // false where only the shipped control makes sense, raw pointer deltas
     public bool Rebindable { get; internal set; } = true;
 
     public abstract InputActionKind Kind { get; }
@@ -41,7 +39,7 @@ public abstract class InputAction
     private readonly List<InputBinding> _bindings = new();
     public IReadOnlyList<InputBinding> Bindings => _bindings;
 
-    // True once a user override replaced the shipped bindings.
+    // a user override replaced the shipped bindings
     public bool IsOverridden { get; internal set; }
 
     protected InputAction(string name, string label)
@@ -93,7 +91,7 @@ public abstract class InputAction
         return false;
     }
 
-    // Across several device families, joined for a controls-screen cell.
+    // several device families joined for one controls-screen cell
     public string DescribeBindings(params InputDeviceKind[] devices)
     {
         if (devices == null || devices.Length == 0)
@@ -125,7 +123,7 @@ public abstract class InputAction
         return false;
     }
 
-    // On one device family, joined for a controls-screen cell.
+    // one device family, joined for a controls-screen cell
     public string DescribeBindingsFor(InputDeviceKind device)
     {
         string? single = null;
@@ -151,32 +149,28 @@ public abstract class InputAction
     internal abstract void Accumulate(InputBinding binding, IInputSource source);
     internal abstract void Finish(float deltaTime);
 
-    // Drive the action to rest while its set is gated off, so held edges release cleanly.
+    // rests the action while its set is gated off so held edges release cleanly
     internal abstract void Release(float deltaTime);
 }
 
-// Button-shaped action. Sources OR together, so any bound control can press it.
+// sources OR together, any bound control presses it
 public sealed class DigitalAction : InputAction
 {
     public override InputActionKind Kind => InputActionKind.Digital;
 
-    // Threshold an analog control has to cross to count as pressed.
+    // analog threshold that counts as pressed
     public float PressPoint { get; set; } = 0.5f;
 
     public bool Held { get; private set; }
     public bool Pressed { get; private set; }
     public bool Released { get; private set; }
 
-    // The VR trigger's deep level, on an action bound to that trigger. DeepHeld while the trigger is
-    // past it under a held press; DeepPressed and DeepReleased for one evaluation when a press that was
-    // already held goes deep again or eases off it without letting go. Any other control bound here, a
-    // rebound face button included, leaves all three off. See TriggerLatch.
     public bool DeepHeld { get; private set; }
     public bool DeepPressed { get; private set; }
     public bool DeepReleased { get; private set; }
 
-    // One-shot injection from code (scripted input, a UI button standing in for a control). Consumed
-    // by the next evaluation and cleared, so a caller that stops setting it stops driving the action.
+    // one-shot injection from code, scripted input, UI button standing in for a control
+    // cleared by the next evaluation, stop setting it and the action stops
     public bool? ExternalInput { get; set; }
 
     private bool _accumulator;
@@ -184,9 +178,9 @@ public sealed class DigitalAction : InputAction
     private bool _deepPressedAccumulator;
     private bool _deepReleasedAccumulator;
 
-    // A control already down when its set comes back from being gated off has to come up before it counts.
-    // Otherwise the set below takes the same keystroke as a fresh press: Escape closing the dash also
-    // released the mouse a frame later, and Escape leaving a text field also opened the dash. -xlinka
+    // a control already down when the sets gate reopens has to come up before it counts
+    // else the set below reads the same keystroke as a fresh press, Escape closing the dash releases the mouse a
+    // frame later, Escape leaving a field opens the dash -xlinka
     private bool _waitForRelease;
 
     public DigitalAction(string name, string label) : base(name, label) { }
@@ -206,8 +200,7 @@ public sealed class DigitalAction : InputAction
 
     internal override void Accumulate(InputBinding binding, IInputSource source)
     {
-        // Ahead of the early out below, so another binding already holding the action cannot hide
-        // the trigger's depth.
+        // before the early out, so another binding already holding the action can't hide the trigger depth
         if (source is VRControllerSource vr && binding.Control.Control == InputControlCatalog.VRTrigger)
         {
             var depth = vr.ReadTriggerDepth();
@@ -282,18 +275,17 @@ public sealed class DigitalAction : InputAction
     public override string ToString() => $"{Path}: {Held}";
 }
 
-// Single-axis action. Bindings sum, then the result is clamped to the strongest single source.
+// bindings sum, then clamp to the strongest single source
 public sealed class AnalogAction : InputAction
 {
     public override InputActionKind Kind => InputActionKind.Analog;
 
-    // Magnitude below which the axis reads exactly zero.
     public float Deadzone { get; set; }
 
-    // Response curve exponent applied past the deadzone. 1 is linear.
+    // exponent past the deadzone, 1 is linear
     public float Curve { get; set; } = 1f;
 
-    // When true the deadzone rescales the remaining range instead of leaving a step at its edge.
+    // rescale the range past the deadzone, no step at its edge
     public bool RescaleDeadzone { get; set; } = true;
 
     public float Value { get; private set; }
@@ -351,8 +343,7 @@ public sealed class AnalogAction : InputAction
     internal override void Finish(float deltaTime)
     {
         float value = _accumulator;
-        // Two bindings pushing the same way must not exceed what one of them could do on its own,
-        // or holding W while pushing the stick forward would run at double speed.
+        // two bindings pushing the same way can't beat one alone, or W plus stick forward runs double speed
         float magnitude = MathF.Abs(value);
         if (magnitude > _peak && magnitude > 0f)
             value *= _peak / magnitude;
@@ -396,22 +387,21 @@ public sealed class AnalogAction : InputAction
     public override string ToString() => $"{Path}: {Value:F2}";
 }
 
-// Two-axis action with a radial deadzone, for sticks and key composites alike.
+// radial deadzone, sticks and key composites alike
 public sealed class Analog2DAction : InputAction
 {
     public override InputActionKind Kind => InputActionKind.Analog2D;
 
-    // Radial deadzone: a stick inside this radius reads exactly zero on both axes.
+    // radial, inside this both axes read zero
     public float Deadzone { get; set; }
 
-    // When true, values past magnitude 1 are normalized so diagonals are not faster.
+    // normalize past magnitude 1 so diagonals aren't faster
     public bool ClampToUnit { get; set; } = true;
 
     public bool RescaleDeadzone { get; set; } = true;
 
-    // Zero each axis independently instead of using a radial deadzone. Sticks that drive two
-    // unrelated things at once (slide on Y, twist on X) need this: a radial cut lets a hard push on
-    // one axis carry the other one's noise along with it.
+    // per-axis zeroing not radial. for sticks driving two unrelated things, slide on Y, twist on X
+    // a radial cut lets a hard push on one axis drag the other axis's noise along
     public bool PerAxisDeadzone { get; set; }
 
     public float2 Value { get; private set; }
@@ -446,8 +436,7 @@ public sealed class Analog2DAction : InputAction
             }
             else
             {
-                // Either end named a component, so this is a one-axis route: take the named source
-                // axis (or X by default) and land it on the named target axis.
+                // either end names a component, one-axis route, source axis, X default, onto the target axis
                 float picked = binding.Source == BindingAxis.Y ? vector.y : vector.x;
                 contribution = binding.Target == BindingAxis.Y
                     ? new float2(0f, picked)
@@ -462,8 +451,7 @@ public sealed class Analog2DAction : InputAction
             if (raw == 0f)
                 return;
             raw *= binding.Scale;
-            // A scalar with no explicit target lands on Y: the scalar sources that feed a 2D action
-            // (wheel notches, trigger pulls) all mean "forward/back", never "sideways".
+            // scalar with no explicit target lands on Y, wheel notches and trigger pulls mean forward/back, never sideways
             contribution = binding.Target == BindingAxis.X
                 ? new float2(raw, 0f)
                 : new float2(0f, raw);

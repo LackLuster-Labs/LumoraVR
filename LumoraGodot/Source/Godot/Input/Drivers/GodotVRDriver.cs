@@ -20,10 +20,9 @@ public class GodotVRDriver : IVRDriver, IInputDriver
 {
     public int UpdateOrder => 0;
 
-    // IVRDriver interface properties
     public bool IsRuntimeInitialized => _xrInterface != null && _xrInterface.IsInitialized();
     public bool IsVRActive => _modeActive && IsRuntimeInitialized;
-    public string VRSystemName => _xrInterface?.GetName() ?? "None";
+    public string VRSystemName => ReadSystemInfo(_xrInterface, "OpenXRSystemName") is { Length: > 0 } name ? name : _xrInterface?.GetName() ?? "None";
     public VRPlatform Platform => DetectPlatform();
     public string RuntimeName => GetRuntimeName();
     public string LeftInteractionProfile  => GetTrackerInteractionProfile(LeftHandTrackerName);
@@ -34,33 +33,23 @@ public class GodotVRDriver : IVRDriver, IInputDriver
     private bool _modeActive;
     private bool _trackerSignalsConnected;
 
-    // Godot XR nodes for tracking (proper Godot 4.x pattern)
     private XRCamera3D _xrCamera = null!;
     private XRController3D _leftController = null!;
     private XRController3D _rightController = null!;
     private XROrigin3D _xrOrigin = null!;
 
-    // Tracked devices for body node system
     private TrackedObject _headTrackedObject = null!;
     private TrackedObject _leftControllerTrackedObject = null!;
     private TrackedObject _rightControllerTrackedObject = null!;
     private TrackedObject _leftHandTrackedObject = null!;
     private TrackedObject _rightHandTrackedObject = null!;
 
-    // Body trackers (the pucks).
-    //
-    // Godot registers one XRPositionalTracker per top-level path in the action map when the OpenXR
-    // session starts, puck or no puck, so "tracker exists" means nothing. A candidate becomes a device
-    // only when the runtime binds an interaction profile to its path (profile_changed) or streams a pose
-    // for it; it drops back to a candidate when the profile is unbound and to nothing on tracker_removed.
-    // The frame loop walks the live list only, so a rig without pucks pays one Count compare.
-    //
-    // UniqueID is the tracker name, which is the OpenXR role path. Godot exposes no serial or persistent
-    // path for a tracker and the runtime keeps role-per-serial itself, so the role path is the most
-    // stable identity on offer. It still never leaves the machine as-is. -xlinka
+    // Godot creates trackers for unbound role paths too; create devices only on profile changes or streamed poses, and reconsider them when unbound. - xlinka
+    // UniqueID is the OpenXR role path, not a serial; never send it off-machine unchanged. - xlinka
     private sealed class TrackerEntry
     {
         public string Name = string.Empty;
+        public StringName? Id;
         public XRPositionalTracker Tracker = null!;
         public XRPose? Pose;
         public TrackerDevice? Device;
@@ -73,9 +62,9 @@ public class GodotVRDriver : IVRDriver, IInputDriver
 
     private const string TrackerRolePathPrefix = "/user/vive_tracker_htcx/role/";
 
-    // Below the head and controllers (100) so a puck mapped onto a node one of those owns can never win
-    // it, above the controller-derived hand estimate (50) because a puck is a measurement, not a guess.
-    // The finger skeleton's 120 is irrelevant: nothing lets a puck map to a finger. -xlinka
+    // below head and controllers at 100 so a puck mapped onto one of their nodes never wins it
+    // above the controller hand estimate at 50 since a puck is a measurement not a guess
+    // the finger skeletons 120 doesnt matter, a puck cant map to a finger -xlinka
     private const int TrackerPriority = 90;
 
     private static readonly StringName DefaultPoseName = new StringName("default");
@@ -83,14 +72,24 @@ public class GodotVRDriver : IVRDriver, IInputDriver
     private readonly Dictionary<string, TrackerEntry> _trackerCandidates = new();
     private readonly List<TrackerEntry> _liveTrackers = new();
 
-    // InputInterface cannot unregister a device, so a puck that leaves and returns gets its old device
-    // back instead of a second one with the same identity.
+    // InputInterface cant unregister a device, annoyingly, so a puck that leaves and comes back gets its old device
+    // back not a second one with the same id
     private readonly Dictionary<string, TrackerDevice> _trackerDevices = new();
 
-    // Picks up the XR interface that PhaseXRDetection() already initialized, hooks tracker add/remove,
-    // and walks the trackers the runtime registered before anyone was listening.
+    // the tracker a body tracker device reads, so the view can move what hangs off it at the headsets rate
+    private StringName? TrackerOf(ITrackedDevice device)
+    {
+        foreach (var entry in _liveTrackers)
+        {
+            if (entry.Device != null && ReferenceEquals(entry.Device, device) && entry.Tracker != null)
+                return entry.Id ??= new StringName(entry.Name);
+        }
+        return null;
+    }
+
     public void InitializeVR()
     {
+        Lumora.Godot.Hooks.ViewLatch.TrackerOf = TrackerOf;
         _xrInterface = XRServer.PrimaryInterface;
 
         if (_xrInterface != null && _xrInterface.IsInitialized())
@@ -98,12 +97,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
             _modeActive = true;
             LumoraLogger.Log($"GodotVRDriver: VR active - interface: {_xrInterface.GetName()}");
 
-            // Log the resolved platform + runtime + active interaction profile
-            // so it's obvious at boot whether we're on Quest, Pico, SteamVR PC,
-            // etc. Useful for gameplay code that branches on Platform, and for
-            // remote debugging on standalone where the only log surface is adb.
-            // - xlinka
-            LumoraLogger.Log($"GodotVRDriver: Platform={Platform}, Runtime='{RuntimeName}', " +
+            LumoraLogger.Log($"GodotVRDriver: Platform={Platform}, Runtime='{RuntimeName}', System='{VRSystemName}', Family={HeadsetOf(_xrInterface)}, " +
                      $"LeftProfile='{LeftInteractionProfile}', RightProfile='{RightInteractionProfile}'");
 
             if (!_trackerSignalsConnected)
@@ -173,9 +167,8 @@ public class GodotVRDriver : IVRDriver, IInputDriver
             LumoraLogger.Debug($"GodotVRDriver: body tracker {entry.Device?.Name} removed");
     }
 
-    // Vive pucks arrive typed Controller with the role path as their name; the type alone cannot tell
-    // them from a hand controller, the name can. Everything Godot types as a head, hand, body, face,
-    // anchor or base station is something else's job.
+    // Vive pucks arrive typed Controller with the role path as name, for fucks sake, so only the name separates them
+    // from hands
     private static bool IsBodyTracker(XRTracker tracker, string name)
     {
         if (tracker is not XRPositionalTracker)
@@ -235,10 +228,13 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         SetTrackerLive(entry, !string.IsNullOrEmpty(profile));
     }
 
-    // Runtimes that never bind a profile to the puck still stream poses; the first one is the connect.
+    // runtimes that never bind a profile to the puck still stream poses, the first pose counts as the connect
     private void OnTrackerPoseChanged(TrackerEntry entry, XRPose pose)
     {
-        if (entry.Live || pose == null || pose.Name != DefaultPoseName)
+        // the runtime hands over a pose for every tracker role it knows, worn or not, for fucks sake. one that never
+        // tracked is a ghost not a puck
+        if (entry.Live || pose == null || pose.Name != DefaultPoseName || !pose.HasTrackingData
+            || pose.TrackingConfidence == XRPose.TrackingConfidenceEnum.None)
             return;
 
         entry.Pose = pose;
@@ -264,14 +260,14 @@ public class GodotVRDriver : IVRDriver, IInputDriver
             entry.WantsLive = false;
             _liveTrackers.Add(entry);
 
-            // The frame loop reads the pose from here on; the signal would be a second copy per frame.
+            // frame loop reads the pose from here on, the signal would be a second copy per frame
             if (entry.PoseSubscribed)
             {
                 entry.Tracker.PoseChanged -= entry.PoseHandler;
                 entry.PoseSubscribed = false;
             }
 
-            LumoraLogger.Debug($"GodotVRDriver: body tracker {entry.Device.Name} online, suggested role {entry.Device.SuggestedRole}");
+            LumoraLogger.Log($"GodotVRDriver: body tracker {entry.Device.Name} online, suggested role {entry.Device.SuggestedRole}");
             return;
         }
 
@@ -290,7 +286,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
             entry.PoseSubscribed = true;
         }
 
-        LumoraLogger.Debug($"GodotVRDriver: body tracker {entry.Device?.Name} offline");
+        LumoraLogger.Log($"GodotVRDriver: body tracker {entry.Device?.Name} offline");
     }
 
     private TrackerDevice AcquireTrackerDevice(string uniqueId)
@@ -305,8 +301,8 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         device.SetIdentity(uniqueId);
         device.SuggestedRole = TrackerRoles.FromRolePath(uniqueId);
 
-        // Never mapped from the role: an uncalibrated puck drives nothing. Set before registering,
-        // which applies the saved mapping on top. -xlinka
+        // never mapped from the role, an uncalibrated puck drives nothing. set before registering, which applies the
+        // saved mapping on top -xlinka
         device.CorrespondingBodyNode = BodyNode.NONE;
         device.Priority = TrackerPriority;
 
@@ -318,7 +314,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         return device;
     }
 
-    // Candidates that went live before RegisterInputs handed us an InputInterface to put devices in.
+    // candidates that went live before RegisterInputs gave us an InputInterface
     private void ActivatePendingTrackers()
     {
         if (_trackerCandidates.Count == 0)
@@ -354,11 +350,6 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         entry.Tracker = null!;
     }
 
-    // Live pucks only. The cached XRPose is the tracker's own pose object, updated in place by the
-    // runtime (set_pose reuses it, invalidate_pose flips has_tracking_data on it), so this reads a few
-    // properties and one transform and allocates nothing. Confidence None means no valid pose this
-    // frame and the device says so; Low is the runtime extrapolating and still counts as tracking,
-    // with the level exposed for anyone who wants to be stricter. -xlinka
     private void UpdateTrackerPoses()
     {
         int count = _liveTrackers.Count;
@@ -397,19 +388,19 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         }
     }
 
-    // Platform / interaction profile introspection
-    //
-    // OpenXRInterface exposes `runtime_name` as a registered Godot property,
-    // and XRPositionalTracker exposes the active OpenXR interaction profile
-    // path via `Profile`. We go through Get() so this stays compatible across
-    // minor Godot versions that may not expose the same C# bindings.
-    // - xlinka
+    private string GetRuntimeName() => ReadSystemInfo(_xrInterface, "XRRuntimeName");
 
-    private string GetRuntimeName()
+    // runtime info keys = XRRuntimeName, OpenXRSystemName, OpenXRVendorID. empty till the interface is up
+    public static string ReadSystemInfo(XRInterface? xr, string key)
     {
-        if (_xrInterface == null) return string.Empty;
-        var v = _xrInterface.Get("runtime_name");
-        return v.AsString() ?? string.Empty;
+        if (xr == null || !xr.IsInitialized()) return string.Empty;
+        return xr.GetSystemInfo().TryGetValue(key, out var value) ? value.AsString() : string.Empty;
+    }
+
+    public static HeadsetFamily HeadsetOf(XRInterface? xr)
+    {
+        long.TryParse(ReadSystemInfo(xr, "OpenXRVendorID"), out long vendor);
+        return HeadsetIdentity.Classify(ReadSystemInfo(xr, "OpenXRSystemName"), vendor);
     }
 
     private static readonly StringName LeftHandTrackerName = new StringName("left_hand");
@@ -423,10 +414,6 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         return string.IsNullOrEmpty(profile) ? string.Empty : profile;
     }
 
-    // What the bound profile physically has, off its path. An unlisted profile counts as having no
-    // face buttons, which puts the dash on a menu hold rather than on a button that may not exist,
-    // no force sensor, which keeps the grip on the analog it does report, and no trigger click, which
-    // takes the trigger's deep level off its value. -xlinka
     private static bool ProfileHasFaceButtons(string profile)
         => profile.Contains("touch_controller")
            || profile.Contains("pico")
@@ -436,11 +423,17 @@ public class GodotVRDriver : IVRDriver, IInputDriver
            || profile.Contains("cosmos")
            || profile.Contains("focus3");
 
+    // a trackpad beside the stick and no face buttons means its press is free for the tap, see
+    // VRController.HasSparePad
+    private static bool ProfileHasSparePad(string profile)
+        => profile.Contains("microsoft/motion_controller")
+           || profile.Contains("samsung/odyssey_controller");
+
     private static bool ProfileHasGripForce(string profile)
         => profile.Contains("index_controller");
 
-    // Profiles whose trigger has a click path of its own. The rest bind trigger_click to the value,
-    // which leaves its depth to the runtime.
+    // profiles whose trigger has its own click path. the rest bind trigger_click to the value, leaving the depth to
+    // the runtime
     private static bool ProfileHasTriggerClick(string profile)
         => profile.Contains("htc/vive_controller")
            || profile.Contains("index_controller")
@@ -467,9 +460,8 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         if (!IsVRActive) return VRPlatform.None;
         if (HeadsetDeviceMode.IsSteamFrame) return VRPlatform.SteamFrameStandalone;
 
-        // PC OpenXR runtimes (SteamVR, Oculus PC, WMR, Monado, Varjo, ...)
-        // all share the same desktop bucket - mobile/standalone is the
-        // distinction that actually changes rendering and feature defaults.
+        // PC OpenXR runtimes share the desktop bucket, mobile/standalone is what changes rendering and feature
+        // defaults
         if (!OS.HasFeature("android")) return VRPlatform.DesktopOpenXR;
 
         var runtime = GetRuntimeName().ToLowerInvariant();
@@ -478,9 +470,8 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         if (runtime.Contains("vive")   || runtime.Contains("htc")
                                        || runtime.Contains("focus"))    return VRPlatform.ViveFocusStandalone;
 
-        // Fall back to interaction profile sniffing if the runtime name
-        // didn't give us anything (some early standalone runtimes report
-        // generic strings until the first controller binds).
+        // fall back to sniffing interaction profiles if the runtime name gave nothing,
+        // some early standalone runtimes report generic strings until the first controller binds
         var profiles = (LeftInteractionProfile + "|" + RightInteractionProfile).ToLowerInvariant();
         if (profiles.Contains("oculus"))                                return VRPlatform.MetaQuestStandalone;
         if (profiles.Contains("bytedance") || profiles.Contains("pico")) return VRPlatform.PicoStandalone;
@@ -489,7 +480,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         return VRPlatform.DesktopOpenXR;
     }
 
-    // XRController3D nodes MUST exist for Godot to track controllers via OpenXR.
+    // XRController3D nodes MUST exist or godot wont track controllers through OpenXR, dont fucking ask
     public void FindXRNodes(Node? sceneRoot)
     {
         if (sceneRoot == null) return;
@@ -586,7 +577,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
 
         _headTrackedObject = inputInterface.CreateDevice<TrackedObject>("VR_Head");
         _headTrackedObject.CorrespondingBodyNode = BodyNode.Head;
-        _headTrackedObject.Priority = 100; // High priority for actual VR tracking
+        _headTrackedObject.Priority = 100;
 
         _leftControllerTrackedObject = inputInterface.CreateDevice<TrackedObject>("VR_LeftController");
         _leftControllerTrackedObject.CorrespondingBodyNode = BodyNode.LeftController;
@@ -596,7 +587,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         _rightControllerTrackedObject.CorrespondingBodyNode = BodyNode.RightController;
         _rightControllerTrackedObject.Priority = 100;
 
-        // The hand body node rides the controller pose; the finger devices below hang off it.
+        // hand body node follows the controller pose, the finger devices below hang off it
         _leftHandTrackedObject = inputInterface.CreateDevice<TrackedObject>("VR_LeftHand");
         _leftHandTrackedObject.CorrespondingBodyNode = BodyNode.LeftHand;
         _leftHandTrackedObject.Priority = 50; // Lower priority than controller
@@ -634,14 +625,13 @@ public class GodotVRDriver : IVRDriver, IInputDriver
 
         UpdateTrackerPoses();
 
-        // Controller buttons and sticks, apart from the tracked poses above.
         if (_inputInterface.LeftController != null)
             UpdateControllerInputs(_inputInterface.LeftController);
         if (_inputInterface.RightController != null)
             UpdateControllerInputs(_inputInterface.RightController);
 
-        UpdateHand(Chirality.Left);
-        UpdateHand(Chirality.Right);
+        UpdateHand(Chirality.Left, deltaTime);
+        UpdateHand(Chirality.Right, deltaTime);
 
         _debugLogCounter++;
         if (_debugLogCounter >= 60)
@@ -652,18 +642,10 @@ public class GodotVRDriver : IVRDriver, IInputDriver
             var leftTrack = _leftControllerTrackedObject?.IsTracking ?? false;
             var rightTrack = _rightControllerTrackedObject?.IsTracking ?? false;
             var leftThumb = _inputInterface.LeftController?.ThumbstickPosition ?? default;
-            // global::Godot.GD.Print($"[VR] L:{leftPos} track:{leftTrack} | R:{rightPos} track:{rightTrack} | Thumb:({leftThumb.X:F2},{leftThumb.Y:F2}) | XRNodes L:{_leftController != null} R:{_rightController != null}");
         }
     }
 
-    // HANDS
-    //
-    // Two feeds, one pose path. A runtime that exposes the hand skeleton (finger sensing on the handle, or
-    // cameras once the controller is put down) fills the hand device from its 26 joints; one that does not
-    // gets the hand estimated from the controller's own inputs through the same open preset and curl
-    // model. Either way the device holds a pose relative to the controller body node's pose, and when
-    // there is no controller a root is derived from the tracked palm so the controller and hand nodes
-    // still move. -xlinka
+    // HANDS -xlinka
     private HandDevice _leftHand = null!;
     private HandDevice _rightHand = null!;
     private XRHandTracker? _leftHandTracker;
@@ -681,7 +663,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         _rightHandTracker = XRServer.GetTracker(RightHandSkeletonTrackerName) as XRHandTracker;
     }
 
-    private void UpdateHand(Chirality side)
+    private void UpdateHand(Chirality side, float deltaTime)
     {
         bool left = side == Chirality.Left;
         var hand = left ? _leftHand : _rightHand;
@@ -708,16 +690,19 @@ public class GodotVRDriver : IVRDriver, IInputDriver
             }
             else
             {
-                // No controller to hang the hand off, so put the root where a controller would sit for
-                // this palm: the synthesized model's palm offset, solved backwards. The skeleton then
-                // re-expresses against that root exactly as the controller estimate does. -xlinka
+                // no controller to hang the hand off so put the root where a controller would sit for this palm, the
+                // synth models palm offset solved backwards
+                // the skeleton then re-expresses against that root like the controller estimate does -xlinka
                 ref readonly var palm = ref _jointSamples[(int)HandJoint.Palm];
                 rootRotation = (palm.Rotation * HandPoseSynth.PalmRotation(side).Inverse).Normalized;
                 rootPosition = palm.Position - rootRotation * HandPoseSynth.PalmPosition(side);
                 StandInForController(controllerObj, handObj, rootPosition, rootRotation);
             }
 
-            hand.ApplySkeleton(_jointSamples, rootPosition, rootRotation);
+            bool inHand = controllerTracking && ControllerIsInHand(side, tracker, controllerObj!);
+            // an optically tracked hand near the controller may take the controller's wrist, never its fingers
+            bool cameraHand = tracker.HandTrackingSource == XRHandTracker.HandTrackingSourceEnum.Unobstructed;
+            hand.ApplySkeleton(_jointSamples, rootPosition, rootRotation, inHand, !ControlsPressed(side), deltaTime, cameraHand);
             if (LumoraLogger.EnableDebug)
                 NoteHandFeed(side, $"runtime hand skeleton, data source {tracker.HandTrackingSource}, root = "
                                   + (controllerTracking ? "controller pose" : "derived from the palm (no controller)"));
@@ -735,8 +720,46 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         NoteHandFeed(side, "controller inputs (synthesized)");
     }
 
-    // All 26 joints into the sample buffer, orientations turned back from Godot's humanoid bone frames
-    // to the OpenXR ones the device expects. False when the runtime has no usable root joint this frame.
+    // controller-built skeleton always counts as held. camera skeleton only with the wrist at the handle cos
+    // controllers left on a table keep tracking
+    // hand interaction profile = controller pose comes off the hand. two distances so a wrist at the edge doesnt flap
+    // -xlinka
+    private const float HandTakesControllerAt = 0.24f;
+    private const float HandLeavesControllerAt = 0.32f;
+    private readonly bool[] _handOnController = new bool[2];
+
+    private bool ControllerIsInHand(Chirality side, XRHandTracker tracker, TrackedObject controllerObj)
+    {
+        int index = side == Chirality.Left ? 0 : 1;
+        var controller = side == Chirality.Left ? _inputInterface.LeftController : _inputInterface.RightController;
+        if (controller?.TriggerIsPinch == true)
+        {
+            _handOnController[index] = false;
+            return false;
+        }
+        if (tracker.HandTrackingSource == XRHandTracker.HandTrackingSourceEnum.Controller)
+        {
+            _handOnController[index] = true;
+            return true;
+        }
+        float distance = float3.Distance(_jointSamples[(int)HandJoint.Wrist].Position, controllerObj.RawPosition);
+        _handOnController[index] = distance < (_handOnController[index] ? HandLeavesControllerAt : HandTakesControllerAt);
+        return _handOnController[index];
+    }
+
+    private const float TriggerPressedFloor = 0.03f;
+
+    private bool ControlsPressed(Chirality side)
+    {
+        var c = side == Chirality.Left ? _inputInterface.LeftController : _inputInterface.RightController;
+        return c != null && (c.TriggerValue > TriggerPressedFloor || c.GripPressed || c.PrimaryButtonPressed
+            || c.SecondaryButtonPressed || c.MenuButtonPressed || c.ThumbstickPressed || c.TouchpadPressed
+            || c.FaceLeftPressed || c.FaceUpPressed || c.ShoulderPressed);
+    }
+
+    // all 26 joints into the sample buffer, rotated back from godots humanoid bone frames to the OpenXR ones the
+    // device expects
+    // false when the runtime has no usable root joint this frame
     private bool ReadSkeleton(XRHandTracker tracker)
     {
         for (int j = 0; j < _jointSamples.Length; j++)
@@ -818,7 +841,6 @@ public class GodotVRDriver : IVRDriver, IInputDriver
 
     private readonly bool[] _thumbSensed = new bool[2];
 
-    // Once per change of feed, never per frame: a headset log answers "are these real fingers". -xlinka
     private void NoteHandFeed(Chirality side, string feed)
     {
         ref string logged = ref (side == Chirality.Left ? ref _leftFeedLogged : ref _rightFeedLogged);
@@ -837,9 +859,10 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         return float.IsNaN(value) || float.IsInfinity(value) ? 0f : value;
     }
 
-    // GetInput, not Get: Get() is GodotObject's PROPERTY lookup and XRController3D has no property
-    // called "ax_button", so every button read came back Nil while the floats (GetFloat) worked. That
-    // is why grip, trigger and the stick reached the engine and no face or menu button ever did. -xlinka
+    // GetInput, NOT Get. Get() is GodotObject's PROPERTY lookup and XRController3D has no property called "ax_button"
+    // so it reads Nil while GetFloat works
+    // thats how grip, trigger and stick work and no face or menu button ever does. godot naming at its fucking finest
+    // -xlinka
     private static bool ReadBoolAction(XRController3D controller, string action)
     {
         if (controller == null || !GodotObject.IsInstanceValid(controller))
@@ -855,12 +878,14 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         };
     }
 
-    // Scene-node transforms (XRCamera3D/XRController3D.Position) are written
-    // during those nodes' own internal process, in tree order - sampling them
-    // from the engine runner can read a frame-stale pose while the headset
-    // view is late-latched to the freshest one. The XR server pose data is
-    // updated at frame begin, before any process callbacks, so hands/head
-    // stay in lockstep with the rendered view. - xlinka
+    // XR server poses update before callbacks, camera/controller nodes can be a frame stale - xlinka
+    // raw poses stay in real metres, remove world scale from HMD/node transforms to avoid scaling twice - xlinka
+    private static float WorldScale()
+    {
+        double scale = XRServer.WorldScale;
+        return scale > 1e-6 && double.IsFinite(scale) ? (float)scale : 1f;
+    }
+
     private void UpdateHeadTracking()
     {
         if (_headTrackedObject == null)
@@ -876,17 +901,17 @@ public class GodotVRDriver : IVRDriver, IInputDriver
 
             if (headTransform != Transform3D.Identity)
             {
-                var pos = headTransform.Origin;
+                var pos = headTransform.Origin / WorldScale();
                 position = new float3(pos.X, pos.Y, pos.Z);
 
                 var quat = headTransform.Basis.GetRotationQuaternion();
                 rotation = new floatQ(quat.X, quat.Y, quat.Z, quat.W);
                 isTracking = true;
             }
-            // Fall back to the camera node (playspace-relative, same space)
+            // fall back to the camera node, playspace-relative, same space
             else if (_xrCamera != null && GodotObject.IsInstanceValid(_xrCamera))
             {
-                var pos = _xrCamera.Position;
+                var pos = _xrCamera.Position / WorldScale();
                 var quat = _xrCamera.Quaternion;
 
                 position = new float3(pos.X, pos.Y, pos.Z);
@@ -902,7 +927,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         _headTrackedObject.TrackingSpace = _inputInterface?.GlobalTrackingSpace!;
     }
 
-    // XRController3D node transform is a fallback; it can be a frame stale (see UpdateHeadTracking)
+    // XRController3D node transform is only a fallback, can be a frame stale, see UpdateHeadTracking
     private void UpdateControllerTracking(TrackedObject controllerObj, TrackedObject handObj, Chirality side)
     {
         if (controllerObj == null)
@@ -916,13 +941,13 @@ public class GodotVRDriver : IVRDriver, IInputDriver
 
         if (IsVRActive)
         {
-            // Godot 4 standard tracker names. (The old "/user/hand/left" form is
-            // an OpenXR action path, not a Godot tracker name - it never resolved.)
+            // godot 4 tracker names. /user/hand/left is an OpenXR action path not a tracker name and never resolves,
+            // ffs
             var trackerName = new StringName(side == Chirality.Left ? "left_hand" : "right_hand");
             if (XRServer.GetTracker(trackerName) is XRPositionalTracker positionalTracker)
             {
-                // Query the same pose the controller node renders with so the
-                // hand offset doesn't shift, then fall through grip/aim/default.
+                // query the same pose the controller node renders with so the hand offset doesn't shift, then fall
+                // through grip/aim/default
                 XRPose? pose = null;
                 if (xrController != null && GodotObject.IsInstanceValid(xrController) && !xrController.Pose.IsEmpty)
                     pose = positionalTracker.GetPose(xrController.Pose);
@@ -945,10 +970,10 @@ public class GodotVRDriver : IVRDriver, IInputDriver
             }
         }
 
-        // Fall back to the controller node transform (playspace-relative)
+        // fall back to the controller node transform, playspace-relative
         if (!isTracking && xrController != null && GodotObject.IsInstanceValid(xrController) && xrController.GetIsActive())
         {
-            var pos = xrController.Position;
+            var pos = xrController.Position / WorldScale();
             var quat = xrController.Quaternion;
 
             position = new float3(pos.X, pos.Y, pos.Z);
@@ -962,7 +987,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         controllerObj.IsDeviceActive = isTracking;
         controllerObj.TrackingSpace = _inputInterface?.GlobalTrackingSpace!;
 
-        // Hands take the controller pose; no separate hand-tracking source.
+        // hands take the controller pose here, no separate hand-tracking source
         if (handObj != null)
         {
             handObj.RawPosition = position;
@@ -1085,8 +1110,6 @@ public class GodotVRDriver : IVRDriver, IInputDriver
             headDevice.IsDeviceActive = _headTrackedObject.IsDeviceActive;
         }
 
-        // Where the eyes are pointing, when the headset can tell us. Everything downstream of this
-        // has been waiting for a source since it was written. -xlinka
         OpenXREyeGaze.Update(headDevice);
     }
 
@@ -1116,12 +1139,13 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         {
             previousProfile = profile;
             LumoraLogger.Log($"GodotVRDriver: {controller.Side} controller profile='{profile}'");
-            // A user can swap controllers without restarting SteamVR. An Index force sensor seen
-            // earlier must not make Frame's ordinary squeeze stop grabbing.
+            // controllers can be swapped without restarting SteamVR, an Index force sensor seen earlier must not stop
+            // a Frame's plain squeeze from grabbing
             if (controller.Side == VRControllerSide.Left) { _leftGripForceSeen = false; _leftTriggerClickSeen = false; }
             else { _rightGripForceSeen = false; _rightTriggerClickSeen = false; }
             _thumbSensed[controller.Side == VRControllerSide.Left ? 0 : 1] = false;
             controller.ResetLatches();
+            (controller.Side == VRControllerSide.Left ? _leftHand : _rightHand)?.ForgetHeldWrist();
             controller.DeviceName = profile.Contains("frame_controller_valve") ? "Steam Frame Controller"
                 : GetTrackerDescription(controller.Side == VRControllerSide.Left ? "left_hand" : "right_hand");
         }
@@ -1145,7 +1169,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         bool faceLeft = false, faceUp = false, shoulder = false;
         bool faceLeftTouch = false, faceUpTouch = false, shoulderTouch = false;
 
-        // Method 1: Try XRController3D if available (requires action map bindings to work)
+        // method 1: XRController3D, needs action map bindings
         if (xrController != null && GodotObject.IsInstanceValid(xrController))
         {
             thumbstick = xrController.GetVector2("primary");
@@ -1153,8 +1177,8 @@ public class GodotVRDriver : IVRDriver, IInputDriver
             trigger = xrController.GetFloat("trigger");
             triggerClick = ReadBoolAction(xrController, "trigger_click");
             grip = xrController.GetFloat("grip");
-            // The force sensor, where the profile binds one. It stays at zero from a relaxed hold
-            // while the squeeze value above does not, which is why the press comes off it. -xlinka
+            // force sensor, where the profile binds one. stays at zero on a relaxed hold while the squeeze value
+            // doesn't, so the press comes off it -xlinka
             gripForce = ReadFloatAction(xrController, "grip_force");
 
             primaryButton = ReadBoolAction(xrController, "ax_button");
@@ -1175,9 +1199,10 @@ public class GodotVRDriver : IVRDriver, IInputDriver
             shoulderTouch = ReadBoolAction(xrController, "shoulder_touch");
         }
 
-        // An idle XR stick is valid input. Joypad indices are unrelated to XR hands: Steam Input
-        // can expose Frame as ONE gamepad, and copying that pad into a hand caused phantom presses.
-        // Flat-screen gamepad input belongs to GodotGamepadDriver.
+        // an idle XR stick is valid input. joypad indices have nothing to do with XR hands, Steam Input can expose a
+        // Frame as ONE gamepad
+        // and copying that pad into a hand gives phantom presses, ffs. flat gamepad input belongs to
+        // GodotGamepadDriver
 
         ref bool forceSeen = ref (controller.Side == VRControllerSide.Left ? ref _leftGripForceSeen : ref _rightGripForceSeen);
         if (gripForce > GripForcePresenceFloor)
@@ -1188,8 +1213,8 @@ public class GodotVRDriver : IVRDriver, IInputDriver
 
         controller.ThumbstickPosition = new Vector2(thumbstick.X, thumbstick.Y);
         controller.TouchpadPosition = new Vector2(touchpad.X, touchpad.Y);
-        // Raw values only. The press edges are latched once a frame on the controller, because this
-        // runs twice a frame, once per interface the driver is registered on. -xlinka
+        // raw values only. press edges are latched once a frame on the controller since this runs twice a frame, once
+        // per interface the driver is registered on -xlinka
         controller.TriggerValue = trigger;
         controller.TriggerClick = triggerClick;
         controller.HasTriggerClick = clickSeen && ProfileHasTriggerClick(profile);
@@ -1198,6 +1223,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         controller.GripForce = gripForce;
         controller.HasGripForce = forceSeen || ProfileHasGripForce(profile);
         controller.HasFaceButtons = ProfileHasFaceButtons(profile);
+        controller.HasSparePad = ProfileHasSparePad(profile);
         controller.PrimaryButtonPressed = primaryButton;
         controller.SecondaryButtonPressed = secondaryButton;
         controller.MenuButtonPressed = menuPressed;
@@ -1215,8 +1241,6 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         controller.FaceUpTouched = faceUpTouch;
         controller.ShoulderTouched = shoulderTouch;
 
-        // First press of each control is logged once, so a headset log answers "does the app get my
-        // buttons" without a debugger attached. -xlinka
         NoteFirstPress(controller.Side, "primary", primaryButton);
         NoteFirstPress(controller.Side, "secondary", secondaryButton);
         NoteFirstPress(controller.Side, "menu", menuPressed);
@@ -1233,14 +1257,13 @@ public class GodotVRDriver : IVRDriver, IInputDriver
 
     private readonly HashSet<string> _seenPresses = new();
 
-    // A force reading above this once means the handle has a sensor whatever the profile string
-    // says, and the press stays on the force from then on.
+    // one reading above this = sensor present whatever the profile string says, press stays on force from then on
     private const float GripForcePresenceFloor = 0.05f;
     private bool _leftGripForceSeen;
     private bool _rightGripForceSeen;
 
-    // A profile's trigger click only counts once it has come through, so a runtime that binds it and
-    // never sends it still gets a deep level off the value.
+    // a profile's trigger click only counts once one has come through, so a runtime that binds it and never sends it
+    // still gets the deep level off the value
     private bool _leftTriggerClickSeen;
     private bool _rightTriggerClickSeen;
     private string _leftInputProfile = string.Empty;
@@ -1254,14 +1277,6 @@ public class GodotVRDriver : IVRDriver, IInputDriver
             LumoraLogger.Debug($"GodotVRDriver: first '{control}' press on the {side} controller");
     }
 
-    // Hand any pulse the engine queued this frame to the runtime. Reading it CLEARS it, so a pulse
-    // requested while VR is off or the node is gone is dropped rather than saved up and fired all at
-    // once the moment a headset appears.
-    //
-    // Amplitude 0 means nothing was requested, which is the common case - this runs twice a frame all
-    // session. Frequency 0 hands the choice to the runtime, which is what you want: controllers
-    // disagree wildly about what a usable frequency is and picking one here gets you silence on
-    // hardware that does not do it. -xlinka
     private static void DrainHaptics(VRController controller, XRController3D? xrController)
     {
         var (amplitude, duration, frequency) = controller.GetPendingHaptic();
@@ -1279,7 +1294,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
             0.0);
     }
 
-    // Standard OpenXR output action name; the action map ships it bound on every profile.
+    // standard OpenXR output action, the action map binds it on every profile
     private const string HapticActionName = "haptic";
 
     public void ShutdownVR()

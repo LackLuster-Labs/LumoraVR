@@ -10,30 +10,17 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot.Input.Drivers;
 
-// Everything here goes through the SDL standardized button and axis names rather than raw indices,
-// which is what makes "plug in whatever pad you own and it works" true: the platform ships the
-// controller database, so an Xbox pad, a DualShock and a Switch pro pad all report FaceDown on the
-// button that sits at the bottom of the diamond. Reading raw indices would have meant a per-vendor
-// table that is wrong for the next pad released.
-//
-// Pads that have no database entry are IGNORED rather than guessed at. A pad with no mapping
-// reports arbitrary indices, and a guessed layout that puts jump on the wrong button is worse than
-// no pad support - it looks like the game is broken.
-//
-// One pad is active at a time, first-connected wins. Two people cannot share one avatar, and
-// silently summing two pads' sticks turns a stuck controller in a drawer into an unexplainable
-// drift bug. -xlinka
+// use SDL database mappings, unknown layouts are ignored - xlinka
+// first connected pad wins so a second drifting pad cannot add input - xlinka
 public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 {
-	// After the drivers that fill the devices, before nothing in particular; the gamepad has no
-	// ordering relationship with tracking.
 	public int UpdateOrder => 0;
 
-	// Stick hardware rests slightly off centre and wears looser over time. This is the floor every
-	// pad axis has to clear before it counts as movement at all; per-action deadzones sit on top.
+	// stick hardware rests a bit off centre and loosens with wear, shite. every pad axis has to clear this floor to
+	// count as movement, per-action deadzones sit on top
 	private const float StickDeadzone = 0.12f;
 
-	// A pull under this is finger weight on the trigger, not a pull.
+	// under this is a finger resting on the trigger, not a pull
 	private const float TriggerFloor = 0.05f;
 
 	private int _activeSlot = -1;
@@ -47,8 +34,7 @@ public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 
 	public void RegisterInputs(InputInterface inputInterface)
 	{
-		// Hot-plug arrives as a signal so a pad connected mid-session is picked up on the frame it
-		// appears rather than whenever something next happens to poll.
+		// hot-plug via signal so a pad connected mid-session is picked up the frame it appears
 		if (_subscribed)
 			return;
 		try
@@ -58,7 +44,7 @@ public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 		}
 		catch (Exception ex)
 		{
-			// Losing the signal only costs us the log line; RefreshConnected still runs every frame.
+			// losing the signal only costs the log line, RefreshConnected still runs every frame
 			LumoraLogger.Warn($"GodotGamepadDriver: hot-plug signal unavailable ({ex.Message}); falling back to polling.");
 		}
 		RefreshConnected();
@@ -66,7 +52,7 @@ public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 
 	public void UpdateInputs(float deltaTime)
 	{
-		// State is pulled in UpdateGamepad, which the input interface calls with the device.
+		// state is pulled in UpdateGamepad, which the input interface calls with the device
 	}
 
 	private void OnJoyConnectionChanged(long device, bool connected)
@@ -88,7 +74,7 @@ public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 		{
 			foreach (int slot in global::Godot.Input.GetConnectedJoypads())
 			{
-				// A pad with no database entry reports meaningless indices; see the type comment.
+				// no database entry = meaningless indices, see the class comment
 				if (!global::Godot.Input.IsJoyKnown(slot))
 					continue;
 				_connected.Add(slot);
@@ -115,15 +101,15 @@ public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 		if (gamepad == null)
 			return;
 
-		// Cheap enough to re-check every frame, and it means a pad that appeared without a signal
-		// (a runtime that does not emit one, a device that re-enumerates) still comes online.
+		// cheap to re-check every frame, catches a pad that turned up with no signal like a runtime that doesnt emit one or
+		// a device re-enumerating
 		RefreshConnected();
 
 		if (_activeSlot < 0)
 		{
 			if (gamepad.IsConnected)
 			{
-				// Unplugging with a button down would otherwise leave that button held forever.
+				// unplugging with a button down would leave it held forever
 				gamepad.ClearState(deltaTime);
 				gamepad.UpdateTriggerButtons();
 				LumoraLogger.Debug("GodotGamepadDriver: no pad connected");
@@ -184,7 +170,7 @@ public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 	private static float ReadTrigger(int slot, JoyAxis axis)
 	{
 		float value = global::Godot.Input.GetJoyAxis(slot, axis);
-		// Some pads rest triggers at -1 and pull to +1 instead of 0..1.
+		// some pads rest triggers at -1 and pull to +1, not 0..1
 		if (value < 0f)
 			value = (value + 1f) * 0.5f;
 		return value <= TriggerFloor ? 0f : Mathf.Clamp(value, 0f, 1f);
@@ -193,16 +179,14 @@ public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 	private static float2 ReadStick(int slot, JoyAxis xAxis, JoyAxis yAxis)
 	{
 		float x = global::Godot.Input.GetJoyAxis(slot, xAxis);
-		// Joypad Y runs screen-style (down is positive); the engine's axes run up-positive, and every
-		// consumer of a stick already assumes forward is +Y.
+		// joypad Y is down-positive cos why not, engine axes are up-positive and every stick consumer assumes forward is +Y
 		float y = -global::Godot.Input.GetJoyAxis(slot, yAxis);
 
 		float magnitude = Mathf.Sqrt(x * x + y * y);
 		if (magnitude <= StickDeadzone)
 			return float2.Zero;
 
-		// Rescale past the deadzone so the usable range still reaches full deflection instead of
-		// topping out at 1 minus the deadzone.
+		// rescale past the deadzone so full deflection still reaches 1, not 1 minus the deadzone
 		float scaled = Mathf.Min((magnitude - StickDeadzone) / (1f - StickDeadzone), 1f);
 		float factor = scaled / magnitude;
 		return new float2(x * factor, y * factor);

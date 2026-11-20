@@ -37,14 +37,10 @@ public class InputInterface : IDisposable
 
     private ITrackedDevice[] _bodyNodes = null!;
 
-    // The inert stand-ins a node falls back to when nothing tracks it.
+    // inert stand-ins for nodes nothing tracks
     private ITrackedDevice[] _bodyNodePlaceholders = null!;
 
     private List<IInputUpdateReceiver> _inputReceivers = new List<IInputUpdateReceiver>();
-    // Membership beside the ordered list. Every dispatch used to ask List.Contains under the lock for
-    // every receiver, twice a frame: square in the number of particle systems, bone chains, solvers and
-    // pose drivers a world holds. The removal count lets a pass skip the question entirely unless
-    // something actually left since its snapshot. -xlinka
     private readonly HashSet<IInputUpdateReceiver> _receiverSet = new(ReferenceEqualityComparer.Instance);
     private int _receiverRemovals;
 
@@ -53,28 +49,24 @@ public class InputInterface : IDisposable
     public Mouse Mouse { get; private set; } = null!;
     public Keyboard Keyboard { get; private set; } = null!;
 
-    // Present whether or not a pad is plugged in; IsConnected says whether one actually is, so
-    // bindings on it are inert rather than absent.
     public Gamepad Gamepad { get; private set; } = null!;
+    public PeripheralInput Peripherals { get; } = new();
 
-    // Everything above the driver layer reads THIS, never a key or a button: which control fires an action is a
-    // user setting, not a fact about the code.
+    // everything above the driver layer reads THIS, never a raw key or button. bindings are a user setting
     public InputBindingMap Actions { get; private set; } = null!;
 
-    // The pad's look stick as view turn for this step, and the cursor a pad moves over the dash. Both are
-    // stepped right after the action pass and both stand still in a headset.
+    // pad look stick view turn and the pad's dash cursor
+    // both step right after the action pass, both idle in a headset
     public StickLook StickLook { get; } = new StickLook();
     public PadCursor PadCursor { get; } = new PadCursor();
 
-    // VR devices (legacy compatibility)
+    // VR devices, legacy compatibility
     public VRController LeftController { get; private set; } = null!;
     public VRController RightController { get; private set; } = null!;
     public HeadDevice HeadDevice { get; private set; } = null!;
-    // Face/lip tracking. A hardware hook fills this; null-object semantics until then (untracked, all zero).
+    // face/lip tracking, filled by a hardware hook. never null, untracked and all zero until then
     public MouthDevice MouthDevice { get; private set; } = null!;
 
-    // The finger hands, registered by whichever driver has them (null until one does), and the one finger
-    // pose source over both, in the hand space IHandPoseSource specifies.
     public HandDevice? LeftHand { get; private set; }
     public HandDevice? RightHand { get; private set; }
     public HandDevicePoseSource HandPoseSource { get; } = new HandDevicePoseSource();
@@ -82,41 +74,35 @@ public class InputInterface : IDisposable
     public HandDevice? GetHand(Chirality side)
         => side == Chirality.Left ? LeftHand : side == Chirality.Right ? RightHand : null;
 
-    // VR state - synced from VR drivers automatically
+    // synced from the VR drivers
     public bool VR_Active => IsVRActive;
     public float UserHeight { get; set; } = DEFAULT_USER_HEIGHT;
 
     public bool IsDashboardOpen { get; set; }
 
-    // The platform's clipboard text service, assigned by the runner alongside the other platform
-    // services. Null on a platform that has no clipboard (or before the runner has wired one), and
-    // every caller has to cope with that rather than assume - the VR keyboard greys its Paste key out
-    // on exactly this check. -xlinka
     public IClipboardText? ClipboardText { get; set; }
 
-    // Null on a platform with no native file dialogs; see IFileDialogs.
+    // null where pictures cant go on the clipboard, Android
+    public IClipboardImage? ClipboardImage { get; set; }
+
+    // null without native file dialogs, see IFileDialogs
     public IFileDialogs? FileDialogs { get; set; }
 
-    // The platform's "what colour is the view showing there" service, assigned by the runner alongside
-    // the other platform services. Null on a platform with no view (headless), which is why the
-    // eyedropper treats a failed read as "no answer" rather than a bug. -xlinka
     public IViewColorSampler? ViewColorSampler { get; set; }
 
-    // The platform's "give me a picture of what the view is showing" service, assigned by the runner
-    // alongside the other platform services. Null on a platform with no view (headless), so a session
-    // thumbnail or a saved world's sidecar is simply not written rather than the save failing. -xlinka
     public IViewCapture? ViewCapture { get; set; }
 
-    // The last picture taken with nothing drawn over the world. On desktop the dash composites onto
-    // the same viewport the capture reads, so a capture taken while it is open is a picture of the
-    // dash, and both pictures people actually want (the session thumbnail, the sidecar beside a save)
-    // used to come out that way because saving happens FROM the dash. Callers go through this: a fresh
-    // read while the dash is closed, otherwise the newest clean one. Size is whatever the last clean
-    // read asked for; both callers ask for the same 256x144. -xlinka
+    // the browser a confirmed link opens in, null where theres none to hand it to
+    public IBrowserOpener? Browser { get; set; }
+
+    // The capture renders the world without private UI. Keep the last completed
+    // image for callers that cannot wait for the next render.
     private byte[]? _lastWorldView;
     private World? _lastWorldViewOwner;
+    private int _lastWorldViewWidth;
+    private int _lastWorldViewHeight;
 
-    public bool TryCaptureWorldView(int width, int height, out byte[] jpeg)
+    public bool TryCaptureWorldView(int width, int height, out byte[] jpeg, bool allowCached = true)
     {
         jpeg = System.Array.Empty<byte>();
         var world = Engine.Current?.WorldManager?.FocusedWorld;
@@ -128,22 +114,21 @@ public class InputInterface : IDisposable
         var capture = ViewCapture;
         if (capture == null)
             return false;
-        if (!IsDashboardOpen && capture.TryCapture(width, height, out var fresh) && fresh != null && fresh.Length > 0)
+        if (capture.TryCapture(width, height, out var fresh) && fresh != null && fresh.Length > 0)
         {
             _lastWorldView = fresh;
+            _lastWorldViewWidth = width;
+            _lastWorldViewHeight = height;
             jpeg = fresh;
             return true;
         }
-        if (_lastWorldView == null || _lastWorldView.Length == 0)
+        if (!allowCached || _lastWorldView == null || _lastWorldView.Length == 0
+            || _lastWorldViewWidth != width || _lastWorldViewHeight != height)
             return false;
         jpeg = _lastWorldView;
         return true;
     }
 
-    // Desktop free-cursor ray, pushed by the platform layer each frame while the
-    // OS cursor is unlocked (dash open). World space. The interaction laser uses
-    // it as its cast ray so the in-world laser cursor and the mouse are one
-    // pointer. Only the local platform layer may write it.
     public bool DesktopCursorRayValid { get; private set; }
     public float3 DesktopCursorRayOrigin { get; private set; }
     public float3 DesktopCursorRayDirection { get; private set; }
@@ -155,10 +140,6 @@ public class InputInterface : IDisposable
         DesktopCursorRayDirection = direction;
     }
 
-    // Whatever wants the desktop cursor loose over the view instead of locked to its middle: an open context
-    // menu, a camera that points with the cursor. Each owner puts itself in and takes itself out, and the cursor
-    // is free while any is in. The platform shows the OS cursor and pushes the ray through it, and the lasers
-    // cast along that ray. Owners write from their own world's thread, hence the lock. -xlinka
     private readonly HashSet<object> _cursorFreeOwners = new();
 
     public bool CursorFree
@@ -185,12 +166,6 @@ public class InputInterface : IDisposable
         }
     }
 
-    // Userspace-laser ownership, per controller side. The userspace dash pointer lives in the overlay
-    // world and pushes its state here every frame. Each side is decided on its own: the userspace
-    // pointer owns a hand while its laser is on something in userspace, and the world laser of that
-    // hand then goes quiet, drops its hover and stops its beam at the userspace hit. A hand whose beam
-    // misses the dash keeps its world laser.
-    // Indexed by (int)Chirality (None=0, Left=1, Right=2). -xlinka
     private readonly bool[] _userspaceLaserActive = new bool[3];
     private readonly bool[] _userspaceLaserHasTarget = new bool[3];
     private readonly float[] _userspaceLaserHitDistance = { float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity };
@@ -203,7 +178,7 @@ public class InputInterface : IDisposable
         _userspaceLaserHasTarget[i] = hasTarget;
     }
 
-    // Distance along the hand ray to what the userspace laser hit this frame, +inf for nothing.
+    // distance along the hand ray to this frame's userspace laser hit, +inf for no hit
     public void SetUserspaceLaserHit(Chirality side, float distance)
     {
         int i = (int)side;
@@ -218,9 +193,9 @@ public class InputInterface : IDisposable
         return distance;
     }
 
-    // A hand something has taken for its own buttons for a while, a viewfinder's or a camera's shutter: the
-    // hand's tool and beam take no trigger or secondary until it lets go; the grip still holds. One claim per
-    // hand; the owner that took it gives it back.
+    // hand claimed for its buttons, eg a viewfinder or camera shutter
+    // while claimed the tool and beam get no trigger or secondary, grip still works
+    // one claim per hand, only the claiming owner releases it
     private readonly object?[] _handClaims = new object?[3];
 
     public void ClaimHand(Chirality side, object owner)
@@ -261,16 +236,8 @@ public class InputInterface : IDisposable
         return i >= 0 && i < _userspaceLaserHitDistance.Length ? _userspaceLaserHitDistance[i] : float.PositiveInfinity;
     }
 
-    // True when the dash owns the pointer outright, for every hand: the desktop case, where the one
-    // mouse cursor drives the dash and the in-world tools have nothing left to point with. In VR each
-    // hand is arbitrated on its own through IsUserspaceLaserActive(side) inside the lasers, so this
-    // stays false there and the hand tools keep running. -xlinka
     public bool IsAnyUserspaceLaserActive => !IsVRActive && (_userspaceLaserActive[1] || _userspaceLaserActive[2]);
 
-    // Desktop camera projection info (vertical FOV in degrees, viewport aspect,
-    // world-space camera pose), pushed alongside the cursor ray. The dash uses
-    // it to fit its projected surface to the window. The camera looks along its
-    // local -Z.
     public float DesktopCameraFovY { get; private set; } = 70f;
     public float DesktopViewportAspect { get; private set; } = 16f / 9f;
     public float3 DesktopCameraPosition { get; private set; }
@@ -288,29 +255,24 @@ public class InputInterface : IDisposable
         DesktopCameraPoseValid = true;
     }
 
-    // True when the desktop camera is off the local user's head: driven by an OVERRIDE (3rd-person / free-cam)
-    // or still fading back onto the head after one. The dashboard uses this to decide whether it may lock to
-    // the live head pose (no override -> exact, zero-lag screen lock) or must fall back to the sampled camera
-    // pose. -xlinka
     public bool DesktopCameraHasOverride { get; private set; }
 
     public void SetDesktopCameraOverride(bool hasOverride) => DesktopCameraHasOverride = hasOverride;
 
-    // True while the desktop view is flown by a camera of its own (third-person orbit, free-cam, or on its
-    // way back to the head after one) instead of riding the local head. Anything that aims with the view has
-    // to come off the CAMERA in that state: the head is the avatar's simulated head there, which follows the
-    // orbit only under neck rules and holds still in free cam. -xlinka
+    // aim off the CAMERA while true, head is the avatars simulated head, neck-limited in orbit, still in free cam -xlinka
     public bool DesktopExternalCameraAim => !IsVRActive && DesktopCameraHasOverride && DesktopCameraPoseValid;
 
-    // The desktop view is squared on a panel and points with the free cursor, as the dash does: the arrow is the
-    // pointer there, and a beam drawn from the hand behind the view would only cut across the panel.
+    // desktop view squared on a panel, points with the free cursor like the dash
+    // no hand beam, it would cut across the panel from behind the view
     public bool DesktopViewOnPanel { get; set; }
 
-    // The free camera measures a carry from its lens instead of from the avatar's hand. -xlinka
+    // metres from the lens to that panels plane while it is focused, things spawned meanwhile land on it -xlinka
+    public float DesktopViewPanelDistance { get; set; }
+
+    // free camera measures carry distance from its lens, not the avatar's hand -xlinka
     public bool DesktopFreeCamera { get; set; }
 
-    // World-space aim ray through a point on the desktop view, built from the camera pose + projection the
-    // platform pushes each frame - so it follows whichever camera is actually rendering.
+    // built from the camera pose + projection the platform pushes each frame, follows whichever camera is rendering
     public bool TryGetDesktopViewRay(in float2 viewCoord, out float3 origin, out float3 direction)
     {
         origin = DesktopCameraPosition;
@@ -318,8 +280,8 @@ public class InputInterface : IDisposable
         if (!DesktopCameraPoseValid)
             return false;
 
-        // Camera looks along its local -Z, so the image plane sits one unit down -Z and the half-extents are
-        // the FOV tangent (vertical) and that times the aspect (horizontal).
+        // camera looks down local -Z, image plane at z = -1
+        // half extents = tan(fov/2) vertical, times aspect horizontal
         float tanHalfFov = MathF.Tan(DesktopCameraFovY * 0.5f * (MathF.PI / 180f));
         var local = new float3(
             viewCoord.x * tanHalfFov * DesktopViewportAspect,
@@ -338,10 +300,8 @@ public class InputInterface : IDisposable
     public float3 GlobalTrackingOffset { get; set; } = float3.Zero;
     public float3 CustomTrackingOffset { get; set; } = float3.Zero;
 
-    // The window and screen sizes, as the platform layer reports them.
     public DisplayMetrics Display { get; } = new DisplayMetrics();
 
-    // The VR driver whose runtime is running, for what it says about the hardware; null without VR.
     public IVRDriver? ActiveVRDriver => _vrDrivers.FirstOrDefault(d => d.IsVRActive);
 
     private IKeyboardDriver _keyboardDriver = null!;
@@ -354,15 +314,10 @@ public class InputInterface : IDisposable
 
     public bool IsVRActive => _vrDrivers.Any(d => d.IsVRActive);
 
-    // Whether the headset has the XR session's focus, which a runtime takes away when the headset comes off
-    // or its own menu covers the view. Reported by whatever runs the XR session; a runtime that never says
-    // counts as on.
     public bool IsHeadsetFocused { get; private set; } = true;
 
     public void ReportHeadsetFocus(bool focused) => IsHeadsetFocused = focused;
 
-    // Whether our own window holds the desktop's keyboard focus. Reported by the platform layer; one that
-    // never says counts as focused, the safe answer for anything that types into other windows.
     public bool IsWindowFocused { get; private set; } = true;
 
     public void ReportWindowFocus(bool focused) => IsWindowFocused = focused;
@@ -373,19 +328,26 @@ public class InputInterface : IDisposable
         {
             if (_vrDrivers.Any(d => d.IsVRActive))
                 return HeadOutputDevice.VR;
-            return HeadOutputDevice.Screen;  // Desktop mode
+            return HeadOutputDevice.Screen;
         }
     }
 
-    // Bind devices to the focused user's tracking origin, including the equipped avatar's view offset.
-    // The root moves during the frame (turn, walk, teleport) and every world-space device pose
-    // read after that has to come out of where the rig actually is, not where it was at the frame boundary.
-    // Still called at the frame edges so a world switch re-points it. -xlinka
     public bool SyncTrackingSpaceToFocusedLocalUser()
     {
-        UserRoot root = _engine?.WorldManager?.FocusedWorld?.LocalUser?.Root!;
+        var user = _engine?.WorldManager?.FocusedWorld?.LocalUser;
+        UserRoot root = user?.Root!;
         if (root == null || root.IsDestroyed || root.Slot == null)
+        {
+            // a focused user with no body has the headset origin and the dash on the world origin so the hands go there
+            // too. left on the dead roots last pose every dash beam leaves from wherever that body was, far ones and all
+            if (user != null)
+            {
+                GlobalTrackingSpace.Position = float3.Zero;
+                GlobalTrackingSpace.Rotation = floatQ.Identity;
+                GlobalTrackingSpace.Scale = 1f;
+            }
             return false;
+        }
 
         var space = root.TrackingSpaceSlot;
         if (!ReferenceEquals(GlobalTrackingSpace.Space, space))
@@ -414,8 +376,8 @@ public class InputInterface : IDisposable
         HeadDevice = new HeadDevice();
         MouthDevice = new MouthDevice();
 
-        // The gamepad device exists from the start. A pad plugged in mid-session flips IsConnected
-        // and its bindings come alive; nothing has to be built or rebound at that moment.
+        // pad device exists from the start. plugging one in mid-session flips IsConnected and its bindings go live,
+        // nothing rebuilt or rebound
         Gamepad = new Gamepad();
         RegisterInputDevice(Gamepad, "Gamepad");
 
@@ -461,10 +423,7 @@ public class InputInterface : IDisposable
         return _bodyNodes[index];
     }
 
-    // Only the placeholders get zeroed here. A driver's device says what its driver last wrote, and a
-    // node whose device stopped tracking falls back to its placeholder instead of holding a dead
-    // reference: zeroing whatever sat in the table used to switch every finger and palm device off one
-    // frame after it was assigned, so no finger ever read as tracking past its first frame. -xlinka
+    // zero placeholders only, zeroing a drivers device turns every finger and palm off a frame after assignment -xlinka
     private void UpdateBodyNodeAssignments()
     {
         for (int index = 1; index < _bodyNodes.Length; index++)
@@ -477,7 +436,7 @@ public class InputInterface : IDisposable
             }
 
             var current = _bodyNodes[index];
-            // A remapped or disabled puck that is still tracking must not keep the node it left.
+            // a remapped or disabled puck that's still tracking must not keep its old node
             if (!ReferenceEquals(current, placeholder) &&
                 (current == null || !current.IsDeviceActive || !current.IsTracking
                  || (int)current.CorrespondingBodyNode != index))
@@ -586,7 +545,7 @@ public class InputInterface : IDisposable
         }
     }
 
-    // Still registered? Only asked under the lock once a removal has happened since the caller looked.
+    // under the lock only once a removal has happened since the caller's check
     private bool StillRegistered(IInputUpdateReceiver receiver, int removalsSeen)
     {
         if (System.Threading.Volatile.Read(ref _receiverRemovals) == removalsSeen)
@@ -637,7 +596,7 @@ public class InputInterface : IDisposable
         Logger.Debug("InputInterface: Mouse driver registered");
     }
 
-    // Optional: with no driver the Gamepad device never connects and every pad binding stays inert.
+    // optional. without a driver the Gamepad never connects and pad bindings stay inert
     public void RegisterGamepadDriver(IGamepadDriver gamepadDriver)
     {
         if (_gamepadDriver != null)
@@ -649,9 +608,6 @@ public class InputInterface : IDisposable
 
     public IGamepadDriver GetGamepadDriver() => _gamepadDriver;
 
-    // Raised after a device is registered and initialized. A tracker arriving is the case this exists
-    // for: its saved mapping lives in local settings, so something has to put the two together at the
-    // moment the hardware shows up rather than only when somebody re-calibrates. -xlinka
     public event Action<IInputDevice>? InputDeviceAdded;
 
     public void RegisterInputDevice(IInputDevice device, string name)
@@ -662,9 +618,6 @@ public class InputInterface : IDisposable
 
         Logger.Debug($"InputInterface: Registered device '{name}' (index {deviceIndex})");
 
-        // A tracker without its saved mapping is a puck that has forgotten it is a foot. Applied here so
-        // it happens on EVERY connect, not just the one where the user happened to calibrate: the store
-        // keeps mappings for absent trackers precisely so this can re-apply them.
         if (device is ITracker tracker)
         {
             try
@@ -710,7 +663,7 @@ public class InputInterface : IDisposable
                 RegisterInputDevice(HeadDevice, "HeadDevice");
             }
 
-            // If the VR driver also implements IInputDriver, register it to create TrackedObjects
+            // VR drivers that are also input drivers create the TrackedObjects
             if (vrDriver is IInputDriver inputDriver)
             {
                 RegisterInputDriver(inputDriver);
@@ -735,14 +688,8 @@ public class InputInterface : IDisposable
         UpdateInputs((float)deltaTime);
     }
 
-    // Per-receiver cost, keyed by component type.
-    //
-    // Every IInputUpdateReceiver - the particle sim, cloth, dynamic bones, both IK solvers, the pose
-    // drivers - is dispatched from here and then QUEUED onto the world via RunSynchronously, which never
-    // runs inline. So all of it actually executes inside World.Update's synchronous drain, landing in the
-    // phase labelled "sync (transport poll, queued actions)". A world full of particles therefore showed
-    // up in the profiler as a networking cost, and nothing anywhere broke it down by type. That is the
-    // single biggest thing the frame profiler could not see. -xlinka
+    // per-receiver cost by component type. receivers get QUEUED via RunSynchronously, never inline, so work runs in
+    // World.Update's sync drain and shows as networking cost, ffs -xlinka
     private readonly Dictionary<Type, ReceiverCost> _receiverCosts = new();
     private readonly object _receiverCostLock = new();
 
@@ -774,9 +721,8 @@ public class InputInterface : IDisposable
         }
     }
 
-    // Zeroed when the callbacks are QUEUED and read after the world has drained them, which is the same
-    // frame: Engine.Update runs ProcessInput before WorldManager.Update. The buckets stay, so a profiled
-    // frame allocates nothing once every receiver type has been seen.
+    // zeroed when callbacks are QUEUED, read after the world drains the queue, same frame
+    // Engine.Update runs ProcessInput before WorldManager.Update
     private void ResetReceiverProfile()
     {
         lock (_receiverCostLock)
@@ -840,30 +786,30 @@ public class InputInterface : IDisposable
             _gamepadDriver.UpdateGamepad(Gamepad, deltaTime);
         }
 
-        // Grip and trigger hysteresis, the trigger's deep edges and the menu charge step here, once,
-        // after every driver has written raw values for the frame. The VR driver is registered on two
-        // interfaces and writes twice a frame, so the edges cannot live in it. -xlinka
+        // grip/trigger hysteresis, deep trigger edges and menu charge step here once, after every driver wrote raw
+        // values
+        // VR driver is registered on two interfaces and writes twice a frame ffs, so the edges cant live in it -xlinka
         LeftController?.Advance(deltaTime, RightController);
         RightController?.Advance(deltaTime, LeftController);
 
         UpdateBodyNodeAssignments();
 
-        // Actions resolve AFTER every device has this frame's hardware and BEFORE anything reads
-        // them, so a receiver and a component update in the same frame agree on what was pressed.
+        // actions resolve AFTER devices have this frames hardware, BEFORE any read, receivers and components match
         UpdateActionGates();
         Actions?.Evaluate(deltaTime);
         Lumora.Core.Components.Interaction.DesktopAutoscroll.Step(this, deltaTime);
         StepPadLook(deltaTime);
         RespawnOnKey();
+        Management.WorldKeys.Step(Actions);
+        Audio.MicTalk.Step(Actions);
 
-        // Call BeforeInputUpdate on all receivers (TrackedDevicePositioner updates slots here)
+        // TrackedDevicePositioner updates slots in the before pass
         DispatchInputReceivers(before: true);
 
         DispatchInputReceivers(before: false);
     }
 
-    // The respawn key asks for the same fresh body the session screen's button does, in the world in focus. It
-    // lives here and not on the body because a broken body is exactly when it is wanted. -xlinka
+    // lives here not on the body, a broken body is when the respawn key is needed -xlinka
     private void RespawnOnKey()
     {
         if (Actions?.Locomotion.Respawn.Pressed != true)
@@ -874,23 +820,12 @@ public class InputInterface : IDisposable
         world.RunSynchronously(world.RequestLocalRespawn);
     }
 
-    // Decide which action sets are live this frame.
-    // The dashboard asserting the menu set is the whole of "the dash stops you walking": locomotion
-    // sits below it in priority, so it stops evaluating and every module underneath reads a resting
-    // stick without knowing a panel is up.
-    //
-    // The per-user suppression requesters (free-cam, a tool holding the cursor, the radial menu)
-    // stay where they are rather than becoming gates. They are finer-grained than a whole set -
-    // the radial menu freezes MOUSE LOOK but deliberately leaves walking alive - and folding them
-    // in here would flatten that distinction. -xlinka
     private void UpdateActionGates()
     {
         var actions = Actions;
         if (actions == null)
             return;
 
-        // A focused text field owns the keyboard outright, and so does a field in an app out in the room.
-        // Only the keyboard: a controller still works while somebody types.
         actions.TextFocusHeld = Helio.UI.TextInput.Focused != null || Lumora.Core.Components.UI.DashWindowPanel.TakesKeys
             || Lumora.Core.Components.UI.UserspaceDashboard.LocalInstance?.KeyScreen is Lumora.Core.Components.UI.IDashboardKeyInput { HasFieldFocus: true };
 
@@ -921,8 +856,7 @@ public class InputInterface : IDisposable
     {
         try
         {
-            // A saved override moved on to this map's keys goes back to the store at once, so the old one
-            // is read once and never again.
+            // an override migrated to this map's keys is saved back right away, the old form is only read once
             if (InputBindingStore.Apply(Actions, Settings.ReadValue<string>(InputBindingStore.SettingsKey, string.Empty)))
                 SaveBindingOverrides();
         }
@@ -932,9 +866,8 @@ public class InputInterface : IDisposable
         }
     }
 
-    // The store's bindings again from scratch, for when the stored overrides were replaced underneath the
-    // map (a settings file brought back in). Stock first, so an action the new set leaves alone is not left
-    // holding the old override.
+    // for when the stored overrides got replaced under the map, settings file restored
+    // reset to stock first so an action the new set doesnt touch drops the old override
     public void ReloadBindingOverrides()
     {
         if (Actions == null)
@@ -943,10 +876,7 @@ public class InputInterface : IDisposable
         LoadBindingOverrides();
     }
 
-    // Write the current bindings to disk now.
-    // Bindings save on change rather than on exit like the rest of the settings. A rebind you cannot
-    // undo because you rebound the key that reaches the menu is a trap, and "preview until you quit"
-    // is the wrong model for the thing you press to quit. -xlinka
+    // saved on change not on exit like other settings, a rebind of the menu key is a trap with no preview till quit -xlinka
     public void SaveBindingOverrides()
     {
         try
@@ -962,14 +892,8 @@ public class InputInterface : IDisposable
 
     private void DispatchInputReceivers(bool before)
     {
-        // Receivers can unregister or be destroyed as part of world teardown.
-        // Iterate a snapshot and prune stale world elements before invoking them.
-        //
-        // Dispatch in component update order, not registration order: device
-        // positioners (-1000000) must write body-node slots before pose nodes
-        // (-7500) consume them, and nested pose nodes rely on parent-before-
-        // child ordering (EnsureCorrectUpdateOrder) - registration order made
-        // both a matter of luck, costing a frame of lag per misordered link.
+        // snapshot, receivers can unregister or die in teardown. dispatch in update order not registration
+        // positioners at -1000000 write body-node slots before pose nodes at -7500, nested pose nodes parent-first
         var snapshot = _dispatching ? new List<IInputUpdateReceiver>() : _dispatchSnapshot;
         bool outermost = !_dispatching;
         _dispatching = true;
@@ -1040,12 +964,8 @@ public class InputInterface : IDisposable
         return false;
     }
 
-    // The engine sampling local hardware to pose the LOCAL user's OWN avatar/body is engine maintenance,
-    // not a permission-gated edit - a user always controls their own body. On a freshly-joined client the
-    // user's allocation + UserRoot ownership isn't wired the instant the body is built during state
-    // replay, so without this the own-body writes (Head/hand transforms, body-node slots) get denied
-    // every single frame and flood the log. Bypass perms for the duration of the local input callback;
-    // remote users' bodies arrive over the network and are validated separately on the host. -xlinka
+    // own-body writes bypass perms, allocation and UserRoot ownership arent wired yet during state replay, else
+    // denied every frame, flooding the log. remote bodies are validated separately on the host -xlinka
     private void InvokeNow(IInputUpdateReceiver receiver, bool before)
     {
         var permissions = (receiver as IWorldElement)?.World?.DataModelPermissions;
@@ -1083,9 +1003,8 @@ public class InputInterface : IDisposable
 
     private void InvokeInputReceiver(IInputUpdateReceiver receiver, bool before)
     {
-        // World components modify Sync state in these callbacks.
-        // Route through world sync queue while running so writes happen under the world's
-        // implementer lock, avoiding cross-thread lock violations.
+        // these callbacks write Sync state, so queue them on the world's sync queue
+        // writes then run under the world's implementer lock, no cross-thread lock violations
         if (receiver is IWorldElement worldElement &&
             worldElement.World != null &&
             !worldElement.World.IsDisposed &&
@@ -1101,7 +1020,7 @@ public class InputInterface : IDisposable
                     batch = new ReceiverBatch(this, world, before);
                     batches[world] = batch;
                 }
-                // Still waiting from an earlier frame: it runs once, with what it already holds.
+                // still queued from an earlier frame, it runs once with what it holds
                 if (batch.Queued)
                     return;
                 if (!batch.Filled)
@@ -1118,11 +1037,7 @@ public class InputInterface : IDisposable
         InvokeNow(receiver, before);
     }
 
-    // One queued call per world and phase, running that world's receivers in update order under one
-    // permission bypass. A world that updates less often than input runs, a background world at 10 Hz,
-    // otherwise had every frame's call waiting and ran them all in one update: a soft body in a world nobody
-    // was in stepped eleven times at once, and two open Scratch Spaces halved the frame rate. A closure per
-    // receiver per phase was also three allocations each, sixty-odd a frame in an ordinary world. -xlinka
+    // one call per world and phase, a background world at 10 Hz would run every backed-up call in one update -xlinka
     private sealed class ReceiverBatch
     {
         public readonly InputInterface Owner;
@@ -1172,7 +1087,7 @@ public class InputInterface : IDisposable
         _queueing.Clear();
     }
 
-    // A world torn down with its batch still queued never drains it.
+    // a world disposed with its batch still queued never drains it
     private void DropGoneWorlds(Dictionary<World, ReceiverBatch> batches)
     {
         foreach (var world in batches.Keys)
@@ -1187,7 +1102,7 @@ public class InputInterface : IDisposable
 
     private void RunBatch(ReceiverBatch batch)
     {
-        // Swapped out under the lock, so the next dispatch fills a list nothing is reading.
+        // swapped under the lock, the next dispatch fills a list nothing reads
         int removals;
         lock (_pendingLock)
         {
@@ -1203,8 +1118,8 @@ public class InputInterface : IDisposable
             using var bypass = batch.World.DataModelPermissions?.EnterSystemBypass();
             foreach (var receiver in batch.Running)
             {
-                // Unregistering during an earlier callback also cancels the rest of this batch. Never
-                // hold the registry lock while executing world code.
+                // unregistering in an earlier callback cancels the rest of this batch
+                // never hold the registry lock while running world code
                 if (!StillRegistered(receiver, removals) || ShouldPruneInputReceiver(receiver))
                     continue;
                 InvokeCallback(receiver, batch.Before);
@@ -1216,7 +1131,7 @@ public class InputInterface : IDisposable
         }
     }
 
-    // A receiver going away is left out of any batch that has not started running.
+    // removed receivers drop out of batches that haven't started
     private void ForgetPending(IInputUpdateReceiver receiver)
     {
         lock (_pendingLock)
@@ -1310,13 +1225,16 @@ public class InputInterface : IDisposable
         _mouseDriver = null!;
         _gamepadDriver = null!;
         ClipboardText = null;
+        ClipboardImage = null;
         FileDialogs = null;
         ViewColorSampler = null;
         ViewCapture = null;
+        Browser = null;
         Actions = null!;
         Mouse = null!;
         Keyboard = null!;
         Gamepad = null!;
+        Peripherals.Clear();
         LeftController = null!;
         RightController = null!;
         HeadDevice = null!;

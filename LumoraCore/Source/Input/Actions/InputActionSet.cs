@@ -5,38 +5,34 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Input.Actions;
 
-// A named group of actions that turn on and off together, and can shut out lower-priority groups
-// while it is live.
-//
-// This is what replaces the scatter of "is the dash open / is something suppressing input" checks
-// that used to sit inside every module. The dash opening raises one set; every set below it stops
-// evaluating, and the modules underneath simply read zero without knowing why.
-//
-// Interaction deliberately sits ABOVE the menu in priority. The dashboard is pointed at with the
-// same laser the world is, so blocking interaction while the menu is up would make the menu
-// unclickable. -xlinka
 public sealed class InputActionSet
 {
-    // First half of every action path and persistence key.
+    // first half of every action path and persistence key
     public string Name { get; }
 
     public string Label { get; }
 
-    // Higher evaluates first and can block everything below it.
+    // higher wins, a control it holds or takes reads untouched in every set below it
     public int Priority { get; }
 
     public Chirality Side { get; }
 
-    // When true, this set being live gates off every set with a lower priority.
+    // while asserting it takes the controls its own actions are bound to from every lower set, nothing else
+    // a whole lower set going dark would stop the body dead every time a menu opens -xlinka
     public bool BlocksLower { get; }
 
-    // Static enable, owned by whoever configured the map.
+    // whole devices it takes from every lower set while asserting
+    public IReadOnlyList<InputDeviceKind> TakesDevices { get; }
+
+    // sits over the menu for its other controls but a key that types still goes to the open dash's search
+    public bool TypingKeysYieldToMenu { get; internal set; }
+
     public bool Enabled { get; set; } = true;
 
-    // Per-frame gate, recomputed by the evaluator before every pass.
+    // recomputed by the evaluator before every pass
     public bool GateOpen { get; internal set; } = true;
 
-    // Raised by a set owner while its feature is on screen; drives BlocksLower.
+    // set by the owner while its feature is on screen, drives BlocksLower
     public bool Asserting { get; set; }
 
     public bool IsLive => Enabled && GateOpen;
@@ -44,13 +40,14 @@ public sealed class InputActionSet
     private readonly List<InputAction> _actions = new();
     public IReadOnlyList<InputAction> Actions => _actions;
 
-    public InputActionSet(string name, string label, int priority, Chirality side, bool blocksLower)
+    public InputActionSet(string name, string label, int priority, Chirality side, bool blocksLower, params InputDeviceKind[] takesDevices)
     {
         Name = name;
         Label = label;
         Priority = priority;
         Side = side;
         BlocksLower = blocksLower;
+        TakesDevices = takesDevices ?? System.Array.Empty<InputDeviceKind>();
     }
 
     public T Add<T>(T action) where T : InputAction
@@ -70,8 +67,7 @@ public sealed class InputActionSet
         return null;
     }
 
-    // Analog overlaps are legal on purpose (the wheel means several things at once depending on what
-    // you are holding), so only digital collisions are reported.
+    // analog overlaps are fine on purpose, the wheel means different things by whats held, only digital collisions count
     public List<InputAction> FindConflicts(InputAction action, in ControlRef control)
     {
         var conflicts = new List<InputAction>();

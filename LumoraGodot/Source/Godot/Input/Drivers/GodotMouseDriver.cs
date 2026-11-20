@@ -35,51 +35,36 @@ public class GodotMouseDriver : IMouseDriver, IInputDriver
     private double _lastFrameTime = 0;
     private const float LookReferenceHeight = 1080f;
 
-    // Accumulated motion - only cleared when consumed
+    // Accumulated motion, only cleared when consumed
     private Vector2 _pendingMotion = Vector2.Zero;
     private global::Godot.Input.MouseModeEnum _lastAppliedMouseMode = global::Godot.Input.MouseModeEnum.Visible;
 
-    // WHEN THE GAME MAY TAKE THE MOUSE.
-    //
-    // Setting the captured mode clips the cursor to our window and warps it to the middle whether or not the
-    // window has focus, and the platform takes it again by itself the moment focus returns. So a world
-    // finishing its load while the player sat in another app dragged their cursor back into the game, and a
-    // click on our title bar captured before the drag could start, so the window could not be moved off.
-    // Now an unfocused window never holds the mouse, and once focus has been away (or at startup) the game
-    // waits for a click inside its own view before taking it again. That click is swallowed so it does not
-    // grab or press whatever the cursor was over. -xlinka
-    //
-    // Under gamescope (a Deck's game mode) none of that applies: the window is the whole screen, there is no title
-    // bar, nothing else to click on, and Steam's right trackpad is the mouse. Waiting there left the trackpad dead
-    // until it was clicked, so a gamescope window takes the mouse at once and counts as focused while it is up.
-    // A pad pressed in a focused window is somebody playing too, and takes it the same way. -xlinka
+    // captured mode can warp an unfocused cursor, release it on focus loss - xlinka
+    // wait for and swallow the first click after startup or refocus - xlinka
+    // focused gamescope and pad input capture immediately so the trackpad stays usable - xlinka
     private bool _waitForClick = !Lumora.Core.SteamDeckPlatform.IsGamescope;
     private bool _swallowClick;
     private bool _anyButtonBefore;
 
-    // A finger on a Deck's screen arrives as the pointer jumping to the touch and the button going down in the
-    // same frame, and the dash ray the press is resolved along is the one the platform pushed last frame, at the
-    // old spot. Over the dash a press that lands away from where the pointer was is held back one frame so the
-    // ray gets there first; one released inside that frame still clicks. -xlinka
+    // touch jumps the pointer and presses in one frame but the dash ray is last frames so hold the press one frame
+    // a release inside that frame still clicks -xlinka
     private const float TouchJumpPixels = 16f;
     private Vector2 _pointerAt;
     private Vector2 _pointerAtFrameStart;
     private bool _deferPress;
     private int _deferredPressFrames;
 
-    // Reject impossible deltas from recapture/focus glitches while preserving normal fast flicks.
-    // Threshold is in pixels (before normalization).
+    // reject impossible deltas from recapture/focus glitches, normal fast flicks still pass. pixels, before normalization
     private const float MaxReasonableMotionPerFrame = 2500f;
     private const float MaxReasonableMotionSq = MaxReasonableMotionPerFrame * MaxReasonableMotionPerFrame;
 
-    // Smoothing factor is read from InterfaceSettings.MouseSmoothing each frame so
-    // the settings slider takes effect immediately. 0 = raw input (recommended at
-    // high refresh rates).
+    // smoothing is read from InterfaceSettings.MouseSmoothing every frame so the slider applies live. 0 = raw, best
+    // at high refresh rates
     private float2 _smoothedDelta = float2.Zero;
 
     public GodotMouseDriver()
     {
-        // Favor lower-latency raw events; we explicitly accumulate in HandleInputEvent.
+        // raw events for lower latency, HandleInputEvent does the accumulating
         global::Godot.Input.UseAccumulatedInput = false;
     }
 
@@ -96,7 +81,8 @@ public class GodotMouseDriver : IMouseDriver, IInputDriver
         _anyButtonBefore = anyButton;
         if (!focused)
             _waitForClick = true;
-        else if (_waitForClick && PadInUse())
+        // touch has no cursor to capture, waiting for a click that never comes leaves a phone's view dead
+        else if (_waitForClick && (TouchEnabled || PadInUse()))
             _waitForClick = false;
 
         bool captureWanted = Lumora.Core.Components.UserInputState.FocusedMouseCaptureRequested;
@@ -106,16 +92,14 @@ public class GodotMouseDriver : IMouseDriver, IInputDriver
         {
             desiredMouseMode = global::Godot.Input.MouseModeEnum.Visible;
         }
-        // Dashboard takes priority - hide system cursor but allow mouse movement (we use custom cursor)
+        // dash first, hide the system cursor but keep motion, we draw our own cursor
         else if (DashboardToggle.IsDashboardVisible)
         {
             desiredMouseMode = global::Godot.Input.MouseModeEnum.Hidden;
-            // Someone using the open dash in a focused window is already here, so closing it is the way back
-            // in and takes the mouse at once, with no extra click.
             _waitForClick = false;
         }
-        // Something points with the cursor (an open context menu, a camera that points with it): the arrow is
-        // shown and stays where it is put, and a click with it is meant for the view, as on the dash.
+        // something points with the cursor like an open context menu or a pointing camera, so cursor visible, stays
+        // where put, clicks go to the view like on the dash
         else if (cursorFree)
         {
             desiredMouseMode = global::Godot.Input.MouseModeEnum.Visible;
@@ -142,13 +126,13 @@ public class GodotMouseDriver : IMouseDriver, IInputDriver
 
         if (_lastAppliedMouseMode != desiredMouseMode)
         {
-            // Drop stale motion on capture/visibility transitions to avoid one-frame jumps.
+            // drop stale motion on capture/visibility changes or it jumps for a frame
             _pendingMotion = Vector2.Zero;
             _smoothedDelta = float2.Zero;
             _lastAppliedMouseMode = desiredMouseMode;
         }
 
-        // Calculate delta time manually since we can't access Engine's delta
+        // own delta time, no access to Engine's delta here
         double currentTime = Time.GetTicksMsec() / 1000.0;
         float deltaTime = _lastFrameTime > 0 ? (float)(currentTime - _lastFrameTime) : 0.016f;
         _lastFrameTime = currentTime;
@@ -182,12 +166,12 @@ public class GodotMouseDriver : IMouseDriver, IInputDriver
         mouse.DesktopPosition.UpdateValue(position, deltaTime);
         mouse.Position.UpdateValue(position, deltaTime);
 
-        // Pull raw motion gathered from _Input (in pixels).
+        // raw motion from _Input, pixels
         Vector2 motion = _pendingMotion + (TouchEnabled ? _touchMotion : Vector2.Zero);
         _pendingMotion = Vector2.Zero;
         _touchMotion = Vector2.Zero;
 
-        // Clamp impossible spikes (alt-tab, recapture glitches)
+        // clamp impossible spikes from alt-tab and recapture glitches
         if (motion.LengthSquared() > MaxReasonableMotionSq)
         {
             motion = motion.Normalized() * MaxReasonableMotionPerFrame;
@@ -208,7 +192,7 @@ public class GodotMouseDriver : IMouseDriver, IInputDriver
             _smoothedDelta = normalizedDelta;
         }
 
-        // A free cursor moving over the window, or one waiting for its click back in, turns nothing.
+        // a free cursor, or one waiting for its click back in, doesn't turn the view
         float2 delta = DashboardToggle.IsDashboardVisible || withheld ? float2.Zero : _smoothedDelta;
 
         mouse.DirectDelta.UpdateValue(delta, deltaTime);
@@ -217,13 +201,13 @@ public class GodotMouseDriver : IMouseDriver, IInputDriver
         _pendingScrollDelta = 0f;
         mouse.ScrollWheelDelta.UpdateValue(scrollDelta, deltaTime);
 
-        // Tilting the wheel, or a sideways trackpad swipe: right is positive.
+        // wheel tilt or sideways trackpad swipe, right is positive
         float horizontalDelta = _pendingHorizontalScrollDelta;
         _pendingHorizontalScrollDelta = 0f;
         mouse.HorizontalScrollDelta.UpdateValue(horizontalDelta, deltaTime);
     }
 
-    // Fed from _Input; UpdateMouse drains what piles up here.
+    // fed from _Input, UpdateMouse drains it
     public void HandleInputEvent(InputEvent @event)
     {
         if (@event is InputEventMouseMotion mouseMotion)
@@ -259,7 +243,7 @@ public class GodotMouseDriver : IMouseDriver, IInputDriver
         }
     }
 
-    // Any button down or a stick pushed on the pad, last frame's reading (the pad driver runs after this one).
+    // any pad button down or stick pushed, last frame's reading since the pad driver runs after this one
     private static bool PadInUse()
     {
         var pad = Lumora.Core.Engine.Current?.InputInterface?.Gamepad;
@@ -277,12 +261,11 @@ public class GodotMouseDriver : IMouseDriver, IInputDriver
 
     public void RegisterInputs(InputInterface inputInterface)
     {
-        // Mouse driver doesn't need to register additional inputs
-        // Mouse device is created by InputInterface
+        // mouse device is created by InputInterface
     }
 
     public void UpdateInputs(float deltaTime)
     {
-        // Update mouse via UpdateMouse() called by InputInterface
+        // InputInterface calls UpdateMouse() instead
     }
 }

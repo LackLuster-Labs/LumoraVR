@@ -12,27 +12,8 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot.Input.Drivers;
 
-// The SRanipal native surface: HTC's eye and lip tracking runtime, as used by the Vive Pro Eye and
-// the Vive Facial Tracker.
-//
-// Every struct below mirrors the C++ layout field for field. Getting a layout wrong here does not
-// crash, it hands back plausible-looking garbage, so the shapes are copied from the shipped SDK
-// headers rather than reconstructed, and SRanipalLayout has a size assertion for each one.
-//
-// TWO DELIBERATE DIFFERENCES FROM THE SDK'S OWN BINDINGS, both correctness rather than taste:
-//
-// Every `bool` is a `byte` here. C# marshals a struct `bool` as a four-byte Win32 BOOL, while a C++
-// `bool` is one byte; the offsets still line up because the following field is four-byte aligned and
-// the padding absorbs it, but the VALUE is then read out of three bytes of padding the native side
-// never promised to zero. A byte reads the one byte that means something. The same applies to the
-// `IsViveProEye` return, where the x64 ABI only defines AL: UnmanagedType.U1 reads AL and nothing
-// else, where the default four-byte BOOL reads three bytes of undefined register.
-//
-// No managed arrays. The SDK declares the tracking-improvement list and the 60 lip weights as
-// [MarshalAs(ByValArray)] fields, which makes the whole struct non-blittable and costs a full
-// marshal-and-allocate on every single call. These are polled at headset frame rate for the length
-// of a session. Fixed inline storage keeps both structs blittable, so the call is a pin and a
-// pointer. -xlinka
+// byte bools and U1 returns match the native ABI, IsViveProEye only defines AL on x64 - xlinka
+// keep structs blittable to avoid headset-rate marshaling allocations, SRanipalLayout checks sizes - xlinka
 internal static class SRanipalNative
 {
     private const string Library = "SRanipal";
@@ -89,8 +70,7 @@ internal static class SRanipalNative
         NotSupportEyeTracking = 1038,
     }
 
-    // Which fields of a SingleEyeData the runtime is standing behind this frame. Bit indices, not a
-    // mask: the accessor shifts.
+    // which SingleEyeData fields are valid this frame. bit indices, not a mask, the accessor shifts
     public enum EyeValidity : int
     {
         GazeOrigin = 0,
@@ -119,7 +99,7 @@ internal static class SRanipalNative
     public struct SingleEyeData
     {
         public ulong ValidityBitMask;
-        // Right-handed, millimetres, HMD-relative: +X left, +Y up, +Z forward.
+        // right-handed, mm, HMD-relative: +X left, +Y up, +Z forward
         public SRVector3 GazeOriginMm;
         public SRVector3 GazeDirectionNormalized;
         public float PupilDiameterMm;
@@ -141,8 +121,7 @@ internal static class SRanipalNative
         public float ConvergenceDistanceMm;
     }
 
-    // Hints the runtime raises when it wants the headset moved or recalibrated. Never read, but it
-    // sits between the eye data and the expression data and has to occupy the same 44 bytes.
+    // never read but it sits between the eye and expression data so it has to take the same 44 bytes
     [StructLayout(LayoutKind.Sequential)]
     public struct TrackingImprovements
     {
@@ -187,8 +166,7 @@ internal static class SRanipalNative
         public EyeExpression Expression;
     }
 
-    // 60 floats of which the first 37 are the LipShape_v2 weights; the rest is headroom the runtime
-    // reserves and always writes.
+    // 60 floats, the first 37 are the LipShape_v2 weights. the rest is headroom the runtime reserves and always writes
     public const int LipWeightCount = 60;
     public const int LipShapeCount = 37;
 
@@ -213,7 +191,7 @@ internal static class SRanipalNative
         public PredictionDataV2 Prediction;
     }
 
-    // Lip weight indices, from LipShape_v2. Only the ones that map onto a MouthShape are named.
+    // lip weight indices from LipShape_v2, only the ones that map onto a MouthShape are named
     public const int LipJawRight = 0;
     public const int LipJawLeft = 1;
     public const int LipJawForward = 2;
@@ -240,17 +218,18 @@ internal static class SRanipalNative
     public const int LipMouthUpperInside = 23;
     public const int LipMouthLowerInside = 24;
     public const int LipMouthLowerOverlay = 25;
+    // the SDK lists the tongue out of number order
     public const int LipTongueLongStep1 = 26;
-    public const int LipTongueLongStep2 = 27;
-    public const int LipTongueDown = 28;
+    public const int LipTongueLeft = 27;
+    public const int LipTongueRight = 28;
     public const int LipTongueUp = 29;
-    public const int LipTongueRight = 30;
-    public const int LipTongueLeft = 31;
-    public const int LipTongueRoll = 32;
-    public const int LipTongueUpLeft = 33;
-    public const int LipTongueUpRight = 34;
-    public const int LipTongueDownLeft = 35;
-    public const int LipTongueDownRight = 36;
+    public const int LipTongueDown = 30;
+    public const int LipTongueRoll = 31;
+    public const int LipTongueLongStep2 = 32;
+    public const int LipTongueUpRight = 33;
+    public const int LipTongueUpLeft = 34;
+    public const int LipTongueDownRight = 35;
+    public const int LipTongueDownLeft = 36;
 
     [DllImport(Library, EntryPoint = "Initial", ExactSpelling = true)]
     public static extern SRError Initial(int anipalType, IntPtr config);
@@ -271,14 +250,6 @@ internal static class SRanipalNative
     [DllImport(Library, EntryPoint = "IsUserNeedCalibration", ExactSpelling = true)]
     public static extern int IsUserNeedCalibration(ref byte need);
 
-    // Where the DLL comes from.
-    //
-    // An SRanipal.dll shipped beside the executable can be a different version from the runtime
-    // service on the machine. Nothing here is redistributed: the loader takes the DLL out of the
-    // SRanipal installation that is actually running, so the two always match, and a machine without
-    // SRanipal simply has no eye tracking rather than a stale DLL that cannot talk to anything. The
-    // default probe still runs first, so dropping a DLL next to the executable keeps working for anyone
-    // who wants that. -xlinka
     private static readonly string[] InstallRoots =
     {
         @"C:\Program Files\VIVE\SRanipal",
@@ -304,9 +275,6 @@ internal static class SRanipalNative
         }
     }
 
-    // The runtime executable the service launches. Its presence is what counts as "this machine has
-    // SRanipal", and it is a better question than "is a Vive Pro Eye plugged in right now", because
-    // the facial tracker is a separate USB device that needs the same runtime.
     public static string? FindRuntimeExecutable()
     {
         foreach (var root in EnumerateInstallRoots())
@@ -335,10 +303,6 @@ internal static class SRanipalNative
         }
     }
 
-    // Whether anything the runtime could track is plugged in: a present USB device under the vendor's
-    // id, or the eye tracker maker's. The eye cameras, the facial tracker and the headsets that carry
-    // them all enumerate under one of the two. Present devices only, so a tracker that was plugged in
-    // once last year does not count. -xlinka
     private static readonly string[] VendorUsbIds = { "VID_0BB4&", "VID_2104&" };
     private const int CmGetIdListFilterEnumerator = 0x00000001;
     private const int CmGetIdListFilterPresent = 0x00000100;
@@ -392,8 +356,8 @@ internal static class SRanipalNative
         }
         catch (Exception ex)
         {
-            // Another resolver already owns this assembly. The default probe still applies, so this
-            // is only a loss of the install-directory fallback.
+            // another resolver already owns this assembly. the default probe still applies, we only lose the
+            // install-dir fallback
             LumoraLogger.Warn($"SRanipal: could not install the library resolver ({ex.Message}); falling back to the default probe.");
         }
     }
@@ -424,8 +388,6 @@ internal static class SRanipalNative
         return IntPtr.Zero;
     }
 
-    // Whether the DLL can be found AND called at all. Latched, because the answer cannot change
-    // within a process and the failure path is an exception.
     public static bool IsLibraryUsable()
     {
         if (_probeState != 0)
@@ -454,7 +416,7 @@ internal static class SRanipalNative
         return _probeState == 1;
     }
 
-    // IsViveProEye without the exception surface, for the detection gate.
+    // IsViveProEye without the exceptions, for the detection gate
     public static bool SafeIsViveProEye()
     {
         if (!IsLibraryUsable())

@@ -6,27 +6,18 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Input.Actions;
 
-// Every action the local user has, the bindings behind them, and the once-per-frame pass that turns
-// hardware into action values.
-//
-// One of these belongs to the local user, owned by the InputInterface. It is a plain runtime object,
-// not a datamodel component: bindings are a property of the person sitting at the machine, not of
-// the world, and nothing about them should replicate or end up in a save.
-//
-// The pass runs BEFORE input receivers so anything reading an action inside an update sees this
-// frame's hardware, not last frame's. -xlinka
+// runs before input receivers, so an action read in an update sees this frame's hardware -xlinka
 public sealed class InputBindingMap
 {
-    // Bumped when the shipped defaults change shape enough that stored overrides are stale.
-    // 2: G opens the chat, and the backstep's keyboard key moved to B.
-    // 3: the pad column laid out for a pad alone on a screen (Look on the right stick, triggers are the hand).
-    // 4: ctrl and alt became the camera's chord keys, and the free camera sinks on C instead of ctrl.
-    public const int MapVersion = 4;
+    // bump when shipped defaults change enough that stored overrides go stale
+    public const int MapVersion = 6;
 
-    // Interaction sits ABOVE the menu: the dash is aimed at with the same laser the world is, so
-    // blocking interaction while the menu is up would leave the menu unclickable.
+    // interaction sits ABOVE the menu, the dash uses the same laser as the world so blocking interaction makes the
+    // menu unclickable
     private const int PriorityLocomotion = 0;
+    private const int PriorityTools = 50;
     private const int PriorityMenu = 100;
+    private const int PriorityVoice = 120;
     private const int PriorityEditing = 130;
     private const int PriorityCamera = 140;
     private const int PriorityInteraction = 150;
@@ -34,18 +25,26 @@ public sealed class InputBindingMap
     private readonly List<InputActionSet> _sets = new();
     private readonly Dictionary<string, InputAction> _actionsByPath = new(StringComparer.Ordinal);
 
-    // A control held for one set: every set below it reads that control as untouched. A hold lasts until
-    // the pass after the one it was taken in, so whoever wants it keeps it by asking every frame and it
-    // lapses on its own when they stop. The laser holds its stick while it rests on something the stick
-    // scrolls, which keeps turning and walking off that stick there. -xlinka
+    // every lower set reads a held control as untouched. hold lapses the pass after its taken, re-take every frame -xlinka
     private readonly Dictionary<ControlRef, (int Priority, long Pass)> _holds = new();
     private long _pass;
 
-    // Controls a chord is using this pass: its modifiers are down and so is its own control.
+    // controls held by a made chord this pass, modifiers and its own control down
     private readonly HashSet<ControlRef> _chordControls = new();
 
-    // Carrying hands reserve controls before locomotion actions are evaluated. World updates may
-    // run less often than input, so a live grab cannot rely on last update's one-pass hold.
+    // what asserting blocking sets take this pass, by the highest taker's priority. rebuilt every pass, gone the pass
+    // the owner stops asserting
+    private readonly Dictionary<ControlRef, int> _takenControls = new();
+    private readonly Dictionary<InputDeviceKind, int> _takenDevices = new();
+
+    // a press a set above took while it was down. digital actions below read it released until it comes up, or the
+    // B that shut the dash crouches and the Escape lets the mouse go a pass later. analog ones dont wait, W still
+    // walks the moment the dash closes -xlinka
+    private readonly Dictionary<ControlRef, int> _waitForUp = new();
+    private readonly List<ControlRef> _upAgain = new();
+
+    // carrying hands reserve controls before locomotion evaluates
+    // world updates can run slower than input, so a live grab can't rely on last update's one-pass hold
     internal event Action? BeforeEvaluate;
 
     private readonly KeyboardSource _keyboard;
@@ -60,30 +59,29 @@ public sealed class InputBindingMap
     public MenuActions Menu { get; }
     public CameraActions Camera { get; }
     public EditingActions Editing { get; }
+    public VoiceActions Voice { get; }
+    public ToolActions Tools { get; }
 
     public IReadOnlyList<InputActionSet> Sets => _sets;
 
-    // Raised while a focused text field is eating keystrokes.
+    // true while a focused text field eats keystrokes
     public bool TextFocusHeld
     {
         get => _keyboard.TextFocusHeld;
         set => _keyboard.TextFocusHeld = value;
     }
 
-    // For the controls screen's sanity readout.
+    // for the controls screen readout
     public ControlRef LastActivatedControl { get; private set; }
     public InputBinding? LastActivatedBinding { get; private set; }
 
-    // Whose names a hint on screen uses: the keyboard's or the pad's. It follows the last control pressed,
-    // with two exceptions on a Deck, where Steam turns the right trackpad into a mouse and its on-screen
-    // keyboard into key presses: a mouse button there never counts, and neither does a key that does not type
-    // (a back grip sending F5) or anything typed while Steam's keyboard is up. -xlinka
+    // Deck, Steam makes the right trackpad a mouse and its keyboard key presses ffs, a mouse button never counts
+    // neither does a key that doesnt type, back grip sending F5, or anything typed with Steam's keyboard up -xlinka
     public InputDeviceKind HintDevice { get; private set; } = SteamDeckPlatform.IsSteamDeck ? InputDeviceKind.Gamepad : InputDeviceKind.Keyboard;
 
-    // Raised by the platform while Steam's on-screen keyboard is showing.
     public bool SteamKeyboardShown { get; set; }
 
-    // False in headless or before init.
+    // false headless or before init
     public bool HasEvaluated { get; private set; }
 
     public InputBindingMap(InputInterface input)
@@ -95,8 +93,16 @@ public sealed class InputBindingMap
         _vrRight = new VRControllerSource(input, Chirality.Right);
 
         Locomotion = new LocomotionActions(CreateSet("Locomotion", "Locomotion", PriorityLocomotion, Chirality.None, blocksLower: false));
-        Menu = new MenuActions(CreateSet("Menu", "Menu", PriorityMenu, Chirality.None, blocksLower: true));
+        // the open dash types its search off the keyboard and scrolls off the wheel, so both are its while it's up
+        // the headset sticks and any pad control it has no use for still walk and turn -xlinka
+        Menu = new MenuActions(CreateSet("Menu", "Menu", PriorityMenu, Chirality.None, blocksLower: true,
+            InputDeviceKind.Keyboard, InputDeviceKind.Mouse));
+        // over the menu so mouse button 5 talks while browsing the dash, V and M still type into its search
+        Voice = new VoiceActions(CreateSet("Voice", "Voice", PriorityVoice, Chirality.None, blocksLower: false));
+        Voice.Set.TypingKeysYieldToMenu = true;
         Editing = new EditingActions(CreateSet("Editing", "Editing", PriorityEditing, Chirality.None, blocksLower: false));
+        // under the menu, the open dash keeps the number row for itself
+        Tools = new ToolActions(CreateSet("Tools", "Tools", PriorityTools, Chirality.None, blocksLower: false));
         Camera = new CameraActions(CreateSet("Camera", "Camera", PriorityCamera, Chirality.None, blocksLower: false));
         Left = new InteractionActions(CreateSet("Interaction.Left", "Left Hand", PriorityInteraction, Chirality.Left, blocksLower: false));
         Right = new InteractionActions(CreateSet("Interaction.Right", "Right Hand", PriorityInteraction, Chirality.Right, blocksLower: false));
@@ -105,9 +111,10 @@ public sealed class InputBindingMap
         InputBindingDefaults.Apply(this);
     }
 
-    private InputActionSet CreateSet(string name, string label, int priority, Chirality side, bool blocksLower)
+    private InputActionSet CreateSet(string name, string label, int priority, Chirality side, bool blocksLower,
+        params InputDeviceKind[] takesDevices)
     {
-        var set = new InputActionSet(name, label, priority, side, blocksLower);
+        var set = new InputActionSet(name, label, priority, side, blocksLower, takesDevices);
         _sets.Add(set);
         return set;
     }
@@ -122,7 +129,7 @@ public sealed class InputBindingMap
         }
     }
 
-    // Right is the fallback, which is where desktop input lands.
+    // right is the fallback, desktop input lands there
     public InteractionActions Interaction(Chirality side) => side == Chirality.Left ? Left : Right;
 
     public InputAction? Find(string path)
@@ -139,8 +146,8 @@ public sealed class InputBindingMap
 
     private readonly DigitalAction _heldProbe = new("HeldProbe", "Held Probe");
 
-    // Existing carries can outlive a modal input gate. Sample their bound controls without advancing
-    // the real action or allowing a new press through that gate. -xlinka
+    // carries can outlive a modal input gate. samples the bound controls without stepping the real action or letting
+    // a new press through -xlinka
     internal bool ReadHeldIgnoringGates(DigitalAction action)
     {
         _heldProbe.PressPoint = action.PressPoint;
@@ -154,7 +161,7 @@ public sealed class InputBindingMap
         return _heldProbe.Held;
     }
 
-    // Null when that hardware is not present.
+    // null when the hardware isn't there
     public IInputSource? Resolve(in ControlRef control) => control.Device switch
     {
         InputDeviceKind.Keyboard => _keyboard,
@@ -175,7 +182,7 @@ public sealed class InputBindingMap
 
     // GATING
 
-    // Called by the InputInterface just before evaluation, with the current suppression state.
+    // InputInterface calls this right before evaluation with the current suppression state
     public void SetGate(InputActionSet set, bool open)
     {
         if (set != null)
@@ -184,18 +191,17 @@ public sealed class InputBindingMap
 
     // EVALUATION
 
-    // Sets that are gated off get released rather than skipped, so a button held when the gate
-    // closed reports its release instead of staying stuck down forever.
+    // gated-off sets get released, not skipped, or a button held when the gate closed stays stuck down
     public void Evaluate(float deltaTime)
     {
         HasEvaluated = true;
         _pass++;
+        _vrLeft.Step();
+        _vrRight.Step();
         BeforeEvaluate?.Invoke();
 
-        // A chord owns its control while it is made, in every set: Ctrl+C must not also crouch, ctrl + click
-        // focusing a panel must not also press the button under the pointer, ctrl + wheel must not also
-        // scroll. A plain binding of that control reads it as untouched for the pass. -xlinka
-        // Indexed, not foreach: these are read-only list interfaces, and every action's enumerator was a box a frame.
+        // chord owns its control while made, in every set, a plain binding reads it as untouched for the pass
+        // indexed not foreach, read-only list interfaces, an enumerator per action boxes every frame
         _chordControls.Clear();
         foreach (var set in _sets)
         {
@@ -216,21 +222,14 @@ public sealed class InputBindingMap
             }
         }
 
-        // A set that asserts itself shuts out everything below it. That is the whole of "the menu
-        // blocks locomotion" - no flags passed down, no module checking whether a panel is up.
-        int blockBelow = int.MinValue;
-        foreach (var set in _sets)
-        {
-            if (set.BlocksLower && set.Enabled && set.Asserting && set.Priority > blockBelow)
-                blockBelow = set.Priority;
-        }
+        CollectTakes();
 
         bool capturing = UpdateCapture(deltaTime);
         HoldMenuButtonsWhileTyping();
 
         foreach (var set in _sets)
         {
-            bool live = set.IsLive && set.Priority >= blockBelow && !capturing;
+            bool live = set.IsLive && !capturing;
             var actions = set.Actions;
             for (int i = 0; i < actions.Count; i++)
             {
@@ -249,18 +248,17 @@ public sealed class InputBindingMap
         TrackLastActivated();
     }
 
-    // The pad's click on the dash is the desktop hand's primary, the same press the mouse makes there, so the
-    // dash's own rule about where a press may begin applies to it unchanged. The menu set evaluates before the
-    // hands, so the press lands this pass. Only while the dash is up: A is jump everywhere else.
+    // while the dash is open, pad A shares desktop primary press rules instead of jump.
+    // evaluate the menu set before hands so the press arrives in this pass - xlinka
     private void RelayDashClick()
     {
         if (Menu.Set.Asserting && Menu.Set.IsLive && Menu.Click.Held)
             Right.Primary.ExternalInput = true;
     }
 
-    // A text field on a screen takes the pad's click and back for itself (bring Steam's keyboard back, close
-    // the field), so walking a set below does not jump or crouch on the same press. Kept past the field
-    // closing until the buttons come up, or the B that closed it would crouch the moment it did.
+    // a screen text field holds the pads click and back, reopen Steam's keyboard, close the field, so sets below dont
+    // jump or crouch on it
+    // held past the field closing till the buttons come up, or the B that closed it crouches
     private bool _typingHold;
 
     private void HoldMenuButtonsWhileTyping()
@@ -297,6 +295,8 @@ public sealed class InputBindingMap
     private void EvaluateAction(InputAction action, float deltaTime)
     {
         action.Begin();
+        bool digital = action.Kind == InputActionKind.Digital;
+        int priority = action.Set.Priority;
         var bindings = action.Bindings;
         for (int i = 0; i < bindings.Count; i++)
         {
@@ -308,16 +308,92 @@ public sealed class InputBindingMap
                 continue;
             if (binding.Modifiers.Count == 0 && _chordControls.Count > 0 && _chordControls.Contains(binding.Control))
                 continue;
-            if (HeldAbove(binding.Control, action.Set.Priority))
+            if (TakenAbove(binding.Control, priority, out int taker))
+            {
+                if (digital && IsDown(binding.Control))
+                    Take(_waitForUp, binding.Control, taker);
+                continue;
+            }
+            if (action.Set.TypingKeysYieldToMenu && Menu.Set.Asserting && Menu.Set.IsLive && TypesIntoSearch(binding))
+            {
+                // waits for the key to come up past every set, or the M still down as the dash closes mutes
+                if (digital && IsDown(binding.Control))
+                    Take(_waitForUp, binding.Control, int.MaxValue);
+                continue;
+            }
+            if (HeldAbove(binding.Control, priority))
+                continue;
+            if (digital && _waitForUp.Count > 0 && _waitForUp.TryGetValue(binding.Control, out int waiter) && waiter > priority)
                 continue;
             action.Accumulate(binding, source);
         }
         action.Finish(deltaTime);
     }
 
-    // Something outside the map took this press for itself after the pass already read it: every action bound
-    // to the control reads released from here on, and stays released until the control comes up. Chords that
-    // use it count too, so a modifier held with it cannot leak the press through.
+    // TAKES
+
+    // an asserting blocking set takes its own bound controls and its devices from every set below it, the rest of
+    // the hardware still reaches them
+    private void CollectTakes()
+    {
+        _takenControls.Clear();
+        _takenDevices.Clear();
+        foreach (var set in _sets)
+        {
+            if (!set.BlocksLower || !set.IsLive || !set.Asserting)
+                continue;
+            var devices = set.TakesDevices;
+            for (int d = 0; d < devices.Count; d++)
+                Take(_takenDevices, devices[d], set.Priority);
+            var actions = set.Actions;
+            for (int a = 0; a < actions.Count; a++)
+            {
+                if (!actions[a].Enabled)
+                    continue;
+                var bindings = actions[a].Bindings;
+                for (int b = 0; b < bindings.Count; b++)
+                    Take(_takenControls, bindings[b].Control, set.Priority);
+            }
+        }
+
+        if (_waitForUp.Count == 0)
+            return;
+        _upAgain.Clear();
+        foreach (var pair in _waitForUp)
+        {
+            if (!IsDown(pair.Key))
+                _upAgain.Add(pair.Key);
+        }
+        for (int i = 0; i < _upAgain.Count; i++)
+            _waitForUp.Remove(_upAgain[i]);
+    }
+
+    private static void Take<T>(Dictionary<T, int> taken, T key, int priority) where T : notnull
+    {
+        if (!taken.TryGetValue(key, out int had) || had < priority)
+            taken[key] = priority;
+    }
+
+    private bool TakenAbove(in ControlRef control, int priority, out int taker)
+    {
+        taker = int.MinValue;
+        if (_takenDevices.Count > 0 && _takenDevices.TryGetValue(control.Device, out int device))
+            taker = device;
+        if (_takenControls.Count > 0 && _takenControls.TryGetValue(control, out int own) && own > taker)
+            taker = own;
+        return taker > priority;
+    }
+
+    // keys and buttons only, a stick at rest still wobbles off zero and would never count as let go
+    private bool IsDown(in ControlRef control)
+    {
+        if (InputControlCatalog.IsVectorControl(control) || Resolve(control) is not { IsAvailable: true } source)
+            return false;
+        return source.ReadDigital(control) || source.ReadAnalog(control) >= 0.5f;
+    }
+
+    // for a press taken outside the map after the pass read it
+    // every action on the control reads released until it comes up, chords using it too so a held modifier can't leak the press
     public void Swallow(in ControlRef control, float deltaTime)
     {
         foreach (var set in _sets)
@@ -368,8 +444,8 @@ public sealed class InputBindingMap
             if (source == null || !source.IsAvailable || !source.ReadDigital(modifiers[i]))
                 return false;
         }
-        // AltGr is Ctrl+Alt on some Windows and Linux layouts. It types characters, rather than
-        // invoking Ctrl-only shortcuts. An explicitly bound Ctrl+Alt chord remains available.
+        // AltGr is Ctrl+Alt on some Windows and Linux layouts and types characters ffs, no Ctrl-only shortcuts
+        // explicit Ctrl+Alt chords still work
         if (ctrl && !alt && (_keyboard.ReadDigital(ControlRef.Key(Key.LeftAlt)) || _keyboard.ReadDigital(ControlRef.Key(Key.RightAlt))))
             return false;
         return true;
@@ -416,7 +492,23 @@ public sealed class InputBindingMap
         return key is >= Key.A and <= Key.Z or >= Key.Alpha0 and <= Key.Alpha9 or Key.Space or Key.Return;
     }
 
-    // REBIND LISTENING
+    // what the open dash would type into its search. with ctrl or alt down its a shortcut there, shift still types
+    private static bool TypesIntoSearch(InputBinding binding)
+    {
+        if (binding.Control.Device != InputDeviceKind.Keyboard || !InputControlCatalog.TryParseKey(binding.Control.Control, out var key))
+            return false;
+        var modifiers = binding.Modifiers;
+        for (int i = 0; i < modifiers.Count; i++)
+        {
+            if (InputControlCatalog.TryParseKey(modifiers[i].Control, out var held)
+                && held is Key.LeftControl or Key.RightControl or Key.LeftAlt or Key.RightAlt)
+                return false;
+        }
+        return key is >= Key.A and <= Key.Z or >= Key.Alpha0 and <= Key.Alpha9 or Key.Space
+            or Key.Minus or Key.Equals or Key.LeftBracket or Key.RightBracket or Key.Backslash or Key.Semicolon
+            or Key.Quote or Key.Comma or Key.Period or Key.Slash or Key.BackQuote;
+    }
+
 
     public enum CaptureState
     {
@@ -429,25 +521,20 @@ public sealed class InputBindingMap
     public CaptureState CaptureStatus { get; private set; } = CaptureState.Idle;
     public InputAction? CaptureTarget { get; private set; }
 
-    // It is a list because the controls screen presents keyboard and mouse as one column - they are
-    // one desk - so a rebind there has to accept whichever of the two the user reaches for.
     public IReadOnlyList<InputDeviceKind> CaptureDevices { get; private set; } = Array.Empty<InputDeviceKind>();
 
-    // Actions in the same set that already use the control just captured.
+    // same-set actions already on the captured control
     public IReadOnlyList<InputAction> CaptureConflicts { get; private set; } = Array.Empty<InputAction>();
 
-    // Raised when a capture finishes, so the screen can repaint and persist.
+    // fires when a capture finishes, the screen repaints and saves
     public event Action<InputAction?>? BindingsChanged;
 
-    // Listening gates every set off, which is right while somebody is genuinely mid-rebind and very
-    // wrong if the screen that started it went away without cancelling. Nothing should be able to
-    // leave a client unable to move; if no control arrives in this long, the listener gives up on
-    // its own. -xlinka
     private const float CaptureTimeout = 8f;
     private float _captureAge;
     private InputBinding? _captureChord;
     private InputBinding? _captureRelease;
     private readonly List<InputBinding> _captureBindings = new();
+    private readonly HashSet<ControlRef> _captureHeldControls = new();
 
     public string CapturePrompt
     {
@@ -461,7 +548,7 @@ public sealed class InputBindingMap
             foreach (var device in CaptureDevices)
                 keyboard |= device == InputDeviceKind.Keyboard;
             if (!keyboard)
-                return "Press a control";
+                return _captureHeldControls.Count > 0 ? "Release, then press a control" : "Press a control";
             if (CaptureTarget.Kind == InputActionKind.Analog2D)
             {
                 string direction = _captureBindings.Count switch
@@ -490,10 +577,10 @@ public sealed class InputBindingMap
         _captureChord = null;
         _captureRelease = null;
         _captureBindings.Clear();
+        _captureHeldControls.Clear();
     }
 
-    // Every set is gated off while listening, so the key you press to rebind does not also fire
-    // whatever it is currently bound to.
+    // every set is gated off while listening so the key pressed to rebind doesn't fire its current binding
     public void BeginCapture(InputAction action, params InputDeviceKind[] devices)
     {
         if (action == null || !action.Rebindable || devices == null || devices.Length == 0)
@@ -504,6 +591,31 @@ public sealed class InputBindingMap
         CaptureConflicts = Array.Empty<InputAction>();
         _captureAge = 0f;
         ResetCaptureInput();
+        // Seed held controls before listening. The trigger that opened the row must come up before it can bind.
+        foreach (var device in CaptureDevices)
+        {
+            if (device is InputDeviceKind.VRController or InputDeviceKind.Gamepad)
+                TryCaptureFrom(device, out _);
+        }
+    }
+
+    // The controls picker can bind a controller even when its hardware is disconnected.
+    public bool BindControllerControl(InputAction action, ControlRef control)
+    {
+        if (action == null || !action.Rebindable
+            || control.Device is not (InputDeviceKind.VRController or InputDeviceKind.Gamepad)
+            || (control.Device == InputDeviceKind.VRController && control.Side is not (Chirality.Left or Chirality.Right))
+            || (control.Device == InputDeviceKind.Gamepad && control.Side != Chirality.None))
+            return false;
+        bool known = false;
+        foreach (var id in InputControlCatalog.ControlsFor(control.Device))
+            known |= string.Equals(id, control.Control, StringComparison.Ordinal);
+        if (!known)
+            return false;
+
+        BeginCapture(action, control.Device);
+        AcceptCapture(new InputBinding(control));
+        return true;
     }
 
     public void CancelCapture()
@@ -535,8 +647,7 @@ public sealed class InputBindingMap
             return true;
         }
 
-        // Escape always means "leave it alone", on every device family, and is therefore never
-        // bindable. Read the raw keyboard rather than an action so a text gate cannot swallow it.
+        // Escape leaves the binding alone, every device family, never bindable. raw read so a text gate cant swallow it
         if (_keyboard.CaptureEscape())
         {
             CancelCapture();
@@ -564,8 +675,8 @@ public sealed class InputBindingMap
                 var chord = _keyboard.CaptureChord(control);
                 if (control.Device == InputDeviceKind.Keyboard)
                 {
-                    // A press begins a chord; release commits it. This leaves time for modifiers or
-                    // additional keys, and still allows a modifier to be bound on its own.
+                    // press starts a chord, release commits it. leaves time for modifiers and extra keys, a lone
+                    // modifier still binds
                     _captureChord = chord;
                     _captureAge = 0f;
                 }
@@ -599,7 +710,7 @@ public sealed class InputBindingMap
             return;
         }
 
-        // Commit the complete set together. Cancelling midway must leave all previous directions intact.
+        // commit the whole set at once, a cancel midway must leave every previous direction intact
         foreach (var device in CaptureDevices)
             action.ClearBindings(device);
         foreach (var binding in _captureBindings)
@@ -613,8 +724,7 @@ public sealed class InputBindingMap
         BindingsChanged?.Invoke(action);
     }
 
-    // A digital control bound onto a two-axis action has to say which half it drives, or it would
-    // land on Y by default and a rebound "strafe left" would walk you forwards.
+    // digital control on a two-axis action needs a half, or it lands on Y and a rebound strafe left walks forwards
     private static BindingAxis DefaultTargetFor(InputAction action, in ControlRef control)
     {
         if (action.Kind != InputActionKind.Analog2D)
@@ -632,14 +742,53 @@ public sealed class InputBindingMap
             case InputDeviceKind.Mouse:
                 return _mouse.TryCaptureControl(out control);
             case InputDeviceKind.Gamepad:
-                return _gamepad.TryCaptureControl(out control);
+                return TryCaptureController(_gamepad, Chirality.None, out control);
             case InputDeviceKind.VRController:
-                if (_vrRight.TryCaptureControl(out control))
-                    return true;
-                return _vrLeft.TryCaptureControl(out control);
+                // Sample both hands each pass, including releases on the hand we do not choose.
+                bool right = TryCaptureController(_vrRight, Chirality.Right, out var rightControl);
+                bool left = TryCaptureController(_vrLeft, Chirality.Left, out var leftControl);
+                control = right ? rightControl : leftControl;
+                return right || left;
             default:
                 return false;
         }
+    }
+
+    private bool TryCaptureController(IInputSource source, Chirality side, out ControlRef control)
+    {
+        control = default;
+        foreach (var id in InputControlCatalog.ControlsFor(source.Kind))
+        {
+            // These are derived from a physical press/release, not another control the user pressed.
+            if (source.Kind == InputDeviceKind.VRController
+                && id is InputControlCatalog.VRMenuHold or InputControlCatalog.VRMenuTap or InputControlCatalog.VRSelectPress)
+                continue;
+            var candidate = new ControlRef(source.Kind, id, side);
+            bool wasDown = _captureHeldControls.Contains(candidate);
+            bool down = false;
+            if (source.IsAvailable)
+            {
+                if (InputControlCatalog.IsVectorControl(candidate))
+                {
+                    float threshold = wasDown ? 0.5f : source.Kind == InputDeviceKind.VRController ? 0.8f : 0.7f;
+                    down = source.ReadAnalog2D(candidate).Length > threshold;
+                }
+                else if (source.Kind == InputDeviceKind.Gamepad
+                    && id is InputControlCatalog.PadLeftTrigger or InputControlCatalog.PadRightTrigger)
+                    down = source.ReadAnalog(candidate) > (wasDown ? 0.4f : 0.7f);
+                else
+                    down = source.ReadDigital(candidate);
+            }
+            if (down)
+            {
+                _captureHeldControls.Add(candidate);
+                if (!wasDown && !control.IsValid)
+                    control = candidate;
+            }
+            else
+                _captureHeldControls.Remove(candidate);
+        }
+        return control.IsValid;
     }
 
     // EDITING
@@ -674,4 +823,136 @@ public sealed class InputBindingMap
         InputBindingDefaults.Apply(this);
         BindingsChanged?.Invoke(null);
     }
+
+    // STICK ROLES
+
+    [Flags]
+    private enum StickParts
+    {
+        None = 0,
+        Sideways = 1,
+        Forward = 2,
+        Odd = 4,
+    }
+
+    public static StickRole StockStickRole(Chirality side)
+        => side == Chirality.Left ? StickRole.WalkAndStrafe : StickRole.TurnOnly;
+
+    // read off what the stick feeds Move, Turn and Fly. the stick doing anything there past one of the roles
+    // reads Custom, so a screen showing this never claims a role the bindings do not have
+    public StickRole ReadStickRole(Chirality side)
+    {
+        var stick = ControlRef.VR(side, InputControlCatalog.VRStick);
+        var move = PartsOf(Locomotion.Move, stick);
+        var turn = PartsOf(Locomotion.Turn, stick);
+        var fly = PartsOf(Locomotion.Fly, stick);
+        if (((move | turn | fly) & StickParts.Odd) != 0 || (turn & StickParts.Forward) != 0 || (fly & StickParts.Sideways) != 0)
+            return StickRole.Custom;
+
+        if (move == (StickParts.Sideways | StickParts.Forward))
+            return turn == StickParts.None && fly == StickParts.None ? StickRole.WalkAndStrafe : StickRole.Custom;
+        if (move == StickParts.Forward && fly == StickParts.None)
+            return turn == StickParts.Sideways ? StickRole.WalkAndTurn : StickRole.WalkOnly;
+        if (move == StickParts.None && turn == StickParts.Sideways)
+            return StickRole.TurnOnly;
+        return StickRole.Custom;
+    }
+
+    // the stick's bindings on Move, Turn and Fly are replaced by the role's, other bindings on the three stay
+    // a TurnOnly stick's forward/back is the fly axis, like the stock right stick
+    public void SetStickRole(Chirality side, StickRole role)
+    {
+        if (role == StickRole.Custom || (side != Chirality.Left && side != Chirality.Right))
+            return;
+
+        var stick = ControlRef.VR(side, InputControlCatalog.VRStick);
+        InputBinding? move = role switch
+        {
+            StickRole.WalkAndStrafe => new InputBinding(stick),
+            StickRole.WalkAndTurn or StickRole.WalkOnly => new InputBinding(stick, BindingAxis.Y, BindingAxis.Y),
+            _ => null,
+        };
+        InputBinding? turn = role is StickRole.WalkAndTurn or StickRole.TurnOnly ? new InputBinding(stick, BindingAxis.X) : null;
+        InputBinding? fly = role == StickRole.TurnOnly ? new InputBinding(stick, BindingAxis.Y) : null;
+
+        bool moved = Rebind(Locomotion.Move, stick, move);
+        bool turned = Rebind(Locomotion.Turn, stick, turn);
+        bool flew = Rebind(Locomotion.Fly, stick, fly);
+        if (!moved && !turned && !flew)
+            return;
+
+        // an action left exactly as shipped stays unsaved, so a later build can still move its defaults
+        bool stock = ReadStickRole(Chirality.Left) == StockStickRole(Chirality.Left)
+            && ReadStickRole(Chirality.Right) == StockStickRole(Chirality.Right);
+        if (moved)
+            Locomotion.Move.IsOverridden |= !stock;
+        if (turned)
+            Locomotion.Turn.IsOverridden |= !stock;
+        if (flew)
+            Locomotion.Fly.IsOverridden |= !stock;
+        BindingsChanged?.Invoke(null);
+    }
+
+    private static StickParts PartsOf(InputAction action, in ControlRef stick)
+    {
+        var parts = StickParts.None;
+        foreach (var binding in action.Bindings)
+        {
+            if (binding.Control != stick)
+                continue;
+            if (binding.Scale != 1f || binding.Modifiers.Count > 0)
+            {
+                parts |= StickParts.Odd;
+                continue;
+            }
+            if (action.Kind == InputActionKind.Analog2D)
+            {
+                parts |= (binding.Source, binding.Target) switch
+                {
+                    (BindingAxis.Auto, BindingAxis.Auto) => StickParts.Sideways | StickParts.Forward,
+                    (BindingAxis.Y, BindingAxis.Y) => StickParts.Forward,
+                    (BindingAxis.X, BindingAxis.X) => StickParts.Sideways,
+                    _ => StickParts.Odd,
+                };
+            }
+            else
+            {
+                // a one-axis action reads Y off a stick unless the binding names X
+                parts |= binding.Source == BindingAxis.X ? StickParts.Sideways : StickParts.Forward;
+            }
+        }
+        return parts;
+    }
+
+    private static bool Rebind(InputAction action, in ControlRef stick, InputBinding? wanted)
+    {
+        InputBinding? only = null;
+        int had = 0;
+        foreach (var binding in action.Bindings)
+        {
+            if (binding.Control != stick)
+                continue;
+            only = binding;
+            had++;
+        }
+        if (wanted == null ? had == 0 : had == 1 && Same(only!, wanted))
+            return false;
+
+        var kept = new List<InputBinding>();
+        foreach (var binding in action.Bindings)
+        {
+            if (binding.Control != stick)
+                kept.Add(binding);
+        }
+        action.ClearBindings();
+        foreach (var binding in kept)
+            action.Bind(binding);
+        if (wanted != null)
+            action.Bind(wanted);
+        return true;
+    }
+
+    private static bool Same(InputBinding a, InputBinding b)
+        => a.Control == b.Control && a.Source == b.Source && a.Target == b.Target && a.Scale == b.Scale
+            && a.Modifiers.Count == 0 && b.Modifiers.Count == 0;
 }

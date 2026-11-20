@@ -9,13 +9,6 @@ using Lumora.Source.Godot.Input;
 
 namespace Lumora.Source.Input;
 
-// Desktop camera-side scene overlay: the screen reticle over the composited dash and the free-cursor
-// ray the laser follows while the OS cursor is unlocked. Movement and buttons live on the
-// InputInterface drivers; this node is scene-side only.
-//
-// It used to also cast a RayCast3D against the UI layer every frame and every physics tick and pose
-// a pair of idle hands off the result. Nothing read either: the laser does its own hit test in the
-// engine and the hands come from the avatar. -xlinka
 public partial class DesktopInput : Node3D
 {
     private Camera3D _camera = null!;
@@ -73,14 +66,15 @@ public partial class DesktopInput : Node3D
 
     public override void _Process(double delta)
     {
+        using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("DesktopInput");
         UpdateCamera();
         UpdateCursorPosition();
         UpdateCursorRay();
         ReportDisplay();
     }
 
-    // The window, where it sits on the desktop, and the screen under it, in the pixels the mouse's desktop
-    // position uses, so a script can place the mouse inside the window.
+    // window position and the screen under it, in the same pixels as the mouse desktop position, so a script can
+    // place the mouse inside the window
     private static void ReportDisplay()
     {
         var input = Lumora.Core.Engine.Current?.InputInterface;
@@ -94,10 +88,6 @@ public partial class DesktopInput : Node3D
             new Lumora.Core.Math.int2(screen.X, screen.Y));
     }
 
-    // Push the free-cursor ray and camera projection info to the engine while
-    // the OS cursor is unlocked (dash open, or something asked for it free). The
-    // interaction laser casts along this ray so the in-world cursor follows the
-    // mouse exactly.
     private void UpdateCursorRay()
     {
         var input = Lumora.Core.Engine.Current?.InputInterface;
@@ -139,9 +129,6 @@ public partial class DesktopInput : Node3D
 
     private void UpdateCamera()
     {
-        // Track the single rendering camera in every mode. Third-person/free-cam now move THIS camera
-        // (via HeadOutput's pose override) instead of swapping in a separate camera, so the dashboard,
-        // cursor ray and laser - which all key off this pose - follow the view in all modes. - xlinka
         _camera = Lumora.Source.Godot.Bootstrap.XRModeManager.Instance?.CurrentCamera ?? _camera;
     }
 
@@ -150,10 +137,6 @@ public partial class DesktopInput : Node3D
         if (_cursorDot == null)
             return;
 
-        // In the world the laser's in-world cursor is the pointer. Over the composited dash it is
-        // not: the overlay draws above the 3D cursor and the OS cursor is not reliably shown while
-        // the game window owns the mouse, so the screen reticle takes over there. Its layer (101)
-        // sits one above the dash overlay (100). -xlinka
         var input = Lumora.Core.Engine.Current?.InputInterface;
         bool overDash = input is { IsVRActive: false, IsDashboardOpen: true };
         _cursorDot.Visible = overDash && TouchControls.Instance == null;
@@ -161,7 +144,7 @@ public partial class DesktopInput : Node3D
             _cursorDot.Position = PointerPosition(_cursorDot.GetViewport(), input!) - _cursorDot.Size / 2f;
     }
 
-    // Where the window's pointer is: the pad's dash cursor while a pad is steering it, the mouse otherwise.
+    // pad dash cursor while a pad steers it, mouse otherwise
     private static Vector2 PointerPosition(Viewport viewport, Lumora.Core.Input.InputInterface input)
     {
         var pad = input.PadCursor;
@@ -177,8 +160,7 @@ public partial class DesktopInput : Node3D
     }
 }
 
-// Reticle drawing for the desktop crosshair. Style selection comes from
-// InterfaceSettings.Style so the dashboard "reticle" setting takes effect live.
+// desktop crosshair. style comes from InterfaceSettings.Style so the dash reticle setting applies live
 public partial class CircleCursor : Control
 {
     public Color CursorColor { get; set; } = new Color(1f, 1f, 1f, 0.5f);

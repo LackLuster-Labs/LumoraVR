@@ -6,7 +6,6 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Input.Actions;
 
-// Which physical device family a control lives on.
 public enum InputDeviceKind
 {
     None = 0,
@@ -16,12 +15,7 @@ public enum InputDeviceKind
     VRController
 }
 
-// Identity of one physical control, stable across saves.
-//
-// Control ids are STRINGS, not enum ordinals: a saved binding file has to survive us inserting a
-// value in the middle of the Key enum, and it has to be legible when someone opens the config to
-// see what they bound. The cost is a dictionary lookup per read, which is nothing next to a frame.
-// Side is only meaningful for VR, where the same control id exists twice. -xlinka
+// ids are strings not enum ordinals, saved bindings have to survive an insert into the Key enum. Side is VR only -xlinka
 public readonly struct ControlRef : IEquatable<ControlRef>
 {
     public readonly InputDeviceKind Device;
@@ -42,7 +36,7 @@ public readonly struct ControlRef : IEquatable<ControlRef>
     public static ControlRef Pad(string control) => new ControlRef(InputDeviceKind.Gamepad, control);
     public static ControlRef VR(Chirality side, string control) => new ControlRef(InputDeviceKind.VRController, control, side);
 
-    // Wire form: "Device/Control" or "Device/Side/Control" for chiral devices.
+    // wire form Device/Control, or Device/Side/Control for chiral devices
     public string Serialize()
         => Side == Chirality.None ? $"{Device}/{Control}" : $"{Device}/{Side}/{Control}";
 
@@ -85,14 +79,8 @@ public readonly struct ControlRef : IEquatable<ControlRef>
     public static bool operator !=(ControlRef a, ControlRef b) => !a.Equals(b);
 }
 
-// The controls each device family exposes, their display names, and the order the rebind listener
-// scans them in.
-//
-// The keyboard list is CURATED rather than reflected off the Key enum: that enum has several
-// colliding values (Keypad4 shares PageUp's number, Keypad9 shares UpArrow's, and so on), so
-// Enum.GetName picks a name at random for those and a round-tripped binding could come back as a
-// different key. Everything in this list has a unique value, which makes the wire form honest.
-// -xlinka
+// keyboard list is curated, Key has colliding values Keypad4 = PageUp and Keypad9 = UpArrow
+// so Enum.GetName could round-trip a binding to a different key -xlinka
 public static class InputControlCatalog
 {
     // MOUSE
@@ -104,8 +92,9 @@ public static class InputControlCatalog
     public const string MouseWheel = "Wheel";
     public const string MouseDelta = "Delta";
 
-    // GAMEPAD - named by physical position, not by one vendor's letters, so a DualShock or a Switch
-    // pad reads the same way. The display name carries both labels.
+    // GAMEPAD
+    // named by physical position, not vendor letters, so DualShock and Switch pads read the same. display name
+    // carries both labels
     public const string PadFaceDown = "FaceDown";
     public const string PadFaceRight = "FaceRight";
     public const string PadFaceLeft = "FaceLeft";
@@ -142,9 +131,10 @@ public static class InputControlCatalog
     public const string VRPad = "Pad";
     public const string VRPadPress = "PadPress";
 
-    // The menu button's two jobs on a controller with no dedicated dash button: MenuHold fires once
-    // at full charge, MenuTap fires once on a release before the tap limit. Both are one-frame
-    // pulses, never held, and neither fires on a profile that has face buttons. -xlinka
+    // menu buttons two jobs on a controller without a dash button, MenuHold fires once at full charge, MenuTap once
+    // on release before the tap limit
+    // both are one-frame pulses, never held, never on a profile with face buttons
+    // with a spare trackpad beside the stick MenuHold is a plain menu press and MenuTap the pad press -xlinka
     public const string VRMenuHold = "MenuHold";
     public const string VRMenuTap = "MenuTap";
 
@@ -184,9 +174,7 @@ public static class InputControlCatalog
         VRPad, VRPadPress, VRMenuHold, VRMenuTap, VRSelectPress, VRFaceLeft, VRFaceUp, VRShoulder
     };
 
-    // Both directions are built in one pass from one source of truth. Two separate initializers that
-    // called each other bit once already: field initializers run top to bottom, so the first one to
-    // run read the second one's dictionary while it was still null. -xlinka
+    // build both maps together. Field initializers run top to bottom and cross-calls can read the other map while null - xlinka
     private static readonly Dictionary<Key, string> _keyIds = new Dictionary<Key, string>();
     private static readonly Dictionary<string, Key> _keysById = new Dictionary<string, Key>(StringComparer.OrdinalIgnoreCase);
 
@@ -219,7 +207,6 @@ public static class InputControlCatalog
         _ => Array.Empty<string>()
     };
 
-    // True for controls that only ever produce a two-axis value.
     public static bool IsVectorControl(in ControlRef control) => control.Device switch
     {
         InputDeviceKind.Mouse => control.Control == MouseDelta,
@@ -228,10 +215,8 @@ public static class InputControlCatalog
         _ => false
     };
 
-    // Controls whose press is a latch with its own thresholds. A digital action bound to one reads
-    // the latch only and never falls back to cutting the analog at its press point: the grip's
-    // analog is finger curl and sits above any sane cut from a relaxed hold, and a bare cut beside
-    // the trigger's latch would bring back the chatter its release band is there to stop. -xlinka
+    // reads the latch only, never an analog cut, grip analog is finger curl, above any sane cut from a relaxed hold
+    // a bare cut beside the triggers latch brings back the chatter -xlinka
     public static bool PressIsLatched(in ControlRef control)
         => control.Device == InputDeviceKind.VRController && control.Control is VRGrip or VRTrigger;
 
@@ -257,7 +242,6 @@ public static class InputControlCatalog
                     _ => control.Control
                 };
             case InputDeviceKind.Gamepad:
-                // A Deck's buttons are printed on the Deck; its controls screen reads them, not two pads' letterings.
                 if (SteamDeckPlatform.IsSteamDeck)
                     return InputHints.PadName(control.Control, PadFamily.SteamDeck);
                 return control.Control switch
@@ -301,8 +285,8 @@ public static class InputControlCatalog
                     VRPad => "Touchpad",
                     VRPadPress => "Touchpad Press",
                     VRSelectPress => "Stick / Index Touchpad Press",
-                    VRMenuHold => "Menu (hold)",
-                    VRMenuTap => "Menu (tap)",
+                    VRMenuHold => "Menu (hold; press on WMR)",
+                    VRMenuTap => "Menu (tap; pad press on WMR)",
                     _ => control.Control
                 };
                 return string.IsNullOrEmpty(hand) ? name : $"{hand} {name}";

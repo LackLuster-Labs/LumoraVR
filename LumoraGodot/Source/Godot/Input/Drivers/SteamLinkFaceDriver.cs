@@ -3,52 +3,37 @@
 
 using System;
 using System.Collections.Generic;
-using System.Net;
-using System.Net.Sockets;
-using System.Text;
-using System.Threading;
+using Lumora.Core;
 using Lumora.Core.Input;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot.Input.Drivers;
 
-// Eyelids, eyes and face from a headset streamed through Steam Link.
-//
-// Steam Link hands the headset's face and eye data to programs on the PC as OSC over UDP: in its own
-// layout ("/sl/...", the face as the standard face-tracking expression weights) when SteamVR's Steam Link
-// OSC port is set to Custom (9015), and as avatar-parameter and eye-tracking addresses on the default port
-// (9000). The OpenXR gaze ray carries no eyelids at all, so this is where real blinks come from while
-// streaming. Both ports and both layouts are read, because which one a person has set is not ours to
-// know.
-//
-// Choices that matter, each one a way this goes wrong when done the obvious way:
-//  - lids are only claimed once a lid value has actually arrived. Openness that starts at zero shuts the
-//    avatar's eyes for good on a headset that sends a gaze but no lids;
-//  - eyes are live while gaze values keep arriving, not while a face-camera confidence says so. A headset
-//    with eye cameras and no face cameras reports zero face confidence and would never count as tracking;
-//  - this only takes the eyes over when it has lids. A gaze alone is what the OpenXR ray already gives,
-//    with blinks of its own, so that path keeps them;
-//  - it listens on loopback only, and a port another program holds is simply skipped. -xlinka
+// Read Steam Link /sl/... on the configured custom port (9015 by default), plus avatar-parameter addresses on 9000. Loopback only; busy ports wait until the next open. - xlinka
+// Claim lids only after receiving values, and eyes only with lids; gaze-only stays on OpenXR. Gaze arrival determines liveness, not face confidence. - xlinka
+// Lumora settings can disable this; Steam Link must use its Custom OSC mode to send data. - xlinka
 public sealed class SteamLinkFaceDriver : IInputDriver
 {
-    private const int CustomPort = 9015;
     private const int DefaultPort = 9000;
-    private const long LiveForMs = 500;
+    // the Custom port the open listeners took, so a change in Settings is seen
+    private int _port;
+    // the face crosses the air from the headset before SteamVR sends it here so 500 ms drops it on every radio stall
+    // a stopped stream still rests after this -xlinka
+    private const long LiveForMs = 3000;
 
     public int UpdateOrder => 100;
 
-    // Whether this driver owns the head device's eye fields right now. The OpenXR gaze stands down while
-    // it does, so the two never write the same fields in one frame.
+    // true while this holds the head device's eyes, only one source can at a time
     public static bool EyesLive { get; private set; }
 
     private InputInterface? _input;
-    private readonly List<UdpClient> _sockets = new();
+    private readonly List<OscListener> _listeners = new();
     private readonly object _gate = new();
     private bool _started;
-    private volatile bool _stopping;
+    private bool _off;
+    private bool _mouthFed;
 
-    // Written by the receive threads under _gate, copied out once a frame into _frameWeights, which only
-    // the frame thread touches.
+    // receive threads write under _gate, copied once a frame into _frameWeights which only the frame thread touches
     private readonly Dictionary<string, float> _weights = new(StringComparer.Ordinal);
     private readonly Dictionary<string, float> _frameWeights = new(StringComparer.Ordinal);
     private System.Numerics.Vector3 _gazePoint;
@@ -61,8 +46,11 @@ public sealed class SteamLinkFaceDriver : IInputDriver
     private float _rightOpen = 1f;
     private bool _announcedEyes;
     private bool _announcedFace;
+    private bool _lidsEverOpen;
+    private float _partialEyes;
+    private bool _toldPartialEyes;
+    private const float PartialEyesTellAfter = 5f;
 
-    // Only where the game runs on a PC with a headset. A standalone headset has no Steam Link to hear.
     public static bool ShouldRegister() => !global::Godot.OS.HasFeature("android");
 
     public void RegisterInputs(InputInterface inputInterface)
@@ -77,7 +65,22 @@ public sealed class SteamLinkFaceDriver : IInputDriver
         if (input == null)
             return;
 
-        // Ports are opened the first time VR is on, so a flat session never holds them.
+        if (!EngineSettings.SteamLinkFace)
+        {
+            if (!_off)
+                TurnOff(input);
+            return;
+        }
+        _off = false;
+
+        // a new port in Settings, both close and what they fed rests, then they open again like a first start
+        if (_started && EngineSettings.SteamLinkPort != _port)
+        {
+            Close(input);
+            LumoraLogger.Log($"SteamLinkFace: port changed to {EngineSettings.SteamLinkPort} in settings");
+        }
+
+        // ports open the first time VR is on so a flat session never holds them
         if (!_started && input.IsVRActive)
             Start();
 
@@ -103,18 +106,16 @@ public sealed class SteamLinkFaceDriver : IInputDriver
                 w[pair.Key] = pair.Value;
         }
 
+        // a lid that arrived holds its last value, a sender that only writes lids on change still has one
         bool haveGaze = now - pointMs <= LiveForMs || now - directionMs <= LiveForMs;
-        bool haveLids = now - lidsMs <= LiveForMs;
-        bool eyes = input.IsVRActive && head != null && haveGaze && haveLids && !SRanipalDriver.EyesLive;
+        bool haveLids = lidsMs != 0;
+        bool eyes = input.IsVRActive && head != null && haveGaze && haveLids && head.TakeEyes(this, HeadDevice.RankFaceTracker);
+        TellPartialEyes(haveGaze, haveLids, deltaTime);
 
         if (eyes)
             WriteEyes(head!, point, now - pointMs <= LiveForMs, direction, leftOpen, rightOpen, w);
-        else if (EyesLive && head != null)
-        {
-            head.HasEyeTracking = false;
-            head.LeftEyeOpenness = 1f;
-            head.RightEyeOpenness = 1f;
-        }
+        else if (EyesLive)
+            head?.ReleaseEyes(this);
         if (eyes != EyesLive)
         {
             EyesLive = eyes;
@@ -125,9 +126,11 @@ public sealed class SteamLinkFaceDriver : IInputDriver
             }
         }
 
-        bool face = input.IsVRActive && mouth != null && now - faceMs <= LiveForMs;
+        bool face = input.IsVRActive && mouth != null && now - faceMs <= LiveForMs
+            && mouth.TakeMouth(this, MouthDevice.RankHeadsetRuntime);
         if (face)
         {
+            _mouthFed = true;
             WriteMouth(mouth!, w);
             if (!_announcedFace)
             {
@@ -135,18 +138,58 @@ public sealed class SteamLinkFaceDriver : IInputDriver
                 LumoraLogger.Log("SteamLinkFace: face tracking live from Steam Link");
             }
         }
-        else if (mouth != null && _announcedFace && mouth.IsTracking)
-        {
-            mouth.IsTracking = false;
-            mouth.ClearWeights();
-        }
+        else if (_mouthFed)
+            RestMouth(mouth);
     }
 
-    private static void WriteEyes(HeadDevice head, System.Numerics.Vector3 point, bool havePoint,
+    // gaze without lids or lids without gaze leaves the eyes alone with no hint why, so warn
+    private void TellPartialEyes(bool gaze, bool lids, float deltaTime)
+    {
+        if (_toldPartialEyes || gaze == lids)
+        {
+            _partialEyes = 0f;
+            return;
+        }
+        _partialEyes += deltaTime;
+        if (_partialEyes < PartialEyesTellAfter)
+            return;
+        _toldPartialEyes = true;
+        LumoraLogger.Log(gaze
+            ? "SteamLinkFace: gaze is arriving but no eyelid that has ever opened, so the eyes stay on the headset's gaze"
+            : "SteamLinkFace: eyelids are arriving but no gaze, so the eyes stay on the headset's gaze");
+    }
+
+    // only rests a mouth this still owns, a source that took it over keeps what it wrote
+    private void RestMouth(MouthDevice? mouth)
+    {
+        _mouthFed = false;
+        mouth?.ReleaseMouth(this);
+    }
+
+    // off in Settings, both ports freed and the face rests at once. turned back on the ports open the next frame VR is on
+    private void TurnOff(InputInterface input)
+    {
+        _off = true;
+        Close(input);
+        LumoraLogger.Log("SteamLinkFace: off in settings, not listening");
+    }
+
+    private void Close(InputInterface input)
+    {
+        input.HeadDevice?.ReleaseEyes(this);
+        if (_mouthFed)
+            RestMouth(input.MouthDevice);
+        Shutdown();
+        _started = false;
+        _announcedEyes = false;
+        _announcedFace = false;
+    }
+
+    private void WriteEyes(HeadDevice head, System.Numerics.Vector3 point, bool havePoint,
         System.Numerics.Vector3 direction, float leftOpen, float rightOpen, Dictionary<string, float> w)
     {
-        // Head-local with -Z forward, the same frame the eye fields are read in. A fixation point gives
-        // each eye its own aim, which is the small inward turn real eyes make.
+        // head-local, -Z forward, same frame the eye fields are read in. a fixation point gives each eye its own aim,
+        // the small inward turn real eyes make
         float halfIpd = Math.Clamp(head.IPD, 0.05f, 0.08f) * 0.5f;
         System.Numerics.Vector3 combined, left, right;
         if (havePoint && point.LengthSquared() > 1e-6f)
@@ -162,21 +205,21 @@ public sealed class SteamLinkFaceDriver : IInputDriver
         else
             return;
 
-        head.HasEyeTracking = true;
-        head.CombinedEyeGazeDirection = combined;
-        head.LeftEyeGazeDirection = left;
-        head.RightEyeGazeDirection = right;
-        head.LeftEyeOpenness = leftOpen;
-        head.RightEyeOpenness = rightOpen;
-        head.LeftEyeWiden = Get(w, "UpperLidRaiserL");
-        head.RightEyeWiden = Get(w, "UpperLidRaiserR");
-        head.LeftEyeSqueeze = Get(w, "LidTightenerL");
-        head.RightEyeSqueeze = Get(w, "LidTightenerR");
-        head.LeftEyeFrown = Get(w, "BrowLowererL");
-        head.RightEyeFrown = Get(w, "BrowLowererR");
+        var reading = EyeReading.Open;
+        reading.CombinedGaze = combined;
+        reading.LeftGaze = left;
+        reading.RightGaze = right;
+        reading.LeftOpenness = leftOpen;
+        reading.RightOpenness = rightOpen;
+        reading.LeftWiden = Get(w, "UpperLidRaiserL");
+        reading.RightWiden = Get(w, "UpperLidRaiserR");
+        reading.LeftSqueeze = Get(w, "LidTightenerL");
+        reading.RightSqueeze = Get(w, "LidTightenerR");
+        reading.LeftFrown = Get(w, "BrowLowererL");
+        reading.RightFrown = Get(w, "BrowLowererR");
+        head.WriteEyes(this, in reading);
     }
 
-    // The face-tracking expression weights onto the device-agnostic mouth shapes.
     private static void WriteMouth(MouthDevice mouth, Dictionary<string, float> w)
     {
         mouth.IsTracking = true;
@@ -212,6 +255,14 @@ public sealed class SteamLinkFaceDriver : IInputDriver
         float tongue = Get(w, "TongueOut");
         mouth.SetWeight(MouthShape.TongueOut, tongue);
         mouth.SetWeight(MouthShape.TongueExtend, tongue);
+        mouth.SetWeight(MouthShape.DimpleLeft, Get(w, "DimplerL"));
+        mouth.SetWeight(MouthShape.DimpleRight, Get(w, "DimplerR"));
+        mouth.SetWeight(MouthShape.PressLeft, Get(w, "LipPressorL"));
+        mouth.SetWeight(MouthShape.PressRight, Get(w, "LipPressorR"));
+        mouth.SetWeight(MouthShape.NoseSneerLeft, Get(w, "NoseWrinklerL"));
+        mouth.SetWeight(MouthShape.NoseSneerRight, Get(w, "NoseWrinklerR"));
+        mouth.SetWeight(MouthShape.LowerLipOverlay, Get(w, "ChinRaiserB"));
+        mouth.SetWeight(MouthShape.UpperLipShrug, Get(w, "ChinRaiserT"));
     }
 
     private static float Get(Dictionary<string, float> w, string name)
@@ -224,128 +275,48 @@ public sealed class SteamLinkFaceDriver : IInputDriver
     private void Start()
     {
         _started = true;
-        foreach (int port in new[] { CustomPort, DefaultPort })
+        ForgetValues();
+        _port = EngineSettings.SteamLinkPort;
+        foreach (int port in _port == DefaultPort ? new[] { DefaultPort } : new[] { _port, DefaultPort })
         {
-            try
+            var listener = new OscListener("SteamLinkFace", port, Apply);
+            if (listener.TryStart(out var error))
             {
-                var socket = new UdpClient(new IPEndPoint(IPAddress.Loopback, port));
-                _sockets.Add(socket);
-                var thread = new Thread(() => Receive(socket, port))
-                {
-                    Name = $"Steam Link OSC {port}",
-                    IsBackground = true,
-                    Priority = ThreadPriority.BelowNormal,
-                };
-                thread.Start();
-                LumoraLogger.Log($"SteamLinkFace: listening for Steam Link face and eye data on 127.0.0.1:{port}");
+                _listeners.Add(listener);
+                LumoraLogger.Log($"SteamLinkFace: listening for Steam Link face and eye data on port {port}, this machine only");
             }
-            catch (SocketException ex)
+            else
             {
-                LumoraLogger.Log($"SteamLinkFace: port {port} is taken by another program ({ex.SocketErrorCode}); not listening there");
+                LumoraLogger.Log($"SteamLinkFace: {error}; not listening there");
             }
         }
+    }
+
+    // a packet in flight when the ports closed must not read as live after they reopen
+    private void ForgetValues()
+    {
+        lock (_gate)
+        {
+            _weights.Clear();
+            _gazePointMs = 0;
+            _gazeDirectionMs = 0;
+            _lidsMs = 0;
+            _faceMs = 0;
+            _leftOpen = 1f;
+            _rightOpen = 1f;
+            _lidsEverOpen = false;
+        }
+        _frameWeights.Clear();
+        _partialEyes = 0f;
+        _toldPartialEyes = false;
     }
 
     public void Shutdown()
     {
-        _stopping = true;
-        foreach (var socket in _sockets)
-        {
-            try { socket.Close(); } catch { }
-        }
-        _sockets.Clear();
+        foreach (var listener in _listeners)
+            listener.Close();
+        _listeners.Clear();
         EyesLive = false;
-    }
-
-    private void Receive(UdpClient socket, int port)
-    {
-        var from = new IPEndPoint(IPAddress.Any, 0);
-        while (!_stopping)
-        {
-            byte[] packet;
-            try
-            {
-                packet = socket.Receive(ref from);
-            }
-            catch (SocketException) when (_stopping)
-            {
-                return;
-            }
-            catch (ObjectDisposedException)
-            {
-                return;
-            }
-            catch (SocketException)
-            {
-                // A sender that went away leaves a reset on Windows UDP sockets; keep listening.
-                continue;
-            }
-            try
-            {
-                ReadPacket(packet, 0, packet.Length);
-            }
-            catch (Exception ex)
-            {
-                LumoraLogger.Warn($"SteamLinkFace: a malformed packet on port {port} was skipped ({ex.GetType().Name})");
-            }
-        }
-    }
-
-    // OSC: a bundle is "#bundle", an 8 byte time tag, then size-prefixed elements; a message is a padded
-    // address, a padded type tag string and big-endian arguments.
-    private void ReadPacket(byte[] data, int start, int length)
-    {
-        if (length >= 16 && data[start] == (byte)'#' && Encoding.ASCII.GetString(data, start, 7) == "#bundle")
-        {
-            int at = start + 16;
-            int end = start + length;
-            while (at + 4 <= end)
-            {
-                int size = ReadInt(data, at);
-                at += 4;
-                if (size <= 0 || at + size > end)
-                    return;
-                ReadPacket(data, at, size);
-                at += size;
-            }
-            return;
-        }
-        ReadMessage(data, start, length);
-    }
-
-    private void ReadMessage(byte[] data, int start, int length)
-    {
-        int end = start + length;
-        int at = start;
-        string address = ReadString(data, ref at, end);
-        if (address.Length == 0 || at >= end || data[at] != (byte)',')
-            return;
-        string tags = ReadString(data, ref at, end);
-        Span<float> values = stackalloc float[4];
-        int count = 0;
-        for (int i = 1; i < tags.Length && count < values.Length; i++)
-        {
-            char tag = tags[i];
-            if (tag == 'f' && at + 4 <= end)
-            {
-                values[count++] = BitConverter.Int32BitsToSingle(ReadInt(data, at));
-                at += 4;
-            }
-            else if (tag == 'i' && at + 4 <= end)
-            {
-                values[count++] = ReadInt(data, at);
-                at += 4;
-            }
-            else if (tag == 'T')
-                values[count++] = 1f;
-            else if (tag == 'F')
-                values[count++] = 0f;
-            else
-                break;
-        }
-        if (count == 0)
-            return;
-        Apply(address, values[..count]);
     }
 
     private void Apply(string address, ReadOnlySpan<float> v)
@@ -378,7 +349,7 @@ public sealed class SteamLinkFaceDriver : IInputDriver
                     _gazePoint = new System.Numerics.Vector3(v[0], v[1], v[2]);
                     _gazePointMs = now;
                     break;
-                // The eye-tracking layout's centre gaze: +Z forward, turned into this engine's -Z forward.
+                // eye-tracking layout centre gaze is +Z forward, flip to our -Z forward
                 case "/tracking/eye/CenterVecFull" when v.Length >= 3:
                     _gazeDirection = new System.Numerics.Vector3(v[0], v[1], -v[2]);
                     _gazeDirectionMs = now;
@@ -387,31 +358,32 @@ public sealed class SteamLinkFaceDriver : IInputDriver
                     _leftOpen = _rightOpen = 1f - Clamp01(v[0]);
                     _lidsMs = now;
                     break;
-                // Avatar-parameter lids: 1 open, 0 shut.
+                // avatar-parameter lids: 1 open, 0 shut
                 case "/avatar/parameters/LeftEyeLid":
-                    _leftOpen = Clamp01(v[0]);
-                    _lidsMs = now;
+                    if (LidHasOpened(v[0]))
+                    {
+                        _leftOpen = Clamp01(v[0]);
+                        _lidsMs = now;
+                    }
                     break;
                 case "/avatar/parameters/RightEyeLid":
-                    _rightOpen = Clamp01(v[0]);
-                    _lidsMs = now;
+                    if (LidHasOpened(v[0]))
+                    {
+                        _rightOpen = Clamp01(v[0]);
+                        _lidsMs = now;
+                    }
                     break;
             }
         }
     }
 
-    private static int ReadInt(byte[] data, int at)
-        => (data[at] << 24) | (data[at + 1] << 16) | (data[at + 2] << 8) | data[at + 3];
-
-    // A string runs to its terminating zero and is padded so the next field starts on a 4 byte boundary.
-    private static string ReadString(byte[] data, ref int at, int end)
+    // a headset that leaves this field empty sends a steady 0 which reads as both eyes shut for good, fucking
+    // brilliant
+    // nobody puts one on with their eyes closed so count it from the first time it opens -xlinka
+    private bool LidHasOpened(float value)
     {
-        int begin = at;
-        while (at < end && data[at] != 0)
-            at++;
-        string text = Encoding.ASCII.GetString(data, begin, at - begin);
-        at = Math.Min(begin + ((at - begin + 4) & ~3), end);
-        return text;
+        _lidsEverOpen |= value > 0.01f;
+        return _lidsEverOpen;
     }
 
     private static bool IsMouth(string name)

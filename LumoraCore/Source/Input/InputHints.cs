@@ -13,18 +13,12 @@ public enum PadFamily
     SteamDeck,
 }
 
-// What to call a control in a hint on screen ("Enter sends", "B closes"), in the words of the hardware the
-// person last touched.
-//
-// The pad's own lettering, not the controls screen's double names: a hint has room for one word, and the word
-// has to be the one printed on the button under the thumb. A Deck reads L1 and View where an Xbox pad reads LB
-// and View and a DualSense reads L1 and Create. Steam hands every pad to the game as an Xbox pad, so the
-// family comes from the Deck check first and the pad's name after. -xlinka
+// detect Steam Deck before generic pad naming because Steam reports it as Xbox - xlinka
 public static class InputHints
 {
     public static InputBindingMap? Map => Engine.Current?.InputInterface?.Actions;
 
-    // True while the last thing pressed was on the pad.
+    // true while the last input came from the pad
     public static bool PadNames => Map?.HintDevice == InputDeviceKind.Gamepad;
 
     public static PadFamily Family => FamilyOf(Engine.Current?.InputInterface?.Gamepad?.DeviceName);
@@ -74,8 +68,6 @@ public static class InputHints
         };
     }
 
-    // The first control an action answers to on the hardware hints follow; the other desk's control when
-    // that one has none, and the action's own label when nothing is bound at all.
     public static string Name(InputAction? action)
     {
         if (action == null)

@@ -1,6 +1,7 @@
 ﻿// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System;
 using System.Collections.Generic;
 using System.Text;
 using Lumora.Core.Input;
@@ -106,12 +107,45 @@ public class GodotKeyboardDriver : IKeyboardDriver, IInputDriver
         return result;
     }
 
+    // while set every key goes here in order and the game sees none. a phone keyboard presses and releases inside one
+    // frame
+    // and sends a correction as deletes + letters together so polled key state loses the deletes and the order, bloody phones
+    public static Action<InputEventKey>? TextSink { get; set; }
+
+    private static readonly HashSet<EngineKey> NoKeys = new();
+    private readonly HashSet<EngineKey> _tappedKeys = new();
+    private Dictionary<global::Godot.Key, EngineKey>? _keyOf;
+    private Dictionary<global::Godot.Key, EngineKey> KeyOf
+    {
+        get
+        {
+            if (_keyOf == null)
+            {
+                _keyOf = new Dictionary<global::Godot.Key, EngineKey>();
+                foreach (var kvp in _keyMap)
+                    _keyOf.TryAdd(kvp.Value, kvp.Key);
+            }
+            return _keyOf;
+        }
+    }
+
     public void HandleInputEvent(InputEvent @event)
     {
+        if (TextSink is { } sink)
+        {
+            if (@event is InputEventKey sunk)
+                sink(sunk);
+            return;
+        }
         if (@event is InputEventKey keyEvent && keyEvent.Pressed)
         {
-            // Shortcut letters are not text. AltGr (Ctrl+Alt) still produces layout characters.
-            // Printable OS repeats are text too; deletion repeat is handled by TextInput itself.
+            // down and up between two polls still counts as a press. on-screen keyboards always do that, so does any
+            // key in a long frame
+            if (!keyEvent.Echo && KeyOf.TryGetValue(keyEvent.Keycode, out var tapped))
+                _tappedKeys.Add(tapped);
+
+            // shortcut letters arent text but AltGr, Ctrl+Alt, still produces layout characters
+            // printable OS repeats are text too, TextInput handles deletion repeat itself
             if ((keyEvent.CtrlPressed || keyEvent.MetaPressed) && !keyEvent.AltPressed)
                 return;
             if (keyEvent.Unicode >= 32 && keyEvent.Unicode != 127
@@ -124,7 +158,6 @@ public class GodotKeyboardDriver : IKeyboardDriver, IInputDriver
 
     public void RegisterInputs(InputInterface inputInterface)
     {
-        // Keyboard driver doesn't need to register additional inputs
     }
 
     public void UpdateInputs(float deltaTime)
@@ -137,7 +170,15 @@ public class GodotKeyboardDriver : IKeyboardDriver, IInputDriver
         if (keyboard == null)
             return;
 
-        var pressedKeys = new HashSet<EngineKey>();
+        if (TextSink != null)
+        {
+            _typedCharacters.Clear();
+            keyboard.UpdateFromDriver(NoKeys, string.Empty);
+            return;
+        }
+
+        var pressedKeys = new HashSet<EngineKey>(_tappedKeys);
+        _tappedKeys.Clear();
         foreach (var kvp in _keyMap)
         {
             if (global::Godot.Input.IsKeyPressed(kvp.Value))
