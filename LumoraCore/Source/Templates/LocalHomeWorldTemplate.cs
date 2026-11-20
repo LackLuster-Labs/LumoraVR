@@ -30,7 +30,7 @@ internal sealed class LocalHomeWorldTemplate : WorldTemplateDefinition
         spawnArea.SpawnPointGenerator.Target = spawnPoints;
         spawnSlot.AddSlot("Visual").AttachComponent<GlowCircle>()
             .Setup(2f, 0.15f,
-                new colorHDR(0.85f, 0.83f, 0.78f, 0.3f), // faint white pool (alpha scales additive strength)
+                new colorHDR(0.85f, 0.83f, 0.78f, 0.3f), // faint white pool, alpha scales additive strength
                 new colorHDR(1.0f, 0.72f, 0.28f, 1f));   // gold ring
 
         var lightSlot = world.RootSlot.AddSlot("DirectionalLight");
@@ -39,8 +39,6 @@ internal sealed class LocalHomeWorldTemplate : WorldTemplateDefinition
         var dirLight = lightSlot.AttachComponent<Light>();
         dirLight.Type.Value = LightType.Directional;
         dirLight.LightColor.Value = new color(1f, 0.96f, 0.84f, 1f);
-        // Tuned while Bootstrap.tscn's own half-energy sun was still shining into every world; that
-        // one is off now, so the world's sun carries what it used to add. -xlinka
         dirLight.Intensity.Value = 1.7f;
         dirLight.Shadows.Value = ShadowType.Soft;
 
@@ -67,8 +65,7 @@ internal sealed class LocalHomeWorldTemplate : WorldTemplateDefinition
         groundMesh.Segments.Value = 64;
         groundMesh.UVScale.Value = new float2(25f, 25f);
 
-        // Sink the cylinder so its top face lands exactly at y=0 (otherwise spawned
-        // users sink half-height into the floor). - xlinka
+        // sink the cylinder so its top face is exactly y=0, else spawned users sink half-height into the floor -xlinka
         groundSlot.LocalPosition.Value = new float3(0f, -groundHeight * 0.5f, 0f);
 
         var groundMaterial = groundSlot.AttachComponent<MetaballMaterial>();
@@ -83,9 +80,8 @@ internal sealed class LocalHomeWorldTemplate : WorldTemplateDefinition
         groundMaterial.BlobSmoothness.Value = 0.075f;
         groundMaterial.BlobCount.Value = 72;
         groundMaterial.RiseSpeed.Value = 0.34f;
-        // Match risingDiskRadius below so the ripple shader places its centers at
-        // the same xz as the rising orbs. Off-by-half-a-meter is enough to make
-        // ripples drift visibly from the bubbles. - xlinka
+        // match risingDiskRadius below so the ripple shader puts its centres at the same xz as the rising orbs. half
+        // a metre off and the ripples drift off the bubbles and it looks shit -xlinka
         groundMaterial.VolumeExtents.Value = new float2(24.0f, 24.0f);
         groundMaterial.VolumeHeight.Value = 3.4f;
         groundMaterial.VolumeOffset.Value = new float3(0f, groundHeight * 0.5f, 0f);
@@ -105,22 +101,16 @@ internal sealed class LocalHomeWorldTemplate : WorldTemplateDefinition
         groundRenderer.Material.Target = groundMaterial;
         groundRenderer.ShadowCastMode.Value = ShadowCastMode.Off;
 
-        // Decoupled from groundMaterial.VolumeHeight: that one positions the floor's
-        // ripple-emitter blobs (invisible), this one is how high the visible orbs
-        // actually float. Bumping VolumeHeight here without touching the ground
-        // shader keeps the floor ripple cadence the same. - xlinka
         const float risingVolumeHeight = 7.0f;
         const float risingVolumeLift = 0.035f;
-        // Stay inside groundRadius so polar-distributed blob centers never punch
-        // past the cylinder rim. - xlinka
+        // stay inside groundRadius so polar-distributed blob centres never poke past the cylinder rim -xlinka
         const float risingDiskRadius = 24.0f;
 
         var risingBallsSlot = groundSlot.AddSlot("RisingBalls");
         risingBallsSlot.LocalPosition.Value = new float3(0f, groundHeight * 0.5f + risingVolumeHeight * 0.5f + risingVolumeLift, 0f);
 
-        // Real geometry, one surface: a sphere, a neck and a floor ring per bubble, placed by the
-        // material's vertex shader. The volume here has to match the material's or the culling box
-        // is wrong. -xlinka
+        // real geometry, one surface, sphere neck and floor ring per bubble placed by the materials vertex shader
+        // this volume has to match the materials or the culling box is fucked -xlinka
         var risingVolumeOffset = new float3(0f, -risingVolumeHeight * 0.5f - risingVolumeLift, 0f);
         var risingBallsMesh = risingBallsSlot.AttachComponent<BubbleFieldMesh>();
         risingBallsMesh.Count.Value = groundMaterial.BlobCount.Value;
@@ -189,8 +179,8 @@ internal sealed class LocalHomeWorldTemplate : WorldTemplateDefinition
         var fillSlot = world.RootSlot.AddSlot(FillLightName);
         ShapeFill(fillSlot, fillSlot.AttachComponent<Light>());
 
-        // Catch-all under the world. Bigger than ground so a user yeeted off-edge
-        // still triggers respawn instead of falling forever. - xlinka
+        // catch-all under the world, bigger than the ground so a user yeeted off the edge still respawns and doesn't
+        // fall forever -xlinka
         var respawnSlot = world.RootSlot.AddSlot("RespawnPlane");
         var respawnPlane = respawnSlot.AttachComponent<RespawnPlane>();
         respawnPlane.Size.Value = new float2(100f, 100f);
@@ -199,19 +189,19 @@ internal sealed class LocalHomeWorldTemplate : WorldTemplateDefinition
         respawnPlane.ShowVisual.Value = false;
         respawnPlane.ShowDebug.Value = false;
         respawnPlane.UserRespawnPosition.Value = new float3(0f, 1f, 0f);
+        respawnPlane.ToWorldSpawn.Value = true;
     }
 
     private const string FillLightName = "FillLight";
 
-    // 45 degrees up behind spawn's right shoulder. The sky drew its sun ahead and to the left, a different side
-    // of the sky from where the light came; it now takes it from this rotation. -xlinka
+    // 45 degrees up behind spawn's right shoulder. sky draws its sun from this rotation -xlinka
     private static readonly floatQ SunRotation = floatQ.Euler(0.785f, -0.785f, 0f);
     private static float3 SkySun => SunRotation * float3.Forward;
     private static readonly float3 RetiredSkySun = new float3(-0.38f, 0.58f, -0.72f);
 
-    // Fill from the side the sun is not on, low and to the front left: a directional light, cool and faint,
-    // with no shadow. It was a point light five metres up with a hundred metre reach, which lit the middle of
-    // the home brighter than its edges and had every pixel in reach light it. -xlinka
+    // fill from the side the sun isnt on, low and front left, faint cool directional, no shadow
+    // not a point light, one five metres up with 100 m reach lit the middle of the home brighter than the edges and
+    // every pixel in reach paid for it -xlinka
     private static void ShapeFill(Slot slot, Light light)
     {
         slot.LocalPosition.Value = new float3(0f, 10f, 0f);
@@ -222,10 +212,7 @@ internal sealed class LocalHomeWorldTemplate : WorldTemplateDefinition
         light.Shadows.Value = ShadowType.None;
     }
 
-    // What older builds of this template put in the home and it no longer does, put right in a saved home as
-    // it loads: the Helio test panel goes, the old point fill becomes the directional one, and the sky's sun
-    // moves to where the light comes from. Each is matched by everything the template gave it, so nothing a
-    // person made or changed is touched. -xlinka
+    // matched on everything the template gave each one, so user-made or user-changed items stay untouched -xlinka
     internal static void RemoveRetired(World world)
     {
         foreach (var slot in new List<Slot>(world.RootSlot.Children))
@@ -248,5 +235,11 @@ internal sealed class LocalHomeWorldTemplate : WorldTemplateDefinition
         var sky = world.RootSlot.FindChild("GradientSkybox", recursive: false)?.GetComponent<GradientSkybox>();
         if (sky != null && sky.SunDirection.Value.Equals(RetiredSkySun))
             sky.SunDirection.Value = SkySun;
+
+        // homes saved before planes could aim at the spawn send a faller to a fixed point next to it
+        var respawn = world.RootSlot.FindChild("RespawnPlane", recursive: false)?.GetComponent<RespawnPlane>();
+        if (respawn != null && !respawn.ToWorldSpawn.Value && respawn.UserRespawnPosition.Value.Equals(new float3(0f, 1f, 0f))
+            && respawn.Height.Value == -20f && !respawn.UseBounds.Value)
+            respawn.ToWorldSpawn.Value = true;
     }
 }

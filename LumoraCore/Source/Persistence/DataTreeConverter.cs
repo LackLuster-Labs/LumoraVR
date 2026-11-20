@@ -8,27 +8,21 @@ using System.Text;
 
 namespace Lumora.Core.Persistence;
 
-/// <summary>How a data-tree payload is compressed. The byte is stored in the LDT2 header.</summary>
+// stored as a byte in the LDT2 header
 public enum CompressionCodec : byte
 {
     None = 0,
     Brotli = 1,
 }
 
-/// <summary>
-/// Encodes a <see cref="DataTreeNode"/> tree to bytes and back. A typed binary format is used
-/// (rather than JSON/BSON) so exact value types survive the round-trip - JSON would coerce numbers and
-/// re-trigger the '@' URL-escaping on strings, and our binary is already tighter than a self-describing
-/// dictionary format. The LDT2 header carries a codec byte so the compact binary can be Brotli-compressed
-/// (built into .NET, no extra dependency) while staying format-versioned. Legacy uncompressed LDT1 files
-/// still load.
-/// </summary>
+// typed binary preserves exact values and avoids re-escaping @ strings
+// LDT2 includes a compression byte while LDT1 remains uncompressed - xlinka
 public static class DataTreeConverter
 {
-    private const uint Magic = 0x4C44_5431;  // "LDT1" - legacy, uncompressed: a node follows the magic.
-    private const uint Magic2 = 0x4C44_5432; // "LDT2" - magic + codec byte + (optionally compressed) node.
+    private const uint Magic = 0x4C44_5431;  // "LDT1" legacy uncompressed, a node follows the magic
+    private const uint Magic2 = 0x4C44_5432; // "LDT2": magic + codec byte + (optionally compressed) node
 
-    /// <summary>Codec used for new saves. Brotli by default; set None to write uncompressed LDT2.</summary>
+    // Brotli by default, None writes uncompressed LDT2
     public static CompressionCodec DefaultCodec = CompressionCodec.Brotli;
 
     private const byte NodeValue = 0;
@@ -39,6 +33,12 @@ public static class DataTreeConverter
     {
         Null, Bool, Byte, SByte, Int16, UInt16, Int32, UInt32,
         Int64, UInt64, Single, Double, Decimal, Char, String, DateTime,
+        // a DateTime marked UTC or local, as the wire carries it. DateTime above stays the form for Unspecified and
+        // the only one older saves have
+        // an older build refuses a file holding this, like any file it cant read
+        MarkedDateTime,
+        // a lone surrogate half as its number, Char writes UTF-8 which can't encode it
+        HalfPairChar,
     }
 
     public static byte[] SaveToBytes(DataTreeNode root, CompressionCodec? codec = null)
@@ -52,7 +52,7 @@ public static class DataTreeConverter
     {
         var useCodec = codec ?? DefaultCodec;
 
-        // Header (magic + codec) is always uncompressed; the node payload is compressed per the codec.
+        // header (magic + codec) is never compressed, the node payload is per the codec
         using (var header = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
         {
             header.Write(Magic2);
@@ -80,12 +80,12 @@ public static class DataTreeConverter
 
     public static DataTreeNode Load(Stream stream)
     {
-        // ReadUInt32 + ReadByte consume exactly their bytes (no read-ahead), so the stream is positioned
-        // right at the payload afterwards and a decompression stream can wrap the remainder cleanly.
+        // ReadUInt32 + ReadByte consume exactly their bytes, no read-ahead, so the stream sits at the payload and a
+        // decompression stream can wrap the rest
         using var header = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
         uint magic = header.ReadUInt32();
 
-        // Legacy uncompressed format: the node tree follows the magic directly.
+        // LDT1, the node tree follows the magic directly
         if (magic == Magic)
             return ReadNode(header);
 
@@ -189,9 +189,12 @@ public static class DataTreeConverter
             case float v: writer.Write((byte)ValueCode.Single); writer.Write(v); break;
             case double v: writer.Write((byte)ValueCode.Double); writer.Write(v); break;
             case decimal v: writer.Write((byte)ValueCode.Decimal); writer.Write(v); break;
+            // the plain writer throws on a lone surrogate half and loses the whole fucking save
+            case char v when char.IsSurrogate(v): writer.Write((byte)ValueCode.HalfPairChar); writer.Write((ushort)v); break;
             case char v: writer.Write((byte)ValueCode.Char); writer.Write(v); break;
             case string v: writer.Write((byte)ValueCode.String); writer.Write(v); break;
-            case DateTime v: writer.Write((byte)ValueCode.DateTime); writer.Write(v.Ticks); break;
+            case DateTime v when v.Kind == DateTimeKind.Unspecified: writer.Write((byte)ValueCode.DateTime); writer.Write(v.Ticks); break;
+            case DateTime v: writer.Write((byte)ValueCode.MarkedDateTime); writer.Write(v.ToBinary()); break;
             default:
                 throw new NotSupportedException($"Cannot encode value of type {value.GetType()}");
         }
@@ -216,9 +219,11 @@ public static class DataTreeConverter
             ValueCode.Double => new DataTreeValue(reader.ReadDouble()),
             ValueCode.Decimal => new DataTreeValue(reader.ReadDecimal()),
             ValueCode.Char => new DataTreeValue(reader.ReadChar()),
-            // RawString so the stored (already-final) string isn't re-'@'-escaped.
+            ValueCode.HalfPairChar => new DataTreeValue((char)reader.ReadUInt16()),
+            // RawString so the stored already-final string isnt re-'@'-escaped
             ValueCode.String => DataTreeValue.RawString(reader.ReadString()),
             ValueCode.DateTime => new DataTreeValue((IConvertible)new DateTime(reader.ReadInt64())),
+            ValueCode.MarkedDateTime => new DataTreeValue((IConvertible)DateTime.FromBinary(reader.ReadInt64())),
             _ => throw new InvalidDataException($"Unknown value code: {code}"),
         };
     }

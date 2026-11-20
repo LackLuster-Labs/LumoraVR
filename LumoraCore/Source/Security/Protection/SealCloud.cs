@@ -6,8 +6,7 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Security;
 
-// Avatar Protection's way to the services, through the client the engine signs in with. One directory per client,
-// so a sign in on a new client starts from empty caches.
+// cache per signed-in client; a new client starts with an empty cache - xlinka
 public static class SealCloud
 {
     private static readonly object Gate = new();
@@ -35,7 +34,6 @@ public static class SealCloud
         }
     }
 
-    // The account signed in on this machine, as the services know it. Null when nobody is.
     public static string? SignedInAccount
     {
         get

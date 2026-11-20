@@ -8,18 +8,7 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Persistence;
 
-// A member that holds a slice of a save file verbatim and hands it back untouched.
-//
-// It exists for data this build cannot interpret. Everything else in the datamodel decodes what it is
-// given into typed elements, which is exactly the wrong move here: decoding is what loses the parts we
-// do not understand. So the node goes in as it came off disk and comes out the same, which is what
-// makes a load/save round trip of unknown content lossless rather than lossy.
-//
-// IT DOES NOT REPLICATE, ON PURPOSE. The encode/decode pair is empty, so this member contributes
-// nothing to a full state or a delta. A peer's copy is simply empty, and a peer that cannot resolve the
-// original type is left exactly where it is today - without it - rather than being handed a blob it has
-// no way to check, size-bound or make sense of. Preservation is a local-file guarantee, not a network
-// one. -xlinka
+// DOES NOT REPLICATE, on purpose. empty encode/decode, peers copy stays empty. preservation is local-file only -xlinka
 public sealed class SyncRawData : SyncElement, ISyncMemberCopy
 {
     private DataTreeNode? _node;
@@ -38,16 +27,14 @@ public sealed class SyncRawData : SyncElement, ISyncMemberCopy
     protected override void InternalDecodeDelta(BinaryReader reader, BinaryMessageBatch inboundMessage) { }
     protected override void InternalClearDirty() { }
 
-    // A null payload still writes a node, so the member's absence in the file means "written by a build
-    // before this member existed" and not "written empty".
+    // null payload still writes a node, a missing member means a build before this member existed, not empty
     public override DataTreeNode Save(SaveControl control)
         => _node ?? new DataTreeValue((IConvertible?)null);
 
     public override void Load(DataTreeNode node, LoadControl control)
         => _node = node is DataTreeValue { IsNull: true } ? null : node;
 
-    // The node is only ever read, never edited in place, so the clone shares it instead of deep-copying
-    // a tree that can be the whole member set of a component.
+    // the node is read-only, clones share it, no deep copy of what can be a component's whole member set
     public void CopyFromSource(ISyncMember source, Action<ISyncMember, ISyncMember> copyChild)
     {
         if (source is SyncRawData other && !ReferenceEquals(other, this))

@@ -8,8 +8,8 @@ using System.Runtime.Versioning;
 
 namespace Lumora.Core.Desktop;
 
-// An X11 session: monitors from RandR, captures through shared memory, input through XTest. A server
-// without XTest still shows its desktop; it just cannot be driven. -xlinka
+// monitors from RandR, capture through shared memory, input through XTest. a server without XTest still shows its
+// desktop but can't be driven -xlinka
 [SupportedOSPlatform("linux")]
 internal sealed unsafe class X11DesktopBackend : IDesktopBackend
 {
@@ -43,7 +43,6 @@ internal sealed unsafe class X11DesktopBackend : IDesktopBackend
 
     public DesktopCapture CreateCapture(DesktopDisplay display) => new X11DesktopCapture(display);
 
-    // Each monitor RandR knows, or the whole screen as one when it knows none (or is not there).
     public IReadOnlyList<DesktopDisplay> Displays()
     {
         var found = new List<DesktopDisplay>();

@@ -7,14 +7,7 @@ using System.Net.Sockets;
 
 namespace Lumora.Core.Helpers
 {
-    // Free-port discovery by BINDING, not by enumerating listeners.
-    //
-    // This used to ask IPGlobalProperties for every active listener and pick a random port not in the
-    // list. .NET on Android has no implementation of that call and throws PlatformNotSupportedException,
-    // which surfaced as the local home failing to start on a Pico 4 and the whole engine init aborting
-    // in Phase 4. Binding a socket to a candidate port and closing it again is what "is this port free"
-    // actually means, it is implemented everywhere .NET runs, and it also catches ports the listener
-    // table would not show (reserved ranges, a socket mid-teardown). -xlinka
+    // probe ports by binding because listener enumeration is unsupported on Android and misses reserved sockets - xlinka
     internal class SimpleIpHelpers
     {
         private static readonly int minPort = 49152;
@@ -29,11 +22,11 @@ namespace Lumora.Core.Helpers
         public static int? GetAvailablePortUdp(int maxAtemptsint)
             => Probe(maxAtemptsint, ProtocolType.Udp, SocketType.Dgram);
 
-        // How many ports up from the chosen hosting port further hosted worlds may take.
+        // ports above the hosting port that further hosted worlds may take
         public const int HostingPortSpan = 32;
 
-        // The port a world about to be hosted listens on: the first free one from the hosting port set in the
-        // settings, which is what a forwarded range needs, or any free one when none is set or the range is full.
+        // first free port from the settings hosting port, what a forwarded range needs, any free one when unset or
+        // the range is full
         public static ushort HostingPortUdp()
         {
             int first = EngineSettings.HostingPort;

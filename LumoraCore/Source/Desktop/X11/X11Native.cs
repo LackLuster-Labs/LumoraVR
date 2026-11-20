@@ -9,10 +9,7 @@ using System.Threading;
 
 namespace Lumora.Core.Desktop;
 
-// The Xlib calls the X11 desktop needs, with the extensions behind them: MIT-SHM to read the screen through
-// shared memory, XFixes for the cursor's picture, XTest to drive input, RandR for the monitors and DAMAGE
-// to hear when anything was drawn. Struct layouts are the 64-bit ones (an unsigned long is 8 bytes), which
-// is the only kind of Linux this runs on. -xlinka
+// struct layouts are 64-bit, an unsigned long is 8 bytes, the only kind of Linux this runs on -xlinka
 [SupportedOSPlatform("linux")]
 internal static unsafe class X11Native
 {
@@ -30,9 +27,7 @@ internal static unsafe class X11Native
     public const int IpcCreate = 0x200;
     public const int IpcRemove = 0;
 
-    // Xlib's own handler ends the process on any protocol error. Errors on our connections are counted per
-    // connection, so one monitor's failure is never charged to another; anyone else's errors still reach
-    // whatever handler was there before.
+    // isolate protocol errors by Xlib connection and forward unrelated errors to the previous handler - xlinka
     private sealed class Connection
     {
         public IntPtr Display;
@@ -53,10 +48,8 @@ internal static unsafe class X11Native
         return 0;
     }
 
-    // Once, from the main thread: the game's own windowing swaps error handlers there for a moment at a
-    // time, and an install from another thread could land inside one of those moments and be undone.
-    // XInitThreads first, so connections on the capture threads are safe even where nothing else asked
-    // for it; a second call is harmless.
+    // once, main thread. windowing swaps error handlers there briefly and can undo an install from another thread
+    // XInitThreads first so capture thread connections are safe, a second call is harmless
     public static void Prepare()
     {
         lock (HandlerGate)
@@ -85,8 +78,8 @@ internal static unsafe class X11Native
         return display;
     }
 
-    // Synced before it stops counting as ours: closing throws away what is still in flight, and an error
-    // among it would otherwise go to a handler that may end the process.
+    // synced before it stops counting as ours, close drops whats still in flight and an error in there would hit a
+    // handler that may end the process
     public static void Close(IntPtr display)
     {
         if (display == IntPtr.Zero)
@@ -112,14 +105,13 @@ internal static unsafe class X11Native
         return previous != null ? previous(display, error) : 0;
     }
 
-    // XDestroyImage is a macro over the image's own function table.
+    // XDestroyImage is a macro over the image's own function table
     public static void DestroyImage(XImage* image)
     {
         if (image != null)
             ((delegate* unmanaged[Cdecl]<XImage*, int>)image->DestroyImageFunction)(image);
     }
 
-    // Xlib
     [DllImport(X11)] private static extern int XInitThreads();
     [DllImport(X11)] public static extern IntPtr XOpenDisplay(IntPtr name);
     [DllImport(X11)] public static extern int XCloseDisplay(IntPtr display);
@@ -149,8 +141,8 @@ internal static unsafe class X11Native
     [DllImport(X11)] public static extern XImage* XGetImage(IntPtr display, nuint drawable, int x, int y, uint width, uint height, nuint planeMask, int format);
     [DllImport(X11)] public static extern int XRefreshKeyboardMapping(XEvent* mapping);
 
-    // XKB, which lives in libX11 itself. Keycodes are taken as unsigned ints: the header passes a KeyCode
-    // byte or a widened int depending on how the library was built, and either reads the low byte.
+    // XKB, lives in libX11 itself. keycodes as uint, the header passes a KeyCode byte or a widened int per build ffs,
+    // either reads the low byte
     public const uint XkbUseCoreKeyboard = 0x0100;
     [DllImport(X11)] public static extern int XkbGetState(IntPtr display, uint device, XkbState* state);
     [DllImport(X11)] public static extern nuint XkbKeycodeToKeysym(IntPtr display, uint keycode, int group, int level);
@@ -168,7 +160,6 @@ internal static unsafe class X11Native
     [DllImport(LibC)] public static extern int shmdt(byte* address);
     [DllImport(LibC)] public static extern int shmctl(int id, int command, IntPtr buffer);
 
-    // XFixes
     [DllImport(Xfixes)] public static extern int XFixesQueryExtension(IntPtr display, out int eventBase, out int errorBase);
     [DllImport(Xfixes)] public static extern CursorImage* XFixesGetCursorImage(IntPtr display);
     [DllImport(Xfixes)] public static extern void XFixesSelectCursorInput(IntPtr display, nuint window, nuint mask);
@@ -176,7 +167,6 @@ internal static unsafe class X11Native
     public const int CursorNotify = 1;
     public const int MappingNotify = 34;
 
-    // XTest
     [DllImport(Xtst)] public static extern int XTestQueryExtension(IntPtr display, out int eventBase, out int errorBase, out int major, out int minor);
     [DllImport(Xtst)] public static extern int XTestFakeMotionEvent(IntPtr display, int screen, int x, int y, nuint delay);
     [DllImport(Xtst)] public static extern int XTestFakeButtonEvent(IntPtr display, uint button, int press, nuint delay);
@@ -186,14 +176,12 @@ internal static unsafe class X11Native
     [DllImport(Xrandr)] public static extern MonitorInfo* XRRGetMonitors(IntPtr display, nuint window, int active, out int count);
     [DllImport(Xrandr)] public static extern void XRRFreeMonitors(MonitorInfo* monitors);
 
-    // DAMAGE
     [DllImport(Xdamage)] public static extern int XDamageQueryExtension(IntPtr display, out int eventBase, out int errorBase);
     [DllImport(Xdamage)] public static extern nuint XDamageCreate(IntPtr display, nuint drawable, int level);
     [DllImport(Xdamage)] public static extern void XDamageSubtract(IntPtr display, nuint damage, nuint repair, nuint parts);
     [DllImport(Xdamage)] public static extern void XDamageDestroy(IntPtr display, nuint damage);
 
-    // Whether a library loads at all, so a missing extension library turns a feature off instead of
-    // throwing out of the first call.
+    // a missing extension library turns the feature off instead of throwing on the first call
     public static bool Has(string library) => NativeLibrary.TryLoad(library, out _);
 }
 
@@ -250,14 +238,14 @@ internal struct XErrorEvent
     public byte MinorCode;
 }
 
-// Only the effective group is read; the rest is there for the size.
+// only the effective group is read, the rest is there for the size
 [StructLayout(LayoutKind.Sequential, Size = 18)]
 internal struct XkbState
 {
     public byte Group;
 }
 
-// The event union is 24 longs; only the type at the front is read.
+// the event union is 24 longs, only the leading type is read
 [StructLayout(LayoutKind.Sequential, Size = 192)]
 internal struct XEvent
 {

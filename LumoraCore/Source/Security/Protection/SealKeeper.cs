@@ -10,21 +10,14 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Security;
 
-// THE AUTHORITY'S HALF. Every machine refuses for itself, but a modified client refuses nothing, so the machine
-// the session runs on takes out what should not be here:
-//   - an object whose seal is broken;
-//   - a sealed avatar worn by anyone but the seal's owner;
-//   - an object whose seal somebody other than its owner took off (the owner's own removal passes);
-//   - the sealed things an owner leaves behind when the last of their account leaves (the world's own content,
-//     a published world's sealed props say, stays).
-// Whoever brought something in hears why it went. Plain class, one per authority world, run as a frame pass.
-// -xlinka
+// On the authority, remove protected objects with broken or improperly stripped seals, or sealed avatars worn by non-owners.
+// When an owner's last session leaves, remove the protected content they brought; retain world-authored content for that departure cleanup. - xlinka
 public sealed class SealKeeper
 {
     private const double Interval = 0.5;
     private const double PruneEvery = 60.0;
-    // How long an empty account id is given to fill in before its user counts as a guest. A joiner's account is
-    // written with the user; a sign in made mid-session lands once its proof is checked.
+    // seconds an empty account id gets to fill in before the user counts as a guest
+    // a joiner's account is written with the user, a mid-session sign in lands once its proof is checked
     private const double AccountGrace = 15.0;
 
     public const string KindBroken = "broken";
@@ -37,6 +30,8 @@ public sealed class SealKeeper
     private double _nextTick;
     private double _nextPrune;
     private readonly Dictionary<User, (string Account, double Since)> _accounts = new();
+    // bytes of an account's visits that left while another visit of it stayed
+    private readonly Dictionary<string, Dictionary<byte, string?>> _earlier = new(StringComparer.Ordinal);
 
     private SealKeeper(World world)
     {
@@ -45,10 +40,10 @@ public sealed class SealKeeper
         world.UserRemoved += OnUserRemoved;
     }
 
-    // Null anywhere but on the authority.
+    // null anywhere but the authority
     public static SealKeeper? For(World? world)
     {
-        // The user's own space shows their own things to nobody else; nothing there is a session to keep.
+        // users own space shows nothing to other users, no session to keep
         if (world == null || world.IsDisposed || !world.IsAuthority || ComponentExecutionPolicy.IsUserspace(world))
             return null;
         return Keepers.GetValue(world, static w => new SealKeeper(w));
@@ -86,10 +81,6 @@ public sealed class SealKeeper
         }
     }
 
-    // Whether the account the session shows for this user can be acted on. A filled one always can. An empty one
-    // only once it has stayed empty a while, with no sign in being proved for them and, for the user at this
-    // machine, no sign in here still waiting to be written: nothing is ever taken off a person only because their
-    // account had not arrived yet. Asked again on every pass, so an account that lands is seen. -xlinka
     private bool Settled(User user)
     {
         var account = user.AccountId.Value ?? string.Empty;
@@ -114,6 +105,9 @@ public sealed class SealKeeper
     {
         if (ItemSeals.CountIn(_world) == 0)
             return;
+        // intruders first, so nothing below removes the object because of a protection another user stacked onto it
+        foreach (var intruder in ItemSeals.Intruders(_world))
+            Strike(intruder);
         foreach (var seal in ItemSeals.In(_world))
         {
             var slot = seal.Slot;
@@ -126,46 +120,175 @@ public sealed class SealKeeper
             }
             if (seal.State != SealState.Verified)
                 continue;
-            var manager = slot.GetComponentInParents<AvatarEquipManager>();
+            var manager = OwnParts.Above<AvatarEquipManager>(slot);
             var wearer = manager?.Slot?.ActiveUserRoot?.ActiveUser;
             if (wearer != null && !seal.IsOwnedBy(wearer.AccountId.Value) && Settled(wearer))
                 Remove(ItemSeals.ProtectedRootOf(slot), KindWorn, seal.Owner);
         }
     }
 
-    // From the seal's own removal, a frame after it came off a slot that stays.
+    // only the stacked-on component goes, the thing and its own protection stay. not a strip, nothing gets taken out for it
+    private void Strike(AvatarProtection intruder)
+    {
+        var slot = intruder.Slot;
+        if (intruder.IsDestroyed || slot == null || slot.IsDestroyed)
+            return;
+        LumoraLogger.Log($"Protection: took {intruder.Owner}'s Avatar Protection off '{slot.Name.Value}', which already had someone else's");
+        ItemSeals.Strike(intruder);
+        try
+        {
+            using (_world.DataModelPermissions?.EnterSystemBypass())
+                intruder.Destroy();
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Warn($"Protection: could not take the stacked Avatar Protection off '{slot.Name.Value}': {ex.Message}");
+        }
+    }
+
+    // called from the seal's own removal, a frame after it left a slot that still exists
     internal void SealRemoved(Slot root, string owner, User? remover)
     {
         if (root == null || root.IsDestroyed)
             return;
         if (remover != null && !string.IsNullOrEmpty(owner) && string.Equals(remover.AccountId.Value, owner, StringComparison.Ordinal))
             return;
-        LumoraLogger.Log($"Protection: {remover?.UserName.Value ?? "someone"} took the seal off '{root.Name.Value}', which is {owner}'s");
+        LumoraLogger.Log($"Protection: {remover?.UserName.Value ?? "someone"} took the Avatar Protection off '{root.Name.Value}', which is {owner}'s");
         Remove(root, KindStripped, owner);
     }
 
+    // After the owner's last session leaves, remove protected content only when both seal and object came from bytes granted to that account's visits.
+    // Include pending signatures, verify the byte's current holder, and retain world-authored content. - xlinka
     private void OnUserRemoved(User user)
     {
         if (_world.IsDisposed || !_world.IsAuthority || user == null)
             return;
         var account = user.AccountId.Value;
-        if (string.IsNullOrEmpty(account) || ItemSeals.CountIn(_world) == 0)
+        if (string.IsNullOrEmpty(account))
             return;
+        var brought = BytesOf(user, account);
         foreach (var other in _world.GetAllUsers())
         {
             if (other != null && !ReferenceEquals(other, user) && !other.IsDestroyed
                 && string.Equals(other.AccountId.Value, account, StringComparison.Ordinal))
+            {
+                // the last of them takes these along when it goes
+                if (!_earlier.TryGetValue(account, out var kept))
+                    _earlier[account] = kept = new Dictionary<byte, string?>();
+                foreach (var (b, holder) in brought)
+                    kept[b] = holder;
                 return;
+            }
         }
+        if (_earlier.Remove(account, out var before))
+        {
+            foreach (var (b, holder) in before)
+                brought.TryAdd(b, holder);
+        }
+        if (ItemSeals.CountIn(_world) == 0)
+            return;
+        var going = new List<Slot>();
         foreach (var seal in ItemSeals.In(_world))
         {
             var slot = seal.Slot;
-            if (seal.IsDestroyed || !seal.IsSigned || slot == null || slot.IsDestroyed || !seal.IsOwnedBy(account))
+            if (seal.IsDestroyed || slot == null || slot.IsDestroyed || (seal.IsSigned && !seal.IsOwnedBy(account)))
                 continue;
-            var root = ItemSeals.ProtectedRootOf(slot);
-            if (root.ReferenceID.IsAuthorityID)
+            if (!Brought(seal, brought) || !Brought(slot, brought))
                 continue;
-            Remove(root, null, account);
+            var root = LeavingRootOf(slot, brought);
+            if (!going.Contains(root))
+                going.Add(root);
+        }
+        foreach (var root in going)
+            RemoveLeft(root, account, brought);
+    }
+
+    // the bytes this visit minted in, each with the holder the host gave it, so a byte handed on later doesn't count
+    private Dictionary<byte, string?> BytesOf(User user, string account)
+    {
+        var allocator = _world.RefIDAllocator;
+        var bytes = new Dictionary<byte, string?>();
+        foreach (var b in new[] { user.AllocationID.Value, user.ReferenceID.GetUserByte(), user.ItemAllocationID.Value })
+        {
+            if (RefIDConstants.IsValidUserByte(b))
+                bytes[b] = allocator?.HolderOf(b);
+        }
+        // an earlier visit whose byte went back to the pool, not handed on, still names the account as its holder
+        var key = RefIDAllocator.HolderKey(account, null);
+        for (int b = RefIDConstants.FIRST_USER_BYTE; b <= RefIDConstants.MAX_USER_BYTE && allocator != null; b++)
+        {
+            if (allocator.HolderOf((byte)b) == key)
+                bytes[(byte)b] = key;
+        }
+        return bytes;
+    }
+
+    private bool Brought(IWorldElement element, Dictionary<byte, string?> bytes)
+    {
+        byte b = element.ReferenceID.GetUserByte();
+        return RefIDConstants.IsValidUserByte(b) && bytes.TryGetValue(b, out var holder)
+            && _world.RefIDAllocator?.HolderOf(b) == holder;
+    }
+
+    // as far up as ProtectedRootOf, never past what the owner brought, so the owners hat on another users avatar goes
+    // and the avatar stays
+    private Slot LeavingRootOf(Slot sealSlot, Dictionary<byte, string?> brought)
+    {
+        var top = ItemSeals.ProtectedRootOf(sealSlot);
+        var at = sealSlot;
+        while (!ReferenceEquals(at, top) && at.Parent is { } up && Brought(up, brought))
+            at = up;
+        return at;
+    }
+
+    private void RemoveLeft(Slot target, string account, Dictionary<byte, string?> brought)
+    {
+        if (target == null || target.IsDestroyed || target.IsRootSlot || target.GetComponent<UserRoot>() != null)
+            return;
+        var manager = OwnParts.Above<AvatarEquipManager>(target);
+        bool worn = manager != null && ReferenceEquals(manager.CurrentAvatar.Target, target);
+        string name = target.Name.Value ?? string.Empty;
+        LumoraLogger.Log($"Protection: taking '{name}' out of '{_world.Name}', {account} who protected it left");
+        try
+        {
+            using (_world.DataModelPermissions?.EnterSystemBypass())
+            {
+                if (worn)
+                    manager!.RemoveAvatar(target);
+                LowerOthersOut(target, brought);
+                if (!target.IsDestroyed)
+                    target.Destroy();
+            }
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Warn($"Protection: could not take '{name}' out: {ex.Message}");
+        }
+    }
+
+    // stuff other users put inside isn't the owner's, reparent it onto the world in place. a user sitting in it gets
+    // reparented by the destroy itself
+    private void LowerOthersOut(Slot root, Dictionary<byte, string?> brought)
+    {
+        var lower = new List<Slot>();
+        var pending = new Stack<Slot>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            foreach (var child in pending.Pop().Children)
+            {
+                if (child.IsLocalElement || OwnParts.IsBody(child))
+                    continue;
+                if (Brought(child, brought))
+                    pending.Push(child);
+                else
+                    lower.Add(child);
+            }
+        }
+        foreach (var slot in lower)
+        {
+            if (!slot.IsDestroyed)
+                slot.SetParent(_world.RootSlot, preserveGlobalTransform: true);
         }
     }
 
@@ -175,11 +298,10 @@ public sealed class SealKeeper
     {
         if (target == null || target.IsDestroyed || target.IsRootSlot || target.GetComponent<UserRoot>() != null)
             return;
-        // Never a piece of somebody's body, whatever was sealed onto it.
         if (target.ActiveUserRoot != null && ItemSeals.ObjectRootOf(target) == null)
             return;
         var bringer = ItemSeals.BringerOf(target);
-        var manager = target.GetComponentInParents<AvatarEquipManager>();
+        var manager = OwnParts.Above<AvatarEquipManager>(target);
         bool worn = manager != null && ReferenceEquals(manager.CurrentAvatar.Target, target);
         string name = target.Name.Value ?? string.Empty;
         LumoraLogger.Log($"Protection: taking '{name}' out of '{_world.Name}' ({kind ?? "owner left"}, {owner})");
@@ -200,8 +322,8 @@ public sealed class SealKeeper
         }
         if (kind == null || bringer == null || bringer.IsDestroyed)
             return;
-        // The notice lives under the bringer's own root, where the edit consent gate refuses whoever this pass
-        // happens to run for; it is the authority's own word, so it goes past the gate like the removal. -xlinka
+        // notice lives under the bringers root where the edit consent gate refuses this pass's user
+        // authority action so it bypasses the gate like the removal -xlinka
         using (_world.DataModelPermissions?.EnterSystemBypass())
             bringer.Root?.GetRegisteredComponent<AvatarEquipManager>()?.PostProtectionNotice(kind, worn, owner, name);
     }

@@ -10,19 +10,15 @@ using Lumora.Core.Components;
 using Lumora.Core.Components.Avatar;
 using Lumora.Core.Components.Interaction;
 using Lumora.Core.Localization;
+using Lumora.Core.Networking.Session;
 using Lumora.Core.Persistence;
 using Lumora.Nexus.Cloud.Cdn;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Security;
 
-// THE SEAL GATE. Every place that takes something out of a world, puts it on, or opens it up asks here, with the
-// account doing the asking. Unlike the world's own copy marker this answers the same for the host as for anyone:
-// a seal is between its owner's account and everyone else.
-//
-// A seal counts for the object it sits on and everything under it, and for anything that has it above: a piece
-// of a sealed avatar is part of the sealed avatar. Neither walk crosses a user root, so somebody standing inside
-// your object does not lend you their seals, and your own body's seals do not reach what you are holding. -xlinka
+// check the acting account, including the host; seals cover ancestors and descendants
+// stop both walks at user roots so body seals do not extend to held items - xlinka
 public static class ItemSeals
 {
     private sealed class Registry
@@ -32,8 +28,7 @@ public static class ItemSeals
 
     private static readonly ConditionalWeakTable<World, Registry> Registries = new();
 
-    // Seals left waiting on keys that could not be fetched are checked again the moment the services answer again,
-    // rather than at the end of their backoff.
+    // seals waiting on unfetched keys recheck when services return, not at backoff end
     static ItemSeals()
     {
         Connectivity.StatusChanged += online =>
@@ -85,7 +80,7 @@ public static class ItemSeals
             return registry.Seals.Count;
     }
 
-    // A copy, safe to walk while seals come and go.
+    // returns a copy, safe to walk while seals register and unregister
     public static List<AvatarProtection> In(World? world)
     {
         if (world == null || !Registries.TryGetValue(world, out var registry))
@@ -102,8 +97,6 @@ public static class ItemSeals
 
     public static bool Covers(AvatarProtection seal, Slot slot) => Covers(seal, slot, below: true);
 
-    // below: a seal under the slot counts too (taking the slot takes it). Without it only a seal on the slot or
-    // above it does, which is the question "is this part of a sealed object".
     private static bool Covers(AvatarProtection seal, Slot slot, bool below)
     {
         var at = seal.Slot;
@@ -118,6 +111,9 @@ public static class ItemSeals
             if (IsUserRootSlot(up))
                 break;
         }
+        // a user root below the seal is a user sitting on the object, never part of it -xlinka
+        if (IsUserRootSlot(slot))
+            return false;
         for (var up = slot.Parent; up != null; up = up.Parent)
         {
             if (IsUserRootSlot(up))
@@ -146,20 +142,19 @@ public static class ItemSeals
         return found.Count > 0;
     }
 
-    // The seal this object answers to: on it or the nearest above it, short of a user root.
     public static AvatarProtection? SealOf(Slot? slot)
     {
         for (var at = slot; at != null && !at.IsRootSlot; at = at.Parent)
         {
             if (IsUserRootSlot(at))
                 return null;
-            if (at.GetComponent<AvatarProtection>() is { IsDestroyed: false, IsSigned: true } seal)
+            if (at.GetComponent<AvatarProtection>() is { IsDestroyed: false, IsSigned: true } seal && !IsIntruder(seal))
                 return seal;
         }
         return null;
     }
 
-    // What goes when a seal's object has to: the avatar it is part of, else the slot it sits on.
+    // slot to remove when a seals object has to go, its avatar or else the seals slot
     public static Slot ProtectedRootOf(Slot sealSlot)
     {
         for (var at = sealSlot; at != null && !at.IsRootSlot; at = at.Parent)
@@ -172,9 +167,6 @@ public static class ItemSeals
         return sealSlot;
     }
 
-    // The object a slot is part of, for taking it out of a world: the avatar it is in, else what a hand holds,
-    // else the nearest Object Root or grabbable, else its top under the world root. Null for anything that is
-    // part of a person's own body, which is never taken out.
     public static Slot? ObjectRootOf(Slot? slot)
     {
         Slot? nearest = null;
@@ -194,8 +186,6 @@ public static class ItemSeals
         return nearest ?? top;
     }
 
-    // Who brought it in: whoever wears or holds it, else the user its id was minted for, else (the world's own
-    // content, or the host's) the user at the authority.
     public static User? BringerOf(Slot? slot)
     {
         var world = slot?.World;
@@ -209,15 +199,162 @@ public static class ItemSeals
         return world.IsAuthority ? world.LocalUser : null;
     }
 
+    // across owners, first-seen protection wins; reject later conflicts in gates, strip them on the authority and omit them from saves
+    // host moves cannot introduce overlaps; attach/copy conflicts still count when the later seal is broken - xlinka
+
+    private static readonly ConditionalWeakTable<AvatarProtection, object> Struck = new();
+
+    public static bool IsIntruder(AvatarProtection? seal)
+        => seal?.World is { } world && !seal.IsDestroyed && seal.IsSigned && IsIntruder(seal, In(world), new Dictionary<AvatarProtection, bool>());
+
+    // seals is the registry in the order this machine saw them
+    private static bool IsIntruder(AvatarProtection seal, List<AvatarProtection> seals, Dictionary<AvatarProtection, bool> memo)
+    {
+        if (memo.TryGetValue(seal, out var known))
+            return known;
+        memo[seal] = false;
+        bool intruder = false;
+        var at = seal.Slot;
+        if (at != null && !at.IsDestroyed && seal.IsSigned)
+        {
+            bool broken = seal.State == SealState.Broken;
+            foreach (var earlier in seals)
+            {
+                if (ReferenceEquals(earlier, seal))
+                    break;
+                if (!broken && string.Equals(earlier.Owner, seal.Owner, StringComparison.Ordinal))
+                    continue;
+                if (Covers(earlier, at, below: true) && !IsIntruder(earlier, seals, memo))
+                {
+                    intruder = true;
+                    break;
+                }
+            }
+        }
+        memo[seal] = intruder;
+        return intruder;
+    }
+
+    public static List<AvatarProtection> Intruders(World? world)
+    {
+        var found = new List<AvatarProtection>();
+        if (world == null || CountIn(world) < 2)
+            return found;
+        var seals = In(world);
+        var memo = new Dictionary<AvatarProtection, bool>();
+        foreach (var seal in seals)
+        {
+            if (!seal.IsDestroyed && seal.IsSigned && IsIntruder(seal, seals, memo))
+                found.Add(seal);
+        }
+        return found;
+    }
+
+    // the authority stripping an intruder, not a user removing the object's own protection
+    internal static void Strike(AvatarProtection seal)
+    {
+        lock (Struck)
+            Struck.AddOrUpdate(seal, Struck);
+    }
+
+    private static bool WasStruck(AvatarProtection seal)
+    {
+        lock (Struck)
+            return Struck.TryGetValue(seal, out _);
+    }
+
+    // more than one owner or a broken one, only then is it worth asking which came first
+    private static bool Mixed(List<AvatarProtection> covering)
+    {
+        for (int i = 0; i < covering.Count; i++)
+        {
+            if (covering[i].State == SealState.Broken || !string.Equals(covering[i].Owner, covering[0].Owner, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
+    // a move or copy of placed under newParent that would put a second owners Avatar Protection into one chain gives
+    // the seal it would run into
+    // a body never stacks, user roots end every chain
+    public static AvatarProtection? WouldStack(Slot? placed, Slot? newParent)
+    {
+        var world = placed?.World;
+        if (placed == null || newParent == null || world == null || CountIn(world) == 0 || IsUserRootSlot(placed))
+            return null;
+        // short walk first, most moves land somewhere nothing protects and a big avatars tree is bloody long
+        List<AvatarProtection>? overs = null;
+        for (var at = newParent; at != null && !at.IsRootSlot; at = at.Parent)
+        {
+            if (IsUserRootSlot(at))
+                break;
+            if (at.GetComponent<AvatarProtection>() is { IsDestroyed: false, IsSigned: true } over)
+                (overs ??= new List<AvatarProtection>()).Add(over);
+        }
+        if (overs == null)
+            return null;
+        HashSet<string>? carried = null;
+        foreach (var seal in OwnParts.Components<AvatarProtection>(placed))
+        {
+            if (!seal.IsDestroyed && seal.IsSigned)
+                (carried ??= new HashSet<string>(StringComparer.Ordinal)).Add(seal.Owner);
+        }
+        if (carried == null)
+            return null;
+        foreach (var over in overs)
+        {
+            if (carried.Count > 1 || !carried.Contains(over.Owner))
+                return over;
+        }
+        return null;
+    }
+
+    // only for a user's own move or copy, same as the parts rule
+    public static void TellStacked(World world, AvatarProtection? over)
+    {
+        var actor = Lumora.Warden.PermissionEngine.CurrentActor;
+        if (actor != null && !ReferenceEquals(actor, world.LocalUser))
+            return;
+        Tell(world, ProtectionLocale.By(NameOf(world, over?.Owner)), ProtectionLocale.FailedAlready);
+    }
+
+    // a protection copied or moved onto to, by its owner only, onto the owners own thing with nothing else on it
+    public static bool RefusesProtectionCopy(Component? component, Slot? to, string? account)
+    {
+        if (component is not AvatarProtection seal)
+            return false;
+        if (to?.World is not { } world || !seal.IsSigned || !seal.IsOwnedBy(account))
+            return true;
+        return !MayProtect(to, world.LocalUser, out _);
+    }
+
+    // a save leaves the intruders out so the thing reloads with its own protection only
+    public static void LeaveOutIntruders(SaveControl control, Slot root, List<Slot>? also)
+    {
+        var world = root?.World;
+        if (control == null || root == null || world == null || CountIn(world) < 2)
+            return;
+        List<Component>? leave = null;
+        foreach (var seal in Intruders(world))
+        {
+            if (seal.Slot is not { } at)
+                continue;
+            if (IsWithin(at, root) || (also != null && also.Exists(other => other != null && IsWithin(at, other))))
+                (leave ??= new List<Component>()).Add(seal);
+        }
+        if (leave != null)
+            control.LeaveOutComponents(leave);
+    }
+
     // THE GATE
 
-    // account is the one asking, as the session verified it; empty is a guest. A broken seal refuses everyone. The
-    // owner of a seal still being checked waits (Pending); anybody else is refused at once.
+    // account = caller as verified by the session, empty = guest. broken seal refuses all
+    // seal under check = owner gets Pending, others refused at once
     public static SealVerdict Judge(Slot? slot, string? account, SealRule rule, out string? reason, out AvatarProtection? blocking)
         => Judge(slot, account, rule, below: true, out reason, out blocking);
 
-    // Only the seals the slot is inside of: for looking at one part of a world, where a sealed object further
-    // down shuts that object and not everything around it.
+    // only seals the slot is inside of. for inspecting part of a world, a sealed object further down blocks just that
+    // object, not everything around it
     public static SealVerdict JudgeInside(Slot? slot, string? account, SealRule rule, out string? reason, out AvatarProtection? blocking)
         => Judge(slot, account, rule, below: false, out reason, out blocking);
 
@@ -228,10 +365,21 @@ public static class ItemSeals
         if (slot == null || slot.IsDestroyed || slot.World == null || CountIn(slot.World) == 0)
             return SealVerdict.Allowed;
 
-        var verdict = SealVerdict.Allowed;
-        foreach (var seal in In(slot.World))
+        var seals = In(slot.World);
+        List<AvatarProtection>? covering = null;
+        foreach (var seal in seals)
         {
-            if (!Covers(seal, slot, below))
+            if (Covers(seal, slot, below))
+                (covering ??= new List<AvatarProtection>()).Add(seal);
+        }
+        if (covering == null)
+            return SealVerdict.Allowed;
+        // a protection another user stacked onto an object never locks the object's owner out
+        var memo = Mixed(covering) ? new Dictionary<AvatarProtection, bool>() : null;
+        var verdict = SealVerdict.Allowed;
+        foreach (var seal in covering)
+        {
+            if (memo != null && IsIntruder(seal, seals, memo))
                 continue;
             if (seal.State == SealState.Broken)
             {
@@ -243,6 +391,8 @@ public static class ItemSeals
                 continue;
             if (!seal.IsOwnedBy(account))
             {
+                if (rule == SealRule.Inspect && OwnerSaidYes(slot.World, seal.Owner, account))
+                    continue;
                 reason = ProtectionLocale.By(NameOf(slot.World, seal.Owner)).Resolve();
                 blocking = seal;
                 return SealVerdict.Refused;
@@ -257,16 +407,137 @@ public static class ItemSeals
         return verdict;
     }
 
+    // the owner's per-session edit consent also lets that user inspect and change the owner's protected objects
+    // wearing, saving and exporting stay owner only -xlinka
+    private static bool OwnerSaidYes(World world, string? owner, string? account)
+    {
+        if (string.IsNullOrEmpty(owner) || string.IsNullOrEmpty(account))
+            return false;
+        foreach (var granter in world.GetAllUsers())
+        {
+            if (granter == null || granter.IsDestroyed || !string.Equals(AccountOf(granter), owner, StringComparison.Ordinal))
+                continue;
+            foreach (var asker in world.GetAllUsers())
+            {
+                if (asker != null && !asker.IsDestroyed && !ReferenceEquals(asker, granter)
+                    && string.Equals(AccountOf(asker), account, StringComparison.Ordinal)
+                    && SessionEditConsent.Allows(granter, asker))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    // PARTS STAY IN
+    // consent lets another user change a protected object in place but its parts never leave it for them, no move, no
+    // grab, no save of something else that points into it. only the owner takes it apart -xlinka
+
+    // a seal over slot that refuses account, from above plus slot itself when rootToo, from below too when around
+    private static AvatarProtection? SealOver(Slot slot, string? account, bool rootToo, bool around)
+    {
+        if (slot == null || slot.IsDestroyed || slot.World == null || CountIn(slot.World) == 0)
+            return null;
+        var seals = In(slot.World);
+        Dictionary<AvatarProtection, bool>? memo = null;
+        foreach (var seal in seals)
+        {
+            if ((!rootToo && ReferenceEquals(seal.Slot, slot)) || !Covers(seal, slot, around))
+                continue;
+            if ((seal.State == SealState.Broken || !seal.IsOwnedBy(account)) && !IsIntruder(seal, seals, memo ??= new()))
+                return seal;
+        }
+        return null;
+    }
+
+    // slot is part of another user's protected object, not the whole of it
+    public static bool KeepsPart(Slot? slot, string? account)
+        => slot != null && SealOver(slot, account, rootToo: false, around: false) != null;
+
+    // placed is a part of a protected thing account doesn't own, and newParent is outside it. engine work passes
+    public static bool RefusesTakingOut(Slot placed, Slot newParent, string? account, out AvatarProtection? blocking)
+    {
+        blocking = null;
+        if (placed.World == null || CountIn(placed.World) == 0 || Lumora.Warden.PermissionEngine.InSystemBypass)
+            return false;
+        var seals = In(placed.World);
+        Dictionary<AvatarProtection, bool>? memo = null;
+        foreach (var seal in seals)
+        {
+            if (ReferenceEquals(seal.Slot, placed) || !Covers(seal, placed, below: false) || Covers(seal, newParent, below: false))
+                continue;
+            if ((seal.State != SealState.Broken && seal.IsOwnedBy(account)) || IsIntruder(seal, seals, memo ??= new()))
+                continue;
+            blocking = seal;
+            return true;
+        }
+        return false;
+    }
+
+    // a component copied or moved from a protected thing, its root too, onto a slot outside it
+    public static bool RefusesComponentOut(Slot from, Slot to, string? account)
+    {
+        if (from.World == null || CountIn(from.World) == 0)
+            return false;
+        var seals = In(from.World);
+        Dictionary<AvatarProtection, bool>? memo = null;
+        foreach (var seal in seals)
+        {
+            if (!Covers(seal, from, below: false) || Covers(seal, to, below: false))
+                continue;
+            if ((seal.State != SealState.Broken && seal.IsOwnedBy(account)) || IsIntruder(seal, seals, memo ??= new()))
+                continue;
+            return true;
+        }
+        return false;
+    }
+
+    // only for a user's own move, a script retrying every frame would churn the card
+    public static void TellKept(World world, AvatarProtection? blocking)
+    {
+        var actor = Lumora.Warden.PermissionEngine.CurrentActor;
+        if (actor != null && !ReferenceEquals(actor, world.LocalUser))
+            return;
+        Tell(world, ProtectionLocale.By(NameOf(world, blocking?.Owner)), ProtectionLocale.PartsStay);
+    }
+
+    // what a save carries, asset parts from inside a protected object and whole slots inside, holding or around one
+    // any of them owned by another user refuses the save
+    public static bool RefusesCarrying(World world, List<Component>? assets, List<Slot>? slots, string? account, out string? reason)
+    {
+        reason = null;
+        if (world == null || CountIn(world) == 0)
+            return false;
+        AvatarProtection? found = null;
+        if (assets != null)
+        {
+            foreach (var asset in assets)
+            {
+                if (asset?.Slot is { } at && (found = SealOver(at, account, rootToo: true, around: false)) != null)
+                    break;
+            }
+        }
+        if (found == null && slots != null)
+        {
+            foreach (var slot in slots)
+            {
+                if (slot != null && (found = SealOver(slot, account, rootToo: true, around: true)) != null)
+                    break;
+            }
+        }
+        if (found == null)
+            return false;
+        reason = ProtectionLocale.CarriesParts(NameOf(world, found.Owner)).Resolve();
+        return true;
+    }
+
     public static SealVerdict Judge(Slot? slot, string? account, SealRule rule, out string? reason)
         => Judge(slot, account, rule, out reason, out _);
 
     public static SealVerdict Judge(Slot? slot, User? user, SealRule rule, out string? reason)
         => Judge(slot, AccountOf(user), rule, out reason, out _);
 
-    // A user's account as this machine may judge it. The session's verified id first. For the user at this machine
-    // whose id the session has not written yet (a world opened before the sign in landed, a join still settling)
-    // the account signed in here: a machine's refusals only bind itself, and nobody is refused their own thing
-    // because a field had not arrived. The authority's own decisions never use this (SealKeeper). -xlinka
+    // verified id, else for the local user the account signed in here, refusals here only bind this machine
+    // a field not yet arrived must not refuse the owner. the authoritys decisions in SealKeeper never use this -xlinka
     public static string? AccountOf(User? user)
     {
         if (user == null)
@@ -277,8 +548,6 @@ public static class ItemSeals
         return ReferenceEquals(user, user.World?.LocalUser) ? SealCloud.SignedInAccount : null;
     }
 
-    // Whoever this thread is acting for: a script's author while it runs, a pressing user inside their scope, else
-    // the user at this machine.
     public static string? ActingAccount(World? world)
     {
         var actor = Lumora.Warden.PermissionEngine.CurrentActor;
@@ -291,8 +560,8 @@ public static class ItemSeals
 
     [ThreadStatic] private static int s_wearing;
 
-    // Around the copy made for wearing an avatar its owner may not change in place: the owner's own seal still
-    // being checked lets that copy through, as it lets the avatar itself go on.
+    // wraps the copy made for wearing an avatar the owner can't change in place. the owner's own seal still pending
+    // lets that copy through, same as the avatar itself
     public static WearingScope Wearing() => new(true);
 
     public readonly struct WearingScope : IDisposable
@@ -313,7 +582,7 @@ public static class ItemSeals
         }
     }
 
-    // For the paths that cannot wait: a seal still being checked refuses as well, bar the copy made for wearing.
+    // for paths that cant wait, a pending seal refuses too except the copy made for wearing
     public static bool Refuses(Slot? slot, SealRule rule, out string? reason)
     {
         reason = null;
@@ -323,13 +592,14 @@ public static class ItemSeals
         return verdict == SealVerdict.Refused || (verdict == SealVerdict.Pending && s_wearing == 0);
     }
 
-    // The same, and the person at this machine is told why. inside: only seals the slot is part of count.
     public static bool RefusesHere(Slot? slot, SealRule rule, bool inside = false)
     {
         if (slot?.World == null || CountIn(slot.World) == 0)
             return false;
         var verdict = Judge(slot, ActingAccount(slot.World), rule, !inside, out _, out var blocking);
-        if (verdict == SealVerdict.Allowed)
+        // inspecting your own avatar stays allowed while its seal is pending, a check that cant finish with keys
+        // unreachable would lock you out for good -xlinka
+        if (verdict == SealVerdict.Allowed || (verdict == SealVerdict.Pending && rule == SealRule.Inspect))
             return false;
         TellRefused(slot.World, verdict, blocking);
         return true;
@@ -337,7 +607,6 @@ public static class ItemSeals
 
     // NAMES
 
-    // Someone in the world under that account answers first, then the service, then "another account".
     public static string NameOf(World? world, string? ownerId)
     {
         if (string.IsNullOrEmpty(ownerId))
@@ -360,9 +629,12 @@ public static class ItemSeals
 
     // PROTECTING
 
-    // Only the signed-in account the session knows this user as, and only for something this user brought in:
-    // sealing someone else's object would lock them out of their own thing.
-    public static bool MayProtect(Slot? slot, User? user, out LocaleText why)
+    // only the users signed-in session account, only on items the user brought in
+    // sealing another users object locks that user out of it
+    public static bool MayProtect(Slot? slot, User? user, out LocaleText why) => MayProtect(slot, user, null, out why);
+
+    // asking = the empty one attached for this request, which never counts against itself
+    private static bool MayProtect(Slot? slot, User? user, AvatarProtection? asking, out LocaleText why)
     {
         why = default;
         var account = AccountOf(user);
@@ -377,7 +649,7 @@ public static class ItemSeals
             why = ProtectionLocale.FailedNotYours;
             return false;
         }
-        if (IsCovered(slot))
+        if (IsCovered(slot) || OtherInChain(slot, asking))
         {
             why = ProtectionLocale.FailedAlready;
             return false;
@@ -393,9 +665,6 @@ public static class ItemSeals
         return true;
     }
 
-    // The Avatar Studio's box: an empty seal goes on and asks for its fields itself (RequestFor). The person at
-    // this machine hears how it went either way. Something already under this account's protection, an imported
-    // avatar say, is left as it is.
     public static void Protect(Slot? target)
     {
         var world = target?.World;
@@ -409,10 +678,6 @@ public static class ItemSeals
         target.AttachComponent<AvatarProtection>();
     }
 
-    // Everything the package importer brings in is the importer's: its root gets an empty seal for the account
-    // signed in here, which asks for its fields the way a hand-attached one does, only quietly. The object is
-    // usable at once and stays inert until the answer lands; with nobody signed in, or a service that cannot be
-    // reached or will not sign, the import simply stays unprotected and the log says so once. -xlinka
     public static void ProtectImported(Slot? root)
     {
         var world = root?.World;
@@ -426,7 +691,128 @@ public static class ItemSeals
         Request(root.AttachComponent<AvatarProtection>(runOnAttachBehavior: false), quiet: true);
     }
 
-    // A seal of this account, signed or still waiting for its fields, on the slot or above it.
+    // WEARING TAKES IT ALONG
+    // wearing an avatar moves it out of its slot. a seal on that slot or above would stay behind and the avatar goes
+    // on unprotected for anyone to jump into or save, so the seal over it gets copied onto it -xlinka
+
+    // seals this machine asked for whose grant is still on the way, each with the copies carried off it meanwhile
+    private static readonly ConditionalWeakTable<AvatarProtection, List<AvatarProtection>> Waiting = new();
+
+    // the nearest signed seal strictly above slot, else the nearest with its grant on the way here. a user root ends the walk
+    public static AvatarProtection? Over(Slot? slot)
+    {
+        AvatarProtection? waiting = null;
+        for (var at = slot?.Parent; at != null && !at.IsRootSlot; at = at.Parent)
+        {
+            if (IsUserRootSlot(at))
+                break;
+            if (at.GetComponent<AvatarProtection>() is not { IsDestroyed: false } seal)
+                continue;
+            if (seal.IsSigned)
+                return seal;
+            if (waiting == null && IsWaiting(seal))
+                waiting = seal;
+        }
+        return waiting;
+    }
+
+    private static bool IsWaiting(AvatarProtection seal)
+    {
+        lock (Waiting)
+            return Waiting.TryGetValue(seal, out _);
+    }
+
+    // copies over onto onto, same fields, same signature, checks the same everywhere. caller already made sure over
+    // is the wearers
+    // a pending one passes its grant to the copy when the grant lands
+    public static void CarryOnto(AvatarProtection? over, Slot? onto)
+    {
+        if (over == null || over.IsDestroyed || onto == null || onto.IsDestroyed || onto.GetComponent<AvatarProtection>() != null)
+            return;
+        if (over.IsSigned)
+        {
+            onto.AttachComponent<AvatarProtection>(runOnAttachBehavior: false).CopyFrom(over);
+            return;
+        }
+        List<AvatarProtection>? copies;
+        lock (Waiting)
+            Waiting.TryGetValue(over, out copies);
+        if (copies == null)
+            return;
+        var carried = onto.AttachComponent<AvatarProtection>(runOnAttachBehavior: false);
+        lock (Waiting)
+            copies.Add(carried);
+    }
+
+    private static List<AvatarProtection> TakeCopies(AvatarProtection seal)
+    {
+        lock (Waiting)
+        {
+            if (!Waiting.TryGetValue(seal, out var copies))
+                return new List<AvatarProtection>();
+            Waiting.Remove(seal);
+            return copies;
+        }
+    }
+
+    // after the seal it came off, a copy still under it is that seals already
+    private static void FillCopies(World world, List<AvatarProtection> copies, SealGrant grant)
+    {
+        foreach (var copy in copies)
+        {
+            if (copy.IsDestroyed || copy.IsSigned || copy.Slot is not { IsDestroyed: false } at)
+                continue;
+            if (IsCovered(at))
+            {
+                DropCopy(world, copy);
+                continue;
+            }
+            try
+            {
+                copy.Write(grant);
+                LumoraLogger.Log($"Protection: '{at.Name.Value}' took its Avatar Protection along when it was put on");
+            }
+            catch (Exception ex)
+            {
+                LumoraLogger.Warn($"Protection: the Avatar Protection carried onto '{at.Name.Value}' could not be filled in: {ex.Message}");
+                DropCopy(world, copy);
+            }
+        }
+    }
+
+    private static void DropCopies(World world, List<AvatarProtection> copies)
+    {
+        foreach (var copy in copies)
+            DropCopy(world, copy);
+    }
+
+    private static void DropCopy(World world, AvatarProtection copy)
+        => world.RunOnNextUpdate(() =>
+        {
+            if (!copy.IsDestroyed && !copy.IsSigned)
+                copy.Destroy();
+        });
+
+    // any Avatar Protection on, above or below slot, signed or still waiting. a waiting one names no owner yet so a
+    // second cant go on beside it
+    private static bool OtherInChain(Slot slot, AvatarProtection? except)
+    {
+        for (var at = slot; at != null && !at.IsRootSlot; at = at.Parent)
+        {
+            if (!ReferenceEquals(at, slot) && IsUserRootSlot(at))
+                break;
+            if (at.GetComponent<AvatarProtection>() is { IsDestroyed: false } over && !ReferenceEquals(over, except))
+                return true;
+        }
+        foreach (var under in OwnParts.Components<AvatarProtection>(slot))
+        {
+            if (!under.IsDestroyed && !ReferenceEquals(under, except))
+                return true;
+        }
+        return false;
+    }
+
+    // this account's seal on the slot or above, signed or still waiting for its fields
     private static bool HasOwn(Slot slot, string? account)
     {
         if (string.IsNullOrEmpty(account))
@@ -441,19 +827,17 @@ public static class ItemSeals
         return false;
     }
 
-    // From an empty seal attached on this machine, by hand or by Protect. A seal it may not have, or one the
-    // service will not sign, comes off again with the reason; an answer that lands after somebody else filled or
-    // removed it changes nothing.
+    // empty seal attached here by hand or Protect. disallowed or unsigned by the service = removed with reason
+    // a response landing after another user filled or removed it changes nothing
     internal static void RequestFor(AvatarProtection seal) => Request(seal, quiet: false);
 
-    // quiet: nobody is told anything, and a seal that cannot be had costs one line in the log.
     private static void Request(AvatarProtection seal, bool quiet)
     {
         var world = seal.World;
         var target = seal.Slot;
         if (world == null || target == null || seal.IsSigned)
             return;
-        if (!MayProtect(target, world.LocalUser, out var why))
+        if (!MayProtect(target, world.LocalUser, seal, out var why))
         {
             if (quiet)
                 LumoraLogger.Log($"Protection: '{target.Name.Value}' left without Avatar Protection: {why.Resolve()}");
@@ -462,6 +846,8 @@ public static class ItemSeals
         }
         string account = AccountOf(world.LocalUser)!;
         string itemId = Guid.NewGuid().ToString("N");
+        lock (Waiting)
+            Waiting.AddOrUpdate(seal, new List<AvatarProtection>());
         _ = Task.Run(async () =>
         {
             ApiResponse<SealGrant> answer;
@@ -477,7 +863,7 @@ public static class ItemSeals
         });
     }
 
-    // Off the slot a frame later: a component cannot take itself off in the middle of being attached.
+    // removed a frame later, a component can't remove itself mid-attach
     private static void Reject(World world, AvatarProtection seal, LocaleText why, bool quiet)
     {
         if (!quiet)
@@ -491,12 +877,25 @@ public static class ItemSeals
 
     private static void Fill(World world, AvatarProtection seal, string account, string itemId, ApiResponse<SealGrant> answer, bool quiet)
     {
-        if (world.IsDisposed || seal.IsDestroyed || seal.IsSigned)
+        var copies = TakeCopies(seal);
+        if (world.IsDisposed)
             return;
+        // the slot it was asked for can be gone by now, like an imports wrapper emptied when the avatar was put on
+        // the copy carried onto the avatar still takes the grant -xlinka
+        if (seal.IsDestroyed || seal.IsSigned)
+        {
+            if (answer is { Success: true, Data: { } late } && string.Equals(late.OwnerId, account, StringComparison.Ordinal)
+                && string.Equals(late.ItemId, itemId, StringComparison.Ordinal))
+                FillCopies(world, copies, late);
+            else
+                DropCopies(world, copies);
+            return;
+        }
         var target = seal.Slot;
         if (!answer.Success || answer.Data == null)
         {
-            LumoraLogger.Warn($"Protection: no seal for '{target?.Name.Value}' ({(int)answer.Status}): {answer.Message}");
+            DropCopies(world, copies);
+            LumoraLogger.Warn($"Protection: no Avatar Protection for '{target?.Name.Value}' ({(int)answer.Status}): {answer.Message}");
             var text = answer.Status switch
             {
                 HttpStatusCode.Unauthorized => ProtectionLocale.FailedSignIn,
@@ -510,14 +909,16 @@ public static class ItemSeals
         var grant = answer.Data;
         if (!string.Equals(grant.OwnerId, account, StringComparison.Ordinal) || !string.Equals(grant.ItemId, itemId, StringComparison.Ordinal))
         {
-            LumoraLogger.Warn($"Protection: the seal that came back is for {grant.OwnerId}/{grant.ItemId}, not {account}/{itemId}");
+            DropCopies(world, copies);
+            LumoraLogger.Warn($"Protection: the Avatar Protection that came back is for {grant.OwnerId}/{grant.ItemId}, not {account}/{itemId}");
             Reject(world, seal, ProtectionLocale.FailedUnavailable, quiet);
             return;
         }
         if (target == null || IsCovered(target))
         {
+            FillCopies(world, copies, grant);
             if (quiet)
-                LumoraLogger.Log($"Protection: '{target?.Name.Value}' is under another seal already; its own came off");
+                LumoraLogger.Log($"Protection: '{target?.Name.Value}' is under someone's Avatar Protection already; its own came off");
             Reject(world, seal, ProtectionLocale.FailedAlready, quiet);
             return;
         }
@@ -527,17 +928,19 @@ public static class ItemSeals
         }
         catch (Exception ex)
         {
-            LumoraLogger.Warn($"Protection: the seal on '{target.Name.Value}' could not be filled in: {ex.Message}");
+            DropCopies(world, copies);
+            LumoraLogger.Warn($"Protection: the Avatar Protection on '{target.Name.Value}' could not be filled in: {ex.Message}");
             Reject(world, seal, ProtectionLocale.FailedService(ex.Message), quiet);
             return;
         }
+        FillCopies(world, copies, grant);
         SealCloud.Directory?.Prefetch(account);
-        LumoraLogger.Log($"Protection: '{target.Name.Value}' sealed for {account} as {itemId}");
+        LumoraLogger.Log($"Protection: '{target.Name.Value}' protected for {account} as {itemId}");
         if (!quiet)
             Tell(world, ProtectionLocale.DoneTitle, ProtectionLocale.DoneText);
     }
 
-    // The owner's own removal, from this machine.
+    // owner's own removal, from this machine
     public static bool RemoveProtection(AvatarProtection? seal)
     {
         var world = seal?.World;
@@ -555,10 +958,10 @@ public static class ItemSeals
 
     // LEAVING
 
-    // From the seal's OnPrepareDestroy. A seal taken off an object that stays is either its owner removing the
-    // protection, or somebody stripping it, which the authority answers by taking the whole object out.
     internal static void NoteGone(AvatarProtection seal)
     {
+        if (WasStruck(seal))
+            return;
         var slot = seal.Slot;
         var world = seal.World;
         if (slot == null || world == null || world.IsDisposed || slot.IsDestroyed || !seal.IsSigned)
@@ -571,7 +974,7 @@ public static class ItemSeals
         {
             if (slot.IsDestroyed || world.IsDisposed)
                 return;
-            // A second seal the single-instance rule turned away leaves the first one standing.
+            // a second seal rejected by the single-instance rule leaves the first in place
             if (slot.GetComponent<AvatarProtection>() is { IsDestroyed: false, IsSigned: true })
                 return;
             if (world.IsAuthority)
@@ -588,9 +991,10 @@ public static class ItemSeals
 
     // LOADING AND SAVING
 
-    // For what came in from anywhere but a cloud record (a file on this machine, the clipboard): every sealed
-    // object in it that is not this account's goes. A published world's sealed props still open, since those come
-    // from its record; a sealed thing copied out some other way does not. Returns how many went.
+    // for anything not from a cloud record like a local file or clipboard, every sealed object not owned by this
+    // account gets removed
+    // a published worlds sealed props still open since they come from its record, a sealed object copied out some
+    // other way doesnt. returns how many were removed
     public static int DropForeign(Slot? root, string? account)
     {
         if (root == null || root.IsDestroyed || root.World == null || CountIn(root.World) == 0)
@@ -618,9 +1022,8 @@ public static class ItemSeals
         return count;
     }
 
-    // DropForeign for the account signed in here. With nobody signed in there is no telling whose is whose, and
-    // nothing is dropped: the person's own sealed things must not vanish from their own save because the sign in
-    // had not landed yet.
+    // DropForeign for the local account. signed out = drop nothing, ownership is unknown and a users sealed items
+    // must not vanish from a save just cos sign-in is still pending
     public static int DropForeignOnLoad(Slot? root)
     {
         var account = SealCloud.SignedInAccount;
@@ -634,18 +1037,19 @@ public static class ItemSeals
         return dropped;
     }
 
-    // A world save leaves out every sealed object that is not the saving account's, broken ones too, and the
-    // asset components only they point at.
     public static void LeaveOutOfWorldSave(World world, SaveControl control)
     {
         if (world == null || control == null || CountIn(world) == 0)
             return;
         string? account = AccountOf(world.LocalUser);
         var roots = new HashSet<Slot>();
+        var intruders = Intruders(world);
+        if (intruders.Count > 0)
+            control.LeaveOutComponents(intruders);
         foreach (var seal in In(world))
         {
             var at = seal.Slot;
-            if (seal.IsDestroyed || !seal.IsSigned || at == null || at.IsDestroyed)
+            if (seal.IsDestroyed || !seal.IsSigned || at == null || at.IsDestroyed || intruders.Contains(seal))
                 continue;
             if (seal.State != SealState.Broken && seal.IsOwnedBy(account))
                 continue;
@@ -664,7 +1068,6 @@ public static class ItemSeals
 
     // TELLING
 
-    // A card in front of the person at this machine. On the world's thread.
     public static void Tell(World? world, LocaleText title, LocaleText text)
         => ToolNotice.Say(world, title.Resolve(), text.Resolve());
 

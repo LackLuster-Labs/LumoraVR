@@ -9,13 +9,6 @@ using System.Threading.Tasks;
 
 namespace Lumora.Core.Desktop;
 
-// A Wayland session, where no program may read the screen or move the pointer on its own: the desktop
-// portal asks the user, then shares the chosen monitors over PipeWire and takes input for them.
-//
-// The monitors are only known once the user has answered, so the first look at the Desktop tab starts the
-// question and the list fills in after. A refusal is not asked again until the tab is opened again. The
-// share is let go of half a minute after the last capture stops, so the desktop's sharing indicator does
-// not stay lit all evening; with a remembered approval, picking it up again asks nothing. -xlinka
 [SupportedOSPlatform("linux")]
 internal sealed class PortalDesktopBackend : IDesktopBackend
 {
@@ -103,7 +96,7 @@ internal sealed class PortalDesktopBackend : IDesktopBackend
             PortalSession? release = null;
             lock (_gate)
             {
-                // Only a share that can be picked up again without asking is let go of.
+                // release only a share that can be restored without a prompt
                 if (_captures == 0 && generation == _idleGeneration && !string.IsNullOrEmpty(EngineSettings.DesktopPortalToken))
                 {
                     release = _session;
@@ -135,8 +128,7 @@ internal sealed class PortalDesktopBackend : IDesktopBackend
         thread.Start();
     }
 
-    // Runs on the session's own bus reader, which cannot wait for itself to stop, so the session is let
-    // go of on another thread.
+    // runs on the session's bus reader, which can't wait on itself to stop, so the session is released on another thread
     private void OnClosed()
     {
         PortalSession? dead;

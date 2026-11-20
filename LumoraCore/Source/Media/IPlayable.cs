@@ -3,10 +3,8 @@
 
 namespace Lumora.Core.Media;
 
-// Anything with a transport: a video, an animation, a sound. Buttons, seekers and drivers talk to
-// this and never to the concrete component, so one set of controls works for all of them. Positions
-// are seconds; NormalizedPosition is 0..1 of ClipLength and -1 when there is no length (a live
-// stream). IsStreaming is exactly "ClipLength is infinite". -xlinka
+// positions are seconds and normalised position is -1 for unknown length
+// streaming length is infinite - xlinka
 public interface IPlayable
 {
     float Position { get; set; }
@@ -33,7 +31,7 @@ public enum PlaybackAction : byte
     Stop,
     ToggleResumePause,
     TogglePlayStop,
-    // Loop on and off, wherever the playhead is.
+    // toggles loop without moving the playhead
     ToggleLoop,
     EnableLoop,
     DisableLoop,

@@ -7,10 +7,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Persistence;
 
-// Converts individual values to and from DataTreeNodes. Primitives become a single DataTreeValue; math
-// types decompose into a DataTreeList of components; enums save as their name. This is the per-value
-// layer that member serialization builds on. RefIDs code as their raw value here - remapping is the
-// save/load control's job.
+// RefIDs code raw here, remapping is the save/load controls job
 public static class DataTreeCoder
 {
     private static readonly Dictionary<Type, Func<object, DataTreeNode>> Encoders = new();
@@ -34,6 +31,9 @@ public static class DataTreeCoder
         RegConvertible<string>();
         RegConvertible<DateTime>();
 
+        Reg(v => new DataTreeValue(((TimeSpan)v).Ticks), n => new TimeSpan(((DataTreeValue)n).Extract<long>()));
+        Reg(v => new DataTreeValue(((Guid)v).ToString()), n => Guid.Parse(((DataTreeValue)n).Extract<string>()!));
+        Reg(v => new DataTreeValue((float)(Half)v), n => (Half)((DataTreeValue)n).Extract<float>());
         Reg(v => new DataTreeValue((Uri?)v), n => ((DataTreeValue)n).ExtractUrl()!);
         Reg(v => new DataTreeValue(((RefID)v).RawValue), n => new RefID(((DataTreeValue)n).Extract<ulong>()));
 
@@ -50,11 +50,8 @@ public static class DataTreeCoder
         Reg(v => Components(((colorHDR)v).r, ((colorHDR)v).g, ((colorHDR)v).b, ((colorHDR)v).a),
             n => { var l = List(n); return new colorHDR(F(l, 0), F(l, 1), F(l, 2), F(l, 3)); });
 
-        // BoundingBox and int4 both replicate perfectly and had NO persistence coder, and
-        // SyncField<T>.Save THROWS on a type it cannot encode rather than skipping it. ProceduralMesh
-        // carries a Sync<BoundingBox> and every quad, sphere and box in the engine derives from it, so
-        // saving a world with any procedural mesh in it threw. Wire-encodable and save-encodable have to
-        // be the same set or a field works all session and dies at the one moment that matters. -xlinka
+        // wire-encodable and save-encodable have to be the same set, SyncField<T>.Save fucking THROWS on a type it
+        // cant encode -xlinka
         Reg(v => Components(((BoundingBox)v).Min.x, ((BoundingBox)v).Min.y, ((BoundingBox)v).Min.z,
                             ((BoundingBox)v).Max.x, ((BoundingBox)v).Max.y, ((BoundingBox)v).Max.z),
             n =>
@@ -68,9 +65,8 @@ public static class DataTreeCoder
         Reg(v => Components(((int4)v).x, ((int4)v).y, ((int4)v).z, ((int4)v).w),
             n => { var l = List(n); return new int4(I(l, 0), I(l, 1), I(l, 2), I(l, 3)); });
 
-        // The rest of the math types. Rect replicated and had no save coder, so a UI material's clip rect
-        // came back empty from every save; the others had neither and could not be a value component's
-        // type at all. SyncCoder carries the same set. -xlinka
+        // the rest of the math types, same set as SyncCoder. without a save coder Rect comes back empty from every
+        // save, the UI material clip rect, and the others cant be a value components type at all -xlinka
         Reg(v => Components(((int2)v).x, ((int2)v).y),
             n => { var l = List(n); return new int2(I(l, 0), I(l, 1)); });
         Reg(v => Components(((int3)v).x, ((int3)v).y, ((int3)v).z),
@@ -85,7 +81,7 @@ public static class DataTreeCoder
             n => { var l = List(n); return new Rect(F(l, 0), F(l, 1), F(l, 2), F(l, 3)); });
         Reg(v => { var m = (float2x2)v; return Components(m.c0.x, m.c0.y, m.c1.x, m.c1.y); },
             n => { var l = List(n); return new float2x2(new float2(F(l, 0), F(l, 1)), new float2(F(l, 2), F(l, 3))); });
-        // Nine RGB coefficients in order, three floats each.
+        // nine RGB coefficients in order, three floats each
         Reg(v =>
             {
                 var sh = (SphericalHarmonicsL2)v;
@@ -107,7 +103,6 @@ public static class DataTreeCoder
                 return sh;
             });
 
-        // Nine floats, column by column, as float3x3 stores them.
         Reg(v =>
             {
                 var m = (float3x3)v;
@@ -122,7 +117,6 @@ public static class DataTreeCoder
                     new float3(F(l, 6), F(l, 7), F(l, 8)));
             });
 
-        // Sixteen floats, column by column, as float4x4 stores them. It replicates, so it has to save too.
         Reg(v =>
             {
                 var m = (float4x4)v;
@@ -138,12 +132,6 @@ public static class DataTreeCoder
                     new float4(F(l, 8), F(l, 9), F(l, 10), F(l, 11)),
                     new float4(F(l, 12), F(l, 13), F(l, 14), F(l, 15)));
             });
-
-        // Nullable float saves as the plain value or a null leaf (Encode already writes null for a
-        // null box, so only the decode side needs to know). An avatar's optional clip planes ride on
-        // this; without it Sync<float?> replicated fine and threw the moment the avatar was saved.
-        Reg<float?>(v => new DataTreeValue((float)v),
-            n => n is DataTreeValue { IsNull: false } leaf ? leaf.Extract<float>() : null);
     }
 
     private static int I(DataTreeList list, int index)
@@ -160,8 +148,13 @@ public static class DataTreeCoder
         return list;
     }
 
+    // nullable saves as its value or a null leaf so it round-trips either way. an older save with no entry for the
+    // field keeps the default
     public static bool IsSupported(Type type)
-        => type.IsEnum || Encoders.ContainsKey(type);
+    {
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        return type.IsEnum || Encoders.ContainsKey(type) || ScriptValueLanes.Holds(type);
+    }
 
     public static DataTreeNode Encode<T>(T value) => Encode(typeof(T), value);
 
@@ -169,10 +162,13 @@ public static class DataTreeCoder
     {
         if (value == null)
             return new DataTreeValue((IConvertible?)null);
+        type = Nullable.GetUnderlyingType(type) ?? type;
         if (type.IsEnum)
             return new DataTreeValue(value.ToString());
         if (Encoders.TryGetValue(type, out var encode))
             return encode(value);
+        if (ScriptValueLanes.Holds(type))
+            return Lanes(ScriptValueLanes.Lanes(type, value));
         throw new NotSupportedException($"DataTreeCoder: no encoder for '{type}'");
     }
 
@@ -180,10 +176,18 @@ public static class DataTreeCoder
 
     public static object? Decode(Type type, DataTreeNode node)
     {
+        if (Nullable.GetUnderlyingType(type) is { } inner)
+        {
+            if (node is DataTreeValue { IsNull: true })
+                return null;
+            type = inner;
+        }
         if (type.IsEnum)
             return Enum.Parse(type, ((DataTreeValue)node).Extract<string>());
         if (Decoders.TryGetValue(type, out var decode))
             return decode(node);
+        if (ScriptValueLanes.Holds(type))
+            return ScriptValueLanes.Value(type, Lanes(List(node), ScriptValueLanes.LaneCount(type)));
         throw new NotSupportedException($"DataTreeCoder: no decoder for '{type}'");
     }
 
@@ -207,15 +211,29 @@ public static class DataTreeCoder
         return list;
     }
 
-    // Integers get their own overload rather than riding the float one: a float carries 24 bits of
-    // mantissa, so anything past about 16.7 million would come back off by one having gone out and in
-    // through a float. -xlinka
+    // not the float overload, 24 bit mantissa means values past about 16.7 million come back off by bloody one -xlinka
     private static DataTreeList Components(params int[] components)
     {
         var list = new DataTreeList();
         foreach (var c in components)
             list.Add(new DataTreeValue(c));
         return list;
+    }
+
+    private static DataTreeList Lanes(ulong[] lanes)
+    {
+        var list = new DataTreeList();
+        foreach (var lane in lanes)
+            list.Add(new DataTreeValue(lane));
+        return list;
+    }
+
+    private static ulong[] Lanes(DataTreeList list, int count)
+    {
+        var lanes = new ulong[count];
+        for (int i = 0; i < count && i < list.Count; i++)
+            lanes[i] = ((DataTreeValue)list[i]).Extract<ulong>();
+        return lanes;
     }
 
     private static DataTreeList List(DataTreeNode node) => (DataTreeList)node;

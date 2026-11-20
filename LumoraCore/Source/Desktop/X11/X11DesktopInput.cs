@@ -8,14 +8,8 @@ using System.Threading;
 
 namespace Lumora.Core.Desktop;
 
-// The mouse and keyboard on X11, through XTest: the same path a physical device's events take into the
-// server, so every client sees ordinary input.
-//
-// Typing goes by keysym, not by key. A character the active layout has is found on its key, in the layout
-// group that is active right now (a second layout switched on would otherwise turn "hello" into
-// "руддщ"). One it lacks borrows a spare keycode. Borrowed keys stay bound while typing goes on and are
-// emptied once it has paused: a program reads the new mapping when it gets round to it, and a key
-// emptied straight after its press can be read as nothing at all. -xlinka
+// XTest, same path as physical events. typing by keysym, active layout group, else a borrowed spare keycode
+// borrowed keys stay bound until typing pauses, mappings read late, a key emptied at once can read as nothing -xlinka
 [SupportedOSPlatform("linux")]
 internal sealed unsafe class X11DesktopInput : IDesktopInput, IDisposable
 {
@@ -51,8 +45,7 @@ internal sealed unsafe class X11DesktopInput : IDesktopInput, IDisposable
         return true;
     }
 
-    // Keymap changes arrive as events on this connection, and Xlib's cached map is only renewed when
-    // they are handed back to it.
+    // keymap changes arrive as events on this connection, Xlib only renews its cached map when they're handed back to it
     private void Drain()
     {
         XEvent ev;
@@ -94,8 +87,7 @@ internal sealed unsafe class X11DesktopInput : IDesktopInput, IDisposable
         }
     }
 
-    // X has no fine scrolling: a detent is a click of buttons 4 and 5 (6 and 7 sideways), so steps
-    // smaller than one are saved up until they make one.
+    // X has no fine scrolling, a detent is a click of buttons 4/5 or 6/7 sideways, so sub-detent steps accumulate
     public bool Wheel(int delta, bool horizontal)
     {
         lock (_gate)
@@ -128,7 +120,7 @@ internal sealed unsafe class X11DesktopInput : IDesktopInput, IDisposable
         }
     }
 
-    // The window holding focus, or the first of its ancestors that names its process.
+    // checks the focused window, or its first ancestor that names a process
     public bool OwnWindowFocused()
     {
         lock (_gate)
@@ -160,7 +152,7 @@ internal sealed unsafe class X11DesktopInput : IDesktopInput, IDisposable
             return -1;
         try
         {
-            // Format-32 properties come back as an array of longs, whatever the name says.
+            // X11 format-32 properties still use native-long elements - xlinka
             return data != null && format == 32 && items == 1 ? (int)*(nuint*)data : -1;
         }
         finally
@@ -245,7 +237,7 @@ internal sealed unsafe class X11DesktopInput : IDesktopInput, IDisposable
         return true;
     }
 
-    // Level 0 or 1 of the key in the group in force; anything further up needs modifiers this does not hold.
+    // level 0 or 1 of the key in the active group, higher levels need modifiers we don't hold
     private int LevelOf(byte code, nuint keysym, int group)
     {
         for (int level = 0; level < 2; level++)
@@ -256,7 +248,7 @@ internal sealed unsafe class X11DesktopInput : IDesktopInput, IDisposable
         return -1;
     }
 
-    // A spare keycode bound to keysym in every group and level, kept while typing goes on.
+    // spare keycode bound to keysym in every group and level, kept while typing continues
     private byte Borrow(nuint keysym)
     {
         _release.Change(BorrowedHold, Timeout.InfiniteTimeSpan);
@@ -304,7 +296,7 @@ internal sealed unsafe class X11DesktopInput : IDesktopInput, IDisposable
         }
     }
 
-    // The highest keycode with nothing on it and not already lent out.
+    // highest unbound keycode not already lent out
     private byte SpareKeycode()
     {
         X11Native.XDisplayKeycodes(_x, out int minimum, out int maximum);

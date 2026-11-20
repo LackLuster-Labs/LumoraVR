@@ -6,18 +6,13 @@ using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using Lumora.Nexus.Security;
 
 namespace Lumora.Core.Security.Integrity;
 
-// The signed list of every managed file a release shipped, for every platform it shipped on. The build script
-// writes it beside the assemblies once both exports are done and signs it with the release key, which never
-// leaves the build machine; the game checks it against the public half below. Plain text, one entry a line:
-//   lumora-release 1
-//   version <BuildInfo.Version>
-//   file <platform> <file name> <sha-256, lower hex>
-//   signature <base64 DER ECDSA P-256 over SHA-256 of every byte before this line>
-// A file counts as shipped when its name and hash are listed under any platform, so a Windows build under
-// Proton and a Linux build read the same list the same way. -xlinka
+// format: lumora-release 1, version <BuildInfo.Version>, file <platform> <file name> <sha-256, lower hex>,
+// signature <base64 DER ECDSA P-256 over SHA-256 of every byte before this line>. one entry a line
+// shipped = name and hash listed under any platform, so a Windows build under Proton reads the list like Linux -xlinka
 public sealed class ReleaseManifest
 {
     public const string FileName = "release.manifest";
@@ -41,8 +36,7 @@ public sealed class ReleaseManifest
     public bool Allows(string fileName, string sha256)
         => _files.TryGetValue(fileName, out var hashes) && hashes.Contains(sha256);
 
-    // Null with what is wrong when the list is missing, unreadable, unsigned, signed by another key or made for
-    // another release.
+    // null plus problem when the list is missing, unreadable, unsigned, signed by another key or for another release
     public static ReleaseManifest? Load(string path, string expectedVersion, out string problem)
     {
         byte[] bytes;
@@ -87,9 +81,9 @@ public sealed class ReleaseManifest
 
         try
         {
-            using var key = ECDsa.Create();
-            key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(PublicKey), out _);
-            if (!key.VerifyData(bytes.AsSpan(0, split), signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence))
+            // Engine.IsWine not the flag, the integrity check can start before the engine even sets it ffs -xlinka
+            if (!P256.Verify(Convert.FromBase64String(PublicKey), bytes.AsSpan(0, split), signature,
+                    DSASignatureFormat.Rfc3279DerSequence, managed: Engine.IsWine))
             {
                 problem = "signature does not match";
                 return null;
@@ -138,7 +132,7 @@ public sealed class ReleaseManifest
         return manifest;
     }
 
-    // Where the last line starting with prefix begins, or -1.
+    // start of the last line beginning with prefix, or -1
     private static int LastLineStart(byte[] bytes, string prefix)
     {
         var marker = Encoding.ASCII.GetBytes(prefix);

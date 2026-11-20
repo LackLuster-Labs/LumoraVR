@@ -7,8 +7,7 @@ using System.Runtime.Versioning;
 
 namespace Lumora.Core.Desktop;
 
-// The PipeWire calls a video consumer needs. Layouts are from the 0.3 and 1.x headers, which agree on
-// every struct read here; the stream events table is version 2. -xlinka
+// layouts from the 0.3 and 1.x headers, identical for every struct read here. stream events table is version 2 -xlinka
 [SupportedOSPlatform("linux")]
 internal static unsafe class PipeWireNative
 {
@@ -63,7 +62,7 @@ internal unsafe struct StreamEvents
     public IntPtr TriggerDone;
 }
 
-// Owned by the stream once added; only ever zeroed and handed over.
+// owned by the stream once added, only zeroed and handed over
 [StructLayout(LayoutKind.Sequential)]
 internal struct SpaHook
 {

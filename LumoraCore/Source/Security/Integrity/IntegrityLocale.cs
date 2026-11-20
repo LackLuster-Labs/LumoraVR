@@ -5,7 +5,6 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Core.Security.Integrity;
 
-// What a person reads when game files keep two games apart.
 public static class IntegrityLocale
 {
     public static readonly LocaleText Modified = "Integrity.Join.Modified".AsLocale(

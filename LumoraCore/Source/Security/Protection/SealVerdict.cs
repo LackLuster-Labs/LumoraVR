@@ -6,7 +6,7 @@ namespace Lumora.Core.Security;
 public enum SealVerdict
 {
     Allowed,
-    // The asker owns every seal in the way but one is still being checked.
+    // caller owns every blocking seal but one is still being checked
     Pending,
     Refused,
 }

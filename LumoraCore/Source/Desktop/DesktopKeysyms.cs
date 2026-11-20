@@ -8,13 +8,8 @@ using System.Text;
 
 namespace Lumora.Core.Desktop;
 
-// Characters and keys as X keysyms, for both Linux desktops.
-//
-// Keyboard layouts carry the old named keysyms (the euro sign, Cyrillic, Greek, kana), not the Unicode
-// ones, and a compositor looking for a key matches keysyms exactly, so a character has to be sent the
-// way the layout spells it. libxkbcommon's own table knows every one of those spellings; it is asked
-// first, and the plain rule (Latin-1 as itself, the rest flagged Unicode) only stands in where the
-// library is missing. -xlinka
+// layouts carry old named keysyms not Unicode ones and compositors match exactly, send as the layout spells it
+// libxkbcommon's table first, Latin-1 as itself, the rest flagged Unicode, only where the library is missing -xlinka
 [SupportedOSPlatform("linux")]
 internal static unsafe class DesktopKeysyms
 {
@@ -33,10 +28,9 @@ internal static unsafe class DesktopKeysyms
         return null;
     }
 
-    // Zero for anything that is not a character to type.
+    // zero for anything that isn't a typeable character
     public static uint Of(Rune rune)
     {
-        // A line break is Enter to whoever is typing, whatever the table calls it.
         if (rune.Value is '\n' or '\r')
             return Return;
         if (FromUtf32 != null)

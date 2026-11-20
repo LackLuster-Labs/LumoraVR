@@ -23,11 +23,11 @@ public static class WorldTemplates
             { ShadersTemplateName, new ShaderGalleryWorldTemplate() }
         };
 
-    // A blank/unknown name builds nothing. This is the base a saved world or a fresh session populates itself,
-    // so a template's default content isn't layered underneath it. Not a pickable world type. -xlinka
+    // blank/unknown name builds nothing. it's the base a saved world or fresh session fills in itself, so no template
+    // content gets layered under it. not a pickable world type -xlinka
     private static readonly WorldTemplateDefinition s_blank = new BlankWorld();
 
-    // In display order.
+    // display order
     public static IReadOnlyList<string> AvailableTemplates { get; } = new[]
     {
         LocalHomeTemplateName,
@@ -46,7 +46,7 @@ public static class WorldTemplates
         GetTemplate(templateName)?.Invoke(world);
     }
 
-    // The template built into a world held before it runs, a few steps a frame; whenDone runs after the last.
+    // builds into a held world before it runs, a few steps a frame, whenDone after the last
     public static void ApplyTemplateStaged(World world, string templateName, Action? whenDone = null)
     {
         GetDefinition(templateName).ApplyStaged(world, whenDone);

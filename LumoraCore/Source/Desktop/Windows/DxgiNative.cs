@@ -6,10 +6,7 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Core.Desktop;
 
-// The DXGI and Direct3D 11 calls desktop duplication needs, made straight through the vtables. The
-// device context alone has 115 methods and the three used here sit at 14, 15 and 47; declaring
-// interfaces up to them would be a wall of placeholders. Every index below was read off the SDK's C
-// vtable structs, not remembered. -xlinka
+// direct vtable calls. indices read off the SDK's C vtable structs, device context 14, 15, 47 of 115 -xlinka
 internal static unsafe class DxgiNative
 {
     public const int WaitTimeout = unchecked((int)0x887A0027);
@@ -26,6 +23,11 @@ internal static unsafe class DxgiNative
     public const uint PointerMonochrome = 1;
     public const uint PointerColor = 2;
     public const uint PointerMaskedColor = 4;
+
+    // DXGI_MODE_ROTATION, 0 and 1 both mean upright
+    public const uint Rotate90 = 2;
+    public const uint Rotate180 = 3;
+    public const uint Rotate270 = 4;
 
     public static readonly Guid IidFactory1 = new("770aae78-f26f-4dba-a829-253c83d1b387");
     public static readonly Guid IidOutput1 = new("00cddea8-939b-4b83-a340-a685226666cc");

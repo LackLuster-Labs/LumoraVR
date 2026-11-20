@@ -3,14 +3,12 @@
 
 namespace Lumora.Core.Security;
 
-// What this machine knows of a seal. Each machine checks for itself; nothing here is synced.
+// each machine checks seals for itself, nothing here is synced
 public enum SealState
 {
-    // Attached and still waiting for the accounts service to sign it, or never signed: it blocks nobody and the
-    // authority never acts over it.
     Unsigned,
     Checking,
     Verified,
-    // The signature does not check out against the owner's keys, or the seal is malformed.
+    // signature fails against the owner's keys, or the seal is malformed
     Broken,
 }

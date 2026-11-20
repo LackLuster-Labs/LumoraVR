@@ -6,26 +6,19 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Persistence;
 
-// One registered answer to "this saved type, written at this version, is now that type - and its member
-// data needs this much rewriting to fit".
 public sealed class TypeMigration
 {
-    // The name as it appears in the file. Matched verbatim, before any rename alias, so a type can be
-    // replaced and renamed independently without the two rules fighting.
+    // name as written in the file. matched verbatim before any rename alias so replace and rename don't fight
     public string SavedTypeName { get; }
 
-    // Inclusive. A save that stamped no version for the type reads as 0, which is what every file
-    // written before the type declared a [SaveTypeVersion] carries.
+    // inclusive. unstamped saves read as 0, ie every file from before the type declared [SaveTypeVersion]
     public int MinVersion { get; }
     public int MaxVersion { get; }
 
-    // Null keeps whatever SavedTypeName resolves to and applies only the data transform.
+    // null keeps whatever SavedTypeName resolves to, data transform only
     public string? ReplacementTypeName { get; }
 
-    // Runs on the worker's member dictionary before it reaches Load. Must not mutate the node it is
-    // given: a cached graph can be loaded many times (inventory spawns), and a rewritten shared tree
-    // would hand the second load something the first one already chewed. Return the input unchanged
-    // when there is nothing to do. -xlinka
+    // mustnt mutate the node, a cached graph loads many times. return the input unchanged when theres nothing to do -xlinka
     public Func<DataTreeNode, DataTreeNode>? TransformData { get; }
 
     public TypeMigration(string savedTypeName, string? replacementTypeName, int minVersion, int maxVersion,
@@ -45,19 +38,8 @@ public sealed class TypeMigration
          + (TransformData != null ? " + transform" : "");
 }
 
-// THE TYPE REPLACEMENT LEVER
-//
-// The rename alias map answers "this class has a new name". It cannot answer "this class was folded
-// into another one and its old member data has to be reshaped on the way in", which is the case that
-// actually eats content: the type resolves to something whose members no longer line up, Worker.Load
-// walks members that EXIST, and the rest goes on the floor quietly.
-//
-// So this table is consulted FIRST, keyed on the name exactly as written in the file and filtered by
-// the version that file stamped for that type. An entry can point at a different type, rewrite the
-// member data, or both.
-//
-// COST: one dictionary probe per saved worker, skipped entirely when nothing is registered. Transforms
-// only allocate for the saves that actually match. -xlinka
+// migrate raw type/member data before Worker.Load discards unknown members
+// match the stored type name and version - xlinka
 public static class TypeMigrations
 {
     private static readonly object _lock = new();
@@ -75,9 +57,8 @@ public static class TypeMigrations
                                 int maxVersion = int.MaxValue, Func<DataTreeNode, DataTreeNode>? transformData = null)
         => Register(savedTypeName, replacement?.FullName, minVersion, maxVersion, transformData);
 
-    // The string overload is the one built-ins use: a migration must survive its own replacement type
-    // being renamed later, and a hard typeof() here would quietly bind to the new name and stop
-    // matching the file.
+    // built-ins use the string overload, a migration has to survive its replacement type being renamed
+    // a typeof() would quietly bind to the new name and stop matching the bloody file
     public static void Register(string savedTypeName, string? replacementTypeName, int minVersion = 0,
                                 int maxVersion = int.MaxValue, Func<DataTreeNode, DataTreeNode>? transformData = null)
     {
@@ -92,8 +73,7 @@ public static class TypeMigrations
 
         lock (_lock)
         {
-            // Copy on write: loads read the table without a lock, and registration happens a handful of
-            // times at startup.
+            // copy on write, loads read the table lock-free and registration only happens a few times at startup
             var next = new Dictionary<string, TypeMigration[]>(_entries, StringComparer.Ordinal);
             if (next.TryGetValue(savedTypeName, out var existing))
             {
@@ -111,9 +91,7 @@ public static class TypeMigrations
         }
     }
 
-    // Split from the version filter on purpose: this is the probe every loaded worker pays for, and
-    // almost all of them miss. Reading the version the file stamped costs another lookup, so it only
-    // happens once a name is known to have entries. -xlinka
+    // split from the version filter, every loaded worker pays this probe and almost all miss -xlinka
     public static bool TryGetEntries(string savedTypeName, out TypeMigration[] entries)
     {
         entries = null!;
@@ -158,15 +136,8 @@ public static class TypeMigrations
 
     private static void RegisterBuiltIns()
     {
-        // PLAYBACK CONSOLIDATION. An animator used to carry playback as five loose members (Playing,
-        // Speed, WrapMode, AnchorPosition, AnchorTicks) and now carries one SyncPlayback that owns all
-        // of it, with the wrap enum folded into the shared PlaybackLoopMode. Old member data reaches a
-        // member list that no longer mentions any of those names, so without this the clip loads
-        // stopped at zero.
-        //
-        // The anchor is deliberately dropped rather than carried: it names an instant on a clock that
-        // moved on while the file sat on disk, so honouring it fast-forwards the clip by however long
-        // that was. The saved position is what the file meant.
+        // PLAYBACK CONSOLIDATION
+        // anchor dropped on purpose, it names an instant on a clock that moved on and honouring it fast-forwards the clip
         Register(
             "Lumora.Core.Components.Animator",
             replacementTypeName: null,
@@ -174,15 +145,112 @@ public static class TypeMigrations
             maxVersion: 0,
             transformData: MigrateLoosePlayback);
 
-        // CAPSULE HEIGHT. A capsule mesh's Height measured the straight part alone, so it drew two radii longer
-        // than a capsule collider given the same numbers. It runs tip to tip now; an older save gets the two
-        // radii added, so it keeps the shape it had.
+        // CAPSULE HEIGHT. Height runs tip to tip, an older save measured the straight part only and gets two radii added
         Register(
             "Lumora.Core.Components.Meshes.CapsuleMesh",
             replacementTypeName: null,
             minVersion: 0,
             maxVersion: 0,
             transformData: MigrateCapsuleHeight);
+
+        // UNLIT CULLING. older saves drew every unlit surface from both sides whatever Culling said
+        // blended ones keep that, an imported see-through surface stored Back to mean both sides when see-through -xlinka
+        Register(
+            "Lumora.Core.Assets.UnlitMaterial",
+            replacementTypeName: null,
+            minVersion: 0,
+            maxVersion: 0,
+            transformData: MigrateUnlitCulling);
+
+        // PICTURE WRAP. older saves only used their wrap modes with UseWrapModes ticked, unticked the material slot
+        // wrapped the picture, which is what Slot means -xlinka
+        Register(
+            "Lumora.Core.Assets.ImageProvider",
+            replacementTypeName: null,
+            minVersion: 0,
+            maxVersion: 0,
+            transformData: MigratePictureWrap);
+
+        // GRID AND CONE LAYOUT. older grids were wound to face +Z against their -Z normals with V counting up,
+        // older cones ran the seam from +X with V counting up. those saves keep drawing that way -xlinka
+        Register(
+            "Lumora.Core.Components.Meshes.GridMesh",
+            replacementTypeName: null,
+            minVersion: 0,
+            maxVersion: 0,
+            transformData: KeepLegacyLayout);
+        Register(
+            "Lumora.Core.Components.Meshes.ConeMesh",
+            replacementTypeName: null,
+            minVersion: 0,
+            maxVersion: 0,
+            transformData: KeepLegacyLayout);
+    }
+
+    private static DataTreeNode KeepLegacyLayout(DataTreeNode node)
+    {
+        if (node is not DataTreeDictionary dictionary)
+            return node;
+
+        var migrated = new DataTreeDictionary();
+        foreach (var (key, child) in dictionary.Children)
+        {
+            if (key != "LegacyLayout")
+                migrated.Add(key, child);
+        }
+        migrated.Add("LegacyLayout", new DataTreeValue(true));
+        return migrated;
+    }
+
+    private static DataTreeNode MigratePictureWrap(DataTreeNode node)
+    {
+        if (node is not DataTreeDictionary dictionary)
+            return node;
+
+        bool used = dictionary.TryGetNode("UseWrapModes") is DataTreeValue { IsNull: false } u && u.Extract<bool>();
+        var migrated = new DataTreeDictionary();
+        foreach (var (key, child) in dictionary.Children)
+        {
+            if (key == "UseWrapModes" || (!used && key is "WrapModeU" or "WrapModeV"))
+                continue;
+            migrated.Add(key, child);
+        }
+        if (!used)
+        {
+            migrated.Add("WrapModeU", DataTreeValue.RawString("Slot"));
+            migrated.Add("WrapModeV", DataTreeValue.RawString("Slot"));
+        }
+        else
+        {
+            // a ticked save that left a wrap out had the old default
+            if (!migrated.ContainsKey("WrapModeU"))
+                migrated.Add("WrapModeU", DataTreeValue.RawString("Repeat"));
+            if (!migrated.ContainsKey("WrapModeV"))
+                migrated.Add("WrapModeV", DataTreeValue.RawString("Repeat"));
+        }
+        return migrated;
+    }
+
+    private static DataTreeNode MigrateUnlitCulling(DataTreeNode node)
+    {
+        if (node is not DataTreeDictionary dictionary)
+            return node;
+
+        string blend = dictionary.TryGetNode("BlendMode") is DataTreeValue { IsNull: false } b ? b.Extract<string>() : "Opaque";
+        if (blend is not ("Alpha" or "Transparent" or "Additive" or "Multiply"))
+            return node;
+        string culling = dictionary.TryGetNode("Culling") is DataTreeValue { IsNull: false } c ? c.Extract<string>() : "Back";
+        if (culling != "Back")
+            return node;
+
+        var migrated = new DataTreeDictionary();
+        foreach (var (key, child) in dictionary.Children)
+        {
+            if (key != "Culling")
+                migrated.Add(key, child);
+        }
+        migrated.Add("Culling", DataTreeValue.RawString("None"));
+        return migrated;
     }
 
     private static DataTreeNode MigrateCapsuleHeight(DataTreeNode node)
@@ -190,7 +258,7 @@ public static class TypeMigrations
         if (node is not DataTreeDictionary dictionary)
             return node;
 
-        // The old defaults, for a save that left either out.
+        // old defaults 0.25 radius, 0.5 height for a save that left either out
         float radius = dictionary.TryGetNode("Radius") is DataTreeValue { IsNull: false } r ? r.Extract<float>() : 0.25f;
         float straight = dictionary.TryGetNode("Height") is DataTreeValue { IsNull: false } h ? h.Extract<float>() : 0.5f;
         float tipToTip = System.MathF.Max(0f, straight) + 2f * System.MathF.Max(0f, radius);
@@ -212,7 +280,7 @@ public static class TypeMigrations
         if (node is not DataTreeDictionary dictionary)
             return node;
 
-        // Already the current shape, or nothing of the old one to carry.
+        // already current shape, or nothing old to carry
         if (dictionary.ContainsKey(PlaybackMember))
             return node;
         if (!dictionary.ContainsKey("AnchorPosition") && !dictionary.ContainsKey("Playing"))
@@ -220,8 +288,8 @@ public static class TypeMigrations
 
         var playback = new DataTreeDictionary();
         playback.Add("Playing", dictionary.ExtractOrDefault("Playing", false));
-        // The loose form defaulted to looping; the consolidated member defaults to a single play, so
-        // the default has to be carried across explicitly or every old clip comes back one-shot.
+        // the loose form defaulted to looping, the consolidated member to a single play. carry it explicitly or every
+        // old clip comes back one-shot
         playback.Add("Loop", DataTreeValue.RawString(LoopModeName(dictionary)));
         playback.Add("Position", dictionary.ExtractOrDefault("AnchorPosition", 0f));
         playback.Add("Speed", dictionary.ExtractOrDefault("Speed", 1f));

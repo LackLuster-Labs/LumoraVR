@@ -26,20 +26,15 @@ internal sealed class DBusMessage
     public string ErrorText => Body.Length > 0 && Body[0] is string text ? $"{ErrorName}: {text}" : ErrorName ?? "D-Bus error";
 }
 
-// Just enough of a D-Bus client for the desktop portal: the session bus over its Unix socket, EXTERNAL
-// authentication, method calls that wait for their reply, signal handlers, and file descriptors received
-// alongside messages (the portal hands PipeWire over as one).
-//
-// Fds only travel as socket ancillary data, which the managed Socket does not surface, so every read goes
-// through recvmsg and the fds it brings are queued for the message that claims them. -xlinka
+// fds only travel as socket ancillary data and the managed Socket hides it ffs, reads go through recvmsg, fds queued
+// for the message that claims them -xlinka
 [SupportedOSPlatform("linux")]
 internal sealed unsafe class DBusConnection : IDisposable
 {
     private const byte NoReplyExpected = 1;
     private const int SolSocket = 1;
     private const int ScmRights = 1;
-    // Fds that arrive are not handed down to child processes: a video download spawned later would
-    // otherwise keep a screen share alive in its pocket.
+    // incoming fds are close-on-exec or a video download spawned later inherits them and keeps the bloody screen share alive
     private const int CloseOnExec = 0x40000000;
     private const int Interrupted = 4, TryAgain = 11;
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(10);
@@ -57,7 +52,6 @@ internal sealed unsafe class DBusConnection : IDisposable
 
     public string UniqueName { get; private set; } = string.Empty;
 
-    // Set once the connection is gone, so a wait on an answer can stop waiting for one that cannot come.
     public WaitHandle Gone => _gone.WaitHandle;
 
     private DBusConnection(Socket socket)
@@ -199,7 +193,6 @@ internal sealed unsafe class DBusConnection : IDisposable
         }
     }
 
-    // For calls sent many times a second whose answer nobody needs: the bus is told not to send one.
     public void CallNoReply(string destination, string path, string iface, string member, string signature, params object[] args)
     {
         uint serial = (uint)Interlocked.Increment(ref _serial);
@@ -208,9 +201,9 @@ internal sealed unsafe class DBusConnection : IDisposable
         Send(message);
     }
 
-    // Handlers run on the reader thread. The returned object removes the handler. With a sender, only
-    // signals from that bus name are matched: the bus filters on the well-known name, and the handler
-    // only runs for the unique name that owns it, so no other program on the bus can speak for it.
+    // handlers run on the reader thread, dispose the result to remove one
+    // with a sender the bus filters on the well-known name and the handler only runs for the unique name owning it,
+    // so no other program on the bus can spoof it
     public IDisposable OnSignal(string path, string iface, string member, Action<DBusMessage> handler, string? sender = null, string? senderUnique = null)
     {
         var entry = (path, iface, member, senderUnique, handler);
@@ -351,7 +344,7 @@ internal sealed unsafe class DBusConnection : IDisposable
         }
     }
 
-    // Returns how many bytes the first whole message in the buffer used, or 0 for not yet a whole one.
+    // bytes used by the first whole message in the buffer, 0 if there isn't a whole one yet
     private int TryParse(byte[] data, int length)
     {
         if (length < 16)
@@ -446,8 +439,8 @@ internal sealed unsafe class DBusConnection : IDisposable
         }
     }
 
-    // The reader is woken by the shutdown and waited out before the socket goes, so it can never read
-    // from a number the system has handed to something else in between.
+    // shutdown wakes the reader and it's waited out before the socket closes, or it could read an fd number the
+    // system already reused
     public void Dispose()
     {
         _closed = true;

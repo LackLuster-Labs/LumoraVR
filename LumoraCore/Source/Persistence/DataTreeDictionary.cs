@@ -21,7 +21,6 @@ public sealed class DataTreeDictionary : DataTreeNode
 
     public bool Remove(string key) => Children.Remove(key);
 
-    // ADD
 
     public void Add(string key, DataTreeNode node) => Children.Add(key, node);
 
@@ -39,7 +38,6 @@ public sealed class DataTreeDictionary : DataTreeNode
         Children.Add(key, MakeValue(value));
     }
 
-    // GET (nodes)
 
     public DataTreeNode? TryGetNode(string key) => Children.GetValueOrDefault(key);
     public DataTreeList? TryGetList(string key) => Children.GetValueOrDefault(key) as DataTreeList;
@@ -68,7 +66,6 @@ public sealed class DataTreeDictionary : DataTreeNode
     private static DataTreeNode MakeValue<T>(T value) => value switch
     {
         null => new DataTreeValue((IConvertible?)null),
-        // Already a tree node (e.g. SaveReference's DataTreeValue, or a sub-list/dict) - store as-is.
         DataTreeNode node => node,
         Uri uri => new DataTreeValue(uri),
         string str => new DataTreeValue(str),

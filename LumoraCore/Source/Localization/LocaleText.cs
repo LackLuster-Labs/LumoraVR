@@ -6,27 +6,16 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Localization;
 
-// A piece of user-facing text that may or may not be translatable.
-//
-// Two shapes, one type. A plain string converts implicitly and resolves straight back to itself, so
-// every existing raw-string call site keeps working untouched and costs nothing extra. A KEYED value
-// carries the lookup key plus the English text written at the call site, and resolves through the
-// locale tables.
-//
-// The English fallback is not decoration. It is what the screen shows when a key is missing from
-// every table, which is the normal state for a string somebody has just added and not yet put in
-// en.json. A label must never come back empty. -xlinka
 public readonly struct LocaleText : IEquatable<LocaleText>
 {
     public static readonly LocaleText Empty = default;
 
-    // Null/empty means "not translatable, use Fallback verbatim".
     public readonly string? Key;
 
-    // Literal text for a plain value; the English source string for a keyed one.
+    // literal text for a plain value, the English source string for a keyed one
     public readonly string? Fallback;
 
-    // Positional string.Format arguments. Null for the overwhelming majority of strings.
+    // positional string.Format args, null for nearly every string
     public readonly object[]? Args;
 
     public LocaleText(string? key, string? fallback, object[]? args)
@@ -45,7 +34,7 @@ public readonly struct LocaleText : IEquatable<LocaleText>
 
     public static LocaleText Plain(string? text) => new LocaleText(null, text, null);
 
-    // Same key, different arguments. Handy for a label whose numbers change but whose wording does not.
+    // same key, new args, for labels whose numbers change
     public LocaleText WithArgs(params object[] args) => new LocaleText(Key, Fallback, args);
 
     public string Resolve() => LocaleManager.Resolve(in this);
@@ -85,9 +74,16 @@ public readonly struct LocaleText : IEquatable<LocaleText>
 
     public static bool operator !=(in LocaleText left, in LocaleText right) => !left.Equals(right);
 
-    // The whole incremental-adoption story lives on this line: anywhere that took a string still takes
-    // one, and it stays a plain untranslated value until somebody gives it a key.
     public static implicit operator LocaleText(string? text) => new LocaleText(null, text, null);
+
+    // a bare null can bind to the string conversion and produce empty text instead of no value.
+    // require (LocaleText?)null so conditional expressions preserve the unset state - xlinka
+    public static implicit operator LocaleText(NullGuard? guard) => default;
+
+    public sealed class NullGuard
+    {
+        private NullGuard() { }
+    }
 }
 
 public static class LocaleTextExtensions

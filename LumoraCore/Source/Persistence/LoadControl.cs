@@ -8,8 +8,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Persistence;
 
-// What a saved worker type resolved to, with its member data after any migration transform. A null
-// Type means nothing in this build can load it.
+// member data is post-migration. null Type = nothing in this build can load it
 public readonly struct ResolvedWorkerType
 {
     public Type? Type { get; }
@@ -22,17 +21,12 @@ public readonly struct ResolvedWorkerType
     }
 }
 
-// Context threaded through a world load. Resolves GUID references back to the freshly-allocated local
-// RefIDs (via the ReferenceTranslator), exposes saved type versions for migration, and runs deferred
-// post-load actions once the whole tree is in place.
 public sealed class LoadControl
 {
     private readonly Dictionary<Type, int> _typeVersions = new();
 
-    // The same numbers keyed by the name the FILE used. Needed because the two questions are different:
-    // a type's own Load asks "what version am I reading" and gets it by type, while type replacement
-    // asks "what version was this name written at" before there is a type at all - including for names
-    // that no longer resolve to anything. -xlinka
+    // same numbers keyed by the name in the FILE, a types Load reads by type but type replacement needs the version
+    // before any type exists, including for names that dont resolve -xlinka
     private Dictionary<string, int>? _savedTypeVersions;
 
     private readonly List<(int order, Action action)> _onLoaded = new();
@@ -46,7 +40,6 @@ public sealed class LoadControl
         ReferenceTranslator = referenceTranslator;
     }
 
-    // Bind a rebuilt element's new local RefID to the GUID it was saved under.
     public void AssociateReference(RefID localReference, DataTreeNode globalReference)
     {
         if (localReference == RefID.Null || globalReference is not DataTreeValue value || value.IsNull)
@@ -55,7 +48,7 @@ public sealed class LoadControl
             ReferenceTranslator.Associate(localReference, global);
     }
 
-    // Resolve a reference to its saved target, deferring until that target loads if needed.
+    // defers until the target loads if needed
     public void RequestReference(DataTreeNode globalReference, ISyncRef requestee)
     {
         if (globalReference is not DataTreeValue value || value.IsNull)
@@ -80,13 +73,12 @@ public sealed class LoadControl
             _savedTypeVersions ??= new Dictionary<string, int>(StringComparer.Ordinal);
             _savedTypeVersions[key] = version;
 
-            // Quiet resolution: a version entry for a type this build does not have is a normal thing
-            // to find in a file and must not shout. The component itself reports what happened when it
-            // reaches the load path.
+            // quiet lookup, a version entry for a type this build lacks is normal in a file. the component reports it
+            // when it reaches the load path
             if (WorkerManager.TryGetType(key, out var type))
             {
-                // A rename can point two saved names at one type. The higher version wins; a loader
-                // that needs to tell the two apart reads the name it cares about directly.
+                // a rename can map two saved names to one type, higher version wins. a loader that needs to tell them
+                // apart reads its name directly
                 if (!_typeVersions.TryGetValue(type, out var existing) || version > existing)
                     _typeVersions[type] = version;
             }
@@ -98,9 +90,8 @@ public sealed class LoadControl
     public int GetTypeVersion(Type type)
         => _typeVersions.TryGetValue(type, out var version) ? version : 0;
 
-    // The version the FILE stamped against a type name, whether or not that name still resolves. 0 for
-    // a name the file never stamped, which is every type in every save written before it declared a
-    // [SaveTypeVersion].
+    // version the FILE stamped for a type name, resolving or not. 0 when unstamped, ie every save from before the
+    // type declared [SaveTypeVersion]
     public int GetSavedTypeVersion(string savedTypeName)
     {
         if (_savedTypeVersions != null && savedTypeName != null
@@ -112,8 +103,7 @@ public sealed class LoadControl
     }
 
     // TYPE REPLACEMENT
-    // Checked BEFORE the rename alias map, so "this class was folded into that one" wins over "this
-    // class got a new name" and the two never have to know about each other.
+    // checked BEFORE the rename alias map, so a fold into another class wins over a plain rename
 
     public Type? ResolveReplacement(string savedTypeName, int savedVersion, out Func<DataTreeNode, DataTreeNode>? transformData)
     {
@@ -129,13 +119,11 @@ public sealed class LoadControl
             : null;
     }
 
-    // Full resolution for one saved worker: migrations first, then the ordinary name lookup (which
-    // carries the rename aliases), with the migration's data transform applied on the way through.
+    // migrations first, then the normal name lookup with rename aliases, migration data transform applied on the way
     public ResolvedWorkerType ResolveReplacement(string savedTypeName, DataTreeNode data)
         => Resolve(savedTypeName, data, this);
 
-    // For a load with no control in reach. Version-ranged migrations see 0, which is what an
-    // unstamped save carries anyway.
+    // for a load with no control. version-ranged migrations see 0, same as an unstamped save
     internal static ResolvedWorkerType ResolveWithoutVersion(string savedTypeName, DataTreeNode data)
         => Resolve(savedTypeName, data, null);
 
@@ -144,12 +132,11 @@ public sealed class LoadControl
         var name = savedTypeName;
         var node = data;
 
-        // The version is read once, and only if the name is registered at all, so a load of content
-        // with nothing to migrate pays a single dictionary miss per worker and nothing else.
+        // version read once and only for a registered name, so content with nothing to migrate pays one dictionary
+        // miss per worker
         int savedVersion = -1;
 
-        // Bounded: A -> B -> C is a real migration chain, A -> B -> A is a registration bug and must
-        // not spin.
+        // bounded, A -> B -> C is a real chain but A -> B -> A is a registration bug and mustnt spin
         for (int step = 0; step < 8; step++)
         {
             if (!TypeMigrations.TryGetEntries(name, out var candidates))
@@ -167,8 +154,7 @@ public sealed class LoadControl
             if (migration.ReplacementTypeName == null || migration.ReplacementTypeName == name)
                 break;
 
-            // The version travels with the chain: it is what the file stamped for the name it actually
-            // wrote, and a later link in the chain was never in that file to be stamped.
+            // version stays the file's stamp for the name it wrote, later links in the chain were never in the file
             name = migration.ReplacementTypeName;
         }
 
@@ -176,11 +162,12 @@ public sealed class LoadControl
         return new ResolvedWorkerType(type, node);
     }
 
-    // Queue an action to run after the full tree has loaded (lower order runs first).
+    // runs after the full tree loads, lower order first
     public void OnLoaded(Action action, int order = 0) => _onLoaded.Add((order, action));
 
-    // Run deferred post-load actions and report any references that never resolved.
-    internal void FinishLoad()
+    // keepWaiting leaves the references still waiting in the translator, for a load that shares it with others still
+    // to come
+    internal void FinishLoad(bool keepWaiting = false)
     {
         foreach (var (_, action) in _onLoaded.OrderBy(entry => entry.order))
         {
@@ -188,11 +175,18 @@ public sealed class LoadControl
             catch (Exception ex) { LumoraLogger.Error($"LoadControl: post-load action failed: {ex.Message}"); }
         }
 
+        if (keepWaiting)
+            return;
         var unresolved = ReferenceTranslator.TakeUnresolved();
         if (unresolved.Count > 0)
         {
             int total = unresolved.Sum(entry => entry.Value.Count);
-            LumoraLogger.Warn($"LoadControl: {total} reference(s) across {unresolved.Count} target(s) never resolved.");
+            foreach (var (id, waiting) in unresolved)
+            {
+                foreach (var reference in waiting)
+                    (reference as IUnresolvedReference)?.KeepUnresolved(id);
+            }
+            LumoraLogger.Warn($"LoadControl: {total} reference(s) across {unresolved.Count} target(s) never resolved; their ids are kept for the next save.");
         }
     }
 }

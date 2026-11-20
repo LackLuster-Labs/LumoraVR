@@ -22,9 +22,9 @@ public class WorldManager : IDisposable
     private readonly List<World> _privateOverlayWorlds = new();
     private readonly object _worldsLock = new object();
 
-    // Per-pass snapshots of _worlds. One buffer each because the passes are separate calls off the same
-    // main-loop thread (Engine.Update runs Update then the fixed steps, LateUpdate follows) and never nest,
-    // so each pass owns its buffer for the whole pass. -xlinka
+    // per-pass snapshots of _worlds, one buffer per pass
+    // passes are separate calls on the main loop thread, Update, fixed steps, then LateUpdate, and never nest so each
+    // owns its buffer -xlinka
     private readonly List<World> _updateScratch = new();
     private readonly List<World> _fixedUpdateScratch = new();
     private readonly List<World> _lateUpdateScratch = new();
@@ -36,21 +36,14 @@ public class WorldManager : IDisposable
     private bool _initialized = false;
     private Engine _engine = null!;
 
-    // Background worlds (Focus == Background: not the focused world, not an overlay) still have to tick for network
-    // sync + persistence, but they don't need to run their full component/hook update EVERY frame - doing so is why
-    // FPS tanks with several worlds open (you pay N x the per-frame CPU for worlds you can't even see). Throttle
-    // their main update to this rate; physics + late-update are skipped for them entirely (nothing's rendering
-    // them). Focused/Overlay/PrivateOverlay worlds are never throttled. -xlinka
     private const double BackgroundWorldTickHz = 10.0;
+    // a tick costing more than the gap between ticks runs every frame so an unseen world sets the frame rate
+    // the gap grows with the ticks cost, a world out of sight takes a fifth of the time at most -xlinka
+    private const double BackgroundTickGapPerCost = 5.0;
     private readonly Dictionary<World, double> _backgroundUpdateAccum = new();
 
-    // A world is throttleable only once the SESSION IS RUNNING NORMALLY: some world holds focus and it
-    // isn't this one. Every world defaults to Background at construction and focus is only assigned
-    // later - throttling during that boot window starved the userspace/home worlds to 10Hz with no
-    // physics, so the pointer rig and the user's own Root never spawned (watchdog re-fired spawn
-    // forever, leaking slots until the GPU died). The userspace world is never throttled, period. -xlinka
-    // A world whose focus is being held while it settles is about to be the one in view, so it drains at
-    // full rate with its physics and late pass rather than at the background rate. -xlinka
+    // throttle only once another world holds focus, worlds start as Background, throttling the boot window starves
+    // the rig and Root spawn. userspace never throttled. a world settling into focus runs full rate -xlinka
     private bool IsThrottledBackgroundWorld(World world)
         => world.Focus == World.WorldFocus.Background
            && _focusedWorld != null && !_focusedWorld.IsDestroyed
@@ -58,11 +51,9 @@ public class WorldManager : IDisposable
            && !ReferenceEquals(world, _userspaceWorld)
            && !ReferenceEquals(world, _setWorldFocus);
 
-    // A world that has just come up keeps its first focus request waiting while it settles (World.IsSettling),
-    // so the drain of its arrival runs behind the world the user is standing in instead of in front of them.
-    // Only a world's first focus waits, only while there is another live world to wait in, and never longer
-    // than SettleTimeoutSeconds. Joins, hosted worlds and opened saves all come through here. -xlinka
-    private const double SettleTimeoutSeconds = 15.0;
+    // a world still settling after this long goes in view anyway, platform work from other worlds or something that
+    // uploads every frame can keep it settling for good. a joiner's screen share picture waits on the same cap
+    internal const double SettleTimeoutSeconds = 15.0;
     private readonly HashSet<World> _settledWorlds = new();
     private World _settlingWorld = null!;
     private double _settlingFor;
@@ -75,16 +66,10 @@ public class WorldManager : IDisposable
 
     public World FocusedWorld => _focusedWorld;
 
-    // A focus request that is being HELD because its world has not finished assembling. The request
-    // stays queued rather than dropping the user into a half-built world, which is correct but silent -
-    // so the loading overlay reads this to say what everyone is waiting on. -xlinka
     public World PendingFocusWorld => _setWorldFocus;
 
-    // The world whose focus is held right now while it settles, if any.
     public World SettlingWorld => _settlingWorld;
 
-    // The world the user is waiting on right now, if any: a held focus request first, otherwise the
-    // world they are standing in while it is still building itself. Null when nothing is loading.
     public World LoadingWorld
     {
         get
@@ -109,7 +94,6 @@ public class WorldManager : IDisposable
             _userspaceWorld = value!;
             if (_userspaceWorld != null)
             {
-                // Userspace is always a private overlay
                 PrivateOverlayWorld(_userspaceWorld);
                 Components.WorldLoadIndicator.Attach(_userspaceWorld);
             }
@@ -127,7 +111,7 @@ public class WorldManager : IDisposable
         }
     }
 
-    // Any world still assembling itself, focused or not.
+    // any world still loading, focused or not
     public bool AnyWorldLoading()
     {
         lock (_worldsLock)
@@ -228,9 +212,6 @@ public class WorldManager : IDisposable
         }
     }
 
-    // Same as StartSession, but the world's content is prepared off-thread (a file read plus a parse, say)
-    // and integrated once it lands; the world is created up front and held pre-Running until then, so the
-    // frame keeps drawing instead of freezing for the whole load. -xlinka
     public World StartSessionDeferred<T>(
         string name,
         ushort port,
@@ -261,8 +242,8 @@ public class WorldManager : IDisposable
         }
     }
 
-    // Template + caller init + mode stamping, in the order both start paths need: before the host user
-    // exists and before the world runs.
+    // template, caller init, mode stamp, in that order for both start paths
+    // before the host user exists and before the world runs
     private static void ApplySessionSetup(World w, string templateName, Action<World>? init, WorldMode mode,
         GroupHosting? group)
     {
@@ -270,30 +251,36 @@ public class WorldManager : IDisposable
         FinishSessionSetup(w, init, mode, group);
     }
 
-    // Everything of the setup after the template, for both the one-call build and the staged one.
+    // setup after the template, shared by the one-call and staged builds
     private static void FinishSessionSetup(World w, Action<World>? init, WorldMode mode, GroupHosting? group,
-        World.WorldAccessLevel? access = null)
+        World.WorldAccessLevel? access = null, bool mature = false)
     {
         init?.Invoke(w);
-        // A NEW world gets the host-picked mode; a world LOADED by init (e.g. a saved world)
-        // already has its WorldSettings (with its own mode) - don't create a second one or
-        // clobber the saved mode. Set before StartRunning so the permission preset applies.
-        // Settings the template build attached by reading the mode early are still defaults, so they
-        // take the host's pick too; otherwise a Social or Event host came up Builder. -xlinka
+        if (mature)
+            MarkMature(w);
+        // loaded worlds keep the saved mode. set before StartRunning so the permission preset applies
+        // template-attached settings are still defaults and take the host's pick, else a Social or Event host is Builder -xlinka
         var settings = w.RootSlot?.GetComponent<WorldSettings>();
         if (settings == null || settings.SeededByEngine)
             w.Mode = mode;
-        // Advertise the world's mode in the session listing so the browser can tag it.
+        // mode tag in the session listing, the browser shows it
         WorldModePermissions.StampModeTag(w.Session?.Metadata?.Tags, w.Mode);
         if (group == null && access.HasValue)
             SeedAccessLevel(w, access.Value);
         ApplyGroupHosting(w, group);
     }
 
-    // The join level a world is hosted at, written before it runs for the same reason the group's is: the
-    // live handler would re-advertise mid-create. The session's start only knows four visibilities, so
-    // Friends+ needs this to land as itself, and a saved world needs it over the level its file carried.
-    // The listing is moved to match when it is not already there. -xlinka
+    // before the world runs so no one reaches the door ahead of the flag, listing and beacon follow at once
+    private static void MarkMature(World w)
+    {
+        var config = w?.Configuration;
+        if (w == null || config == null)
+            return;
+        using (w.EnterConfigEdit())
+            config.Mature.Value = true;
+        w.Session?.RefreshWorldClaim();
+    }
+
     private static void SeedAccessLevel(World w, World.WorldAccessLevel level)
     {
         var config = w?.Configuration;
@@ -310,12 +297,8 @@ public class WorldManager : IDisposable
             w.Session.SetVisibility(visibility);
     }
 
-    // The group half of hosting, applied here so it lands next to the mode tag and before the world runs.
-    //
-    // AccessLevel is written PRE-RUNNING on purpose: its live handler re-advertises the session, and
-    // firing that mid-create would fight the visibility the session was started with. The session itself
-    // was started Public whichever tier this is, because members have to be able to find a members-only
-    // world before the door can refuse anybody else. -xlinka
+    // AccessLevel written pre-running, its live handler re-advertises, which would fight the visibility mid-create
+    // session starts Public whatever the tier, members find a members-only world first, the door refuses the rest -xlinka
     private static void ApplyGroupHosting(World w, GroupHosting? group)
     {
         if (w == null || group == null || string.IsNullOrWhiteSpace(group.GroupId))
@@ -325,7 +308,7 @@ public class WorldManager : IDisposable
         if (config == null)
             return;
 
-        // Hosting is an engine path, so it seeds the config inside the world's edit scope. -xlinka
+        // engine path, seeds the config inside the world's edit scope -xlinka
         using (w.EnterConfigEdit())
         {
             config.HostGroupId.Value = group.GroupId;
@@ -342,39 +325,29 @@ public class WorldManager : IDisposable
 
     private static string LocalHostName => Engine.Current?.LocalUserName ?? Environment.MachineName;
 
-    // Picks a free local UDP port and hosts under this machine's own name. Returns the new world, or null on failure.
-    //
-    // A group world always registers publicly, whichever group tier it is on: the browser's Groups filter
-    // is how a member finds it and the door is what keeps everybody else out. Group+ is not offered by
-    // anything that calls this, because with no contacts system it would be the same world as members
-    // only wearing a different word.
-    //
-    // The access level is the create form's pick, which starts out at the account's default join level. A group
-    // world takes the group's tier from the hosting record instead. -xlinka
     public World HostNewWorld(string templateName, string worldName, World.WorldAccessLevel access, int maxUsers,
-        WorldMode mode = WorldMode.Builder, GroupHosting? group = null)
+        WorldMode mode = WorldMode.Builder, GroupHosting? group = null, bool focus = true, bool mature = false)
     {
         ushort port = SimpleIpHelpers.HostingPortUdp();
         access = SettingsCatalog.DefaultJoinLevel.Clamp(access);
         var announced = group != null ? SessionVisibility.Public : WorldSettings.ToVisibility(access);
-        var world = StartTemplateSession(worldName, port, LocalHostName, templateName, announced, System.Math.Max(1, maxUsers), mode, group, access);
-        if (world != null)
+        var world = StartTemplateSession(worldName, port, LocalHostName, templateName, announced, System.Math.Max(1, maxUsers), mode, group, access, mature);
+        if (world != null && focus)
             SwitchToWorld(world);
         return world!;
     }
 
-    // A new world built from its template into the world held before it runs, a few steps a frame, the way a
-    // saved world is loaded, so hosting one never freezes the frame it was asked for in. The mode and group
-    // setup land after the last step, still before the world runs. -xlinka
+    // template builds into the held world a few steps a frame like a saved world so hosting never freezes a frame
+    // mode and group setup land after the last step, still before the world runs -xlinka
     private World StartTemplateSession(string name, ushort port, string hostUserName, string templateName,
-        SessionVisibility visibility, int maxUsers, WorldMode mode, GroupHosting? group, World.WorldAccessLevel access)
+        SessionVisibility visibility, int maxUsers, WorldMode mode, GroupHosting? group, World.WorldAccessLevel access, bool mature)
     {
         try
         {
-            LumoraLogger.Log($"WorldManager: Starting session '{name}' on port {port} with template '{templateName}', visibility {visibility}, max {maxUsers}, mode {mode}");
+            LumoraLogger.Log($"WorldManager: Starting session '{name}' on port {port} with template '{templateName}', visibility {visibility}, max {maxUsers}, mode {mode}{(mature ? ", 18+" : string.Empty)}");
 
             var world = World.StartSessionDeferred(_engine, name, port, hostUserName, visibility, maxUsers, () => true,
-                (w, _) => WorldTemplates.ApplyTemplateStaged(w, templateName, () => FinishSessionSetup(w, null, mode, group, access)));
+                (w, _) => WorldTemplates.ApplyTemplateStaged(w, templateName, () => FinishSessionSetup(w, null, mode, group, access, mature)));
 
             AddWorld(world);
 
@@ -388,17 +361,8 @@ public class WorldManager : IDisposable
         }
     }
 
-    // Builds it into a blank world (so a template's default content isn't duplicated) and loads the save; the
-    // world's mode comes from the file. Returns the new world, or null on failure. A save that is not a cloud
-    // record (a file on this machine) loses another account's sealed objects on the way in.
-    //
-    // Opening a save hosts a new session of it, so it opens at the account's default join level unless the
-    // caller names one (the favourite home stays private, as the home does). The level the file was saved at
-    // was never what the listing said anyway: it opened unlisted whatever the Session screen showed. A save
-    // made while hosted for a group keeps its own, because opening it here is not hosting it for the group.
-    // -xlinka
     public World OpenSavedWorld(string path, string worldName = null!, bool fromCloudRecord = false,
-        World.WorldAccessLevel? access = null)
+        World.WorldAccessLevel? access = null, Action<World>? loaded = null, bool focus = true)
     {
         if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path))
             return null!;
@@ -406,33 +370,34 @@ public class WorldManager : IDisposable
         var name = string.IsNullOrEmpty(worldName) ? System.IO.Path.GetFileNameWithoutExtension(path) : worldName;
         var level = SettingsCatalog.DefaultJoinLevel.Clamp(access ?? EngineSettings.DefaultJoinLevel);
         ushort port = SimpleIpHelpers.HostingPortUdp();
-        // Read + decompress + parse on a task, integrate on the world thread once it lands.
+        // read + decompress + parse on a task, integrate on the world thread once it lands
         var world = StartSessionDeferred(name, port, LocalHostName, "", SessionVisibility.Private,
             16,
             () => Persistence.WorldStorage.ReadTree(path),
-            (w, tree) => Persistence.WorldStorage.IntegrateTreeStaged(w, tree, path, loaded =>
+            (w, tree) => Persistence.WorldStorage.IntegrateTreeStaged(w, tree, path, ok =>
             {
-                if (loaded && !fromCloudRecord)
+                if (ok && !fromCloudRecord)
                     Security.ItemSeals.DropForeignOnLoad(w.RootSlot);
                 if (string.IsNullOrEmpty(w.Configuration?.HostGroupId.Value))
                     SeedAccessLevel(w, level);
+                if (ok)
+                    loaded?.Invoke(w);
+                // a world saved 18+ is 18+ from before it runs
+                w.Session?.RefreshWorldClaim();
             }));
-        if (world != null)
+        if (world != null && focus)
             SwitchToWorld(world);
         return world!;
     }
 
     public World JoinSession(string name, string address, ushort port)
     {
-        // Plain host+port -> assume LNL (the only scheme that's addressed this way).
+        // plain host+port means LNL, the only scheme addressed this way
         return JoinSession(name, new UriBuilder("lnl", address, port).Uri);
     }
 
-    // The connect path resolves the transport from the scheme (NetworkManagerRegistry.FindForUri), so this
-    // works for any registered manager - which is why Discord Ask-to-Join hands us the whole URI.
     public World JoinSession(string name, Uri uri)
     {
-        // The loading service holds such a join on its panel; this bare path has no panel, so it only refuses.
         if (AccountEmail.JoinsHeld)
         {
             LumoraLogger.Warn($"WorldManager: not joining {uri}, the account's email is not verified");
@@ -515,7 +480,7 @@ public class WorldManager : IDisposable
         }
     }
 
-    // Leaves a joined world the way a lost connection would: focus goes home first, then the world closes.
+    // leave like a lost connection, focus goes home first then the world closes
     public void LeaveWorld(World world)
     {
         if (world == null || world.IsDestroyed || IsLocalHome(world))
@@ -561,12 +526,14 @@ public class WorldManager : IDisposable
         DestroyWorld(disconnectedWorld);
     }
 
-    // The home is where every closed world sends you and what the userspace was set up against, so it stays
-    // open for the whole run. Shutdown disposes it directly and never comes through here. -xlinka
+    // home is where every closed world sends you and what userspace was set up against, so it stays open all run
+    // shutdown disposes it directly, never through here -xlinka
     public static bool IsLocalHome(World? world)
         => world != null && world.WorldName?.Value == "LocalHome";
 
-    // Only the words change: lookups and the saved home still go by WorldName "LocalHome". -xlinka
+    public static bool IsLocalHomeName(string? name) => name == "LocalHome";
+
+    // display text only, lookups and the saved home still go by WorldName "LocalHome" -xlinka
     public static readonly LocaleText LocalHomeTitle = "World.Local".AsLocale("Local");
 
     public static string DisplayName(World? world)
@@ -613,7 +580,7 @@ public class WorldManager : IDisposable
             return;
         }
 
-        // Queue focus change (processed in update loop)
+        // queued, the update loop applies it
         _setWorldFocus = world;
     }
 
@@ -625,7 +592,7 @@ public class WorldManager : IDisposable
         }
     }
 
-    // Visible only to the local user, always on top.
+    // local user only, always on top
     public void PrivateOverlayWorld(World world)
     {
         if (world == null) return;
@@ -637,7 +604,7 @@ public class WorldManager : IDisposable
             _privateOverlayWorlds.Add(world);
         }
 
-        // Add to managed worlds so it gets a WorldHook
+        // managed worlds get a WorldHook
         AddWorld(world);
 
         LumoraLogger.Debug($"WorldManager: Set world '{world.WorldName.Value}' as private overlay");
@@ -674,8 +641,8 @@ public class WorldManager : IDisposable
         if (!_initialized)
             return;
 
-        // Ahead of the focus change: a world whose content just landed finishes starting here, so the
-        // focus request queued when it was created lands on a running world in the same frame.
+        // before the focus change, a world whose content just landed finishes starting here
+        // so the focus request queued at creation lands on a running world the same frame
         PumpPendingSessionStarts();
 
         ProcessFocusChange(delta);
@@ -700,6 +667,7 @@ public class WorldManager : IDisposable
 
         for (int i = 0; i < pending.Count; i++)
         {
+            WorldStepper.Yield();
             pending[i].TickPendingSessionStart();
         }
 
@@ -722,7 +690,7 @@ public class WorldManager : IDisposable
         LateUpdateWorlds(delta);
     }
 
-    // Drops a held focus request for this world, if that is the one waiting. A cancelled join uses it.
+    // drops the held focus request if it's for this world, for cancelled joins
     public void CancelFocus(World world)
     {
         if (world != null && ReferenceEquals(_setWorldFocus, world))
@@ -744,8 +712,7 @@ public class WorldManager : IDisposable
             }
         }
 
-        // A world whose content is still being prepared off-thread has no host user yet. Hold the request
-        // until it finishes starting rather than focusing a half-built world. -xlinka
+        // a world still prepared off-thread has no host user yet, hold the request until it finishes starting -xlinka
         if (targetWorld != null && targetWorld.IsSessionStartPending)
         {
             _setWorldFocus = targetWorld;
@@ -771,8 +738,8 @@ public class WorldManager : IDisposable
                     _focusedWorld.RunSynchronously(() =>
                     {
                         user.IsPresent.Value = false;
-                        // Background worlds tick less often. Cancel a pending locomotion gesture
-                        // now, even when focus returns before the next background update.
+                        // background worlds tick less often, cancel a pending locomotion gesture now even if focus
+                        // comes back before the next background update
                         user.Root?.Slot?.GetComponent<Components.LocomotionController>()?.SuspendInput();
                     });
                 }
@@ -781,10 +748,8 @@ public class WorldManager : IDisposable
 
             _focusedWorld = targetWorld;
             _focusedWorld.Focus = World.WorldFocus.Focused;
-            // Point the tracking space at the new world now. The frame's input pass synced it to the world
-            // that was focused then, and this world's queued device positioners run in its update below:
-            // without this they place head and hands through the old world's root for one frame, and the
-            // character capsule follows them there. -xlinka
+            // input pass synced tracking to the world focused then, without this positioners place head and hands
+            // through the old worlds root for a frame and the capsule follows -xlinka
             _engine?.InputInterface?.SyncTrackingSpaceToFocusedLocalUser();
             if (_focusedWorld.LocalUser != null)
             {
@@ -846,6 +811,8 @@ public class WorldManager : IDisposable
 
     private void ProcessDestructions()
     {
+        // disposing runs under the list lock, a park in there would hold it against main
+        using var hold = WorldStepper.HoldPark();
         lock (_destroyWorlds)
         {
             if (_destroyWorlds.Count == 0)
@@ -889,12 +856,13 @@ public class WorldManager : IDisposable
         var runningWorlds = _updateScratch;
         CollectRunningWorlds(runningWorlds);
 
-        // Update each world. Background worlds are throttled to BackgroundWorldTickHz (accumulate real time, run a
-        // single catch-up update when the interval elapses) instead of updating every frame - this is the main
-        // fix for the multi-world FPS drop. Focused/overlay worlds update every frame.
+        // background worlds tick at BackgroundWorldTickHz, accumulate real time, one catch-up update when the
+        // interval elapses
+        // focused/overlay worlds update every frame
         double interval = BackgroundWorldTickHz > 0 ? 1.0 / BackgroundWorldTickHz : 0.0;
         for (int i = 0; i < runningWorlds.Count; i++)
         {
+            WorldStepper.Yield();
             var world = runningWorlds[i];
             try
             {
@@ -903,17 +871,18 @@ public class WorldManager : IDisposable
                     if (interval <= 0.0)
                         continue; // throttle disabled -> background worlds fully paused
                     double acc = (_backgroundUpdateAccum.TryGetValue(world, out var a) ? a : 0.0) + delta;
-                    if (acc < interval)
+                    double gap = System.Math.Max(interval, world.LastFrameProfile.TotalMs * BackgroundTickGapPerCost / 1000.0);
+                    if (acc < gap)
                     {
                         _backgroundUpdateAccum[world] = acc;
-                        continue; // not this frame
+                        continue;
                     }
                     _backgroundUpdateAccum[world] = 0.0;
-                    world.Update(acc); // pass the accumulated time so the world clock advances correctly
+                    world.Update(acc); // accumulated time, keeps the world clock right
                 }
                 else
                 {
-                    _backgroundUpdateAccum.Remove(world); // just focused/overlaid - drop any stale accumulator
+                    _backgroundUpdateAccum.Remove(world); // just focused/overlaid, drop any stale accumulator
                     world.Update(delta);
                 }
             }
@@ -945,8 +914,6 @@ public class WorldManager : IDisposable
         var runningWorlds = _fixedUpdateScratch;
         CollectRunningWorlds(runningWorlds);
 
-        // Fixed update each world. Throttled background worlds skip physics entirely - nothing is rendering
-        // them, and they resume stepping the moment they're focused. -xlinka
         for (int i = 0; i < runningWorlds.Count; i++)
         {
             var world = runningWorlds[i];
@@ -968,10 +935,9 @@ public class WorldManager : IDisposable
         var runningWorlds = _lateUpdateScratch;
         CollectRunningWorlds(runningWorlds);
 
-        // Late update each world. Throttled background worlds skip late-update (cameras/render-side
-        // follow-ups) - they aren't being rendered, so there's nothing to update late for them. -xlinka
         for (int i = 0; i < runningWorlds.Count; i++)
         {
+            WorldStepper.Yield();
             var world = runningWorlds[i];
             try
             {
@@ -989,6 +955,7 @@ public class WorldManager : IDisposable
     public void Dispose()
     {
         LumoraLogger.Log("WorldManager: Disposing...");
+        using var hold = WorldStepper.HoldPark();
 
         lock (_worldsLock)
         {

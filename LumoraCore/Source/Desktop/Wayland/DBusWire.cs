@@ -8,19 +8,15 @@ using System.Text;
 
 namespace Lumora.Core.Desktop;
 
-// A value with the type it is sent as, for the places D-Bus wants a variant.
 internal readonly record struct DBusVariant(string Signature, object Value);
 
-// An object path, so a string and a path are told apart when written.
 internal readonly record struct DBusObjectPath(string Value)
 {
     public override string ToString() => Value;
 }
 
-// D-Bus marshalling, little-endian only: everything this talks to runs on the same machine. Values are
-// read into plain objects: numbers and strings as themselves, arrays as lists, dictionaries as
-// dictionaries, structs as object arrays, variants as whatever they hold, and fds as indices into the
-// message's fd list. -xlinka
+// little-endian only, everything this talks to runs on the same machine
+// fds read as indices into the messages fd list -xlinka
 internal sealed class DBusWriter
 {
     private readonly MemoryStream _buffer = new();
@@ -73,7 +69,7 @@ internal sealed class DBusWriter
         WriteByte(0);
     }
 
-    // Writes value as the single complete type at the head of signature.
+    // value as the one complete type at the head of signature
     public void Write(string signature, object value)
     {
         int at = 0;
@@ -185,7 +181,7 @@ internal sealed class DBusWriter
         _ => 4,
     };
 
-    // Moves at past one complete type.
+    // advances at past one complete type
     public static void SkipType(string signature, ref int at)
     {
         char code = signature[at++];

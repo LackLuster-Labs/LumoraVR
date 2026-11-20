@@ -8,9 +8,7 @@ using System.Threading.Tasks;
 
 namespace Lumora.Core.Media;
 
-// What the decoder reports once it knows what it is playing. Length is seconds, PositiveInfinity for
-// a live stream. Width/Height are the decoded frame size; a stream with no video (a radio stream, an
-// audio-only pick) reports 0x0 and the player shows its audio placeholder instead of a frame. -xlinka
+// Length = seconds, PositiveInfinity for a live stream. no video, 0x0 and the player shows its audio placeholder -xlinka
 public sealed record VideoReadyInfo(
     double Length,
     int Width,
@@ -20,7 +18,30 @@ public sealed record VideoReadyInfo(
     IReadOnlyList<VideoAudioTrack> AudioTracks,
     bool IsLive);
 
-public sealed record VideoAudioTrack(int Index, string Name, int Channels, int SampleRate);
+// Language is a tag like "en", "jpn" or "pt-BR", null when the file doesnt say
+public sealed record VideoAudioTrack(int Index, string Name, int Channels, int SampleRate, string? Language = null);
+
+// Automatic = a services own speech to text captions, not ones a person wrote
+public sealed record VideoSubtitleTrack(int Index, string Name, string? Language, bool Automatic = false);
+
+// -1 selects default audio or disables subtitles - xlinka
+public sealed record VideoTrackState(
+    IReadOnlyList<VideoAudioTrack> AudioTracks,
+    int CurrentAudio,
+    IReadOnlyList<VideoSubtitleTrack> SubtitleTracks,
+    int CurrentSubtitle)
+{
+    public static readonly VideoTrackState Empty = new(Array.Empty<VideoAudioTrack>(), -1, Array.Empty<VideoSubtitleTrack>(), -1);
+}
+
+// fetch a listed caption URL only after the user selects it - xlinka
+public sealed record VideoSubtitleSource(string Url, string? Language, string Name, bool Automatic);
+
+// AudioLanguage selects the starting rendition - xlinka
+public sealed record VideoSourceHints(string? AudioLanguage, IReadOnlyList<VideoSubtitleSource> Subtitles)
+{
+    public static readonly VideoSourceHints None = new(null, Array.Empty<VideoSubtitleSource>());
+}
 
 public enum VideoFilterMode : byte
 {
@@ -29,8 +50,7 @@ public enum VideoFilterMode : byte
     Trilinear,
 }
 
-// Which browser's cookie jar the service resolver may hand to yt-dlp, for age-gated or member-only
-// videos. None is the default; nothing is read without the user picking one. -xlinka
+// browser cookies are read only after explicit user selection - xlinka
 public enum CookiesBrowser : byte
 {
     None,
@@ -44,15 +64,15 @@ public enum CookiesBrowser : byte
     Vivaldi,
 }
 
+// AudioLanguages = dubs to carry beside the original, every extra rendition costs the decoder a playlist fetch at open
 public sealed record VideoServiceRequest(
     int? MaxWidth,
     int? MaxHeight,
     bool PreferAudioOnly,
-    CookiesBrowser Cookies);
+    CookiesBrowser Cookies,
+    IReadOnlyList<string>? AudioLanguages = null);
 
-// One playable format the resolver picked: a direct stream URL plus what is in it. Vcodec/Acodec are
-// yt-dlp's strings (avc1..., mp4a..., "none") so the provider can choose a decoder engine from the
-// codecs. IsLive marks a live service stream (Twitch, a YouTube premiere). -xlinka
+// Vcodec/Acodec are yt-dlp strings including none and IsLive includes scheduled premieres - xlinka
 public sealed record VideoServiceResolution(
     Uri StreamUrl,
     string? Title,
@@ -63,24 +83,28 @@ public sealed record VideoServiceResolution(
     int Width,
     int Height,
     bool IsLive,
-    // Set when the service only offers picture and sound as separate renditions (YouTube above
-    // 360p is DASH-split); the decoder plays it as a slave of the video stream.
-    Uri? AudioStreamUrl = null);
+    // separate audio rendition, decoded as a slave of the video stream - xlinka
+    Uri? AudioStreamUrl = null,
+    // the spoken language, every dub the service has including ones left out of the stream, and its caption files
+    string? OriginalLanguage = null,
+    IReadOnlyList<string>? AudioLanguages = null,
+    IReadOnlyList<VideoSubtitleSource>? Subtitles = null);
 
-// The platform layer owns the yt-dlp process; the core only knows it can ask for a stream URL. Null
-// means "could not resolve", and the provider reports that as a failed load with the message. -xlinka
 public interface IVideoServiceResolver
 {
     Task<VideoServiceResolution?> ResolveAsync(Uri url, VideoServiceRequest request, CancellationToken cancellationToken);
 }
 
-// Platform registrations for media. Set once by the runner before any world loads. -xlinka
+// set once by the runner before any world loads -xlinka
 public static class MediaServices
 {
     public static IVideoServiceResolver? VideoServiceResolver { get; set; }
 
-    // Decoder engine names as the provider and the UI spell them. ForcePlaybackEngine on a provider
-    // takes one of these or null for automatic.
+    // the renderers own Ogg Theora player, local .ogv and .ogg only. anything else asked of it plays through libVLC
     public const string EngineNative = "Native";
     public const string EngineLibVlc = "libVLC";
+
+    // group id of the audio renditions in the resolvers own HLS masters. libVLC names each one "<group> <NAME>" and
+    // drops LANGUAGE on the bloody floor, so NAME carries the language tag and the decoder reads it back from there -xlinka
+    public const string HlsAudioGroup = "audio";
 }

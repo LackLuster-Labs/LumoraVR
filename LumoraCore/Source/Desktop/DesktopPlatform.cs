@@ -6,17 +6,8 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Desktop;
 
-// Picks how this machine's desktop is reached, once.
-//
-// Under Wine every Windows question answers yes, but there is no desktop duplication in a prefix and
-// SendInput only reaches the prefix's own windows, so the desktop is left alone there rather than offered
-// and broken.
-//
-// A Wayland session is not read through X even when X is there: XWayland only holds the X programs, so
-// its screen is mostly black. Wayland goes through the desktop portal, which asks the user.
-//
-// A standalone headset has no desktop to show. It is turned away first, before anything asks whether
-// this is Linux, since Android can answer that one either way. -xlinka
+// Android must be detected before Linux and Wine cannot provide host-desktop capture
+// Wayland needs the portal rather than XWayland screen capture - xlinka
 public static class DesktopPlatform
 {
     private static readonly Lazy<IDesktopBackend?> _backend = new(Pick);

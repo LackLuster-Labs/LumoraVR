@@ -11,9 +11,7 @@ using System.Threading.Tasks;
 
 namespace Lumora.Core.Twitch;
 
-// A guest in one channel's chat over the relay socket. No account, no sending, no library: the relay
-// speaks a tagged line protocol that fits in a few hundred lines, and owning it means the events keep
-// flowing when the next wrapper goes stale. Every event fires on the reader's thread. -xlinka
+// all events fire on the socket reader thread - xlinka
 public sealed class TwitchChatClient : IDisposable
 {
     private const string Endpoint = "wss://irc-ws.chat.twitch.tv:443";
@@ -86,7 +84,7 @@ public sealed class TwitchChatClient : IDisposable
 
         if (!startLoop && socket != null)
         {
-            // Already on the relay: leave the old room and enter the new one on the same socket.
+            // already connected so part the old room and join the new one on the same socket
             _ = SwitchAsync(socket, previous, login);
         }
     }
@@ -223,7 +221,7 @@ public sealed class TwitchChatClient : IDisposable
         }
     }
 
-    // Returns true when the relay itself asked us to reconnect, false when the socket closed.
+    // true on a relay reconnect request, false on socket close
     private async Task<bool> ReceiveLoopAsync(ClientWebSocket socket, CancellationToken token)
     {
         var buffer = new byte[ReceiveBufferBytes];
@@ -407,7 +405,7 @@ public sealed class TwitchChatClient : IDisposable
         bool matches;
         lock (_sync)
         {
-            // The join echo and the end-of-names reply both land for one join; the second is no news.
+            // join echo and end-of-names both arrive for one join, ignore the second
             if (string.Equals(_joined, channel, StringComparison.Ordinal))
                 return;
             _joined = channel;
@@ -692,8 +690,8 @@ public sealed class TwitchChatClient : IDisposable
         return false;
     }
 
-    // The relay counts positions in code points; the text is indexed in UTF-16 units, so a message
-    // with anything outside the basic plane needs the positions moved across.
+    // relay counts emote positions in code points but the text is UTF-16, so anything outside the BMP shifts the
+    // positions, brilliant
     private static IReadOnlyList<TwitchEmote> ParseEmotes(string? value, string text)
     {
         if (string.IsNullOrEmpty(value))

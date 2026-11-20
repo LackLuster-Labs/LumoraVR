@@ -6,10 +6,7 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Twitch;
 
-// Where the pictures live. Emotes come off the public CDN by id, in the static form so an animated
-// one still decodes as a picture. Badges are trickier: the per-channel art needs an authenticated
-// API, so only the global badges are known here, by the ids they have carried for years, and a
-// channel's own subscriber art falls back to the stock star. -xlinka
+// use static images for animated emotes; unavailable channel subscriber art falls back to the star - xlinka
 public static class TwitchBadgeArt
 {
     private const string BadgeBase = "https://static-cdn.jtvnw.net/badges/v1/";
@@ -44,6 +41,6 @@ public static class TwitchBadgeArt
         return null;
     }
 
-    // The default form is a still for a still emote and an animated file for an animated one.
+    // default form is a still for a still emote, an animated file for an animated one
     public static string EmoteUrl(string id) => EmoteBase + id + "/default/dark/2.0";
 }

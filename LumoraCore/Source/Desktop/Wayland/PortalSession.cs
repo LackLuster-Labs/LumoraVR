@@ -9,18 +9,8 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Desktop;
 
-// A screen-share session with the desktop portal: the compositor asks the user once which monitors to
-// share, then hands over a PipeWire stream per monitor and takes input for them.
-//
-// Remote desktop (picture plus input) where the portal offers it; where that is missing or breaks, screen
-// cast (picture only). A no from the user is a no to both. The approval is remembered: the portal gives a
-// restore token with every session, kept in the settings, and the next session presents it instead of
-// asking again.
-//
-// Every portal request answers twice: the call returns a request path at once, the result comes later as
-// a Response signal on that path. The path is predictable from our bus name and a token we choose, so the
-// signal is listened for before the call goes out and cannot be missed. Signals are only taken from the
-// bus name that owns the portal: any program on the same bus could otherwise answer in its place. -xlinka
+// derive the response path from bus name and token and subscribe before calling so an immediate reply cannot be missed
+// accept signals only from the portal bus name - xlinka
 [SupportedOSPlatform("linux")]
 internal sealed class PortalSession : IDisposable
 {
@@ -36,7 +26,7 @@ internal sealed class PortalSession : IDisposable
     private static readonly TimeSpan ApprovalWait = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan RequestWait = TimeSpan.FromSeconds(30);
 
-    // Serial is the PipeWire object serial the portal names the stream by (0 where it gives only a node).
+    // Serial = PipeWire object serial the portal names the stream by, 0 when it only gives a node
     public sealed record Stream(uint Node, ulong Serial, DesktopDisplay Display);
 
     private readonly DBusConnection _bus;
@@ -56,11 +46,10 @@ internal sealed class PortalSession : IDisposable
     public IReadOnlyList<Stream> Streams { get; private set; } = Array.Empty<Stream>();
     public bool IsOpen { get; private set; }
 
-    // Raised when the compositor or the user ends the session, on the bus's reader thread.
+    // compositor or user ended the session, raised on the bus reader thread
     public event Action? Closed;
 
-    // Asks for the session and waits, on the calling thread, for the user to answer. Null with a reason
-    // when there is no portal, no answer, or a no.
+    // blocks the calling thread on the users reply. null with a reason, no portal, no reply or refused
     public static PortalSession? Start(string restoreToken, Action<string> saveToken, out string? problem)
     {
         problem = null;
@@ -152,7 +141,7 @@ internal sealed class PortalSession : IDisposable
             ("types", new DBusVariant("u", SourceMonitor)),
             ("multiple", new DBusVariant("b", true)),
         };
-        // A cursor mode the portal does not list is refused outright; without one the cursor is left out.
+        // the portal refuses a cursor mode it doesnt list, without one the cursor is left out
         if (castVersion >= 2 && (PropertyOf(ScreenCast, "AvailableCursorModes") & CursorEmbedded) != 0)
             sources.Add(("cursor_mode", new DBusVariant("u", CursorEmbedded)));
         if (!remote)
@@ -186,16 +175,15 @@ internal sealed class PortalSession : IDisposable
         return answer.Code == AnswerCancelled ? AnswerCancelled : AnswerOther;
     }
 
-    // The fd PipeWire is reached through, one per caller; the caller owns it.
+    // fd to reach PipeWire through, one per caller, the caller owns it
     public int OpenPipeWire()
     {
         var reply = _bus.Call(Service, ObjectPath, ScreenCast, "OpenPipeWireRemote", "oa{sv}", new DBusObjectPath(_session), Options());
         return reply.Fds.Length > 0 ? reply.Fds[0] : -1;
     }
 
-    // INPUT. Coordinates are the stream's own, in the compositor's logical pixels. The portal refuses
-    // what was not granted, and with no reply asked for that refusal would go unheard, so ungranted
-    // input is not sent at all.
+    // INPUT. stream coordinates, compositor logical pixels. portal refuses ungranted input, no reply requested,
+    // so ungranted input is never sent
 
     public void PointerTo(uint node, double x, double y)
     {
@@ -232,11 +220,10 @@ internal sealed class PortalSession : IDisposable
         _bus.CallNoReply(Service, ObjectPath, RemoteDesktop, member, signature, args);
     }
 
-    // PLUMBING
 
     private readonly record struct Answer(uint Code, Dictionary<object, object> Results);
 
-    // The options dictionary is always the last argument, and the request's handle token is added to it.
+    // options dictionary is always the last argument, the request's handle token gets added to it
     private Answer Request(string iface, string member, string signature, TimeSpan wait, params object[] args)
     {
         string token = NextToken();
@@ -252,12 +239,11 @@ internal sealed class PortalSession : IDisposable
         using (_bus.OnSignal(_requestPrefix + token, "org.freedesktop.portal.Request", "Response", OnResponse, Service, _owner))
         {
             var reply = _bus.Call(Service, ObjectPath, iface, member, signature, args);
-            // An old portal can answer on a path of its own choosing.
+            // an old portal may reply on a path of its own choosing
             string path = reply.Body.Length > 0 ? reply.Body[0]?.ToString() ?? string.Empty : string.Empty;
             using var other = path.Length > 0 && path != _requestPrefix + token
                 ? _bus.OnSignal(path, "org.freedesktop.portal.Request", "Response", OnResponse, Service, _owner)
                 : null;
-            // Woken by the answer, or by the bus going away, which means no answer is coming.
             if (WaitHandle.WaitAny(new[] { answered.WaitHandle, _bus.Gone }, wait) != 0)
                 return new Answer(AnswerOther, new Dictionary<object, object>());
         }
@@ -282,9 +268,6 @@ internal sealed class PortalSession : IDisposable
         return reply.Type == DBusMessage.MethodReturn && reply.Body.Length > 0 && reply.Body[0] is uint value ? value : 0;
     }
 
-    // Size and position are both optional in the answer. A stream without a size cannot be told apart
-    // from a broken one; one without a position is laid out beside the others, so each still has a
-    // place of its own for input to be sent to.
     private static IReadOnlyList<Stream> ReadStreams(Dictionary<object, object> results)
     {
         var streams = new List<Stream>();

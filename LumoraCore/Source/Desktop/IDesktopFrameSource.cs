@@ -3,16 +3,15 @@
 
 namespace Lumora.Core.Desktop;
 
-// Where a desktop texture's pixels come from, pulled by the renderer on its own thread rather than pushed
-// at it: a capture runs as fast as the screen changes and the renderer only wants the latest.
-//
-// The picture is cut into horizontal strips so a change to one corner of the screen re-uploads one strip,
-// not a whole 4K frame. Layer -1 is the mouse pointer's own image. -xlinka
+// pulled on the renderers thread, latest frame only. horizontal strips, layer -1 is the mouse pointer -xlinka
 public interface IDesktopFrameSource
 {
     public const int PointerLayer = -1;
 
-    // Copies a layer into pixels (RGBA8, grown as needed) when it changed since version, and moves version
-    // on. False when nothing changed or the layer does not exist (yet).
+    // copies a layer into pixels, RGBA8 grown as needed, if it changed since version and bumps version
+    // false when nothing changed or the layer doesnt exist yet
     bool TryCopy(int layer, ref int version, ref byte[] pixels, out int width, out int height);
+
+    // true when the layer's pixels carry the full mip chain after the picture, each level half the last down to 1x1
+    bool HasMipmaps(int layer) => false;
 }

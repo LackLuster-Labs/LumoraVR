@@ -8,12 +8,11 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Security;
 
-// The seals in a saved tree, read without loading it: for a save that never goes through a world, such as keeping
-// something a friend sent. Only the owners are read; whether a seal checks out is the loaded seal's business.
+// saved-tree reads collect owners only; verify seals after loading - xlinka
 public static class SealTree
 {
     private static readonly string SealType = typeof(AvatarProtection).FullName!;
-    // What saves from before the rename call it.
+    // type name in saves from before the rename
     private const string OldSealType = "Lumora.Core.Components.ItemSeal";
 
     public static HashSet<string> OwnersIn(DataTreeNode? tree)
@@ -31,7 +30,7 @@ public static class SealTree
                 if (dictionary.TryGetNode("Type") is DataTreeValue { Value: string type } && (type == SealType || type == OldSealType)
                     && dictionary.TryGetDictionary("Data") is { } data)
                 {
-                    // An unsigned seal is inert wherever it turns up.
+                    // unsigned seal is inert, no owner
                     if (Read(data, nameof(AvatarProtection.Signature)).Length > 0)
                         owners.Add(Read(data, nameof(AvatarProtection.OwnerId)));
                     return;
@@ -46,7 +45,7 @@ public static class SealTree
         }
     }
 
-    // A field that cannot be read is empty: an owner nobody's account matches.
+    // unreadable field reads empty, an owner no account matches
     private static string Read(DataTreeDictionary data, string member)
     {
         if (data.TryGetNode(member) is not { } field)

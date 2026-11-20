@@ -7,16 +7,8 @@ using System.Runtime.Versioning;
 
 namespace Lumora.Core.Desktop;
 
-// The mouse and keyboard on Windows. Everything goes through SendInput, the same queue the physical
-// devices feed, so hover effects, drag and drop and double clicks behave exactly as they do by hand.
-//
-// Coordinates are physical pixels on the virtual desktop, the space the capture reports monitors in. The
-// thread is switched to per-monitor awareness for each call so a scaled second monitor does not shift
-// every click by its scale factor. Windows refuses input to a program running as administrator when this
-// one is not; that is a wall on purpose and nothing here tries to climb it.
-//
-// Start is let through even while our own window has focus: it opens the Start menu wherever focus is and
-// nothing of it comes back as typing. -xlinka
+// set per-monitor DPI awareness on each call so physical-pixel clicks remain aligned
+// input to elevated applications is refused when this process is not elevated - xlinka
 [SupportedOSPlatform("windows")]
 internal sealed class WindowsDesktopInput : IDesktopInput
 {
@@ -56,7 +48,7 @@ internal sealed class WindowsDesktopInput : IDesktopInput
         int width = GetSystemMetrics(VirtualWidth), height = GetSystemMetrics(VirtualHeight);
         if (width <= 0 || height <= 0)
             return false;
-        // Rounded up, so the pixel Windows maps the value back to is this one and not its left neighbour.
+        // rounded up so windows maps it back to this pixel, not its left neighbour
         int nx = (int)(((long)(x - left) * 65536 + width - 1) / width);
         int ny = (int)(((long)(y - top) * 65536 + height - 1) / height);
         return Send(Mouse(nx, ny, 0, MouseMove | MouseAbsolute | MouseVirtualDesk));
@@ -80,7 +72,7 @@ internal sealed class WindowsDesktopInput : IDesktopInput
         return Send(Mouse(0, 0, unchecked((uint)delta), horizontal ? MouseHWheel : MouseWheel));
     }
 
-    // Where the real pointer is, in the same physical pixels.
+    // real pointer position, same physical pixels
     public bool TryGetCursor(out int x, out int y)
     {
         using var aware = new AwareScope();

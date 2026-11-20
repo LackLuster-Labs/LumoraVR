@@ -6,7 +6,6 @@ using System.Runtime.Versioning;
 
 namespace Lumora.Core.Desktop;
 
-// Desktop duplication for the picture, SendInput for the hands. -xlinka
 [SupportedOSPlatform("windows")]
 internal sealed class WindowsDesktopBackend : IDesktopBackend
 {

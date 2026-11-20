@@ -15,21 +15,7 @@ using Lumora.Core.Scripting;
 
 namespace Lumora.Core.Templates;
 
-// A gallery of shaders made in the node editor, under a sky that is one too. A living planet hangs over
-// the middle of a round plaza with its moon going round it and its graph standing open behind it; the
-// other exhibits stand round the ring, each beside the orb that holds its graph.
-//
-// Only the planet's graph is open when the world is made. An open graph keeps a card and a compiled
-// preview per node, and nineteen open at once is a thousand previews compiling at load; closed, a graph is
-// packed in place with its slot on, draws nothing, its material still follows it, and the Loom tool opens it
-// over its orb. -xlinka
-//
-// Compass from spawn, which looks north across the plaza at the planet:
-//   left (west) arc     energy shield, lava lake, hologram, ocean, galaxy, rose window
-//   right (east) arc    gas giant, dissolve, portal, marble, soap film, campfire
-// The lit exhibits stand on the east arc, facing the low western sun; what glows by itself stands on the
-// west arc with the sun behind it.
-//   behind spawn        the sky's own orb
+// open only the planet graph initially; each visible node creates a card and compiles a preview - xlinka
 internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
 {
     private const string FontPath = "res://Assets/Fonts/FiraCode/FiraCode-SemiBold.ttf";
@@ -44,8 +30,8 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
     private const float PlinthHeight = 0.95f;
     private const float SignViewDistance = 40f;
 
-    // Twilight: the sun low in the west-south-west, off spawn's left, so from spawn the planet is half day
-    // and half night with its cities lit along the right.
+    // sun low in the west-south-west, off spawn's left, so from spawn the planet is half day, half night with its
+    // cities lit on the right
     private static readonly floatQ SunRotation =
         floatQ.AxisAngleRad(float3.Up, Radians(-72f)) * floatQ.AxisAngleRad(float3.Right, Radians(-14f));
 
@@ -53,10 +39,10 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
 
     private static float Radians(float degrees) => degrees * MathF.PI / 180f;
 
-    // The plaza first, then the sky, the planet and each bay a frame apart.
+    // plaza first, then the sky, the planet and each bay a frame apart
     protected override IEnumerable<Action> Steps(World world)
     {
-        // Where the light comes from, for every graph that lights something itself.
+        // light direction for every graph that lights itself
         var toSun = -(SunRotation * float3.Backward);
         Shared shared = null!;
 
@@ -98,7 +84,7 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
         spawn.AddSlot("Visual").AttachComponent<GlowCircle>()
             .Setup(1.5f, 0.05f, new colorHDR(0.35f, 0.45f, 0.75f, 0.08f), new colorHDR(0.45f, 0.6f, 1f, 0.4f));
 
-        // Off to the left, clear of the view across the plaza to the planet.
+        // off to the left, clear of the view across the plaza to the planet
         Sign(spawn, shared, "Shader Gallery", new float3(-2.3f, 1.95f, -1.4f), 0.16f);
         Sign(spawn, shared, "every surface here is a shader graph\nLoom tool on an orb: Edit shader graph",
             new float3(-2.3f, 1.68f, -1.4f), 0.065f);
@@ -117,7 +103,7 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
         sun.ShadowMaxDistance.Value = 45f;
         sun.ShadowSplits.Value = ShadowSplitMode.Two;
 
-        // The dome hides this sky; it is here for the light it lends, matched to the dome's colours.
+        // the dome hides this sky, it's only here for the light, matched to the dome's colours
         var skybox = world.RootSlot.AddSlot("GradientSkybox").AttachComponent<GradientSkybox>();
         skybox.TopColor.Value = new color(0.03f, 0.04f, 0.09f, 1f);
         skybox.HorizonColor.Value = new color(0.2f, 0.18f, 0.3f, 1f);
@@ -130,7 +116,7 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
         skybox.AmbientEnergy.Value = 0.6f;
     }
 
-    // Walkable top at y=0, both halves agreeing on it.
+    // walkable top at y=0, mesh and collider agree on it
     private static void CreateGround(World world)
     {
         const float thickness = 0.1f;
@@ -141,7 +127,7 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
         mesh.Size.Value = new float3(300f, thickness, 300f);
         mesh.UVScale.Value = new float3(300f, 1f, 300f);
 
-        // Near black so everything that glows reads, the far floor fading into the dome's horizon.
+        // near black so everything that glows reads, the far floor fades into the dome's horizon
         var material = ground.AttachComponent<GridSpaceGroundMaterial>();
         material.BaseNearColor.Value = new colorHDR(0.035f, 0.04f, 0.055f, 1f);
         material.BaseFarColor.Value = new colorHDR(0.03f, 0.035f, 0.05f, 1f);
@@ -167,8 +153,8 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
         collider.Size.Value = mesh.Size.Value;
     }
 
-    // The sky is a dome turned a quarter round its north-south axis: its UV poles lie on the east and west
-    // horizon, where the haze hides how a sphere's UV pinches, and its seam runs under the ground.
+    // sky dome is turned a quarter round its north-south axis so the UV poles sit on the east and west horizon where
+    // the haze hides the pinch, seam runs under the ground
     private static void CreateSky(World world, Shared shared, float3 toSun)
     {
         var exhibit = new Exhibit(world, shared, "Night Sky", 180f, RingRadius + 4.5f);
@@ -197,7 +183,7 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
         var surface = exhibit.Material("Living Planet", new float3(0f, 0f, 4.2f), g => ShaderGalleryGraphs.Planet(g, toSun), open: true);
         var moon = exhibit.Material("Moon", new float3(0.95f, 0f, 4.2f), ShaderGalleryGraphs.Moon);
 
-        // Unturned, so its own space is the world's and its Sun Direction holds.
+        // unrotated, so its object space is world space and its Sun Direction holds
         var planet = Sphere(root, "Planet", new float3(0f, PlanetHeight, 0f), PlanetRadius, 160, 80, surface);
         var shell = Sphere(planet, "Atmosphere", float3.Zero, PlanetRadius * AtmosphereRatio, 128, 64, atmosphere);
         shell.GetComponent<MeshRenderer>()!.ShadowCastMode.Value = ShadowCastMode.Off;
@@ -207,7 +193,7 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
         orbit.AttachComponent<Rotator>().Speed.Value = 5f;
         Sphere(orbit, "Moon", new float3(MoonOrbit, 0f, 0f), 0.55f, 64, 32, moon);
 
-        // The open graph stands behind the planet, facing spawn across the plaza.
+        // open graph stands behind the planet, facing spawn across the plaza
         exhibit.StandOpenGraphs(-6.6f);
     }
 
@@ -221,7 +207,6 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
         var dome = Sphere(root, "Shield", float3.Zero, radius, 96, 48, shield);
         dome.GetComponent<MeshRenderer>()!.ShadowCastMode.Value = ShadowCastMode.Off;
 
-        // What it guards.
         Cylinder(root, "Pedestal", new float3(0f, 0.25f, 0f), 0.13f, 0.5f, exhibit.Shared.Iron);
         var crystal = root.AddSlot("Crystal");
         crystal.LocalPosition.Value = new float3(0f, 0.78f, 0f);
@@ -278,7 +263,7 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
     private static void Galaxy(Exhibit exhibit)
     {
         var galaxy = exhibit.Material("Spiral Galaxy", new float3(1.6f, 0f, 1.9f), ShaderGalleryGraphs.Galaxy);
-        // Nearly flat overhead, a little tipped toward the plaza: walk under it and it is face on.
+        // nearly flat overhead, tipped a little toward the plaza, face on when you walk under it
         var holder = exhibit.Root.AddSlot("Spiral Galaxy");
         holder.LocalPosition.Value = new float3(0f, 3.0f, -0.5f);
         holder.LocalRotation.Value = floatQ.AxisAngleRad(float3.Right, Radians(80f));
@@ -310,7 +295,7 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
 
         var tilt = exhibit.Root.AddSlot("Gas Giant");
         tilt.LocalPosition.Value = new float3(0f, 2.75f, -0.6f);
-        // Tipped toward the plaza: from eye height a ring plane nearly level with the eye is a line.
+        // tipped toward the plaza, from eye height a ring plane near eye level is only a line
         tilt.LocalRotation.Value = floatQ.AxisAngleRad(new float3(0f, 0f, 1f), Radians(14f)) * floatQ.AxisAngleRad(float3.Right, Radians(36f));
         var body = Sphere(tilt, "Planet", float3.Zero, 1.05f, 128, 64, giant);
         body.AttachComponent<Rotator>().Speed.Value = 9f;
@@ -418,7 +403,6 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
 
     // ---- shared pieces ----
 
-    // Materials and the font every exhibit draws on, one of each in the world.
     private sealed class Shared
     {
         public readonly FontProvider Font;
@@ -455,8 +439,7 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
         }
     }
 
-    // One stop on the ring. Its root faces the middle, so everything in it is placed in the stop's own
-    // terms: +Z toward the middle, +X to the right as the middle sees it.
+    // exhibit-local +Z faces the ring center; +X is right when viewed from the center - xlinka
     private sealed class Exhibit
     {
         public readonly Slot Root;
@@ -488,8 +471,7 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
             return floatQ.AxisAngleRad(float3.Up, MathF.Atan2(toward.x, toward.z));
         }
 
-        // A material orb on a plinth, its graph built by the recipe and laid out so that opening it puts the
-        // Material Output over the orb. Its name and size are on the plinth.
+        // orb on a plinth, graph laid out so opening it puts Material Output over the orb. name and size go on the plinth
         public CustomShaderMaterial Material(string title, float3 plinth, Action<ShaderGraphBuilder> recipe, bool open = false)
         {
             var post = Cylinder(Root, "Plinth", new float3(plinth.x, PlinthHeight * 0.5f, plinth.z), 0.16f, PlinthHeight, Shared.Plinth);
@@ -511,7 +493,7 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
             return source.Material.Target!;
         }
 
-        // The open graphs side by side along a line behind the stop, the first on the left, each named above.
+        // open graphs side by side on a line behind the stop, first on the left, each named above
         public void StandOpenGraphs(float back)
         {
             const float floor = 0.45f;
@@ -568,7 +550,7 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
         return slot;
     }
 
-    // A flat round disc, facing along its slot's Z.
+    // faces along its slot's Z
     private static Slot Disc(Slot parent, string name, float3 at, float radius, IAssetProvider<MaterialAsset> material)
     {
         var slot = parent.AddSlot(name);
@@ -580,7 +562,7 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
         return slot;
     }
 
-    // Lying in its slot's XZ plane, like a ring on a table.
+    // lies in its slot's XZ plane, like a ring on a table
     private static Slot Torus(Slot parent, string name, float3 at, float major, float minor, IAssetProvider<MaterialAsset> material)
     {
         var slot = parent.AddSlot(name);
@@ -616,7 +598,7 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
         return slot;
     }
 
-    // A square pool sunk into a stone kerb, its surface a finely cut grid lying flat for a shader to move.
+    // square pool sunk into a stone kerb, surface is a fine flat grid for a shader to move
     private static void Pool(Exhibit exhibit, string name, float size, int segments, IAssetProvider<MaterialAsset> material)
     {
         var surface = exhibit.Root.AddSlot(name);

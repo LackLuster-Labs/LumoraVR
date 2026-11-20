@@ -7,9 +7,8 @@ using System.Runtime.Versioning;
 
 namespace Lumora.Core.Desktop;
 
-// A rectangle of the screen as Windows has it composed right now, read through GDI into a top-down 32-bit
-// BGRX buffer. Far slower than duplication, so it is only used to have a picture the moment a capture
-// opens: duplication hands its first image over only once something on screen is drawn again. -xlinka
+// top-down 32-bit BGRX. far slower than duplication, only used when a capture opens
+// duplications first image waits till something on screen is redrawn -xlinka
 [SupportedOSPlatform("windows")]
 internal static unsafe class GdiScreenGrab
 {

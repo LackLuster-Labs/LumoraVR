@@ -20,50 +20,23 @@ using Lumora.Core.Components.Utility;
 using Lumora.Core.Components.Variables;
 using Lumora.Core.Math;
 using Lumora.Core.Physics;
-// Aliased, not imported: the simulation's own emitter types are named after the shapes they emit from,
-// so an open import would make every emitter name in this file ambiguous with its datamodel component.
+// aliased cos an open import makes every emitter name ambiguous with its datamodel component, ffs
 using SimEmitters = Lumora.Simulation.Particles.Emitters;
 using SimModules = Lumora.Simulation.Particles.Modules;
-// Strand alignment and UV mode live a namespace up from the modules that carry them.
 using SimStrands = Lumora.Simulation.Particles;
 
 namespace Lumora.Core.Templates;
 
-// The engine's own test bench. Every material, every mesh generator and every interaction system
-// gets one visible instance here, so "did that still work after the refactor" is a walk around a
-// room instead of a hunt through a save file.
-//
-// Layout rule: the user spawns at the origin facing -Z, and the first three metres in every direction
-// stay empty so you can turn around before you walk into anything. Each area gets a coloured floor
-// plate, a name on the plate edge facing spawn, and at least four metres of bare floor between it and
-// its neighbours. Inside an area nothing sits closer than a metre and a half to the thing next to it,
-// with one deliberate exception: the shader orb grid is a CONTACT SHEET, and spreading thirty balls to
-// a metre and a half apart turns "did every material still compile" into a hike. -xlinka
-//
-// Compass from spawn, near ring first:
-//   ahead (-Z)          materials orb grid
-//   front-left          rendering
-//   front-right         meshes
-//   right               physics and soft bodies
-//   behind (+Z)         panels
-//   left                UI gallery (every dashboard screen and import dialog)
-//   back-left           interaction
-//   back-right          variables and utility
-//   far ahead (-Z)      particles, one plate per emitter type
-//   far behind (+Z)     lights and text
+// spawn faces -Z with 3 m clearance; keep 4 m between areas and 1.5 m between samples except the orb grid - xlinka
 internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 {
     private const string FontPath = "res://Assets/Fonts/FiraCode/FiraCode-SemiBold.ttf";
 
-    // Every area's root, in one place, because a position typed inline in eight different builders is
-    // how the last layout ended up overlapping itself.
+    // all area roots in one place, spread inline across eight builders they end up overlapping
     private static readonly float3 MaterialsOrigin = new(0f, 1.2f, -8f);
     private static readonly float3 RenderingOrigin = new(-10.5f, 0f, -9f);
     private static readonly float3 MeshesOrigin = new(12.5f, 0f, -11f);
     private static readonly float3 PhysicsOrigin = new(10.5f, 0f, -3f);
-    // Interaction sits further out than it used to. Its plate is the biggest in the world at twelve by
-    // thirteen, and the UI gallery had nowhere else to go on the left that kept four metres of bare floor
-    // between the two. -xlinka
     private static readonly float3 InteractionOrigin = new(-16.5f, 0f, 17f);
     private static readonly float3 VariablesOrigin = new(14f, 0f, 10.5f);
     private static readonly float3 PanelsOrigin = new(0f, 0f, 11f);
@@ -73,8 +46,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
     public ScratchSpaceWorldTemplate() : base("Scratch") { }
 
-    // Spawn, light and ground first, then an area a frame, so opening the world never stops one frame for all
-    // of it. -xlinka
+    // spawn, light and ground first, then one area per frame, so opening the world never stalls a frame on all of it -xlinka
     protected override IEnumerable<Action> Steps(World world)
     {
         yield return () =>
@@ -83,7 +55,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             CreateLighting(world);
             CreateGround(world);
         };
-        // The panels area needs a real material to inspect, and the first orb's is as real as any.
+        // the panels area needs a real material to inspect, the first orb's will do
         PBS_Metallic showcaseMaterial = null!;
         yield return () => showcaseMaterial = CreateShaderOrbs(world);
         yield return () => CreatePhysicsShowcase(world);
@@ -99,11 +71,10 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         yield return () =>
         {
-            // Dead last, and it has to be: half the areas rotate or re-pose a parent AFTER its labels are
-            // built, and a label inherits that. -xlinka
+            // has to run dead last, half the areas rotate or re-pose a parent after building its labels and labels
+            // inherit that shit -xlinka
             AlignSigns(world);
 
-            // Every system in the world at once, rather than typed into two builders that both spawn them.
             foreach (var system in world.RootSlot.GetComponentsInChildren<ParticleSystem>())
                 system.MaxViewDistance.Value = ParticleViewDistance;
 
@@ -111,26 +82,10 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         };
     }
 
-    // Props were the one thing the view-distance pass never covered. Particles, signs and panels all got a
-    // band; the meshes they stand on did not, so most of the renderers in the world drew from anywhere -
-    // the orb contact sheet, the gallery stands, the emitter plinths, every showcase prop.
-    //
-    // One band per area root rather than a number on each renderer: LodDistanceCull pushes it to everything
-    // underneath and re-pushes on structure changes, so a prop built later (or spawned by a tool) inherits
-    // it instead of being missed. Bands COMBINE by tightest, so a sign already held to SignViewDistance
-    // inside a bounded area comes down to the area's band and vanishes with the thing it labels rather
-    // than hanging in the air over an empty plate.
-    //
-    // The exclusions are the things you navigate by. The floor, the coloured area plates and their names
-    // are how you find an area from the far side of the world, and the gizmos and the spawn belong to
-    // whoever is standing there. -xlinka
     private const float PropViewFloor = 60f;
     private const float PropFadeMargin = 4f;
 
-    // SIZE-AWARE, not a blanket band: scenery must never vanish off the horizon. Only small clutter
-    // earns an automatic leash (100x its own size, floored at 60m), anything structural draws forever,
-    // and the flat frame savings come from shadow range and the per-kind sign/panel/particle bounds
-    // instead. -xlinka
+    // scenery must never vanish off the horizon, only small clutter gets a leash, 100x its size and at least 60m -xlinka
     private static void BoundAreaProps(World world)
     {
         foreach (var area in world.RootSlot.Children)
@@ -152,20 +107,12 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             cull.SizeBased.Value = true;
             cull.MaxDistance.Value = PropViewFloor;
             cull.FadeMargin.Value = PropFadeMargin;
-            // The areas are laid out in world units and never scaled; reading a scale off the root would
-            // only let a stray resize move the band.
+            // areas are in world units and never scaled, reading the root's scale would only let a stray resize move the band
             cull.IgnoreScale.Value = true;
         }
     }
 
-    // How far each kind of thing is worth drawing, in metres from the viewer.
-    //
-    // Typed here rather than into forty builders, and split by kind because the kinds stop being worth it
-    // at different distances. A sign is unreadable long before it stops being drawn. A panel's fifteen
-    // pixel text is gone at half a sign's range and it costs a hundred and fifty odd chunk meshes to say
-    // so. A particle system is the only one that keeps burning CPU while nobody is looking at it, so it
-    // gets the shortest leash. Every number is comfortably past the far edge of the area it applies to,
-    // so nothing here changes what you see while you are standing in front of it. -xlinka
+    // metres from the viewer -xlinka
     private const float SignViewDistance = 45f;
     private const float PanelViewDistance = 40f;
     private const float ParticleViewDistance = 35f;
@@ -173,17 +120,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     private const float LampFadeBegin = 10f;
     private const float LampFadeLength = 4f;
 
-    // Cull every canvas standing on this host past PanelViewDistance.
-    //
-    // Called with the stand's host slot, not with a canvas, because at build time there usually is not a
-    // canvas yet: a dialog builds its panel in OnStart, which is the first update, and a spawned tool
-    // panel builds on the same schedule. Sweeping the world at the end of the build would set the
-    // distance on the eleven dashboards and quietly miss every import dialog in the gallery, which are
-    // the heaviest panels in the place. So it waits and looks again until one turns up.
-    //
-    // The canvas text samples over in Materials and Lights do not get this. They are there to be read
-    // side by side with the world-space text renderer standing next to them, so they have to keep
-    // drawing for exactly as long as the props they are being compared against. -xlinka
     private static void CullPanelBeyond(Slot host) => CullPanelBeyond(host, PanelWaitAttempts);
 
     private static void CullPanelBeyond(Slot host, int attemptsLeft)
@@ -192,20 +128,13 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         if (world == null)
             return;
 
-        // RunInSeconds, not RunInUpdates. RunInUpdates does not actually wait: the synchronous queue is
-        // drained in a while loop, so its countdown action re-queues itself and gets picked straight back
-        // up inside the same drain, and the whole count burns off in the update that scheduled it. The
-        // delayed-action list is a real timer. -xlinka
+        // RunInSeconds not RunInUpdates, RunInUpdates re-queues itself inside the same queue drain so the whole
+        // fucking count burns off in the update that scheduled it -xlinka
         world.RunInSeconds(PanelWaitStep, () =>
         {
             if (host.IsDestroyed)
                 return;
 
-            // Look again rather than guess at a number of frames. A dashboard has its canvas on the first
-            // look and an import dialog takes several more, and a fixed wait tuned to today's startup
-            // order is the kind of thing that silently stops covering the dialogs the moment something
-            // upstream defers by one more frame. Bounded so a stand that never grows a canvas stops
-            // asking instead of walking its subtree for the rest of the session. -xlinka
             bool found = false;
             foreach (var canvas in host.GetComponentsInChildren<Canvas>())
             {
@@ -231,10 +160,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
     private static void CreateLighting(World world)
     {
-        // 40 degrees up and a little behind spawn's left shoulder, so what you face at spawn is lit. This was
-        // the grid's old rotation copied over: 10 degrees up dead ahead, backlighting everything in view, and
-        // shining from a different side of the sky than the sun the sky drew. The sky now takes its sun from
-        // this rotation. -xlinka
         var sunRotation = floatQ.Euler(-0.611f, -0.698f, 0f);
         var lightSlot = world.RootSlot.AddSlot("DirectionalLight");
         lightSlot.LocalPosition.Value = new float3(0f, 10f, 0f);
@@ -242,13 +167,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var dirLight = lightSlot.AttachComponent<Light>();
         dirLight.Type.Value = LightType.Directional;
         dirLight.LightColor.Value = new color(1.00f, 0.91f, 0.82f, 1f);
-        // Tuned under the stray bootstrap sun (see LocalHomeWorldTemplate); carries its share now.
         dirLight.Intensity.Value = 1.5f;
         dirLight.Shadows.Value = ShadowType.Soft;
-        // The world is a hundred metres of ground plate with eleven areas parked around the origin, and
-        // the sun's default reach is the whole of it, four cascades deep. Nothing past forty metres is
-        // close enough for its shadow to read as anything, so past forty metres it does not get one, and
-        // two cascades over forty metres is a tighter near split than four over a hundred was. -xlinka
         dirLight.ShadowMaxDistance.Value = SunShadowDistance;
         dirLight.ShadowSplits.Value = ShadowSplitMode.Two;
 
@@ -265,14 +185,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         skybox.AmbientEnergy.Value = 0.85f;
     }
 
-    // The floor's WALKABLE SURFACE is y=0, and both halves of it have to agree on that.
-    //
-    // They used to disagree by half the slab. A BoxMesh is centred on its slot, so a 0.1 m slab hung on
-    // a slot at y=0 draws its top at +0.05; the collider was then shoved down by that same 0.05 to put
-    // the physics top at 0. Everything you dropped came to rest five centimetres inside the visible
-    // floor, which is what the beads sinking to their waterline actually was. Dropping the whole slot
-    // by half the thickness and taking the collider offset back out puts both tops on y=0 with no
-    // fudge factor in either, and keeps SquishyBody.GroundY = 0 an honest statement. -xlinka
+    // walkable surface is y=0 for mesh and collider both, SquishyBody.GroundY = 0 relies on it
+    // slot drops half the thickness cos a BoxMesh is centred on its slot -xlinka
     private static void CreateGround(World world)
     {
         const float thickness = 0.1f;
@@ -301,9 +215,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
     // SHARED HELPERS
 
-    // One font for the whole world. Text with no font on it renders NOTHING at all, so every sign in
-    // here has to be able to reach a provider, and forty providers pulling the same file is forty
-    // copies of it sitting in memory for no reason.
+    // one font for the whole world. text with no font renders fucking NOTHING so every sign needs a provider
+    // forty providers on the same file is forty copies of it in memory
     private static FontProvider SharedFont(World world)
     {
         var slot = world.RootSlot.FindChildOrAdd("Shared Assets");
@@ -317,16 +230,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         return font;
     }
 
-    // Every label in the world comes out of here, because half of them used to read backwards.
-    //
-    // A TextRenderer's readable face points down its own +Z, so the yaw that turns one toward spawn is
-    // the angle of the flattened spawn-ward vector. It is atan2(x, z) and not atan2(z, x) because yaw
-    // here is measured off +Z, not off +X. floatQ.LookRotation is not an option at any price: it hands
-    // back the INVERSE rotation, and a sign built on it goes edge-on the moment it is off-axis.
-    //
-    // Signs behind spawn were the visible half of this. They were dropped in with identity rotation,
-    // which points +Z away from the origin, so you walked round the back of the world and read every
-    // one of them mirrored. -xlinka
+    // readable face is +Z and yaw is measured off +Z so atan2(x, z)
+    // not floatQ.LookRotation, returns the fucking INVERSE rotation so a sign built on it goes edge-on off-axis -xlinka
     private static TextRenderer Sign(Slot parent, string text, float3 localPosition, float size)
     {
         var slot = parent.AddSlot(SignName);
@@ -345,9 +250,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         return label;
     }
 
-    // The name is the contract: every slot called this is a spawn-facing label and gets re-placed by the
-    // pass at the end of the build. The two signs that deliberately point elsewhere (FaceUser, FaceTarget)
-    // carry their own names and their own drivers, so the pass never touches them. -xlinka
+    // every slot with this name gets re-placed as a spawn-facing label at build end
+    // FaceUser and FaceTarget signs use other names and drivers so the pass skips both -xlinka
     private const string SignName = "Sign";
 
     private static void FaceSpawn(Slot slot)
@@ -359,15 +263,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         slot.GlobalRotation = floatQ.AxisAngleRad(float3.Up, MathF.Atan2(toSpawn.x, toSpawn.z));
     }
 
-    // Every label in the world, re-placed once everything else exists.
-    //
-    // Two things go wrong if a sign is only placed when it is created. A label dropped at a post's own XZ
-    // is INSIDE the post - which is most of the "why is that name buried in a pole" from the walkthrough -
-    // and a label whose parent gets turned or re-posed afterwards inherits that turn, so it hangs at an
-    // angle or edge-on. Doing the placement here, after the last builder has run, means the pass sees the
-    // final parent transforms and every solid a label might be standing in. It is idempotent: the offset
-    // is computed from what the sign is actually inside RIGHT NOW, so a sign already clear of everything
-    // is left exactly where it is. -xlinka
+    // labels re-placed after the last builder, at a posts XZ a label sits inside it and a later parent turn tilts it
+    // idempotent, offset computed from what the sign is currently inside so a clear sign stays put -xlinka
     private static void AlignSigns(World world)
     {
         var signs = new System.Collections.Generic.List<Slot>();
@@ -386,7 +283,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             CollectSigns(child, into);
     }
 
-    // Step the label out of whatever it is standing in, then square it up to spawn.
+    // push the label out of whatever it's inside, then face it to spawn
     private static void PlaceSign(Slot sign)
     {
         var parent = sign.Parent;
@@ -402,9 +299,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
                     continue;
                 if (!TryGetFootprint(sibling, out var center, out var half, out float bottom, out float top, out bool isPost))
                     continue;
-                // Only labels the solid actually swallows get moved, which means inside it on all three
-                // axes. A label hanging UNDER a readout cube or standing in front of a console is where
-                // its author put it and stays there.
+                // only moves labels inside the solid on all three axes. a label hanging under a readout cube or in
+                // front of a console was put there on purpose, leave it
                 if (MathF.Abs(local.x - center.x) > half.x || MathF.Abs(local.z - center.y) > half.y)
                     continue;
                 if (local.y > top || local.y < bottom)
@@ -421,8 +317,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
                 toSpawn.y = 0f;
                 if (toSpawn.LengthSquared > 1e-6f)
                     local += toSpawn.Normalized * clearance;
-                // A leg is the one thing worth clearing vertically as well: the label belongs on top of
-                // the post, under whatever the post is holding up, not halfway down the pole.
+                // a leg is the one thing worth clearing vertically too, the label goes on top of the post under
+                // whatever it holds up, not halfway down the pole
                 if (postTop > local.y)
                     local.y = postTop + 0.03f;
                 sign.LocalPosition.Value = local;
@@ -431,22 +327,13 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         FaceSpawn(sign);
 
-        // Aiming at spawn only works while you are STANDING on spawn. Walk past a label and you are
-        // behind it, and a text quad seen from behind is not blank, it is the same text backwards -
-        // which is the whole world reading in mirror writing as soon as you cross the middle. The yaw
-        // above stays as the built-in/headless answer; this turns it to whoever is actually looking.
-        // Yaw-only and it only writes when the angle really changed, so a standing viewer costs
-        // nothing. -xlinka
         if (sign.GetComponent<FaceLocalUser>() == null)
             sign.AttachComponent<FaceLocalUser>();
     }
 
-    // Twelve centimetres of daylight past the edge of whatever the label was inside.
+    // 12 cm past the edge of whatever the label was inside
     private const float SignClearance = 0.12f;
 
-    // The horizontal footprint of a sibling a label could be buried in, in the parent's local space.
-    // Cylinders and spheres answer with their radius, boxes with their half extents; anything without one
-    // of those meshes is not something a label can be inside. -xlinka
     private static bool TryGetFootprint(Slot slot, out float2 center, out float2 half, out float bottom, out float top, out bool isPost)
     {
         var position = slot.LocalPosition.Value;
@@ -488,10 +375,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         return false;
     }
 
-    // A flat coloured slab under each area, and the area's name standing on the edge you approach from.
-    // The complaint that started this pass was that the place reads as one undifferentiated field of
-    // props; a plate is the cheapest thing that says "this lot belongs together" from across the room.
-    // The slab's underside sits exactly on y=0 so it never fights the ground for depth. -xlinka
+    // slab underside exactly on y=0 so it never fights the ground for depth -xlinka
     private static Slot AreaPlate(World world, string label, float2 center, float2 size, colorHDR tint)
     {
         const float thickness = 0.02f;
@@ -514,9 +398,9 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         renderer.Material.Target = material;
         renderer.ShadowCastMode.Value = ShadowCastMode.Off;
 
-        // Walk out from the plate centre toward spawn until the ray leaves the slab, then stand the
-        // name a little past that edge. Both plates and areas are axis-aligned, so the exit is just the
-        // nearer of the two axis crossings.
+        // walk from the plate centre toward spawn until the ray leaves the slab, then stand the name a bit past that
+        // edge
+        // plates and areas are axis-aligned, so the exit is the nearer of the two axis crossings
         float length = MathF.Sqrt(center.x * center.x + center.y * center.y);
         if (length > 1e-4f)
         {
@@ -536,8 +420,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         return slot;
     }
 
-    // A leg from the floor up to whatever is standing on it. Most of the "why is that hovering" props
-    // were always meant to be mounted on something and simply never got the mount.
     private static void Post(Slot parent, float2 localXZ, float topY, float radius = 0.05f)
     {
         if (topY <= 0.05f)
@@ -561,17 +443,12 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         renderer.Material.Target = material;
     }
 
-    // One preview per material component and per shader VARIANT, because a variant is a different
-    // compiled shader: the toon outline, the wireframe overlay, the transparent vertex-colour pass
-    // and the additive unlit pass each get their own body or nothing proves they still compile.
-    // -xlinka
     private static PBS_Metallic CreateShaderOrbs(World world)
     {
         var root = world.RootSlot.AddSlot("ShaderMaterialOrbs");
         root.LocalPosition.Value = MaterialsOrigin;
 
-        // Six columns of 0.8 and five rows of 0.8, so the sheet covers 4 by 3.2 and the plate takes a
-        // little more than that on every side.
+        // six columns and five rows at 0.8 cover 4 by 3.2, the plate adds a margin on every side
         AreaPlate(world, "Materials", new float2(MaterialsOrigin.x, MaterialsOrigin.z - 1.6f),
             new float2(5.6f, 4.6f), new colorHDR(0.20f, 0.17f, 0.26f, 1f));
         Sign(root, "Materials\nevery shader, one ball each", new float3(0f, 1.9f, 1.4f), 0.24f);
@@ -585,17 +462,16 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         checker.ColorA.Value = new color(0.10f, 0.12f, 0.16f, 1f);
         checker.ColorB.Value = new color(0.86f, 0.90f, 0.98f, 1f);
 
-        // A matcap is normally a photographed sphere. A vertical ramp is not that, but it is a real
-        // texture in the matcap slot, so the sampling path and the view-space normal lookup are both
-        // exercised and the ball reads as top-lit. -xlinka
+        // a matcap is normally a photographed sphere. a vertical ramp isn't, but it's a real texture in the matcap
+        // slot so the sampling path and view-space normal lookup both run and the ball reads top-lit -xlinka
         var matcapRamp = assets.AttachComponent<GradientStripTexture>();
         matcapRamp.From.Value = new color(0.06f, 0.08f, 0.16f, 1f);
         matcapRamp.To.Value = new color(1.00f, 0.94f, 0.78f, 1f);
         matcapRamp.Size.Value = 128;
         matcapRamp.Orientation.Value = GradientStripTexture.StripOrientation.Vertical;
 
-        // A shadow ramp is read left to right off the wrapped N.L, so this one runs horizontally: dark
-        // cool end at U 0, warm lit end at U 1. It is the ramp path on the toon stand, not a decoration.
+        // shadow ramp is read left to right off the wrapped N.L so this one is horizontal, dark cool at U 0, warm lit
+        // at U 1. its the toon stands ramp path, not decoration
         var toonRamp = assets.AttachComponent<GradientStripTexture>();
         toonRamp.From.Value = new color(0.20f, 0.16f, 0.34f, 1f);
         toonRamp.To.Value = new color(1.00f, 0.92f, 0.82f, 1f);
@@ -672,8 +548,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         });
         CreateCustomOrb(root, "DebugGrid", index++, "res://Assets/Shaders/DebugGrid.gdshader", BlendMode.Opaque, Culling.Back);
 
-        // Additive is a compile-time render mode, so the unlit material swaps to Unlit_Additive when
-        // its blend mode is set. Only a second orb proves that swap still lands. -xlinka
+        // Additive is a compile-time render mode, so the unlit material swaps to Unlit_Additive when its blend mode
+        // is set. the second orb shows that swap still lands -xlinka
         CreateOrb<UnlitMaterial>(root, "Unlit_Additive", index++, material =>
         {
             material.TintColor.Value = new colorHDR(1.0f, 0.42f, 0.18f, 1f);
@@ -719,8 +595,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             material.RimPower.Value = 4f;
         });
 
-        // Width above zero is what keeps the inverted hull alive on the next pass; at zero the hull
-        // discards itself and Mat_FlatToonOutline never actually shades anything.
+        // Width above zero keeps the inverted hull alive on the next pass. at zero the hull discards itself and
+        // Mat_FlatToonOutline never shades a bloody thing
         CreateOrb<FlatToonMaterial>(root, "FlatToonOutline", index++, material =>
         {
             material.AlbedoColor.Value = new colorHDR(0.45f, 0.86f, 0.62f, 1f);
@@ -730,8 +606,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             material.OutlineWidth.Value = 0.02f;
         });
 
-        // The workhorse: ramp texture in the shading slot, a rim band, an outline hull and a matcap all
-        // on the one material, which is the combination imported avatars actually arrive with.
+        // ramp texture in the shading slot, rim band, outline hull and matcap on one material, the combination
+        // imported avatars actually come with
         CreateOrb<ToonMaterial>(root, "Toon", index++, material =>
         {
             material.AlbedoColor.Value = new colorHDR(0.92f, 0.74f, 0.62f, 1f);
@@ -784,7 +660,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             material.UseVertexColor.Value = false;
         });
 
-        // A flat sheet is the only shape where a different back face reads as anything.
+        // only a flat sheet shows a different back face
         CreateQuadPreview<PBS_MetallicDualSided>(root, "PBS_MetallicDualSided", index++, new float2(0.44f, 0.44f), material =>
         {
             material.FrontAlbedoColor.Value = new colorHDR(0.95f, 0.85f, 0.30f, 1f);
@@ -846,8 +722,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         return material;
     }
 
-    // The rising material only makes sense on a BubbleFieldMesh (it reads the bubble index and
-    // shape from the mesh), so its preview is a miniature of the home's field, not a box. -xlinka
+    // the rising material only works on a BubbleFieldMesh (reads bubble index and shape from the mesh), so its
+    // preview is a mini version of the home's field, not a box -xlinka
     private static void CreateBubblePreview(Slot parent, string name, int index)
     {
         var slot = parent.AddSlot(name);
@@ -942,8 +818,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         return material;
     }
 
-    // The vertex colours live on the mesh, not the material, so the preview has to be a quad that
-    // actually carries them. The alpha variant swaps the shader for a blended one. -xlinka
     private static void CreateVertexColorPreview(Slot parent, string name, int index, bool useAlpha)
     {
         var slot = parent.AddSlot(name);
@@ -978,9 +852,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         renderer.ShadowCastMode.Value = ShadowCastMode.Off;
     }
 
-    // Wires only exist where the triangles were unwelded and their corner coordinates baked into the
-    // vertex colour channel, which is what WireframeBarycentrics does. Without it the surface draws
-    // and the lines silently do not. -xlinka
+    // needs WireframeBarycentrics, without it the surface draws and the lines silently dont, great -xlinka
     private static void CreateWireframePreview(Slot parent, string name, int index, bool overDepth)
     {
         var slot = parent.AddSlot(name);
@@ -1014,8 +886,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         renderer.ShadowCastMode.Value = ShadowCastMode.Off;
     }
 
-    // TextRenderer builds its own renderer slot and TextMaterial, so this is the only honest way to
-    // put the world text shader on screen.
+    // TextRenderer builds its own renderer slot and TextMaterial, so this is the only way to get the world text
+    // shader on screen
     private static TextRenderer CreateWorldTextPreview(Slot parent, string name, int index, FontProvider font)
     {
         var slot = parent.AddSlot(name);
@@ -1060,8 +932,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         label.VerticalAlignment.Value = TextVerticalAlignment.Middle;
     }
 
-    // A property block is a per-renderer override of one material's uniforms, so the point of the
-    // preview is that this orb shows the checker while the material it shares stays untextured.
+    // property block = per-renderer override of one material's uniforms. this orb shows the checker while the shared
+    // material stays untextured
     private static void CreatePropertyBlockPreview(Slot parent, string name, int index, CheckerTextureProvider checker)
     {
         var slot = parent.AddSlot(name);
@@ -1138,14 +1010,11 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         int column = index % columns;
         int row = index / columns;
         float x = (column - (columns - 1) * 0.5f) * spacing;
-        // Rows walk AWAY from spawn. The grid is five rows deep, and rows marching toward the origin
-        // would have parked the back half of it inside the spawn circle. -xlinka
+        // rows go AWAY from spawn. five rows deep, rows toward the origin would park the back half inside the spawn circle -xlinka
         float z = -row * spacing;
         return new float3(x, 0f, z);
     }
 
-    // A ball with no name on it is a ball. Every preview in the sheet gets its shader's name on the
-    // floor-facing side so you can tell the fresnel from the fresnel-lerp without opening a panel.
     private static void PreviewLabel(Slot parent, string name, int index)
     {
         var position = GetOrbPosition(index);
@@ -1153,9 +1022,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     }
 
     // PHYSICS AND SOFT BODIES
-    //
-    // Jolt's rigid bodies on the left of the plate, our own CPU soft bodies on the right, so the two
-    // simulations are side by side and a regression in either one is obvious from the same spot.
     private static void CreatePhysicsShowcase(World world)
     {
         var root = world.RootSlot.AddSlot("Physics And Soft Bodies");
@@ -1211,9 +1077,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         cube.AttachComponent<Grabbable>();
     }
 
-    // A jelly ball that falls from head height, lands and squishes. This is OUR sim, not Jolt: the
-    // particles collide against a ground PLANE at y=0, which is only the right answer because the
-    // floor's visible top and its collider top both sit there now.
+    // own sim not Jolt, particles hit a ground plane at y=0
+    // only right while the floors visible and collider tops sit there
     private static void CreateSquishyJelly(Slot parent, float3 localOrigin)
     {
         var jelly = parent.AddSlot("Squishy Jelly");
@@ -1231,23 +1096,18 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var squishy = jelly.AttachComponent<SquishyBody>();
         squishy.SourceMesh.Target = jellyMesh;
         squishy.Material.Target = jellyMat;
-        squishy.Stiffness.Value = 0.3f;        // light - shape retention does the shaping
+        squishy.Stiffness.Value = 0.3f;        // light, shape retention does the shaping
         squishy.Damping.Value = 0.06f;
         squishy.Iterations.Value = 6;
         squishy.Pressure.Value = 0f;
         squishy.ShapeRetention.Value = 0.3f;   // holds the ball form, squishes + springs back, never explodes
         squishy.ParticleRadius.Value = 0.05f;
-        squishy.GroundY.Value = 0f;             // the scratch floor top sits at y=0 (no raycast, just a plane)
-        // On, so it answers to the player and to anything thrown at it. It used to be off for cost, but
-        // the resting-contact resolve is per moving particle and this ball is a coarse sphere: it is the
-        // demo people walk up to and shove, and a jelly that ignores you is not a jelly. -xlinka
+        squishy.GroundY.Value = 0f;             // the scratch floor top sits at y=0, no raycast just a plane
         squishy.CollideWithWorld.Value = true;
 
         Sign(parent, "Jelly ball (SquishyBody)\nfalls and squashes", localOrigin + new float3(0f, 2.6f, 0f), 0.1f);
     }
 
-    // A horizontal cloth dropped onto a solid box so it drapes like a tablecloth. The grid is built on
-    // the local XY plane with its normal on +Z, so it gets rotated -90 about X to lie flat.
     private static void CreateDrapeTest(Slot parent, float3 localOrigin)
     {
         var table = parent.AddSlot("Drape Box");
@@ -1263,12 +1123,13 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         tableCollider.CharacterCollider.Value = true;
         tableCollider.Type.Value = ColliderType.Static;
         tableCollider.Size.Value = tableMesh.Size.Value;
-        // The cloth finds this BoxCollider (and any other world collider) through CollideWithWorld's
-        // resting-contact resolve - no per-object soft collider needed anymore. -xlinka
+        // cloth finds this BoxCollider through CollideWithWorld's resting-contact resolve, no per-object soft
+        // collider -xlinka
 
         var cloth = parent.AddSlot("Squishy Cloth");
         cloth.LocalPosition.Value = localOrigin + new float3(0f, 1.3f, 0f);
-        cloth.LocalRotation.Value = floatQ.AxisAngleRad(float3.Right, -MathF.PI * 0.5f);
+        // a grid faces -Z so a positive quarter turn about +X lays it flat with its front up
+        cloth.LocalRotation.Value = floatQ.AxisAngleRad(float3.Right, MathF.PI * 0.5f);
 
         var clothMesh = cloth.AttachComponent<GridMesh>();
         clothMesh.Size.Value = new float2(1.6f, 1.6f);
@@ -1284,23 +1145,18 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var clothSquishy = cloth.AttachComponent<SquishyBody>();
         clothSquishy.SourceMesh.Target = clothMesh;
         clothSquishy.Material.Target = clothMat;
-        clothSquishy.Stiffness.Value = 0.9f;   // stiff edges hold the sheet; the folds come from draping
+        clothSquishy.Stiffness.Value = 0.9f;   // stiff edges hold the sheet, folds come from draping
         clothSquishy.Damping.Value = 0.18f;    // bleeds off swing energy so it settles instead of buzzing
         clothSquishy.Iterations.Value = 14;
         clothSquishy.Pressure.Value = 0f;      // cloth, not a balloon
         clothSquishy.ParticleRadius.Value = 0.05f;
         clothSquishy.GroundY.Value = 0f;
         clothSquishy.CollideWithWorld.Value = true; // rests on the box AND any orb/prop/avatar with a collider
-        // no pins - it's a free sheet that falls onto the box
+        // no pins, it's a free sheet that falls onto the box
 
         Sign(parent, "Cloth over a box (SquishyBody)", localOrigin + new float3(0f, 2.2f, 0f), 0.1f);
     }
 
-    // Two panels on a rail with a gap you can walk through. This is the pinned-and-windy half of the
-    // cloth story: the drape test has no pins and no wind, so nothing there ever moves once it has
-    // settled. A curtain hangs from its top row forever, breathes on the wind, and gets shoved out of
-    // the way when you walk into it. Wind also keeps the body awake, which is the point of putting it
-    // where people walk. -xlinka
     private static void CreateCurtains(Slot parent, float3 localOrigin)
     {
         var root = parent.AddSlot("Curtains");
@@ -1327,8 +1183,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         Sign(root, "Curtains (SquishyBody)\npinned top edge, wind, walk through them", new float3(0f, 2.7f, 0f), 0.1f);
     }
 
-    // One panel. The grid is built on the local XY plane with its normal on +Z, which is already the way
-    // a curtain hangs, so unlike the drape test this needs no rotation.
+    // grid is built on local XY, already the way a curtain hangs, so no rotation
     private static void CurtainPanel(Slot parent, float3 localPosition, in colorHDR tint, float windZ)
     {
         var panel = parent.AddSlot("Curtain Panel");
@@ -1345,8 +1200,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         material.Smoothness.Value = 0.25f;
         material.Culling.Value = Culling.None;
 
-        // No MeshRenderer on the panel: the body draws the simulated sheet on its own child, and a second
-        // renderer on the grid would stand a flat copy in front of it.
+        // no MeshRenderer on the panel, the body draws the simulated sheet on its own child and a second renderer on
+        // the grid would stick a flat copy in front of it
         var cloth = panel.AttachComponent<SquishyBody>();
         cloth.SourceMesh.Target = mesh;
         cloth.Material.Target = material;
@@ -1360,16 +1215,14 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         cloth.ParticleRadius.Value = 0.04f;
         cloth.GroundY.Value = 0f;
         cloth.CollideWithWorld.Value = true;
-        // The grid's local Y runs -0.9 to +0.9, so this pins the top row and nothing else.
+        // grid local Y runs -0.9 to +0.9, so this pins the top row only
         cloth.PinAboveLocalY.Value = 0.85f;
-        // Wind is an acceleration on a face-on sheet, so this is a lean of about twelve degrees that the
-        // gusts swing between a few and twenty.
+        // wind is an acceleration on a face-on sheet, about a 12 degree lean, gusts swing it between a few and 20
         cloth.Wind.Value = new float3(0f, 0f, windZ);
         cloth.WindGustiness.Value = 0.8f;
     }
 
-    // A hanging banner: narrow, top-pinned, and in a stiffer breeze than the curtains so it visibly
-    // ripples rather than just leaning. Same component, three different looks across the plate.
+    // narrow, top-pinned, stiffer breeze than the curtains so it ripples and doesn't just lean
     private static void CreateBanner(Slot parent, float3 localOrigin)
     {
         var root = parent.AddSlot("Banner");
@@ -1435,9 +1288,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     }
 
     // RENDERING
-    //
-    // Probe, sky arbiter, both LOD paths, the phased particle pipeline and a world-space sign, all on
-    // one plate so a rendering regression has one place to show up.
     private static void CreateRenderingShowcase(World world)
     {
         var root = world.RootSlot.AddSlot("Rendering Showcase");
@@ -1452,9 +1302,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         shared.Metallic.Value = 0.35f;
         shared.Smoothness.Value = 0.6f;
 
-        // The probe belongs over the orb grid, which is a long way the other way, so its slot carries
-        // the whole offset rather than the area root. Box projection is on because the grid is a wall
-        // of reflective spheres and infinity-mapped reflections read wrong on them.
+        // box projection on, infinity-mapped reflections look wrong on the wall of spheres
         var probeSlot = root.AddSlot("Orb Reflection Probe");
         probeSlot.LocalPosition.Value = MaterialsOrigin - RenderingOrigin + new float3(0f, 0.3f, -1.4f);
         var probe = probeSlot.AttachComponent<ReflectionProbe>();
@@ -1464,13 +1312,11 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         probe.Intensity.Value = 1f;
         probe.BlendDistance.Value = 1.5f;
 
-        // A marker where the probe actually is, standing on the materials plate rather than here: an
-        // invisible component in a "look at the rendering" area is a thing nobody can find.
         Sign(probeSlot, "Reflection probe (ReflectionProbe)\ncovers the orb grid", new float3(0f, 1.6f, 1.9f), 0.09f);
 
-        // Deliberately inactive. A Skybox always outranks a GradientSkybox, so leaving this enabled
-        // would swap the whole world's sky the moment the template loaded. Tick the slot active to
-        // watch the arbiter hand the environment over. -xlinka
+        // left inactive on purpose, a Skybox always outranks a GradientSkybox so enabled it would swap the whole
+        // worlds sky on load
+        // tick the slot active to see the sky switch -xlinka
         var skySlot = root.AddSlot("Cubemap Sky (disabled)");
         var cubemap = skySlot.AttachComponent<GradientCubemap>();
         cubemap.Size.Value = 256;
@@ -1490,8 +1336,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         Sign(root, "Spare sky, switched off (Skybox)\nturn the slot on to swap the sky",
             new float3(-2.4f, 1.9f, 1.2f), 0.09f);
 
-        // Three IcoSpheres of falling subdivision under one group. The bands are distances in metres,
-        // so walking backwards from the group swaps 4 -> 2 -> 0 and then culls.
+        // three IcoSpheres of falling subdivision under one group. bands are distances in metres, walking back from
+        // the group goes 4 -> 2 -> 0, then culls
         var lodSlot = root.AddSlot("LOD Group");
         lodSlot.LocalPosition.Value = new float3(-2.2f, 1.3f, 0f);
         Post(root, new float2(-2.2f, 0f), 0.98f);
@@ -1536,21 +1382,14 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         return slot;
     }
 
-    // Emitter and modules are separate components pointed at the system, which is the phased
-    // pipeline's whole point: attaching the cone emitter retires the system's built-in disc spray,
-    // and the speed/lifetime initializers are what actually launch the particles after that. The
-    // size and colour envelope stays with the system because nothing here overrides appearance.
-    // -xlinka
+    // attaching the cone emitter retires the systems built-in disc spray so the speed/lifetime initializers are what
+    // launch the particles -xlinka
     private static void CreateParticleFountain(Slot parent, float3 localPosition)
     {
         var slot = parent.AddSlot("Particle Fountain");
         slot.LocalPosition.Value = localPosition;
 
         var system = slot.AttachComponent<ParticleSystem>();
-        // Lifetime initializers used to be dead weight (see ParticleSimulation.FinishNewParticles), so
-        // this cap was sized for particles that quietly died on the emitter's 1 s default. Now the
-        // authored 1.4-2.1 s range actually lands, so the rate has to come down to keep the live count
-        // modest instead of the cap.
         system.MaxParticles.Value = 380;
         system.Gravity.Value = -3.2f;
         system.StartSize.Value = 0.05f;
@@ -1573,9 +1412,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         speed.MinSpeed.Value = 2.3f;
         speed.MaxSpeed.Value = 3.0f;
 
-        // Was 1.4-2.1 - a seeded run can land close enough to the cell edge (a per-system random seed
-        // means every run is a slightly different draw) that the old range only cleared the bound by a
-        // few centimetres. Trimmed for real headroom, not just a headroom that happened to hold once.
+        // seeded per system so every run is a slightly different draw, a range near the cell edge only clears the
+        // bound by centimetres. keep real headroom
         var life = slot.AttachComponent<ParticleLifetimeRangeInitializer>();
         life.System.Target = system;
         life.MinLifetime.Value = 1.2f;
@@ -1593,17 +1431,14 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     }
 
     // MESHES
-    //
-    // Every procedural generator in one row on one shared material, so a broken generator shows up as
-    // a hole in the row rather than as a mesh nobody happened to use.
     private static void CreateMeshGallery(World world)
     {
         var root = world.RootSlot.AddSlot("Mesh Gallery");
         root.LocalPosition.Value = MeshesOrigin;
 
-        // Six columns of 1.6 and three rows of 1.6 covers 8 by 3.2; the plate takes the margin.
-        AreaPlate(world, "Meshes", new float2(MeshesOrigin.x, MeshesOrigin.z - 1.6f),
-            new float2(9.6f, 5.2f), new colorHDR(0.26f, 0.22f, 0.16f, 1f));
+        // six columns and four rows 1.6 apart span 8 by 4.8, the plate takes the margin
+        AreaPlate(world, "Meshes", new float2(MeshesOrigin.x, MeshesOrigin.z - 2.4f),
+            new float2(9.6f, 6.8f), new colorHDR(0.26f, 0.22f, 0.16f, 1f));
         Sign(root, "Meshes\nevery generator we ship", new float3(0f, 2.6f, 1.7f), 0.24f);
 
         var shared = root.AttachComponent<PBS_Metallic>();
@@ -1742,11 +1577,51 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         hull.FlatShading.Value = true;
         BindMesh(hull, shared);
 
+        var ramp = NewMeshStand(root, "Ramp", index++).AttachComponent<RampMesh>();
+        ramp.Length.Value = 0.44f;
+        ramp.Height.Value = 0.22f;
+        ramp.Width.Value = 0.3f;
+        BindMesh(ramp, shared);
+
+        var frame = NewMeshStand(root, "Frame", index++).AttachComponent<FrameMesh>();
+        frame.ContentSize.Value = new float2(0.3f, 0.3f);
+        frame.Thickness.Value = 0.05f;
+        BindMesh(frame, shared);
+
+        var triangle = NewMeshStand(root, "Triangle", index++).AttachComponent<TriangleMesh>();
+        triangle.Vertex0.Position.Value = new float3(-0.2f, -0.2f, 0f);
+        triangle.Vertex1.Position.Value = new float3(0f, 0.2f, 0f);
+        triangle.Vertex2.Position.Value = new float3(0.2f, -0.2f, 0f);
+        BindMesh(triangle, shared);
+
+        var slotSegmentStand = NewMeshStand(root, "SlotSegment", index++);
+        var endA = slotSegmentStand.AddSlot("A");
+        var endB = slotSegmentStand.AddSlot("B");
+        endA.LocalPosition.Value = new float3(-0.2f, -0.2f, 0f);
+        endB.LocalPosition.Value = new float3(0.2f, 0.2f, 0f);
+        var slotSegment = slotSegmentStand.AttachComponent<SlotSegmentMesh>();
+        slotSegment.Radius.Value = 0.03f;
+        slotSegment.PointA.Target = endA;
+        slotSegment.PointB.Target = endB;
+        BindMesh(slotSegment, shared);
+
+        var hollow = NewMeshStand(root, "HollowCone", index++).AttachComponent<HollowConeMesh>();
+        hollow.Height.Value = 0.36f;
+        hollow.OuterRadiusBase.Value = 0.17f;
+        hollow.InnerRadiusBase.Value = 0.12f;
+        hollow.OuterRadiusTop.Value = 0.09f;
+        hollow.InnerRadiusTop.Value = 0.05f;
+        hollow.Segments.Value = 24;
+        BindMesh(hollow, shared);
+
+        var tubeBox = NewMeshStand(root, "TubeBox", index++).AttachComponent<TubeBoxMesh>();
+        tubeBox.Size.Value = new float3(0.34f, 0.34f, 0.34f);
+        tubeBox.TubeRadius.Value = 0.012f;
+        BindMesh(tubeBox, shared);
+
         CreateHullProp(root, index);
     }
 
-    // Every generator stands on its own leg with its own name plate. Eighteen nameless shapes on
-    // invisible pedestals is exactly the "what am I even looking at" the walkthrough turned up.
     private static Slot NewMeshStand(Slot parent, string name, int index)
     {
         const int columns = 6;
@@ -1772,7 +1647,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         renderer.Material.Target = material;
     }
 
-    // A lopsided scatter, because a symmetric cloud hides a hull solver that quietly dropped a face.
+    // lopsided on purpose, a symmetric cloud hides a hull solver that dropped a face
     private static void AddHullPoints(SyncFieldList<float3> points)
     {
         points.Add(new float3(0.20f, 0.16f, 0.14f));
@@ -1787,8 +1662,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         points.Add(new float3(0.05f, -0.18f, -0.05f));
     }
 
-    // The hull mesh and the hull collider are fed the SAME point cloud, so what you grab is the shape
-    // you see rather than a box drawn around it.
+    // hull mesh and hull collider get the SAME point cloud, so what you grab is the shape you see
     private static void CreateHullProp(Slot parent, int index)
     {
         var slot = NewMeshStand(parent, "ConvexHull Prop (grabbable)", index);
@@ -1815,10 +1689,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     }
 
     // INTERACTION
-    //
-    // Magnets, touch controls, grabbable plumbing, the dev tool, a seat and the blink surfaces. Four
-    // bands three metres apart running away from spawn, rather than one long left-to-right row: the row
-    // was eleven metres wide and you had to walk its whole length to find out what was on it.
     private static void CreateInteractionShowcase(World world)
     {
         var root = world.RootSlot.AddSlot("Interaction Showcase");
@@ -1837,14 +1707,13 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         CreateBlinkPlatforms(root);
     }
 
-    // A grabbable dev tool on a post: grip it with the hand and the dev actions come alive (the radial
-    // menu shows Inspector while it is equipped).
+    // grabbable dev tool on a post, the radial menu shows Inspector while it's equipped
     private static void CreateDevToolStand(Slot parent, float3 localPosition)
     {
         var toolSlot = parent.AddSlot("Dev Tool");
         toolSlot.LocalPosition.Value = localPosition + new float3(0f, 1.05f, 0f);
 
-        // DevToolItem builds its own cone visual - adding one here doubled it.
+        // DevToolItem builds its own cone visual, don't add another
         var collider = toolSlot.AttachComponent<BoxCollider>();
         collider.CharacterCollider.Value = true;
         collider.Size.Value = new float3(0.12f, 0.26f, 0.12f);
@@ -1857,16 +1726,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             localPosition + new float3(0f, 1.7f, 0f), 0.09f);
     }
 
-    // The equippable tools, one per notch on a shelf down the right-hand edge of the area.
-    //
-    // Running along Z rather than across X on purpose: the two benches in the middle of this area
-    // already reach out to x=2.4 either side, and a rack laid across the front of them would have you
-    // walking through the grabbable demo to reach the meter. A column beside them is reachable from
-    // the aisle without crossing anything.
-    //
-    // Each one is an ordinary grabbable prop with a tool component on it, which is the whole equip
-    // story: grip it, or click it and take the "Equip" confirm. The tools build their own visuals in
-    // OnStart, so all this has to supply is a body to hit and a name to read. -xlinka
     private static void CreateToolRack(Slot parent)
     {
         var bench = parent.AddSlot("Tools");
@@ -1876,7 +1735,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         const float shelfHeight = 1.0f;
         const float spacing = 0.5f;
-        const float length = spacing * 7f;
+        const float length = spacing * 8f;
 
         var shelf = bench.AddSlot("Shelf");
         shelf.LocalPosition.Value = new float3(0f, shelfHeight, 0f);
@@ -1906,6 +1765,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         z += spacing;
         RackTool<GlueTool>(bench, "Glue Tool", "Glue (GlueTool)\nclick A, then click B", new float3(0f, shelfHeight + 0.16f, z));
         z += spacing;
+        RackTool<MeshColliderTool>(bench, "Mesh Collider Tool", "Mesh Collider (MeshColliderTool)\nprimary adds to the piece, secondary removes", new float3(0f, shelfHeight + 0.16f, z));
+        z += spacing;
         RackTool<DuplicatorTool>(bench, "Duplicator", "Duplicator (DuplicatorTool)\ncopies what you point at", new float3(0f, shelfHeight + 0.16f, z));
         z += spacing;
         RackTool<MeterTool>(bench, "Meter Tool", "Meter (MeterTool)\ntwo clicks, one distance", new float3(0f, shelfHeight + 0.16f, z));
@@ -1913,8 +1774,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         RackTool<BrushTool>(bench, "Brush", "Brush (BrushTool)\nhold and draw; the ring picks the tip", new float3(0f, shelfHeight + 0.16f, z));
     }
 
-    // The tool component brings its own Grabbable (ToolItem attaches one on attach) and its own
-    // visual, so the body here is just something for the laser to land on.
+    // ToolItem attaches its own Grabbable and visual, the body here is only a laser target
     private static void RackTool<T>(Slot bench, string name, string caption, float3 localPosition)
         where T : ToolItem, new()
     {
@@ -1956,8 +1816,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         pedestalCollider.Radius.Value = 0.22f;
         pedestalCollider.Height.Value = 0.9f;
 
-        // The socket is a pose, not geometry: whatever it accepts is reparented under this slot and
-        // snapped onto it, so the socket sits where the cube should end up.
+        // the socket is a pose not geometry, whatever it accepts gets reparented under this slot and snapped onto it
+        // so it sits where the cube should end up
         var socketSlot = bench.AddSlot("Socket");
         socketSlot.LocalPosition.Value = new float3(0f, 1.0f, 0f);
         var socket = socketSlot.AttachComponent<MagnetSocket>();
@@ -2007,20 +1867,13 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         magnet.Tags.Add("scratch-magnet");
     }
 
-    // Every control here is wired twice, because a control answers in two different ways.
-    //
-    // The STATE half is a synced flag or depth read through the value utilities into something you can
-    // see - a light, a tint, a scale - and it costs nothing to leave running. The ACTION half is a
-    // TouchResponder claiming one of the control's bound delegates, which is what fires once on a
-    // press instead of every frame, and what a duplicate or a save actually carries with it. Both
-    // chains are the demo as much as the button is. -xlinka
     private static void CreateTouchBench(Slot parent)
     {
         var bench = parent.AddSlot("Touch Controls");
         bench.LocalPosition.Value = new float3(0f, 0f, -1.5f);
 
-        // Every control on this console is built on the slab's -Z face, so the console has to be turned
-        // to put that face back toward spawn. Left unrotated you walk up to the area and meet its back.
+        // every control is built on the slab's -Z face, so turn the console to put that face toward spawn. unrotated
+        // you walk up to its back
         var consoleToSpawn = -bench.GlobalPosition;
         consoleToSpawn.y = 0f;
         if (consoleToSpawn.LengthSquared > 1e-6f)
@@ -2028,8 +1881,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         Sign(bench, "Touch controls\npress them with a hand or the laser", new float3(0f, 2.6f, 0f), 0.11f);
 
-        // One word over each control, because two lines of explanation at this pitch would overlap the
-        // control next door. The legend under the slab carries what each one actually changes.
+        // labels must stay single-line at this control spacing - xlinka
         Sign(bench, "plunger", new float3(-0.5f, 1.42f, -0.06f), 0.035f);
         Sign(bench, "switch", new float3(-0.17f, 1.42f, -0.07f), 0.035f);
         Sign(bench, "flip", new float3(0.17f, 1.42f, -0.07f), 0.035f);
@@ -2038,8 +1890,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             "plunger  repaints the readout cube and the bulb\nswitch   lamp brightness while held, power on press\nflip     lamp colour, and its resting brightness\npad      contact depth scales and lifts the cube",
             new float3(0f, 0.58f, -0.06f), 0.045f);
 
-        // Two legs, because a console-sized slab hanging in the air with nothing under it is the other
-        // half of the "everything floats" report.
         Post(bench, new float2(-0.62f, 0f), 0.75f, 0.05f);
         Post(bench, new float2(0.62f, 0f), 0.75f, 0.05f);
 
@@ -2059,7 +1909,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         panelCollider.Type.Value = ColliderType.Static;
         panelCollider.Size.Value = panelMesh.Size.Value;
 
-        // The lamp both controls on the left drive.
         var lampSlot = bench.AddSlot("Lamp");
         lampSlot.LocalPosition.Value = new float3(0f, 2.0f, 0f);
         var lamp = lampSlot.AttachComponent<Light>();
@@ -2069,8 +1918,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         lamp.Range.Value = 6f;
         lamp.Shadows.Value = ShadowType.None;
 
-        // A Light has no geometry, so a colour change on it alone is only visible on whatever it
-        // happens to be lighting. The bulb gives the plunger's colour cycle a surface of its own.
+        // a Light has no geometry, a colour change on it only shows on what it lights. the bulb gives the plunger's
+        // colour cycle a surface
         var bulbSlot = lampSlot.AddSlot("Bulb");
         var bulbMesh = bulbSlot.AttachComponent<SphereMesh>();
         bulbMesh.Radius.Value = 0.09f;
@@ -2083,8 +1932,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         bulbRenderer.Mesh.Target = bulbMesh;
         bulbRenderer.Material.Target = bulbMat;
 
-        // Plunger: depth 0..Depth remapped to 0..1, fed into a gradient that repaints the readout
-        // cube. Pressing it walks the cube through the ramp instead of flipping it.
+        // plunger, depth 0..Depth remapped to 0..1 into a gradient that repaints the readout cube so pressing walks
+        // the cube through the ramp instead of flipping it
         var plungerSlot = panel.AddSlot("Plunger Button");
         plungerSlot.LocalPosition.Value = new float3(-0.5f, 0.14f, -0.05f);
         var plungerCollider = plungerSlot.AttachComponent<BoxCollider>();
@@ -2135,9 +1984,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         depthMap.TargetMax.Value = 1f;
         depthMap.Target.DriveTarget(gradient.Progress);
 
-        // The readout above tracks how far the cap has sunk. This is the other half: one shot per
-        // press, off the plunger's Pressed delegate. The responder claims that delegate itself on the
-        // authority, so nothing here has to hand it a handler.
+        // readout above tracks how far the cap sank. this is one shot per press off the plunger's Pressed delegate
+        // the responder claims that delegate itself on the authority, nothing here wires a handler
         var plungerColor = plungerSlot.AttachComponent<TouchCycleValue<colorHDR>>();
         plungerColor.Response.Value = TouchResponse.Pressed;
         plungerColor.TargetValue.Target = bulbMat.EmissiveColor;
@@ -2146,7 +1994,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         plungerColor.Values.Add(new colorHDR(0.30f, 1.00f, 0.55f, 1f));
         plungerColor.Values.Add(new colorHDR(0.45f, 0.55f, 1.00f, 1f));
 
-        // Switch: momentary press drives the lamp's brightness.
+        // switch, momentary press drives the lamp brightness
         var switchSlot = panel.AddSlot("Touch Switch");
         switchSlot.LocalPosition.Value = new float3(-0.17f, 0.14f, -0.06f);
         var switchMesh = switchSlot.AttachComponent<BoxMesh>();
@@ -2170,13 +2018,12 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         brightnessCopy.Source.Target = touchSwitch.IsPressed;
         brightnessCopy.Target.DriveTarget(brightness.State);
 
-        // The brightness chain above is momentary and follows the flag. The press itself latches the
-        // whole light on and off.
+        // brightness chain above is momentary and follows the flag, the press itself latches the whole light on and off
         var switchPower = switchSlot.AttachComponent<TouchToggleBool>();
         switchPower.Response.Value = TouchResponse.Pressed;
         switchPower.TargetValue.Target = lamp.Enabled;
 
-        // Flip: latching toggle, drives the lamp's colour.
+        // flip, latching toggle, drives the lamp colour
         var flipSlot = panel.AddSlot("Touch Flip");
         flipSlot.LocalPosition.Value = new float3(0.17f, 0.14f, -0.06f);
         var flipMesh = flipSlot.AttachComponent<BoxMesh>();
@@ -2200,10 +2047,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         flipCopy.Source.Target = flip.State;
         flipCopy.Target.DriveTarget(lampColor.State);
 
-        // Stepping lamp.Intensity directly would be pointless: the switch's BoolToValue holds that
-        // field's drive link and would write over the step on the very next frame. The step lands on
-        // the value that drive FEEDS instead, so the flip really does move the lamp's resting
-        // brightness and the momentary punch on top of it still works. -xlinka
+        // not lamp.Intensity, the switchs BoolToValue drives it and stomps on a step the next frame
+        // step the value that drive feeds -xlinka
         var flipBrightness = flipSlot.AttachComponent<TouchStepValue<float>>();
         flipBrightness.Response.Value = TouchResponse.Pressed;
         flipBrightness.TargetValue.Target = brightness.FalseValue;
@@ -2213,7 +2058,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         flipBrightness.UseRange.Value = true;
         flipBrightness.Wrap.Value = true;
 
-        // Pad: reports how deep the contact is, mapped straight onto a cube's scale.
+        // pad, contact depth mapped straight onto a cubes scale
         var padSlot = panel.AddSlot("Touch Pad");
         padSlot.LocalPosition.Value = new float3(0.52f, 0.14f, -0.05f);
         var padMesh = padSlot.AttachComponent<BoxMesh>();
@@ -2248,9 +2093,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         padMap.TargetMax.Value = new float3(1.8f, 1.8f, 1.8f);
         padMap.Target.DriveTarget(padCube.LocalScale);
 
-        // Two responders on one control, separated only by which response they ask for: contact lifts
-        // the cube, letting go drops it. They share a slot and a source and still never cross-fire,
-        // because the fan-out only reaches responders wanting the same response as the one that fired.
         var padLift = padSlot.AttachComponent<TouchSetValue<float3>>();
         padLift.Response.Value = TouchResponse.Pressed;
         padLift.TargetValue.Target = padCube.LocalPosition;
@@ -2269,8 +2111,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         Sign(bench, "Grabbing\nfour things that happen when you let go", new float3(0f, 2.4f, 0f), 0.11f);
 
-        // The dispenser hands out copies of an inactive template, so the template itself never shows
-        // up in the world and never gets grabbed by mistake.
+        // dispenser copies an inactive template, so the template never shows in the world or gets grabbed by mistake
         var templateRoot = bench.AddSlot("Templates");
         var template = templateRoot.AddSlot("Dispensed Cube");
         template.ActiveSelf.Value = false;
@@ -2314,7 +2155,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         spawner.DestroyOnReturn.Value = true;
         spawner.ReturnRadius.Value = 0.4f;
 
-        // Shelf: anything released while its GrabParenter fires lands under the shelf slot.
+        // anything released while its GrabParenter fires lands under the shelf slot
         var shelf = bench.AddSlot("Grab Parenter Shelf");
         shelf.LocalPosition.Value = new float3(-0.8f, 0.9f, 0f);
         Post(bench, new float2(-0.8f, 0f), 0.87f);
@@ -2352,8 +2193,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         parenter.NewParent.Target = shelf;
         parenter.KeepGlobalTransform.Value = true;
 
-        // GrabCheck only reports. Its bools are the honest place to hang anything that wants to know
-        // whether a thing is in someone's hand.
         var checkItem = bench.AddSlot("Grab Check Item");
         checkItem.LocalPosition.Value = new float3(0.8f, 1.05f, 0f);
         Post(bench, new float2(0.8f, 0f), 0.92f);
@@ -2373,7 +2212,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         checkItem.AttachComponent<Grabbable>();
         checkItem.AttachComponent<GrabCheck>();
 
-        // Snap-home item: let go of it anywhere and it glides back to the pose captured at start.
+        // let go anywhere and it glides back to the pose captured at start
         var resetItem = bench.AddSlot("Snap Home Item");
         resetItem.LocalPosition.Value = new float3(2.4f, 1.05f, 0f);
         Post(bench, new float2(2.4f, 0f), 0.94f);
@@ -2423,7 +2262,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         seatCollider.Type.Value = ColliderType.Static;
         seatCollider.Size.Value = seatMesh.Size.Value;
 
-        // Legs, so the plank is a bench rather than a plank hanging in mid air.
         Post(bench, new float2(-0.5f, 0f), 0.39f, 0.045f);
         Post(bench, new float2(0.5f, 0f), 0.39f, 0.045f);
 
@@ -2432,16 +2270,15 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         seat.MaxScale.Value = 2f;
         seat.PreserveUpOnExit.Value = true;
 
-        // The laser trigger is what makes the bench clickable from across the room; the seat itself
-        // has no pointer surface of its own.
+        // the laser trigger makes the bench clickable from across the room, the seat has no pointer surface of its own
         var trigger = seatSlot.AttachComponent<SeatLaserTrigger>();
         trigger.TargetSeat.Target = seat;
         trigger.AllowSit.Value = true;
         trigger.AllowRelease.Value = true;
     }
 
-    // Blink teleport reads these tags off whatever the arc lands on: a LandingSurface is an explicit
-    // yes, a LandingBlock is an explicit no over the same ground.
+    // blink teleport reads these off whatever the arc lands on, LandingSurface = explicit yes, LandingBlock =
+    // explicit no over the same ground
     private static void CreateBlinkPlatforms(Slot parent)
     {
         var bench = parent.AddSlot("Blink Platforms");
@@ -2497,11 +2334,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         blocked.AttachComponent<LandingBlock>();
     }
 
-    // VARIABLES AND UTILITY
-    //
-    // The scope binds by NAME: nothing here holds a reference to the variable, the two signs just ask
-    // for "Accent" and get whatever the scope is carrying. Change the colour on the ValueVariable and
-    // both signs follow. -xlinka
+    // VARIABLES AND UTILITY -xlinka
     private static void CreateVariableShowcase(World world)
     {
         var root = world.RootSlot.AddSlot("Variables And Utility");
@@ -2527,8 +2360,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         Sign(root, "Accent lives here (ValueVariable)\nchange it and both readers follow",
             new float3(-2.4f, 2.1f, -4.5f), 0.085f);
 
-        // Rotator drives rotation, Oscillator3D drives position, and both are drives rather than
-        // per-frame writes so a save keeps the wiring rather than the pose.
+        // Rotator and Oscillator3D are drives, not per-frame writes, so a save keeps the wiring and not the pose
         var spinner = root.AddSlot("Rotator");
         spinner.LocalPosition.Value = new float3(-1.6f, 1.2f, -1.5f);
         Post(root, new float2(-1.6f, -1.5f), 0.9f);
@@ -2568,8 +2400,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         oscillator.Speed.Value = new float3(0f, 1.4f, 0f);
         oscillator.Target.DriveTarget(bobber.LocalPosition);
 
-        // TimeSine feeds the gradient, the gradient repaints the bar. One chain, two components on
-        // the list, and the bar is the thing you can actually see moving.
         var bar = root.AddSlot("Gradient Bar");
         bar.LocalPosition.Value = new float3(1.6f, 1.2f, -1.5f);
         Post(root, new float2(1.6f, -1.5f), 1.12f);
@@ -2607,13 +2437,13 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         CreateWiringBench(root, font);
     }
 
-    // The wiring components that have something to show: a scrolling texture, a layout that owns its
-    // children's positions, and a label nothing writes to by hand. All three are drives, so the save
-    // keeps the wiring and not the frame it was saved on. -xlinka
+    // wiring components with something to show, scrolling texture, a layout that owns its childrens positions, a
+    // label nothing writes by hand
+    // all drives so the save keeps the wiring not the frame it was saved on -xlinka
     private static void CreateWiringBench(Slot parent, FontProvider font)
     {
-        // Scrolling belt. The panner drives the material's texture offset, which every material already
-        // carries and already pushes to its shader, so a conveyor needs no per-frame texture work.
+        // the panner drives the material's texture offset, every material already carries and pushes that to its
+        // shader, so no per-frame texture work
         var belt = parent.AddSlot("Scrolling Belt");
         belt.LocalPosition.Value = new float3(3.2f, 1.3f, -1.5f);
         FaceSpawn(belt);
@@ -2644,8 +2474,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         panner.Speed.Value = new float2(-0.25f, 0f);
         panner.Offset.DriveTarget(beltMaterial.TextureOffset);
 
-        // Grid. The children have no positions of their own - the aligner drives them, and it picks up
-        // anything dropped in as a child of this slot.
         var grid = parent.AddSlot("Aligned Grid");
         grid.LocalPosition.Value = new float3(3.2f, 1.5f, 0f);
         FaceSpawn(grid);
@@ -2675,8 +2503,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             cellRenderer.Material.Target = cellMaterial;
         }
 
-        // Clock. The driver re-formats on its own interval and only writes when the string actually
-        // changed, so the text mesh is not rebuilt every frame.
+        // the driver re-formats on its own interval and only writes when the string changed, so the text mesh isn't
+        // rebuilt every frame
         var clock = parent.AddSlot("Wall Clock");
         clock.LocalPosition.Value = new float3(3.2f, 1.5f, 1.5f);
         FaceSpawn(clock);
@@ -2697,9 +2525,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         clockDriver.Target.DriveTarget(clockText.Text);
     }
 
-    // Not built through Sign, because the whole point is that the variable drives this label's colour
-    // and that needs the TextRenderer in hand. It still has to be turned to face spawn like every other
-    // sign: these two sit behind the origin, and left flat they read mirrored. -xlinka
     private static void CreateVariableReader(Slot parent, string name, float3 position, FontProvider font)
     {
         var slot = parent.AddSlot(name);
@@ -2718,13 +2543,9 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         driver.DefaultValue.Value = new color(0.6f, 0.6f, 0.6f, 1f);
         driver.Target.DriveTarget(text.Color);
     }
-    // The two signs that are NOT allowed to face spawn, because turning to look at something is the
-    // whole thing they demonstrate. Both get a plain-language caption next to them so nobody reads a
-    // sign pointing the wrong way as a bug. -xlinka
+    // these two must not face spawn, turning to look is the demo. captions so the direction doesnt read as a bug -xlinka
     private static void CreateFacingSigns(Slot parent, FontProvider font)
     {
-        // FaceUser tracks whoever is nearest; FaceTarget aims at a fixed slot. Two different answers
-        // to "point at something", so both get a demo.
         var facingUser = parent.AddSlot("Sign Facing User");
         facingUser.LocalPosition.Value = new float3(-3.2f, 1.6f, 1.5f);
         Post(parent, new float2(-3.2f, 1.5f), 1.5f);
@@ -2740,8 +2561,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         faceUser.Rotation.DriveTarget(facingUser.LocalRotation);
         Sign(parent, "Turns to watch you (FaceUser)", new float3(-3.2f, 2.05f, 1.5f), 0.075f);
 
-        // The anchor used to be an empty slot, so the second sign appeared to be aiming at nothing.
-        // A red ball on a post is the target, visible from anywhere on the plate.
         var anchorBase = parent.AddSlot("Face Target Anchor");
         anchorBase.LocalPosition.Value = new float3(0f, 0f, 1.5f);
         Post(anchorBase, float2.Zero, 1.5f, 0.045f);
@@ -2781,7 +2600,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var spawnerSlot = parent.AddSlot("Random Spawner");
         spawnerSlot.LocalPosition.Value = new float3(0f, 1.5f, 4.5f);
 
-        // The beads used to roll off into the distance forever. Now they land in something.
         CreateCatchBasin(parent, new float2(0f, 4.5f), 2.4f, 0.45f);
 
         var templateRoot = spawnerSlot.AddSlot("Templates");
@@ -2801,8 +2619,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         template.AttachComponent<RigidBody>().Mass.Value = 0.4f;
         template.AttachComponent<Grabbable>();
 
-        // Radius stays well inside the basin's inner half-width so every bead drops into the box
-        // rather than onto its rim.
+        // radius well inside the basin's inner half-width so every bead drops into the box, not onto its rim
         var points = spawnerSlot.AttachComponent<CirclePointGenerator>();
         points.Radius.Value = 0.6f;
         points.Shell.Value = false;
@@ -2819,7 +2636,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         Sign(parent, "Bead spawner (RandomSpawner)\nspawns beads, keeps the newest 12",
             new float3(0f, 2.3f, 4.5f), 0.09f);
 
-        // The pulse drives a slot's active state, which is the cheapest visible bool in the engine.
+        // the pulse drives a slot's active state, the cheapest visible bool there is
         var blinkerSlot = parent.AddSlot("Random Pulse");
         blinkerSlot.LocalPosition.Value = new float3(-3.2f, 1.5f, 4.5f);
         Post(parent, new float2(-3.2f, 4.5f), 1.36f);
@@ -2844,10 +2661,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             new float3(-3.2f, 1.95f, 4.5f), 0.08f);
     }
 
-    // An open-topped box under the spawner: a floor slab and four walls, all static colliders, so the
-    // beads pile up where you can see them instead of rolling to the edge of the world. Everything is
-    // built off the INNER size, and the floor slab's underside sits on y=0 like every other prop here.
-    // -xlinka
     private static void CreateCatchBasin(Slot parent, float2 localXZ, float inner, float wallHeight)
     {
         const float wall = 0.08f;
@@ -2891,8 +2704,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
         renderer.Material.Target = material;
-        // Eight-centimetre slabs lying on a floor plate that already casts nothing. Their shadow is a
-        // smudge under themselves and they are five draws into the sun for it. -xlinka
         renderer.ShadowCastMode.Value = ShadowCastMode.Off;
 
         var collider = slot.AttachComponent<BoxCollider>();
@@ -2902,15 +2713,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     }
 
     // PANELS
-    //
-    // Real instances of every in-world tool panel, built at world load, each on its own stand two
-    // metres from its neighbours and turned to face spawn.
-    //
-    // Every one of these has a Spawn that poses itself off the LOCAL USER'S HEAD, and at template-build
-    // time there is no head to pose off, so each Spawn quietly leaves the panel at the origin. That is
-    // why the pose is written again here afterwards instead of trusted to the helper. -xlinka
-    // The panels area a panel a frame: each lays itself out the frame after it is made, and made together
-    // they stopped one frame for all of them.
+    // Spawn poses off the local users head, absent at template build, so pose written again here
+    // one panel a frame, each lays out the frame after its made, made together all stall one frame
     private static IEnumerable<Action> PanelShowcaseSteps(World world, Func<PBS_Metallic> showcaseMaterial)
     {
         Slot root = null!;
@@ -2931,8 +2735,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         yield return () =>
         {
-            // The scene inspector is pointed at the interaction area rather than at the world root, so it
-            // opens on a subtree with something in it instead of on a list of area names.
+            // scene inspector points at the interaction area, not the world root, so it opens on a subtree with
+            // something in it
             inspectorRoot = world.RootSlot.FindChild("Interaction Showcase") ?? world.RootSlot;
             inspector = SceneInspectorPanel.SpawnBuiltIn(world, inspectorRoot);
             if (inspector != null)
@@ -2951,8 +2755,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         yield return () =>
         {
-            // Straight at the same material's albedo. An empty member path means the whole colour rather
-            // than one channel of it, which is what the inspector's own colour rows pass.
+            // points at the same material's albedo. empty member path = the whole colour, not one channel, same as
+            // the inspector's own colour rows pass
             var colorPanel = ColorPickerPanel.Spawn(world, showcaseMaterial().AlbedoColor, "", float3.Zero);
             StandPanel(root, colorPanel.Slot, "Colour picker (ColorPickerPanel)\nsame material, albedo field",
                 new float3(3f, 0f, -2f));
@@ -2971,7 +2775,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         yield return () => CreateAvatarStudioStand(world, root, new float3(2f, 0f, 1.5f));
     }
 
-    // Drop a spawned panel onto a stand: a post, a nameplate, and a pose that actually faces spawn.
     private static void StandPanel(Slot areaRoot, Slot panelSlot, string label, float3 localPosition)
     {
         const float panelHeight = 1.5f;
@@ -2990,12 +2793,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         CullPanelBeyond(panelSlot);
     }
 
-    // AvatarStudio is not a panel you place, it is a standing marker figure that carries its own small
-    // control canvas, so it gets attached exactly the way the home screen attaches it: a bare slot with
-    // a pose on it. It re-anchors itself to the local user on start by design, which is the whole point
-    // of the tool, so the stand here is where it waits rather than where it stays. With no rigged model
-    // in the world it comes up in its "import a humanoid model first" state, which is a perfectly
-    // honest thing for a showcase to be showing. -xlinka
     private static void CreateAvatarStudioStand(World world, Slot areaRoot, float3 localPosition)
     {
         var marker = areaRoot.AddSlot("Avatar Studio Stand");
@@ -3011,10 +2808,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         slot.AttachComponent<AvatarStudio>();
     }
 
-    // UI
-    //
-    // One Helio panel carrying every widget the builder can make. If a widget regresses it regresses
-    // here first. -xlinka
+    // UI -xlinka
     private static void CreateUIShowcase(World world, float3 position)
     {
         var stand = world.RootSlot.AddSlot("UI Showcase Stand");
@@ -3062,8 +2856,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             FillRect(status.RectTransform!);
             SetLayoutHeight(status.RectTransform!, 30f, 34f);
 
-            // Handlers come off a component so a duplicated panel drives its own labels. A closure
-            // would not survive the copy.
+            // handlers live on a component so a duplicated panel drives its own labels, a closure wouldn't survive the copy
             var actions = panel.Slot.GetComponent<HelioTestActions>() ?? panel.Slot.AttachComponent<HelioTestActions>();
             actions.Status.Target = status;
 
@@ -3156,8 +2949,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         ui.NestOut();
     }
 
-    // Radios share exclusivity through the group NAME, not through a parent component, so three in a
-    // row with the same group is the whole wiring.
+    // radios share exclusivity through the group NAME, not a parent component, so three in a row with the same group
+    // is all the wiring
     private static void BuildRadioRow(UIBuilder ui)
     {
         var row = ui.Panel(new color(0.052f, 0.060f, 0.074f, 0.92f));
@@ -3205,28 +2998,18 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     }
 
     // PARTICLES
-    //
-    // One system per emitter shape, plus the two things an emitter cannot show on its own: a sub-emitter
-    // chain and a rotation demo. Ten cells, a little over two metres apart, each on its own leg with its
-    // name and what it is demonstrating on the sign.
-    //
-    // Two rules every system here is built around. An emitter COMPONENT retires the system's built-in disc
-    // spray, and it only decides where a particle appears and which way it points - speed, lifetime, size
-    // and colour are the initializers' job, so every system needs a lifetime and something that gives its
-    // particles a velocity. And attaching any module that writes colour or size retires the system's own
-    // start/end envelope, which is why the systems carrying a colour module also carry a size module: with
-    // the envelope off, whatever nobody writes stays at the neutral default and a particle is born white
-    // and a metre across. -xlinka
+    // emitter component retires the disc spray and only sets spawn and direction, add a lifetime and a velocity
+    // colour or size module retires the start/end envelope, carry both or particles are born white and a metre across -xlinka
     private static void CreateParticleShowcase(World world)
     {
         var root = world.RootSlot.AddSlot("Particles");
         root.LocalPosition.Value = ParticlesOrigin;
 
-        // Grown BACKWARDS from the original six-deep slab, not outwards: the front edge is where the
-        // area's own label stands and where the walk in from spawn arrives, and everything behind it is
-        // bare floor, so the third row costs nothing in plate spacing. -xlinka
-        AreaPlate(world, "Particles", new float2(ParticlesOrigin.x, ParticlesOrigin.z - 1.8f),
-            new float2(11f, 9.6f), new colorHDR(0.14f, 0.16f, 0.24f, 1f));
+        // grows backwards not outwards, the front edge is where the area label stands and where the walk from spawn
+        // arrives
+        // everything behind is bare floor so extra rows, the Space stand included, cost no plate spacing -xlinka
+        AreaPlate(world, "Particles", new float2(ParticlesOrigin.x, ParticlesOrigin.z - 3.2f),
+            new float2(11f, 12.4f), new colorHDR(0.14f, 0.16f, 0.24f, 1f));
         Sign(root, "Particles\none system per emitter shape", new float3(0f, 3.4f, 2.6f), 0.26f);
 
         CreateSparks(root, new float2(-4.4f, 1.2f));
@@ -3240,24 +3023,63 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         CreateSubEmitterChain(root, new float2(2.2f, -1.2f));
         CreateRotationDemo(root, new float2(4.4f, -1.2f));
 
-        // Back row: the strand, sheet and light tiers, which are the parts nothing in the front two rows
-        // exercises at all. Every one of them is a RENDERER feature - the front rows all draw as plain
-        // billboards - so this row is what tells you the hook side is alive. -xlinka
         CreateTrailBurst(root, new float2(-4.4f, -4f));
         CreateRibbonSpiral(root, new float2(-2.2f, -4f));
         CreateFlipbookSheet(root, new float2(0f, -4f));
         CreateEmberLights(root, new float2(2.2f, -4f));
         CreateTrailPendulum(root, new float2(4.4f, -4f));
+
+        CreateSpaceDemo(root, new float2(0f, -6.8f));
     }
 
-    // A firework: short-lived sparks thrown in every direction, each one dragging a trail that stays
-    // where it was drawn. This is ParticleTrails, so the streak is a HISTORY - the sparks move and the
-    // streaks stand still behind them.
+    // the one stand whose systems move, two on the ends of a spinning arm. every other stand here is still and a
+    // still system looks the same in either space so none of them needs System set -xlinka
+    private static void CreateSpaceDemo(Slot parent, float2 cell)
+    {
+        var slot = ParticleStand(parent, "Space",
+            "Space (World and System)\norange stays where it was born, cyan rides the arm", cell, 1.3f);
+        var spin = slot.AddSlot("Spin");
+        var rotator = spin.AttachComponent<Rotator>();
+        rotator.Axis.Value = float3.Up;
+        rotator.Speed.Value = 120f;
+        rotator.Rotation.DriveTarget(spin.LocalRotation);
+
+        SpaceTip(spin, new float3(0.5f, 0f, 0f), SimStrands.ParticleSpace.World,
+            new colorHDR(1.00f, 0.70f, 0.25f, 1f), new colorHDR(1.00f, 0.25f, 0.05f, 0f));
+        SpaceTip(spin, new float3(-0.5f, 0f, 0f), SimStrands.ParticleSpace.System,
+            new colorHDR(0.35f, 0.90f, 1.00f, 1f), new colorHDR(0.15f, 0.35f, 1.00f, 0f));
+    }
+
+    private static void SpaceTip(Slot arm, float3 at, SimStrands.ParticleSpace space, colorHDR start, colorHDR end)
+    {
+        var tip = arm.AddSlot(space == SimStrands.ParticleSpace.World ? "World Tip" : "System Tip");
+        tip.LocalPosition.Value = at;
+        var system = NewSystem(tip, 260, 0f);
+        system.Space.Value = space;
+        system.StartColor.Value = start;
+        system.EndColor.Value = end;
+        system.StartSize.Value = 0.04f;
+        system.EndSize.Value = 0.012f;
+        system.EmissionStrength.Value = 2.2f;
+
+        var emitter = tip.AttachComponent<PointEmitter>();
+        emitter.System.Target = system;
+        emitter.Rate.Value = 100f;
+        emitter.RandomDirectionWeight.Value = 1f;
+
+        // slow, so the World tip draws a fading arc behind the arm instead of a spray
+        var speed = AddParticleModule<ParticleSpeedInitializer>(tip, system);
+        speed.Speed.Value = 0.06f;
+        var life = AddParticleModule<ParticleLifetimeInitializer>(tip, system);
+        life.Lifetime.Value = 1.6f;
+    }
+
     private static void CreateTrailBurst(Slot parent, float2 cell)
     {
         var slot = ParticleStand(parent, "Trail Burst",
             "Firework (ParticleTrails)\nevery spark drags a streak that stays put", cell, 1.2f);
         var system = NewSystem(slot, 260, 0f);
+        SizedByModules(system);
         system.EmissionStrength.Value = 2.4f;
 
         var emitter = slot.AttachComponent<PointEmitter>();
@@ -3269,8 +3091,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         speed.MinSpeed.Value = 0.6f;
         speed.MaxSpeed.Value = 1.0f;
 
-        // Short. The trail's own MaxPointAge decides how long the streak hangs around, so the spark
-        // itself only has to live long enough to draw one.
         var life = AddParticleModule<ParticleLifetimeRangeInitializer>(slot, system);
         life.MinLifetime.Value = 0.35f;
         life.MaxLifetime.Value = 0.55f;
@@ -3297,26 +3117,25 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         trails.ColorInheritance.Value = SimModules.TrailInheritance.Continuous;
         trails.WidthInheritance.Value = SimModules.TrailInheritance.Birth;
         trails.Alignment.Value = SimStrands.StrandAlignment.CameraFacing;
-        // Tapered to nothing at the far end, which is what makes a streak read as a streak instead of a
-        // ribbon with a blunt end hanging in the air.
+        // tapered to nothing at the far end, that's what makes a streak read as a streak and not a ribbon with a blunt end
         AddCurveStop(trails.WidthTimes, trails.WidthValues, 0f, 1f);
         AddCurveStop(trails.WidthTimes, trails.WidthValues, 1f, 0f);
         AddStrandColorStop(trails.ColorTimes, trails.ColorValues, 0f, new colorHDR(1f, 1f, 1f, 1f));
         AddStrandColorStop(trails.ColorTimes, trails.ColorValues, 1f, new colorHDR(1f, 0.4f, 0.1f, 0f));
     }
 
-    // A ribbon is NOT a trail: every point on it is a live particle, so the whole band moves. Threading
-    // a stream emitted off a spinning arm gives the band a helix to follow, which is the cheapest way to
-    // see that it is following the particles and not a recorded path.
+    // ribbon isnt a trail, every point on it is a live particle so the whole band moves
+    // a stream off a spinning arm makes a helix, cheapest way to see it follows the particles and not a recorded path
     private static void CreateRibbonSpiral(Slot parent, float2 cell)
     {
         var slot = ParticleStand(parent, "Ribbon Spiral",
             "Spiral (ParticleRibbons)\nlive particles threaded onto one moving band", cell, 0.9f);
         var system = NewSystem(slot, 220, 0f);
+        SizedByModules(system);
         system.EmissionStrength.Value = 1.8f;
 
-        // The emitter orbits, the system does not. A slot cannot both sit off-centre and spin about the
-        // centre, so the spin is one slot and the nozzle hanging off it is another.
+        // emitter orbits, system doesnt. a slot cant sit off-centre and spin about the centre so spin is one slot and
+        // the nozzle is a child of it
         var spin = slot.AddSlot("Spin");
         var rotator = spin.AttachComponent<Rotator>();
         rotator.Axis.Value = float3.Up;
@@ -3354,18 +3173,18 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         AddCurveStop(ribbons.WidthTimes, ribbons.WidthValues, 1f, 0.15f);
     }
 
-    // The sheet demo. A checker whose cells line up exactly with a 4x4 grid, so every frame is a flat
-    // block of one of two colours and the CROSSFADE between frames is the only thing you can see
-    // happening - which is the point of the fractional frame. Step it instead and this stand strobes.
+    // checker cells line up exactly with a 4x4 grid so every frame is a flat block of one of two colours and the
+    // CROSSFADE between frames is the only visible change
+    // thats what the fractional frame is for, step it and this stand strobes
     private static void CreateFlipbookSheet(Slot parent, float2 cell)
     {
         var slot = ParticleStand(parent, "Flipbook",
             "Sheet (ParticleFlipbook)\nsixteen cells, crossfaded, not stepped", cell, 1.3f);
         var system = NewSystem(slot, 90, 0f);
+        SizedByModules(system);
         system.EmissionStrength.Value = 0.9f;
 
-        // 128 across at 32 a cell is exactly four by four, so a cell IS a frame. A stand-in for a real
-        // sheet, and a better one than a photograph would be: you can name the frame you are looking at.
+        // 128 across at 32 a cell is exactly 4x4 so a cell IS a frame and you can tell which one youre looking at
         var sheet = slot.AttachComponent<CheckerTextureProvider>();
         sheet.Width.Value = 128;
         sheet.Height.Value = 128;
@@ -3399,19 +3218,17 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         flipbook.FrameCount.Value = 16;
         flipbook.Drive.Value = SimModules.FlipbookDrive.Rate;
         flipbook.LoopMode.Value = SimModules.FlipbookLoopMode.Loop;
-        // Slow on purpose. At six a second the crossfade is doing all the work and you can watch it.
+        // slow on purpose, at 6 fps the crossfade does all the work and you can watch it
         flipbook.FramesPerSecond.Value = 6f;
         flipbook.RandomStartFrame.Value = true;
     }
 
-    // Embers that are actually lighting the world. The simulation only NOMINATES candidates; the hook
-    // holds the budget, keeps incumbents through near-ties and ramps promotions, so the thing to watch
-    // here is that the lit embers do not blink as they trade places.
     private static void CreateEmberLights(Slot parent, float2 cell)
     {
         var slot = ParticleStand(parent, "Ember Lights",
             "Embers (ParticleLights)\nsix of them are real dynamic lights", cell, 0.8f);
         var system = NewSystem(slot, 200, 0f);
+        SizedByModules(system);
         system.EmissionStrength.Value = 3.0f;
 
         var emitter = slot.AttachComponent<ConeEmitter>();
@@ -3446,14 +3263,12 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         lights.BaseColor.Value = new colorHDR(1.00f, 0.55f, 0.20f, 1f);
         lights.BaseIntensity.Value = 1.6f;
         lights.BaseRange.Value = 1.8f;
-        // Size-scaled range would put these at four centimetres. The particle is a spark; the light it
-        // throws is not the same size as the spark.
+        // size-scaled range would put these at 4 cm, the spark's light isn't spark-sized
         lights.RangeFromSize.Value = false;
     }
 
-    // The standalone renderer, with no particle system anywhere near it. A bob on an arc, a streak
-    // behind it, recorded in the stand's space rather than in the bob's own - which is the whole reason
-    // the streak stays in the air instead of swinging along with it.
+    // standalone renderer, no particle system. streak gets recorded in the stands space not the bobs so it stays in
+    // the air and doesnt swing with it
     private static void CreateTrailPendulum(Slot parent, float2 cell)
     {
         var slot = ParticleStand(parent, "Trail Pendulum",
@@ -3469,12 +3284,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         renderer.Material.Target = material;
         renderer.ShadowCastMode.Value = ShadowCastMode.Off;
 
-        // X sweeps side to side; Y runs at double the rate with a quarter turn of phase on it, so the
-        // bob is highest at both ends of the swing and lowest through the middle. That is what makes it
-        // read as an arc instead of a slider.
-        //
-        // The whole arc sits ABOVE the stand's own post. Hung below it the way a real pendulum would be,
-        // the bob swings straight through the pole at the bottom of every stroke. -xlinka
         var swing = bob.AttachComponent<Oscillator3D>();
         swing.Min.Value = new float3(-0.75f, 0.05f, 0f);
         swing.Max.Value = new float3(0.75f, 0.30f, 0f);
@@ -3492,7 +3301,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         trail.EmissionStrength.Value = 2.0f;
         trail.Alignment.Value = SimStrands.StrandAlignment.CameraFacing;
         trail.Color.Value = new colorHDR(0.55f, 0.90f, 1.00f, 1f);
-        // The end-of-build sweep only reaches particle systems, and this is not one.
+        // the end-of-build sweep only hits particle systems, this isn't one
         trail.MaxViewDistance.Value = ParticleViewDistance;
         AddCurveStop(trail.WidthTimes, trail.WidthValues, 0f, 1f);
         AddCurveStop(trail.WidthTimes, trail.WidthValues, 1f, 0f);
@@ -3501,7 +3310,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         AddStrandColorStop(trail.ColorTimes, trail.ColorValues, 1f, new colorHDR(0.2f, 0.1f, 0.6f, 0f));
     }
 
-    // A leg, a label out in front of it, and an empty slot at the top for the emitter to live on.
     private static Slot ParticleStand(Slot parent, string name, string caption, float2 cell, float height)
     {
         var stand = parent.AddSlot(name);
@@ -3520,10 +3328,16 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var system = slot.AttachComponent<ParticleSystem>();
         system.MaxParticles.Value = maxParticles;
         system.Gravity.Value = gravity;
-        // A fixed step keeps the shape of an effect the same at any frame rate, which matters more here
-        // than anywhere else: ten systems side by side make a stutter in one of them obvious.
         system.FixedTimeStep.Value = 1f / 90f;
         return system;
+    }
+
+    // these stands size things in modules and initializers so the systems own base size stays at one metre for those
+    // to scale -xlinka
+    private static void SizedByModules(ParticleSystem system)
+    {
+        system.StartSize.Value = 1f;
+        system.EndSize.Value = 1f;
     }
 
     private static T AddParticleModule<T>(Slot slot, ParticleSystem system) where T : ParticleModuleBase, new()
@@ -3536,17 +3350,15 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     private static void CreateSparks(Slot parent, float2 cell)
     {
         var slot = ParticleStand(parent, "Sparks", "Sparks (PointEmitter)\nspeed range, gravity force, colour by speed", cell, 1.1f);
-        // The force module supplies the fall, so the system's own gravity stays out of it - otherwise the
-        // sparks are pulled down twice and the number on the force module means nothing.
+        // force module does the fall so the systems own gravity stays out of it, otherwise sparks get pulled down
+        // twice and the force number means fuck all
         var system = NewSystem(slot, 400, 0f);
+        SizedByModules(system);
         system.EmissionStrength.Value = 2.6f;
 
         var emitter = slot.AttachComponent<PointEmitter>();
         emitter.System.Target = system;
         emitter.Rate.Value = 160f;
-        // Was 0.35 - with the lifetime range now actually applying, particles at the sideways end of
-        // this spread had a full 1.4 s of unbraked horizontal travel to cash in. Tightened toward
-        // straight up so the arc still kicks sideways without leaving the stand's cell.
         emitter.RandomDirectionWeight.Value = 0.2f;
 
         var speed = AddParticleModule<ParticleSpeedRangeInitializer>(slot, system);
@@ -3557,8 +3369,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         life.MinLifetime.Value = 0.45f;
         life.MaxLifetime.Value = 0.75f;
 
-        // Steeper than gravity would be on its own - short life, hard pull down, so the arc reads as a
-        // quick throw-and-drop instead of a lazy hang in the air.
+        // steeper than gravity alone, short life and a hard pull down so the arc reads as a quick throw and drop, not
+        // a lazy hang
         var force = AddParticleModule<ParticleForce>(slot, system);
         force.Force.Value = new float3(0f, -11f, 0f);
 
@@ -3577,6 +3389,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     {
         var slot = ParticleStand(parent, "Smoke", "Smoke (SphereEmitter)\ndrag, alpha curve, size curve, spin", cell, 1.0f);
         var system = NewSystem(slot, 300, 0.35f);
+        SizedByModules(system);
         system.EmissionStrength.Value = 0.6f;
 
         var emitter = slot.AttachComponent<SphereEmitter>();
@@ -3596,8 +3409,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var drag = AddParticleModule<ParticleDrag>(slot, system);
         drag.Drag.Value = 0.55f;
 
-        // The curves below own colour and size, so the envelope is off and a particle would otherwise be
-        // born white. This initializer is what makes the smoke grey.
+        // curves below own colour and size so the envelope is off and particles would be born white, this initializer
+        // makes the smoke grey
         var tint = AddParticleModule<ParticleColorInitializer>(slot, system);
         tint.Color.Value = new colorHDR(0.62f, 0.64f, 0.70f, 1f);
 
@@ -3617,12 +3430,11 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     private static void CreateRain(Slot parent, float2 cell)
     {
         var slot = ParticleStand(parent, "Rain", "Rain (BoxEmitter)\ndownward velocity, oriented by velocity", cell, 2.4f);
-        // Footprint was already inside the cell (the box emitter bounds it); the cap just needed to
-        // come down off 500 to stay modest like every other stand here.
+        // the box emitter keeps the footprint inside the cell, cap kept modest like every other stand
         var system = NewSystem(slot, 380, -2f);
         system.EmissionStrength.Value = 0.4f;
-        // Nothing in this system writes colour or size, so the envelope stays on and these four fields are
-        // what a drop is tinted with; the streak shape comes from the size initializer below.
+        // nothing here writes colour or size, so the envelope stays on and these four fields tint a drop. the streak
+        // shape comes from the size initializer below
         system.StartColor.Value = new colorHDR(0.65f, 0.80f, 1.00f, 0.85f);
         system.EndColor.Value = new colorHDR(0.45f, 0.60f, 0.95f, 0.25f);
         system.StartSize.Value = 1f;
@@ -3668,15 +3480,13 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var speed = AddParticleModule<ParticleSpeedInitializer>(slot, system);
         speed.Speed.Value = 0.4f;
 
-        // Was 1.4 - a Linear radial push GROWS with distance, so a particle riding it for a real 1.4 s
-        // (instead of the pre-fix no-op lifetime) blows straight through the clamp and out past the
-        // neighbouring stand. Cut down so the rim finishes fading before it gets there.
+        // a Linear radial push GROWS with distance so a long life blows straight through the clamp and past the next
+        // stand. kept short so the rim fades before it gets there
         var life = AddParticleModule<ParticleLifetimeInitializer>(slot, system);
         life.Lifetime.Value = 0.85f;
 
-        // The centre is this component's own slot, which is the system slot, so the rim is shoved out from
-        // the middle of its own emitter. The distance clamps are not decoration: with no floor on the
-        // distance, a particle crossing the centre takes an unbounded shove and leaves the world.
+        // the system's own slot is the force center, pushing outward from its emitter.
+        // retain the distance floor or a particle crossing the center receives an unbounded force - xlinka
         var radial = AddParticleModule<ParticleRadialForce>(slot, system);
         radial.Force.Value = 1.6f;
         radial.Mode.Value = SimModules.RadialForceMode.Linear;
@@ -3688,6 +3498,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     {
         var slot = ParticleStand(parent, "Fireflies", "Fireflies (ConeVolumeEmitter)\nturbulence, attractor, colour gradient", cell, 0.9f);
         var system = NewSystem(slot, 220, 0f);
+        SizedByModules(system);
         system.EmissionStrength.Value = 3.2f;
 
         var emitter = slot.AttachComponent<ConeVolumeEmitter>();
@@ -3702,9 +3513,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         speed.MinSpeed.Value = 0.05f;
         speed.MaxSpeed.Value = 0.25f;
 
-        // Was 3-5 s. The turbulence field has no drag to bleed it off, so a fly living that long drifts
-        // well past the lure before it dies - the horizontal spread stayed put on RandomDirectionWeight
-        // and cone size, this was purely a "how long does it get to wander" problem.
+        // turbulence field has no drag so a fly living 3-5 s drifts well past the lure
         var life = AddParticleModule<ParticleLifetimeRangeInitializer>(slot, system);
         life.MinLifetime.Value = 1.5f;
         life.MaxLifetime.Value = 2.1f;
@@ -3714,8 +3523,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         turbulence.Frequency.Value = 1.8f;
         turbulence.ScrollSpeed.Value = 0.4f;
 
-        // An attractor pulls toward its OWN slot, so it gets one of its own above the cone and the flies
-        // gather up there instead of back at the emitter.
+        // an attractor pulls toward its OWN slot so it gets one above the cone and the flies gather there not back at the emitter
         var lure = slot.AddSlot("Lure");
         lure.LocalPosition.Value = new float3(0f, 1.1f, 0f);
         var attractor = AddParticleModule<ParticleAttractor>(lure, system);
@@ -3727,7 +3535,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         AddGradientStop(gradient, 0.35f, new colorHDR(1.00f, 0.85f, 0.35f, 1f));
         AddGradientStop(gradient, 1f, new colorHDR(0.35f, 0.20f, 0.02f, 0f));
 
-        // Gradient on means envelope off, so the size has to come from somewhere.
+        // gradient on = envelope off, so the size has to come from somewhere
         var size = AddParticleModule<ParticleUniformSizeInitializer>(slot, system);
         size.Size.Value = 0.04f;
     }
@@ -3735,9 +3543,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     private static void CreateTornado(Slot parent, float2 cell)
     {
         var slot = ParticleStand(parent, "Tornado", "Tornado (CylinderEmitter)\nangular velocity, pulled back to birth point", cell, 0.6f);
-        // Was 420 - a Linear origin tether is a spring (stable, unlike Ring Burst's push), but the orbit
-        // it settles into still scales with speed and lifetime, both of which used to be no-ops. Capacity
-        // comes down with them.
         var system = NewSystem(slot, 380, 0f);
         system.StartColor.Value = new colorHDR(0.75f, 0.70f, 0.55f, 0.7f);
         system.EndColor.Value = new colorHDR(0.45f, 0.40f, 0.32f, 0f);
@@ -3765,10 +3570,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         spin.MinAngularVelocity.Value = 120f;
         spin.MaxAngularVelocity.Value = 360f;
 
-        // Each particle is tethered to the spot it was born on rather than to a shared centre, so the wall
-        // of the cylinder holds together as it swirls instead of collapsing onto the axis. It settles into
-        // an orbit of radius roughly speed/sqrt(Force) around its birth point - a stiffer spring here
-        // keeps that orbit tight against the shrunk emitter radius above.
         var origin = AddParticleModule<ParticleOriginForce>(slot, system);
         origin.Force.Value = 4.5f;
         origin.Mode.Value = SimModules.RadialForceMode.Linear;
@@ -3780,6 +3581,10 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     {
         var slot = ParticleStand(parent, "Curtain", "Curtain (LineEmitter)\ncolour list, uniform size over lifetime", cell, 2.2f);
         var system = NewSystem(slot, 380, -0.4f);
+        SizedByModules(system);
+        // the colour list gives the colours, the system's own start and end tint would multiply over it
+        system.StartColor.Value = colorHDR.White;
+        system.EndColor.Value = colorHDR.White;
 
         var emitter = slot.AttachComponent<LineEmitter>();
         emitter.System.Target = system;
@@ -3811,10 +3616,10 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     {
         var slot = ParticleStand(parent, "Mesh Spray", "Mesh spray (MeshEmitter)\noff a torus surface, coloured by direction", cell, 1.2f);
         var system = NewSystem(slot, 360, 0f);
+        SizedByModules(system);
         system.EmissionStrength.Value = 1.6f;
 
-        // The surface the particles come off is worth seeing, so the torus is a rendered mesh rather than
-        // an invisible source.
+        // the torus is a rendered mesh, not an invisible source, so you can see the surface the particles come off
         var shape = slot.AddSlot("Torus");
         var mesh = shape.AttachComponent<TorusMesh>();
         mesh.MajorRadius.Value = 0.3f;
@@ -3837,9 +3642,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         emitter.Direction.Value = float3.Forward;
         emitter.Rate.Value = 120f;
 
-        // Was 0.7 speed / 1.6 s life - straight-line travel off the surface with no drag, so with the
-        // lifetime now actually applied the spray was ballooning to nearly a metre past the torus. Cut
-        // both so the shell sits close around the ring instead of swallowing the neighbour's cell.
+        // no drag so low speed and life keep the shell close to the ring and out of the neighbours cell
         var speed = AddParticleModule<ParticleSpeedInitializer>(slot, system);
         speed.Speed.Value = 0.45f;
 
@@ -3855,8 +3658,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var size = AddParticleModule<ParticleUniformSizeInitializer>(slot, system);
         size.Size.Value = 0.05f;
 
-        // Orients at its own slot, and that slot IS the torus, so every particle keeps looking back at the
-        // ring it came off.
+        // orients at its own slot, which IS the torus, so every particle keeps facing the ring it came off
         AddParticleModule<ParticleOrientAtPoint>(shape, system).Up.Value = float3.Up;
     }
 
@@ -3864,13 +3666,12 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     {
         var slot = ParticleStand(parent, "Sub Emitters", "Sub-emitters (birth, lifetime, death)\none system spawning into another", cell, 1.0f);
 
-        // The child carries no emitter component of its own, and a system with no emitter falls back to
-        // its built-in disc spray - so its rate and burst are zeroed. Everything it holds arrives from the
-        // parent's three sub-emitters. -xlinka
+        // child has no emitter component and a system without one falls back to its bloody built in disc spray, so
+        // rate and burst are zeroed
+        // everything in it comes from the parents three sub-emitters -xlinka
         var childSlot = slot.AddSlot("Chain Sparks");
-        // Was 600. The child has no lifetime module of its own - every arriving particle gets a flat 1 s
-        // - so its capacity only ever needed to cover what the parent can hand it per second, not a
-        // long-lived population.
+        // child has no lifetime module, every arriving particle gets a flat 1 s so capacity only covers what the
+        // parent hands it per second
         var child = NewSystem(childSlot, 380, -2.5f);
         child.EmissionRate.Value = 0f;
         child.BurstCount.Value = 0;
@@ -3891,9 +3692,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         emitter.Rate.Value = 8f;
         emitter.RandomDirectionWeight.Value = 0.15f;
 
-        // Was 2.2-2.8 speed / 1.6 s life. The trail sub-emitter hands the child its exact CURRENT
-        // velocity, so a faster, longer-lived parent was launching child sparks fast AND from further out
-        // along its own now-real flight path - the two effects compounded. Both come down together.
+        // trail sub-emitter hands the child the parents CURRENT velocity so parent speed and life compound, tune both together
         var speed = AddParticleModule<ParticleSpeedRangeInitializer>(slot, system);
         speed.MinSpeed.Value = 0.9f;
         speed.MaxSpeed.Value = 1.1f;
@@ -3914,10 +3713,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         trail.EmitMax.Value = 2;
         trail.DirectionMode.Value = SimModules.SubEmissionDirectionMode.Velocity;
 
-        // Burst size trimmed too, and switched from VelocityDirection (a hardcoded 1 m/s regardless of
-        // how slow the parent is) to Velocity, so a death particle's speed is bounded by the parent's
-        // actual - now much smaller - speed instead of a fixed unit vector that ignored every other
-        // knob on this system.
         var death = AddParticleModule<ParticleDeathSubEmitter>(slot, system);
         death.TargetSystem.Target = child;
         death.EmitMin.Value = 4;
@@ -3941,9 +3736,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         emitter.Angle.Value = 22f;
         emitter.Rate.Value = 40f;
 
-        // Was 1.6 speed / 2.5 s life - the cone's 22 degree flare turns into real horizontal ground
-        // covered once particles get a real 2.5 s to fly it, not the pre-fix 1 s. Cut down so the tumble
-        // stays framed near the stand.
+        // the cone's 22 degree flare turns into real horizontal distance over a long life, speed and life kept down
+        // so the tumble stays near the stand
         var speed = AddParticleModule<ParticleSpeedInitializer>(slot, system);
         speed.Speed.Value = 1.4f;
 
@@ -3977,32 +3771,14 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         gradient.Colors.Add(value);
     }
 
-    // Same two-parallel-lists shape as the curve stops, for the colour ramps that run ALONG a strand
-    // rather than across a particle's life.
+    // same two parallel lists as the curve stops, for colour ramps ALONG a strand, not across a particle's life
     private static void AddStrandColorStop(SyncFieldList<float> times, SyncFieldList<colorHDR> colors, float time, colorHDR value)
     {
         times.Add(time);
         colors.Add(value);
     }
 
-    // UI GALLERY
-    //
-    // Every dashboard screen and every import dialog, standing in the world instead of behind a key press.
-    //
-    // A screen cannot be hung on a bare canvas: WidgetScreen pulls its font off the Dashboard above it and
-    // text with no font renders NOTHING, so each stand carries a real Dashboard with exactly one screen
-    // registered. That is also why the frames look like the dash - because they are one. AddScreen does
-    // the build, the register and the show; ShowScreen is called again here so the first render is forced
-    // rather than waiting on the first hover.
-    //
-    // The screens all reach for the engine (the world manager, the input map, the local dashboard) through
-    // null-conditional accessors, so a stand in a template world builds and draws whatever it can and
-    // leaves the rest empty. Nothing here fakes a session for them to read.
-    //
-    // Eleven live dashboards on one plate is the most expensive corner of this world by a wide margin -
-    // every one of them owns a canvas that lays out and tessellates. That is the price of showing them all
-    // at once instead of one at a time behind a key press, and it is worth knowing before reading an FPS
-    // number taken while standing here. -xlinka
+    // each WidgetScreen needs a Dashboard font ancestor; OpenFilled initializes its first render - xlinka
     private static void CreateUiGallery(World world)
     {
         var root = world.RootSlot.AddSlot("UI Gallery");
@@ -4012,7 +3788,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             new float2(12f, 8.5f), new colorHDR(0.18f, 0.20f, 0.30f, 1f));
         Sign(root, "UI gallery\nevery dashboard screen, every import dialog", new float3(4.6f, 3.2f, 0f), 0.26f);
 
-        // Six columns two metres apart, three rows two and a half apart. Screens first, then the dialogs.
+        // six columns 2 m apart, three rows 2.5 m apart. screens first, then dialogs
         int index = 0;
         AddScreenStand<HomeScreen>(world, root, "Home", GalleryCell(index++));
         AddScreenStand<WorldsScreen>(world, root, "Worlds", GalleryCell(index++));
@@ -4030,7 +3806,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         AddDialogStand<ModelImportDialog>(world, root, "Model import", "demo/sample.glb", GalleryCell(index++));
         AddDialogStand<ShaderImportDialog>(world, root, "Shader import", "demo/sample.gdshader", GalleryCell(index++));
         AddDialogStand<VideoImportDialog>(world, root, "Video import", "demo/sample.mp4", GalleryCell(index++));
-        AddDialogStand<UnsupportedImportDialog>(world, root, "Unsupported import", "demo/sample.wav", GalleryCell(index++)).ClassName = "Audio";
+        AddDialogStand<RawFileImportDialog>(world, root, "File import", "demo/sample.bin", GalleryCell(index++));
+        AddDialogStand<TextImportDialog>(world, root, "Text import", "demo/sample.txt", GalleryCell(index++));
         AddFolderDialogStand(world, root, "Folder import", GalleryCell(index++));
         AddImportIndicatorStand(world, root, "Import indicator", GalleryCell(index++));
     }
@@ -4043,8 +3820,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         return new float2((column - (columns - 1) * 0.5f) * 2f, (row - 1) * 2.5f);
     }
 
-    // Leg, nameplate out in front of it, and a slot at eye height turned to face spawn. The canvas scale
-    // puts a 1180 px dashboard at 1.18 m across, which fits the two-metre cell with room to walk between.
+    // canvas scale puts a 1180 px dashboard at 1.18 m across, fits the 2 m cell with room to walk between
     private static Slot GalleryStand(Slot areaRoot, string label, string caption, float2 cell, float scale)
     {
         var stand = areaRoot.AddSlot(label + " Stand");
@@ -4074,8 +3850,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         dash.OpenFilled(dash.AddScreen<T>(label));
     }
 
-    // The plain screen with a hand-built body, which is exactly how the dashboard makes a tab for a
-    // feature that has no backend yet.
+    // plain screen with a hand-built body, same way the dashboard makes a tab for a feature with no backend yet
     private static void AddComingSoonStand(World world, Slot areaRoot, string label, float2 cell)
     {
         if (!ComponentExecutionPolicy.CanAttach(typeof(DashboardScreen), world))
@@ -4119,11 +3894,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         return dash;
     }
 
-    // A dialog builds its own panel on its first update, so all this stand does is put it somewhere and
-    // hand it a path. The path points at nothing on purpose: pressing Import logs that the file is
-    // missing (the async read fails and warns, or a null handler drops a labelled placeholder) and the
-    // world carries on. Like any import dialog, it claims its creator on startup and is visible
-    // to everyone. -xlinka
     private static T AddDialogStand<T>(World world, Slot areaRoot, string label, string samplePath, float2 cell)
         where T : ImportDialog, new()
     {
@@ -4154,34 +3924,21 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         shell.RebuildContent(ui => ui.Text("Open this in your dashboard.\nPersonal controls stay in your private userspace.", 26f, color.White));
     }
 
-    // The indicator floats itself above whatever anchor it is given and follows the local user's head, so
-    // the stand is an anchor slot and nothing else.
+    // the indicator floats above whatever anchor it gets and follows the local user's head, so the stand is only an anchor slot
     private static void AddImportIndicatorStand(World world, Slot areaRoot, string label, float2 cell)
     {
         var host = GalleryStand(areaRoot, label,
             "Import progress readout\n(ModelImportIndicator, parked mid-stage)", cell, 1f);
 
-        // It floats itself 1.9 m above whatever anchor it is handed, so the anchor goes on the floor of
-        // the stand rather than at panel height. There is one indicator at a time by design - a real model
-        // import replaces this one and takes the stand with it, which is the component behaving correctly
-        // rather than the demo breaking. -xlinka
         var anchor = host.AddSlot("Anchor");
         anchor.LocalPosition.Value = new float3(0f, -1.5f, 0f);
         ModelImportIndicator.Show(world, anchor, "Importing sample.glb");
-        // Parked on a counted stage so the stand shows what a real import looks like mid-flight
-        // rather than an empty bar.
+        // parked on a counted stage so the stand shows a real mid-import state, not an empty bar
         ModelImportIndicator.Report(new Components.Import.ImportProgress(
             Components.Import.ImportStage.Textures, 0.45f, 5, 11));
     }
 
-    // LIGHTS AND TEXT
-    //
-    // The three light types with their shadows and colours, the glow marker, and what world text can do.
-    //
-    // Rich text and word wrap are CANVAS text features - the world-space TextRenderer takes a string, a
-    // size and an outline, and its line breaks are the ones you type. So the tag sample and the wrapped
-    // paragraph are a Helio panel, and the sizes and outlines beside them are the world renderer. Putting
-    // them side by side is the point: those are two different text paths. -xlinka
+    // LIGHTS AND TEXT -xlinka
     private static void CreateLightsAndText(World world)
     {
         var root = world.RootSlot.AddSlot("Lights And Text");
@@ -4197,8 +3954,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
                 light.Intensity.Value = 3.2f;
                 light.Range.Value = 6f;
                 light.Shadows.Value = ShadowType.Soft;
-                // A six-metre lamp with soft shadows, on a post, in an area you can only be in one of at
-                // a time. Ten metres out it is doing nothing you can see and it still has a shadow map. -xlinka
+                // six metre lamp with soft shadows on a post. ten metres out it does fuck all visible and still has a
+                // shadow map, hence the distance fade -xlinka
                 light.DistanceFadeBegin.Value = LampFadeBegin;
                 light.DistanceFadeLength.Value = LampFadeLength;
             });
@@ -4212,13 +3969,12 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
                 light.Shadows.Value = ShadowType.Hard;
                 light.DistanceFadeBegin.Value = LampFadeBegin;
                 light.DistanceFadeLength.Value = LampFadeLength;
-                // Aim it down the post at the floor, otherwise a spot on a pole lights the sky.
+                // aim it down the post at the floor, a spot on a pole otherwise lights the sky
                 light.Slot.LocalRotation.Value = floatQ.AxisAngleRad(float3.Right, -MathF.PI * 0.42f);
             });
 
-        // A directional light has no position and no range: it lights the whole world, so a second one is
-        // a change to every area at once. It stays in at a twelfth of the sun's strength, as a fill that
-        // is visible on the props here and does not repaint the rest of the place. -xlinka
+        // directional light has no position or range, it lights the whole world so a second one changes every area
+        // kept at a twelfth of the suns strength as a fill that shows on the props here without repainting everything else -xlinka
         CreateLampStand(root, "Directional fill", "Directional light (Light)\nworld-wide, so it is dialled right down",
             new float2(0f, -1.5f), LightType.Directional, new color(0.62f, 0.68f, 1.00f, 1f), light =>
             {
@@ -4234,8 +3990,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         CreateWorldParagraph(root, new float2(3f, 1.5f));
     }
 
-    // A lamp on a post with a bulb you can see, because a Light on its own is an invisible component and
-    // "which one is the spot" is unanswerable without something glowing at the source.
     private static void CreateLampStand(Slot parent, string name, string caption, float2 cell, LightType type, color tint, Action<Light> configure)
     {
         var stand = parent.AddSlot(name);
@@ -4263,10 +4017,9 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         light.LightColor.Value = tint;
         configure(light);
 
-        // Something for the lamp to actually light, or a shadow setting proves nothing.
+        // something for the lamp to light, else the shadow setting shows nothing
         var target = stand.AddSlot("Lit Block");
-        // Under the lamp on the spawn side, which is also where the spot is aimed: a Godot light points
-        // down its own -Z, so the tilt above throws the cone down and toward the visitor.
+        // lights aim along local -Z; place the sample under the cone on the spawn side - xlinka
         target.LocalPosition.Value = new float3(0f, 0.2f, -0.55f);
         var targetMesh = target.AttachComponent<BevelBoxMesh>();
         targetMesh.Size.Value = new float3(0.4f, 0.4f, 0.4f);
@@ -4321,9 +4074,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         plain.OutlineThickness.Value = 0f;
         plain.OutlineColor.Value = new colorHDR(0f, 0f, 0f, 0f);
 
-        // A bright panel behind both, so "readable over what" is answered rather than asserted. Behind
-        // means away from spawn, not local -Z: this area sits behind the spawn point, where local -Z is
-        // the side the viewer stands on, and a raw offset put the wall in front of the words.
+        // bright backdrop. behind = away from spawn not local -Z, area sits behind spawn and local -Z is the viewers side
         var backdrop = stand.AddSlot("Backdrop");
         backdrop.LocalPosition.Value = TowardSpawn(stand, new float3(0f, 1.7f, 0f), -0.08f);
         var backdropMesh = backdrop.AttachComponent<QuadMesh>();
@@ -4338,10 +4089,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         FaceSpawn(backdrop);
     }
 
-    // The same paragraph the canvas panel wraps for itself, next to it, in world text. Every break in it
-    // is typed, because that is the only kind of break a TextRenderer has - it takes a string, a size, a
-    // line spacing and an outline, and nothing in it measures a rect. Standing the two side by side is
-    // how you tell which one you actually want. -xlinka
     private static void CreateWorldParagraph(Slot parent, float2 cell)
     {
         var stand = parent.AddSlot("World Paragraph");
@@ -4378,8 +4125,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         return text;
     }
 
-    // The canvas half: inline tags and a paragraph that wraps itself, neither of which the world-space
-    // renderer does.
+    // canvas half, inline tags and a self-wrapping paragraph, neither of which the world-space renderer does
     private static void CreateCanvasTextPanel(World world, Slot parent, float2 cell)
     {
         var stand = parent.AddSlot("Canvas Text");
@@ -4437,7 +4183,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         builder.NestOut();
     }
 
-    // Local-space step toward spawn, for standing a label clear of the thing it names.
+    // local-space step toward spawn, to stand a label clear of what it names
     private static float3 TowardSpawn(Slot parent, float3 localPosition, float distance)
     {
         var global = parent.LocalPointToGlobal(localPosition);

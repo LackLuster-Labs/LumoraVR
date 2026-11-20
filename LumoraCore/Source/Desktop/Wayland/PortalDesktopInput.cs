@@ -6,12 +6,8 @@ using System.Runtime.Versioning;
 
 namespace Lumora.Core.Desktop;
 
-// Input through the portal's remote desktop: pointer positions per shared monitor, buttons as Linux input
-// codes, wheel detents, and keys as keysyms, which the compositor maps onto its own keyboard layout.
-//
-// Wayland does not tell a program where the pointer is, nor which window has the keyboard, so the
-// pointer cannot be read back, and our own window's focus is what the engine was told by its windowing
-// layer. -xlinka
+// global pointer position and focused-window readback are unavailable on Wayland
+// use the windowing layer only for this application's own focus state - xlinka
 [SupportedOSPlatform("linux")]
 internal sealed class PortalDesktopInput : IDesktopInput
 {
@@ -58,8 +54,7 @@ internal sealed class PortalDesktopInput : IDesktopInput
         return true;
     }
 
-    // Detents only, so steps smaller than one are saved up. Wayland counts down and right as positive;
-    // this interface counts up and right.
+    // detents only, sub-detent steps accumulate. wayland counts down and right as positive, ours counts up and right, ffs
     public bool Wheel(int delta, bool horizontal)
     {
         var session = _backend.Session;

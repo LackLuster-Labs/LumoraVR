@@ -17,31 +17,21 @@ namespace Lumora.Core.Security.Integrity;
 
 public enum IntegrityMode
 {
-    // A stamped build: every managed assembly loaded has to be a file the signed release list names.
+    // stamped build, every loaded managed assembly must be a file in the signed release list
     Release,
-    // A build from the source tree: only known patchers count, since nothing lists what a dev build should hold.
+    // source tree build, only known patchers count since nothing lists what a dev build holds
     Development,
-    // Assemblies that do not sit on disk on their own (Android): only known patchers count.
+    // assemblies that arent files on disk like Android, only known patchers count
     Packaged,
 }
 
-// Whether this game runs the managed code it shipped with. Every assembly loaded into the process is looked at once,
-// the ones there at startup on a worker and every later one as it arrives, plus a sweep every half minute for anything
-// that got past the load event. Native libraries never count: overlays, capture tools, antivirus hooks and the XR
-// runtime load those into every game, and none of them is managed code. Assemblies made in memory by
-// Reflection.Emit count as nothing either, since scripts compiled to IL, serializers and regex all make them; only
-// the code that makes them is judged, and that comes from a file.
-//
-// What it does NOT try: checking machine code at method entries for detours. On this runtime a method's entry is a
-// stub the runtime itself rewrites as code moves between tiers, so a byte check either flags clean games or is easy
-// to slip past, and anything able to detour can patch this check too. Every patcher has to arrive as a managed
-// assembly first, which is what this catches. -xlinka
+// native libraries and Reflection.Emit assemblies are excluded from integrity checks
+// do not compare method-entry bytes: tiered compilation rewrites runtime stubs - xlinka
 public static class GameIntegrity
 {
     private static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ReadyWait = TimeSpan.FromSeconds(20);
 
-    // Libraries that exist to change other code at run time, or to load code nobody shipped.
     private static readonly string[] Patchers =
     {
         "0Harmony", "Harmony", "Lib.Harmony", "MonoMod", "Mono.Cecil", "BepInEx", "MelonLoader", "Doorstop",
@@ -64,17 +54,17 @@ public static class GameIntegrity
     private static int _checked;
     private static Timer? _sweep;
 
-    // Raised once, off the main thread, when the startup look is done.
+    // raised once, off the main thread, when the startup check is done
     public static event Action? Settled;
 
-    // Raised off the main thread whenever a later look finds something new.
+    // raised off the main thread whenever a later check finds something new
     public static event Action? Changed;
 
     public static IntegrityMode Mode { get { Start(); return _mode; } }
 
     public static bool IsReady => ReadyEvent.IsSet;
 
-    // Bumped on every new finding, so callers can tell a verdict they hold from the current one.
+    // bumped on every new finding, so callers can detect a stale verdict
     public static int Revision { get { lock (Gate) return _revision; } }
 
     public static bool IsModified
@@ -86,8 +76,7 @@ public static class GameIntegrity
         }
     }
 
-    // "clean", or "modified <sha-256 of every finding>". Two games with the same changes give the same text, so
-    // they still find each other.
+    // "clean", or "modified <sha-256 of every finding>". same changes give the same text, so those games can join
     public static string Verdict
     {
         get
@@ -103,7 +92,6 @@ public static class GameIntegrity
         }
     }
 
-    // The names behind the verdict for people to read: "0Harmony, LiteNetLib". Empty when clean.
     public static string Describe()
     {
         lock (Gate)
@@ -118,13 +106,12 @@ public static class GameIntegrity
                 return;
             _started = true;
             _mode = PickMode(out var home);
-            // Before the first look, so nothing loaded between the two goes unseen.
+            // hook before the first check so nothing loaded in between gets missed
             AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoad;
             _ = Task.Run(() => FirstLook(home));
         }
     }
 
-    // Blocks until the startup look is done (it normally is long before anyone hosts or joins).
     public static void WaitReady()
     {
         Start();
@@ -208,7 +195,7 @@ public static class GameIntegrity
         var assembly = args.LoadedAssembly;
         if (assembly == null || assembly.IsDynamic)
             return;
-        // Hashing a file has no place on whatever thread happened to load it.
+        // don't hash on whatever thread loaded it, push it to the pool
         ThreadPool.QueueUserWorkItem(_ => Look(assembly, raise: true));
     }
 
@@ -229,7 +216,7 @@ public static class GameIntegrity
 
     private static void Look(Assembly assembly, bool raise)
     {
-        // Loaded before the list was read: the first look's own pass over every assembly comes after, and takes it.
+        // loaded before the list was read, the first check's full pass runs after and covers it
         if (!_listRead)
             return;
         lock (Gate)
@@ -253,8 +240,7 @@ public static class GameIntegrity
             Add(SafeName(assembly), finding, raise && ReadyEvent.IsSet);
     }
 
-    // Null when the assembly is what this build ships, else "name|evidence" where the evidence is the file's hash,
-    // or "image" for one loaded from memory with no file behind it.
+    // null when it's what this build ships, else "name|evidence" with the file hash, or "image" for one loaded from memory
     private static string? Judge(Assembly assembly)
     {
         if (assembly.IsDynamic)
@@ -279,8 +265,8 @@ public static class GameIntegrity
                 ReleaseManifest? manifest;
                 lock (Gate)
                     manifest = _manifest;
-                // Without a usable list the verdict already says so; listing every file on top would only make two
-                // copies of the same build disagree over which assemblies each happened to load first.
+                // no usable list and the verdict already says so. listing files on top would make two copies of one
+                // build differ on assembly load order
                 if (manifest == null)
                     return patcher ? $"{name}|{Evidence(location)}" : null;
                 if (location.Length == 0)
@@ -321,9 +307,8 @@ public static class GameIntegrity
         return false;
     }
 
-    // A file's hash; an image loaded from memory goes by its name alone, since patchers build those at run time with
-    // a fresh module id every launch (two games with the same mod would never match otherwise), and whatever built it
-    // was loaded from a file that is judged by its own hash.
+    // hash assemblies loaded from files. Match generated in-memory modules by name because their IDs
+    // change each run; the file-backed generator is hashed separately - xlinka
     private static string Evidence(string location)
         => (location.Length > 0 ? HashFile(location) : null) ?? "image";
 

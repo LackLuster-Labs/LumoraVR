@@ -9,20 +9,17 @@ using static Lumora.Core.Scripting.ShaderGraphBuilder;
 
 namespace Lumora.Core.Templates;
 
-// The shader gallery's materials, every one of them a shader graph built node by node: what the gallery
-// shows is what the node editor makes, and opening any orb's graph shows how. This half holds the sky and
-// the worlds in it; the effects are in ShaderGalleryEffects. -xlinka
 internal static partial class ShaderGalleryGraphs
 {
     private const double Tau = System.Math.PI * 2.0;
 
-    // How far each triplanar plane is pushed by the side of its axis it faces.
+    // how far each triplanar plane gets pushed by the side of its axis it faces
     private const double PlaneShift = 3.7;
 
     // ---- pieces the round worlds share ----
 
-    // The point of a UV sphere a UV came from, by the sphere mesh's own formula. On a card's flat preview
-    // the same nodes unroll the whole ball into a map, so every card shows the world it is part of.
+    // UV sphere point a UV came from, same formula as the sphere mesh. on a card's flat preview the same nodes unroll
+    // the ball into a map, so every card shows the whole world
     private static string SphereDirection(ShaderGraphBuilder g, string p)
     {
         g.Node(p + "UV", "UV");
@@ -39,7 +36,7 @@ internal static partial class ShaderGalleryGraphs
         return g.Node(p, "CombineXYZ", ("x", p + "X"), ("y", p + "CosCo"), ("z", p + "Z"));
     }
 
-    // How squarely a direction faces each axis, sharpened, the three summing to one.
+    // how squarely a direction faces each axis, sharpened, the three sum to one
     private static string Weights(ShaderGraphBuilder g, string p, string direction)
     {
         g.Node(p + "Abs", "Absolute", "float3", ("value", direction));
@@ -56,8 +53,8 @@ internal static partial class ShaderGalleryGraphs
         Plane(g, p + "Z", parts, "x", "y", "z");
     }
 
-    // One plane's reading, pushed along by the side of the axis it faces, so the two sides of the ball read
-    // different ground instead of mirror images. The side and not the distance: a distance stretches it.
+    // push each plane by the side of the axis it faces so the two sides of the ball read different ground not mirror
+    // images. the side not the distance, a distance stretches it
     private static void Plane(ShaderGraphBuilder g, string id, string parts, string a, string b, string axis)
     {
         g.Unary(id + "Side", "Sign", $"{parts}.{axis}");
@@ -66,7 +63,7 @@ internal static partial class ShaderGalleryGraphs
         g.Pair(id, id + "U", $"{parts}.{b}");
     }
 
-    // A 2D pattern read from the three planes and blended by the weights: no seam, no pinch at the poles.
+    // 2D pattern read from the three planes and blended by the weights, no seam and no pinch at the poles
     private static string Triplanar(ShaderGraphBuilder g, string p, string type, string planes, string weights, string output,
         params (string Port, In Value)[] tune)
     {
@@ -85,9 +82,9 @@ internal static partial class ShaderGalleryGraphs
 
     // ---- the living planet ----
 
-    // Warped continents, biomes by moisture and height, relief in the mountains, ice caps, clouds turning
-    // faster than the ground, an atmosphere, and on the night side cities and aurora. The ground turns
-    // under a sun that stays where the world's light is.
+    // warped continents, biomes by moisture and height, mountain relief, ice caps, clouds faster than the ground,
+    // atmosphere, night side cities and aurora
+    // the ground turns under a sun fixed to the world's light
     public static void Planet(ShaderGraphBuilder g, float3 toSun)
     {
         SphereDirection(g, "dir");
@@ -100,7 +97,7 @@ internal static partial class ShaderGalleryGraphs
         g.Node("d", "SeparateXYZ", ("vector", "ground"));
         Planes(g, "plane", "d");
 
-        // A slow noise pushes the point before the continents read it, so coasts wander.
+        // slow noise pushes the point before the continents read it, so coasts wander
         var warp = Triplanar(g, "warp", "GradientNoise", "plane", "w", "noise", ("scale", 2.4));
         g.Sub("warpC", warp, 0.5);
         g.Float("warpAmt", "Warp", 0.3, 0, 1);
@@ -113,7 +110,7 @@ internal static partial class ShaderGalleryGraphs
         g.Map("heightC", height, 0.3, 0.7, 0, 1);
         g.Unary("heightS", "Saturate", "heightC");
 
-        // The sea: a soft coastline, depth below it, elevation above it.
+        // sea = soft coastline, depth below, elevation above
         g.Float("seaLevel", "Sea Level", 0.55, 0, 1);
         g.Add("coastHi", "seaLevel", 0.012);
         g.Smooth("land", "heightS", "seaLevel", "coastHi");
@@ -125,7 +122,7 @@ internal static partial class ShaderGalleryGraphs
         g.ColorProperty("deep", "Deep Water", 0.01, 0.045, 0.16);
         g.MixColors("ocean", "shallow", "deep", "depthN");
 
-        // Moisture picks desert, grassland or forest; height picks rock and snow; sand at the coast.
+        // moisture picks desert, grassland or forest, height picks rock and snow, sand at the coast
         var moisture = Triplanar(g, "moist", "GradientNoise", "plane", "w", "noise", ("scale", 3.3));
         g.Color("desert", 0.74, 0.58, 0.33);
         g.Color("grass", 0.22, 0.45, 0.13);
@@ -147,7 +144,7 @@ internal static partial class ShaderGalleryGraphs
         g.Smooth("beachAmt", "elevS", 0.0, 0.05);
         g.MixColors("beachy", "sand", "snowy", "beachAmt");
 
-        // Relief: a fine noise shading the land, strongest in the mountains.
+        // relief = fine noise shading the land, strongest in the mountains
         var ridges = Triplanar(g, "ridge", "NoiseTexture", "wPlane", "w", "noise", ("scale", 9.0), ("detail", 4.0), ("roughness", 0.55));
         g.Sub("ridgeC", ridges, 0.5);
         g.Mix("reliefAmt", 0.35, 1.2, "elevS");
@@ -156,7 +153,6 @@ internal static partial class ShaderGalleryGraphs
         g.Node("landLit", "Multiply", "color,color", ("a", "beachy"), ("b", "shade"));
         g.MixColors("terrain", "ocean", "landLit", "land");
 
-        // Ice caps from latitude, their edge roughed up by the moisture noise.
         g.Unary("lat", "Absolute", "d.y");
         g.Sub("jitter", moisture, 0.5);
         g.Mul("jitterS", "jitter", 0.25);
@@ -167,7 +163,6 @@ internal static partial class ShaderGalleryGraphs
         g.Color("iceColor", 0.9, 0.95, 1.0);
         g.MixColors("iced", "terrain", "iceColor", "ice");
 
-        // Clouds turn about the pole on their own clock, with weights of their own so the blend follows them.
         g.Float("cloudSpeed", "Cloud Speed", 0.05, 0, 0.5);
         g.Mul("cloudSpin", "time", "cloudSpeed");
         g.Node("cloudDir", "RotateAboutAxis", ("vector", "dir"), ("radians", "cloudSpin"));
@@ -183,13 +178,13 @@ internal static partial class ShaderGalleryGraphs
         g.Mul("cloudOpacity", "clouds", 0.92);
         g.MixColors("clouded", "iced", "cloudColor", "cloudOpacity");
 
-        // Day and night from the sun's direction, the same one lighting the world.
+        // day and night from the sun direction, the same one lighting the world
         g.Node("sunDir", "VectorProperty", ("name", "Sun Direction"), ("value", Direction(toSun)));
         g.Node("ndotl", "DotProduct", ("a", "dir"), ("b", "sunDir"));
         g.Smooth("dusk", "ndotl", -0.2, 0.12);
         g.Unary("night", "OneMinus", "dusk");
 
-        // Haze toward the rim, and at the very rim a glow that is sunlit, warm at the terminator.
+        // haze toward the rim, and at the very rim a sunlit glow, warm at the terminator
         g.Node("fresnel", "Fresnel", ("power", 2.4));
         g.ColorProperty("atmoColor", "Atmosphere", 0.32, 0.6, 1.0);
         g.Mul("haze", "fresnel", 0.3);
@@ -205,12 +200,11 @@ internal static partial class ShaderGalleryGraphs
         g.Mul("rimLit", "rim", "sunlit");
         g.Node("rimGlow", "Multiply", "color,color", ("a", "skyTint"), ("b", "rimLit"));
 
-        // The night side darker than the world's sky light leaves it, so what glows there reads.
+        // night side darker than the world's sky light leaves it, so the glow there reads
         g.Mix("nightShade", 0.14, 1.0, "dusk");
         g.Node("shaded", "Multiply", "color,color", ("a", "hazed"), ("b", "nightShade"));
 
-        // Cities: points of a fine cell pattern where it is lowland, wet enough to live, not iced over, not
-        // under cloud, and night.
+        // cities = points of a fine cell pattern where its lowland, wet enough, not iced, not under cloud and night
         var cityDistance = Triplanar(g, "city", "Voronoi", "plane", "w", "distance", ("cellDensity", 20.0), ("angleOffset", 3.0));
         g.Smooth("dotsRaw", cityDistance, 0.02, 0.18);
         g.Unary("dots", "OneMinus", "dotsRaw");
@@ -227,7 +221,7 @@ internal static partial class ShaderGalleryGraphs
         g.Mul("cityBright", "lit5", 7.0);
         g.Node("cityGlow", "Multiply", "color,color", ("a", "cityColor"), ("b", "cityBright"));
 
-        // Aurora: a ring round each ice cap on the night side, rippled by the drifting cloud noise.
+        // aurora = a ring round each ice cap on the night side, rippled by the drifting cloud noise
         g.Smooth("auroraLo", "lat", 0.82, 0.87);
         g.Smooth("auroraHi", "lat", 0.91, 0.95);
         g.Unary("auroraIn", "OneMinus", "auroraHi");
@@ -242,7 +236,7 @@ internal static partial class ShaderGalleryGraphs
         g.Node("glow", "Add", "color,color", ("a", "rimGlow"), ("b", "cityGlow"));
         g.Node("glowAll", "Add", "color,color", ("a", "glow"), ("b", "auroraGlow"));
 
-        // The sea glossy, land rough, ice between, cloud matte.
+        // sea glossy, land rough, ice between, cloud matte
         g.Mix("roughTerrain", 0.22, 0.9, "land");
         g.Mix("roughIce", "roughTerrain", 0.4, "ice");
         g.Mix("roughCloud", "roughIce", 0.95, "clouds");
@@ -251,12 +245,12 @@ internal static partial class ShaderGalleryGraphs
             ("surface", "Opaque"), ("lighting", "Lit"), ("cull", "Back"));
     }
 
-    // A shell a little bigger than the planet, glowing where it rises past the planet's edge: brightest
-    // just outside the edge, nothing at the shell's own edge, a little over the disc. Blue by day, red
-    // where the sun is setting, dark at night.
+    // shell a bit bigger than the planet, glowing where it rises past the planets edge. brightest just outside the
+    // edge, nothing at the shells own edge, a little over the disc
+    // blue by day, red at sunset, dark at night
     public static void Atmosphere(ShaderGraphBuilder g, float3 toSun, double shellRatio)
     {
-        // Facing (N.V) the shell has where the planet's edge shows through it.
+        // N.V the shell has where the planet's edge shows through it
         double limb = System.Math.Sqrt(1.0 - 1.0 / (shellRatio * shellRatio));
         g.Node("fresnel", "Fresnel", ("power", 1.0));
         g.Unary("facing", "OneMinus", "fresnel");
@@ -282,7 +276,7 @@ internal static partial class ShaderGalleryGraphs
         g.Into("output", ("baseColor", "glow"), ("surface", "Additive"), ("lighting", "Unlit"), ("cull", "Back"));
     }
 
-    // A moon of dark seas and craters at two sizes: a bowl darkening each middle, a rim the light catches.
+    // dark seas and craters at two sizes, a bowl darkening each middle and a rim that catches the light
     public static void Moon(ShaderGraphBuilder g)
     {
         SphereDirection(g, "dir");
@@ -298,8 +292,8 @@ internal static partial class ShaderGalleryGraphs
         Crater(g, "bigC", big, 0.3);
         Crater(g, "smallC", small, 0.22);
 
-        // Rims bright, bowls dark. Shading by tone rather than a bumped normal: a bump works from how the
-        // height changes between pixels and at this size it comes out in blocks.
+        // rims bright, bowls dark. shaded by tone not a bumped normal, a bump uses the height change between pixels
+        // and at this size it comes out blocky as shit
         g.Sub("bigH", "bigCRim", "bigCBowl");
         g.Sub("smallH", "smallCRim", "smallCBowl");
 
@@ -316,7 +310,7 @@ internal static partial class ShaderGalleryGraphs
             ("surface", "Opaque"), ("lighting", "Lit"), ("cull", "Back"));
     }
 
-    // A crater from a cell distance: a bowl darkening its middle, a rim round its edge.
+    // crater from a cell distance, bowl darkening the middle and a rim round the edge
     private static void Crater(ShaderGraphBuilder g, string p, string distance, double radius)
     {
         g.Smooth(p + "In", distance, radius * 0.15, radius);
@@ -329,9 +323,7 @@ internal static partial class ShaderGalleryGraphs
 
     // ---- the gas giant ----
 
-    // Banded clouds whose edges churn, neighbouring bands sliding against each other, and a great storm the
-    // bands swirl round. The churn is read off the cosine and the sine of the longitude, both continuous all
-    // the way round, so there is no seam where the sphere's UV closes.
+    // use sin/cos of longitude for the storm distortion so it stays continuous across the sphere's UV seam - xlinka
     public static void GasGiant(ShaderGraphBuilder g)
     {
         g.Node("uv", "UV");
@@ -362,7 +354,7 @@ internal static partial class ShaderGalleryGraphs
         g.Float("turbAmt", "Turbulence", 0.045, 0, 0.2);
         g.Mul("turbS", "turb", "turbAmt");
 
-        // The storm: inside it the bands are read from a twirled UV.
+        // storm, inside it the bands read a twirled UV
         g.Node("swirl", "Twirl", ("uv", "uv"), ("center", V2(0.32, 0.62)), ("strength", 40.0));
         g.Node("swirls", "SeparateXYZ", "float2", ("vector", "swirl"));
         g.Node("toSpot", "Subtract", "float2,float2", ("a", "uv"), ("b", V2(0.32, 0.62)));
@@ -372,7 +364,7 @@ internal static partial class ShaderGalleryGraphs
         g.Mix("bandLatRaw", "uvs.y", "swirls.y", "spotIn");
         g.Add("bandLat", "bandLatRaw", "turbS");
 
-        // Three families of bands over each other.
+        // three families of bands layered
         g.Mul("b1Phase", "bandLat", 41.0);
         g.Unary("b1Sin", "Sine", "b1Phase");
         g.Map("b1", "b1Sin", -1, 1, 0, 1);
@@ -399,7 +391,7 @@ internal static partial class ShaderGalleryGraphs
         g.Mul("stormAmt", "stormCore", 0.85);
         g.MixColors("c4", "c3", "storm", "stormAmt");
 
-        // Darker, bluer poles and a pale haze at the edge.
+        // darker bluer poles and a pale haze at the edge
         g.Sub("fromEq", "uvs.y", 0.5);
         g.Unary("fromEqAbs", "Absolute", "fromEq");
         g.Smooth("polar", "fromEqAbs", 0.3, 0.5);
@@ -413,8 +405,6 @@ internal static partial class ShaderGalleryGraphs
         g.Into("output", ("baseColor", "c6"), ("roughness", 0.85), ("surface", "Opaque"), ("lighting", "Lit"), ("cull", "Back"));
     }
 
-    // Rings on a flat disc: ringlets from noise along the radius only, a dark gap, soft edges; see-through
-    // where they thin, and lit by the sun on whichever face it reaches.
     public static void Rings(ShaderGraphBuilder g, double inner)
     {
         g.Node("uv", "UV");
@@ -454,10 +444,6 @@ internal static partial class ShaderGalleryGraphs
 
     // ---- the sky ----
 
-    // The whole sky as one shader on the inside of a dome: night overhead fading to a blue horizon, the
-    // sunset glow and the sun where the world's light comes from, two layers of twinkling stars, a milky
-    // way with dark rifts and nebulae. The dome is turned so its UV poles lie on the horizon and its seam
-    // under the ground; the milky way runs along its equator, over the top of the sky.
     public static void Sky(ShaderGraphBuilder g, float3 toSun)
     {
         g.Node("pos", "Position", ("space", "World"));
@@ -485,7 +471,7 @@ internal static partial class ShaderGalleryGraphs
         g.ColorProperty("sunset", "Sunset", 1.0, 0.46, 0.2);
         g.Node("sunGlow", "Multiply", "color,color", ("a", "sunset"), ("b", "sunLight"));
 
-        // Stars: a fine field and a few bright ones, each twinkling at its own pace.
+        // stars = a fine field plus a few bright ones, each twinkling at its own rate
         g.Node("uv", "UV");
         g.Node("starUV", "TilingAndOffset", ("uv", "uv"), ("tiling", V2(2.0, 1.0)));
         g.Node("stars", "Voronoi", ("uv", "starUV"), ("cellDensity", 150.0), ("angleOffset", 2.0));
@@ -507,7 +493,7 @@ internal static partial class ShaderGalleryGraphs
         g.Mul("brightOn", "brightDot", "brightPick");
         g.Mul("brightS", "brightOn", 3.0);
 
-        // The milky way: a wandering band along the dome's equator, clumped, split by dark rifts.
+        // milky way = a wandering band along the domes equator, clumped and split by dark rifts
         g.Node("uvs", "SeparateXYZ", "float2", ("vector", "uv"));
         g.Node("mwNoise", "NoiseTexture", ("uv", "starUV"), ("scale", 3.0), ("detail", 6.0), ("roughness", 0.6));
         g.Sub("mwWarp", "mwNoise", 0.5);
@@ -525,7 +511,7 @@ internal static partial class ShaderGalleryGraphs
         g.Mul("mwLit", "mwCloud", "noRift");
         g.Pow("mwSoft", "mwLit", 1.6);
 
-        // Haze near the horizon swallows the faint things.
+        // haze near the horizon hides the faint stuff
         g.Smooth("clearSky", "lookParts.y", 0.02, 0.3);
         g.Mul("mwSeen", "mwSoft", "clearSky");
         g.Mul("mwS", "mwSeen", 0.9);

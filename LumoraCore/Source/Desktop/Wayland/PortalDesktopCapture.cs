@@ -9,16 +9,8 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Desktop;
 
-// One shared monitor, as a PipeWire video stream from the compositor. Frames arrive whole, in shared
-// memory, on PipeWire's own thread; only the newest of a burst is looked at, it is compared with the last
-// and only the strips that changed are passed on. The cursor is drawn into the frames by the compositor,
-// so there is no pointer image of its own here.
-//
-// A stream is held only while it is still the one the portal shared: when PipeWire drops, the share ends
-// or a new share brings new streams, it is let go of and the next one picked up.
-//
-// Native callbacks must never throw back into PipeWire, so each one catches everything and turns it into
-// a Problem. -xlinka
+// frames arrive on PipeWire's own thread
+// native callbacks never throw back into PipeWire ffs, catch everything into a Problem -xlinka
 [SupportedOSPlatform("linux")]
 internal sealed unsafe class PortalDesktopCapture : DesktopCapture
 {
@@ -87,7 +79,7 @@ internal sealed unsafe class PortalDesktopCapture : DesktopCapture
         }
     }
 
-    // Still the stream the portal shared for this monitor.
+    // true while this is still the stream the portal shared for this monitor
     private bool StillShared(PortalSession session, PortalSession.Stream shared)
         => ReferenceEquals(_backend.Session, session) && _backend.StreamOf(session, Display) == shared;
 
@@ -127,14 +119,14 @@ internal sealed unsafe class PortalDesktopCapture : DesktopCapture
             PipeWireNative.pw_thread_loop_lock(loop);
             try
             {
-                // The context owns the fd from here, and closes it itself if the connection fails.
+                // the context owns the fd from here, closes it itself if the connect fails
                 core = PipeWireNative.pw_context_connect_fd(context, fd, IntPtr.Zero, 0);
                 if (core == IntPtr.Zero)
                 {
                     SetProblem("PipeWire refused the desktop's connection.");
                     return;
                 }
-                // By serial where the portal gives one: node ids are reused, a serial never is.
+                // by serial when the portal gives one, node ids get reused, serials never do
                 string target = shared.Serial != 0 ? $" target.object={shared.Serial}" : string.Empty;
                 var text = System.Text.Encoding.UTF8.GetBytes("media.type=Video media.category=Capture media.role=Screen" + target + "\0");
                 IntPtr properties;
@@ -200,8 +192,7 @@ internal sealed unsafe class PortalDesktopCapture : DesktopCapture
     private static PortalDesktopCapture? From(IntPtr data)
         => data == IntPtr.Zero ? null : GCHandle.FromIntPtr(data).Target as PortalDesktopCapture;
 
-    // An error, or a connection that fell back to unconnected (PipeWire itself went away, or the shared
-    // node did), ends this stream.
+    // an error or falling back to unconnected, PipeWire or the shared node went away, ends this stream
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnStateChanged(IntPtr data, int old, int state, byte* error)
     {
@@ -226,8 +217,6 @@ internal sealed unsafe class PortalDesktopCapture : DesktopCapture
         }
     }
 
-    // The format is only known once the stream settles on one; buffers are then asked for in memory
-    // this side can read.
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnParamChanged(IntPtr data, uint id, byte* param)
     {
@@ -275,7 +264,7 @@ internal sealed unsafe class PortalDesktopCapture : DesktopCapture
         }
     }
 
-    // Only the newest buffer of whatever is waiting is looked at; the older ones go straight back.
+    // only the newest waiting buffer is read, older ones go straight back
     private void TakeFrame()
     {
         PwBuffer* newest = null, buffer;
@@ -295,8 +284,7 @@ internal sealed unsafe class PortalDesktopCapture : DesktopCapture
             var plane = spa->Datas;
             if (plane->Chunk == null)
                 return;
-            // A buffer the compositor marks empty or corrupted carries no new picture: a failed recording,
-            // or one that only moved the cursor.
+            // empty or corrupted buffer = no new picture, a failed recording or a cursor-only update
             if (plane->Chunk->Size == 0 || (plane->Chunk->Flags & ChunkCorrupted) != 0)
                 return;
             if (plane->Data == null)

@@ -9,22 +9,23 @@ using System.Threading;
 
 namespace Lumora.Core.Desktop;
 
-// One monitor through desktop duplication: Windows hands over the desktop image each time it changes, with
-// the rectangles that changed and the mouse pointer kept apart from the picture, so only those rectangles
-// are copied.
-//
-// Access comes and goes: a sign-in or permission prompt, a resolution change or a full screen game takes
-// the duplication away, and it is simply opened again. -xlinka
 [SupportedOSPlatform("windows")]
 internal sealed unsafe class DxgiDesktopCapture : DesktopCapture
 {
-    // Faster than any panel in a headset needs, and a desktop at 144 Hz must not cost 144 copies a second.
+    // more than a headset panel needs, a 144 Hz desktop must not cost 144 copies a second
     private const int MaxRate = 60;
 
     private sealed class Session : IDisposable
     {
         public IntPtr Device, Context, Duplication, Staging;
+        // the picture, the way the desktop stands. the texture comes the way the monitor scans out, a monitor stood
+        // on its side hands over a 1920x1080 texture for a 1080x1920 desktop
         public int Width, Height;
+        public int TextureWidth, TextureHeight;
+        public uint Rotation;
+        public bool Turned;
+        public uint[] Upright = Array.Empty<uint>();
+        public byte[] Previous = Array.Empty<byte>();
 
         public void Dispose()
         {
@@ -117,8 +118,9 @@ internal sealed unsafe class DxgiDesktopCapture : DesktopCapture
 
             DuplicationDesc desc;
             DxgiNative.GetDuplicationDesc(duplication, &desc);
-            session.Width = (int)desc.Width;
-            session.Height = (int)desc.Height;
+            session.Width = desc.Width > 0 ? (int)desc.Width : Display.Width;
+            session.Height = desc.Height > 0 ? (int)desc.Height : Display.Height;
+            session.Rotation = desc.Rotation;
             Resize(session.Width, session.Height);
             return session;
         }
@@ -148,17 +150,16 @@ internal sealed unsafe class DxgiDesktopCapture : DesktopCapture
 
     private void Pump(Session session, Stopwatch clock, RunFlag run)
     {
-        // The first presented frame is copied whole; after it, only what Windows says changed.
         bool whole = true;
         double last = 0;
         var metadata = new byte[4096];
         var shape = new byte[4096];
-        // Until something on screen is drawn again duplication has no image to give, and a desktop left
-        // alone can go a long while without that, so the picture starts from GDI's reading of it.
+        // duplication has no image till something on screen redraws and an idle desktop can go ages without one, so
+        // seed the picture from GDI, ffs
         if (GdiScreenGrab.Grab(Display.Left, Display.Top, session.Width, session.Height,
             (bits, pitch) => BlitBgra(bits, pitch, 0, 0, session.Width, session.Height)))
             MarkPicture();
-        // Windows says where the pointer is once it moves; until then it sits where the cursor already is.
+        // windows only reports the pointer once it moves, till then it sits at the cursor position
         if (_input.TryGetCursor(out int cursorX, out int cursorY))
         {
             int x = cursorX - Display.Left, y = cursorY - Display.Top;
@@ -185,7 +186,7 @@ internal sealed unsafe class DxgiDesktopCapture : DesktopCapture
                     SetPointer(info.PointerPosition.X, info.PointerPosition.Y, info.PointerVisible != 0);
                 if (info.PointerShapeBufferSize > 0)
                     ReadPointerShape(session, info.PointerShapeBufferSize, ref shape);
-                // A frame Windows did not present carries the pointer and nothing else: its image can be blank.
+                // a frame windows didn't present carries only the pointer, its image can be blank
                 if (info.LastPresentTime != 0 && resource != IntPtr.Zero && CopyFrame(session, resource, info, ref metadata, whole))
                 {
                     whole = false;
@@ -230,8 +231,24 @@ internal sealed unsafe class DxgiDesktopCapture : DesktopCapture
                 return false;
             try
             {
-                foreach (var rect in _rects)
-                    BlitBgra((byte*)mapped.Data, mapped.RowPitch, rect.Left, rect.Top, rect.Right, rect.Bottom);
+                if (session.Turned)
+                {
+                    // the changed rects only said something changed, the whole picture is turned and the strips
+                    // that differ go on
+                    fixed (uint* upright = session.Upright)
+                    {
+                        Turn((byte*)mapped.Data, mapped.RowPitch, upright, session.Width, session.Height, session.Rotation);
+                        PassChangedStrips((byte*)upright, session.Width * 4L, session.Width, session.Height, session.Previous, whole, true);
+                    }
+                }
+                else
+                {
+                    // never a row or a pixel past the texture, whatever size the duplication claimed. reading past
+                    // the mapped texture takes the whole game down
+                    foreach (var rect in _rects)
+                        BlitBgra((byte*)mapped.Data, mapped.RowPitch, rect.Left, rect.Top,
+                            System.Math.Min(rect.Right, session.TextureWidth), System.Math.Min(rect.Bottom, session.TextureHeight));
+                }
             }
             finally
             {
@@ -272,11 +289,56 @@ internal sealed unsafe class DxgiDesktopCapture : DesktopCapture
         if (DxgiNative.CreateTexture2D(session.Device, &desc, &staging) < 0)
             return false;
         session.Staging = staging;
+        session.TextureWidth = (int)source.Width;
+        session.TextureHeight = (int)source.Height;
+
+        // a quarter turn swaps the sides, a half turn keeps them. a texture that fits neither copies as it is, clipped
+        bool sideways = session.Rotation is DxgiNative.Rotate90 or DxgiNative.Rotate270;
+        session.Turned = session.Rotation is DxgiNative.Rotate90 or DxgiNative.Rotate180 or DxgiNative.Rotate270
+            && session.TextureWidth == (sideways ? session.Height : session.Width)
+            && session.TextureHeight == (sideways ? session.Width : session.Height);
+        if (session.Turned)
+        {
+            session.Upright = new uint[session.Width * session.Height];
+            session.Previous = new byte[session.Width * session.Height * 4];
+        }
         return true;
     }
 
-    // Moved and dirty rectangles alike: the image in hand already has the move applied, so a moved region
-    // is simply one more place to copy from.
+    // the texture turned the way the desktop stands, into a packed width x height picture. 90 is a clockwise
+    // quarter turn of the texture: its top-left lands top-right. tiles keep the column walks in cache
+    private static void Turn(byte* source, long pitch, uint* target, int width, int height, uint rotation)
+    {
+        const int Tile = 32;
+        long step = rotation switch
+        {
+            DxgiNative.Rotate90 => -pitch,
+            DxgiNative.Rotate180 => -4,
+            _ => pitch,
+        };
+        for (int top = 0; top < height; top += Tile)
+        {
+            int bottom = System.Math.Min(height, top + Tile);
+            for (int left = 0; left < width; left += Tile)
+            {
+                int right = System.Math.Min(width, left + Tile);
+                for (int y = top; y < bottom; y++)
+                {
+                    byte* from = rotation switch
+                    {
+                        DxgiNative.Rotate90 => source + (width - 1 - left) * pitch + y * 4L,
+                        DxgiNative.Rotate180 => source + (height - 1 - y) * pitch + (width - 1 - left) * 4L,
+                        _ => source + left * pitch + (height - 1 - y) * 4L,
+                    };
+                    uint* to = target + (long)y * width;
+                    for (int x = left; x < right; x++, from += step)
+                        to[x] = *(uint*)from;
+                }
+            }
+        }
+    }
+
+    // moved and dirty rects alike, the image already has the move applied, a moved region is one more place to copy from
     private void CollectChanges(Session session, uint total, ref byte[] metadata)
     {
         if (total == 0)
@@ -302,11 +364,8 @@ internal sealed unsafe class DxgiDesktopCapture : DesktopCapture
     }
 
     // THE POINTER
-    //
-    // Three shapes: full colour with alpha, a colour image whose alpha says "invert the screen here", and
-    // the old two-bit-plane monochrome. Inverting what is underneath is not something a picture laid over
-    // another picture can do, so inverted pixels are drawn white with a dark rim: the text beam then shows
-    // on a dark editor and a white page alike.
+    // three shapes, full colour with alpha, colour with an invert-screen alpha, two-bit-plane monochrome. overlays
+    // cant invert whats beneath so inverted pixels draw white with a dark rim, text beam shows on dark and white
 
     private const uint PointerBlack = 0xFF000000u;
     private const uint PointerWhite = 0xFFFFFFFFu;
@@ -389,8 +448,7 @@ internal sealed unsafe class DxgiDesktopCapture : DesktopCapture
 
     // THE DISPLAYS
 
-    // Every monitor attached to the desktop, the main one first, then left to right. Windows keeps the
-    // main monitor's top-left at the origin of the virtual desktop.
+    // main monitor first, then left to right. windows keeps the main monitor's top-left at the virtual desktop origin
     public static IReadOnlyList<DesktopDisplay> Displays()
     {
         var found = new List<DesktopDisplay>();

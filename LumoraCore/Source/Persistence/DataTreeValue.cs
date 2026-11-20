@@ -6,8 +6,7 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Persistence;
 
-// URLs are stored with a leading '@' so asset references can be found when bundling a save;
-// raw strings that happen to start with '@' are escaped to '@@'.
+// URLs store with a leading '@' so asset refs can be found when bundling a save, raw strings starting with '@' escape to '@@'
 public sealed class DataTreeValue : DataTreeNode
 {
     public override DataTreeNodeType NodeType => DataTreeNodeType.Value;
@@ -24,10 +23,10 @@ public sealed class DataTreeValue : DataTreeNode
 
     public DataTreeValue(string? value) => Value = PreprocessString(value);
 
-    // As written, never ToString: that lowercases the host, and a local:// machine id is case-sensitive.
+    // OriginalString never ToString, that lowercases the bloody host and a local:// machine id is case-sensitive
     public DataTreeValue(Uri? url) => Value = url == null ? null : "@" + url.OriginalString;
 
-    // Skips the '@' escaping: a leading '@' then reads back as a URL.
+    // skips '@' escaping, a leading '@' then reads back as a URL
     public static DataTreeValue RawString(string? value) => new() { Value = value };
 
     public static DataTreeValue FromEnum<E>(E value) where E : struct, Enum => new(value.ToString());
@@ -43,7 +42,7 @@ public sealed class DataTreeValue : DataTreeNode
         {
             if (Value is not string text)
                 return default!;
-            // De-escape a leading '@@' back to '@'; reject genuine URLs.
+            // '@@' de-escapes to '@', real URLs are rejected
             if (text.Length > 1 && text[0] == '@')
             {
                 if (text[1] == '@')

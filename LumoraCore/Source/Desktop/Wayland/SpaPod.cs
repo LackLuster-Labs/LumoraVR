@@ -6,9 +6,9 @@ using System.IO;
 
 namespace Lumora.Core.Desktop;
 
-// The few SPA pods a video consumer sends and reads. A pod is a size and a type, then the body padded to
-// eight bytes; an object is its type and id, then key/flags/pod properties; a choice is its kind and one
-// child header, then the child bodies back to back. -xlinka
+// SPA pods a video consumer sends and reads
+// pod: size, type, body padded to 8 bytes. object: type, id, then key/flags/pod properties
+// choice: kind, one child header, then the child bodies back to back -xlinka
 internal static class SpaPod
 {
     private const uint TypeId = 3, TypeInt = 4, TypeRectangle = 10, TypeFraction = 11, TypeObject = 15, TypeChoice = 19;
@@ -24,8 +24,8 @@ internal static class SpaPod
 
     public const uint VideoRgbx = 7, VideoBgrx = 8, VideoRgba = 11, VideoBgra = 12;
 
-    // Raw video in the four 32-bit layouts that need at most a channel swap, any size, any rate. No
-    // modifier is offered, which is what keeps a compositor on shared-memory buffers instead of GPU ones.
+    // raw video in the four 32-bit layouts that need at most a channel swap, any size, any rate
+    // no modifier offered, that keeps the compositor on shared-memory buffers, not GPU ones
     public static byte[] VideoFormats() => Object(ObjectFormat, ParamEnumFormat, w =>
     {
         Property(w, FormatMediaType, TypeId, 4, b => b.Write(MediaVideo));
@@ -35,11 +35,11 @@ internal static class SpaPod
         Choice(w, FormatVideoFramerate, ChoiceRange, TypeFraction, 8, new uint[] { 60, 1, 0, 1, 1000, 1 });
     });
 
-    // Buffers in memory this side can read, not GPU buffers it cannot.
+    // memory buffers we can read, not GPU buffers
     public static byte[] MemoryBuffers() => Object(ObjectBuffers, ParamBuffers, w =>
         Choice(w, BuffersDataType, ChoiceFlags, TypeInt, 4, new uint[] { (1u << (int)DataMemPtr) | (1u << (int)DataMemFd) }));
 
-    // The fixed format a stream settled on: video layout and size.
+    // fixed format the stream settled on, video layout and size
     public static unsafe bool TryReadFormat(byte* pod, out uint format, out int width, out int height)
     {
         format = 0;
@@ -57,7 +57,7 @@ internal static class SpaPod
             uint valueSize = *(uint*)(at + 8), valueType = *(uint*)(at + 12);
             byte* body = at + 16;
             byte* next = body + ((valueSize + 7) & ~7u);
-            // A fixed value can still arrive dressed as a choice; its first entry is the value.
+            // a fixed value can still come as a choice, its first entry is the value
             if (valueType == TypeChoice && valueSize >= 16)
             {
                 valueType = *(uint*)(body + 12);

@@ -3,8 +3,7 @@
 
 namespace Lumora.Core.Media;
 
-// What a decoder can say about itself at a glance, for the player's stats readout. Plain numbers,
-// read once a poll from the world thread, so nothing here reaches into a decoder thread. -xlinka
+// read once a poll from the world thread, nothing here reaches into a decoder thread -xlinka
 public struct VideoStats
 {
     public long VideoFrames;
@@ -13,7 +12,7 @@ public struct VideoStats
     public long AudioBlocksLate;
     public int AudioQueued;
     public double AudioLeadSeconds;
-    // Where the decoder believes it is, or a negative number before it has said anything.
+    // negative before the first report
     public double DecoderSeconds;
     public double WantedSeconds;
     public string? State;

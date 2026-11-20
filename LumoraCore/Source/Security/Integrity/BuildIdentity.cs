@@ -8,12 +8,8 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Security.Integrity;
 
-// Who this game is to other games: the release it was stamped as ("dev" for anything built from the source tree),
-// the synced-component schema, and whether its managed code is what that release shipped. Two games join each other
-// only when all three agree, so a modified game plays with games that carry the very same changes and nobody else.
-// The same release on Windows and Linux agrees: the schema comes from the source and the verdict only says clean.
-// Every game reports its own identity, so this keeps casual changes apart; it proves nothing about a game that has
-// patched this class too. -xlinka
+// join identity combines release, component schema and managed-code state and matches across platforms.
+// this is self-reported compatibility data, not proof against a modified client - xlinka
 public static class BuildIdentity
 {
     private const string Label = "lumora-build/1";
@@ -28,7 +24,7 @@ public static class BuildIdentity
 
     public static string Release => IsRelease ? BuildInfo.Version : DevRelease;
 
-    // Lower hex SHA-256. Waits for the startup check the first time.
+    // lower hex SHA-256, blocks on the startup check the first time
     public static string Hash
     {
         get
@@ -49,7 +45,7 @@ public static class BuildIdentity
 
     public static bool IsModified => GameIntegrity.IsModified;
 
-    // Without waiting: false until the startup check has finished.
+    // non-blocking, false until the startup check is done
     public static bool TryGetHash(out string hash)
     {
         if (!GameIntegrity.IsReady)
@@ -61,7 +57,6 @@ public static class BuildIdentity
         return true;
     }
 
-    // The first twelve hex digits, for logs.
     public static string Short(string? hash)
         => string.IsNullOrEmpty(hash) ? "none" : hash.Length > 12 ? hash.Substring(0, 12) : hash;
 

@@ -7,16 +7,8 @@ using System.Reflection;
 
 namespace Lumora.Core.Persistence;
 
-// Stamps a serialization version onto a worker type. A save records the version of every stamped type
-// it wrote, and the loader hands that number back through LoadControl.GetTypeVersion so the type's own
-// Load can branch on which shape it is reading.
-//
-// Bump it when the MEANING of existing member data changes and the type has to reinterpret it. Adding
-// or removing a member needs no bump: Worker.Load already tolerates both (an absent key keeps the
-// constructed default, an unknown key is ignored).
-//
-// Unstamped types cost nothing anywhere - no attribute, no version key in the file, GetTypeVersion
-// answers 0. -xlinka
+// bump when the MEANING of existing member data changes
+// adding or removing a member needs no bump, Worker.Load tolerates both. unstamped types read as 0 -xlinka
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
 public sealed class SaveTypeVersionAttribute : Attribute
 {
@@ -32,8 +24,6 @@ public sealed class SaveTypeVersionAttribute : Attribute
 
 public static class TypeVersioning
 {
-    // Attribute lookups are reflection, and the save walk hits every worker in the world, so the answer
-    // is memoised per type. Almost every entry is 0.
     private static readonly ConcurrentDictionary<Type, int> _versions = new();
 
     public static int GetDeclaredVersion(Type type)

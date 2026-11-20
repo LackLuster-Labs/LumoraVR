@@ -5,7 +5,6 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Core.Security;
 
-// Every word Avatar Protection shows, in one place so the keys and the English behind them stay together.
 public static class ProtectionLocale
 {
     public static LocaleText By(string owner) => LocaleText.Keyed("Protection.By", "Protected by {0}", owner);
@@ -15,6 +14,10 @@ public static class ProtectionLocale
 
     public static readonly LocaleText RefusedText = LocaleText.Keyed("Protection.Refused.Text",
         "Only its owner can save, wear, copy, export or look inside it.");
+    public static readonly LocaleText PartsStay = LocaleText.Keyed("Protection.PartsStay",
+        "You can change its parts, but they stay in it.");
+    public static LocaleText CarriesParts(string owner) => LocaleText.Keyed("Protection.CarriesParts",
+        "It uses parts of something {0} protected, and only they can save those.", owner);
     public static readonly LocaleText BrokenTitle = LocaleText.Keyed("Protection.Broken.Title", "Avatar Protection broken");
     public static readonly LocaleText BrokenText = LocaleText.Keyed("Protection.Broken.Text",
         "Its Avatar Protection doesn't check out, so nobody can take, wear or open it.");
@@ -33,6 +36,9 @@ public static class ProtectionLocale
         "It is an ordinary object again.");
     public static readonly LocaleText FailedTitle = LocaleText.Keyed("Protection.Failed.Title", "Couldn't add Avatar Protection");
     public static readonly LocaleText FailedSignIn = LocaleText.Keyed("Protection.Failed.SignIn", "Sign in to use Avatar Protection.");
+    public static readonly LocaleText StudioSignedOutTitle = LocaleText.Keyed("Protection.Studio.SignedOut.Title", "Avatar Protection is off");
+    public static readonly LocaleText StudioSignedOutText = LocaleText.Keyed("Protection.Studio.SignedOut.Text",
+        "You're signed out, so avatars you make here won't be protected: anyone could wear or save them. Sign in first.");
     public static readonly LocaleText FailedNotYours = LocaleText.Keyed("Protection.Failed.NotYours",
         "Only something you brought into this world can get Avatar Protection.");
     public static readonly LocaleText FailedAlready = LocaleText.Keyed("Protection.Failed.Already", "It has Avatar Protection already.");
@@ -70,7 +76,7 @@ public static class ProtectionLocale
     public static readonly LocaleText RuleExport = LocaleText.Keyed("Protection.Rule.Export", "export");
     public static readonly LocaleText RuleInspect = LocaleText.Keyed("Protection.Rule.Inspect", "inspect");
     public static LocaleText InspectorHidden(string owner) => LocaleText.Keyed("Protection.Inspector.Hidden",
-        "Protected by {0}. Only its owner can look inside.", owner);
+        "Protected by {0}. Only they and people they let edit them can look inside.", owner);
 
     public static readonly LocaleText StudioToggle = LocaleText.Keyed("Protection.Studio.Toggle", "Avatar Protection");
 }

@@ -19,6 +19,7 @@ namespace Lumora.Core.Logging
         private static string? _logFile;
         private static bool _fileResolved;
         private static readonly object _fileLock = new();
+        private static readonly object _flushLock = new();
         private static readonly DateTime _started = DateTime.UtcNow;
         private static readonly ConcurrentQueue<string> _logQueue = new();
         private static readonly AutoResetEvent _logEvent = new(false);
@@ -27,37 +28,41 @@ namespace Lumora.Core.Logging
         public static event GameEngineLogProxy? LogToGameEngine;
         static Logger()
         {
+            AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
             Task.Run(() => ProcessLogQueue(_cancellationTokenSource.Token));
+        }
+
+        // an uncaught throw ends the process when this returns, before the flush thread's next pass
+        private static void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
+        {
+            var thread = Thread.CurrentThread;
+            string name = string.IsNullOrEmpty(thread.Name) ? thread.ManagedThreadId.ToString() : thread.Name;
+            _logQueue.Enqueue($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{LogLevel.ERROR}] FATAL: unhandled exception on thread '{name}': {e.ExceptionObject}");
+            FlushLogQueue();
         }
 
         public static event Action<LogLevel, string, string> OnLogWritten = null!;
 
-        // This session's file, inside the one data folder. Resolved on the first flush rather than in
-        // the static constructor, so the folder the bootstrap pins is the one that wins even when
-        // something logs before the bootstrap has run. -xlinka
+        // this session's file in the data folder. resolved on the first flush, not the static ctor
+        // so the folder the bootstrap pins wins even when something logs before the bootstrap ran -xlinka
         public static string LogFile
         {
             get { lock (_fileLock) { ResolveFile(); return _logFile ?? string.Empty; } }
         }
         public static string LogDirectory => Persistence.PathResolver.LogsPath;
 
-        // Flip to true when actively diagnosing - Debug calls are firehose and choke
-        // the console/file otherwise. Several call sites also read this to skip building expensive
-        // diagnostic strings at all, so it stays a plain bool. - xlinka
+        // on only while diagnosing, debug calls are a firehose and choke the console/file
+        // call sites read it to skip building expensive diagnostic strings, keep it a plain bool -xlinka
         public static bool EnableDebug
         {
             get => MinimumLevel == LogLevel.DEBUG;
             set => MinimumLevel = value ? LogLevel.DEBUG : LogLevel.LOG;
         }
 
-        // The floor. Anything below it is dropped before it costs a timestamp, a formatted string, a
-        // queue entry or a GD.Print. Default LOG, so DEBUG stays off; set LUMORA_LOG_LEVEL to
-        // DEBUG/LOG/WARN/ERROR to move it without a rebuild - WARN is the one to use when you want a
-        // session log you can actually read. -xlinka
+        // LUMORA_LOG_LEVEL, DEBUG/LOG/WARN/ERROR, moves the floor without a rebuild. default LOG -xlinka
         public static LogLevel MinimumLevel { get; set; } = ReadLevelFromEnvironment();
 
-        // The enum is ordered by age, not by severity (DEBUG was added last), so rank it explicitly
-        // rather than comparing the underlying values.
+        // enum is ordered by age not severity, DEBUG came last, rank explicitly, never compare the raw values
         private static int Severity(LogLevel level) => level switch
         {
             LogLevel.DEBUG => 0,
@@ -80,12 +85,9 @@ namespace Lumora.Core.Logging
             };
         }
 
-        // REPEAT SUPPRESSION. A line that fires every frame is not information, it is a denial of
-        // service on the log: the file balloons (one warning per second per hand left a 292 MB engine
-        // log behind, every line of it a stack trace), the console window chokes, and the one line that
-        // matters is buried. The same text more than RepeatThreshold times inside RepeatWindow is
-        // dropped until the window lapses, then one summary says how many went. Keyed on the exact
-        // text, so two hands alternating the same complaint count as two spammers, not none. -xlinka
+        // REPEAT SUPPRESSION
+        // same exact text over RepeatThreshold inside RepeatWindow is dropped until the window lapses, then one
+        // summary -xlinka
         private const int RepeatThreshold = 5;
         private static readonly TimeSpan RepeatWindow = TimeSpan.FromSeconds(10);
         private const int RepeatTableCap = 512;
@@ -142,8 +144,7 @@ namespace Lumora.Core.Logging
         private static string Summary(string message, RepeatEntry entry, DateTime now)
             => $"{message} (repeated {entry.Dropped} more times in the last {(now - entry.WindowStart).TotalSeconds:F0}s, dropped)";
 
-        // Entries whose window lapsed with drops still owed get their summary here, so a spammer that
-        // simply stops still leaves a count behind. Runs on the flush thread.
+        // runs on the flush thread
         private static void SweepRepeats()
         {
             DateTime now = DateTime.Now;
@@ -184,10 +185,8 @@ namespace Lumora.Core.Logging
                 _repeats.Clear();
         }
 
-        // The game engine's console prints on the logger's own thread. A print there flushes stdout every line
-        // in a debug build, and a burst of lines in a load cost the frame that logged them. A warning or an
-        // error still prints on the caller's thread, after everything queued ahead of it, so the console keeps
-        // its order and the line before a crash is not left sitting in a queue. -xlinka
+        // console prints on the loggers thread, a print flushes stdout every line in a debug build
+        // warn and error print on the callers thread after the queue, order holds, the line before a crash isnt stuck -xlinka
         private static readonly ConcurrentQueue<(LogLevel Level, string Message)> _engineQueue = new();
         private static readonly object _engineLock = new();
 
@@ -216,7 +215,7 @@ namespace Lumora.Core.Logging
             OnLogWritten?.Invoke(level, timestamp, message);
         }
 
-        // Under _engineLock.
+        // caller holds _engineLock
         private static void DrainEngineQueue()
         {
             var engine = LogToGameEngine;
@@ -224,7 +223,7 @@ namespace Lumora.Core.Logging
                 engine?.Invoke(line.Level, line.Message);
         }
 
-        // Prints whatever is still queued for the game engine's console, on this thread.
+        // prints what's still queued for the engine console, on the calling thread
         public static void FlushToGameEngine()
         {
             lock (_engineLock)
@@ -237,12 +236,12 @@ namespace Lumora.Core.Logging
             {
                 try
                 {
-                    _logEvent.WaitOne(TimeSpan.FromSeconds(10)); // Wait for either a timeout or a new log entry
+                    _logEvent.WaitOne(TimeSpan.FromSeconds(10));
                     FlushToGameEngine();
                     SweepRepeats();
-                    // The bootstrap pins the data folder within the first frames. Until it has, hold the
-                    // queue rather than commit the file to the fallback folder; after a few seconds
-                    // assume there is no bootstrap (a test, a tool) and write where the default says.
+                    // bootstrap pins the data folder within the first frames, hold the queue till then not the
+                    // fallback folder
+                    // after a few seconds assume no bootstrap is coming and write to the default
                     if (!Persistence.PathResolver.IsInitialized && DateTime.UtcNow - _started < TimeSpan.FromSeconds(3))
                         continue;
                     FlushLogQueue();
@@ -271,10 +270,13 @@ namespace Lumora.Core.Logging
 
             try
             {
-                using var writer = new StreamWriter(file, append: true);
-                while (_logQueue.TryDequeue(out var logEntry))
+                lock (_flushLock)
                 {
-                    writer.WriteLine(logEntry);
+                    using var writer = new StreamWriter(file, append: true);
+                    while (_logQueue.TryDequeue(out var logEntry))
+                    {
+                        writer.WriteLine(logEntry);
+                    }
                 }
             }
             catch (IOException ex)
@@ -301,11 +303,13 @@ namespace Lumora.Core.Logging
                     Directory.CreateDirectory(directory);
                     _logFile = Path.Combine(directory, $"lumora_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.log");
                     PruneOldLogs(directory);
+                    string current = _logFile;
+                    Task.Run(() => PreviousRun.Report(directory, current));
                     return;
                 }
                 catch
                 {
-                    // Try the next candidate. Logging must never block startup.
+                    // next candidate, logging must never block startup
                 }
             }
             _logFile = null;
@@ -317,7 +321,6 @@ namespace Lumora.Core.Logging
             yield return Path.Combine(Path.GetTempPath(), Persistence.PathResolver.FolderName, "logs");
         }
 
-        // Sessions are cheap to start and nobody deletes logs by hand: keep the newest few.
         private static void PruneOldLogs(string directory)
         {
             try
@@ -338,12 +341,41 @@ namespace Lumora.Core.Logging
         {
             _cancellationTokenSource.Cancel();
             SweepRepeats();
-            FlushLogQueue(); // Ensure any remaining logs are written
+            Emit(LogLevel.LOG, DateTime.Now, PreviousRun.CleanExitLine);
+            FlushLogQueue();
         }
 
         public static void Log(string message)
         {
             WriteLog(LogLevel.LOG, message);
+        }
+
+        // skips the repeat filter, a script Log node promises every line, warned past ten a second instead
+        // the filter stays on the engines own lines
+        public static void LogEveryLine(string message)
+        {
+            if (Severity(LogLevel.LOG) < Severity(MinimumLevel))
+                return;
+            Emit(LogLevel.LOG, DateTime.Now, message);
+        }
+
+        private const int OnceTableCap = 4096;
+        private static readonly HashSet<string> _once = new();
+
+        // one line per key per run, for things that repeat per copy. debug runs still log every one
+        public static void LogOnce(string key, string message)
+        {
+            lock (_once)
+            {
+                if (_once.Count >= OnceTableCap)
+                    _once.Clear();
+                if (!_once.Add(key))
+                {
+                    Debug(message);
+                    return;
+                }
+            }
+            Log(message);
         }
         public static void Warn(string message)
         {
@@ -358,9 +390,6 @@ namespace Lumora.Core.Logging
             WriteLog(LogLevel.DEBUG, message);
         }
 
-        // An interpolated debug line is only put together when debug lines are kept. Hundreds of them sit on
-        // paths that run every frame (every material update wrote two), and each built its string just to
-        // have it dropped at the floor. -xlinka
         public static void Debug(ref DebugMessage message)
         {
             if (message.Enabled)

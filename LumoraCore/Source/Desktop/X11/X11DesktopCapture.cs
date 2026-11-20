@@ -8,12 +8,6 @@ using System.Threading;
 
 namespace Lumora.Core.Desktop;
 
-// One monitor of an X screen. X has no "here is what changed" feed with the pixels attached, so the
-// monitor is read whole through shared memory, but only when DAMAGE says something was drawn, and only the
-// strips whose rows really differ from the last reading are passed on. A still desktop costs an event
-// check and a pointer query a tick.
-//
-// The cursor is not in the picture X hands over; XFixes gives its image and hotspot. -xlinka
 [SupportedOSPlatform("linux")]
 internal sealed unsafe class X11DesktopCapture : DesktopCapture
 {
@@ -76,8 +70,7 @@ internal sealed unsafe class X11DesktopCapture : DesktopCapture
             damage = X11Native.XDamageCreate(x, root, X11Native.DamageReportNonEmpty);
             damageEvent = damageBase;
         }
-        // The cursor's picture is fetched when X says it changed, not every tick; where it is, is asked
-        // every tick, since nothing says that.
+        // cursor image fetched only on X change event. position polled every tick, X sends fuck all for it
         int cursorEvent = -1, fixesBase = 0;
         bool cursors = X11Native.Has(X11Native.Xfixes) && X11Native.XFixesQueryExtension(x, out fixesBase, out _) != 0;
         if (cursors)
@@ -107,7 +100,7 @@ internal sealed unsafe class X11DesktopCapture : DesktopCapture
 
                 if (drawn || damage == 0)
                 {
-                    // Cleared before the read, so drawing that lands during it is heard next tick.
+                    // cleared before the read so drawing during it shows up next tick
                     if (damage != 0)
                         X11Native.XDamageSubtract(x, damage, 0, 0);
                     drawn = false;
@@ -172,7 +165,7 @@ internal sealed unsafe class X11DesktopCapture : DesktopCapture
         SetPointer(px - hotX - Display.Left, py - hotY - Display.Top, cursors && Display.Contains(px, py));
     }
 
-    // X11 cursors are premultiplied ARGB, one pixel per unsigned long. The panel blends straight alpha.
+    // X11 cursors are premultiplied ARGB, one pixel per unsigned long. the panel blends straight alpha
     private void ReadCursorImage(IntPtr x, ref int hotX, ref int hotY)
     {
         var cursor = X11Native.XFixesGetCursorImage(x);
@@ -210,8 +203,6 @@ internal sealed unsafe class X11DesktopCapture : DesktopCapture
         }
     }
 
-    // Reads a rectangle of the root window: into shared memory where the server offers it, otherwise
-    // through the wire one XGetImage at a time.
     private sealed class ScreenReader : IDisposable
     {
         private readonly IntPtr _x;
@@ -254,8 +245,7 @@ internal sealed unsafe class X11DesktopCapture : DesktopCapture
                 {
                     X11Native.XShmAttach(_x, segment);
                     X11Native.XSync(_x, 0);
-                    // Marked for removal now, so the segment goes with the last process to detach even
-                    // if this one dies without saying goodbye.
+                    // marked for removal here so the segment goes with the last detach even if this process dies
                     X11Native.shmctl(segment->Id, X11Native.IpcRemove, IntPtr.Zero);
                     if (X11Native.ErrorCount(_x) == errors)
                     {
@@ -277,7 +267,7 @@ internal sealed unsafe class X11DesktopCapture : DesktopCapture
 
         public XImage* Read(nuint root, int left, int top)
         {
-            // XShmGetImage waits for its own reply and says 0 when that reply is an error.
+            // XShmGetImage waits for its own reply and returns 0 when that reply is an error
             if (_shared != null)
                 return X11Native.XShmGetImage(_x, root, _shared, left, top, nuint.MaxValue) != 0 ? _shared : null;
             return X11Native.XGetImage(_x, root, left, top, (uint)_width, (uint)_height, nuint.MaxValue, X11Native.ZPixmap);

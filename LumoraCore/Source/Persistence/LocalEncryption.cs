@@ -9,12 +9,11 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Persistence;
 
-// Saved worlds, inventory items and the records store, encrypted at rest with AES-256-GCM: an edited file fails
-// to decrypt instead of loading altered data. One random master key encrypts the blobs, and Sealer holds that
-// key at rest: bound to this machine and account by default, in the OS keystore once the platform layer sets one.
+// AES-256-GCM authenticates stored blobs so edited ciphertext fails to decrypt
+// seal the random master key using machine and OS-account identity by default, or the configured platform keystore - xlinka
 public static class LocalEncryption
 {
-    // "LVE1" magic so loaders can accept both encrypted and plain (legacy / local-home) blobs.
+    // "LVE1" magic so loaders take both encrypted and plain legacy / local-home blobs
     private static readonly byte[] Magic = { (byte)'L', (byte)'V', (byte)'E', (byte)'1' };
     private const int NonceLen = 12;
     private const int TagLen = 16;
@@ -49,7 +48,7 @@ public static class LocalEncryption
         return output;
     }
 
-    // A plain blob passes through unchanged; an edited one throws.
+    // plain blob passes through, an edited one throws
     public static byte[] Decrypt(byte[] data)
     {
         if (!IsEncrypted(data))
@@ -70,8 +69,8 @@ public static class LocalEncryption
         return plain;
     }
 
-    // Cache files are sealed by LumoraNexus, which sits below this assembly; it gets its keys derived from this
-    // master. Idempotent, called by whatever touches the caches first. -xlinka
+    // LumoraNexus seals the cache files and sits below this assembly, it gets keys derived from this master
+    // idempotent, called by whatever touches the caches first -xlinka
     public static void WireSealedStorage() => Lumora.Nexus.Storage.SealedKeys.Source ??= MasterKey;
 
     private static byte[] MasterKey()
@@ -83,31 +82,49 @@ public static class LocalEncryption
     private static byte[] LoadOrCreateMasterKey()
     {
         var path = KeyPath();
+        string? failure = null;
         try
         {
-            if (File.Exists(path))
-                return Sealer.Unseal(File.ReadAllBytes(path));
+            // every sealed file hangs off this key, a vault.key half written by a crash falls back to the kept copy
+            byte[]? opened = null;
+            DurableFile.Read(path, bytes =>
+            {
+                try
+                {
+                    opened = Sealer.Unseal(bytes);
+                    return opened is { Length: KeyLen };
+                }
+                catch (Exception ex)
+                {
+                    failure = ex.Message;
+                    return false;
+                }
+            });
+            if (opened is { Length: KeyLen })
+                return opened;
         }
         catch (Exception ex)
         {
-            // A vault.key that won't unseal (different machine/user, corruption) is unrecoverable for
-            // existing encrypted blobs; regenerate so new saves work rather than hard-failing.
-            LumoraLogger.Warn($"LocalEncryption: could not unseal master key ({ex.Message}); regenerating.");
+            failure = ex.Message;
+        }
+        if (DurableFile.Exists(path))
+        {
+            // a vault.key that wont unseal, other machine/user or corruption, cant recover the old blobs anyway
+            // so regenerate and new saves work
+            LumoraLogger.Warn($"LocalEncryption: could not unseal master key ({failure ?? "wrong length"}); regenerating.");
         }
 
         var master = RandomNumberGenerator.GetBytes(KeyLen);
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllBytes(path, Sealer.Seal(master));
+            DurableFile.Write(path, Sealer.Seal(master));
             if (OperatingSystem.IsWindows())
             {
                 try { File.SetAttributes(path, FileAttributes.Hidden); } catch { /* best effort */ }
             }
             else
             {
-                // Owner read/write only - keep it out of reach of other users (and lean on the per-app
-                // sandbox on Android).
+                // owner read/write only, other users cant touch it. Android leans on the per-app sandbox
                 try { File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { /* best effort */ }
             }
         }
@@ -128,8 +145,8 @@ public interface ISecretSealer
     byte[] Unseal(byte[] sealed_);
 }
 
-// Wraps the secret with a PBKDF2-SHA256 key from this machine and account plus a per-install salt: a copied
-// vault.key won't open anywhere else, but anything running as this user can work the key out again.
+// PBKDF2-SHA256 key from this machine and account plus a per-install salt
+// a copied vault.key wont open elsewhere but anything running as this user can rederive it
 public sealed class DerivedKeySealer : ISecretSealer
 {
     private const int SaltLen = 16;
