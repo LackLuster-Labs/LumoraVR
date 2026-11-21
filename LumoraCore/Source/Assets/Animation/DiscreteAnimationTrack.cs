@@ -6,12 +6,6 @@ using System.IO;
 
 namespace Lumora.Core.Assets.Animation;
 
-// Stepped track: a key holds its value until the next one. For values with no midpoint - a bool
-// toggling, an enum ordinal, a string swapping - and for sparse data where blending would invent
-// frames that were never authored.
-//
-// It is not just "a curve track that always steps": no interpolation byte, no tangent arrays, no
-// blend branch per sample. On sparse channels that is most of the storage. -xlinka
 public sealed class DiscreteAnimationTrack<T> : AnimationTrackBase, IAnimationTrack<T>
 {
     private static readonly IAnimationValueCodec<T> Codec =
@@ -27,7 +21,6 @@ public sealed class DiscreteAnimationTrack<T> : AnimationTrackBase, IAnimationTr
 
     public T KeyValue(int index) => _values[index];
 
-    // Keys may arrive in any order; they are kept sorted by time.
     public void AddKey(float time, T value)
     {
         if (!float.IsFinite(time))

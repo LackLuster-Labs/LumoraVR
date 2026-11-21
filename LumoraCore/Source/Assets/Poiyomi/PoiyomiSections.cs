@@ -11,7 +11,7 @@ public enum PoiyomiFieldKind { Number, Range, Toggle, Choice, Color, Vector, Tex
 public sealed class PoiyomiField
 {
     public string Name = "";
-    // Name, or Name#2 and on for a property Poiyomi lists again (alternatives under different conditions).
+    // Name, or Name#2 and up for a property Poiyomi lists again as an alternative under other conditions
     public string Key = "";
     public string Label = "";
     public PoiyomiFieldKind Kind;
@@ -19,30 +19,26 @@ public sealed class PoiyomiField
     public float Max;
     public bool Whole;
     public int Components;
-    // "Label=value|Label=value" for a choice.
+    // "Label=value|Label=value" for a choice
     public string Options = "";
-    // Shown only while this holds (Poiyomi's expression, PoiyomiCondition).
+    // only shown while this holds, a Poiyomi expression, see PoiyomiCondition
     public string? Condition;
 }
 
-// A category, a section inside one, or a collapsible group inside a section. Items keep Poiyomi's order:
-// each is a field or a nested node.
+// preserve property order and nested collapsible groups - xlinka
 public sealed class PoiyomiNode
 {
     public string Label = "";
     public string? Toggle;
     public int Depth;
-    // Place in a walk of the whole layout, parents first; Last is the id of the node's last descendant.
+    // index in a parents-first walk of the whole layout, Last = id of the node's last descendant
     public int Id;
     public int Last;
     public string? Condition;
     public readonly List<object> Items = new();
 }
 
-// Poiyomi's own inspector layout: categories, the sections in each with the property that switches the
-// feature on, the groups a section folds into, and every property's label and editor. Generated from the
-// Properties block; regenerate rather than edit. Parts the port leaves out (AudioLink, LTCGI, light volumes,
-// bloomfog) are not listed. -xlinka
+// generated from the Properties block, regenerate it dont edit it -xlinka
 public static class PoiyomiSections
 {
     private static List<PoiyomiNode>? _categories;
@@ -63,8 +59,8 @@ public static class PoiyomiSections
         return id >= 0 && id < _nodes.Count ? _nodes[id] : null;
     }
 
-    // Drops nodes that hold no property (a category Poiyomi opens twice, one whose contents the port left out)
-    // and numbers the rest.
+    // drops nodes with no property, a category Poiyomi opens twice for some reason or one whose contents we didnt
+    // port, and numbers the rest
     private static List<PoiyomiNode> Index(List<PoiyomiNode> categories)
     {
         categories.RemoveAll(c => !Prune(c));

@@ -8,35 +8,27 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Assets.Animation;
 
-// Everything the track machinery needs to know about one animated value type: its file tag, how it
-// reads and writes, and how two keys blend.
-//
-// So there's ONE generic curve track and ONE generic discrete track instead of a class per
-// (family x type) pair: adding a type is a codec, not two more track classes plus two more registry
-// entries that can drift apart from each other. -xlinka
 public interface IAnimationValueCodec<T>
 {
     AnimationElementType ElementType { get; }
 
-    // False for types with no meaningful midpoint (bool, string); those always step.
+    // false for types with no midpoint like bool and string, those always step
     bool IsInterpolable { get; }
 
     T Read(BinaryReader br);
 
     void Write(BinaryWriter bw, T value);
 
-    // t arrives already clamped to [0,1].
+    // t is already clamped to [0,1]
     T Lerp(T a, T b, float t);
 
-    // Tangents are value-per-SECOND, so the segment length is needed to convert them into the
-    // normalized parameter space.
+    // tangents are value-per-SECOND, segment length converts them to normalized space
     T Hermite(T v0, T outTangent0, T v1, T inTangent1, float t, float segmentSeconds);
 }
 
-// Types absent here cannot be animated and cannot be serialized.
 public static class AnimationCodecs
 {
-    // Non-generic face so the registry can read a codec's tag without knowing its element type.
+    // non-generic so the registry can read a codec's tag without knowing its element type
     private interface ICodecInfo
     {
         AnimationElementType ElementType { get; }
@@ -69,17 +61,16 @@ public static class AnimationCodecs
         return map;
     }
 
-    // Null when the type cannot be animated.
+    // null when the type can't be animated
     public static IAnimationValueCodec<T>? Get<T>()
         => _byType.TryGetValue(typeof(T), out var codec) ? (IAnimationValueCodec<T>)codec : null;
 
     public static bool IsSupported(Type type) => _byType.ContainsKey(type);
 
-    // Null when unsupported.
+    // null when unsupported
     public static AnimationElementType? TagFor(Type type)
         => _byType.TryGetValue(type, out var codec) ? ((ICodecInfo)codec).ElementType : null;
 
-    // Null for a tag this build does not know.
     public static Type? TypeFor(AnimationElementType tag)
         => _byTag.TryGetValue(tag, out var type) ? type : null;
 
@@ -99,8 +90,7 @@ public static class AnimationCodecs
             => Lerp(v0, v1, t);
     }
 
-    // Hermite basis, shared by every component-wise codec. Tangents are per-second; dt scales them
-    // into the normalized segment.
+    // tangents are per-second, dt scales them into the normalized segment
     private static float Hermite1(float v0, float m0, float v1, float m1, float t, float dt)
     {
         float t2 = t * t;
@@ -129,8 +119,8 @@ public static class AnimationCodecs
         public override string Lerp(string a, string b, float t) => a;
     }
 
-    // Integers blend through double and round rather than truncating, so a track ramping 0 -> 1 spends
-    // half the segment on each value instead of snapping only at the far end.
+    // ints blend through double and round, not truncate, so a 0 -> 1 ramp spends half the segment on each value
+    // instead of snapping at the far end
     private sealed class IntCodec : CodecBase<int>
     {
         public override AnimationElementType ElementType => AnimationElementType.Int;
@@ -247,13 +237,11 @@ public static class AnimationCodecs
             bw.Write(value.w);
         }
 
-        // Rotations blend on the arc, not the chord.
+        // slerp so rotations blend on the arc not the chord
         public override floatQ Lerp(floatQ a, floatQ b, float t) => floatQ.Slerp(a, b, t);
 
-        // Cubic rotation is component-wise Hermite plus a renormalize, the same shape glTF cubic
-        // rotation sampling uses. The neighbour is flipped into v0's hemisphere first: q and -q are the
-        // same rotation, and without the flip a sign disagreement between two exported keys sends the
-        // interpolation the long way round and the bone spins through a full turn mid-segment. -xlinka
+        // neighbour flipped into v0's hemisphere or a sign mismatch between keys spins the bloody bone a full turn
+        // mid-segment -xlinka
         public override floatQ Hermite(floatQ v0, floatQ m0, floatQ v1, floatQ m1, float t, float dt)
         {
             if (floatQ.Dot(v0, v1) < 0f)

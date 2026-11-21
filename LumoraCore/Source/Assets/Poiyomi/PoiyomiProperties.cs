@@ -10,10 +10,7 @@ namespace Lumora.Core.Assets.Poiyomi;
 
 public readonly record struct PoiyomiProperty(string Name, ShaderUniformType Type, float4 Default, bool IsColor, bool NormalMap);
 
-// Every Poiyomi material property under Poiyomi's own names, with its type and default: the Properties block
-// (feature switches, lighting mode and render state included, which the shader source reads rather than the
-// shader) and the shader's uniforms, tiling/offset vectors among them. Generated; regenerate rather than edit.
-// Texture arrays and 3D textures are left out: no asset feeds them yet (11 of them). -xlinka
+// generated property table and unsupported texture arrays and volumes are omitted - xlinka
 public static class PoiyomiProperties
 {
     private static readonly Dictionary<string, PoiyomiProperty> _table = Build();
