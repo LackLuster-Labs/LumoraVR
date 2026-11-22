@@ -4,12 +4,14 @@
 using System;
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
 [ComponentCategory("Assets/Procedural Meshes")]
 public class SegmentMesh : ProceduralMesh
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
     public readonly Sync<int> Sides;
     public readonly Sync<float3> PointA;

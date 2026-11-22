@@ -3,16 +3,10 @@
 
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// The four control points are plain synced fields rather than a list, so each one can be driven
-// independently: pin the ends to two slots, drive the handles off their forward vectors, and the tube
-// tracks a moving cable or hose on its own.
-//
-// Samples are taken at even parameter steps, not even arc length. A bezier with lopsided handles
-// bunches its samples where the curve is slack, which shows up as uneven texture stretch, not as a
-// kink. Raise Samples if a particular curve shows it. -xlinka
 [ComponentCategory("Assets/Procedural Meshes")]
 public class BezierTubeMesh : ProceduralMesh
 {
@@ -28,6 +22,7 @@ public class BezierTubeMesh : ProceduralMesh
     // curve end
     public readonly Sync<float3> Point3;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
     public readonly Sync<int> Sides;
@@ -76,6 +71,8 @@ public class BezierTubeMesh : ProceduralMesh
         SubscribeToChanges(Caps);
         SubscribeToChanges(UVScale);
     }
+
+    protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {

@@ -6,54 +6,34 @@ using Lumora.Audio;
 using Lumora.Core.Components.Audio;
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-public enum WaveformStyle
-{
-    // The signal against time, the way an oscilloscope draws it.
-    Waveform,
-
-    // Left against right, which draws a line for a mono signal, a circle for a stereo one out of
-    // phase, and a shape for everything between.
-    Stereo,
-
-    // Energy per frequency band, low on the left.
-    Spectrum,
-}
-
-// A live picture of a sound.
-//
-// Sound is the one thing in a world with no shape of its own, and a player that is playing looks
-// exactly like a player that is not. This is the part that moves: a ribbon in the local XY plane,
-// rebuilt every frame from whatever an audio source is actually producing.
-//
-// Point it at any audio output - a clip player's, a voice's, a stream's - and it draws what that
-// output is producing. Deliberately NOT the source: a stream's Read advances a cursor, so a meter
-// reading one is not watching the audio, it is eating it, and the sound would arrive at the ear with
-// holes in it wherever a picture was being drawn. The mixer keeps a copy of the block it last
-// produced and this copies that. -xlinka
+// reads the mixers copy of its last block, never a stream, a streams Read advances and holes the bloody audio -xlinka
 [ComponentCategory("Assets/Procedural Meshes")]
 public class AudioWaveformMesh : ProceduralMesh
 {
-    // The OUTPUT to watch, not the source. Reading a source would advance its cursor and take the
-    // audio out of the mixer; the output keeps a copy of the block it last produced for exactly this.
+    // watch the output not the source, reading a source advances its cursor and nicks audio off the mixer
+    // the output keeps a copy of its last block for this
     public readonly SyncRef<Lumora.Core.Components.Audio.AudioOutput> Source;
 
     public readonly Sync<WaveformStyle> Style;
 
-    // How many points across. More is smoother and costs a vertex each.
+    // points across, more is smoother but costs vertices
     [Range(8f, 512f, "0")]
     public readonly Sync<int> Resolution;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Width;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Height;
 
-    // How thick the line is, in the same units.
+    // line thickness, same units as Height
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Thickness;
 
-    // 0 holds the last picture, 1 follows instantly. Somewhere between is what reads as alive rather
-    // than as noise.
+    // 0 holds the last frame, 1 follows instantly, in between looks alive and not noisy
     [Range(0f, 1f, "F2")]
     public readonly Sync<float> Smoothing;
 
@@ -98,8 +78,7 @@ public class AudioWaveformMesh : ProceduralMesh
         SubscribeToChanges(Style);
     }
 
-    // Sampled every frame rather than on a change, because the thing it is drawing changes every
-    // frame by definition. Marking dirty here is what keeps the mesh following the sound.
+    // sampled every frame, the audio changes every frame anyway. marking dirty here keeps the mesh following the sound
     public override void OnCommonUpdate()
     {
         base.OnCommonUpdate();
@@ -118,7 +97,6 @@ public class AudioWaveformMesh : ProceduralMesh
 
         if (read <= 0)
         {
-            // Fall quietly to a flat line rather than freezing on the last thing it heard.
             bool moved = false;
             for (int i = 0; i < resolution; i++)
             {
@@ -146,8 +124,6 @@ public class AudioWaveformMesh : ProceduralMesh
         return true;
     }
 
-    // Peak per bucket rather than one sample in N: a peak cannot miss a transient, and a transient is
-    // the part of a waveform anybody is looking at.
     private void FillWaveform(ReadOnlySpan<StereoSample> window, int resolution)
     {
         int per = System.Math.Max(1, window.Length / resolution);
@@ -199,8 +175,6 @@ public class AudioWaveformMesh : ProceduralMesh
         }
         _fft.Forward(_real, _imag);
 
-        // Logarithmic across the buckets, because hearing is: a linear split spends most of the
-        // picture on frequencies nobody can pick out.
         int bins = 512;
         for (int i = 0; i < resolution; i++)
         {
@@ -214,7 +188,7 @@ public class AudioWaveformMesh : ProceduralMesh
             for (int b = b0; b < b1; b++)
                 sum += MathF.Sqrt(_real[b] * _real[b] + _imag[b] * _imag[b]);
             float magnitude = sum / MathF.Max(1, b1 - b0);
-            // Compress hard: a spectrum in linear amplitude is a spike and a flat line.
+            // compress hard, a linear amplitude spectrum is one spike and a flat line
             _values[i] = MathF.Min(1f, MathF.Sqrt(magnitude * 8f));
         }
     }
@@ -242,7 +216,7 @@ public class AudioWaveformMesh : ProceduralMesh
             _submesh = new PhosTriangleSubmesh(mesh);
             mesh.Submeshes.Add(_submesh);
 
-            // A ribbon: two vertices per point, two triangles per span.
+            // ribbon, two vertices per point and two triangles per span
             int vertices = _resolution * 2;
             mesh.IncreaseVertexCount(vertices);
             _firstIndex = mesh.VertexCount - vertices;
@@ -253,7 +227,7 @@ public class AudioWaveformMesh : ProceduralMesh
                 int b = a + 1;
                 int c = a + 2;
                 int d = a + 3;
-                // Wound the way this engine wants its front faces, same as everything else in Phos.
+                // winding for this engine's front faces, same as the rest of Phos
                 _submesh.AddTriangle(a, c, b);
                 _submesh.AddTriangle(b, c, d);
             }
@@ -277,7 +251,7 @@ public class AudioWaveformMesh : ProceduralMesh
             float x = (t - 0.5f) * _width;
             float v = System.Math.Clamp(_display[i], -1f, 1f);
 
-            // A spectrum grows up from the floor; a waveform swings either side of the centre.
+            // spectrum grows from the floor, waveform swings around the centre
             float centre = spectrum
                 ? (-_height * 0.5f) + MathF.Abs(v) * _height * 0.5f
                 : v * _height * 0.5f;

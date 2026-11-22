@@ -9,32 +9,25 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Core.Components.Meshes;
 
-// One brush stroke: its points, and the mesh they make.
-//
-// The points ARE the stroke. They are a few floats each where the mesh is a few hundred bytes a point, they
-// reach a joiner with the world and go into a save with it, and every machine builds the same mesh from
-// them, so a stroke never waits on a file from the person who drew it. Points are only ever added at the
-// end, which is what lets the array send just the new ones and the mesh redo just its tail.
-//
-// The person drawing sees the points they have not sent yet as a live tail on their own machine only, so the
-// stroke keeps up with the brush while the shared copy fills in a few times a second. -xlinka
+// append only, the array sends new points and the mesh redoes its tail. unsent points are a local tail on the drawing
+// machine -xlinka
 [ComponentCategory("Assets/Procedural Meshes")]
 public class StrokeMesh : ProceduralMesh
 {
     public readonly Sync<BrushTip> Tip;
 
-    // local space; w is the width there
+    // local space, w is the width at that point
     public readonly SyncArray<float4> Points;
 
-    // which way the face looks at each point, for the ribbon; empty for the others
+    // face direction per point for the ribbon, empty for other tips
     public readonly SyncArray<float3> Facing;
 
-    // the colour confetti chips scatter round
+    // base colour the confetti chips scatter around
     public readonly Sync<colorHDR> Tint;
 
     public readonly Sync<int> Seed;
 
-    // set once the brush lets go; nothing is added after it
+    // set on brush release, nothing is added after
     public readonly Sync<bool> Finished;
 
     private readonly StrokeGeometry _geometry = new();
@@ -66,7 +59,6 @@ public class StrokeMesh : ProceduralMesh
 
     public bool HasLiveTail => _tailPoints.Count > 0;
 
-    // Every stroke alive in a world, for the eraser. Kept here so it never has to walk the world for them.
     public static IReadOnlyList<StrokeMesh> In(World? world)
     {
         if (world != null && Registry.TryGetValue(world, out var list))
@@ -108,7 +100,7 @@ public class StrokeMesh : ProceduralMesh
         base.OnDestroy();
     }
 
-    // The drawer's own points past the shared ones, on this machine only. Empty lists clear it.
+    // drawing user's unsent points past the shared ones, this machine only. empty lists clear it
     public void SetLiveTail(List<float4> points, List<float3> facing)
     {
         int synced = Points.Count;
@@ -119,8 +111,6 @@ public class StrokeMesh : ProceduralMesh
         _firstChanged = System.Math.Min(_firstChanged, synced);
     }
 
-    // Builds straight away instead of at the next sync point, for the person drawing: their stroke has to
-    // stay on the brush tip, not a frame behind it.
     public void RefreshNow()
     {
         if (PhosMesh == null || IsDestroyed || _firstChanged == int.MaxValue)
@@ -135,8 +125,7 @@ public class StrokeMesh : ProceduralMesh
         Queue();
     }
 
-    // Points land one array at a time and both arrays usually move together, so the rebuild waits for the
-    // next sync point and happens once.
+    // points land one array at a time and both arrays usually change together, so rebuild once at the next sync point
     private void Queue()
     {
         if (PhosMesh == null || _queued || World == null || IsDestroyed)
@@ -178,7 +167,7 @@ public class StrokeMesh : ProceduralMesh
         int first = _firstChanged;
         _firstChanged = int.MaxValue;
         _geometry.Build(mesh, _tip, _tint, _seed, _points, _facing, first == int.MaxValue - 1 ? _points.Count : first);
-        // A stroke being drawn changes every frame: hashing it for a shared copy each time would be wasted.
+        // a stroke being drawn changes every frame, hashing it for a shared copy is wasted
         uploadHint[MeshUploadHint.Flag.Deforming] = !Finished.Value;
     }
 
@@ -188,7 +177,7 @@ public class StrokeMesh : ProceduralMesh
         _firstChanged = 0;
     }
 
-    // Local-space bounds of the points, widths included; false for an empty stroke.
+    // local-space point bounds incl widths, false for an empty stroke
     public bool TryGetPointBounds(out float3 min, out float3 max)
     {
         min = max = float3.Zero;
@@ -211,7 +200,7 @@ public class StrokeMesh : ProceduralMesh
         return any;
     }
 
-    // How far a world point is from the stroke's surface, near enough: the closest point less its half width.
+    // approx distance from a world point to the surface, closest point minus its half width
     public float DistanceTo(float3 worldPoint)
     {
         if (Slot == null || IsDestroyed)
@@ -223,8 +212,7 @@ public class StrokeMesh : ProceduralMesh
         return best == float.MaxValue ? best : System.MathF.Max(best, 0f) * Slot.GlobalScale.x;
     }
 
-    // Whether a sphere in world space touches the stroke: a point within reach of the sphere, measured in the
-    // stroke's own space so a grabbed and scaled stroke is still measured where it is drawn.
+    // world-space sphere test, measured in the stroke's local space so a grabbed and scaled stroke is tested where it's drawn
     public bool Touches(float3 worldCentre, float worldRadius)
     {
         if (Slot == null || IsDestroyed)

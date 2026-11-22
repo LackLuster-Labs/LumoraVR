@@ -3,35 +3,40 @@
 
 using System;
 using Lumora.Core.Math;
+using Lumora.Core.Persistence;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-/// <summary>
-/// Procedural cone (conical-frustum) mesh component. Generates cone geometry from RadiusBase,
-/// RadiusTop, Height and Segments. RadiusTop = 0 gives a true cone tapering to a point.
-/// </summary>
+// v1 sides start at +Z and V runs from the top edge. older saves keep their old seam and V through LegacyLayout in
+// TypeMigrations, untick it for the corrected layout
+[SaveTypeVersion(1)]
 [ComponentCategory("Assets/Procedural Meshes")]
 public class ConeMesh : ProceduralMesh
 {
-    // Sync Fields
 
-    /// <summary>Radius at the base (bottom) of the cone</summary>
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> RadiusBase;
 
-    /// <summary>Radius at the top (0 = a point)</summary>
+    // 0 = a point
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> RadiusTop;
 
-    /// <summary>Height of the cone</summary>
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Height;
 
-    /// <summary>Number of radial segments</summary>
     public readonly Sync<int> Segments;
 
-    /// <summary>UV scale for texture mapping</summary>
     public readonly Sync<float2> UVScale;
 
-    // Private State
+    // off leaves both ends open
+    public readonly Sync<bool> Caps;
+
+    public readonly Sync<bool> FlatShading;
+
+    // seam at +X and V counting up, how cones were saved before
+    public readonly Sync<bool> LegacyLayout;
 
     private PhosCone? cone;
     private float _radiusBase;
@@ -39,8 +44,9 @@ public class ConeMesh : ProceduralMesh
     private float _height;
     private int _segments;
     private float2 _uvScale;
-
-    // Constructor
+    private bool _caps;
+    private bool _flatShading;
+    private bool _legacy;
 
     public ConeMesh()
     {
@@ -49,9 +55,10 @@ public class ConeMesh : ProceduralMesh
         Height = new Sync<float>(this, 1f);
         Segments = new Sync<int>(this, 32);
         UVScale = new Sync<float2>(this, new float2(1f, 1f));
+        Caps = new Sync<bool>(this, true);
+        FlatShading = new Sync<bool>(this, false);
+        LegacyLayout = new Sync<bool>(this, false);
     }
-
-    // Lifecycle
 
     public override void OnAwake()
     {
@@ -62,9 +69,12 @@ public class ConeMesh : ProceduralMesh
         SubscribeToChanges(Height);
         SubscribeToChanges(Segments);
         SubscribeToChanges(UVScale);
+        SubscribeToChanges(Caps);
+        SubscribeToChanges(FlatShading);
+        SubscribeToChanges(LegacyLayout);
     }
 
-    // Mesh Generation
+    protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {
@@ -73,11 +83,15 @@ public class ConeMesh : ProceduralMesh
         _height = Height.Value;
         _segments = System.Math.Max(3, Segments.Value);
         _uvScale = UVScale.Value;
+        _caps = Caps.Value;
+        _flatShading = FlatShading.Value;
+        _legacy = LegacyLayout.Value;
     }
 
     protected override void UpdateMeshData(PhosMesh mesh)
     {
-        bool segmentsChanged = cone != null && cone.Segments != _segments;
+        bool segmentsChanged = cone != null && (cone.Segments != _segments || cone.Caps != _caps || cone.FlatShading != _flatShading
+            || cone.LegacyLayout != _legacy);
         uploadHint[MeshUploadHint.Flag.Geometry] = cone == null || segmentsChanged;
 
         if (cone == null || segmentsChanged)
@@ -87,7 +101,7 @@ public class ConeMesh : ProceduralMesh
 
             var submesh = new PhosTriangleSubmesh(mesh);
             mesh.Submeshes.Add(submesh);
-            cone = new PhosCone(submesh, _segments);
+            cone = new PhosCone(submesh, _segments, _caps, _flatShading, _legacy);
         }
 
         cone.RadiusBase = _radiusBase;
@@ -100,5 +114,12 @@ public class ConeMesh : ProceduralMesh
     protected override void ClearMeshData()
     {
         cone = null;
+    }
+
+    public void CreateConeCollider()
+    {
+        var collider = Slot.AttachComponent<ConeCollider>();
+        collider.Radius.CreateDrive(() => RadiusBase.Value);
+        collider.Height.CreateDrive(() => Height.Value);
     }
 }

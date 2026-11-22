@@ -7,17 +7,7 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Core.Components.Meshes;
 
-// A whole hand skeleton (joint spheres + bone tubes) as ONE mesh, rebuilt in place from a pose.
-//
-// The default hand used to be a slot, a CylinderMesh and a MeshRenderer per bone and per joint,
-// roughly fifty draw calls per hand, each casting its own shadow, and every frame it rewrote the
-// height and radius of twenty cylinders, which is twenty procedural regenerations and twenty GPU
-// uploads for one hand moving. On a Pico 4 looking at your own hands that was a third of the visible
-// draw calls and every shadow draw in the frame. Now the topology is built once for a given joint
-// and bone count and a pose update only rewrites positions and normals: one upload, one draw.
-//
-// The pose is deliberately NOT a sync field. The hand visual is per-viewer (each peer drives it from
-// its own input or from the controller's rest pose), so replicating vertices would only fight that. -xlinka
+// pose isnt a sync field, the hand visual is per-viewer and replicated vertices would only fight it -xlinka
 [ComponentCategory("Assets/Procedural Meshes")]
 public sealed class HandSkeletonMesh : ProceduralMesh
 {
@@ -58,8 +48,8 @@ public sealed class HandSkeletonMesh : ProceduralMesh
         SubscribeToChanges(TubeSegments);
     }
 
-    // Joint positions are in THIS slot's local space. Bones index into the joint array. Call once per
-    // frame; the geometry is rewritten in place and uploaded once.
+    // joints in this slot's local space, bones index into the joint array
+    // call once per frame, geometry is rewritten in place and uploaded once
     public void SetPose(ReadOnlySpan<float3> joints, ReadOnlySpan<float> jointRadii, ReadOnlySpan<(int a, int b)> bones, float boneRadius)
     {
         if (_joints.Length < joints.Length)
@@ -70,7 +60,7 @@ public sealed class HandSkeletonMesh : ProceduralMesh
         if (_bones.Length < bones.Length)
             _bones = new (int, int)[bones.Length];
 
-        // A hand at rest (desktop, or a controller lying still) must not cost an upload a frame.
+        // hand at rest (desktop, or a controller lying still) must not cost an upload every frame
         if (_builtJoints == joints.Length && _builtBones == bones.Length && boneRadius == _boneRadius
             && joints.SequenceEqual(_joints.AsSpan(0, joints.Length))
             && jointRadii.SequenceEqual(_jointRadii.AsSpan(0, jointRadii.Length))
@@ -134,7 +124,7 @@ public sealed class HandSkeletonMesh : ProceduralMesh
             _builtTubeSegments = _tubeSegments;
         }
 
-        // Positions and normals move every frame; the index buffer and everything else stay put.
+        // positions and normals move every frame, index buffer and the rest stay put
         uploadHint.SetAll();
         uploadHint[MeshUploadHint.Flag.Dynamic] = true;
 
@@ -158,7 +148,7 @@ public sealed class HandSkeletonMesh : ProceduralMesh
         _builtBones = -1;
     }
 
-    // Clockwise seen from outside, which is what Godot treats as a front face.
+    // clockwise from outside, godot's front face
 
     private void SphereTopology(PhosTriangleSubmesh submesh, int first)
     {
@@ -211,8 +201,8 @@ public sealed class HandSkeletonMesh : ProceduralMesh
         }
     }
 
-    // A tube from a to b. The frame (u, d, v) is right-handed like (X, Y, Z) so the tube winds the same
-    // way the sphere does. A bone shorter than a hair collapses to a point and draws nothing. -xlinka
+    // tube from a to b. frame (u, d, v) is right-handed like (X, Y, Z) so it winds the same way as the sphere
+    // a near-zero bone collapses to a point and draws nothing -xlinka
     private void WriteTube(float3[] positions, float3[] normals, ref int index, float3 a, float3 b, float radius)
     {
         var d = b - a;

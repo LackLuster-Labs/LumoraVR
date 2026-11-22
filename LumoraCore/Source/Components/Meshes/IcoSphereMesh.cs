@@ -3,15 +3,15 @@
 
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// Evenly sized near-equilateral triangles with no pinched poles, which is what makes it the better
-// sphere for soft bodies, physics proxies and flat-shaded low-poly looks. Triangle count is
-// 20 * 4^Subdivisions, so the level is capped.
+// Triangle count is 20 * 4^Subdivisions, so subdivision level is capped.
 [ComponentCategory("Assets/Procedural Meshes")]
 public class IcoSphereMesh : ProceduralMesh
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
     // each step quadruples the triangle count
@@ -46,6 +46,8 @@ public class IcoSphereMesh : ProceduralMesh
         SubscribeToChanges(UVScale);
     }
 
+    protected override bool BuildsOffThread => true;
+
     protected override void PrepareAssetUpdateData()
     {
         _radius = Radius.Value;
@@ -56,8 +58,7 @@ public class IcoSphereMesh : ProceduralMesh
 
     protected override void UpdateMeshData(PhosMesh mesh)
     {
-        // Only the subdivision level changes the vertex count; flat shading just swaps which normals
-        // get written, because the triangles are unwelded either way.
+        // only subdivisions change the vertex count, flat shading swaps the normals written, triangles are unwelded either way
         bool rebuild = _sphere != null && _sphere.Subdivisions != _subdivisions;
         uploadHint[MeshUploadHint.Flag.Geometry] = _sphere == null || rebuild;
 

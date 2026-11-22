@@ -3,27 +3,24 @@
 
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// The outline band of a RoundedQuadMesh: same rounded rect, hollow, extruded RimWidth metres OUTWARD
-// from Size. Set it to the same Size and CornerRadius as the panel it trims and it hugs the panel
-// edge exactly, with no overdraw behind the panel and no second alpha layer to darken it.
-//
-// Its own component rather than a mode on RoundedQuadMesh: half the fields would be dead in whichever
-// mode you were not in, which is exactly the inspector row nobody can read, and "rim" is a thing you
-// go looking for by name in the component list. -xlinka
 [ComponentCategory("Assets/Procedural Meshes")]
 public class RoundedQuadRingMesh : ProceduralMesh
 {
     public readonly Sync<floatQ> Rotation;
 
-    // The INNER rect: the hole the band goes around.
+    // inner rect, the hole the band goes around
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float2> Size;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> CornerRadius;
 
-    // Band width in metres, outward from Size.
+    // band width in metres, outward from Size
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> RimWidth;
 
     [Range(1f, PhosRoundedRect.MaxCornerSegments, "0")]
@@ -106,6 +103,8 @@ public class RoundedQuadRingMesh : ProceduralMesh
             LowerRightColor.Value = value;
         }
     }
+
+    protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {

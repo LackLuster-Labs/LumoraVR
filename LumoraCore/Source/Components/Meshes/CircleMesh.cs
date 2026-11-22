@@ -3,22 +3,20 @@
 
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// A flat disc in the local XY plane, facing -Z, optionally cut to an arc.
-//
-// Sits between QuadMesh and RingMesh: a quad with a round silhouette, a ring with no hole. Worth having
-// on its own because it is what gauges, radial fills and particle billboards are actually made of, and
-// standing one up out of a ring with a zero inner radius wastes half its triangles on a degenerate band.
 [ComponentCategory("Assets/Procedural Meshes")]
 public class CircleMesh : ProceduralMesh
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
     public readonly Sync<int> Segments;
 
-    // Degrees. 360 is a closed disc; less leaves a wedge.
+    // degrees, 360 is a closed disc, less leaves a wedge
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> Arc;
 
     public readonly Sync<floatQ> Rotation;
@@ -27,9 +25,8 @@ public class CircleMesh : ProceduralMesh
 
     public readonly Sync<bool> ScaleUVWithSize;
 
-    // A fan carries a real centre vertex, so a radial texture or a shaded surface has something to
-    // interpolate toward. Off, the disc is one polygon triangulated from its first rim vertex - cheaper,
-    // and indistinguishable on a flat unlit shape.
+    // fan has a real centre vertex for radial textures or shading to interpolate toward
+    // off, the disc is one polygon triangulated from its first rim vertex, cheaper and identical on flat unlit
     public readonly Sync<bool> TriangleFan;
 
     private PhosCircle? _circle;
@@ -64,6 +61,8 @@ public class CircleMesh : ProceduralMesh
         SubscribeToChanges(TriangleFan);
     }
 
+    protected override bool BuildsOffThread => true;
+
     protected override void PrepareAssetUpdateData()
     {
         _radius = Radius.Value;
@@ -79,8 +78,6 @@ public class CircleMesh : ProceduralMesh
 
     protected override void UpdateMeshData(PhosMesh mesh)
     {
-        // Segment count and winding decide how many vertices exist, so either changing means starting
-        // over; radius, arc and UVs are just values written into the ones already there.
         bool rebuild = _circle != null
             && (_circle.Segments != _segments || _circle.TriangleFan != _triangleFan);
 

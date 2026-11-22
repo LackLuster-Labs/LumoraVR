@@ -6,11 +6,9 @@ using Lumora.Core.Assets;
 
 namespace Lumora.Core.Components.Meshes;
 
-// A provider only loads its mesh for its references, and a renderer is one, but a collider or a hull that
-// reads the geometry without drawing it was not. A floor whose collision mesh nothing draws never loaded,
-// so its collider solved to nothing and people fell through it. Whatever reads a mesh holds one of these on
-// the provider it points at: that keeps the mesh loaded and hands on the provider's "data landed", which
-// arrives on the world thread. -xlinka
+// providers only load their mesh when referenced, so a collider or hull reading undrawn geometry holds one of these
+// or an undrawn floor mesh never loads and its collider solves to fuck all
+// forwards the providers data-landed signal on the world thread -xlinka
 public sealed class MeshSourceWatch : IAssetRef
 {
     private readonly Action _updated;

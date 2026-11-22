@@ -4,12 +4,14 @@
 using System;
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
 [ComponentCategory("Assets/Procedural Meshes")]
 public class CurvedPlaneMesh : ProceduralMesh
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float2> Size;
     public readonly Sync<float> Curvature;
     public readonly Sync<int> Segments;
@@ -35,6 +37,8 @@ public class CurvedPlaneMesh : ProceduralMesh
         SubscribeToChanges(Curvature);
         SubscribeToChanges(Segments);
     }
+
+    protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {
@@ -112,11 +116,6 @@ public class CurvedPlaneMesh : ProceduralMesh
             }
             else
             {
-                // CONCAVE toward the viewer. The middle recedes and the edges come forward, so a panel
-                // placed in front of a head wraps around it. This used to put the middle at +Z with the
-                // edges at zero, which on the dashboard read as a barrel bulging at the person. The
-                // circle's centre is now on the viewer's side, and the normal points back at that centre.
-                // -xlinka
                 x = -MathF.Cos(angle) * widthAdjust * radius;
                 z = globalOffset - MathF.Sin(angle) * radius;
                 normal = new float3(MathF.Cos(angle), 0f, MathF.Sin(angle)).Normalized;

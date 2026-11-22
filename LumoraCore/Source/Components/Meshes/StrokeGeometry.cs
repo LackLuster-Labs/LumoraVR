@@ -10,13 +10,6 @@ using Lumora.Simulation.Particles;
 
 namespace Lumora.Core.Components.Meshes;
 
-// Turns a brush stroke's control points into its mesh, and keeps what it made.
-//
-// A stroke only ever grows at its end, and a Catmull-Rom segment only looks two points either side of
-// itself, so a new point changes the last couple of segments and nothing before them. The rings already
-// laid down stay in the mesh buffers; a build cuts the buffers back to where the change reaches and lays
-// the rest again. A stroke being drawn costs the same per frame at a hundred points as at ten thousand,
-// apart from the copy up to the GPU. -xlinka
 public sealed class StrokeGeometry
 {
     private const int CapRings = 3;
@@ -26,7 +19,7 @@ public sealed class StrokeGeometry
     {
         public float3 Position;
         public float3 Tangent;
-        // tube: the transported frame axis the profile starts from; ribbon: the face normal
+        // tube = transported frame axis the profile starts from, ribbon = the face normal
         public float3 Normal;
         public float3 Side;
         public float Width;
@@ -79,8 +72,8 @@ public sealed class StrokeGeometry
         _endTaperFrom = int.MaxValue;
     }
 
-    // points: xyz position, w width, both in the stroke's own space. facing may be empty for the round tips.
-    // firstChanged is the first point that differs from the last build (0 for everything).
+    // points = xyz position, w width, both in the strokes own space. facing can be empty for the round tips
+    // firstChanged is the first point that differs from the last build, 0 for everything
     public void Build(PhosMesh mesh, BrushTip tip, colorHDR tint, int seed, IReadOnlyList<float4> points,
         IReadOnlyList<float3> facing, int firstChanged)
     {
@@ -160,8 +153,7 @@ public sealed class StrokeGeometry
         _endTaperFrom = int.MaxValue;
     }
 
-    // Points come in about half a width apart, so two rings a segment is already a ring every quarter width;
-    // the spline's points are far apart on purpose and the curve between them is the whole point of it.
+    // points arrive about half a width apart so two rings a segment is a ring every quarter width
     private static int Subdivisions(BrushTip tip) => tip == BrushTip.Spline ? 6 : 2;
 
     private static int Sides(BrushTip tip) => tip switch
@@ -174,8 +166,7 @@ public sealed class StrokeGeometry
 
     private const int GlowSides = 8;
 
-    // Core and halo radius as a share of the stroke's width. The halo is the width you asked for, the core a
-    // bright thread down its middle.
+    // core and halo radius as a share of stroke width. halo = the requested width, core = bright middle thread
     private const float NeonCore = 0.2f;
     private const float NeonHalo = 0.5f;
 
@@ -196,7 +187,7 @@ public sealed class StrokeGeometry
         int sub = Subdivisions(_tip);
         int ringCount = _count <= 0 ? 0 : (_count - 1) * sub + 1;
 
-        // Segment s reads points s-1 to s+2. A ring's tangent reads the rings either side of it.
+        // segment s reads points s-1 to s+2, a ring's tangent reads the rings either side
         int firstSegment = System.Math.Max(0, firstChanged - 2);
         int from = System.Math.Max(0, firstSegment * sub - 1);
         if (_tip == BrushTip.Ribbon)
@@ -211,7 +202,7 @@ public sealed class StrokeGeometry
         }
         else
         {
-            // Nothing kept is affected, but the end cap after the last ring always goes.
+            // kept rings are untouched, but the end cap after the last ring always goes
             CutEndCap(mesh);
         }
 
@@ -247,8 +238,8 @@ public sealed class StrokeGeometry
             _rings.Add(ring);
         }
 
-        // The cut already took the ring before the first moved one, whose tangent reads it; anything earlier
-        // keeps the frame it was emitted with, and the transport carries on from there.
+        // the cut already took the ring before the first moved one since its tangent reads it
+        // earlier rings keep the frame they were emitted with, transport carries on from there
         int frameFrom = geometryFrom;
         for (int r = frameFrom; r < ringCount; r++)
         {
@@ -322,8 +313,8 @@ public sealed class StrokeGeometry
         return ring;
     }
 
-    // The face looks back along the brush; across the face is whatever is square to that and to the path. A
-    // path running straight along the brush has no across, so it keeps the last one.
+    // face points back along the brush, across is perpendicular to that and the path
+    // a path running straight along the brush has no across, keep the last one
     private Ring RibbonFrame(int r)
     {
         var ring = _rings[r];
@@ -427,7 +418,7 @@ public sealed class StrokeGeometry
         _rings[r] = ring;
     }
 
-    // What the mesh held just before the end cap went on: everything past it is the cap.
+    // mesh counts just before the end cap, everything past them is the cap
     private int _capVertex, _capMainTris, _capGlowTris;
 
     private void CutEndCap(PhosMesh mesh)
@@ -467,8 +458,8 @@ public sealed class StrokeGeometry
         return v;
     }
 
-    // A half sphere behind the first ring: a pole, then rings opening out to the stroke's radius. Its last ring
-    // is the stroke's own first profile, emitted next.
+    // half sphere behind the first ring, a pole then rings opening to the stroke radius
+    // its last ring is the strokes first profile, emitted next
     private void StartCap(PhosMesh mesh, PhosTriangleSubmesh submesh, in Ring ring, float radius, int sides)
     {
         int pole = AddVertices(mesh, 1);
@@ -484,7 +475,7 @@ public sealed class StrokeGeometry
                 Quad(submesh, previous, v, sides);
             previous = v;
         }
-        // The body's first ring is emitted straight after this, so its vertex numbers are already known.
+        // the body's first ring is emitted right after, so its vertex indices are known
         Quad(submesh, previous, mesh.VertexCount, sides);
     }
 
@@ -519,8 +510,8 @@ public sealed class StrokeGeometry
 
     // CONFETTI
 
-    // Every chip comes from its own point and a hash of the stroke's seed, so each machine scatters the same
-    // chips in the same places and a new point never moves an old chip.
+    // each chip comes from its point and a hash of the stroke seed, so every machine scatters the same chips and a
+    // new point never moves an old one
     private const int ChipsPerPoint = 2;
 
     private void BuildConfetti(PhosMesh mesh, int firstChanged)
@@ -575,7 +566,7 @@ public sealed class StrokeGeometry
         int t = _main!.Count;
         _main.IncreaseCount(corners - 2);
         var idx = _main.RawIndices;
-        // Corners run from u toward f, which turns clockwise seen from n: n is the front.
+        // corners run from u toward f, clockwise seen from n, so n is the front
         for (int c = 1; c < corners - 1; c++)
         {
             int at = (t + c - 1) * 3;
@@ -606,9 +597,6 @@ public sealed class StrokeGeometry
 
     // FILL
 
-    // A loop drawn in the air becomes a flat sheet across it. The points are laid onto the plane that fits
-    // them best and the outline cut into triangles ear by ear; a loop that crosses itself still fills, just
-    // not prettily. Fills are short, so this is redone whole each time.
     private void BuildFill(PhosMesh mesh)
     {
         Truncate(mesh, 0, 0, 0);
@@ -620,7 +608,7 @@ public sealed class StrokeGeometry
             centre += _control[i];
         centre /= _count;
 
-        // Newell's normal: the area-weighted normal of the loop, steady even when the hand wobbles.
+        // Newell's normal, area-weighted over the loop, steady when the hand wobbles
         float3 normal = float3.Zero;
         for (int i = 0; i < _count; i++)
         {
@@ -679,7 +667,7 @@ public sealed class StrokeGeometry
                     break;
                 }
             }
-            // Nothing clips cleanly (the loop crosses itself): take the flattest corner and carry on.
+            // no clean ear, the loop crosses itself, so take the flattest corner and carry on
             if (ear < 0)
                 ear = FlattestCorner();
             int pa = _poly[(ear + n - 1) % n], pb = _poly[ear], pc = _poly[(ear + 1) % n];
@@ -738,7 +726,7 @@ public sealed class StrokeGeometry
         return !(negative && positive);
     }
 
-    // The loop was put counter-clockwise about the normal; the engine draws clockwise faces.
+    // loop is counter-clockwise about the normal, the engine draws clockwise faces
     private void FillTriangle(int a, int b, int c)
     {
         int t = _main!.Count;
@@ -765,7 +753,7 @@ public sealed class StrokeGeometry
         mesh.RawUV0s[index] = uv;
     }
 
-    // Two rings of the same profile, joined the way every tube in the engine is wound.
+    // joins two rings of the same profile, wound like every other tube in the engine
     private static void Quad(PhosTriangleSubmesh submesh, int lower, int upper, int sides)
     {
         int t = submesh.Count;

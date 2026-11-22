@@ -3,34 +3,25 @@
 
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-/// <summary>
-/// Procedural cylinder mesh component.
-/// Generates cylinder geometry based on Radius, Height, and Segments properties.
-/// </summary>
 [ComponentCategory("Assets/Procedural Meshes")]
 public class CylinderMesh : ProceduralMesh
 {
-    // Sync Fields
 
-    /// <summary>Radius of the cylinder</summary>
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
-    /// <summary>Height of the cylinder</summary>
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Height;
 
-    /// <summary>Number of radial segments</summary>
     public readonly Sync<int> Segments;
 
-    /// <summary>UV scale for texture mapping</summary>
     public readonly Sync<float2> UVScale;
 
-    /// <summary>Whether the top/bottom caps are generated (off = open tube).</summary>
     public readonly Sync<bool> Caps;
-
-    // Private State
 
     private PhosCylinder? cylinder;
     private float _radius;
@@ -38,8 +29,6 @@ public class CylinderMesh : ProceduralMesh
     private int _segments;
     private float2 _uvScale;
     private bool _caps;
-
-    // Constructor
 
     public CylinderMesh()
     {
@@ -50,13 +39,10 @@ public class CylinderMesh : ProceduralMesh
         Caps = new Sync<bool>(this, true);
     }
 
-    // Lifecycle
-
     public override void OnAwake()
     {
         base.OnAwake();
 
-        // Subscribe to property changes
         SubscribeToChanges(Radius);
         SubscribeToChanges(Height);
         SubscribeToChanges(Segments);
@@ -64,11 +50,11 @@ public class CylinderMesh : ProceduralMesh
         SubscribeToChanges(Caps);
     }
 
-    // Mesh Generation
+    protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {
-        // Copy sync values to local variables (thread-safe)
+        // snapshot to locals, the build runs off thread
         _radius = Radius.Value;
         _height = Height.Value;
         _segments = Segments.Value;
@@ -78,31 +64,27 @@ public class CylinderMesh : ProceduralMesh
 
     protected override void UpdateMeshData(PhosMesh mesh)
     {
-        // Segments and caps are baked into the geometry layout - changing either rebuilds
+        // Segments and caps are baked into the geometry layout, changing either rebuilds
         bool rebuild = cylinder != null && (cylinder.Segments != _segments || cylinder.Caps != _caps);
 
         uploadHint[MeshUploadHint.Flag.Geometry] = cylinder == null || rebuild;
 
         if (cylinder == null || rebuild)
         {
-            // Clear existing mesh data if rebuilding
             if (cylinder != null)
             {
                 mesh.Clear();
             }
 
-            // Create submesh and cylinder
             var submesh = new PhosTriangleSubmesh(mesh);
             mesh.Submeshes.Add(submesh);
             cylinder = new PhosCylinder(submesh, _segments, _caps);
         }
 
-        // Update cylinder properties
         cylinder.Radius = _radius;
         cylinder.Height = _height;
         cylinder.UVScale = _uvScale;
 
-        // Regenerate vertex data
         cylinder.Update();
     }
 

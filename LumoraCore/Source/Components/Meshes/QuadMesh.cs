@@ -4,6 +4,7 @@
 using System;
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
@@ -12,6 +13,7 @@ public class QuadMesh : ProceduralMesh
 {
     public readonly Sync<floatQ> Rotation;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float2> Size;
 
     public readonly Sync<float2> UVScale;
@@ -76,9 +78,11 @@ public class QuadMesh : ProceduralMesh
         SubscribeToChanges(LowerRightColor);
     }
 
+    protected override bool BuildsOffThread => true;
+
     protected override void PrepareAssetUpdateData()
     {
-        // Copy sync values to local variables (thread-safe)
+        // copy sync values to locals, thread-safe
         _rotation = Rotation.Value;
         _size = Size.Value;
         _uvScale = UVScale.Value;
@@ -104,7 +108,7 @@ public class QuadMesh : ProceduralMesh
             geometryChanged = true;
         }
 
-        // Color mode changes the vertex data.
+        // color mode changes the vertex data
         if (quad.UseColors != _useColors)
         {
             quad.UseColors = _useColors;
@@ -172,9 +176,9 @@ public class QuadMesh : ProceduralMesh
         }
         else if (otherSide != null)
         {
-            // Dual sided switched off. Removing the back side's vertices moves the mesh's vertex version on,
-            // which invalidates the front quad's handles as well, and its next update threw. The front is
-            // built again on its own instead. -xlinka
+            // dual sided off, removing the back sides vertices bumps the vertex version which kills the front quads
+            // handles too and its next update throws, for fucks sake
+            // so rebuild the front alone -xlinka
             mesh.Clear();
             quad = null;
             otherSide = null;

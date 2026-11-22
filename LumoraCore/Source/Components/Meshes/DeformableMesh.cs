@@ -5,24 +5,18 @@ using System;
 using System.Collections.Generic;
 using Helio.UI;
 using Lumora.Core.Assets;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
 
 namespace Lumora.Core.Components.Meshes;
 
-// A mesh something else bends: it starts as the mesh plugged into Mesh (a procedural mesh, an imported one, or the
-// one a renderer draws) and a deformer such as a soft body moves its vertices every frame. Everything the source
-// carries comes along (UVs, colours, tangents, every submesh), and its normals and tangents turn with the surface
-// as it bends instead of being worked out again from scratch, so hard edges and seams look as they did.
-//
-// A deformer can also hand in a shape of its own, a part of a skinned mesh for instance, which then stands in for
-// Mesh on this machine. Left with neither, it draws nothing. -xlinka
 [ComponentCategory("Assets/Procedural Meshes")]
 public class DeformableMesh : ProceduralMesh
 {
     public readonly SyncRef<Component> Mesh;
 
-    // The shape being bent, kept as plain arrays: a copy of Mesh, or what a deformer handed in.
+    // base shape as plain arrays, either a copy of Mesh or geometry a deformer set
     private float3[] _basePositions = Array.Empty<float3>();
     private float3[]? _baseNormals;
     private float4[]? _baseTangents;
@@ -33,12 +27,11 @@ public class DeformableMesh : ProceduralMesh
     private int[] _baseTriangles = Array.Empty<int>();
     private int[] _spot = Array.Empty<int>();            // one id per position, shared by seam copies
     private int _spotCount;
-    private float3[]? _baseFacing;                         // the base's own surface facing per spot
+    private float3[]? _baseFacing;                         // base surface facing per spot
     private bool _handedIn;
     private int _baseVersion;
-    private string? _sourceProblem;
+    private LocaleText? _sourceProblem;
 
-    // Where the vertices are now, and the shape their normals are measured against.
     private float3[] _positions = Array.Empty<float3>();
     private float3[]? _referencePositions;
     private float3[]? _referenceNormals;
@@ -48,7 +41,6 @@ public class DeformableMesh : ProceduralMesh
     private float3[] _referenceFacing = Array.Empty<float3>();
     private bool _builtOutput;
 
-    // The old way in: positions, a triangle list and UVs, with normals worked out from the positions every update.
     private bool _legacy;
     private float3[] _legacyNormals = Array.Empty<float3>();
 
@@ -66,8 +58,8 @@ public class DeformableMesh : ProceduralMesh
         });
     }
 
-    // Raised when the shape being bent changes (a new source, the source rebuilt, a shape handed in). A deformer
-    // builds its body again from it; the vertex order of everything below changes with it.
+    // fires when the base changes, new source, source rebuilt or shape set
+    // deformers rebuild from it and the vertex order of everything below changes too
     public event Action<DeformableMesh>? BaseChanged;
 
     public int BaseVersion => _baseVersion;
@@ -76,16 +68,16 @@ public class DeformableMesh : ProceduralMesh
 
     public int VertexCount => _basePositions.Length;
 
-    // Read only. Base positions in this mesh's own space.
+    // read only, in this mesh's local space
     public float3[] BasePositions => _basePositions;
 
-    // Every triangle of every submesh, in submesh order.
+    // all submesh triangles, in submesh order
     public int[] BaseTriangles => _baseTriangles;
 
     public int BaseSubmeshCount => _baseSubmeshes.Count;
 
-    // Why Mesh gives nothing to bend, or null.
-    public string? SourceProblem => _sourceProblem;
+    // why Mesh has nothing to bend, null when fine
+    public string? SourceProblem => _sourceProblem?.Resolve();
 
     public override void OnAwake()
     {
@@ -112,7 +104,7 @@ public class DeformableMesh : ProceduralMesh
 
     // LEGACY GEOMETRY
 
-    // Topology and first positions, local space; normals follow from the positions.
+    // topology and initial positions, local space, normals computed from the positions
     public void SetGeometry(float3[] positions, int[] indices, float2[]? uvs)
     {
         _legacy = true;
@@ -137,7 +129,7 @@ public class DeformableMesh : ProceduralMesh
         BaseChanged?.Invoke(this);
     }
 
-    // A shape of the deformer's own, standing in for Mesh on this machine until cleared.
+    // deformer's own shape, replaces Mesh on this machine until cleared
     public void SetGeometry(PhosMesh shape)
     {
         _legacy = false;
@@ -146,7 +138,6 @@ public class DeformableMesh : ProceduralMesh
         Rebased();
     }
 
-    // Back to whatever Mesh holds.
     public void ClearHandedGeometry()
     {
         if (!_handedIn)
@@ -167,9 +158,9 @@ public class DeformableMesh : ProceduralMesh
         _watch.Watch(MeshSource.Provider(target));
         WatchProcedural(MeshSource.MeshOf(target) as ProceduralMesh);
 
-        _sourceProblem = target == null ? null : MeshSource.Refusal(target, keepsRenderers: false);
+        _sourceProblem = target == null ? null : MeshSource.RefusalText(target, keepsRenderers: false);
         if (_sourceProblem == null && FeedsBackInto(target))
-            _sourceProblem = "this mesh is built from itself";
+            _sourceProblem = "Inspector.Mesh.Refused.BuiltFromItself".AsLocale("this mesh is built from itself");
         if (_sourceProblem != null)
         {
             ClearBase();
@@ -180,15 +171,22 @@ public class DeformableMesh : ProceduralMesh
         if (geometry == null || geometry.VertexCount == 0)
         {
             ClearBase();
-            // A procedural mesh builds on its own first update and says so; asset meshes say so through the watch.
-            // This only covers a source that exists but has not built yet and does not announce it.
+            // only for a source that exists, hasnt built and doesnt announce it, procedural and asset meshes do
             if (target != null && _sourceRetries++ < 60)
-                World.RunInUpdates(10, ReadSource);
+                World.RunInUpdates(10, RetrySource);
             return;
         }
 
         CopyBase(geometry);
         Rebased();
+    }
+
+    // if a shape came in meanwhile, announced or read at start, keep it
+    // reading again rebases the same geometry and every soft body bending it rebuilds from bloody scratch -xlinka
+    private void RetrySource()
+    {
+        if (!HasBase)
+            ReadSource();
     }
 
     private bool FeedsBackInto(Component? target)
@@ -247,7 +245,7 @@ public class DeformableMesh : ProceduralMesh
         _baseUV0 = mesh.HasUV0s ? Slice(mesh.RawUV0s, n) : null;
         _baseUV1 = mesh.HasUV1s ? Slice(mesh.RawUV1s, n) : null;
 
-        // Only submeshes that draw: a surface is made per drawing triangle submesh, and materials count them that way.
+        // drawing submeshes only, one surface per drawing triangle submesh since materials count them that way
         _baseSubmeshes.Clear();
         int total = 0;
         foreach (var submesh in mesh.Submeshes)
@@ -293,8 +291,7 @@ public class DeformableMesh : ProceduralMesh
         BaseChanged?.Invoke(this);
     }
 
-    // Seam copies share an id, so the facing worked out at one is the facing at all of them and a seam never shows a
-    // crease the source did not have.
+    // seam copies share an id so they all face the same way and theres no crease the source didnt have
     private void BuildSpots()
     {
         int n = _basePositions.Length;
@@ -316,7 +313,7 @@ public class DeformableMesh : ProceduralMesh
 
     // BENDING
 
-    // New vertex positions, this mesh's space. Normals and tangents turn from the base's with the surface.
+    // positions in this mesh's space, normals and tangents rotate from the base's with the surface
     public void UpdatePositions(float3[] positions)
     {
         if (positions.Length != _basePositions.Length || _basePositions.Length == 0)
@@ -331,8 +328,8 @@ public class DeformableMesh : ProceduralMesh
         RegenerateQuietly();
     }
 
-    // New positions measured against a shape that moves too, a posed skin: normals and tangents start from the
-    // reference's and turn with the difference between the two surfaces.
+    // positions against a moving reference like posed skin, normals and tangents start from the references and rotate
+    // by the difference between the two surfaces
     public void UpdatePositions(float3[] positions, float3[] referencePositions, float3[] referenceNormals, float4[]? referenceTangents)
     {
         int n = _basePositions.Length;
@@ -346,7 +343,6 @@ public class DeformableMesh : ProceduralMesh
         RegenerateQuietly();
     }
 
-    // Back to the base shape.
     public void ResetPositions()
     {
         if (_basePositions.Length == 0)
@@ -378,7 +374,7 @@ public class DeformableMesh : ProceduralMesh
             normals[i] = normals[i].LengthSquared > 1e-10f ? normals[i].Normalized : float3.Up;
     }
 
-    // Area-weighted facing per spot.
+    // area-weighted facing per spot
     private void Facing(float3[] positions, ref float3[] facing)
     {
         if (facing.Length != _spotCount)
@@ -399,7 +395,7 @@ public class DeformableMesh : ProceduralMesh
             facing[i] = facing[i].LengthSquared > 1e-20f ? facing[i].Normalized : float3.Zero;
     }
 
-    // The smallest turn taking unit u onto unit v, applied to n.
+    // applies to n the shortest rotation taking unit u onto unit v
     private static float3 Turn(in float3 n, in float3 u, in float3 v)
     {
         float c = float3.Dot(u, v);
@@ -425,7 +421,7 @@ public class DeformableMesh : ProceduralMesh
             return;
         }
 
-        // The topology only changes with the base; positions and normals are written in place every other time.
+        // topology only changes with the base, otherwise positions and normals are written in place
         if (!_builtOutput || mesh.VertexCount != n || mesh.Submeshes.Count != _baseSubmeshes.Count)
         {
             mesh.Clear();
@@ -525,7 +521,7 @@ public class DeformableMesh : ProceduralMesh
         }
     }
 
-    // A wireframe bake rebuilds the buffers from scratch; the base and the bend stay as they are.
+    // wireframe bake rebuilds the buffers from scratch, base and bend stay
     protected override void ClearMeshData()
     {
         _builtOutput = false;
@@ -533,12 +529,12 @@ public class DeformableMesh : ProceduralMesh
 
     public override void BuildInspectorBody(UIBuilder ui)
     {
-        if (_sourceProblem != null)
-            InspectorStats.AddRow(ui, "Mesh", $"not used: {_sourceProblem}");
+        if (_sourceProblem is { } problem)
+            InspectorStats.AddRow(ui, "Inspector.Mesh.Mesh".AsLocale("Mesh"), "Inspector.Mesh.NotUsed".AsLocale("not used: {0}", problem));
         else if (_handedIn)
-            InspectorStats.AddRow(ui, "Shape", "handed in by the deformer driving it");
+            InspectorStats.AddRow(ui, "Inspector.Mesh.Shape".AsLocale("Shape"), "Inspector.Mesh.HandedIn".AsLocale("handed in by the deformer driving it"));
         else if (Mesh.Target != null && !HasBase)
-            InspectorStats.AddRow(ui, "Mesh", "waiting for the mesh to load");
+            InspectorStats.AddRow(ui, "Inspector.Mesh.Mesh".AsLocale("Mesh"), "Inspector.Mesh.WaitingLoad".AsLocale("waiting for the mesh to load"));
         base.BuildInspectorBody(ui);
     }
 }

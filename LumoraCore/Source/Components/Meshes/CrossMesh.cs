@@ -3,17 +3,18 @@
 
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// Three bars through one centre, one along each axis: a marker for a point in space.
 [ComponentCategory("Assets/Procedural Meshes")]
 public class CrossMesh : ProceduralMesh
 {
-    // End to end length of each bar.
+    // end to end length of each bar
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Size;
 
-    // Bar thickness as a share of Size.
+    // bar thickness as a fraction of Size
     public readonly Sync<float> BarRatio;
 
     private PhosBox? _x, _y, _z;
@@ -33,6 +34,8 @@ public class CrossMesh : ProceduralMesh
         SubscribeToChanges(Size);
         SubscribeToChanges(BarRatio);
     }
+
+    protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {

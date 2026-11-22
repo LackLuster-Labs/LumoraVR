@@ -3,19 +3,20 @@
 
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// A plain box goes dead flat under any light because nothing on it ever catches a highlight; a bevel
-// of a couple of millimetres gives every edge a specular line. Size is the full outer size including
-// the bevel, so widening the bevel eats inward and never grows the box.
+// Size includes the bevel; increasing Bevel reduces the interior and never grows the outer bounds.
 [ComponentCategory("Assets/Procedural Meshes")]
 public class BevelBoxMesh : ProceduralMesh
 {
     // bevel included
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Size;
 
     // clamped to half the smallest dimension
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Bevel;
 
     // 1 gives a flat chamfer
@@ -47,6 +48,8 @@ public class BevelBoxMesh : ProceduralMesh
         SubscribeToChanges(BevelSegments);
         SubscribeToChanges(UVScale);
     }
+
+    protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {

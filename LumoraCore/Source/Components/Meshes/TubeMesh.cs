@@ -3,17 +3,18 @@
 
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// Running along the local Y axis, centred on the origin. Length segments are exposed even though a
-// straight tube does not need them: subdividing along the run is what lets a vertex shader, a soft
-// body or a blend shape bend it afterwards.
+// Runs along local Y, centered at the origin. Length segments allow deformation along the tube.
 [ComponentCategory("Assets/Procedural Meshes")]
 public class TubeMesh : ProceduralMesh
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Length;
 
     public readonly Sync<int> Sides;
@@ -53,6 +54,8 @@ public class TubeMesh : ProceduralMesh
         SubscribeToChanges(Caps);
         SubscribeToChanges(UVScale);
     }
+
+    protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {

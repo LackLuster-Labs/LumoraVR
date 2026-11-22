@@ -3,25 +3,13 @@
 
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// A field of bubbles as real geometry, animated in the vertex shader.
-//
-// The local home's rising bubbles used to be an analytic raytrace: every pixel on screen tested a
-// ray against 72 spheres and 72 cylinders, then the floor did the same loop again for ripple rings.
-// That is O(pixels x bubbles) and it put a Pico 4 at 3 fps with five draw calls. This mesh holds
-// one low-poly unit sphere, one unit neck and one floor ring quad per bubble, all in ONE surface,
-// and the LocalHomeRising shader moves each part to its bubble's centre from the same hash-driven
-// life curve. Cost becomes O(bubble pixels) and the bubbles get real MSAA edges, real depth and
-// proper sorting against the avatar, which the raytrace never had.
-//
-// Per-vertex data the shader reads:
-//   UV0 = (bubble index, part)   part 0 = bubble, 1 = neck, 2 = floor ripple ring
-//   UV1 = shape parameters       sphere (phi, theta) in [0,1], neck (phi, level), ring (x, z) in [-1,1]
-// The authored positions are the unit shapes; the shader rebuilds them from UV1 so it does not
-// depend on the slot's transform being identity. The bounding box is overridden with the animated
-// volume, otherwise Godot culls the mesh on its 1 m unit-shape AABB. -xlinka
+// LocalHomeRising reads UV0 = (bubble index, part) with part 0 = bubble, 1 = neck, 2 = floor ripple ring
+// UV1 = sphere (phi, theta) in [0,1], neck (phi, level), ring (x, z) in [-1,1]
+// bounds overridden with the animated volume or godot happily culls on the 1 m unit-shape AABB -xlinka
 [ComponentCategory("Assets/Procedural Meshes")]
 public class BubbleFieldMesh : ProceduralMesh
 {
@@ -32,10 +20,14 @@ public class BubbleFieldMesh : ProceduralMesh
     public readonly Sync<bool> Necks;
     public readonly Sync<bool> Ripples;
 
-    // Animated volume, mirrored from the material so the culling box matches what the shader draws.
+    // mirrors the material's animated volume so the culling box matches what the shader draws
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float2> VolumeExtents;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> VolumeHeight;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> VolumeOffset;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> BoundsMargin;
 
     public const int MaxCount = 256;
@@ -101,8 +93,8 @@ public class BubbleFieldMesh : ProceduralMesh
         _offset = VolumeOffset.Value;
         _margin = System.Math.Max(0f, BoundsMargin.Value);
 
-        // The shader places everything relative to the slot origin plus VolumeOffset, so the culling
-        // box is the volume itself with room for a bubble to burst past its ceiling.
+        // shader places everything at slot origin + VolumeOffset, so the cull box is the volume plus room for a
+        // bubble to burst past the ceiling
         var min = _offset + new float3(-_extents.x - _margin, -_margin, -_extents.y - _margin);
         var max = _offset + new float3(_extents.x + _margin, _height + _margin, _extents.y + _margin);
         OverrideBoundingBox.Value = true;
@@ -153,7 +145,7 @@ public class BubbleFieldMesh : ProceduralMesh
         _builtCount = -1;
     }
 
-    // Godot wants clockwise front faces seen from outside; every quad below is wound that way.
+    // godot front faces are clockwise from outside, every quad below winds that way
 
     private void AddSphere(PhosMesh mesh, PhosTriangleSubmesh submesh, int bubble)
     {
@@ -191,7 +183,7 @@ public class BubbleFieldMesh : ProceduralMesh
                 int b = a + 1;
                 int d = a + cols;
                 int c = d + 1;
-                // The band touching a pole has one degenerate triangle per quad; leave it out.
+                // pole bands have one degenerate triangle per quad, skip it
                 if (r < _rings - 1) submesh.AddTriangle(a, d, c);
                 if (r > 0) submesh.AddTriangle(a, c, b);
             }

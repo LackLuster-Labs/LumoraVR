@@ -4,31 +4,26 @@
 using System.Collections.Generic;
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// Points come from a referenced mesh, from the hand-written list, or from both. Useful for
-// shrink-wrapping an imported prop into something cheap enough to collide against, and for turning a
-// scatter of markers into a solid.
-//
-// The hull is rebuilt from scratch on every change because its vertex count follows the input; there
-// is no fixed topology to update in place. That makes this the one procedural mesh here you should
-// not drive per frame off a moving source. Point edits arrive one element at a time, from a script, a
-// drawing stroke or a delta off the network, so they gather into one rebuild at the next sync point
-// instead of solving the hull once per point. -xlinka
+// full rebuild on every change and vertex count follows the input, so dont drive it per frame off a moving source for
+// fucks sake
+// point edits and source rebuilds gather into one rebuild in the change pass -xlinka
 [ComponentCategory("Assets/Procedural Meshes")]
 public class ConvexHullMesh : ProceduralMesh
 {
     // optional if Points is filled instead
     public readonly SyncRef<Component> SourceMesh;
 
-    // local space; used on their own or on top of SourceMesh
+    // local space, alone or on top of SourceMesh
     public readonly SyncFieldList<float3> Points;
 
     public readonly Sync<bool> FlatShading;
 
-    // raising it trades hull detail for speed on dense inputs; 0 falls back to a tolerance scaled to
-    // the cloud's own size
+    // higher trades hull detail for speed on dense inputs, 0 uses a tolerance scaled to the cloud size
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MinPointDistance;
 
     public readonly Sync<float2> UVScale;
@@ -54,13 +49,18 @@ public class ConvexHullMesh : ProceduralMesh
             if (!IsDestroyed)
                 RegenerateMesh();
         });
+        _pointChanged = _ => MeshChanged();
+        _sourceRebuilt = OnSourceRebuilt;
     }
 
     private readonly MeshSourceWatch _watch;
+    private readonly System.Action<float3> _pointChanged;
+    private readonly System.Action<ProceduralMesh> _sourceRebuilt;
 
     public override void OnDestroy()
     {
         _watch.Watch(null);
+        FollowRebuilds(null);
         base.OnDestroy();
     }
 
@@ -74,7 +74,10 @@ public class ConvexHullMesh : ProceduralMesh
             RegenerateMesh();
             ArmSourceReadyRetry();
         };
-        Points.OnChanged += _ => QueueRegenerate();
+        Points.ElementsAdded += (_, index, count) => FollowPoints(index, count, true);
+        Points.ElementsRemoving += (_, index, count) => FollowPoints(index, count, false);
+        Points.OnChanged += _ => MeshChanged();
+        FollowPoints(0, Points.Count, true);
         SubscribeToChanges(FlatShading);
         SubscribeToChanges(MinPointDistance);
         SubscribeToChanges(UVScale);
@@ -86,24 +89,60 @@ public class ConvexHullMesh : ProceduralMesh
         ArmSourceReadyRetry();
     }
 
-    private bool _regenerateQueued;
-
-    // not before the first build, which OnStart does from whatever the list holds by then
-    private void QueueRegenerate()
+    // lists only notify structural changes so subscribe to each points value changes too - xlinka
+    private void FollowPoints(int index, int count, bool follow)
     {
-        if (PhosMesh == null || _regenerateQueued || World == null)
-            return;
-        _regenerateQueued = true;
-        World.RunSynchronously(() =>
+        for (int i = index; i < index + count && i < Points.Count; i++)
         {
-            _regenerateQueued = false;
-            if (!IsDestroyed)
-                RegenerateMesh();
-        });
+            var point = Points.GetElement(i);
+            if (point == null)
+                continue;
+            point.OnChanged -= _pointChanged;
+            if (follow)
+                point.OnChanged += _pointChanged;
+        }
     }
 
-    // A provider's mesh arrives through the watch; a procedural source builds on its own within a frame
-    // or two and is looked at again a few frames apart until it has. -xlinka
+    private ProceduralMesh? _rebuildSource;
+    private bool _gathering;
+
+    // a procedural source rewrites its own geometry when its fields change and the reference never moves, so nothing
+    // else would tell this hull
+    private void FollowRebuilds(Component? source)
+    {
+        var procedural = source as ProceduralMesh;
+        if (ReferenceEquals(procedural, this) || FeedsBack(procedural))
+            procedural = null;
+        if (ReferenceEquals(procedural, _rebuildSource))
+            return;
+        if (_rebuildSource != null)
+            _rebuildSource.Regenerated -= _sourceRebuilt;
+        _rebuildSource = procedural;
+        if (procedural != null)
+            procedural.Regenerated += _sourceRebuilt;
+    }
+
+    // a source settling while this hull reads it is already in the build that read it
+    private void OnSourceRebuilt(ProceduralMesh mesh)
+    {
+        if (!_gathering && !IsDestroyed && ReferenceEquals(mesh, SourceMesh.Target))
+            MeshChanged();
+    }
+
+    // two hulls built off each other would keep rebuilding one another every frame for ever
+    private bool FeedsBack(ProceduralMesh? source)
+    {
+        for (int hops = 0; hops < 32 && source is ConvexHullMesh hull; hops++)
+        {
+            source = hull.SourceMesh.Target as ProceduralMesh;
+            if (ReferenceEquals(source, this))
+                return true;
+        }
+        return false;
+    }
+
+    // provider meshes arrive through the watch. a procedural source builds within a frame or two, recheck a few
+    // frames apart until it has -xlinka
     private void ArmSourceReadyRetry()
     {
         if (IsDestroyed || World == null)
@@ -111,6 +150,7 @@ public class ConvexHullMesh : ProceduralMesh
 
         Component? source = SourceMesh.Target;
         _watch.Watch(source as Lumora.Core.Assets.IAssetProvider);
+        FollowRebuilds(source);
         if (source == null)
             return;
 
@@ -128,7 +168,15 @@ public class ConvexHullMesh : ProceduralMesh
 
     protected override void PrepareAssetUpdateData()
     {
-        ConvexHullPointSource.Gather(SourceMesh.Target, Points, _gathered);
+        _gathering = true;
+        try
+        {
+            ConvexHullPointSource.Gather(SourceMesh.Target, Points, _gathered);
+        }
+        finally
+        {
+            _gathering = false;
+        }
         _flatShading = FlatShading.Value;
         _minPointDistance = System.Math.Max(MinPointDistance.Value, 0f);
         _uvScale = UVScale.Value;

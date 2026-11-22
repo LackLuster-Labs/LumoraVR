@@ -4,15 +4,12 @@
 using System;
 using System.Collections.Generic;
 using Lumora.Core.Assets;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
 
 namespace Lumora.Core.Components.Meshes;
 
-// A skinned mesh's posed shape, worked out here the way the renderer skins it: every mesh bone found in the
-// renderer's skeleton by name (the same forgiving match the renderer uses, unknown names on the first bone), each
-// vertex moved by its bones' world transforms times their bind poses, blend shapes first at their current weights.
-// Only the vertices asked for are touched, and only the bones those vertices use are read. -xlinka
 public sealed class SkinnedPose
 {
     public SkinnedMeshRenderer Renderer { get; }
@@ -23,7 +20,7 @@ public sealed class SkinnedPose
 
     public int UnresolvedBones { get; private set; }
 
-    // No bone data: the mesh rides its renderer's slot.
+    // no bone data, the mesh follows its renderer's slot
     public bool IsRigid => _bones.Length == 0;
 
     private readonly Slot?[] _bones;
@@ -47,7 +44,7 @@ public sealed class SkinnedPose
         _used = new bool[bones.Length];
     }
 
-    // Null with a reason when the renderer cannot be followed yet or at all.
+    // null with a problem when the renderer can't be followed yet or at all
     public static SkinnedPose? TryCreate(SkinnedMeshRenderer renderer, out string? problem)
     {
         problem = MeshSource.Refusal(renderer, keepsRenderers: true);
@@ -56,7 +53,7 @@ public sealed class SkinnedPose
         var mesh = renderer.MeshAsset.Asset?.MeshData;
         if (mesh == null || mesh.VertexCount == 0)
         {
-            problem = "waiting for the skinned mesh to load";
+            problem = "Inspector.Mesh.WaitingSkinned".AsLocale("waiting for the skinned mesh to load").Resolve();
             return null;
         }
 
@@ -69,7 +66,7 @@ public sealed class SkinnedPose
             var skeleton = renderer.Skeleton.Target;
             if (skeleton == null || skeleton.IsDestroyed || skeleton.BoneSlots.Count == 0)
             {
-                problem = "waiting for the skinned mesh's skeleton";
+                problem = "Inspector.Mesh.WaitingSkeleton".AsLocale("waiting for the skinned mesh's skeleton").Resolve();
                 return null;
             }
             var matcher = new BoneNameMatcher();
@@ -93,7 +90,6 @@ public sealed class SkinnedPose
 
     public Slot? BoneSlot(int meshBone) => meshBone >= 0 && meshBone < _bones.Length ? _bones[meshBone] : null;
 
-    // The bones these vertices lean on; only they are read from then on.
     public void Use(int[] vertices)
     {
         Array.Clear(_used, 0, _used.Length);
@@ -125,8 +121,8 @@ public sealed class SkinnedPose
         }
     }
 
-    // This frame's bone transforms. True when a bone in use, the renderer's slot for a rigid mesh, or a blend shape
-    // weight moved since the last call.
+    // reads this frames bone transforms. true when a used bone, the renderer slot for a rigid mesh, or a blend shape
+    // weight moved since the last call
     public bool Refresh()
     {
         bool moved = false;
@@ -167,13 +163,12 @@ public sealed class SkinnedPose
                 moved = true;
                 _weights[s] = w;
             }
-            if (MathF.Abs(w) > 1e-4f && Mesh.BlendShapes[s].Frames.Length > 0 && Mesh.BlendShapes[s].Frames[0].positions.Length > 0)
+            if (MathF.Abs(w) > 1e-4f && Mesh.BlendShapes[s].Frames.Length > 0 && Mesh.BlendShapes[s].Frames[0].PositionCount > 0)
                 _activeShapes.Add(s);
         }
         return moved;
     }
 
-    // Posed world positions (and normals and tangents when asked) of the listed vertices, from the last Refresh.
     public void Sample(int[] vertices, float3[] positions, float3[]? normals, float4[]? tangents)
     {
         var mesh = Mesh;
@@ -191,10 +186,9 @@ public sealed class SkinnedPose
             {
                 var frame = mesh.BlendShapes[s].Frames[0];
                 float w = _weights[s];
-                if (v < frame.positions.Length)
-                    p += frame.positions[v] * w;
-                if (normals != null && v < frame.normals.Length)
-                    n += frame.normals[v] * w;
+                p += frame.PositionAt(v) * w;
+                if (normals != null)
+                    n += frame.NormalAt(v) * w;
             }
 
             if (bindings == null)
@@ -211,8 +205,7 @@ public sealed class SkinnedPose
                 continue;
             }
 
-            // The vertex's bones blended into one transform first, then applied once to the position, the normal and
-            // the tangent: a third of the work of skinning each of them through every bone.
+            // blended once then applied to position, normal and tangent, a third of the work of per-bone skinning
             var b = bindings[v];
             float total = 0f;
             float4 c0 = default, c1 = default, c2 = default, c3 = default;
@@ -277,7 +270,7 @@ public sealed class SkinnedPose
         return l > 1e-20f ? v / MathF.Sqrt(l) : float3.Up;
     }
 
-    // Share of each vertex's weight on the given bones.
+    // fraction of this vertex's weight on the given bones
     public float WeightOn(int vertex, bool[] bones)
     {
         if (IsRigid)
@@ -301,7 +294,6 @@ public sealed class SkinnedPose
         }
     }
 
-    // Mesh bones whose slot is one of these or sits under one of them.
     public bool[] BonesUnder(IReadOnlyList<Slot> roots)
     {
         var result = new bool[_bones.Length];
@@ -322,8 +314,7 @@ public sealed class SkinnedPose
         return result;
     }
 
-    // The shallowest bones in the hierarchy that carry weight among these vertices: what a separate part (an ear, a
-    // tail, a skirt) hangs from.
+    // shallowest weighted bones among these vertices, what a separate part like an ear, tail or skirt hangs from
     public bool[] AnchorBones(int[] vertices)
     {
         var result = new bool[_bones.Length];

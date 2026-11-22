@@ -3,25 +3,24 @@
 
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// A flat quad in the local XY plane with rounded corners cut into the GEOMETRY. Drop-in for QuadMesh
-// on anything that was faking rounding with a rounded-rect texture: that trick stretches a square
-// image over the panel's aspect and the corners come out as ellipses, which is a pill at 4:1 and
-// looks nothing like the corner at 1:1. Here the corner is the same arc at every size.
 [ComponentCategory("Assets/Procedural Meshes")]
 public class RoundedQuadMesh : ProceduralMesh
 {
     public readonly Sync<floatQ> Rotation;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float2> Size;
 
-    // Metres, clamped to half the short side so the arcs cannot cross.
+    // metres, clamped to half the short side so the arcs can't cross
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> CornerRadius;
 
-    // Negative follows CornerRadius, which is the default and every existing use. Set it and the two
-    // BOTTOM corners take this radius instead. -xlinka
+    // negative follows CornerRadius which is the default, set it and the two bottom corners use this radius -xlinka
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> BottomCornerRadius;
 
     [Range(1f, PhosRoundedRect.MaxCornerSegments, "0")]
@@ -91,8 +90,7 @@ public class RoundedQuadMesh : ProceduralMesh
         SubscribeToChanges(LowerRightColor);
     }
 
-    // What the mesh actually drew, after the clamp. Read it rather than CornerRadius when you need
-    // the corner that is on screen.
+    // radius after the clamp, read this not CornerRadius for the corner actually on screen
     public float EffectiveCornerRadius => PhosRoundedRect.ClampRadius(Size.Value, CornerRadius.Value);
 
     public color Color
@@ -106,6 +104,8 @@ public class RoundedQuadMesh : ProceduralMesh
             LowerRightColor.Value = value;
         }
     }
+
+    protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {
@@ -126,8 +126,7 @@ public class RoundedQuadMesh : ProceduralMesh
 
     protected override void UpdateMeshData(PhosMesh mesh)
     {
-        // Only the segment count and the sidedness move vertices around; size, radius and colour all
-        // write into the buffers that are already there.
+        // only segment count and sidedness change topology, size, radius and colour write into the existing buffers
         bool rebuild = _rect != null
             && (_rect.CornerSegments != _cornerSegments || _rect.DualSided != _dualSided);
         uploadHint[MeshUploadHint.Flag.Geometry] = _rect == null || rebuild;

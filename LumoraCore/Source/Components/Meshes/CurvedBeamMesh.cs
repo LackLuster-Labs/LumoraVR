@@ -4,16 +4,14 @@
 using System;
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-/// <summary>
-/// Procedural beam that eases from a direct target point to an actual target point.
-/// Builds a curved interaction beam mesh without depending on platform-specific builders.
-/// </summary>
 [ComponentCategory("Assets/Procedural Meshes")]
 public class CurvedBeamMesh : ProceduralMesh
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
     public readonly Sync<int> Sides;
     public readonly Sync<int> Segments;
@@ -64,6 +62,8 @@ public class CurvedBeamMesh : ProceduralMesh
         SubscribeToChanges(EndPointColor);
         SubscribeToChanges(Capped);
     }
+
+    protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {

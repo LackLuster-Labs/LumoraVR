@@ -2,26 +2,28 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// a cylinder shaft along +Y from the origin with a cone tip on top; total length = ShaftLength + TipLength
+// cylinder shaft along +Y from the origin, cone tip on top, total length = ShaftLength + TipLength
 [ComponentCategory("Assets/Procedural Meshes")]
 public class ArrowMesh : ProceduralMesh
 {
-    // Sync Fields
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> ShaftRadius;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> ShaftLength;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> TipRadius;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> TipLength;
 
     public readonly Sync<int> Segments;
-
-    // Private State
 
     private PhosArrow? arrow;
     private float _shaftRadius;
@@ -29,8 +31,6 @@ public class ArrowMesh : ProceduralMesh
     private float _tipRadius;
     private float _tipLength;
     private int _segments;
-
-    // Constructor
 
     public ArrowMesh()
     {
@@ -40,8 +40,6 @@ public class ArrowMesh : ProceduralMesh
         TipLength = new Sync<float>(this, 0.03f);
         Segments = new Sync<int>(this, 12);
     }
-
-    // Lifecycle
 
     public override void OnAwake()
     {
@@ -54,7 +52,7 @@ public class ArrowMesh : ProceduralMesh
         SubscribeToChanges(Segments);
     }
 
-    // Mesh Generation
+    protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {
@@ -67,7 +65,7 @@ public class ArrowMesh : ProceduralMesh
 
     protected override void UpdateMeshData(PhosMesh mesh)
     {
-        // Segment count is baked into the shape's topology - changing it rebuilds
+        // Segment count is baked into the shape's topology, changing it rebuilds
         bool rebuild = arrow != null && arrow.Segments != System.Math.Max(3, _segments);
 
         uploadHint[MeshUploadHint.Flag.Geometry] = arrow == null || rebuild;

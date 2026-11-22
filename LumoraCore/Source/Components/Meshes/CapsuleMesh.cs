@@ -4,19 +4,20 @@
 using Lumora.Core.Math;
 using Lumora.Core.Persistence;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// A cylinder along the local Y axis with a hemisphere on each end. Height runs tip to tip, caps included,
-// the same measure a capsule collider uses, so the two given the same numbers are the same shape. Saves before
-// version 1 measured the straight part alone and are lengthened by two radii on load. -xlinka
+// Height includes both caps. Pre-v1 saves measured the cylinder only and migrate by adding two radii.
 [ComponentCategory("Assets/Procedural Meshes")]
 [SaveTypeVersion(1)]
 public class CapsuleMesh : ProceduralMesh
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
-    // tip to tip; never shorter than the two caps
+    // tip to tip, never shorter than the two caps
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Height;
 
     public readonly Sync<int> Segments;
@@ -52,6 +53,8 @@ public class CapsuleMesh : ProceduralMesh
         SubscribeToChanges(UVScale);
     }
 
+    protected override bool BuildsOffThread => true;
+
     protected override void PrepareAssetUpdateData()
     {
         _radius = Radius.Value;
@@ -63,7 +66,7 @@ public class CapsuleMesh : ProceduralMesh
 
     protected override void UpdateMeshData(PhosMesh mesh)
     {
-        // Segment and ring counts are baked into the topology; changing either rebuilds.
+        // segment and ring counts are baked into the topology, changing either rebuilds
         bool rebuild = _capsule != null && (_capsule.Segments != _segments || _capsule.Rings != _rings);
         uploadHint[MeshUploadHint.Flag.Geometry] = _capsule == null || rebuild;
 

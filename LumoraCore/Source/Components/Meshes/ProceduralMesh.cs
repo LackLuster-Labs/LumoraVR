@@ -1,42 +1,64 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System;
+using System.Diagnostics;
+using System.Threading;
 using Helio.UI;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
 
 namespace Lumora.Core.Components.Meshes;
 
-public abstract class ProceduralMesh : ImplementableComponent, ICustomInspectorUI
+public abstract class ProceduralMesh : ImplementableComponent, ICustomInspectorUI, IMeshSource
 {
     protected PhosMesh? phosMesh { get; private set; }
     protected MeshUploadHint uploadHint;
 
     private bool _isDirty = false;
 
-    // Public Properties (for hook access)
+    // a field write builds nothing by itself, the change pass builds once for every write before it and a read before
+    // then builds straight away, so nobody reads geometry older than the fields -xlinka
+    private bool _pending;
 
-    public PhosMesh? PhosMesh => phosMesh;
+    public PhosMesh? PhosMesh
+    {
+        get
+        {
+            Settle();
+            return phosMesh;
+        }
+    }
 
-    public MeshUploadHint UploadHint => uploadHint;
+    public MeshUploadHint UploadHint
+    {
+        get
+        {
+            Settle();
+            return uploadHint;
+        }
+    }
 
-    public bool IsDirty => _isDirty;
-
-    // Sync Fields
+    public bool IsDirty
+    {
+        get
+        {
+            Settle();
+            return _isDirty;
+        }
+    }
 
     public readonly Sync<bool> OverrideBoundingBox;
 
     public readonly Sync<BoundingBox> OverridenBoundingBox;
 
-    // Bake triangle-local barycentric coordinates into the vertex color channel, which is what the
-    // wireframe material reads its edges from. This unwelds the mesh and overwrites any vertex
-    // colors, so it is off unless asked for, and it is re-applied after every regeneration because a
-    // one-shot bake would be wiped the moment any other field changed. -xlinka
+    // unwelds the mesh and overwrites vertex colors
+    // re-applied after every regeneration since a one-shot bake gets wiped on any field change -xlinka
     public readonly Sync<bool> WireframeBarycentrics;
 
     private bool _barycentricsBaked;
-
-    // Constructor
+    private bool _bakeBarycentrics;
 
     protected ProceduralMesh()
     {
@@ -44,8 +66,6 @@ public abstract class ProceduralMesh : ImplementableComponent, ICustomInspectorU
         OverridenBoundingBox = new Sync<BoundingBox>(this, new BoundingBox());
         WireframeBarycentrics = new Sync<bool>(this, false);
     }
-
-    // Lifecycle Hooks
 
     public override void OnAwake()
     {
@@ -56,13 +76,17 @@ public abstract class ProceduralMesh : ImplementableComponent, ICustomInspectorU
     public override void OnStart()
     {
         base.OnStart();
-        // Generate initial mesh
         RegenerateMesh();
     }
 
-    // Abstract Methods
+    public override void OnChanges()
+    {
+        if (_pending && phosMesh != null && !IsDestroyed)
+            BuildPending();
+        base.OnChanges();
+    }
 
-    // copy sync field values to local variables for thread safety
+    // copy sync field values here, an off-thread build reads only these
     protected abstract void PrepareAssetUpdateData();
 
     protected abstract void UpdateMeshData(PhosMesh mesh);
@@ -70,55 +94,33 @@ public abstract class ProceduralMesh : ImplementableComponent, ICustomInspectorU
     // called when disabled/destroyed
     protected abstract void ClearMeshData();
 
-    // Mesh Generation
+    // true only when UpdateMeshData touches nothing but the mesh and what PrepareAssetUpdateData copied, no sync
+    // field, slot, world or asset, then it can build on the pool
+    protected virtual bool BuildsOffThread => false;
 
-    private void PrepareMeshUpdate()
-    {
-        if (phosMesh == null)
-        {
-            phosMesh = new PhosMesh();
-        }
-        uploadHint.SetAll();
-    }
-
-    // Raised after the mesh is built again from this component's own settings, for whatever reads its geometry. Not
-    // raised for a mesh that is only being bent in place (see RegenerateQuietly).
+    // fires after a rebuild from this components settings, not for in-place bending, see RegenerateQuietly
     public event System.Action<ProceduralMesh>? Regenerated;
+
+    // every build, quiet ones too, and the mesh going away on destroy. for whoever measures the geometry and would
+    // otherwise have to look at it every frame to see it moved
+    internal event System.Action<ProceduralMesh>? GeometryChanged;
 
     private bool _quiet;
 
-    // exposed as an inspector action row via [SyncMethod]
+    // goes up on every finished build, quiet ones too. most generators rewrite the same arrays in place so a collider
+    // cant tell a rebuild from the arrays alone
+    public int GeometryVersion { get; private set; }
+
+    // only this machine, the fields it builds from are synced so every machine rebuilds off its own copy anyway
     [SyncMethod]
     public void RegenerateMesh()
     {
-        PrepareMeshUpdate();
-
-        if (_barycentricsBaked)
-        {
-            // The last pass rewrote the buffers into an unwelded copy, so whatever vertex range the
-            // generator cached points at geometry that is gone. Start from an empty mesh instead of
-            // appending a second copy onto the bake.
-            phosMesh!.Clear();
-            ClearMeshData();
-            _barycentricsBaked = false;
-        }
-
-        PrepareAssetUpdateData();
-        UpdateMeshData(phosMesh!);
-
-        if (WireframeBarycentrics.Value)
-        {
-            _barycentricsBaked = PhosBarycentrics.Bake(phosMesh!);
-            if (_barycentricsBaked)
-                uploadHint.SetAll();
-        }
-
-        MarkDirty();
-        if (!_quiet)
-            Regenerated?.Invoke(this);
+        Join(finish: true);
+        BeginBuild();
+        BuildBody();
+        EndBuild();
     }
 
-    // The same rebuild for a mesh whose shape moves every frame, without telling its readers each time.
     protected void RegenerateQuietly()
     {
         _quiet = true;
@@ -132,13 +134,159 @@ public abstract class ProceduralMesh : ImplementableComponent, ICustomInspectorU
         }
     }
 
-    // snapshot of the current geometry at build time; nothing computed beyond what the mesh already holds
+    private void BeginBuild()
+    {
+        _pending = false;
+        phosMesh ??= new PhosMesh();
+        uploadHint.SetAll();
+
+        if (_barycentricsBaked)
+        {
+            // the bake rewrote the buffers into an unwelded copy so the generators cached vertex range points at dead
+            // geometry
+            // clear first or a second copy gets appended onto the bake, piss easy to miss
+            phosMesh.Clear();
+            ClearMeshData();
+            _barycentricsBaked = false;
+        }
+
+        _bakeBarycentrics = WireframeBarycentrics.Value;
+        PrepareAssetUpdateData();
+    }
+
+    private void BuildBody()
+    {
+        long start = Stopwatch.GetTimestamp();
+        UpdateMeshData(phosMesh!);
+        if (_bakeBarycentrics)
+        {
+            _barycentricsBaked = PhosBarycentrics.Bake(phosMesh!);
+            if (_barycentricsBaked)
+                uploadHint.SetAll();
+        }
+        _lastBuildTicks = Stopwatch.GetTimestamp() - start;
+    }
+
+    private void EndBuild()
+    {
+        GeometryVersion++;
+        MarkDirty();
+        if (!_quiet)
+            Regenerated?.Invoke(this);
+        GeometryChanged?.Invoke(this);
+    }
+
+    // BUILDS ON THE POOL
+    // handed over in the change pass and taken back on the world thread before moved-slot events and hooks so the
+    // mesh still lands in the frame its fields were written
+    // only worth it past a quarter millisecond, measured on the build before -xlinka
+
+    private static readonly long OffThreadTicks = Stopwatch.Frequency / 4000;
+    private long _lastBuildTicks;
+
+    private const int JobIdle = 0;
+    private const int JobQueued = 1;
+    private const int JobRunning = 2;
+    private const int JobDone = 3;
+    private int _job;
+    private ManualResetEventSlim? _jobDone;
+    private Exception? _jobError;
+
+    [ThreadStatic] private static ProceduralMesh? _buildingHere;
+
+    private static readonly WaitCallback RunJobCallback = state => ((ProceduralMesh)state!).RunJob();
+
+    private void BuildPending()
+    {
+        var world = World;
+        if (BuildsOffThread && _lastBuildTicks >= OffThreadTicks && Volatile.Read(ref _job) == JobIdle
+            && world != null && world.IsOnWorldThread)
+        {
+            BeginBuild();
+            _jobError = null;
+            (_jobDone ??= new ManualResetEventSlim(false)).Reset();
+            Volatile.Write(ref _job, JobQueued);
+            ProceduralMeshBuilds.Track(world, this);
+            ThreadPool.UnsafeQueueUserWorkItem(RunJobCallback, this);
+            return;
+        }
+        RegenerateMesh();
+    }
+
+    private void RunJob()
+    {
+        if (Interlocked.CompareExchange(ref _job, JobRunning, JobQueued) == JobQueued)
+            RunJobBody();
+    }
+
+    private void RunJobBody()
+    {
+        _buildingHere = this;
+        try
+        {
+            BuildBody();
+        }
+        catch (Exception ex)
+        {
+            _jobError = ex;
+        }
+        finally
+        {
+            _buildingHere = null;
+            Volatile.Write(ref _job, JobDone);
+            _jobDone!.Set();
+        }
+    }
+
+    // a job the pool hasn't picked up yet runs right here instead of being waited for
+    private void Join(bool finish)
+    {
+        int state = Volatile.Read(ref _job);
+        if (state == JobIdle)
+            return;
+        if (state == JobQueued && Interlocked.CompareExchange(ref _job, JobRunning, JobQueued) == JobQueued)
+            RunJobBody();
+        else
+            _jobDone!.Wait();
+        Volatile.Write(ref _job, JobIdle);
+
+        if (_jobError is { } error)
+        {
+            _jobError = null;
+            Logging.Logger.Error($"ProceduralMesh: building {GetType().Name} on '{Slot?.SlotName?.Value}' failed: {error}");
+        }
+        if (finish && !IsDestroyed)
+            EndBuild();
+    }
+
+    internal void FinishBuild() => Join(finish: true);
+
+    // brings the geometry up to the fields before anyone reads it. off the world thread a read gets the last finished
+    // build, a job in flight is waited out and a pending one is left for the world thread
+    private void Settle()
+    {
+        if (!_pending && Volatile.Read(ref _job) == JobIdle)
+            return;
+        var world = World;
+        if (world == null || !world.IsOnWorldThread)
+        {
+            if (!ReferenceEquals(_buildingHere, this) && Volatile.Read(ref _job) is JobQueued or JobRunning)
+                _jobDone?.Wait();
+            return;
+        }
+        Join(finish: true);
+        if (_pending && phosMesh != null && !IsDestroyed)
+            RegenerateMesh();
+    }
+
+    // snapshot of the geometry at build time, nothing computed beyond what the mesh holds
     public virtual void BuildInspectorBody(UIBuilder ui)
     {
-        var mesh = phosMesh;
+        var mesh = PhosMesh;
         if (mesh == null)
         {
-            AddStatRow(ui, "Mesh statistics", "no mesh data");
+            AddStatRow(ui, "Inspector.Mesh.Statistics".AsLocale("Mesh statistics"),
+                "Inspector.Mesh.NoData".AsLocale("no mesh data"));
             return;
         }
 
@@ -146,32 +294,32 @@ public abstract class ProceduralMesh : ImplementableComponent, ICustomInspectorU
         foreach (var submesh in mesh.Submeshes)
             triangles += submesh.IndexCount / 3;
 
-        AddStatRow(ui, "Vertices", mesh.VertexCount.ToString());
-        AddStatRow(ui, "Triangles", triangles.ToString());
-        AddStatRow(ui, "Submeshes", mesh.Submeshes.Count.ToString());
+        AddStatRow(ui, "Inspector.Mesh.Vertices".AsLocale("Vertices"), mesh.VertexCount.ToString());
+        AddStatRow(ui, "Inspector.Mesh.Triangles".AsLocale("Triangles"), triangles.ToString());
+        AddStatRow(ui, "Inspector.Mesh.Submeshes".AsLocale("Submeshes"), mesh.Submeshes.Count.ToString());
         if (mesh.BlendShapeCount > 0)
-            AddStatRow(ui, "Blend shapes", mesh.BlendShapeCount.ToString());
+            AddStatRow(ui, "Inspector.Mesh.BlendShapes".AsLocale("Blend shapes"), mesh.BlendShapeCount.ToString());
         if (mesh.BoneCount > 0)
-            AddStatRow(ui, "Bones", mesh.BoneCount.ToString());
+            AddStatRow(ui, "Inspector.Mesh.Bones".AsLocale("Bones"), mesh.BoneCount.ToString());
     }
 
-    private static void AddStatRow(UIBuilder ui, string label, string value)
+    private static void AddStatRow(UIBuilder ui, in LocaleText label, in LocaleText value)
     {
-        // Theme from the hosting panel's UI tree, NOT this component's world slot: the mesh's slot
-        // has no UITheme above it, and Helio text without a font renders nothing.
-        InspectorUI.FixedRow(ui.Root, label, 24f, out var rowUi, ui.Root);
+        // theme from the hosting panels UI tree not this components slot, the mesh slot has no UITheme above it and
+        // Helio text without a font renders fuck all
+        InspectorUI.FixedRow(ui.Root, label.Fallback ?? string.Empty, 24f, out var rowUi, ui.Root);
         rowUi.PushStyle();
         rowUi.MinWidth(150f);
         rowUi.PreferredWidth(220f);
         rowUi.FlexibleWidth(0.34f);
-        var labelText = rowUi.Text(label, InspectorUI.FontSize - 1f, InspectorUI.MutedColor);
+        var labelText = rowUi.Text(in label, InspectorUI.FontSize - 1f, InspectorUI.MutedColor);
         InspectorUI.FillParent(labelText.RectTransform!);
         labelText.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         labelText.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         rowUi.PopStyle();
         rowUi.PushStyle();
         rowUi.FlexibleWidth(1f);
-        var valueText = rowUi.Text(value, InspectorUI.FontSize - 1f, InspectorUI.TextColor);
+        var valueText = rowUi.Text(in value, InspectorUI.FontSize - 1f, InspectorUI.TextColor);
         InspectorUI.FillParent(valueText.RectTransform!);
         valueText.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         valueText.VerticalAlignment.Value = TextVerticalAlignment.Middle;
@@ -192,12 +340,12 @@ public abstract class ProceduralMesh : ImplementableComponent, ICustomInspectorU
 
     public PhosMesh? GetPhosMesh()
     {
-        return phosMesh;
+        return PhosMesh;
     }
 
     public MeshUploadHint GetUploadHint()
     {
-        return uploadHint;
+        return UploadHint;
     }
 
     public BoundingBox GetBoundingBox()
@@ -207,34 +355,53 @@ public abstract class ProceduralMesh : ImplementableComponent, ICustomInspectorU
             return OverridenBoundingBox.Value;
         }
 
-        if (phosMesh != null)
+        var mesh = PhosMesh;
+        if (mesh != null)
         {
-            return phosMesh.CalculateBoundingBox();
+            return mesh.CalculateBoundingBox();
         }
 
         return new BoundingBox();
     }
 
-    // Cleanup
-
     public override void OnDestroy()
     {
+        Join(finish: false);
+        _jobDone?.Dispose();
+        _jobDone = null;
+        _pending = false;
         phosMesh?.Clear();
         phosMesh = null;
         ClearMeshData();
+        GeometryChanged?.Invoke(this);
         base.OnDestroy();
     }
 
-    // Helper: Subscribe to Property Changes
+    // ignored before the first build, OnStart builds from whatever it holds by then
+    // so a copy, load or script filling a fresh mesh field by field builds once not once per field
+    protected void SubscribeToChanges<T>(SyncField<T> sync)
+    {
+        sync.OnChanged += _ => MeshChanged();
+    }
 
-	// Not before its first build: OnStart builds it from whatever it holds by then, so a copy, a load or a script
-	// filling in a fresh mesh field by field builds it once, not once per field.
-	protected void SubscribeToChanges<T>(SyncField<T> sync)
-	{
-		sync.OnChanged += (newVal) =>
-		{
-			if (phosMesh != null)
-				RegenerateMesh();
-		};
-	}
+    // for a mesh setting that isnt a plain field, like a list or a reference followed by hand
+    protected void MeshChanged()
+    {
+        if (phosMesh == null || IsDestroyed)
+            return;
+        if (!IsStarted)
+        {
+            // OnStart is still running, the change pass wouldn't take it yet
+            RegenerateMesh();
+            return;
+        }
+        if (!_pending)
+        {
+            _pending = true;
+            // the hook reads the mesh when it drains, so a write the change pass misses, a late update or a second
+            // write after this meshs change ran, still lands in the frame it was made
+            RunApplyChanges();
+        }
+        MarkChangeDirty();
+    }
 }

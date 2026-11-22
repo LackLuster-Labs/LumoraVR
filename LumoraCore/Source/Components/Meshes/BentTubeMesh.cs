@@ -3,22 +3,25 @@
 
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// The run starts at the origin heading along +Y and curves toward +X, staying in the local XY plane,
-// so a bend of 90 degrees ends pointing along +X. Arc length is BendRadius * Angle, so either field at
-// zero gives a tube with no length.
+// starts at the origin along +Y, curves toward +X in the local XY plane, 90 degrees ends pointing +X
+// arc length = BendRadius * Angle, either one at zero gives no length
 [ComponentCategory("Assets/Procedural Meshes")]
 public class BentTubeMesh : ProceduralMesh
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
     // measured to the tube centreline
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> BendRadius;
 
     // degrees
     [Range(-360f, 360f, "0.0")]
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> Angle;
 
     public readonly Sync<int> Sides;
@@ -62,6 +65,8 @@ public class BentTubeMesh : ProceduralMesh
         SubscribeToChanges(UVScale);
     }
 
+    protected override bool BuildsOffThread => true;
+
     protected override void PrepareAssetUpdateData()
     {
         _radius = Radius.Value;
@@ -89,9 +94,8 @@ public class BentTubeMesh : ProceduralMesh
             _tube = new PhosTube(submesh, _sides, _segments, _caps);
         }
 
-        // Circle centred on +X at BendRadius, walked from the origin. At angle 0 the point is the
-        // origin and the tangent is +Y, so a bend of 0 leaves the tube pointing the way a straight one
-        // would rather than jumping somewhere else.
+        // circle centred on +X at BendRadius, walked from the origin
+        // at angle 0 the point is the origin with tangent +Y, so a 0 bend points like a straight tube
         float total = _angle * (System.MathF.PI / 180f);
         for (int i = 0; i <= _segments; i++)
         {

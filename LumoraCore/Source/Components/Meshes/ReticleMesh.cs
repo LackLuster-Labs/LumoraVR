@@ -7,7 +7,6 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Core.Components.Meshes;
 
-// A flat XY reticle. Geometry leaves the ring's centre empty; it needs no texture or font to render.
 [ComponentCategory("Hidden")]
 public sealed class ReticleMesh : ProceduralMesh
 {
@@ -57,7 +56,7 @@ public sealed class ReticleMesh : ProceduralMesh
 
         if (_shape == EngineSettings.ReticleShape.Crosshair)
         {
-            // Split the vertical arm around the horizontal one, so their alpha never doubles up.
+            // vertical arm split around the horizontal one so the alpha never doubles
             float half = _thickness * 0.5f;
             float extent = MathF.Max(_radius, half);
             mesh.IncreaseVertexCount(12);

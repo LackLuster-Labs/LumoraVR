@@ -3,18 +3,20 @@
 
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// The ring lies flat in the local XZ plane around the local Y axis, so it reads as a rotation ring by default
+// Local XZ plane around Y.
 [ComponentCategory("Assets/Procedural Meshes")]
 public class TorusMesh : ProceduralMesh
 {
-    // Sync Fields
 
     // center to the middle of the tube
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MajorRadius;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MinorRadius;
 
     public readonly Sync<int> MajorSegments;
@@ -23,16 +25,12 @@ public class TorusMesh : ProceduralMesh
 
     public readonly Sync<float2> UVScale;
 
-    // Private State
-
     private PhosTorus? torus;
     private float _majorRadius;
     private float _minorRadius;
     private int _majorSegments;
     private int _minorSegments;
     private float2 _uvScale;
-
-    // Constructor
 
     public TorusMesh()
     {
@@ -42,8 +40,6 @@ public class TorusMesh : ProceduralMesh
         MinorSegments = new Sync<int>(this, 8);
         UVScale = new Sync<float2>(this, float2.One);
     }
-
-    // Lifecycle
 
     public override void OnAwake()
     {
@@ -56,7 +52,7 @@ public class TorusMesh : ProceduralMesh
         SubscribeToChanges(UVScale);
     }
 
-    // Mesh Generation
+    protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {
@@ -69,7 +65,7 @@ public class TorusMesh : ProceduralMesh
 
     protected override void UpdateMeshData(PhosMesh mesh)
     {
-        // Segment counts are baked into the shape's topology - changing either rebuilds
+        // Segment counts are baked into the shape's topology, changing either rebuilds
         bool rebuild = torus != null
             && (torus.MajorSegments != System.Math.Max(3, _majorSegments)
                 || torus.MinorSegments != System.Math.Max(3, _minorSegments));
