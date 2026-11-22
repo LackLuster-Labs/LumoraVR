@@ -9,12 +9,6 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Physics;
 
-/// <summary>
-/// Per-world, component-facing physics service: collision queries (routed to the platform physics
-/// engine via <see cref="IPhysicsQueryHook"/>) plus world physics settings. This is the manager
-/// components call (<c>World.Physics.Raycast(...)</c>); the actual simulation is the platform's
-/// (Godot/Jolt), not the engine's. Queries no-op gracefully if no query hook is bound yet.
-/// </summary>
 public sealed class WorldPhysics
 {
     private const float DefaultMaxDistance = 1000f;
@@ -23,38 +17,79 @@ public sealed class WorldPhysics
 
     public WorldPhysics(World world) => _world = world;
 
-    /// <summary>
-    /// Configured world gravity (m/s²). The platform engine owns the actual simulation; this is the
-    /// value the world advertises (e.g. for components that need it directly).
-    /// </summary>
-    public float3 Gravity { get; set; } = new float3(0f, -9.81f, 0f);
+    // m/s^2, what this world's rigid bodies fall with on both the CPU and the GPU solver
+    public float3 Gravity
+    {
+        get => _gravity;
+        set
+        {
+            if (value == _gravity)
+                return;
+            _gravity = value;
+            GravityVersion++;
+        }
+    }
 
-    private IPhysicsQueryHook? QueryHook => _world.Hook as IPhysicsQueryHook;
+    private float3 _gravity = new float3(0f, -9.81f, 0f);
 
-    // Once a frame from the world update, before scripts and components read a pose.
+    // bumped on every change so bodies already falling pick the new pull up
+    public int GravityVersion { get; private set; }
+
+    // every cast and overlap comes through here
+    private IPhysicsQueryHook? QueryHook
+    {
+        get
+        {
+            var hook = _world.Hook as IPhysicsQueryHook;
+            if (hook != null)
+                PlaceMoved();
+            return hook;
+        }
+    }
+
+    // refresh colliders moved this frame before casting, or attached objects lag behind the user root.
+    // only world-thread update casts can refresh them; other callers use the last placed poses - xlinka
+    private readonly List<Slot> _movedColliders = new();
+
+    private void PlaceMoved()
+    {
+        var updates = _world.UpdateManager;
+        if (updates == null || !updates.HasMovedColliders || !_world.IsInsideWorldHold)
+            return;
+        _movedColliders.Clear();
+        if (!updates.TakeMovedColliderSlots(_movedColliders))
+            return;
+        for (int i = 0; i < _movedColliders.Count; i++)
+        {
+            var slot = _movedColliders[i];
+            if (slot == null || slot.IsDestroyed)
+                continue;
+            var components = slot.Components;
+            for (int c = 0; c < components.Count; c++)
+            {
+                if (components[c] is Collider collider)
+                    collider.PlaceForQueries();
+            }
+        }
+        _movedColliders.Clear();
+    }
+
+    // once a frame from the world update, before scripts and components read poses
     public void Step() => (_world.Hook as IPhysicsStepHook)?.StepBodies();
 
     // RAYCAST
 
-    /// <summary>
-    /// Cast a ray against this world's collision bodies. Returns false (and a default hit) if the
-    /// platform query hook isn't available. Set <paramref name="hitTriggers"/> to also hit sensors.
-    /// </summary>
+    // false and a default hit if the query hook is missing
     public bool Raycast(in float3 origin, in float3 direction, float maxDistance, out PhysicsRaycastHit hit, bool hitTriggers = false)
         => RaycastInternal(in origin, in direction, maxDistance, hitTriggers, null, out hit);
 
-    /// <summary>
-    /// Ray cast that skips <paramref name="exclude"/> (slots and their descendants) - e.g. pass the
-    /// caster's own avatar root so a ground probe doesn't hit itself.
-    /// </summary>
+    // skip covers slots and descendants, like the casters avatar root so a ground probe doesnt hit itself
     public bool Raycast(in float3 origin, in float3 direction, float maxDistance, IReadOnlyList<Slot>? exclude, out PhysicsRaycastHit hit, bool hitTriggers = false)
         => RaycastInternal(in origin, in direction, maxDistance, hitTriggers, exclude, out hit);
 
-    /// <summary>Convenience overload: returns the hit, or null on miss / no query hook.</summary>
     public PhysicsRaycastHit? Raycast(float3 origin, float3 direction, float maxDistance = DefaultMaxDistance, bool hitTriggers = false)
         => RaycastInternal(in origin, in direction, maxDistance, hitTriggers, null, out var hit) ? hit : null;
 
-    /// <summary>Convenience overload with an exclude list: returns the hit, or null on miss.</summary>
     public PhysicsRaycastHit? Raycast(float3 origin, float3 direction, IReadOnlyList<Slot>? exclude, float maxDistance = DefaultMaxDistance, bool hitTriggers = false)
         => RaycastInternal(in origin, in direction, maxDistance, hitTriggers, exclude, out var hit) ? hit : null;
 
@@ -71,7 +106,6 @@ public sealed class WorldPhysics
 
     // SPHERE SWEEP
 
-    /// <summary>Sweep a sphere along a ray; returns false (default hit) if no query hook.</summary>
     public bool SphereCast(in float3 origin, in float3 direction, float radius, float maxDistance, out PhysicsRaycastHit hit, bool hitTriggers = false)
     {
         var hook = QueryHook;
@@ -83,11 +117,10 @@ public sealed class WorldPhysics
         return hook.SphereCast(in origin, in direction, radius, maxDistance, hitTriggers, out hit);
     }
 
-    /// <summary>Convenience overload: returns the sweep hit, or null on miss / no query hook.</summary>
     public PhysicsRaycastHit? SphereCast(float3 origin, float3 direction, float radius, float maxDistance = DefaultMaxDistance, bool hitTriggers = false)
         => SphereCast(in origin, in direction, radius, maxDistance, out var hit, hitTriggers) ? hit : null;
 
-    /// <summary>Sweep an oriented box (<paramref name="size"/> = full extents) along a ray.</summary>
+    // size is full extents
     public bool BoxCast(in float3 origin, in float3 size, in floatQ orientation, in float3 direction, float maxDistance, out PhysicsRaycastHit hit, bool hitTriggers = false)
     {
         var hook = QueryHook;
@@ -99,7 +132,7 @@ public sealed class WorldPhysics
         return hook.BoxCast(in origin, in size, in orientation, in direction, maxDistance, hitTriggers, out hit);
     }
 
-    /// <summary>Sweep an oriented capsule (<paramref name="height"/> = full height) along a ray.</summary>
+    // height is full height
     public bool CapsuleCast(in float3 origin, float radius, float height, in floatQ orientation, in float3 direction, float maxDistance, out PhysicsRaycastHit hit, bool hitTriggers = false)
     {
         var hook = QueryHook;
@@ -113,27 +146,140 @@ public sealed class WorldPhysics
 
     // OVERLAP
 
-    /// <summary>Fill <paramref name="results"/> with slots overlapping a sphere; returns the count (0 if no hook).</summary>
     public int OverlapSphere(float3 origin, float radius, List<Slot> results, bool hitTriggers = false)
     {
         results.Clear();
         return QueryHook?.OverlapSphere(in origin, radius, hitTriggers, results) ?? 0;
     }
 
-    /// <summary>Fill <paramref name="results"/> with slots overlapping an oriented box (full extents); returns the count.</summary>
+    // size is full extents
     public int OverlapBox(float3 origin, float3 size, floatQ orientation, List<Slot> results, bool hitTriggers = false)
     {
         results.Clear();
         return QueryHook?.OverlapBox(in origin, in size, in orientation, hitTriggers, results) ?? 0;
     }
 
+    // WHAT A TRIGGER TAKES IN
+    // moving solids, held kinematic or rigid, overlapping the triggers own shape. the floor, walls and other triggers
+    // it sits in dont count. users go through OverlapPeople -xlinka
+
+    public int OverlapEntering(Collider trigger, List<Slot> results)
+    {
+        results.Clear();
+        var slot = trigger?.Slot;
+        if (trigger == null || trigger.IsDestroyed || slot == null || slot.IsDestroyed)
+            return 0;
+        if (_world.Hook is IPhysicsShapeQueryHook shapes)
+        {
+            PlaceMoved();
+            return shapes.OverlapMoving(trigger, results);
+        }
+        if (QueryHook is not { } hook)
+            return 0;
+        var scale = slot.GlobalScale;
+        var bounds = trigger.GetLocalBounds();
+        var span = bounds.Max - bounds.Min;
+        var across = new float3(MathF.Abs(span.x * scale.x), MathF.Abs(span.y * scale.y), MathF.Abs(span.z * scale.z));
+        if (!(across.x > 1e-5f && across.y > 1e-5f && across.z > 1e-5f))
+            return 0;
+        var middle = slot.LocalPointToGlobal((bounds.Min + bounds.Max) * 0.5f);
+        hook.OverlapBox(in middle, in across, slot.GlobalRotation, false, results);
+        results.RemoveAll(hit => !Moves(hit));
+        return results.Count;
+    }
+
+    // matches how the hook builds the body. under a rigid body, a grabbable or a picture, or Active with a mass
+    // never a static, a trigger or a users own capsule
+    public static bool Moves(Slot? slot)
+    {
+        if (slot == null || slot.IsDestroyed)
+            return false;
+        bool picked = slot.GetComponent<Grabbable>() != null || slot.GetComponent<Assets.ImageProvider>() != null;
+        foreach (var collider in slot.GetComponents<Collider>())
+        {
+            if (collider.IsDestroyed || !collider.IsSolid)
+                continue;
+            if (picked || collider.Body != null || (collider.Type.Value == ColliderType.Active && collider.Mass.Value > 0.0001f))
+                return true;
+        }
+        return slot.GetComponent<RigidBody>() is { IsDestroyed: false };
+    }
+
+    // boxes, spheres, capsules and cylinders get tested here so every machine gets the same users
+    // other shapes go to the physics engine, or use their bounds if theres none
+    public int OverlapPeople(Collider trigger, List<User> results)
+    {
+        results.Clear();
+        var slot = trigger?.Slot;
+        if (trigger == null || trigger.IsDestroyed || slot == null || slot.IsDestroyed)
+            return 0;
+        var scale = slot.GlobalScale;
+        var size = new float3(MathF.Abs(scale.x), MathF.Abs(scale.y), MathF.Abs(scale.z));
+        switch (trigger)
+        {
+            case BoxCollider box:
+            {
+                var edge = box.Size.Value;
+                return OverlapPeople(slot.LocalPointToGlobal(box.Offset.Value), new float3(edge.x * scale.x, edge.y * scale.y, edge.z * scale.z),
+                    slot.GlobalRotation, results);
+            }
+            case SphereCollider sphere:
+                return OverlapPeople(slot.LocalPointToGlobal(sphere.Offset.Value), sphere.Radius.Value * MathF.Max(size.x, MathF.Max(size.y, size.z)), results);
+            case CapsuleCollider capsule:
+            {
+                float radius = MathF.Abs(capsule.Radius.Value) * MathF.Max(size.x, size.z);
+                float half = MathF.Max(MathF.Abs(capsule.Height.Value) * size.y * 0.5f - radius, 0f);
+                var middle = slot.LocalPointToGlobal(capsule.Offset.Value);
+                var axis = (slot.GlobalRotation * float3.Up).Normalized;
+                var a = middle - axis * half;
+                var b = middle + axis * half;
+                _world.GetAllUsers(_people);
+                foreach (var user in _people)
+                {
+                    if (TryGetBody(user, out var bottom, out var top, out float body) && SegmentSegmentDistance(a, b, bottom, top) <= radius + body)
+                        results.Add(user);
+                }
+                return results.Count;
+            }
+            case CylinderCollider cylinder:
+            {
+                float radius = MathF.Abs(cylinder.Radius.Value) * MathF.Max(size.x, size.z);
+                float half = MathF.Abs(cylinder.Height.Value) * size.y * 0.5f;
+                var middle = slot.LocalPointToGlobal(cylinder.Offset.Value);
+                var axis = (slot.GlobalRotation * float3.Up).Normalized;
+                _world.GetAllUsers(_people);
+                foreach (var user in _people)
+                {
+                    if (TryGetBody(user, out var bottom, out var top, out float body)
+                        && SegmentConvexDistance(bottom, top, p => PointCylinderDistance(p, middle, axis, half, radius)) <= body)
+                        results.Add(user);
+                }
+                return results.Count;
+            }
+        }
+        var shapes = _world.Hook as IPhysicsShapeQueryHook;
+        if (shapes != null)
+        {
+            PlaceMoved();
+            _world.GetAllUsers(_people);
+            foreach (var user in _people)
+            {
+                if (TryGetBody(user, out var bottom, out var top, out float body) && shapes.OverlapsCapsule(trigger, bottom, top, body))
+                    results.Add(user);
+            }
+            return results.Count;
+        }
+        var bounds = trigger.GetLocalBounds();
+        var span = bounds.Max - bounds.Min;
+        var across = new float3(MathF.Abs(span.x * scale.x), MathF.Abs(span.y * scale.y), MathF.Abs(span.z * scale.z));
+        if (!(across.x > 1e-5f && across.y > 1e-5f && across.z > 1e-5f))
+            return 0;
+        return OverlapPeople(slot.LocalPointToGlobal((bounds.Min + bounds.Max) * 0.5f), across, slot.GlobalRotation, results);
+    }
+
     // RESTING CONTACT
 
-    /// <summary>
-    /// Push a sphere out of any world collider it penetrates (resting contact). Returns true and sets
-    /// <paramref name="correctedCenter"/> + <paramref name="normal"/> on contact. Used by soft bodies to
-    /// drape/rest on arbitrary geometry - handles a stationary overlap, which a movement raycast cannot.
-    /// </summary>
+    // handles a stationary overlap, a movement raycast can't
     public bool ResolveSphere(in float3 center, float radius, IReadOnlyList<Slot>? exclude, out float3 correctedCenter, out float3 normal)
     {
         var hook = QueryHook;
@@ -146,11 +292,8 @@ public sealed class WorldPhysics
         return hook.ResolveSphere(in center, radius, exclude, out correctedCenter, out normal);
     }
 
-    // CONTACTS
-    // What a body touched and let go of. The physics hook reports the touches of the bodies this machine
-    // simulates, from the body's side. Each is told to whatever watches that body and, turned round, to
-    // whatever watches the thing it touched, so a wall hears the ball that hit it. World thread only.
-    // -xlinka
+    // world-thread contacts report locally simulated bodies and notify opposite-side watchers with flipped normals
+    // ReportTouch is one-sided; the other watched side performs its own query - xlinka
 
     private sealed class ContactWatch
     {
@@ -160,13 +303,12 @@ public sealed class WorldPhysics
 
     private readonly Dictionary<Slot, List<ContactWatch>> _contactWatches = new();
 
-    // Bodies only report touches while something in the world listens for them: tracking every body's contacts
-    // doubled the cost of a physics step for a pile of boxes nobody was watching.
+    // contacts only tracked while something watches, tracking the lot doubles a physics steps cost, sod that
     public bool WatchesContacts => _contactWatches.Count > 0;
 
     public event Action? ContactWatchingChanged;
 
-    // Returns what stops the watch.
+    // returns the unsubscribe action
     public Action WatchContacts(Slot slot, Action<PhysicsContact>? began, Action<PhysicsContact>? ended)
     {
         var watch = new ContactWatch { Began = began, Ended = ended };
@@ -191,6 +333,17 @@ public sealed class WorldPhysics
     }
 
     public bool HasContactWatchers(Slot? slot) => slot != null && _contactWatches.ContainsKey(slot);
+
+    public void CopyWatchedSlots(List<Slot> into)
+    {
+        into.Clear();
+        into.AddRange(_contactWatches.Keys);
+    }
+
+    // one side only. a touch found from a watched slot goes to that slot alone, the other side finds it from its own
+    // query if its watched -xlinka
+    public void ReportTouch(Slot self, Slot? other, bool began, in float3 point, in float3 normal)
+        => Tell(self, new PhysicsContact(self, other, began ? point : float3.Zero, began ? normal : float3.Zero, 0f), began);
 
     public void ReportContactBegan(Slot self, Slot? other, in float3 point, in float3 normal, float impulse)
     {
@@ -223,11 +376,8 @@ public sealed class WorldPhysics
         }
     }
 
-    // PEOPLE
-    // Whose body reaches into a sphere or a box. A body is the upright capsule a person stands in: at
-    // their head's spot over their feet, from the feet to the head, as wide as the character collider on
-    // their user root. Worked out from where heads and feet are, which every machine knows, so it finds
-    // everyone, including the people this machine has no physics body for. -xlinka
+    // USERS
+    // upright capsule from head and foot positions every machine has so it covers users with no local physics body -xlinka
 
     public const float DefaultBodyRadius = 0.3f;
 
@@ -238,7 +388,7 @@ public sealed class WorldPhysics
         bottom = float3.Zero;
         top = float3.Zero;
         radius = 0f;
-        // User.Root is filled in on the host and for the local user only; the reference is there everywhere.
+        // User.Root only gets set on the host and the local user ffs, UserRootRef is set everywhere
         var root = user?.Root ?? user?.UserRootRef.Target;
         var slot = root?.Slot;
         if (user == null || user.IsDestroyed || root == null || root.IsDestroyed || slot == null || slot.IsDestroyed)
@@ -275,7 +425,7 @@ public sealed class WorldPhysics
         return results.Count;
     }
 
-    // Size edge to edge, like OverlapBox.
+    // size is full extents, like OverlapBox
     public int OverlapPeople(in float3 center, in float3 size, in floatQ orientation, List<User> results)
     {
         results.Clear();
@@ -299,8 +449,82 @@ public sealed class WorldPhysics
         return (a + ab * t - point).Length;
     }
 
-    // The distance from a segment to a box centred on the origin. The distance to a box is convex along
-    // the segment, so a ternary search finds its least.
+    private static float SegmentSegmentDistance(float3 p1, float3 q1, float3 p2, float3 q2)
+    {
+        var d1 = q1 - p1;
+        var d2 = q2 - p2;
+        var r = p1 - p2;
+        float a = float3.Dot(d1, d1), e = float3.Dot(d2, d2), f = float3.Dot(d2, r);
+        float s, t;
+        if (a <= 1e-12f && e <= 1e-12f)
+            return r.Length;
+        if (a <= 1e-12f)
+        {
+            s = 0f;
+            t = System.Math.Clamp(f / e, 0f, 1f);
+        }
+        else
+        {
+            float c = float3.Dot(d1, r);
+            if (e <= 1e-12f)
+            {
+                t = 0f;
+                s = System.Math.Clamp(-c / a, 0f, 1f);
+            }
+            else
+            {
+                float b = float3.Dot(d1, d2);
+                float denom = a * e - b * b;
+                s = denom > 1e-12f ? System.Math.Clamp((b * f - c * e) / denom, 0f, 1f) : 0f;
+                t = (b * s + f) / e;
+                if (t < 0f)
+                {
+                    t = 0f;
+                    s = System.Math.Clamp(-c / a, 0f, 1f);
+                }
+                else if (t > 1f)
+                {
+                    t = 1f;
+                    s = System.Math.Clamp((b - c) / a, 0f, 1f);
+                }
+            }
+        }
+        return (p1 + d1 * s - (p2 + d2 * t)).Length;
+    }
+
+    // solid cylinder, half is half its height each way along axis
+    private static float PointCylinderDistance(float3 point, float3 middle, float3 axis, float half, float radius)
+    {
+        var d = point - middle;
+        float along = float3.Dot(d, axis);
+        float out1 = MathF.Abs(along) - half;
+        float out2 = (d - axis * along).Length - radius;
+        if (out1 <= 0f && out2 <= 0f)
+            return 0f;
+        if (out1 <= 0f)
+            return out2;
+        if (out2 <= 0f)
+            return out1;
+        return MathF.Sqrt(out1 * out1 + out2 * out2);
+    }
+
+    // ternary search along the segment, only valid for a convex solid
+    private static float SegmentConvexDistance(float3 a, float3 b, Func<float3, float> distance)
+    {
+        float low = 0f, high = 1f;
+        for (int i = 0; i < 40; i++)
+        {
+            float m1 = low + (high - low) / 3f;
+            float m2 = high - (high - low) / 3f;
+            if (distance(a + (b - a) * m1) <= distance(a + (b - a) * m2))
+                high = m2;
+            else
+                low = m1;
+        }
+        return distance(a + (b - a) * ((low + high) * 0.5f));
+    }
+
+    // box centred on the origin. distance to a box is convex along the segment so ternary search finds the minimum
     private static float SegmentBoxDistance(float3 a, float3 b, float3 half)
     {
         float low = 0f, high = 1f;

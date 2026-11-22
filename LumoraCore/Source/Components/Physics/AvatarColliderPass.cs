@@ -7,16 +7,8 @@ using Lumora.Core.Components.Avatar;
 
 namespace Lumora.Core.Components;
 
-// ONE LOOK PER AVATAR AT ITS COLLIDERS.
-//
-// A collider follows its slot through the slot's moved event. On an avatar that event fires for every collider
-// on every bone every frame, a crowd's thousand and more, each a queued notice, a sorted pass and a call, even on
-// the frames the collider was going to sit out. Once a collider is seen on an avatar it leaves the event and
-// joins its avatar's group here. Each frame, before the hooks run, every group whose turn it is compares each of
-// its colliders' world matrices with what it last followed and follows the ones that moved; a group not due
-// this frame costs nothing. The turn comes from where the avatar stands to the viewer: every frame close by and
-// in front, every second frame past a few metres or out to 25, every fourth to 50, every sixteenth behind the
-// viewer or past 50. A collider that leaves the avatar goes back to its slot's event. -xlinka
+// ONE LOOK PER AVATAR AT ITS COLLIDERS
+// a collider on an avatar drops its slot's moved event for this pass, back on it once it leaves the avatar -xlinka
 internal sealed class AvatarColliderPass
 {
     private const float ReachMetres = 4f;

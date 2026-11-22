@@ -4,6 +4,7 @@
 using Lumora.Core;
 using Lumora.Core.Math;
 using Lumora.Core.Physics;
+using Lumora.Script;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
@@ -13,7 +14,9 @@ public class CapsuleCollider : Collider
 {
     // SYNC FIELDS
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Height;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
     // Height = Length + (Radius * 2)
@@ -43,18 +46,16 @@ public class CapsuleCollider : Collider
 
     public override BoundingBox GetLocalBounds()
     {
-        // Y axis is the capsule axis; Height is the full tip-to-tip extent (caps included),
-        // so half-height is at least the radius. X/Z extent is the radius.
+        // Y is the capsule axis, Height is tip to tip incl caps, so half height is at least the radius. X/Z extent is the radius
         float r = Radius.Value;
         float halfHeight = System.Math.Max(Height.Value * 0.5f, r);
         var extent = new float3(r, halfHeight, r);
         return new BoundingBox(Offset.Value - extent, Offset.Value + extent);
     }
 
-    // Upright along this slot's Y axis: as wide as the farthest vertex from the axis, as tall as the geometry.
-    // The caps round off what the corners of a boxy mesh reach.
+    // upright on this slots Y, radius to the farthest vertex from the axis and height of the geometry. caps round off
+    // a boxy meshs corners
     [SyncMethod]
-    [ScriptMethod]
     public void FitToMesh()
     {
         if (!SlotBoundsHelper.TryFitUpright(Slot, out var centre, out var radius, out var height))

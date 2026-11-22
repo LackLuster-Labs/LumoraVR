@@ -1,32 +1,59 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System;
 using System.Collections.Generic;
 using Lumora.Core;
 using Lumora.Core.Math;
 using Lumora.Core.Physics;
+using Lumora.Script;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
-// physics behavior delegated to ICharacterControllerHook (e.g. CharacterControllerHook in LumoraGodot)
-// EARLY update order: the character steps (and moves the user root) BEFORE the component pass, right
-// after device tracking lands. Everything that bakes a WORLD-space value during its update - the laser
-// hold point, laser cursor, IK solves, nameplate followers - then computes against the post-move root.
-// This used to be +1000000 (step last, consume locomotion input same-frame), which made every one of
-// those bakes one frame of root motion behind the camera: the whole world felt rough while moving, worst
-// while holding something. Locomotion input written at order 0 is now consumed NEXT frame - one frame of
-// input latency on walk start beats one frame of visual lag on everything you carry. Must stay after
-// TrackedDevicePositioner (-1000000): the rebase reads the head slot's fresh tracking pose. - xlinka
+// early order so it steps before the component pass and world-space bakes like laser, IK and nameplates get the moved
+// root
+// order 0 input lands next frame. stay after TrackedDevicePositioner (-1000000) so rebase reads a fresh head pose,
+// ordering here is a right mess -xlinka
 [ComponentCategory("Physics")]
 [DefaultUpdateOrder(-500000)]
 public class CharacterController : ImplementableComponent, IColliderOwner
 {
-    // When set, the character body follows this slot's ground projection
-    // (room-scale head) instead of the root origin, and physics writes back
-    // only the delta it produced. Walking into a wall physically pushes the
-    // root back; turning around the head never disturbs the body.
     public readonly SyncRef<Slot> HeadReference = new();
+
+    // gravity on this user, m/s^2 at scale 1, read by every machine so the body solves the same everywhere
+    // in the space of the roots parent slot, the world for most, so it tips with a ridden platform. Pull is it in
+    // world space
+    // up is opposite it, zero floats them with their last up
+    public static readonly float3 EarthGravity = new(0f, -9.81f, 0f);
+    [Quantity(typeof(AccelerationKind))]
+    public readonly Sync<float3> Gravity = new(EarthGravity);
+
+    // GROUND
+    // metres and degrees at a size of one, against their own up. old saves have none of these and load on the defaults -xlinka
+
+    // a ledge walked into is walked onto when the body lifted this far could go StepUpCheckDistance further on -xlinka
+    [Quantity(typeof(DistanceKind))]
+    public readonly Sync<float> StepUpHeight = new(0.5f);
+    [Quantity(typeof(DistanceKind))]
+    public readonly Sync<float> StepUpCheckDistance = new(0.25f);
+    // what the step-up lift was doing when it ends goes on into the walk instead of being dropped -xlinka
+    public readonly Sync<bool> KillVerticalVelocityAfterStepUp = new();
+    // walking off ground's tilt with nothing this far under the feet lets go instead of holding on round the edge -xlinka
+    [Quantity(typeof(DistanceKind))]
+    public readonly Sync<float> EdgeDetectionDepth = new(0.25f);
+    // holds the body to what it walks on, over bumps and downhill, zero lets every drop lift it off -xlinka
+    public readonly Sync<float> MaximumGlueForce = new(5000f);
+    // walked on up to traction, stood against and slid down up to support, a wall past it -xlinka
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
+    public readonly Sync<float> MaximumTractionSlope = new(45f);
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
+    public readonly Sync<float> MaximumSupportSlope = new(75f);
+    // pace and jump on ground too steep to walk and not too steep to stand against -xlinka
+    [Quantity(typeof(SpeedKind))]
+    public readonly Sync<float> SlidingSpeed = new(3f);
+    [Quantity(typeof(SpeedKind))]
+    public readonly Sync<float> SlidingJumpSpeed = new(3f);
 
     // MOVEMENT PARAMETERS
 
@@ -39,8 +66,8 @@ public class CharacterController : ImplementableComponent, IColliderOwner
     public float CrouchHeight { get; set; } = 1.4f;
     public float CrouchTransitionSpeed { get; set; } = 8.0f;
 
-    // No gravity and no ground: the move direction is followed in all three axes at AirSpeed, and walls still
-    // stop the body. A flying locomotion turns it on while it is the one in use.
+    // no gravity no ground, move direction followed on all three axes at AirSpeed and walls still stop the body
+    // set by a flying locomotion while its active
     public bool Flying { get; set; }
 
     // STATE
@@ -67,7 +94,7 @@ public class CharacterController : ImplementableComponent, IColliderOwner
         if (!_colliders.Contains(collider))
         {
             _colliders.Add(collider);
-            // After setup the shapes are already built; a collider arriving later needs its own.
+            // shapes are built at setup, a collider added later needs its own
             if (_isReady)
                 CharacterHook?.AddColliderShape(collider);
             LumoraLogger.Debug($"CharacterController: Added collider {collider.GetType().Name}");
@@ -83,8 +110,8 @@ public class CharacterController : ImplementableComponent, IColliderOwner
         }
     }
 
-    // An avatar fit or an inspector edit of the capsule. The hook refits its shapes on the step after its
-    // ApplyChanges, so the body the world pushes is the one the collider describes.
+    // avatar fit or inspector edit of the capsule. the hook refits on the step after its ApplyChanges so the pushed
+    // body matches the collider
     public void OnColliderShapeChanged(Collider collider)
     {
         if (_colliders.Contains(collider))
@@ -131,13 +158,197 @@ public class CharacterController : ImplementableComponent, IColliderOwner
 
     public IReadOnlyList<Collider> GetColliders() => _colliders;
 
-    // UPDATE
+    // GRAVITY
+
+    // anything past this is a typo not a world, 1000 m/s^2 crosses a room in a tenth of a second
+    public const float MaxGravity = 1000f;
+
+    private const float WeightlessBelow = 1e-3f;
+
+    private float3 _gravitySeen = EarthGravity;
+    private floatQ _spaceSeen = floatQ.Identity;
+    private float3 _pull = EarthGravity;
+    private float3 _up = float3.Up;
+    private floatQ _upFrame = floatQ.Identity;
+    private Slot? _spaceSlot;
+    private bool _spaceIsSeat;
+
+    // rotation of the space Gravity is in, the root's parent. a seat keeps its own, the world is identity
+    public floatQ GravitySpace
+    {
+        get
+        {
+            var parent = Slot?.Parent;
+            if (parent == null || parent.IsDestroyed || parent.IsRootSlot)
+                return floatQ.Identity;
+            if (!ReferenceEquals(parent, _spaceSlot))
+            {
+                _spaceSlot = parent;
+                _spaceIsSeat = parent.GetComponent<Avatar.Seat>() != null;
+            }
+            return _spaceIsSeat ? floatQ.Identity : parent.GlobalRotation;
+        }
+    }
+
+    // takes world-space gravity and stores it in GravitySpace
+    public void SetPullThroughWorld(float3 gravity)
+    {
+        var space = GravitySpace;
+        Gravity.Value = space == floatQ.Identity ? gravity : space.Inverse * gravity;
+    }
+
+    private void ReadGravity()
+    {
+        float3 held = Gravity.Value;
+        var space = GravitySpace;
+        if (held == _gravitySeen && space == _spaceSeen)
+            return;
+        _gravitySeen = held;
+        _spaceSeen = space;
+        float3 gravity = space == floatQ.Identity ? held : space * held;
+        double squared = (double)gravity.x * gravity.x + (double)gravity.y * gravity.y + (double)gravity.z * gravity.z;
+        if (double.IsNaN(squared) || double.IsInfinity(squared))
+        {
+            _pull = float3.Zero;
+            return;
+        }
+        double length = System.Math.Sqrt(squared);
+        _pull = length > MaxGravity ? gravity * (float)(MaxGravity / length) : gravity;
+        if (length < WeightlessBelow)
+            return;
+        float3 up = -gravity * (float)(1.0 / length);
+        _up = up;
+        _upFrame = up == float3.Up ? floatQ.Identity : CharacterMotion.Swing(float3.Up, up, float3.Forward);
+    }
+
+    // world gravity at scale 1, finite and clamped whatever was written
+    public float3 Pull
+    {
+        get
+        {
+            ReadGravity();
+            return _pull;
+        }
+    }
+
+    public bool Weightless => Pull.LengthSquared < WeightlessBelow * WeightlessBelow;
+
+    // opposite the pull, keeps the last up while weightless
+    public float3 Up
+    {
+        get
+        {
+            ReadGravity();
+            return _up;
+        }
+    }
+
+    // rotates world up onto Up, for motion in the user's own frame
+    public floatQ UpFrame
+    {
+        get
+        {
+            ReadGravity();
+            return _upFrame;
+        }
+    }
+
+    // body rotation away from world up, follows Up over time with the root turning along
+    // local user's machine only, where the root is written
+    private floatQ _stand = floatQ.Identity;
+
+    public floatQ Stand => _stand;
+
+    public float3 StandUp => _stand * float3.Up;
+
+    // true when both Up and the stand are world up, code reading world up is right for this user
+    public bool OnWorldUp => float3.Dot(Up, float3.Up) > 0.9999f && float3.Dot(StandUp, float3.Up) > 0.9999f;
+
+    // reorienting reads as a fall, quick but capped and eased so a headset doesnt snap, and it always finishes
+    private const float StandTurnRate = 3f;
+    private const float StandTurnMostSpeed = 3.5f;
+    private const float StandTurnLeastSpeed = 0.35f;
+    private const float StandDoneCos = 0.9999999f;
+
+    // the stand is the roots rotation. a turn of the root from anything else, a graph aiming it along a floor normal
+    // or a tilt, is taken as is
+    // not reapplied, not snapped upright by desktop look, eased back to Up from where it really is. weightless, Up
+    // stays wherever that leaves them -xlinka
+    internal void FollowRoot()
+    {
+        if (Slot == null)
+            return;
+        float3 rootUp = Slot.GlobalRotation * float3.Up;
+        float3 now = StandUp;
+        if (float3.Dot(rootUp, now) >= StandDoneCos)
+            return;
+        if (Slot.GetComponent<LocomotionController>()?.SeatHoldsCharacter == true)
+            return;
+        floatQ swing = CharacterMotion.Swing(now, rootUp, _userRoot?.HeadFacingDirection ?? float3.Backward);
+        _stand = (swing * _stand).Normalized;
+        if (Weightless)
+        {
+            _up = rootUp;
+            _upFrame = float3.Dot(rootUp, float3.Up) >= StandDoneCos ? floatQ.Identity : CharacterMotion.Swing(float3.Up, rootUp, float3.Forward);
+        }
+    }
+
+    private void TurnToStand(float delta)
+    {
+        FollowRoot();
+        float3 target = Up;
+        float3 now = StandUp;
+        float cos = System.Math.Clamp(float3.Dot(now, target), -1f, 1f);
+        if (cos >= StandDoneCos && (_stand == floatQ.Identity || float3.Dot(target, float3.Up) < StandDoneCos))
+            return;
+        // seated, the seat holds the rig and the turn resumes when it lets go
+        if (Slot.GetComponent<LocomotionController>()?.SeatHoldsCharacter == true)
+            return;
+
+        float angle = MathF.Acos(cos);
+        float eased = MathF.Min(angle * (1f - MathF.Exp(-StandTurnRate * delta)), StandTurnMostSpeed * delta);
+        float step = MathF.Min(angle, MathF.Max(eased, StandTurnLeastSpeed * delta));
+        bool arrives = step >= angle || cos >= StandDoneCos;
+        floatQ swing = CharacterMotion.Swing(now, target, _userRoot?.HeadFacingDirection ?? float3.Backward);
+        if (!arrives)
+            swing = floatQ.Slerp(floatQ.Identity, swing, step / MathF.Max(angle, 1e-6f));
+        _stand = (swing * _stand).Normalized;
+
+        if (_userRoot != null && swing != floatQ.Identity)
+        {
+            // pivot at mid body so feet and head both stay in a room the turned body still fits in
+            using (World?.DataModelPermissions?.EnterSystemBypass())
+                _userRoot.TurnAbout(swing, (_userRoot.HeadPosition + _userRoot.GroundProjectedHeadPosition) * 0.5f);
+        }
+
+        // back on world up, no leftover yaw to carry and desktop heading reads the worlds again
+        if (arrives && float3.Dot(target, float3.Up) >= StandDoneCos)
+        {
+            _stand = floatQ.Identity;
+            Slot.GetComponent<LocomotionController>()?.SyncYawFromRoot();
+        }
+    }
+
+    // arriving is already a jump so finish the turn first or the capsule lands across the surface and fucks off out
+    // the wrong side
+    private void FinishTurn()
+    {
+        FollowRoot();
+        float3 now = StandUp;
+        if (_userRoot == null || float3.Dot(now, Up) >= StandDoneCos || Slot.GetComponent<LocomotionController>()?.SeatHoldsCharacter == true)
+            return;
+        floatQ swing = CharacterMotion.Swing(now, Up, _userRoot.HeadFacingDirection);
+        _stand = (swing * _stand).Normalized;
+        using (World?.DataModelPermissions?.EnterSystemBypass())
+            _userRoot.TurnBy(swing);
+    }
+
 
     public override void OnUpdate(float delta)
     {
         base.OnUpdate(delta);
 
-        // Stop the cached walking velocity and gravity step from moving a parked avatar.
+        // unfocused world, dont let the cached walk velocity and gravity move a parked avatar
         if (World?.IsFocused != true)
             return;
 
@@ -147,10 +358,10 @@ public class CharacterController : ImplementableComponent, IColliderOwner
         if (!(_userRoot?.IsLocalUserRoot ?? false))
             return;
 
-        // Step once per render frame (not on a fixed tick): a 60Hz root on a
-        // 90-144Hz headset reads as stutter, and two unsynchronized clocks
-        // beat against each other. Camera output runs after the engine update
-        // in the same frame, so the step result is visible immediately.
+        TurnToStand(delta);
+
+        // per render frame not a fixed tick, a 60Hz root on a 90-144Hz headset stutters like shit
+        // camera output runs after the engine update in the same frame so the result shows immediately
         if (_isReady && CharacterHook != null)
             CharacterHook.Simulate(delta);
     }
@@ -195,12 +406,20 @@ public class CharacterController : ImplementableComponent, IColliderOwner
 
     public void SetMovementDirection(float3 direction)
     {
-        _velocity = new float3(direction.x, _velocity.y, direction.z);
+        // an avatar's own animation reads this as the walk. world x and z are the floor only on world up -xlinka
+        if (OnWorldUp)
+        {
+            _velocity = new float3(direction.x, _velocity.y, direction.z);
+        }
+        else
+        {
+            float3 up = Up;
+            _velocity = direction - up * float3.Dot(direction, up);
+        }
         CharacterHook?.SetMovementDirection(direction);
     }
 
-    // Suspend gravity/collision stepping so a module like noclip can move the
-    // rig directly without the controller fighting it back down.
+    // pauses gravity and collision stepping so noclip and the like can move the rig without the controller fighting it
     public void SetSimulationEnabled(bool enabled)
     {
         CharacterHook?.SetSimulationEnabled(enabled);
@@ -241,6 +460,7 @@ public class CharacterController : ImplementableComponent, IColliderOwner
 
     public void Teleport(float3 position)
     {
+        FinishTurn();
         if (CharacterHook != null)
             CharacterHook.Teleport(position);
         else
@@ -256,8 +476,8 @@ public class CharacterController : ImplementableComponent, IColliderOwner
 
     public float3 GetVelocity() => _velocity;
 
-    // How fast the body itself moves, metres a second in world space, as the physics step has it; setting it is
-    // a push the step carries on from. Only the local user's character steps.
+    // body velocity from the physics step, m/s world space. setting it is a push the step continues from
+    // only the local user's character steps
     public float3 BodyVelocity => CharacterHook?.Velocity ?? float3.Zero;
 
     public void SetBodyVelocity(float3 velocity) => CharacterHook?.SetVelocity(velocity);

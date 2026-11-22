@@ -8,23 +8,16 @@ using Lumora.Core;
 using Lumora.Core.Assets;
 using Lumora.Core.Components.Meshes;
 using Lumora.Core.Input;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
 using Lumora.Core.Physics;
 using Lumora.Simulation;
 using Lumora.Simulation.SoftBody;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// Deforms a mesh locally on each peer. Cloth constraints can use compute; pressure, shape retention
-// and world contacts use the CPU solver. Pins follow the anchor or the sampled skin pose. -xlinka
-//
-// ANY MESH GOES IN. A procedural mesh, an imported one, a mesh renderer (its mesh, and its materials when Material
-// is empty), a skinned mesh renderer, or a deformable mesh, which is then bent where it already is. A skinned mesh
-// is followed: every frame its posed vertices are where the body wants to be, so it jiggles around the animation,
-// with the vertices its weights hold sitting right on the skin. Or the pose it has now is taken once and simulated
-// as a still shape (SkinMode). Seam copies become one particle, and a mesh with more points than MaxParticles is
-// simplified to fit with every vertex riding the particles around it. -xlinka
 [ComponentCategory("Physics")]
 [DefaultUpdateOrder(-4000)]
 public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISoftBodyCollisionHandler, IMeshSourceReader, ICustomInspectorUI
@@ -34,26 +27,27 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
 
     public readonly Sync<SimulationDevice> SimulationDevice;
 
-    // empty: the source renderer's own materials
+    // empty = the source renderers own materials
     public readonly AssetRef<MaterialAsset> Material;
 
-    // 0..1; exponent-corrected per iteration so the same setting means the same stiffness at 4 or 16 iterations
+    // 0..1, exponent-corrected per iteration so the same setting is the same stiffness at 4 or 16 iterations
     [Group("Dynamics")]
     public readonly Sync<float> Stiffness;
 
-    // resistance to folding, 0..1: 0 = folds like wet paper, ~0.1-0.3 = fabric that holds a drape, higher = stiff sheet
+    // resistance to folding 0..1, 0 = folds like wet paper, ~0.1-0.3 = fabric that holds a drape, higher = stiff sheet
     public readonly Sync<float> BendStiffness;
 
-    // share of velocity lost per sixtieth of a second, whatever the refresh rate; 0 = bouncy, higher = sluggish
+    // fraction of velocity lost per 1/60 s at any refresh rate, 0 = bouncy, higher = sluggish
     public readonly Sync<float> Damping;
 
-    // 0..1; 1 = full stick on contact, lower keeps tangential sliding so cloth slips down slopes instead of gluing
+    // 0..1, 1 = full stick on contact, lower keeps tangential sliding so cloth slips down slopes and doesn't glue
     public readonly Sync<float> Friction;
 
-    // air velocity, applied per triangle projected on its facing (edge-on catches nothing, face-on catches
-    // everything), so flags/capes billow instead of translating; a still sheet face-on accelerates at its
-    // length in m/s^2, and cloth already moving with the air is not pushed further
+    // air velocity, applied per triangle by its facing so edge-on catches nothing and face-on everything, flags and
+    // capes billow not slide
+    // a still sheet face-on accelerates at its length in m/s^2, cloth already moving with the air isnt pushed further
     [Group("Wind")]
+    [Quantity(typeof(SpeedKind))]
     public readonly Sync<float3> Wind;
 
     // 0 = perfectly steady wind, ~0.5 = natural gusting
@@ -66,74 +60,84 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     // 0 = floppy cloth, positive = holds a balloon
     public readonly Sync<float> Pressure;
 
-    // Shape retention (0..1): each frame, pull particles toward their rest SHAPE. This is what makes
-    // a jelly "squishy but hold its form and never explode" - stable by construction (bounded pull, no
-    // runaway). 0 = floppy cloth; ~0.2 = a wobbly jelly; ~0.6 = a firm bouncy ball. -xlinka
+    // shape retention 0..1, each frame pulls particles toward rest shape. bounded pull, no runaway
+    // 0 = floppy cloth, ~0.2 = wobbly jelly, ~0.6 = firm bouncy ball -xlinka
     public readonly Sync<float> ShapeRetention;
 
+    [Quantity(typeof(AccelerationKind))]
     public readonly Sync<float3> Gravity;
 
-    // pins every rest vertex whose local Y is above this; +Inf = pin none
+    // pins every rest vertex with local Y above this, +Inf pins none
     [Group("Pinning")]
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> PinAboveLocalY;
 
     [Group("Collision")]
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> ParticleRadius;
 
     public readonly SyncRefList<IDynamicBoneCollider> Colliders;
 
-    // world Y; NaN disables
+    // world Y, NaN disables
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> GroundY;
 
-    // drapes cloth over arbitrary world geometry, not just the assigned dynamic-bone colliders;
-    // costs a raycast per moving particle per frame. Also what lets it meet other soft bodies and push
-    // back on rigid bodies this machine simulates.
+    // drapes over any world geometry, not just the assigned dynamic-bone colliders, costs a raycast per moving
+    // particle per frame
+    // also what lets it meet other soft bodies and push back on rigid bodies this machine simulates
     public readonly Sync<bool> CollideWithWorld;
 
-    // kilograms, spread evenly over the particles; only contacts read it: what a landing hands a rigid
-    // body it hits, and how two soft bodies share a push. Gravity moves every mass alike.
+    // kilograms spread evenly over the particles. only contacts read it, impulse into a rigid body it lands on and
+    // how two soft bodies share a push
+    // gravity moves every mass alike
+    [Quantity(typeof(MassKind))]
     public readonly Sync<float> Mass;
 
-    // Metres from the local user's head past which this body drops iterations and eventually stops
-    // simulating. Zero never pauses. Measured from the head rather than the camera node because that
-    // is what the renderer's own visibility range is measured from, same as particles and bones.
-    //
-    // Dropping iterations is safe to do on a curve because the solver corrects stiffness for the
-    // iteration count: the same Stiffness setting means the same stiffness at 8 iterations and at 2,
-    // so the LOD costs accuracy of the constraint solve, not the look of the fabric. -xlinka
+    // metres from the local head, same as the renderers visibility range. 0 never pauses
+    // LOD costs solve accuracy not look, the solver corrects stiffness for iteration count -xlinka
     [Group("Simulation")]
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MaxViewDistance;
 
-    // Most particles one body simulates. A mesh with more distinct points is simplified to fit and its vertices ride
-    // the particles around them; the inspector says when that happened.
     public readonly Sync<int> MaxParticles;
 
-    // A skinned source: follow its pose every frame, or take the pose it has now and simulate that as a still shape.
     [Group("Skin")]
     public readonly Sync<SoftBodySkinMode> SkinMode;
 
-    // While following, the share of the way back onto the posed skin every free vertex is pulled each step: 0 hangs
-    // from what is held like cloth, around 0.3 keeps the pose and jiggles around it, 1 sits on the skin.
+    // while following, fraction of the way back to the posed skin each free vertex gets pulled per step
+    // 0 hangs like cloth, ~0.3 keeps the pose and jiggles around it, 1 sits on the skin
     public readonly Sync<float> SkinFollow;
 
-    // Only vertices weighted to these bones, or to bones under them, move; the rest stays on the skin and the skinned
-    // mesh keeps drawing it. Empty moves the whole mesh and holds it by whatever its top-most bones carry.
+    // only vertices weighted to these bones or below move, the skinned mesh keeps drawing the rest
+    // empty = whole mesh moves, held by what the top-most bones carry
     public readonly SyncRefList<Slot> SimulateBones;
 
-    // The simulation itself lives in LumoraSimulation. This component owns one solver, feeds it the
-    // topology and the tunables, and answers its two questions: where is the anchor space, and what did
-    // this particle just hit. Nothing about the maths lives here any more. -xlinka
+    // simulating user, holder, else wearer or seated user, else the host
+    // the host sets it, everyone elses copy is moved onto what it streams
+    [Group("Simulation")]
+    [NonPersistent]
+    [DontCopy]
+    public readonly SyncRef<User> SimulatingUser;
+
+    // last resting shape, kept by the host for late joiners
+    [NonPersistent]
+    [DontCopy]
+    [HideInInspector]
+    public readonly SyncArray<byte> RestState;
+
+    private readonly SoftBodyNetwork _net;
+    private double _netMs;
+
     private readonly SoftBodySolver _solver = new();
-    private float3[]? _uploadedLocal; // last local positions actually pushed to the mesh (rest skip check)
+    private float3[]? _uploadedLocal; // last local positions actually pushed to the mesh, for the rest skip check
     private readonly List<Slot> _selfExclude = new();
-    private readonly List<Slot> _overlapScratch = new(); // broadphase: is anything near the body this frame?
+    private readonly List<Slot> _overlapScratch = new(); // broadphase, anything near the body this frame
     private DeformableMesh? _deformed;
     private MeshRenderer? _deformedRenderer;
     private bool _registered;
     private bool _built;
 
-    // What is being bent and how. The anchor is the slot the bent mesh draws in: the body's own child, or the
-    // deformable mesh's slot when one is bent where it is.
+    // anchor is the slot the bent mesh draws in, the bodys own child or the deformable meshs slot when bending in place
     private Slot? _anchorSlot;
     private bool _bendsSource;
     private SoftBodyMeshMap? _map;
@@ -154,7 +158,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     private readonly MeshSourceWatch _watch;
     private double _lastStepMs;
 
-    // Per-frame working arrays, sized at build.
+    // per-frame working arrays, sized at build
     private float3[] _particleLocal = Array.Empty<float3>();
     private float3[] _particleReference = Array.Empty<float3>();
     private float3[] _vertexReference = Array.Empty<float3>();
@@ -168,15 +172,14 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     private float3[] _lastGoal = Array.Empty<float3>();
     private bool _poseSampled;
 
-    // Sleep/wake: a settled body stops simulating AND stops re-uploading its mesh (the expensive part).
-    // It wakes only when something can perturb it - its own slot moving, or one of its colliders moving.
-    // This is the big perf win: a room full of resting cloth/jelly costs almost nothing. -xlinka
+    // sleep, a settled body stops simulating and stops re-uploading its mesh which is the expensive bit
+    // wakes only when its own slot or one of its colliders moves. a room of resting cloth costs almost nothing -xlinka
     private bool _perturbedThisFrame;
     private float3 _lastSlotPos;
     private floatQ _lastSlotRot = floatQ.Identity;
     private float3[]? _lastColliderPos;
-    private bool _worldNear;                              // broadphase: a world collider overlaps the body this frame
-    private readonly List<Slot> _nearSlots = new();       // world colliders currently near - to detect one intruding
+    private bool _worldNear;                              // broadphase, a world collider overlaps the body this frame
+    private readonly List<Slot> _nearSlots = new();       // world colliders currently near, to detect one intruding
     private readonly List<float3> _nearPos = new();
     private readonly List<floatQ> _nearRot = new();
     private float3 _boundsCentre;                         // body AABB this frame, from the collider snapshot
@@ -184,8 +187,8 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     private SoftBodyBudget? _budget;
     private World? _budgetWorld;
 
-    // This frame's step, queued on the world's soft body batch: the constraint half runs on the pool
-    // against the anchor frozen here, the contact half back on the world thread.
+    // queued on the worlds soft body batch, constraint half on the pool against the anchor frozen here, contact half
+    // on the world thread
     private readonly FrozenAnchor _anchor = new();
     private int _batchSteps;
     private float _batchSub;
@@ -217,6 +220,9 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         SkinMode = new Sync<SoftBodySkinMode>(this, SoftBodySkinMode.FollowPose);
         SkinFollow = new Sync<float>(this, 0.3f);
         SimulateBones = new SyncRefList<Slot>(this);
+        SimulatingUser = new SyncRef<User>(this);
+        RestState = new SyncArray<byte>();
+        _net = new SoftBodyNetwork(this);
         _watch = new MeshSourceWatch(() =>
         {
             if (!IsDestroyed && !_built)
@@ -224,10 +230,9 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         });
     }
 
-    // Big enough for any cloth or jelly built by hand, small enough that a dense import costs about a millisecond.
+    // enough for hand-built cloth or jelly, small enough that a dense import costs about 1 ms
     public const int DefaultMaxParticles = 2048;
 
-    // Beyond this nothing is simulated whatever the field says: build time and memory grow past what a frame can pay.
     private const int HardMaxParticles = 16384;
 
     public override void OnAwake()
@@ -241,8 +246,8 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         SkinFollow.OnChanged += _ => UpdatePulls();
         ShapeRetention.OnChanged += _ => UpdatePulls();
 
-        // A settled body only wakes when something moves it, so an edit to how it behaves did nothing until it was
-        // touched: gravity switched on in the inspector left a jelly hanging in the air. -xlinka
+        // a settled body only wakes on a move, so tuning edits wake it too or gravity switched on in the inspector
+        // leaves a jelly hanging in the bloody air -xlinka
         Gravity.OnChanged += _ => _tuned = true;
         Pressure.OnChanged += _ => _tuned = true;
         ShapeRetention.OnChanged += _ => _tuned = true;
@@ -256,6 +261,10 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         CollideWithWorld.OnChanged += _ => _tuned = true;
         Mass.OnChanged += _ => _tuned = true;
         SimulationDevice.OnChanged += _ => _tuned = true;
+
+        SimulatingUser.MarkHostOnly();
+        RestState.MarkHostOnly();
+        RestState.ArrayChanged += _ => _net.RecordChanged();
     }
 
     private bool _tuned;
@@ -283,7 +292,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         WatchDeformable(null);
         ApplyRendererHiding(false);
         ReleaseHiddenSources();
-        // A copy drawn beside a renderer elsewhere is not under this slot and would outlive the body.
+        // a copy drawn beside a renderer elsewhere isn't under this slot and would outlive the body
         if (_ownSlot != null && !_ownSlot.IsDestroyed && !ReferenceEquals(_ownSlot.Parent, Slot)
             && World != null && !World.IsDisposed && World.State == World.WorldState.Running)
             _ownSlot.Destroy();
@@ -303,7 +312,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         ApplyRendererHiding(false);
     }
 
-    // What the body is doing, or why it is not, in words.
+    // human-readable state, or why it isn't running
     public string? Status => _status;
 
     public int ParticleCount => _solver.ParticleCount;
@@ -320,17 +329,9 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
 
     public double LastStepMilliseconds => _lastStepMs;
 
-    // ONE SHEET ON SCREEN.
-    //
-    // The simulated copy draws on the Deformed child, so a renderer on this slot still drawing
-    // SourceMesh puts the undeformed sheet in the rest plane, and the sim only shows where it pokes out of it.
-    // Putting a soft body on a mesh that already renders is the obvious way to build one, so while this
-    // body simulates it hides those renderers. While it does not, and such a renderer exists, it hides its
-    // own frozen child instead and the plain mesh comes back. Local to every machine: each peer builds and
-    // runs its own body, and the flag on the renderer is never replicated. -xlinka
-    //
-    // A renderer handed in as the source is hidden the same way wherever it sits, and a skinned one leaves out
-    // exactly the triangles this body draws, all of them unless SimulateBones names a part.
+    // ONE SHEET ON SCREEN
+    // while simulating, renderers on this slot drawing SourceMesh are hidden or the undeformed sheet shows
+    // local to each machine, the renderer flag is never replicated
     private void ApplyRendererHiding(bool simulating)
     {
         var slot = Slot;
@@ -348,7 +349,6 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
             renderer.SetLocallyHiddenMesh(simulating ? mesh : null);
         }
 
-        // What this body hid stays recorded, so whatever the source is by now, the one it hid is the one shown again.
         if (source is MeshRenderer || source is SkinnedMeshRenderer)
             drawnHere = true;
         if (simulating && _built)
@@ -392,7 +392,6 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         _hiddenSkin = null;
     }
 
-    // A source renderer this body hid that is no longer its source draws again.
     private void ReleaseHiddenSources()
     {
         var source = SourceMesh.Target;
@@ -406,22 +405,19 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
 
     public void AfterInputUpdate()
     {
-        // A body under a switched-off slot is not drawn, and it was still solved every frame: a room with its
-        // cloth hidden kept paying for all of it. It holds where it was and takes up from there. -xlinka
+        // inactive slot isnt drawn so dont solve it either or hidden cloth still costs full price. it holds and
+        // resumes from there -xlinka
         if (!Enabled || IsDestroyed || Slot?.IsActive != true)
         {
             _solver.ResetVelocities();
             return;
         }
-        // A followed skin is stepped after the bones have moved this frame, in the late update.
+        // skin-following bodies step in the late update, after the bones moved
         if (!_built || _follows)
             return;
 
-        // Not while the world is still building. IsLoading covers PendingHookCreations, which means
-        // platform bodies are still being made - including the box this sheet is supposed to land on.
-        // Stepping through that window drops the cloth through a collider that does not exist yet and
-        // leaves it on the floor, which is exactly what "it clips through the cube" was. Hold the pose
-        // the author placed until there is a world to fall into. -xlinka
+        // not while IsLoading, that covers PendingHookCreations so the landing colliders might not exist yet
+        // stepping in that window drops the cloth through to the floor, great. hold the authored pose -xlinka
         if (HeldByLoad())
         {
             _solver.ResetVelocities();
@@ -430,31 +426,36 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
 
         if (IsBeyondViewDistance())
         {
-            // Nothing is written and nothing is uploaded: the garment holds its last pose, which at that
-            // range is a still frame nobody can tell from a settled one.
             _paused = true;
             return;
         }
         if (_paused)
         {
-            // Back in range. The anchor may be anywhere by now, so start from the rest shape instead of
-            // from wherever the body was parked - see SoftBodySolver.ResetToRest.
+            // anchor might have moved so restart from the rest shape not the parked pose, see
+            // SoftBodySolver.ResetToRest
             _paused = false;
             _solver.ResetToRest(this);
             _uploadedLocal = null;
             InvalidateContacts();
+            _net.Restarted();
         }
 
+        bool told = NetworkBeforeStep();
         SnapshotColliders();
-        _perturbedThisFrame = CheckPerturbed();
+        _perturbedThisFrame = CheckPerturbed() || told;
         var world = World;
-        // Fully at rest and nothing can have disturbed it -> skip the sim AND the mesh upload entirely.
-        // It still tells the world's batch where it lies, so a soft body stepping near it this frame meets it
-        // (see SoftBodyStepBatch).
+        // at rest and undisturbed, skip sim and mesh upload but still report position to the worlds batch
+        // so a soft body stepping nearby meets it, see SoftBodyStepBatch
         if (!_solver.IsAwake && !_perturbedThisFrame)
         {
             if (world != null && TouchesSoftBodies)
                 SoftBodyStepBatch.For(world).NoteResting(this, world.Time.UpdateIndex);
+            if (_redraw)
+            {
+                _redraw = false;
+                WriteBack();
+            }
+            _net.WhileAsleep();
             return;
         }
         _solver.Wake();
@@ -474,7 +475,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         FinishBatchedStep((System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
     }
 
-    // This frame's parameters, iteration count and substeps, and the anchor frozen for the pool half.
+    // sets this frame's parameters, iterations, substeps and the frozen anchor for the pool half
     private void PrepareStep()
     {
         PushSolverParameters();
@@ -482,12 +483,9 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         _solver.Iterations = _solver.WantsCompute ? IterationsForDistance() : ScaleIterations(IterationsForDistance(), budget);
         _queryMargin = MathF.Max(_solver.AverageEdgeLength * 2f, MathF.Max(ParticleRadius.Value, 0f));
 
-        // CLAMPED delta, and never one big step. SmoothDelta is an average of the RAW frame time with no
-        // ceiling on it, so one world-load hitch drags it to a fifth of a second and stays there for a
-        // while: gravity then moves every particle further in a single step than the box it is meant to
-        // land on is thick, and the sheet goes straight through and ends up on the floor. The clock
-        // already publishes a clamped Delta for exactly this ("what simulation code wants"); substepping
-        // on top keeps one slow frame from tunnelling through anything. -xlinka
+        // clamped delta, never one big step. SmoothDelta averages raw frame time with no ceiling so one world-load
+        // hitch holds it near 0.2 s and a particle steps further than the box is thick, ffs
+        // substepping stops tunnelling -xlinka
         var world = World;
         float dt = world?.Time.Delta ?? (1f / 60f);
         int steps = (int)MathF.Ceiling(dt / MaxSubstep);
@@ -497,16 +495,13 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
             steps = MaxSubsteps;
         _batchSteps = steps;
         _batchSub = MathF.Min(dt / steps, MaxSubstep);
-        _batchNow = world?.Time.TotalTime ?? 0.0;
-        _anchor.Capture(AnchorSlot);
+        _batchNow = WindClock(world);
+        bool carried = _net.CarryFrame(out var carry);
+        _anchor.Capture(AnchorSlot, carried, carry);
         MarkGivingBodies();
     }
 
     // SOFT AGAINST SOFT, WORLD SIDE.
-    //
-    // A body meets other soft bodies when it collides with the world at all; a skin following its wearer's pose
-    // steps on its own after the bones and stays out of it. The batch reads the bounds the collider snapshot took
-    // this frame to find which bodies are near each other.
     internal bool TouchesSoftBodies => _built && !_follows && CollideWithWorld.Value && _solver.IsBuilt;
 
     internal SoftBodySolver Solver => _solver;
@@ -515,11 +510,10 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
 
     internal float3 FrameBoundsSize => _boundsSize;
 
-    // The frame this body last stepped because a neighbour pulled it in.
+    // frame this body last stepped because a neighbour pulled it in
     internal ulong RestCheckedFrame;
 
-    // A resting body something stepping has come near: it steps this frame too, without being woken, so its
-    // particles keep their sleep counts and it drops back out the moment nothing moves it. False if it cannot.
+    // steps without waking, so particles keep sleep counts and it drops out once nothing moves it
     internal bool JoinStep()
     {
         if (IsDestroyed || !TouchesSoftBodies || !Enabled || Slot?.IsActive != true || _batchSteps > 0)
@@ -540,14 +534,14 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
 
     internal int BatchedSteps => _batchSteps;
 
-    // Pool thread: the arithmetic half of one substep. Touches only the solver and the frozen anchor.
+    // pool thread, arithmetic half of one substep. touches only the solver and the frozen anchor
     internal void SolveBatchedStep(int substep)
     {
         if (substep < _batchSteps)
             _solver.SolveConstraints(_batchSub, _batchNow, _anchor);
     }
 
-    // World thread, once every body has solved the same substep: world contacts, ground, sleep.
+    // world thread, after every body solved the same substep. world contacts, ground, sleep
     internal void ResolveBatchedStep(int substep)
     {
         if (substep >= _batchSteps || IsDestroyed)
@@ -562,22 +556,85 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         if (IsDestroyed)
             return;
         ApplyPushes();
+        // the slot first, the mesh is drawn in its space
+        NetworkAfterStep();
         WriteBack();
-        _lastStepMs = milliseconds;
-        _budget?.Report(World?.Time.UpdateIndex ?? 0UL, milliseconds);
+        _lastStepMs = milliseconds + _netMs;
+        _budget?.Report(World?.Time.UpdateIndex ?? 0UL, _lastStepMs);
+        _netMs = 0.0;
     }
 
-    // The slot's transform as it stood when the frame's step was queued, for the half of the step that
-    // runs off the world thread and must not read the slot. Same matrices the slot converts through.
+    // THE NETWORK. what it costs counts as the body's own step
+    private bool NetworkBeforeStep()
+    {
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        bool told = _net.BeforeStep(World?.Time.Delta ?? (1f / 60f));
+        _netMs = (System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        return told;
+    }
+
+    private void NetworkAfterStep()
+    {
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        _net.AfterStep();
+        _netMs += (System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+    }
+
+    internal Slot Anchor => AnchorSlot;
+
+    // FREE BODIES CARRY THEIR SLOT
+    // no pins, no skin, drawn on its own slot, so the slot goes where the body is and a collider and a grabbable on
+    // it stay with the body. only the machine running it writes it. held, the hand has it instead
+    // pinned and skinned bodies hang off their slot like normal -xlinka
+    internal bool CarriesSlot => _built && _skin == null && _solver.PinnedCount == 0 && ReferenceEquals(AnchorSlot, Slot) && !_net.Carried;
+
+    private bool _redraw;
+
+    internal void PlaceSlot(in float3 position, in floatQ rotation)
+    {
+        var slot = Slot;
+        if (slot == null || slot.IsDestroyed || slot.LocalPosition.IsDriven || slot.LocalRotation.IsDriven)
+            return;
+        slot.SetSimulatedPose(position, rotation);
+        _lastSlotPos = slot.GlobalPosition;
+        _lastSlotRot = slot.GlobalRotation;
+    }
+
+    private void MoveWithSlot(in float3 fromPos, in floatQ fromRot, in float3 toPos, in floatQ toRot)
+    {
+        var turn = (toRot * fromRot.Inverse).Normalized;
+        _solver.MoveRigid(fromPos, turn, toPos - fromPos);
+        _net.Jumped(turn);
+        _uploadedLocal = null;
+        InvalidateContacts();
+    }
+
+    // gusts on the session clock so every machine blows the same gusts at once, pinned cloth in wind isn't streamed
+    // wrapped hourly so a float still holds the phase finely -xlinka
+    private static double WindClock(World? world)
+        => world == null ? 0.0 : world.SessionClock.SessionSeconds % 3600.0;
+
+    // the posed skin under every particle this frame, while following one
+    internal float3[]? Goals => _follows ? _goalWorld : null;
+
+    internal void RestorePulls()
+    {
+        if (_skin != null)
+            UpdatePulls();
+        else
+            _solver.SetPull(null);
+    }
+
+    // Snapshot slot matrices before the worker step; workers cannot read slots. Held transform is relative to the pickup hand.
     private sealed class FrozenAnchor : ISoftBodySpace
     {
         private float4x4 _toWorld = float4x4.Identity;
         private float4x4 _toLocal = float4x4.Identity;
 
-        public void Capture(Slot slot)
+        public void Capture(Slot slot, bool carried, in float4x4 carry)
         {
-            _toWorld = slot.LocalToWorld;
-            _toLocal = slot.WorldToLocal;
+            _toWorld = carried ? slot.LocalToWorld * carry : slot.LocalToWorld;
+            _toLocal = carried ? _toWorld.Inverse : slot.WorldToLocal;
         }
 
         public float3 LocalPointToGlobal(in float3 local) => _toWorld.MultiplyPoint(in local);
@@ -585,10 +642,6 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         public float3 GlobalPointToLocal(in float3 global) => _toLocal.MultiplyPoint(in global);
     }
 
-    // Longest slice the solver is allowed to integrate in one go, and the cap on how many of them one
-    // frame may pay for. Past the cap the body simply runs slow rather than eating the frame: four steps a
-    // frame through a world load made every slow frame slower, 50 ms of cloth in a Scratch Space opening,
-    // and a capped step stretched past this slice besides. -xlinka
     private const float MaxSubstep = 1f / 60f;
     private const int MaxSubsteps = 2;
 
@@ -600,15 +653,8 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     }
 
     // FOLLOWING A SKIN
-    //
-    // The bones are where they end up this frame only after IK, animation and the bone chains have run, all of them
-    // ordinary updates, and the skinned mesh draws from that pose. Stepping in the input pass like a plain body would
-    // read last frame's pose and leave the soft part a frame behind the rest of the skin, a gap at the seam the
-    // moment anyone walks. So a followed body steps in the late update, after all of them, and alone rather than on
-    // the batch: its result has to be on the mesh before this frame's hooks run.
-    //
-    // Out of range or while the world loads it still rides the pose, unsimulated, so the part never freezes in
-    // the air while the rest of the avatar walks off. -xlinka
+    // late update, alone, off the batch, bones settle after IK and the result has to land before this frames hooks
+    // out of range or loading it still rides the pose unsimulated so the part never freezes in the air -xlinka
     public override void OnLateUpdate(float delta)
     {
         if (!_follows || !_built || IsDestroyed || _skin == null || _map == null)
@@ -645,12 +691,17 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
             _solver.ResetToRest(this);
             _uploadedLocal = null;
             InvalidateContacts();
+            _net.Restarted();
         }
 
+        bool told = NetworkBeforeStep();
         SnapshotColliders();
-        _perturbedThisFrame = CheckPerturbed() || moved;
+        _perturbedThisFrame = CheckPerturbed() || moved || told;
         if (!_solver.IsAwake && !_perturbedThisFrame)
+        {
+            _net.WhileAsleep();
             return;
+        }
         _solver.Wake();
 
         PushSolverParameters();
@@ -662,7 +713,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         float dt = world?.Time.Delta ?? (1f / 60f);
         int steps = System.Math.Clamp((int)MathF.Ceiling(dt / MaxSubstep), 1, MaxSubsteps);
         float sub = MathF.Min(dt / steps, MaxSubstep);
-        double now = world?.Time.TotalTime ?? 0.0;
+        double now = WindClock(world);
         for (int i = 0; i < steps; i++)
         {
             _solver.SolveConstraints(sub, now, this);
@@ -672,12 +723,14 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         ApplyPushes();
 
         WriteFollowing(rigid: false);
+        _net.AfterStep();
         double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
         _lastStepMs = ms;
         _budget?.Report(World?.Time.UpdateIndex ?? 0UL, ms);
+        _netMs = 0.0;
     }
 
-    // This frame's posed skin under every body vertex, and the goal of every particle: the mean of its vertices.
+    // samples the posed skin under every body vertex, each particle's goal is the mean of its vertices
     private void SamplePose()
     {
         _skin!.Sample(_skinVertices, _poseWorld, _poseNormalWorld, _poseTangentWorld);
@@ -685,8 +738,8 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         _poseSampled = true;
     }
 
-    // A respawn or a seat change moves the whole avatar further in one frame than any body could follow; it starts
-    // again from the pose rather than being flung after it.
+    // a respawn or seat change moves the avatar further in one frame than a body can follow, restart from the pose,
+    // don't fling it after
     private bool GoalsJumped()
     {
         bool jumped = false;
@@ -709,7 +762,6 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         return jumped;
     }
 
-    // The bent mesh: the posed skin, every vertex moved by how far its particles stray from their goals.
     private void WriteFollowing(bool rigid)
     {
         var deformed = _deformed;
@@ -754,24 +806,17 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     }
 
     // DISTANCE GATING
-    //
-    // Two levers off one field. Past MaxViewDistance the body stops stepping entirely; approaching it,
-    // the constraint iteration count falls off toward a quarter of the configured value. The iteration
-    // ramp is the one that matters in a busy room: a garment nobody is looking straight at still moves,
-    // it just solves its constraints less exactly, and because the solver corrects stiffness for the
-    // iteration count that costs no visible stiffness change. -xlinka
+    // iterations fall toward a quarter near MaxViewDistance, solver corrects stiffness for iteration count -xlinka
 
     private bool _paused;
     private Slot? _localHead;
     private double _nextHeadScan = double.NegativeInfinity;
 
-    // Keep simulating a little past the stated distance: the renderer has a fade band of its own and a
-    // garment that froze inside it would be visibly still.
+    // simulate a bit past the distance, the renderer has its own fade band and a garment frozen inside it is visibly still
     private const float ViewDistanceFadeMargin = 3f;
 
-    // How often the local head is re-resolved when it is missing. The body-node lookup behind it builds
-    // a predicate to search the user's component registry, and that predicate is garbage no per-frame
-    // path may make.
+    // seconds between local head lookups while missing. the body-node lookup allocates a predicate, no per-frame path
+    // may make that garbage
     private const double HeadScanInterval = 1.0;
 
     private bool TryGetHeadDistance(out float distance)
@@ -795,14 +840,16 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         return true;
     }
 
+    // the simulating machine doesn't pause for its own view while other users are here, it would stop for everyone
     private bool IsBeyondViewDistance()
     {
+        if (_net.Runs && _net.Watched)
+            return false;
         float max = MaxViewDistance.Value;
         if (max <= 0f || !TryGetHeadDistance(out float distance))
             return false;
 
-        // Tighter to come back than to leave, so a body sitting exactly on the line does not pause and
-        // reseed itself every other frame.
+        // tighter to come back than to leave, so a body on the line doesn't pause and reseed every other frame
         float cutoff = (max + ViewDistanceFadeMargin) * (_paused ? 0.95f : 1f);
         return distance > cutoff;
     }
@@ -823,35 +870,47 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         return System.Math.Max(floor, (int)MathF.Round(full + (floor - full) * t));
     }
 
-    // Did anything that can move this body change since last frame? Its own slot transform (pinned
-    // particles ride it) or any assigned collider's slot. A few cheap transform compares; returns true
-    // the moment something moved so a sleeping body wakes on the same frame it's touched. -xlinka
+    // true if anything that can move this body changed, its own slot since pinned particles ride it, or any assigned
+    // colliders slot
+    // cheap transform compares, returns on the first move so a sleeping body wakes the frame its touched -xlinka
     private bool CheckPerturbed()
     {
         bool moved = _tuned;
         _tuned = false;
 
-        // Wind is a continuous external force - a windy body never truly rests, and a dormant one must
-        // wake the moment wind is switched on (nothing else in the wake model would notice it).
+        // wind is a continuous force, a windy body never rests, and a dormant one must wake as soon as wind is on,
+        // nothing else in the wake model notices it
         if (Wind.Value.LengthSquared > 1e-8f)
             moved = true;
 
         var anchor = AnchorSlot;
         float3 pos = anchor.GlobalPosition;
         floatQ rot = anchor.GlobalRotation;
-        if (float3.DistanceSquared(pos, _lastSlotPos) > 1e-8f)
-            moved = true;
-        else
+        float turned = _lastSlotRot.x * rot.x + _lastSlotRot.y * rot.y + _lastSlotRot.z * rot.z + _lastSlotRot.w * rot.w;
+        if (float3.DistanceSquared(pos, _lastSlotPos) > 1e-8f || MathF.Abs(turned) < 0.99999f)
         {
-            float dot = _lastSlotRot.x * rot.x + _lastSlotRot.y * rot.y + _lastSlotRot.z * rot.z + _lastSlotRot.w * rot.w;
-            if (MathF.Abs(dot) < 0.99999f)
+            // a free body isnt held by its slot. the machine running it takes a move from outside like an edit or a
+            // gizmo as the body moved with it
+            // anywhere else the slot is only catching up with the body, a redraw -xlinka
+            if (CarriesSlot)
+            {
+                _redraw = true;
+                if (_net.Runs)
+                {
+                    MoveWithSlot(_lastSlotPos, _lastSlotRot, pos, rot);
+                    moved = true;
+                }
+            }
+            else
+            {
                 moved = true;
+            }
         }
         _lastSlotPos = pos;
         _lastSlotRot = rot;
 
-        // Collider movement is read off the snapshot taken this frame, so a sleeping body pays one
-        // world-space resolve per collider and not one per collider per particle.
+        // collider movement comes from this frame's snapshot, so a sleeping body pays one world-space resolve per
+        // collider, not per collider per particle
         int count = _shapeCount;
         if (_lastColliderPos == null || _lastColliderPos.Length != count)
         {
@@ -866,34 +925,23 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
             _lastColliderPos[i] = cp;
         }
 
-        // World collision wake: run the broadphase here too so a dormant body wakes the instant a world
-        // collider (a grabbed/pushed object, or the player) enters its bounds or moves within them. Resting
-        // on a STATIC box keeps the box in the near-set but unmoving -> no wake -> the body stays asleep.
-        //
-        // The overlap query is the one thing a dormant body still pays for every frame, and it is not
-        // free: it builds a shape and a query object on the platform side and walks node metadata for
-        // every hit. A body that is asleep and otherwise undisturbed asks every other frame instead; the
-        // wake it would trigger lands one frame later, which nothing can see. An awake body asks every
-        // frame because its contact cache below depends on knowing what moved. -xlinka
+        // asleep and undisturbed, overlap query every other frame, it isnt free and a wake one frame late is
+        // invisible
+        // awake, every frame, the contact cache below depends on what moved -xlinka
         if (CollideWithWorld.Value && World?.Physics != null)
         {
             bool probe = moved || _solver.IsAwake || ((World.Time?.UpdateIndex ?? 0UL) & 1UL) == 0UL;
             if (probe)
             {
-                // The box is grown by the contact margin on every side. Bare, its edge sat exactly on whatever the
-                // body rests on, a particle radius below the lowest particle, so the floor under a draped sheet
-                // went in and out of the set with every millimetre of settling: each swing threw out every cached
-                // contact and woke the body, which then never slept and crept off what it lay on. -xlinka
+                // grown by the contact margin, a bare edge sits on the resting surface which flips in and out of the
+                // set, drops every cached contact and wakes the body, so the bloody thing never sleeps and creeps -xlinka
                 float grow = 2f * MathF.Max(_solver.AverageEdgeLength * 2f, MathF.Max(ParticleRadius.Value, 0f));
                 _worldNear = World.Physics.OverlapBox(_boundsCentre, _boundsSize + new float3(grow, grow, grow), floatQ.Identity, _overlapScratch) > 0;
                 if (NearSetChangedOrMoved(out float displacement, out bool rotated))
                 {
                     moved = true;
-                    // Only what the changed colliders can reach is asked again; see InvalidateNear. When that
-                    // cannot be bounded: a collider that only translated cannot have come closer to any particle
-                    // than the distance it travelled, so free-air answers survive it as a debt against their
-                    // clearance. Cached surfaces do not: the plane they hold is the old one. Anything entering,
-                    // leaving or turning throws everything out.
+                    // translation can retain free-air cache as clearance debt but invalidates cached surfaces
+                    // entering, leaving or rotation invalidates all contacts - xlinka
                     if (InvalidateNear())
                     {
                     }
@@ -914,10 +962,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         return moved;
     }
 
-    // True if the set of nearby world colliders changed (one entered/left) or any of them moved since last
-    // frame - i.e. something is intruding on or shifting against the body and it must wake. Rebuilds the
-    // cached near-set as a side effect. Reports the largest translation of a surviving member and whether
-    // any of them turned; a membership change comes back as a negative displacement. -xlinka
+    // side effect, rebuilds the cached near-set. a membership change returns a negative displacement -xlinka
     private bool NearSetChangedOrMoved(out float displacement, out bool rotated)
     {
         displacement = 0f;
@@ -973,14 +1018,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     }
 
     // WHERE THE NEAR SET CHANGED
-    //
-    // A rubble cube tumbling past a jelly turns every frame, and a turn used to throw out every cached contact
-    // of every body it was near: five jellies in a pile of cubes paid a full world query for every particle for
-    // as long as anything in the pile moved, 7 to 12 ms a frame on the trailer's wall. A collider can only
-    // change the answer for particles it can reach, so each member that came, went, turned or moved leaves a
-    // sphere round where it was and where it is, its own colliders' reach wide, and only contacts inside one
-    // are asked again. A member whose reach is unknown here (its colliders sit lower in its hierarchy), or a
-    // frame with more changes than are worth walking, falls back to throwing everything out. -xlinka
+    // only contacts inside a changed members reach sphere re-query, unknown reach or too many changes drop the lot -xlinka
     private readonly List<float4> _changed = new();
     private const int MostChangedRegions = 24;
 
@@ -993,7 +1031,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         _changed.Add(new float4(mid.x, mid.y, mid.z, reach + float3.Distance(from, to) * 0.5f));
     }
 
-    // How far a slot's own solid colliders reach from its origin, in world metres; infinity when it has none.
+    // reach of a slot's own solid colliders from its origin, world metres, infinity when it has none
     private static float ReachOf(Slot slot)
     {
         if (slot == null || slot.IsDestroyed)
@@ -1018,7 +1056,6 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         return reach * MathF.Max(MathF.Abs(scale.x), MathF.Max(MathF.Abs(scale.y), MathF.Abs(scale.z)));
     }
 
-    // Asks again only the contacts a changed member could have touched. False when the change cannot be bounded.
     private bool InvalidateNear()
     {
         int regions = _changed.Count;
@@ -1036,7 +1073,6 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
             ref var c = ref contacts[i];
             if (c.State == ContactNone)
                 continue;
-            // A free-air particle is somewhere within its clearance of where it last asked.
             float slack = pad + (c.State == ContactClear ? c.Clearance : 0f);
             var p = c.QueriedAt;
             for (int r = 0; r < regions; r++)
@@ -1055,10 +1091,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     }
 
     // BUILD
-    //
-    // Everything the body is built from can change under it: the source field, the skin settings, the source's own
-    // geometry (a procedural mesh edited, an asset landing). Every one of those asks for a build, the asks fold into
-    // one, and it runs on the world thread outside any step.
+    // runs on the world thread outside any step
 
     private Slot AnchorSlot => _anchorSlot != null && !_anchorSlot.IsDestroyed ? _anchorSlot : Slot;
 
@@ -1133,7 +1166,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
                 target = plugged;
                 _bendsSource = true;
                 _deformedRenderer = null;
-                // A child left from bending a copy would stand a stale one beside it.
+                // a leftover child from bending a copy would leave a stale one beside it
                 var own = Slot.FindChild("Deformed");
                 own?.GetComponent<MeshRenderer>()?.SetLocallyHiddenMesh(own.GetComponent<DeformableMesh>());
             }
@@ -1166,7 +1199,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         }
     }
 
-    // A source that is what this body draws would feed its own output back in.
+    // true when the source is this body's own output, using it would feed back
     public bool IsOwnOutput(Component source)
     {
         if (MeshSource.MeshOf(source) is not DeformableMesh mesh || mesh.Slot == null)
@@ -1175,8 +1208,9 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
             || mesh.Slot.SlotName.Value == "Deformed" && ReferenceEquals(mesh.Slot.Parent, Slot);
     }
 
-    // Where the bent copy draws: beside the renderer it stands in for, so it shows up where that renderer drew and
-    // rides along when that object is moved. A bare mesh has no place of its own and draws on this body's slot.
+    // bent copy draws beside the renderer it replaces, so it shows where that renderer drew and moves with that
+    // object
+    // a bare mesh has no place of its own and draws on this body's slot
     private Slot HomeOf(Component source)
         => source is MeshRenderer renderer && renderer.Slot is { IsDestroyed: false } home ? home : Slot;
 
@@ -1184,9 +1218,9 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
 
     private DeformableMesh OwnDeformable(Slot home)
     {
-        // Render the deformed result on a child slot; the source mesh is data only.
+        // deformed result renders on a child slot, the source mesh is data only
         var deformedSlot = home.FindChildOrAdd("Deformed");
-        // A copy this body drew somewhere else before goes with the move.
+        // a copy this body drew somewhere else is destroyed on the move
         if (_ownSlot != null && !_ownSlot.IsDestroyed && !ReferenceEquals(_ownSlot, deformedSlot))
             _ownSlot.Destroy();
         _ownSlot = deformedSlot;
@@ -1213,8 +1247,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
             target.BaseChanged += OnBaseChanged;
     }
 
-    // The shape being bent changed under the body (its mesh edited or loaded). A shape this body handed in itself is
-    // not news.
+    // base changed under the body, mesh edited or loaded. a shape this body set itself is ignored
     private void OnBaseChanged(DeformableMesh deformable)
     {
         if (_building || IsDestroyed || _skin != null || deformable.BaseVersion == _builtBaseVersion)
@@ -1222,7 +1255,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         RequestBuild();
     }
 
-    // Particles, the solver and the working arrays from the shape in the anchor's space. hold is per vertex.
+    // builds particles, solver and working arrays from the shape in anchor space. hold is per vertex
     private bool BuildFromBase(float3[] positions, int[] triangles, float[]? vertexHold)
     {
         int cap = System.Math.Clamp(MaxParticles.Value <= 0 ? HardMaxParticles : MaxParticles.Value, 16, HardMaxParticles);
@@ -1241,9 +1274,9 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
             map.Average(vertexHold, hold);
         }
 
-        // The solver derives the stretch edges, the bend cross-edges, the rest volume, the shape-match
-        // offsets and the long-range attachment map from the topology; all this component supplies is the
-        // geometry and where the pin line sits.
+        // the solver derives stretch edges, bend cross-edges, rest volume, shape-match offsets and the long-range
+        // attachment map from topology
+        // this only supplies geometry and the pin line
         PushSolverParameters();
         _solver.Build(map.ParticleRest, map.ParticleTriangles, PinAboveLocalY.Value, hold, this);
 
@@ -1270,9 +1303,9 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         return true;
     }
 
-    // The hold is for the world coming up and for a body that has not run yet: its collider may still be on its way.
-    // A body already running carries on through a big spawn or a join somewhere else in the world, which also leaves
-    // platform nodes queued; holding there froze every curtain in the room and threw its motion away. -xlinka
+    // hold only while the world comes up or the body hasnt run yet, its collider might still be on its way
+    // a running body carries on through a big spawn or a join elsewhere, which also queues platform nodes. holding
+    // there freezes every bloody curtain in the room and drops its motion -xlinka
     private bool _ranOnce;
 
     private bool HeldByLoad()
@@ -1291,25 +1324,20 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         _built = true;
         _ranOnce = false;
         _solver.ResetVelocities();
+        _net.Bind();
         ApplyRendererHiding(Enabled.Value);
         if (_status == null)
             _status = Describe();
     }
 
     // THE SKIN
-    //
-    // The part of the mesh this body owns: every triangle touching a vertex with any weight on SimulateBones (all of
-    // them when it is empty). Vertices of those triangles carrying none of that weight sit on the skin, which is
-    // what stitches the soft part to the rest without a seam. How free a vertex is goes by the same weights: a
-    // vertex half on a held bone is held half as loosely. With SimulateBones empty the held bones are the mesh's
-    // top-most ones, which is what an ear, a tail or a skirt hangs from.
     private void BuildFromSkin(SkinnedMeshRenderer skinned)
     {
         var pose = SkinnedPose.TryCreate(skinned, out string? problem);
         if (pose == null)
         {
             _status = problem;
-            // The mesh lands through the watch; a skeleton becomes usable without telling anyone.
+            // mesh arrives through the watch, a skeleton becomes usable with no notification
             if (problem != null && problem.StartsWith("waiting"))
                 World!.RunInUpdates(30, () => { if (!IsDestroyed && !_built) RequestBuild(); });
             return;
@@ -1321,7 +1349,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         for (int v = 0; v < vertexCount; v++)
             allVertices[v] = v;
 
-        // Freedom per mesh vertex.
+        // freedom per mesh vertex
         var freedom = new float[vertexCount];
         bool region = SimulateBones.Count > 0;
         if (region)
@@ -1349,7 +1377,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
             _heldBy = pose.BoneNames(anchors);
         }
 
-        // Triangles this body takes over, counted over every triangle submesh in order.
+        // triangles this body takes over, counted across triangle submeshes in order
         int triangleTotal = 0;
         foreach (var submesh in mesh.Submeshes)
             if (submesh != null && submesh.Topology == PhosTopology.Triangles)
@@ -1414,8 +1442,6 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         _referenceTangents = mesh.HasTangents ? new float4[n] : null;
         pose.Sample(_skinVertices, _poseWorld, _poseNormalWorld, _poseTangentWorld);
 
-        // The shape as posed right now, in the anchor's space: the rest a baked body keeps, the first frame of a
-        // followed one.
         _bendsSource = false;
         var target = OwnDeformable(Slot);
         UseDeformable(target);
@@ -1506,9 +1532,9 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         }
     }
 
-    // A vertex with no freedom is pinned. While following, a free one is pulled onto the skin by SkinFollow and a
-    // part-held one more, with ShapeRetention on top since the rest shape of a followed body is the pose; a baked
-    // body pulls only its part-held vertices back to the pose it was baked in, and keeps its own shape matching.
+    // zero freedom is pinned. following means free vertices pulled onto the skin by SkinFollow, part-held ones more,
+    // ShapeRetention on top since a followed bodys rest shape is the pose
+    // baked means only part-held vertices pull back to the baked pose, shape matching stays its own
     private float HoldFor(float freedom)
     {
         if (freedom <= 0.001f)
@@ -1533,17 +1559,16 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         _solver.SetPull(pull);
     }
 
-    // The child's renderer draws the bent mesh. Material wins when set; otherwise each surface wears what the
-    // source wore on the submesh it came from.
+    // child renderer draws the bent mesh. Material wins when set, else each surface uses the source's material for its submesh
     private void ConfigureRenderer(Component source, List<int>? skinSubmeshes)
     {
         if (_bendsSource || _deformed == null)
             return;
         var deformedSlot = _deformed.Slot;
         var renderer = deformedSlot.GetComponent<MeshRenderer>() ?? deformedSlot.AttachComponent<MeshRenderer>();
-        // Cloth is a single thin layer, so its shadow has to be cast from both faces. Under the default
-        // mode the shadow pass culls back faces and the sheet stops casting the moment a light is on
-        // its far side - the shadow lands on the wrong side of the surface, or vanishes.
+        // cloth is one thin layer so it casts shadows from both faces
+        // the default shadow pass culls back faces so with a light on the far side the shadow lands on the wrong side
+        // or just vanishes, cheers
         if (renderer.ShadowCastMode.Value != Components.ShadowCastMode.DoubleSided)
             renderer.ShadowCastMode.Value = Components.ShadowCastMode.DoubleSided;
         if (!ReferenceEquals(renderer.Mesh.Target, _deformed))
@@ -1557,7 +1582,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
             return;
         }
 
-        // A bare mesh wears what a renderer drawing it beside the body, or beside the mesh, wears.
+        // a bare mesh takes the materials of a renderer drawing it beside the body, or beside the mesh
         if (MeshSource.IsMesh(source))
             source = RendererDrawing(source, Slot) ?? RendererDrawing(source, source.Slot) ?? source;
 
@@ -1569,7 +1594,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         }
         else if (source is MeshRenderer sourceRenderer)
         {
-            // Materials go by submesh on an asset mesh and by drawing surface on a procedural one.
+            // materials map by submesh on an asset mesh, by drawing surface on a procedural one
             var mesh = MeshSource.Geometry(sourceRenderer);
             bool bySubmesh = sourceRenderer.Mesh.Target is not ProceduralMesh;
             int surface = 0;
@@ -1634,19 +1659,12 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         _solver.Mass = float.IsFinite(mass) && mass > 1e-3f ? mass : 1e-3f;
     }
 
-    // The solver's anchor space is the slot the bent mesh draws in: pinned particles are rebuilt through it every
-    // step, which is what carries a grabbed body along with whatever is holding it.
+    // solver anchor space is the slot the bent mesh draws in. pinned particles go through it every step, that's what
+    // carries a grabbed body with its holder
     float3 ISoftBodySpace.LocalPointToGlobal(in float3 local) => AnchorSlot.LocalPointToGlobal(local);
 
     float3 ISoftBodySpace.GlobalPointToLocal(in float3 global) => AnchorSlot.GlobalPointToLocal(global);
 
-    // Collision back end for the solver. World geometry first, then the assigned dynamic-bone colliders;
-    // the ground plane is the solver's own last word so nothing can push a particle back under it.
-    //
-    // The world pass is a resting-contact push-out rather than a movement raycast, which is what lets
-    // cloth drape over a static box and STAY there instead of sinking through it one frame at a time.
-    // It is gated on the broadphase computed in CheckPerturbed, so a body falling through empty air does
-    // zero world queries. -xlinka
     bool ISoftBodyCollisionHandler.ResolveParticle(int index, ref float3 position, float radius)
     {
         bool hit = false;
@@ -1665,7 +1683,6 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
             if (shapes[i].Resolve(ref position, radius))
             {
                 hit = true;
-                // A person's hand gives nothing back; whatever else this particle met, it is held like the world.
                 _stepBody = null;
             }
         }
@@ -1674,13 +1691,8 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     }
 
     // PUSHING BACK
-    //
-    // A particle that met a rigid body this machine simulates hands it the momentum it loses (see
-    // SoftBodySolver.RespondMovable). Each body met this frame is read from the physics engine once, the first time,
-    // and every push is added to that copy straight away, so the next particle to land meets a body already moving
-    // and the pushes cannot add up to more than the jelly had to give. The sum goes to the engine once, at the end of
-    // the frame's step. A body another machine simulates, a held or kinematic one, and anything that is not a rigid
-    // body never get this far and are pushed against like the floor, as before. -xlinka
+    // body read from the engine once, each push added to that copy, so pushes can't exceed what the jelly had
+    // sum goes to the engine once at the end of the step. remote, held or kinematic bodies act like the floor -xlinka
     private RigidBody? _stepBody;
     private int _stepParticle = -1;
 
@@ -1688,14 +1700,14 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     {
         public RigidBody Body;
         public RigidBodyMotion Motion;
-        // As the engine had it before this frame's pushes: how it came at what it met (WayIn).
+        // before this frame's pushes, for WayIn
         public RigidBodyMotion Read;
         public float3 Linear;
         public float3 Angular;
         public bool Movable;
-        // Inside this body, held like the world while it is let out (FreeTrapped).
+        // inside this body, treated as world while being let out, see FreeTrapped
         public bool Trapped;
-        // What this body held it up with this frame, and over how wide a patch (ResistTurning).
+        // support this body gave it this frame and the patch it spread over, see ResistTurning
         public float Bearing;
         public float3 PatchMin;
         public float3 PatchMax;
@@ -1704,8 +1716,8 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     private Pushed[] _pushed = new Pushed[4];
     private int _pushedCount;
 
-    // Below this a push on a sleeping body is let go: a jelly settling on a box asleep on the floor would otherwise
-    // wake it every frame with its own weight and neither would ever rest.
+    // pushes below this on a sleeping body are dropped, or a jelly resting on a sleeping box wakes it every frame
+    // with its weight and neither rests
     private const float WakeSpeed = 0.05f;
 
     private int PushedIndex(RigidBody body)
@@ -1717,7 +1729,6 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         }
         if (_pushedCount == _pushed.Length)
             Array.Resize(ref _pushed, _pushed.Length * 2);
-        // One that cannot be pushed is remembered as such too, so the frame asks the engine about it once.
         var motion = default(RigidBodyMotion);
         bool movable = World?.Hook is IPhysicsContactHook hook && hook.TryGetMotion(body, out motion);
         _pushed[_pushedCount] = new Pushed { Body = body, Motion = motion, Read = motion, Movable = movable };
@@ -1741,7 +1752,6 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         ref var pushed = ref _pushed[i];
         surfaceVelocity = pushed.Motion.VelocityAt(point);
         inverseMass = pushed.Motion.InverseMassAt(point, normal);
-        // Asleep (or just put to sleep, before the engine has ticked to say so) and not yet pushed awake this frame.
         resting = (pushed.Motion.Sleeping || SettledLately(body)) && pushed.Linear == float3.Zero && pushed.Angular == float3.Zero;
         return inverseMass > 0f && float.IsFinite(inverseMass);
     }
@@ -1757,7 +1767,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         pushed.Linear += impulse;
         pushed.Angular += turn;
 
-        // Held up: the push lifts it against gravity, so it rests on this body here.
+        // held up, the push lifts against gravity so it rests on this body
         var gravity = Gravity.Value;
         float g = gravity.Length;
         float lift = g > 1e-6f ? -float3.Dot(impulse, gravity) / g : 0f;
@@ -1769,14 +1779,8 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         }
     }
 
-    // TURNING ON A JELLY. A box resting on a jelly rocked a centimetre and a half either way and never stopped: each
-    // tilt pressed one side deeper, that side sprang back, and the touches, settled as two masses meeting along their
-    // normals, take out only the speed into the surface at each point, which the rocking keeps handing back. A real
-    // patch of jelly under a box resists the box turning on it as a whole: it is held at every point of the patch at
-    // once, and the most it can hold against is the friction of that patch, Friction times the load it carries times
-    // how wide it is. So the turn the box brought into this frame, relative to how the jelly itself turns, is taken
-    // out up to that much; the frame's own pushes still act, so a box still tilts into its dent and settles there,
-    // and a box only grazing the jelly, or one the jelly falls onto, carries no load on it and turns freely. -xlinka
+    // TURNING ON A JELLY
+    // point touches only take out speed along the normal so a box rocks forever, patch friction resists the turn -xlinka
     private void ResistTurning(ref Pushed pushed)
     {
         if (!(pushed.Bearing > 0f))
@@ -1795,7 +1799,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         pushed.Angular += undo;
     }
 
-    // The frame's pushes to the engine, one impulse per body.
+    // sends the frame's pushes to the engine, one impulse per body
     private void ApplyPushes()
     {
         var hook = World?.Hook as IPhysicsContactHook;
@@ -1829,7 +1833,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         _pushedCount = 0;
         if (_held.Count > 0)
         {
-            // Kept through a frame or two without a touch: a box settling on a jelly leaves it by a hair now and then.
+            // kept a frame or two without touch, a box settling on a jelly separates by a hair now and then
             double now = World?.Time.TotalTime ?? 0.0;
             _heldGone.Clear();
             foreach (var (body, held) in _held)
@@ -1842,15 +1846,10 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         }
     }
 
-    // AT REST AGAINST A JELLY. The engine calls a body at rest when its speed stays low over a few of its ticks. A box
-    // a jelly holds up is handed that support between ticks, as an impulse, and every tick then adds a tick of gravity
-    // to it: whatever it reads, the box is falling at g/60, so it never slept, and while it was awake every touch was a
-    // push and the jelly under it never slept either. A box on the floor leaning on a jelly is the same: pushed every
-    // frame, held by the floor every tick, never still in the engine's eyes. So the host judges rest by where the box
-    // is: touched by this body, its centre within 2.5 cm of where it was half a second ago and not spinning, it is put
-    // to sleep where it is. That much because the support comes once a frame: a box on a jelly drops a tick of
-    // gravity between looks (two, when a frame holds two ticks) and is lifted back, and settles into bobbing a
-    // centimetre or so that the engine's own sleep test would read as motion for ever.
+    // AT REST AGAINST A JELLY
+    // support comes as an impulse between ticks so the engine never sees rest and neither box nor jelly sleeps,
+    // bloody physics
+    // host sleeps the box when its touched by this body, centre within 2.5 cm of half a second ago, not spinning
     private struct Held
     {
         public float3 Anchor;
@@ -1865,12 +1864,9 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     private const float RestTurn = 1f;
     private const float RestTime = 0.5f;
 
-    // Put to sleep by this body, a box is the world to it for as long as it sleeps: held up, leaned on, pressed by a
-    // face springing back. Left to the touches, the spring of the face it had pressed down woke it again the moment it
-    // slept, every time, and the two went round settling and waking for as long as the scene ran. The engine still
-    // wakes it for anything else that hits it, and so does this body if it stops touching it for a moment (the jelly
-    // pulled out from under it): the engine cannot see that the box was standing on it. Just put to sleep, it reads
-    // awake until the engine next ticks, so for a moment it counts as asleep here whatever the engine says.
+    // a box this body put to sleep counts as world while asleep or the pressed faces spring wakes it, endlessly
+    // this body wakes it when contact stops since the engine cant see what it stood on
+    // reads awake till the next engine tick so it counts as asleep here for a moment
     private struct SettledHere
     {
         public double At;
@@ -1885,7 +1881,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     private bool SettledLately(RigidBody body)
         => _settled.TryGetValue(body, out var settled) && (World?.Time.TotalTime ?? 0.0) - settled.At < SettleGrace;
 
-    // A body this one put to sleep and that still sleeps: held like the world, and noted as still touched.
+    // a body this one put to sleep that still sleeps, treated as world and marked still touched
     private bool HeldAsleep(RigidBody body, bool sleeping)
     {
         if (!_settled.TryGetValue(body, out var settled))
@@ -1922,7 +1918,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
 
     private bool AtRestOnThis(ref Pushed pushed)
     {
-        // Only what this body touched this frame: a box merely near it is the engine's own business.
+        // only bodies touched this frame, a box merely nearby is the engine's business
         if (pushed.Read.Sleeping || pushed.Trapped || SettledLately(pushed.Body) || (pushed.Linear == float3.Zero && !(pushed.Bearing > 0f)))
             return false;
         var gravity = Gravity.Value;
@@ -1950,23 +1946,9 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     }
 
     // WORLD CONTACT CACHE
-    //
-    // Every world resolve is a platform physics query: a rest-info call that hands back a dictionary,
-    // and on a hit a walk up the node tree reading metadata to find the slot. Called once per free
-    // particle per substep that was the whole cost of a curtain somebody stood next to - seven hundred
-    // queries a frame to learn that most of the sheet was hanging in open air, and the constraint
-    // budget could not touch it because none of it was constraint work.
-    //
-    // So each particle remembers the answer it got and how long it stays true. Every query is made with
-    // the sphere grown by a margin, which turns a miss into a distance: nothing within the margin, or
-    // the nearest surface is this far along its normal. A particle in open air then does not ask again
-    // until it has travelled that far, with any translation of a nearby collider charged against the
-    // same allowance. A particle ON a surface keeps the contact plane and resolves against it in
-    // arithmetic for a few steps, as long as it has not slid along the surface by more than a fraction
-    // of its own radius; the periodic refresh and the slide limit are what keep a particle from being
-    // held up by a phantom plane past the edge of the box it was resting on. Anything in the near set
-    // turning, entering or leaving throws all of it away, so a moving collider costs exactly what it
-    // cost before. -xlinka
+    // query sphere grown by a margin so a miss gives a distance, no re-query till the particle travels that far
+    // a particle ON a surface keeps the plane, periodic refresh and slide limit stop a phantom plane past an edge
+    // anything in the near set turning, entering or leaving bins the lot -xlinka
     private struct WorldContact
     {
         public float3 Point;
@@ -1978,7 +1960,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         public int Epoch;
         public byte State;
 
-        // The rigid body whose surface this is, if it is one: what a push goes back to.
+        // rigid body owning this surface if any, pushes go back to it
         public RigidBody? Body;
     }
 
@@ -1986,10 +1968,9 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     private const byte ContactClear = 1;
     private const byte ContactSurface = 2;
 
-    // Substeps a cached surface plane is trusted for before the world is asked again.
     private const int SurfaceRefreshSteps = 8;
 
-    // Slide along a cached plane, as a fraction of the particle radius, past which it is asked again.
+    // slide along a cached plane, as a fraction of particle radius, past which it is re-queried
     private const float SurfaceSlideFraction = 0.25f;
 
     private WorldContact[] _contacts = Array.Empty<WorldContact>();
@@ -2068,8 +2049,9 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
             return false;
         }
 
-        // The grown sphere's rest point is the nearest surface point; how far it sits along the normal
-        // is the real clearance, and the push-out for the true radius follows from the same point.
+        // the grown sphere's rest point is the nearest surface point. its distance along the normal is the real
+        // clearance
+        // the push-out for the true radius comes from the same point
         var point = corrected - normal * (radius + margin);
         float depth = float3.Dot(position - point, normal);
         if (depth >= radius)
@@ -2094,29 +2076,14 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         return true;
     }
 
-    // THE WAY IN. The push-out finds the nearest way out of a body, which is the way in only while the particle is
-    // less deep than it is far from every other face. Against a body that moves that stops being true two ways.
-    //
-    // A fast one. A 0.3 kg box dropped 1.5 m comes down 9 cm a frame, and a particle that deep under a 25 cm box is
-    // nearer a side face than the bottom: it was put out sideways and the box went through the skin of the jelly as if
-    // it were not there, or did not, by where in the frame it happened to arrive.
-    //
-    // A slow one settling. A box resting on a jelly sits on the particles under its edges, a centimetre or two from its
-    // sides; as it settles they come nearer a side than the bottom, are put out sideways, and the box sinks onto the
-    // next ones in, a knife through the jelly a few millimetres a frame until it is inside it.
-    //
-    // A closed body knows which way its inside is, and the way out of something pressing into it is always into the
-    // jelly: when the push-out is not that way, a ray from inside the jelly back out along its own normal finds the
-    // face of the body that faces it, and the particle goes there. A particle beside the body rather than under it
-    // finds nothing and keeps the nearest way. An open sheet has no inside; for it a body that could have come further
-    // than a particle's radius since the last look (FrameReach) is swept instead, a ray from where the particle sat
-    // against it then, back along its motion. Nothing needs a ray while the push-out already agrees. -xlinka
+    // moving bodies need an entry-side test rather than the nearest exit
+    // ray back through closed bodies and sweep fast open sheets against motion - xlinka
     private void WayIn(int index, RigidBody body, Slot met, in float3 position, float radius, ref float3 point, ref float3 normal)
     {
         int i = PushedIndex(body);
-        // Inside the jelly the nearest way out is the one to take, and a body asleep came in no way at all: it is held
-        // like the world. Rays against one that a jelly lay against put the same particles out of one face and then
-        // another every step, and that jelly ran at half a metre a second next to a box that never moved.
+        // trapped inside, take the nearest exit. a sleeping body came in no way at all so treat it as world
+        // raying against a box a jelly lies on flips the same particles between faces every step and the jelly crawls
+        // at 0.5 m/s beside a box that never moves, absolute pain
         if (i < 0 || _pushed[i].Trapped || _pushed[i].Read.Sleeping)
             return;
         var velocity = _pushed[i].Read.VelocityAt(point);
@@ -2146,7 +2113,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
             && (ReferenceEquals(hit.Slot, met) || ReferenceEquals(hit.Slot?.GetComponent<RigidBody>(), body))
             && float3.Dot(hit.Normal, back) > 0f)
         {
-            // Straight out of that face, wherever along it the ray happened to cross.
+            // straight out of that face, wherever the ray crossed it
             normal = hit.Normal;
             point = position - normal * float3.Dot(position - hit.Point, normal);
         }
@@ -2154,14 +2121,9 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
 
     private static bool IsFinite(in float3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
 
-    // LET OUT. Whatever gets past the skin, a rigid body whose centre is inside a closed jelly is in the wrong place:
-    // the particles round it are put out of it every step and the shape pulls them back in, and a 0.3 kg box that
-    // ended up there spun and shoved at the jelly for as long as the scene ran, which never slept. So while it is
-    // inside it is held like the world, its particles put out of it the nearest way and nothing pushed back, and the
-    // jelly squeezes it out through its nearest face: lifted toward clearing that face in a fifth of a second, with
-    // no more each frame than four times the jelly's own weight could give. A body too heavy for that, a 40 kg block
-    // that crushed a jelly flat and sits inside what is left of it, stops being pushed after a second and a half and
-    // stays held like the world, so both sleep. -xlinka
+    // LET OUT
+    // rigid body centred inside a closed jelly is held like the world and squeezed out the nearest face
+    // too heavy and pushing stops after 1.5 s, stays held like the world so both sleep -xlinka
     private struct Trap
     {
         public float Time;
@@ -2178,7 +2140,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     private const float TrapSqueeze = 4f;
     private const float TrapForget = 1f;
 
-    // True if the body is inside this one this frame (and so takes no samples).
+    // true if the body is inside this one this frame, it takes no samples then
     private bool FreeTrapped(RigidBody body, Slot slot, int i)
     {
         if (!_solver.IsClosed)
@@ -2192,9 +2154,9 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         if (MathF.Abs(offset.x) > half.x || MathF.Abs(offset.y) > half.y || MathF.Abs(offset.z) > half.z
             || !_solver.Encloses(centre) || !_solver.NearestSurface(centre, out var surface, out var outward))
         {
-            // One given up on stays held like the world for a second after it seems to be out: lying in a pocket of
-            // the surface, its centre went in and out of the jelly with every wobble, and each time in it was pushed
-            // again for a second and a half, so neither ever slept.
+            // a given-up body stays treated as world for a second after it seems out
+            // in a surface pocket its centre goes in and out with every wobble, each entry restarts the 1.5 s push
+            // and neither ever sleeps
             if (known && trap.Time >= TrapGiveUp && now - trap.Inside < TrapForget)
             {
                 trap.Frame = _trapFrame;
@@ -2212,7 +2174,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         if (trap.Time < TrapGiveUp)
         {
             trap.Time += frame;
-            // How far its centre must go along the face's normal for the body to clear it.
+            // distance the centre must travel along the face normal to clear it
             float depth = MathF.Max(float3.Dot(surface - centre, outward), 0f);
             float reach = 0f;
             var toWorld = slot.LocalToWorld;
@@ -2246,14 +2208,10 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         return true;
     }
 
-    // How long a rigid body may have moved for since this body last looked: the physics runs on its own clock, and a
-    // frame that two of its ticks land in moves a body twice as far as the frame's own length says.
+    // physics runs on its own clock, two ticks in one frame move a body twice what the frames length gives
     private float FrameReach() => MathF.Max(World?.Time.Delta ?? (1f / 60f), 1f / 60f) * 2f;
 
-    // Where the solver's face samples are asked about this frame (see SoftBodySolver.FaceSamples): round every rigid
-    // body near this one that gives, grown by how far it moves in a frame. Nothing near that gives, nothing asked. A
-    // body asleep keeps its samples, held like the world: dropped when it slept, the face under it let go of all the
-    // strain they held at once and sprang up into the box hard enough to wake it again.
+    // sleeping body keeps its samples, a drop lets go of the held strain and the face springs up and wakes it
     private void MarkGivingBodies()
     {
         _solver.ClearSampleZones();
@@ -2296,9 +2254,8 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
             }
             if (!any)
                 continue;
-            // Swept along the way it is going only: grown every way by its reach, a box falling fast had every sample
-            // on the jelly asked about every step before it arrived, and twenty-five of them at once took the frame
-            // long enough for the engine to run four ticks between looks.
+            // sweep along velocity only. grown in all directions a fast box queries every jelly sample each step
+            // before arrival and 25 at once stretch the frame to four engine ticks between looks, shit
             var sweep = _pushed[i].Read.LinearVelocity * reach;
             if (!IsFinite(sweep))
                 continue;
@@ -2326,18 +2283,11 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
             Array.Resize(ref _contacts, needed);
     }
 
-    // COLLIDER SNAPSHOT
-    //
-    // This is called once per free particle per step - six hundred times for a garment - and it used to
-    // walk the collider list and ask each one to resolve, which meant re-reading that collider's slot
-    // world matrix and global scale six hundred times a frame for an answer that cannot change mid-step.
-    // Freeze them once and the inner loop is arithmetic over a flat array. The body's own bounds throw
-    // out anything it cannot reach before the particle loop ever sees it. -xlinka
+    // COLLIDER SNAPSHOT -xlinka
     private DynamicBoneColliderShape[] _shapes = Array.Empty<DynamicBoneColliderShape>();
     private int _shapeCount;
 
-    // Slack on the body's bounds when culling, in metres: a particle's per-step travel is capped at a
-    // couple of edge lengths and a collider is something a person swings.
+    // culling slack on body bounds in metres, per-step particle travel caps at a couple of edge lengths and colliders get swung
     private const float BroadphaseMotionMargin = 0.25f;
 
     private void SnapshotColliders()
@@ -2372,24 +2322,14 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
             _shapes[_shapeCount++] = shape;
         }
 
-        // PEOPLE.
-        //
-        // A worn avatar's colliders are deliberately Trigger, so the hook makes them Area3D sensors that
-        // cannot shove their wearer's own character controller around. That also makes them invisible to
-        // every physics query this body runs - ResolveSphere says "solids only" in as many words - so a
-        // person could walk straight through a curtain and it would not notice.
-        //
-        // The bone manager already gathers every user's head and hands once a frame, in exactly the shape
-        // type this snapshot holds, with the replicated AffectOthersBones toggle honoured at the source.
-        // Reading that costs nothing and inherits the privacy answer. The alternative, letting these
-        // queries see triggers, would also hand us every grab sensor and image plane in the world and
-        // would ignore that toggle entirely. -xlinka
+        // worn colliders are trigger sensors excluded from these queries
+        // use bone-manager heads and hands to honour AffectOthersBones without including grab sensors - xlinka
         if (bones == null)
             return;
 
-        // The body capsule stays out of whatever its own wearer has on: a skirt or a cape hangs closer to
-        // the torso than the capsule's radius and would be shoved off it. The wearer's head and hands still count.
-        // People nearby also hold the solver awake, so cloth resting against a hand answers when it moves.
+        // body capsule ignores the wearers own garment, skirts and capes hang inside its radius and would get shoved
+        // off
+        // wearers head and hands still count. nearby users keep the solver awake so cloth on a hand reacts
         var wearer = Slot.ActiveUser;
         var playerShapes = bones.PlayerColliders;
         for (int i = 0; i < players && _shapeCount < _shapes.Length; i++)
@@ -2404,16 +2344,16 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         }
     }
 
-    private void WriteBack()
+    internal void WriteBack()
     {
+        _redraw = false;
         var deformed = _deformed;
         var map = _map;
         if (deformed == null || map == null || deformed.IsDestroyed)
             return;
 
-        // The solver converts to local and reports whether anything actually moved since the last upload.
-        // The mesh re-upload (ArrayMesh rebuild) is the single most expensive step per frame, so when a
-        // body is settled we skip it entirely - a resting cloth/jelly does no GPU work. -xlinka
+        // WriteLocalPositions returns false when nothing moved since the last upload. the ArrayMesh rebuild is the
+        // priciest bloody step per frame so a settled cloth/jelly skips it and does no GPU work -xlinka
         if (!_solver.WriteLocalPositions(this, _particleLocal, ref _uploadedLocal))
             return;
         if (deformed.VertexCount != map.VertexCount)
@@ -2444,35 +2384,30 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         var source = SourceMesh.Target;
         if (source == null)
         {
-            InspectorStats.AddRow(ui, "Source", "none: a mesh or a renderer of one");
+            InspectorStats.AddRow(ui, "Inspector.Asset.Source".AsLocale("Source"), "Inspector.Squishy.NoSource".AsLocale("none: a mesh or a renderer of one"));
             return;
         }
-        InspectorStats.AddRow(ui, "Source", _status ?? Describe());
+        InspectorStats.AddRow(ui, "Inspector.Asset.Source".AsLocale("Source"), _status ?? Describe());
         var map = _map;
         if (!_built || map == null)
             return;
 
-        InspectorStats.AddRow(ui, "Particles", $"{map.ParticleCount:N0} for {map.VertexCount:N0} vertices");
+        InspectorStats.AddRow(ui, "Inspector.Squishy.Particles".AsLocale("Particles"),
+            "Inspector.Squishy.ParticleCount".AsLocale("{0} for {1} vertices", map.ParticleCount, map.VertexCount));
         if (map.Simplified)
-            InspectorStats.AddRow(ui, "", $"simplified to fit MaxParticles");
-        InspectorStats.AddRow(ui, "Pinned", $"{_solver.PinnedCount:N0}");
+            InspectorStats.AddRow(ui, LocaleText.Empty, "Inspector.Squishy.Simplified".AsLocale("simplified to fit MaxParticles"));
+        InspectorStats.AddRow(ui, "Inspector.Squishy.Pinned".AsLocale("Pinned"), $"{_solver.PinnedCount:N0}");
         if (_skin != null)
         {
-            InspectorStats.AddRow(ui, "Held by", _heldBy);
-            InspectorStats.AddRow(ui, "Drawn here", _skinTriangles == null
-                ? $"whole mesh, {_skinTriangleCount:N0} triangles"
-                : $"{_skinTriangleCount:N0} of {_skinTriangles.Length:N0} triangles");
+            InspectorStats.AddRow(ui, "Inspector.Squishy.HeldBy".AsLocale("Held by"), _heldBy);
+            InspectorStats.AddRow(ui, "Inspector.Squishy.Drawn".AsLocale("Drawn here"), _skinTriangles == null
+                ? "Inspector.Squishy.WholeMesh".AsLocale("whole mesh, {0} triangles", _skinTriangleCount)
+                : "Inspector.Squishy.SomeTriangles".AsLocale("{0} of {1} triangles", _skinTriangleCount, _skinTriangles.Length));
             if (_skinTriangles == null && SimulateBones.Count == 0 && map.VertexCount > 4000)
-                InspectorStats.AddRow(ui, "", "costly: name a part in SimulateBones");
+                InspectorStats.AddRow(ui, LocaleText.Empty, "Inspector.Squishy.Costly".AsLocale("costly: name a part in SimulateBones"));
         }
-        InspectorStats.AddRow(ui, "Simulation", _solver.ComputeStatus);
-        InspectorStats.AddRow(ui, "GPU buffers", $"{_solver.GpuBytes / 1048576.0:F2} MiB");
-        InspectorStats.AddRow(ui, "Last step", $"{_lastStepMs:F2} ms");
+        InspectorStats.AddRow(ui, "Inspector.Physics.Simulation".AsLocale("Simulation"), _solver.ComputeStatus);
+        InspectorStats.AddRow(ui, "Inspector.Squishy.GpuBuffers".AsLocale("GPU buffers"), $"{_solver.GpuBytes / 1048576.0:F2} MiB");
+        InspectorStats.AddRow(ui, "Inspector.Squishy.LastStep".AsLocale("Last step"), $"{_lastStepMs:F2} ms");
     }
-}
-
-public enum SoftBodySkinMode
-{
-    FollowPose = 0,
-    BakePose = 1,
 }

@@ -1,20 +1,18 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System.Collections.Generic;
 using Lumora.Core;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// Tracks which users are inside the colliders on this slot (trigger volumes, capture zones, doors).
-// Each peer detects and replicates ONLY its own membership: the local user's root point is tested
-// against this slot's collider bounds a few times a second, and the synced list carries everyone's
-// self-reported state. The host prunes entries for users who leave. -xlinka
 [ComponentCategory("Physics")]
 public class ColliderUserTracker : Component
 {
-    // Each user's own peer manages its entry.
     public readonly SyncRefList<User> UsersInside;
+
+    private readonly List<User> _users = new();
 
     public bool IsLocalUserInside { get; private set; }
     public bool IsAnyUserInside => UsersInside.Count > 0;
@@ -31,7 +29,7 @@ public class ColliderUserTracker : Component
         World?.RegisterEventReceiver(this);
     }
 
-    // Looked at by the world's round, every fifth update, instead of counting frames in its own update.
+    // checked by the world's pass every fifth update, no frame counting in its own update
     public override void OnStart()
     {
         base.OnStart();
@@ -52,43 +50,46 @@ public class ColliderUserTracker : Component
 
     public override void OnUserLeft(User user)
     {
-        // The leaving peer can't remove its own entry anymore.
-        if (World.IsAuthority && user != null)
-            UsersInside.Remove(user);
+        // leaving peer cant remove its own entry. RawTarget since the leavers reference already reads empty
+        if (World.IsAuthority && user != null && UsersInside.FindIndex(entry => ReferenceEquals(entry.RawTarget, user)) is >= 0 and var index)
+            UsersInside.RemoveAt(index);
     }
 
-    // What its update did on every fifth call: switched off or out of the tree, it is not looked at.
+    // runs every fifth update, skipped when disabled or inactive
     internal void Look()
     {
         if (IsDestroyed || !Enabled.Value || Slot is not { IsActive: true })
             return;
 
         var localUser = World?.LocalUser;
-        if (localUser == null)
+        if (localUser != null)
+            IsLocalUserInside = TestUserInside(localUser);
+
+        // the list replicates and guests may not write it, so the host keeps it for everyone
+        if (World is not { IsAuthority: true })
             return;
 
-        bool inside = TestLocalUserInside(localUser);
-        if (inside == IsLocalUserInside)
-            return;
-
-        IsLocalUserInside = inside;
-        if (inside)
+        World.GetAllUsers(_users);
+        foreach (var user in _users)
         {
-            if (!UsersInside.Contains(localUser))
-                UsersInside.Add(localUser);
+            if (TestUserInside(user))
+            {
+                if (!UsersInside.Contains(user))
+                    UsersInside.Add(user);
+            }
+            else
+            {
+                UsersInside.Remove(user);
+            }
         }
-        else
-        {
-            UsersInside.Remove(localUser);
-        }
+        _users.Clear();
     }
 
-    // Point-in-bounds against each enabled collider on this slot, in that collider's local space.
-    // Approximation of a full capsule-vs-shape contact: the test point is the user root lifted a
-    // little so standing exactly on a floor-level volume still counts.
-    private bool TestLocalUserInside(User localUser)
+    // point-in-bounds against each enabled collider on this slot, in its local space. approximates capsule vs shape
+    // test point is the user root lifted a little so standing on a floor-level volume still counts
+    private bool TestUserInside(User user)
     {
-        var rootSlot = localUser.Root?.Slot;
+        var rootSlot = user.Root?.Slot;
         if (rootSlot == null)
             return false;
 

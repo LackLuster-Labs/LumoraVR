@@ -8,9 +8,6 @@ using System.Runtime.CompilerServices;
 
 namespace Lumora.Core.Components;
 
-// One per world: every ColliderUserTracker looked at every fifth update, a fifth of them on each update,
-// from one coroutine. A tracker used to take a turn in the per-frame update only to count to five, and a
-// world with six hundred of them paid six hundred calls a frame for a hundred and twenty looks. -xlinka
 internal sealed class ColliderUserRound
 {
     public const int Interval = 5;

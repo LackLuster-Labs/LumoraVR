@@ -7,9 +7,6 @@ using Lumora.Core.Physics;
 
 namespace Lumora.Core.Components;
 
-/// <summary>
-/// Single-triangle collider defined by three local-space points (double-sided).
-/// </summary>
 [ComponentCategory("Physics/Colliders")]
 public class TriangleCollider : Collider
 {

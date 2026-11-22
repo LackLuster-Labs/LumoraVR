@@ -9,19 +9,17 @@ public interface ICharacterControllerHook : IHook
 {
     void AddColliderShape(Collider collider);
     void RemoveColliderShape(Collider collider);
-    // Steps character motion once per render frame: re-base body from the
-    // root, simulate, write the physics delta back to the root.
+    // once per render frame, rebase the body from the root, simulate, write the physics delta back to the root
     void Simulate(float delta);
     void SetMovementDirection(float3 direction);
     void RequestJump();
     void SetCrouching(bool crouching);
-    // Suspend gravity + collision stepping while a non-physical locomotion mode
-    // (e.g. noclip) is moving the rig directly. Zeroes velocity when disabled.
+    // pauses gravity and collision while a non-physical locomotion like noclip moves the rig, zeroes velocity when disabled
     void SetSimulationEnabled(bool enabled);
     void Teleport(float3 position);
     bool IsOnFloor();
-    // The body's velocity in world space, metres a second, as the next step starts from it; set, the step
-    // carries on from the new one, so gravity, the ground and walking act on it from there.
+    // body velocity, world space m/s, what the next step starts from. after a set, gravity, ground and walking act on
+    // the new value
     float3 Velocity => float3.Zero;
     void SetVelocity(float3 velocity) { }
 }

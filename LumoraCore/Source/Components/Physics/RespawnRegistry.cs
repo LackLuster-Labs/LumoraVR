@@ -6,16 +6,13 @@ using System.Runtime.CompilerServices;
 
 namespace Lumora.Core.Components;
 
-// Every RespawnData in a world, so a RespawnPlane can ask "who is below me" without walking the whole
-// slot tree. The walk it replaces visited every slot in the world every frame and cost 40 ms a frame
-// once an imported avatar was standing in it. -xlinka
 public sealed class RespawnRegistry
 {
     private static readonly ConditionalWeakTable<World, RespawnRegistry> Registries = new();
     private readonly List<RespawnData> _items = new();
 
-    // Each entry's place in the list. A search per register and per remove made ten thousand copies of one
-    // prop cost seconds to make and seconds to clear.
+    // index of each entry in the list. a linear search per register and remove made 10k copies of one prop take
+    // seconds to make and clear
     private readonly Dictionary<RespawnData, int> _index = new();
 
     private RespawnRegistry() { }
@@ -42,7 +39,7 @@ public sealed class RespawnRegistry
             RemoveAt(at);
     }
 
-    // The last entry takes the place of the one leaving.
+    // swap-remove, the last entry fills the gap
     private void RemoveAt(int at)
     {
         _index.Remove(_items[at]);

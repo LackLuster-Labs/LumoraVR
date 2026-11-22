@@ -4,16 +4,16 @@
 using Lumora.Core;
 using Lumora.Core.Math;
 using Lumora.Core.Physics;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-/// <summary>
-/// Cone-shaped collider: base disc of Radius at the bottom, apex at the top, centered on Offset.
-/// </summary>
 [ComponentCategory("Physics/Colliders")]
 public class ConeCollider : Collider
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Height;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
     public ConeCollider()

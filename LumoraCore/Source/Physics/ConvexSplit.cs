@@ -15,20 +15,19 @@ namespace Lumora.Core.Physics;
 
 public readonly struct ConvexSplitSettings
 {
-    // voxels across the whole mesh; more finds thinner parts and costs time
+    // voxels across the whole mesh, more finds thinner parts and costs time
     public int Resolution { get; init; }
-    // 0..1; how far a part may dish in before it is cut again
+    // 0..1, how far a part may dish in before it gets cut again
     public float MaxConcavity { get; init; }
-    // 1 tries every cutting plane; higher skips some for speed
+    // 1 tries every cutting plane, higher skips some for speed
     public int PlaneStep { get; init; }
     public int MaxHulls { get; init; }
     public int MaxPointsPerHull { get; init; }
-    // fraction of the mesh's diagonal; a part smaller across than this is left out
+    // fraction of the mesh diagonal, a part smaller across than this is dropped
     public float SmallestPart { get; init; }
 }
 
-// The cutting itself happens on the platform side. Called off the world thread with plain arrays, so it
-// must not touch the data model.
+// cutting runs platform side off the world thread on plain arrays, must not touch the data model
 public interface IConvexDecomposer
 {
     List<float3[]> Decompose(float3[] positions, int[] indices, ConvexSplitSettings settings);
@@ -54,17 +53,13 @@ public sealed class ConvexSplitResult
     }
 }
 
-// Splits a mesh into several convex hulls, so a chair keeps its seat, legs and the gap between them
-// instead of one hull filling the space under it. The mesh is copied on the world thread, the split
-// runs on a worker, and every hull comes back solved again by our own hull solver so its points are the
-// same on every machine that loads them. -xlinka
 public static class ConvexSplit
 {
     public static IConvexDecomposer? Backend { get; set; }
 
     public static bool Available => Backend != null;
 
-    // the mesh a collider or renderer stands on, as plain arrays; false when there is none yet
+    // mesh a collider or renderer stands on as plain arrays, false if theres none yet
     public static bool TryCapture(Component? source, out float3[] positions, out int[] indices)
     {
         positions = Array.Empty<float3>();
@@ -148,7 +143,7 @@ public static class ConvexSplit
         return result;
     }
 
-    // The solved hull of points, thinned until it is no more than maxPoints. False for a part with no volume.
+    // hull of points thinned to at most maxPoints, false for a part with no volume
     public static bool SolveCapped(IReadOnlyList<float3> points, int maxPoints, List<float3> hull, List<int> hullIndices)
     {
         float cell = 0f;
@@ -175,7 +170,7 @@ public static class ConvexSplit
         return (float)System.Math.Abs(total / 6.0);
     }
 
-    // signed volume of a closed mesh; an open one gives a rough figure
+    // signed volume of a closed mesh, an open one gives a rough figure
     public static float MeshVolume(float3[] positions, int[] indices)
     {
         double total = 0;

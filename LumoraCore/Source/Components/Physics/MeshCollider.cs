@@ -10,13 +10,12 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
-// maps to Godot's ConcavePolygonShape3D, or ConvexPolygonShape3D when Convex is true
 [ComponentCategory("Physics/Colliders")]
 public class MeshCollider : Collider
 {
     public readonly SyncRef<Component> Mesh;
 
-    // convex hull: better performance, less accurate
+    // convex hull, better performance but less accurate
     public readonly Sync<bool> Convex;
 
     public MeshCollider()
@@ -28,20 +27,42 @@ public class MeshCollider : Collider
             if (!IsDestroyed)
                 RunApplyChanges();
         });
+        _meshRebuilt = OnMeshRebuilt;
     }
 
     private int _meshReadyRetries;
 
-    // A mesh provider tells its references when its mesh lands, and a collider is one: it needs the data as
-    // much as a renderer does. Polling for it instead cost a check every ten frames per collider, which an
-    // import of 65536 colliders on one mesh paid for most of a minute, and a mesh only a collider used was
-    // never loaded at all, since nothing had referenced it. -xlinka
+    // registered as a mesh reference not polled, a mesh only a collider uses would never bloody load otherwise -xlinka
     private readonly MeshSourceWatch _watch;
 
     public override void OnDestroy()
     {
         _watch.Watch(null);
+        FollowRebuilds(null);
         base.OnDestroy();
+    }
+
+    // a procedural mesh rebuilds from its own fields and the reference never changes, without this the shape stays
+    // whatever it was cooked from first
+    private readonly System.Action<ProceduralMesh> _meshRebuilt;
+    private ProceduralMesh? _rebuildSource;
+
+    private void FollowRebuilds(Component? source)
+    {
+        var procedural = source as ProceduralMesh;
+        if (ReferenceEquals(procedural, _rebuildSource))
+            return;
+        if (_rebuildSource != null)
+            _rebuildSource.Regenerated -= _meshRebuilt;
+        _rebuildSource = procedural;
+        if (procedural != null)
+            procedural.Regenerated += _meshRebuilt;
+    }
+
+    private void OnMeshRebuilt(ProceduralMesh mesh)
+    {
+        if (!IsDestroyed && ReferenceEquals(mesh, Mesh.Target))
+            RunApplyChanges();
     }
 
     public override void OnAwake()
@@ -62,14 +83,15 @@ public class MeshCollider : Collider
         ArmMeshReadyRetry();
     }
 
-    // A provider's mesh decodes async and arrives through the watch above; a procedural mesh builds on its
-    // own within a frame or two and is looked at again a few frames apart until it has. -xlinka
+    // provider meshes decode async and arrive through the watch. a procedural mesh builds within a frame or two,
+    // recheck a few frames apart until it has -xlinka
     private void ArmMeshReadyRetry()
     {
         if (IsDestroyed || World == null)
             return;
 
         _watch.Watch(Mesh.Target as IAssetProvider);
+        FollowRebuilds(Mesh.Target);
 
         bool ready = Mesh.Target switch
         {
@@ -92,9 +114,8 @@ public class MeshCollider : Collider
 
     public override BoundingBox GetLocalBounds()
     {
-        // Bounds come from the referenced mesh's own geometry, offset by this collider's Offset.
-        // Until the mesh resolves (joiner, async decode) there is nothing to bound, so report a
-        // zero-extent box at Offset rather than a fabricated size.
+        // mesh bounds plus Offset. until the mesh resolves on a joiner or async decode report a zero-size box at
+        // Offset, dont make up a size
         if (TryGetMeshBounds(out BoundingBox local))
         {
             return new BoundingBox(local.Min + Offset.Value, local.Max + Offset.Value);
@@ -103,8 +124,7 @@ public class MeshCollider : Collider
         return new BoundingBox(Offset.Value, Offset.Value);
     }
 
-    // A box over the mesh's own bounds, carrying this collider's settings, in place of the trimesh: far
-    // cheaper to collide with when the shape does not need to be exact.
+    // swaps the trimesh for a box over the mesh bounds with the same settings, far cheaper when the shape needn't be exact
     [SyncMethod]
     public void ReplaceWithBox()
     {
@@ -123,8 +143,8 @@ public class MeshCollider : Collider
         Destroy();
     }
 
-    // The hull of the same mesh, carrying this collider's settings, in place of the trimesh: a shape a moving
-    // body can carry, and far cheaper to collide with than every triangle when the hollows do not matter.
+    // swaps the trimesh for the mesh's convex hull with the same settings
+    // a moving body can carry it, and it's far cheaper than every triangle when hollows don't matter
     [SyncMethod]
     public void ReplaceWithConvexHull()
     {
@@ -142,9 +162,10 @@ public class MeshCollider : Collider
         Destroy();
     }
 
-    // Several hulls in place of the trimesh, worked out in a dialog: a chair keeps the gap under its seat, and
-    // every part is still a shape a moving body can carry.
+    // swaps the trimesh for several hulls via a dialog. a chair keeps the gap under its seat and every part can still
+    // go on a moving body
     [SyncMethod]
+    [InspectorOnly]
     public void SplitIntoConvexHulls()
     {
         if (Mesh.Target is ProceduralMesh or MeshProvider)
