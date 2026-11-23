@@ -25,7 +25,7 @@ public sealed class OpenLogsWidgetPreset : ActionWidgetPreset
         string directory = Logger.LogDirectory;
         try
         {
-            // The logger can fall back to a temporary folder if its normal location is unwritable.
+            // logger falls back to a temp folder when its normal location is unwritable
             directory = Path.GetDirectoryName(Logger.LogFile) ?? directory;
             Directory.CreateDirectory(directory);
             Process.Start(new ProcessStartInfo(directory) { UseShellExecute = true })?.Dispose();

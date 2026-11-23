@@ -45,11 +45,8 @@ public sealed class LineGraphMesh : Graphic
         rect.MarkChangeDirty();
     }
 
-    // The whole canvas re-uploads to the GPU on any change (one Godot surface rebuild per UI
-    // element, ~tens of ms total), so a 20 Hz sparkline would hitch the entire dashboard every
-    // frame. Cap how often a new sample redraws the graph; the recorder keeps sampling at full
-    // rate, we just render fewer steps. Until the graph can live in its own mesh, this trades
-    // smooth scrolling for a smooth dashboard. - xlinka
+    // whole canvas re-uploads on any change, ~tens of ms, so a 20 Hz sparkline hitches the dashboard like shit
+    // caps redraws only, the recorder keeps sampling at full rate - xlinka
     private const double RedrawInterval = 1.0 / 3.0;
     private double _lastRedrawTime;
 
@@ -144,8 +141,8 @@ public sealed class LineGraphMesh : Graphic
             }
         }
 
-        // connected polyline: offset each point along the mitre normal so segments share
-        // vertices and the line keeps a constant perpendicular width on slopes. - xlinka
+        // connected polyline, offset each point along the mitre normal so segments share
+        // vertices and the line keeps a constant perpendicular width on slopes - xlinka
         float half = _width * 0.5f;
         int first = mesh.VertexCount;
         mesh.IncreaseVertexCount(n * 2);

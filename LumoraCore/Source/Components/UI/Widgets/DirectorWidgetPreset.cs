@@ -6,17 +6,11 @@ using System.Collections.Generic;
 using System.Globalization;
 using Helio.UI;
 using Helio.UI.Listing;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// The camera's widgets. Each one works this machine's camera director, which sits in userspace beside the
-// dash, so a press goes straight to it. What they show is repainted when the director reports a change, and
-// on the slow poll for what it does not report: which world has focus, whether a headset is on, what the
-// world's rules allow.
-//
-// Every control is registered here once with how it reads, how it writes and when it is live, so one
-// repaint covers them all and edit mode takes every one of them dead in one place. -xlinka
 public abstract class DirectorWidgetPreset : HomeWidgetPreset
 {
     protected const float Inset = 10f;
@@ -37,11 +31,8 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
 
     protected static bool InVR => Engine.Current?.InputInterface?.IsVRActive ?? false;
 
-    // Ask for a repaint on the next update rather than waiting for the poll.
     protected void MarkChanged() => _changed = true;
 
-    // Edit mode is for picking widgets up off a grid. The camera panel is not one, so its controls stay
-    // live whatever the flag says.
     protected bool Editing
     {
         get
@@ -51,7 +42,6 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
         }
     }
 
-    // Paints every registered control. Overrides paint their own parts and call down.
     protected virtual void Refresh()
     {
         var director = Director;
@@ -60,12 +50,12 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
             _bound[i].Paint(director, editing);
     }
 
-    // Per frame while the widget is up, for what cannot wait for the poll.
+    // per frame while the widget is up, for anything that can't wait for the poll
     protected virtual void Tick(float delta)
     {
     }
 
-    // The last thing a Build does: hook the director and paint once.
+    // call last in Build, hooks the director and paints once
     protected void Settle()
     {
         if (!_activeHooked)
@@ -111,7 +101,7 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
         Repaint();
     }
 
-    // Follows CameraDirector.Local, which changes if the dash it sits on is torn down and built again.
+    // tracks CameraDirector.Local, which changes when its dash is torn down and rebuilt
     private void Watch()
     {
         var director = Director;
@@ -126,14 +116,14 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
 
     private void OnDirectorChanged() => _changed = true;
 
-    // Nothing repaints while the screen is hidden, so coming back into view is a change of its own.
+    // nothing repaints while hidden, so coming back into view counts as a change
     private void OnSlotActiveChanged(Slot slot)
     {
         if (!IsDestroyed && slot.IsActive)
             _changed = true;
     }
 
-    // Shows or hides a part; a part that appears or goes away needs the canvas to lay out again.
+    // showing or hiding a part needs a canvas relayout
     protected void Show(Slot? slot, bool active)
     {
         if (slot == null || slot.IsDestroyed || slot.ActiveSelf.Value == active)
@@ -144,24 +134,26 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
 
     // BUILDING
 
-    protected Text Caption(Slot parent, string name, string text, float top)
+    // upper cased once in this machine's words, so a language switch reaches it on the next build
+    protected Text Caption(Slot parent, string name, LocaleText text, float top)
     {
         var row = Row(parent, name, top, 18f, 0f, 0f);
-        return Label(row, "Text", text.ToUpperInvariant(), DashTheme.FontLabel, DashTheme.TextMuted,
+        return Label(row, "Text", text.Resolve().ToUpperInvariant(), DashTheme.FontLabel, DashTheme.TextMuted,
             TextHorizontalAlignment.Left, float2.Zero, float2.One, float2.Zero, float2.Zero, SemiboldFont);
     }
 
-    // A label down the left share of a row that shrinks before it runs into the control beside it.
-    protected Text RowLabel(Slot row, string text, float share, float right = 6f)
+    // left-share label, shrinks before it runs into the control next to it
+    protected Text RowLabel(Slot row, LocaleText text, float share, float right = 6f)
     {
-        var label = Label(row, "Label", text, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Left,
+        var label = Label(row, "Label", string.Empty, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Left,
             float2.Zero, new float2(share, 1f), float2.Zero, new float2(-right, 0f));
+        LocaleTextRegistry.Bind(label, in text);
         label.AutoSizeHorizontal.Value = true;
         label.AutoSizeMin.Value = 10f;
         return label;
     }
 
-    // One cell of a row split into equal parts, with a gap after every cell but the last.
+    // equal cells, gap after every cell but the last
     protected static Slot Cell(Slot row, string name, int index, int count, float from = 0f, float to = 1f)
     {
         float span = (to - from) / count;
@@ -170,9 +162,7 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
             float2.Zero, new float2(-gap, 0f));
     }
 
-    // A pill that works the director. live says when it can be pressed; lit, when it shows as on. A chip
-    // painted by its widget (a colour of its own, a blink) passes painted and is only gated here.
-    private protected SettingsChip Chip(Slot host, string label, Action<CameraDirector> onClick,
+    private protected SettingsChip Chip(Slot host, LocaleText label, Action<CameraDirector> onClick,
         Func<CameraDirector, bool>? live = null, Func<CameraDirector, bool>? lit = null, bool painted = false)
     {
         var chip = BuildChip(host, label, () =>
@@ -190,8 +180,8 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
         return chip;
     }
 
-    // A pill for something the director does not own (a tab, another program, a panel).
-    private protected SettingsChip FreeChip(Slot host, string label, Action onClick, Func<bool>? live = null, bool painted = false)
+    // pill for things the director doesnt own like a tab, another program, a panel
+    private protected SettingsChip FreeChip(Slot host, LocaleText label, Action onClick, Func<bool>? live = null, bool painted = false)
     {
         var chip = BuildChip(host, label, onClick);
         _bound.Add(new ChipBound
@@ -203,10 +193,10 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
         return chip;
     }
 
-    private SettingsChip BuildChip(Slot host, string label, Action onClick)
+    private SettingsChip BuildChip(Slot host, LocaleText label, Action onClick)
     {
         var chip = SettingsChip.Build(host, SemiboldFont, DashTheme.FontSmall, DashTheme.RadiusControl);
-        ListingStyle.SetText(chip.Text, label);
+        LocaleTextRegistry.Bind(chip.Text, in label);
         chip.Button.Clicked += (_, _) =>
         {
             onClick();
@@ -233,13 +223,13 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
         chip.SetPaint(fill, hover, fill, WidgetScreen.OnFill(fill));
     }
 
-    // Same step the accent ramp takes, for a chip lit in a colour of its own. Linear values.
+    // same step as the accent ramp, for chips lit in their own colour. linear values
     protected static color Shade(in color value, float amount)
         => new color(Clamp01(value.r + amount), Clamp01(value.g + amount), Clamp01(value.b + amount), value.a);
 
     protected static float Clamp01(float value) => value < 0f ? 0f : value > 1f ? 1f : value;
 
-    // The dash switch in host, at its left edge; the whole host is the click target.
+    // switch at host's left edge, the whole host is the click target
     private protected ToggleSwitch Switch(Slot host, Func<CameraDirector, bool> read, Action<CameraDirector, bool> write,
         Func<CameraDirector, bool>? live = null, bool showState = true)
     {
@@ -265,14 +255,15 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
         return toggle;
     }
 
-    // A label and a switch, the row itself pressing it.
-    protected Slot SwitchRow(Slot parent, string name, string label, float top, Func<CameraDirector, bool> read,
+    // label + switch, the whole row presses it
+    protected Slot SwitchRow(Slot parent, string name, LocaleText label, float top, Func<CameraDirector, bool> read,
         Action<CameraDirector, bool> write, Func<CameraDirector, bool>? live = null, bool showState = true)
     {
         var row = Row(parent, name, top, LineHeight, 0f, 0f);
         float width = showState ? ToggleSwitch.Width : ToggleSwitch.TrackWidth;
-        var text = Label(row, "Label", label, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Left,
+        var text = Label(row, "Label", string.Empty, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Left,
             float2.Zero, float2.One, float2.Zero, new float2(-(width + 8f), 0f));
+        LocaleTextRegistry.Bind(text, in label);
         text.AutoSizeHorizontal.Value = true;
         text.AutoSizeMin.Value = 10f;
         Switch(row, read, write, live, showState);
@@ -280,8 +271,6 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
         return row;
     }
 
-    // ToggleSwitch anchors its parts to its host's left edge; a row wants them at its right, and keeps the
-    // whole row as the click target.
     private static void ShiftRight(Slot row, float width)
     {
         foreach (var name in new[] { "Track", "State" })
@@ -298,7 +287,7 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
         }
     }
 
-    // A bar across host, filling it. Pressing and dragging writes; the poll does not move it under a hand.
+    // fills host. press/drag writes, the poll won't move it while it's held
     private protected Slider Bar(Slot host, float min, float max, Func<CameraDirector, float> read,
         Action<CameraDirector, float> write, Func<CameraDirector, bool>? live = null, Text? value = null,
         Func<float, string>? format = null)
@@ -308,7 +297,7 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
         builder.ForegroundColor(DashTheme.Accent);
         var slider = builder.Slider(min, min, max, null, DashTheme.Field);
         builder.PopStyle();
-        // Slider() sizes itself for a layout cell; these rows anchor instead, so it is pinned to its host.
+        // Slider() sizes itself for a layout cell, these rows anchor, so pin it to the host
         FillRect(SettingsUI.Rect(slider.Slot));
         var handle = slider.Slot.FindChild("HandleArea", recursive: false)
             ?.FindChild("Handle", recursive: false)?.GetComponent<ArcSegment>();
@@ -337,8 +326,7 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
         return slider;
     }
 
-    // Label, bar, and the value it holds at the right.
-    protected Slider SliderRow(Slot parent, string name, string label, float top, float min, float max,
+    protected Slider SliderRow(Slot parent, string name, LocaleText label, float top, float min, float max,
         Func<CameraDirector, float> read, Action<CameraDirector, float> write, Func<float, string> format,
         Func<CameraDirector, bool>? live = null, float share = 0.38f)
     {
@@ -350,9 +338,9 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
         return Bar(host, min, max, read, write, live, value, format);
     }
 
-    // A typed value. It commits on Enter and when the field lets go of the keyboard some other way: Enter
-    // alone would lose whatever was typed before a click somewhere else. Escape drops the edit.
-    protected TextInput Field(Slot host, string placeholder, Func<CameraDirector, string> read,
+    // commits on Enter and on any other focus loss, Enter alone would lose what was typed before a click elsewhere.
+    // Escape drops the edit
+    protected TextInput Field(Slot host, LocaleText placeholder, Func<CameraDirector, string> read,
         Action<CameraDirector, string> write, Func<CameraDirector, bool>? live = null, bool mask = false)
     {
         var builder = new UIBuilder(host);
@@ -362,7 +350,8 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
             .BackgroundColor(DashTheme.Field)
             .ForegroundColor(DashTheme.Accent)
             .CornerRadius(DashTheme.RadiusChip);
-        var input = builder.TextInput(string.Empty, placeholder);
+        var input = builder.TextInput(string.Empty, string.Empty);
+        LocaleTextRegistry.Bind(input.Placeholder, in placeholder);
         FillRect(SettingsUI.Rect(input.Slot));
         input.Mask.Value = mask;
         void Commit(TextInput _, string text)
@@ -384,10 +373,7 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
         return input;
     }
 
-    // A number field. It takes math against the value now ("*2", "+10"); a decimal comma reads as a point
-    // where no function needs it. What does not work out is dropped, says why for a moment, and the field
-    // shows the value again. Text still reading as the value shown writes nothing, so the display's rounding
-    // never lands on the director.
+    // text matching the display writes nothing, so rounding never lands
     protected TextInput NumberField(Slot host, Func<CameraDirector, float> read, Action<CameraDirector, float> write,
         string format, Func<CameraDirector, bool>? live = null)
     {
@@ -411,8 +397,8 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
         return input;
     }
 
-    // Label, number, and a bar when the range has one.
-    protected TextInput NumberRow(Slot parent, string name, string label, float top, Func<CameraDirector, float> read,
+    // label + number, bar only when there's a range
+    protected TextInput NumberRow(Slot parent, string name, LocaleText label, float top, Func<CameraDirector, float> read,
         Action<CameraDirector, float> write, string format, float barMin = 0f, float barMax = 0f,
         Func<CameraDirector, bool>? live = null, float share = 0.32f)
     {
@@ -502,7 +488,6 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
         public override void Paint(CameraDirector? director, bool editing)
         {
             bool live = IsLive(director);
-            // A field being typed in keeps what is typed, and one saying why it refused keeps that.
             if (director != null && !Input.IsFocused && !FieldHint.IsShowing(Input))
             {
                 string value = Read(director) ?? string.Empty;

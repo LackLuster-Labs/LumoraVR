@@ -8,13 +8,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// The rows of the group list and of a group's pages. All of them are pooled: Bind paints what the item says
-// and every write is equality-gated, so a rebind of an unchanged row costs nothing.
-
 // ONE GROUP IN THE LIST
-//
-// Its mark, its name in its colour, one line of what it is to you, and on the right what it is (a chip) or,
-// for an invite, the two answers. A press anywhere else opens it.
 internal sealed class GroupRowTemplate : ListingRowTemplate
 {
     private const float MarkLeft = 10f;
@@ -34,7 +28,6 @@ internal sealed class GroupRowTemplate : ListingRowTemplate
     }
 
     public override float Height => GroupMetrics.RowHeight;
-    // An invite carries its answers on a band of their own under the name, so the name keeps the row's width.
     public override float HeightFor(ListingItem item) => item is GroupRowItem { Invite: true } ? GroupMetrics.InviteRowHeight : Height;
     public override bool UsesRowBackground => false;
     public override void ConfigureRow(Slot row, ListingStyle style) { }
@@ -154,10 +147,6 @@ internal sealed class GroupRowTemplate : ListingRowTemplate
 }
 
 // ONE MEMBER
-//
-// The face, the name (their profile) and since when, their role on the right. For an admin looking at
-// someone below them the row grows: the escalations on the right of the name, the roles they may hand out
-// under it, and the storage slice under that, as a slider that commits on release.
 internal sealed class GroupMemberTemplate : ListingRowTemplate
 {
     private const int MaxRoles = 4;
@@ -258,9 +247,8 @@ internal sealed class GroupMemberTemplate : ListingRowTemplate
         var sliderRect = SettingsUI.Rect(slider.Slot);
         SettingsUI.SetAnchors(sliderRect, float2.Zero, float2.One);
         SettingsUI.SetOffsets(sliderRect, float2.Zero, float2.Zero);
-        // A slider's value event is a plain C# event, so the handler closes over the ROW and reads whichever
-        // item is bound to it at fire time. The drag only moves the number; the call waits for the release,
-        // so dragging across the whole track is one request rather than one per sample. -xlinka
+        // slider value event is plain C#, so the handler closes over the ROW and reads the bound item at fire time
+        // drag only moves the number, the call waits for release so a full drag is one request -xlinka
         var screen = _screen;
         slider.ValueChanged += (_, raw) =>
         {
@@ -383,7 +371,6 @@ internal sealed class GroupMemberTemplate : ListingRowTemplate
     }
 }
 
-// A PERSON WITH ANSWERS: a join request, an invite out, a ban. The name opens their profile.
 internal sealed class GroupPersonTemplate : ListingRowTemplate
 {
     private const float FaceLeft = 10f;
@@ -474,9 +461,6 @@ internal sealed class GroupPersonTemplate : ListingRowTemplate
 }
 
 // AN EVENT
-//
-// The day on a tile of the group's colour, what and where, and on the right what can be done about it: go
-// to it while it is live, host it, take it down.
 internal sealed class GroupEventTemplate : ListingRowTemplate
 {
     private const float TileLeft = 10f;
@@ -563,7 +547,6 @@ internal sealed class GroupEventTemplate : ListingRowTemplate
             float right = 12f;
             right = Place(Delete, entry.CanDelete, GroupsLocale.Delete.Resolve(), DeleteWidth, right, true, false);
             right = Place(Host, entry.CanHost, GroupsLocale.HostEventWorld.Resolve(), GroupMetrics.EventPill, right, false, false);
-            // Lit, because a session that is up right now is the one thing on this row worth pressing.
             right = Place(Live, entry.IsLive, GroupsLocale.EventLive.Resolve(), GroupMetrics.EventPill, right, false, true);
             if (right > 12f)
                 right += 4f;
@@ -583,7 +566,7 @@ internal sealed class GroupEventTemplate : ListingRowTemplate
     }
 }
 
-// AN ANNOUNCEMENT: who and when, the whole text wrapped under it, and Delete for whoever may.
+// AN ANNOUNCEMENT
 internal sealed class GroupPostTemplate : ListingRowTemplate
 {
     private const float DeleteWidth = 76f;

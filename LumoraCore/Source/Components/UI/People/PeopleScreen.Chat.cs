@@ -15,8 +15,7 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// THE CHAT: one person's messages, newest at the bottom, following the end until the reader scrolls up,
-// and a line to type into. Only friends get one; anybody else gets a note saying so and the way to fix it.
+// THE CHAT
 public sealed partial class PeopleScreen
 {
     private const int ChatPage = 50;
@@ -25,14 +24,13 @@ public sealed partial class PeopleScreen
     private const float TailSnap = 0.985f;
 
     private readonly List<ChatMessageInfo> _messages = new();
-    // the newest of ours they have read, from the fetch and from their read markers since
     private DateTime? _seenUpTo;
     private const float SeenBubbleMin = 128f;
     private LoadState _chatLoad = LoadState.Idle;
     private string _chatFor = string.Empty;
     private bool _chatHasOlder;
-    // The oldest message the service has handed over, which the next page back starts from. Held apart from the
-    // list, since that one may have been deleted since; the service still pages from where it was.
+    // oldest message the service returned, the next older page starts here
+    // kept apart from the list since that message may be deleted, the service still pages from it
     private string _chatOldest = string.Empty;
     private bool _chatVisible;
     private bool _followTail = true;
@@ -41,11 +39,7 @@ public sealed partial class PeopleScreen
     private Slot? _compose;
     private TextInput? _composeInput;
 
-    // OURS ON THE WAY
-    // A message shows the moment it is sent, as a row of its own under a local id, and gives way to the
-    // service's copy when that lands, whichever of the answer and the feed brings it first. One the service
-    // turns back stays where it was put, saying so, until it is pressed to go again. Kept per person, so
-    // switching chats loses none of it. -xlinka
+    // OURS ON THE WAY -xlinka
     private const string LocalPrefix = "local-";
 
     private enum SendState { Sending, Failed }
@@ -55,17 +49,17 @@ public sealed partial class PeopleScreen
         public required string Person;
         public required ChatMessageInfo Message;
         public SendState State;
-        // removed while still on its way: if it lands after all, it is taken back from both sides at once
+        // removed while still on its way, if it lands after all its taken back from both sides at once
         public bool Withdrawn;
+        // a voice message, the sound goes up before the message every try -xlinka
+        public byte[]? Audio;
+        public double Seconds;
     }
 
     private readonly List<Outgoing> _outbox = new();
     private int _localIds;
 
     // TYPING
-    // Ours: a ping when the line changes, at most every TypingPingSeconds, and after a send or a clear the
-    // next one goes as soon as the service would take it. Theirs: shown until TypingShowSeconds after their
-    // last ping, or until their message lands.
     private const double TypingPingSeconds = 3.0;
     private const double TypingRearmSeconds = 1.6;
     private const double TypingShowSeconds = 6.0;
@@ -89,17 +83,20 @@ public sealed partial class PeopleScreen
         var plus = SettingsUI.Child(_compose, "SendItem", new float2(0f, 0.5f), new float2(0f, 0.5f),
             new float2(5f, -17f), new float2(5f + PlusWidth, 17f));
         IconButton(plus, "plus", color.Transparent, () => OpenPicker(PickPurpose.Item));
-        plus.GetComponent<Button>()!.Tip.Value = PeopleLocale.SendItem.Resolve();
+        LocaleTextRegistry.Bind(plus.GetComponent<Button>()!.Tip, PeopleLocale.SendItem);
 
         var field = SettingsUI.Child(_compose, "Field", new float2(0f, 0.5f), new float2(1f, 0.5f),
-            new float2(5f + PlusWidth + 6f, -16f), new float2(-(SendWidth + 12f), 16f));
-        _composeInput = DashTextField.Attach(field, _fonts.Body, DashTheme.FontBody, PeopleLocale.ChatHint.Resolve(), SocialLimits.MessageMax);
+            new float2(5f + PlusWidth + 6f, -16f), new float2(-(SendWidth + 12f + MicWidth + 6f), 16f));
+        _composeInput = DashTextField.Attach(field, _fonts.Body, DashTheme.FontBody, string.Empty, SocialLimits.MessageMax);
+        LocaleTextRegistry.Bind(_composeInput.Placeholder, PeopleLocale.ChatHint);
         _composeInput.EditingFinished += (_, text) => SendTyped(text);
         _composeInput.EditingChanged += (_, text) => OnComposeTyped(text);
+        BuildVoice(_compose, field);
 
         var send = SettingsChip.Build(SettingsUI.Child(_compose, "Send", new float2(1f, 0.5f), new float2(1f, 0.5f),
             new float2(-(SendWidth + 6f), -16f), new float2(-6f, 16f)), _fonts.Medium, DashTheme.FontSmall, DashTheme.RadiusControl);
-        GroupBand.PaintAction(send, PeopleLocale.Send.Resolve(), true, false, true);
+        GroupBand.PaintAction(send, string.Empty, true, false, true);
+        LocaleTextRegistry.Bind(send.Text, PeopleLocale.Send);
         send.Button.Clicked += (_, _) => SendTyped(_composeInput?.Text.Value ?? string.Empty);
         _compose.ActiveSelf.Value = false;
     }
@@ -121,6 +118,7 @@ public sealed partial class PeopleScreen
     private void LeaveChat()
     {
         _chatVisible = false;
+        DropVoice();
         if (_composeInput != null && _composeInput.IsFocused)
             _composeInput.Unfocus();
     }
@@ -239,7 +237,6 @@ public sealed partial class PeopleScreen
         string self = SelfId ?? string.Empty;
         bool fromSelf = string.Equals(message.SenderId, self, StringComparison.Ordinal);
         string other = fromSelf ? message.RecipientId : message.SenderId;
-        // their message is what the dots were for
         if (!fromSelf && _typingUntil.Remove(other))
             TypingMoved(other);
         bool claimed = fromSelf && Claim(message);
@@ -257,7 +254,6 @@ public sealed partial class PeopleScreen
         _headerDirty = true;
     }
 
-    // They read ours up to upTo: the newest of ours at or before it says Seen.
     private void OnMessagesRead(string byUserId, DateTime upTo)
     {
         if (!string.Equals(byUserId, _chatFor, StringComparison.Ordinal))
@@ -291,7 +287,7 @@ public sealed partial class PeopleScreen
         return bu > a.Value ? bu : a;
     }
 
-    // A message comes back from the send and may also arrive over the hub; whichever lands second is dropped.
+    // a message comes back from the send and may also arrive over the hub, the second copy is dropped
     private bool Append(ChatMessageInfo message)
     {
         for (int i = _messages.Count - 1; i >= 0; i--)
@@ -314,7 +310,7 @@ public sealed partial class PeopleScreen
         if (_composeInput != null)
         {
             _composeInput.Text.Value = string.Empty;
-            // Enter let go of the keyboard; a chat keeps it, so the next line can be typed straight away.
+            // Enter drops focus, chat takes it back so the next line can be typed straight away
             var input = _composeInput;
             World?.RunInUpdates(1, () =>
             {
@@ -345,7 +341,7 @@ public sealed partial class PeopleScreen
         Queue(person, new ChatMessageInfo { Kind = "Item", Item = item });
     }
 
-    private void Queue(string person, ChatMessageInfo draft)
+    private void Queue(string person, ChatMessageInfo draft, byte[]? audio = null, double seconds = 0.0)
     {
         string? self = SelfId;
         if (Social == null || string.IsNullOrEmpty(self))
@@ -355,13 +351,15 @@ public sealed partial class PeopleScreen
             Person = person,
             Message = draft with { Id = LocalPrefix + (++_localIds), SenderId = self!, RecipientId = person, CreatedAt = DateTime.UtcNow },
             State = SendState.Sending,
+            Audio = audio,
+            Seconds = seconds,
         };
         _outbox.Add(outgoing);
         ShowOutgoing(outgoing);
         Post(outgoing);
     }
 
-    // At the foot of the open chat, which the view follows down to.
+    // appended at the bottom of the open chat, the view follows
     private void ShowOutgoing(Outgoing outgoing)
     {
         if (!string.Equals(outgoing.Person, _chatFor, StringComparison.Ordinal))
@@ -381,6 +379,7 @@ public sealed partial class PeopleScreen
         try
         {
             result = social == null ? ApiResponse<ChatMessageInfo>.Fail(HttpStatusCode.Unauthorized, "Not signed in")
+                : outgoing.Audio is { } audio ? await social.SendVoiceAsync(outgoing.Person, audio, VoiceMessages.Extension, outgoing.Seconds)
                 : message.Item is { } item ? await social.SendItemAsync(outgoing.Person, item)
                 : await social.SendTextAsync(outgoing.Person, message.Body);
         }
@@ -391,8 +390,6 @@ public sealed partial class PeopleScreen
         OnUi(world, () => Posted(outgoing, result));
     }
 
-    // The row says what became of it; the reason the service gave stays off the page, the edge and the
-    // status are enough to act on.
     private void Posted(Outgoing outgoing, ApiResponse<ChatMessageInfo> result)
     {
         if (IsDestroyed)
@@ -412,7 +409,7 @@ public sealed partial class PeopleScreen
         }
         else if (_outbox.Contains(outgoing))
         {
-            // removed on its way and it never went: nothing left to do
+            // removed on its way and it never went, nothing left to do
             if (outgoing.Withdrawn)
                 _outbox.Remove(outgoing);
             else
@@ -422,9 +419,8 @@ public sealed partial class PeopleScreen
             _paneDirty = true;
     }
 
-    // The feed's copy of one of ours: the oldest row still on its way with the same words, or the same
-    // thing, gives way to it. True when it is taken care of and must not be added again; one removed on its
-    // way is taken back rather than shown.
+    // feed copy of one of ours replaces the oldest pending row with the same text or item
+    // true = handled, don't add again. a withdrawn one gets deleted, not shown
     private bool Claim(ChatMessageInfo real)
     {
         for (int i = 0; i < _outbox.Count; i++)
@@ -449,7 +445,7 @@ public sealed partial class PeopleScreen
             ? real.Item != null && string.Equals(item.FileHash, real.Item.FileHash, StringComparison.Ordinal)
             : real.Item == null && string.Equals(local.Body, real.Body, StringComparison.Ordinal));
 
-    // The local row takes the service's copy in its place, or just goes when that copy is already shown.
+    // local row swaps to the service copy, or is removed when that copy is already shown
     private bool Settle(Outgoing outgoing, ChatMessageInfo real)
     {
         int at = IndexOfMessage(outgoing.Message.Id);
@@ -462,7 +458,7 @@ public sealed partial class PeopleScreen
         return true;
     }
 
-    // Goes again as the newest, where it would have sat had it gone the first time.
+    // resent as the newest message
     private void Retry(string localId)
     {
         var outgoing = FindOutgoing(localId);
@@ -480,7 +476,7 @@ public sealed partial class PeopleScreen
         Post(outgoing);
     }
 
-    // Cleared on this side: whatever never went goes with it, and anything still on its way lands as usual.
+    // local clear, unsent messages go too and anything in flight still lands
     private void ClearedChat(string person)
     {
         _messages.Clear();
@@ -511,9 +507,10 @@ public sealed partial class PeopleScreen
 
     private static bool IsLocal(ChatMessageInfo message) => message.Id.StartsWith(LocalPrefix, StringComparison.Ordinal);
 
-    // Another account, or none: nothing of the last one's chats carries over.
+    // account changed or signed out, drop all chat state from the last account
     private void ForgetChatState()
     {
+        DropVoice();
         _outbox.Clear();
         _messages.RemoveAll(IsLocal);
         _deleting.Clear();
@@ -527,9 +524,7 @@ public sealed partial class PeopleScreen
     }
 
     // HOLDING A MESSAGE
-    // A press kept on a message for HoldSeconds opens the same menu as its "...": the "..." is for a pointer
-    // that hovers, the hold for a finger or a phone screen that never does. The release that ends a hold is no
-    // press, so holding a failed message does not send it again on the way. -xlinka
+    // the release ending a hold is no press, so holding a failed message doesn't resend it -xlinka
     private const double HoldSeconds = 0.5;
     private Button? _held;
     private ListingRow? _heldRow;
@@ -552,7 +547,7 @@ public sealed partial class PeopleScreen
             DropHold();
     }
 
-    // The release that ended a hold, once; every other release is a press as usual.
+    // true once for the release that ended a hold, every other release is a normal press
     internal bool TakeHeldRelease(Button button)
     {
         if (!ReferenceEquals(_heldRelease, button))
@@ -573,6 +568,7 @@ public sealed partial class PeopleScreen
         PeopleMessageItem typed => typed.Message,
         PeopleItemMessageItem sent => sent.Message,
         PeopleInviteMessageItem invite => invite.Message,
+        PeopleVoiceItem voice => voice.Message,
         _ => null,
     };
 
@@ -581,7 +577,6 @@ public sealed partial class PeopleScreen
         var held = _held;
         if (held == null)
             return;
-        // let go, handed to the list as a scroll, or the row now shows another message
         var message = HeldMessage(_heldRow?.Item);
         if (held.IsDestroyed || !held.IsPressedNow || message == null || !string.Equals(message.Id, _heldId, StringComparison.Ordinal))
         {
@@ -596,8 +591,6 @@ public sealed partial class PeopleScreen
     }
 
     // THE MESSAGE MENU
-    // What can be done with one message, said in words in a dialog, so nothing goes on a slip: Delete for me on
-    // any message, Delete for both as well on ours, and Remove on ours that never reached the service.
     private const int QuoteMax = 56;
 
     private void OpenMessageMenu(ChatMessageInfo message)
@@ -624,7 +617,7 @@ public sealed partial class PeopleScreen
         else if (mine)
         {
             request.Title = PeopleLocale.ChatDeleteTitle;
-            request.Message = message.IsItem ? PeopleLocale.ChatDeleteMineItem(quote, name) : PeopleLocale.ChatDeleteMine(quote, name);
+            request.Message = message.IsItem && !VoiceMessages.Is(message) ? PeopleLocale.ChatDeleteMineItem(quote, name) : PeopleLocale.ChatDeleteMine(quote, name);
             request.AddOption(PeopleLocale.ChatDeleteForMe);
             acts.Add(() => DeleteMessage(person, message, forBoth: false));
             request.AddOption(PeopleLocale.ChatDeleteForBoth, ModalOptionStyle.Destructive);
@@ -639,7 +632,6 @@ public sealed partial class PeopleScreen
         }
         request.Completed = result =>
         {
-            // an answer for a chat that has moved on, or for a message gone meanwhile, does nothing
             int at = result.Index - 1;
             if (IsDestroyed || at < 0 || at >= acts.Count || !string.Equals(person, _chatFor, StringComparison.Ordinal) || IndexOfMessage(id) < 0)
                 return;
@@ -648,9 +640,11 @@ public sealed partial class PeopleScreen
         host.Open(request);
     }
 
-    // The message on one line, cut short past QuoteMax at a word when one ends near there; an item by its name.
+    // one line, cut past QuoteMax at a nearby word boundary. items quote their name
     private static string Quote(ChatMessageInfo message)
     {
+        if (VoiceMessages.Is(message))
+            return "“" + VoiceQuote(message) + "”";
         string text = message.Item is { } item ? item.Name : message.Invite is { } invite ? invite.WorldName : message.Body;
         string flat = string.Join(" ", (text ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (flat.Length > QuoteMax)
@@ -667,13 +661,12 @@ public sealed partial class PeopleScreen
     }
 
     // ONE MESSAGE GOING
-    // Out of the chat the moment it is chosen. The answer matters only when it says no: the message then comes
-    // back where it was, with a line saying it could not go. Until the answer it stays out of a reload too.
+    // removed on choosing, a refusal restores it and reloads skip it until the result
     private sealed class Deleting
     {
         public required string Person;
         public required ChatMessageInfo Message;
-        // the feed said it went meanwhile, so a refusal puts nothing back
+        // feed reported it gone so a refusal puts nothing back
         public bool Gone;
     }
 
@@ -716,8 +709,8 @@ public sealed partial class PeopleScreen
         _paneDirty = true;
     }
 
-    // Ours that never reached the service go from here only. One still on its way is marked, and if it lands
-    // after all it is taken back from both sides as soon as the service names it.
+    // unsent ones are removed locally only. one in flight is marked Withdrawn and deleted from both sides once the
+    // service returns its id
     private void RemoveLocal(string localId)
     {
         var outgoing = FindOutgoing(localId);
@@ -732,7 +725,6 @@ public sealed partial class PeopleScreen
 
     private void TakeBack(Outgoing outgoing, ChatMessageInfo real) => DeleteMessage(outgoing.Person, real, forBoth: true);
 
-    // Gone on a machine of this account, this one included, or taken back by whoever sent it.
     private void OnMessageDeleted(ChatMessageDeletedInfo deleted)
     {
         if (_deleting.TryGetValue(deleted.MessageId, out var pending))
@@ -759,7 +751,7 @@ public sealed partial class PeopleScreen
         _paneDirty = true;
     }
 
-    // Back where it sat by time, ahead of anything of ours still on its way.
+    // reinserted by time, ahead of our pending messages
     private void PutBack(ChatMessageInfo message)
     {
         var at = message.CreatedAt.ToUniversalTime();
@@ -800,7 +792,7 @@ public sealed partial class PeopleScreen
         _ = Social?.SendTypingAsync(person);
     }
 
-    // The service passes on friends only; asked again here, so a block made a moment ago holds at once.
+    // service filters to friends, rechecked here so a fresh block holds at once
     private void OnTyping(string fromUserId)
     {
         if (string.IsNullOrEmpty(fromUserId) || RelationOf(fromUserId) != SocialRelations.Friend)
@@ -889,9 +881,6 @@ public sealed partial class PeopleScreen
         float width = BodyWidth();
         float bubbleMax = MathF.Max(160f, width * PeopleMetrics.BubbleShare);
         DateTime lastDay = DateTime.MinValue;
-        // Seen sits under the newest of ours they have read; the newest of ours that went, or is going, says
-        // how far it got if that is something else. Older ones keep just their time, and one that did not go
-        // says so wherever it is.
         int seenAt = -1;
         int newestMine = -1;
         for (int i = 0; i < _messages.Count; i++)
@@ -916,18 +905,22 @@ public sealed partial class PeopleScreen
             var outgoing = mine ? FindOutgoing(message.Id) : null;
             bool failed = outgoing?.State == SendState.Failed;
             bool sending = outgoing?.State == SendState.Sending;
-            // a card's pill already says Retry; a bubble is pressed itself, so its line says so
-            string? status = failed ? (message.IsItem ? PeopleLocale.ChatNotSent.Resolve()
-                    : PeopleLocale.ChatNotSent.Resolve() + "  ·  " + PeopleLocale.ChatRetry.Resolve())
+            bool voice = VoiceMessages.Is(message);
+            string? status = failed ? (message.IsItem && !voice ? PeopleLocale.ChatNotSent : PeopleLocale.ChatNotSentRetry).Resolve()
                 : i == seenAt ? PeopleLocale.ChatSeen.Resolve()
                 : i == newestMine ? (sending ? PeopleLocale.ChatSending : PeopleLocale.ChatSent).Resolve()
                 : null;
             string meta = PeopleFormat.ClockTime(message.CreatedAt);
             if (status != null)
-                meta += "  ·  " + status;
+                meta = PeopleLocale.StatusPair(meta, status).Resolve();
             if (message.IsInvite)
             {
                 _bodyItems.AddRoot(InviteItem(message, mine, meta));
+                continue;
+            }
+            if (voice)
+            {
+                _bodyItems.AddRoot(VoiceItem(message, mine, meta, sending, failed));
                 continue;
             }
             if (message.IsItem)
@@ -975,8 +968,7 @@ public sealed partial class PeopleScreen
     private static float MetaWidth(string meta)
         => MathF.Max(SeenBubbleMin, meta.Length * (DashTheme.FontLabel - 1f) * 0.52f + PeopleMetrics.BubblePadX * 2f + 6f);
 
-    // How tall and how wide a bubble is for its text: one short line hugs its words, anything longer takes
-    // the full share of the pane and wraps.
+    // one short line hugs its text, anything longer takes the full pane share and wraps
     private static (float Height, float Width) BubbleSize(string text, float maxWidth)
     {
         float size = PeopleMetrics.BubbleFont;
@@ -996,10 +988,6 @@ public sealed partial class PeopleScreen
         return (height, width);
     }
 
-    // Follow the end: while the reader is at the bottom, the bottom is where the view stays, however the
-    // rows grow under it (they land a frame or two after the message, and a window that is still opening
-    // has no height to scroll yet). Scrolling up by hand lets go; coming back down to the end takes hold
-    // again. -xlinka
     private void TickChat()
     {
         if (_body?.Scroll is not { IsDestroyed: false } scroll)
@@ -1041,8 +1029,8 @@ public sealed partial class PeopleScreen
         return viewport > 1f && content > viewport + 1f;
     }
 
-    // Only a move the reader made counts. The scrollbar parking a short list at the top, or rows growing
-    // under a pinned view, leave the position where it was pinned and are not a reader scrolling away.
+    // only user scrolls count. the scrollbar parking a short list at the top or rows growing under a pinned view are
+    // not the user scrolling away
     private void OnBodyScrolled(ScrollRect scroll, float2 position)
     {
         if (_applyingScroll || !_chatVisible || _tab != PersonTab.Chat || !Overflows())
@@ -1055,8 +1043,8 @@ public sealed partial class PeopleScreen
     }
 
     // SPAWNING WHAT WAS SENT
-    // Fetched by its hash the way the inventory fetches a save, then loaded in front of you with the same
-    // readout; a world opens instead. -xlinka
+    // fetched by hash like an inventory save, then loaded in front of the user with the same readout. worlds open
+    // instead -xlinka
     private bool _spawning;
 
     private void SpawnFromChat(PeopleItemMessageItem sent)
@@ -1077,7 +1065,7 @@ public sealed partial class PeopleScreen
         }
         _spawning = true;
         var own = World;
-        _ = InventorySource.FetchToCache(entry).ContinueWith(t =>
+        _ = _inventory.FetchToCache(entry).ContinueWith(t =>
         {
             string? path = t.Status == TaskStatus.RanToCompletion ? t.Result.path : null;
             string? problem = t.Status == TaskStatus.RanToCompletion ? t.Result.problem : t.Exception?.GetBaseException().Message;
@@ -1110,27 +1098,40 @@ public sealed partial class PeopleScreen
                     RefuseSpawn(PeopleLocale.SpawnRefused.Resolve(), readout);
                     return;
                 }
-                var spawned = Inventory.LoadItem(target, path, info.Name);
-                if (spawned == null)
+                // loaded on the targets own update, from this screens world its sync thread can be holding it -xlinka
+                target.RunSynchronously(() =>
                 {
-                    RefuseSpawn(PeopleLocale.SpawnFailed(info.Name).Resolve(), readout);
-                    return;
-                }
-                var root = target.LocalUser?.Root;
-                spawned.GlobalPosition = root?.HeadSlot != null
-                    ? root.HeadPosition + root.HeadRotation * (float3.Backward * 1.0f)
-                    : new float3(0f, 1f, 0f);
-                InspectorUndo.Record(target, SlotExistenceUndoBatch.Created(target, new[] { spawned }, UndoLocale.SpawnItem));
-                ModelImportIndicator.Follow(readout, spawned, SpawnLocale.InFront, SpawnLocale.Spawned);
-                _paneNotice = PeopleLocale.Spawned(info.Name).Resolve();
-                _paneError = null;
-                _paneDirty = true;
+                    var spawned = target.IsDestroyed ? null : Inventory.LoadItem(target, path, info.Name);
+                    if (spawned == null)
+                    {
+                        own.RunSynchronously(() =>
+                        {
+                            if (!IsDestroyed)
+                                RefuseSpawn(PeopleLocale.SpawnFailed(info.Name).Resolve(), readout);
+                        });
+                        return;
+                    }
+                    var root = target.LocalUser?.Root;
+                    spawned.GlobalPosition = root?.HeadSlot != null
+                        ? root.HeadPosition + root.HeadRotation * (float3.Backward * 1.0f)
+                        : new float3(0f, 1f, 0f);
+                    InspectorUndo.Record(target, SlotExistenceUndoBatch.Created(target, new[] { spawned }, UndoLocale.SpawnItem));
+                    ModelImportIndicator.Follow(readout, spawned, SpawnLocale.InFront, SpawnLocale.Spawned);
+                    own.RunSynchronously(() =>
+                    {
+                        if (IsDestroyed)
+                            return;
+                        _paneNotice = PeopleLocale.Spawned(info.Name).Resolve();
+                        _paneError = null;
+                        _paneDirty = true;
+                    });
+                });
             });
         });
     }
 
     // KEEPING WHAT WAS SENT
-    // Into the folder the inventory has open, like any save, so it outlives the chat's 30 days. -xlinka
+    // into the inventory's open folder like any save, so it outlives the chat's 30 days -xlinka
     private readonly HashSet<string> _kept = new(StringComparer.Ordinal);
     private bool _keeping;
 
@@ -1145,7 +1146,7 @@ public sealed partial class PeopleScreen
         _keeping = true;
         string id = sent.Message.Id;
         var own = World;
-        _ = InventorySource.KeepSentHere(entry).ContinueWith(t =>
+        _ = _inventory.KeepSentHere(entry).ContinueWith(t =>
         {
             bool ok = t.Status == TaskStatus.RanToCompletion && t.Result.Ok;
             string? why = t.Status == TaskStatus.RanToCompletion ? t.Result.Message : t.Exception?.GetBaseException().Message;

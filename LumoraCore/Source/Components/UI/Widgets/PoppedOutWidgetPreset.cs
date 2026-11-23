@@ -9,10 +9,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// The windows you took off the dash and left in the room, each with a way to bring it back. Empty, it is one
-// quiet line; every window out there adds a row and the card grows upward from its floor, up to a handful of
-// rows, and past that the list scrolls. Reads the dash's own window list, so it never disagrees with the dock.
-// -xlinka
 [ComponentCategory("Hidden")]
 public sealed class PoppedOutWidgetPreset : HomeWidgetPreset
 {
@@ -46,7 +42,6 @@ public sealed class PoppedOutWidgetPreset : HomeWidgetPreset
     private int _seenRevision = -1;
     private int _count = -1;
 
-    // How many windows the card lists, and the height it wants for them.
     public int Listed => System.Math.Max(0, _count);
     public static float HeightFor(int count)
         => count <= 0 ? QuietHeight : HeaderHeight + System.Math.Min(count, VisibleRows) * RowHeight + FloorPad;
@@ -62,20 +57,17 @@ public sealed class PoppedOutWidgetPreset : HomeWidgetPreset
 
     protected override void Build(Widget widget, Slot root)
     {
-        // The title row moves rather than being built twice: centred in the quiet card, pinned under the top
-        // edge once there is a list under it.
+        // title row moves instead of being built twice, centred when empty, pinned under the top edge once theres a list
         var title = SettingsUI.Child(root, "Title", new float2(0f, 0.5f), new float2(1f, 0.5f),
             new float2(Pad, -TitleHeight * 0.5f), new float2(-Pad, TitleHeight * 0.5f));
         _titleRect = SettingsUI.Rect(title);
-        Label(title, "Text", "POPPED OUT IN YOUR SPACE", DashTheme.FontLabel, DashTheme.TextMuted, TextHorizontalAlignment.Left,
-            float2.Zero, float2.One, float2.Zero, new float2(-NoneWidth, 0f), SemiboldFont);
-        _none = Label(title, "None", "None yet", DashTheme.FontSmall, DashTheme.TextMuted, TextHorizontalAlignment.Right,
+        LocaleTextRegistry.Bind(Label(title, "Text", string.Empty, DashTheme.FontLabel, DashTheme.TextMuted, TextHorizontalAlignment.Left,
+            float2.Zero, float2.One, float2.Zero, new float2(-NoneWidth, 0f), SemiboldFont), WidgetLocale.PoppedOut);
+        _none = Label(title, "None", string.Empty, DashTheme.FontSmall, DashTheme.TextMuted, TextHorizontalAlignment.Right,
             new float2(1f, 0f), float2.One, new float2(-NoneWidth, 0f), float2.Zero);
+        LocaleTextRegistry.Bind(_none, WidgetLocale.NoneYet);
 
-        // Up to the card's own rows, they stand on the card as they are. Past that they move to a scrolled list,
-        // so a room with more windows out than the card has rows still lists every one of them. The list only
-        // comes up at full height: a scroll shorter than the floor it waits for never sets up, and its window
-        // then cut rows off at the wrong place.
+        // list only comes up at full height, a scroll shorter than its floor never sets up and the window cuts rows off
         _plain = SettingsUI.Child(root, "Rows", float2.Zero, float2.One, new float2(Pad, FloorPad), new float2(-Pad, -HeaderHeight));
         for (int i = 0; i < VisibleRows; i++)
             _rows.Add(NewRow(_plain, i));
@@ -110,7 +102,7 @@ public sealed class PoppedOutWidgetPreset : HomeWidgetPreset
             _seenRevision = workspace.Revision;
             Relist(workspace);
         }
-        // Every poll, not only on a change: the first ones can run before the grid has a size to count in.
+        // every poll, not just on change, the first polls can run before the grid has a size
         FitRows(HeightFor(Listed));
     }
 
@@ -122,8 +114,7 @@ public sealed class PoppedOutWidgetPreset : HomeWidgetPreset
             if (window.State == DashWindow.WindowState.Out)
                 _out.Add(window);
         }
-        // The revision moves on every raise, tile and open; the card only changes when the windows out do. Its
-        // repaint re-meshes the whole dash, which every focus change used to set off half a second later.
+        // revision moves on every raise, tile and open. repaint only on changed windows cos it re-meshes the whole bloody dash
         if (_count >= 0 && SameAsListed())
         {
             _out.Clear();
@@ -211,8 +202,9 @@ public sealed class PoppedOutWidgetPreset : HomeWidgetPreset
         var button = buttonSlot.AttachComponent<Button>();
         var driver = button.AddColorDriver(plate.Color, color.Transparent, InteractionColorMode.Direct);
         SetCardRamp(driver, color.Transparent, DashTheme.AccentSoft, DashTheme.AccentSoft);
-        var caption = Label(buttonSlot, "Text", "Bring back", DashTheme.FontSmall, DashTheme.Accent,
+        var caption = Label(buttonSlot, "Text", string.Empty, DashTheme.FontSmall, DashTheme.Accent,
             TextHorizontalAlignment.Center, float2.Zero, float2.One, float2.Zero, float2.Zero, SemiboldFont);
+        LocaleTextRegistry.Bind(caption, WidgetLocale.BringBack);
         caption.InteractionTarget.Value = false;
         var row = new WindowRow { Slot = slot, Icon = icon, Name = name, Button = button };
         button.Clicked += (_, _) => BringBack(row);

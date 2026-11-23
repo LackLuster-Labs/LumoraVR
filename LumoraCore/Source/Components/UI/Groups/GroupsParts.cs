@@ -9,9 +9,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// A group's mark: its picture cropped to cover a rounded square, or its tag on a fill of its colour while
-// there is none. The square only cuts; the colour is a fill inside it, because a rounded panel drawn as its
-// own stencil mask's graphic does not show. -xlinka
+// the rounded square only writes the mask keep the bloody colour fill in a separate child graphic - xlinka
 internal sealed class GroupMark
 {
     public readonly Slot Root;
@@ -50,14 +48,12 @@ internal sealed class GroupMark
     public void Bind(PeoplePictureCache? cache, string? hash, string tag, string name, in color tint)
     {
         PeopleCrop.Show(_image, _imageSlot, Root, _letters.Slot, cache?.Get(hash));
-        // Knocked well down: at full strength a group colour behind its letters reads as a warning banner.
+        // darkened to 45%, a full-strength group colour behind letters reads as a warning banner
         SettingsUI.SetFill(_panel, new color(tint.r * 0.45f, tint.g * 0.45f, tint.b * 0.45f, 1f));
         ListingStyle.SetText(_letters, tag.Length > 0 ? tag : PeopleFormat.Initials(name));
     }
 }
 
-// A fixed-width pill measured back from the row's right edge, on the shared control band, and the two ways
-// a pill is painted: as something to press, and as something that only says what a thing is.
 internal static class GroupBand
 {
     public static Slot Right(Slot row, string name, float right, float width, float height = GroupMetrics.PillHeight)
@@ -80,7 +76,7 @@ internal static class GroupBand
         chip.SetInteractable(enabled);
     }
 
-    // No press, no accent: the word carries it.
+    // not pressable, no accent fill, only the label
     public static void PaintChip(SettingsChip chip, string label, bool lit)
     {
         ListingStyle.SetText(chip.Text, label);
@@ -96,13 +92,12 @@ internal static class GroupPaint
     public static readonly color DangerHover = DashTheme.Negative.WithAlpha(0.26f);
 }
 
-// How the Groups window turns the service's words into what it shows.
 internal static class GroupsFormat
 {
-    // Written in sRGB the way a colour picker hands it over; the dash palette is linear, so decode once.
+    // stored as sRGB from the colour picker, the dash palette is linear, so decode once
     public static color Tint(string? hex) => PeopleFormat.ParseColor(hex, DashTheme.Accent);
 
-    // The group's colour as text on the window's ground: the hue stays, a colour too dark to read is lifted.
+    // group colour for text, same hue, lifted when too dark to read
     public static color Ink(string? hex)
     {
         var c = Tint(hex);
@@ -123,7 +118,6 @@ internal static class GroupsFormat
         _ => DashTheme.TextDim,
     };
 
-    // A steady colour per name for a face with no picture, so the same person keeps theirs down the list.
     public static color PersonTint(string name)
     {
         uint hash = 2166136261;
@@ -161,8 +155,6 @@ internal static class GroupsFormat
     public static string LongDate(DateTime when)
         => when.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
 
-    // A raw account id is 40 characters of nothing anybody reads. Where the service had no name to send,
-    // the head is at least short enough to compare against.
     public static string ShortId(string userId)
     {
         if (string.IsNullOrEmpty(userId))
@@ -170,8 +162,8 @@ internal static class GroupsFormat
         return userId.Length <= 10 ? userId : userId.Substring(0, 10);
     }
 
-    // Lines a block of text wraps to at a width, from characters per line, generous on purpose: a row a
-    // line too tall is padding, a row a line too short cuts the last line off.
+    // estimates wrapped lines from chars per line, generous on purpose. too tall is padding, too short
+    // cuts the last line off
     public static float ProseHeight(string text, float width, float size)
     {
         int perLine = System.Math.Max(8, (int)(width / (size * PeopleMetrics.GlyphWidth)));

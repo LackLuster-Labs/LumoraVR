@@ -4,18 +4,12 @@
 using Helio.UI;
 using Helio.UI.Listing;
 using Lumora.Core.Assets;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// A real on/off switch: pill track, round knob that sits at one end or the other, state word beside it.
-// The old settings toggle was the generic Checkbox, which paints a small diamond and reads as neither
-// on nor off at a glance.
-//
-// Deliberately not a Component. It carries no state of its own, it paints what the row hands it, and
-// the row it belongs to is recycled across many items as the list scrolls, so anything that latched a
-// value here would show the previous setting's answer on the next item. The click target is the whole
-// row, not the switch. -xlinka
+// no state, the row is recycled as the list scrolls and a latched value would show on the next item -xlinka
 internal sealed class ToggleSwitch
 {
     public const float TrackWidth = 44f;
@@ -42,13 +36,13 @@ internal sealed class ToggleSwitch
         _state = state;
     }
 
-    // Anchors itself to the left edge of host, vertically centred.
+    // anchors to host's left edge, vertically centred
     public static ToggleSwitch Build(Slot host, IAssetProvider<FontSet>? font)
     {
         var trackSlot = SettingsUI.Child(host, "Track",
             new float2(0f, 0.5f), new float2(0f, 0.5f),
             new float2(0f, -TrackHeight * 0.5f), new float2(TrackWidth, TrackHeight * 0.5f));
-        // RoundedPanel clamps the radius to half the short side, so half-height is a true pill.
+        // RoundedPanel clamps the radius to half the short side, so half-height is a true pill
         var track = SettingsUI.Panel(trackSlot, DashTheme.Field, DashTheme.Outline, TrackHeight * 0.5f);
 
         var knobSlot = SettingsUI.Child(trackSlot, "Knob",
@@ -75,13 +69,11 @@ internal sealed class ToggleSwitch
         SettingsUI.SetOffsets(_knobRect,
             new float2(left, -KnobSize * 0.5f), new float2(left + KnobSize, KnobSize * 0.5f));
 
-        ListingStyle.SetText(_state, on ? "On" : "Off");
+        ListingStyle.SetText(_state, (on ? "Settings.Toggle.On".AsLocale("On") : "Settings.Toggle.Off".AsLocale("Off")).Resolve());
         ListingStyle.SetTextColor(_state, interactable ? DashTheme.TextDim : DashTheme.TextMuted);
     }
 
-    // The permission matrix's switch: green and to the right when the role gets it, red and to the left
-    // when it does not. solid is an answer the host chose; a faded one is the world mode's and moves with
-    // it. A switch the mode has forced off goes grey, because no press can change it. -xlinka
+    // solid = the hosts choice. faded = the world modes. forced = grey, no press can change it -xlinka
     public void SetVerdict(bool allowed, bool solid, bool forced, bool hovered, string word)
     {
         color tone = allowed ? DashTheme.Positive : DashTheme.Negative;

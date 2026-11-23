@@ -18,12 +18,7 @@ using Lumora.Core.Twitch;
 
 namespace Lumora.Core.Components.UI;
 
-// Everything about the camera that is not a switch: how it behaves, where it sits, the anchors in the
-// room, the people in it, the streaming program and the chat. One card with a page per subject, so the
-// tab stays one screen tall.
-//
-// The anchors and the people live in the FOCUSED world, not here: they are read from userspace and copied
-// out before use, and anything written to that world goes through its own update. -xlinka
+// anchors and users live in the FOCUSED world, copy out before use and write through its own update -xlinka
 [ComponentCategory("Hidden")]
 public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
 {
@@ -35,6 +30,12 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
     private const int ChatPage = 5;
 
     private static readonly string[] PageNames = { "Settings", "Position", "Anchors", "Users", "Stream", "Chat" };
+
+    private static readonly Localization.LocaleText[] PageLabels =
+    {
+        CameraWidgetLocale.PageSettings, CameraWidgetLocale.PagePosition, CameraWidgetLocale.PageAnchors,
+        CameraWidgetLocale.PageUsers, CameraWidgetLocale.PageStream, CameraWidgetLocale.PageChat,
+    };
 
     public static IReadOnlyList<string> PageTitles => PageNames;
 
@@ -62,6 +63,9 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
 
     private static readonly PhotoShape[] TriggerShapes = { PhotoShape.Flat, PhotoShape.Stereo, PhotoShape.Panorama, PhotoShape.Object };
     private static readonly string[] TriggerNames = { "Photo", "Stereo", "360", "Object" };
+
+    private static readonly Localization.LocaleText[] TriggerLabels =
+        { CameraWidgetLocale.Photo, CameraWidgetLocale.Stereo, "360", CameraWidgetLocale.Object };
 
     private readonly Slot?[] _pages = new Slot?[PageNames.Length];
     private readonly SettingsChip?[] _tabs = new SettingsChip?[PageNames.Length];
@@ -126,7 +130,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         for (int i = 0; i < PageNames.Length; i++)
         {
             int index = i;
-            _tabs[i] = FreeChip(Cell(tabs, PageNames[i], i, PageNames.Length), PageNames[i], () => ShowPage(index), painted: true);
+            _tabs[i] = FreeChip(Cell(tabs, PageNames[i], i, PageNames.Length), PageLabels[i], () => ShowPage(index), painted: true);
         }
 
         var area = SettingsUI.Fill(root, "Pages", Inset, Inset, Inset, PagesTop);
@@ -205,62 +209,61 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
     private void BuildSettings(Slot page)
     {
         int row = 0;
-        SwitchRow(page, "Operate", "Anyone can operate", Top(row++), d => d.AnyoneCanOperate, (d, v) => d.AnyoneCanOperate = v);
-        SwitchRow(page, "Everyone", "Draw for everyone", Top(row++), d => d.RenderForEveryone, (d, v) => d.RenderForEveryone = v);
-        SwitchRow(page, "Interface", "Film my interface", Top(row++), d => d.PrivateUI, (d, v) => d.PrivateUI = v);
-        SwitchRow(page, "PhotosInWorld", "Photos into the world", Top(row++), d => d.SpawnPhotosInWorld, (d, v) => d.SpawnPhotosInWorld = v);
-        SwitchRow(page, "Flip", "Flip preview", Top(row++), d => d.FlipPreview, (d, v) => d.FlipPreview = v);
-        SwitchRow(page, "Voice", "My voice on stream", Top(row++), d => d.OwnVoiceOnStream, (d, v) => d.OwnVoiceOnStream = v);
+        SwitchRow(page, "Operate", CameraWidgetLocale.AnyoneOperates, Top(row++), d => d.AnyoneCanOperate, (d, v) => d.AnyoneCanOperate = v);
+        SwitchRow(page, "Everyone", CameraWidgetLocale.DrawForEveryone, Top(row++), d => d.RenderForEveryone, (d, v) => d.RenderForEveryone = v);
+        SwitchRow(page, "Interface", CameraWidgetLocale.FilmInterface, Top(row++), d => d.PrivateUI, (d, v) => d.PrivateUI = v);
+        SwitchRow(page, "PhotosInWorld", CameraWidgetLocale.PhotosInWorld, Top(row++), d => d.SpawnPhotosInWorld, (d, v) => d.SpawnPhotosInWorld = v);
+        SwitchRow(page, "Flip", CameraWidgetLocale.FlipPreview, Top(row++), d => d.FlipPreview, (d, v) => d.FlipPreview = v);
+        SwitchRow(page, "Voice", CameraWidgetLocale.VoiceOnStream, Top(row++), d => d.OwnVoiceOnStream, (d, v) => d.OwnVoiceOnStream = v);
 
-        // What the trigger on the camera itself takes; the photo buttons on the dash take their own shape.
         var trigger = Row(page, "Trigger", Top(row++), LineHeight, 0f, 0f);
-        RowLabel(trigger, "Camera trigger", LabelShare);
+        RowLabel(trigger, CameraWidgetLocale.CameraTrigger, LabelShare);
         for (int i = 0; i < TriggerShapes.Length; i++)
         {
             var shape = TriggerShapes[i];
-            Chip(Cell(trigger, TriggerNames[i], i, TriggerShapes.Length, LabelShare), TriggerNames[i],
+            Chip(Cell(trigger, TriggerNames[i], i, TriggerShapes.Length, LabelShare), TriggerLabels[i],
                 d => d.HandShape = shape, lit: d => d.HandShape == shape);
         }
 
-        SliderRow(page, "GroupSize", "Group size", Top(row++), 0.5f, 10f, d => d.GroupRadius, (d, v) => d.GroupRadius = v, v => $"{v:0.0} m");
-        SliderRow(page, "GroupMargin", "Group margin", Top(row++), 0.1f, 2f, d => d.GroupMargin, (d, v) => d.GroupMargin = v, v => $"{v:0.00} m");
-        SliderRow(page, "PositionEase", "Position ease", Top(row++), 0.5f, 6f, d => d.PositionSpeed, (d, v) => d.PositionSpeed = v, v => $"{v:0.0}");
-        SliderRow(page, "TurnEase", "Turn ease", Top(row++), 0.1f, 2f, d => d.AngleSpeed, (d, v) => d.AngleSpeed = v, v => $"{v:0.00}");
-        SliderRow(page, "FramingEase", "Framing ease", Top(row), 1f, 20f, d => d.FramingSpeed, (d, v) => d.FramingSpeed = v, v => $"{v:0.0}");
+        SliderRow(page, "GroupSize", CameraWidgetLocale.GroupSize, Top(row++), 0.5f, 10f, d => d.GroupRadius, (d, v) => d.GroupRadius = v, v => $"{v:0.0} m");
+        SliderRow(page, "GroupMargin", CameraWidgetLocale.GroupMargin, Top(row++), 0.1f, 2f, d => d.GroupMargin, (d, v) => d.GroupMargin = v, v => $"{v:0.00} m");
+        SliderRow(page, "PositionEase", CameraWidgetLocale.PositionEase, Top(row++), 0.5f, 6f, d => d.PositionSpeed, (d, v) => d.PositionSpeed = v, v => $"{v:0.0}");
+        SliderRow(page, "TurnEase", CameraWidgetLocale.TurnEase, Top(row++), 0.1f, 2f, d => d.AngleSpeed, (d, v) => d.AngleSpeed = v, v => $"{v:0.00}");
+        SliderRow(page, "FramingEase", CameraWidgetLocale.FramingEase, Top(row), 1f, 20f, d => d.FramingSpeed, (d, v) => d.FramingSpeed = v, v => $"{v:0.0}");
     }
 
     // POSITION
 
     private void BuildPosition(Slot page)
     {
-        NumberRow(page, "Fov", "Field of view", Top(0), d => d.FieldOfView, (d, v) => d.FieldOfView = v, "0.0");
-        NumberRow(page, "Angle", "Angle", Top(1), d => d.Orbit, (d, v) => d.Orbit = v, "0", -180f, 180f);
-        NumberRow(page, "Distance", "Distance", Top(2), d => d.Distance, (d, v) => d.Distance = v, "0.00", 0.1f, 10f);
-        NumberRow(page, "Height", "Height", Top(3), d => d.Height, (d, v) => d.Height = v, "0.00", -10f, 10f);
-        NumberRow(page, "Pitch", "Pitch", Top(4), d => d.Pitch, (d, v) => d.Pitch = v, "0.0", -45f, 45f);
-        NumberRow(page, "Roll", "Roll", Top(5), d => d.Roll, (d, v) => d.Roll = v, "0.0", -180f, 180f);
-        NumberRow(page, "EyeOffset", "Eye offset", Top(6), d => d.EyeOffset, (d, v) => d.EyeOffset = v, "0.000", -0.2f, 0.2f);
+        NumberRow(page, "Fov", CameraWidgetLocale.FieldOfView, Top(0), d => d.FieldOfView, (d, v) => d.FieldOfView = v, "0.0");
+        NumberRow(page, "Angle", CameraWidgetLocale.Angle, Top(1), d => d.Orbit, (d, v) => d.Orbit = v, "0", -180f, 180f);
+        NumberRow(page, "Distance", CameraWidgetLocale.Distance, Top(2), d => d.Distance, (d, v) => d.Distance = v, "0.00", 0.1f, 10f);
+        NumberRow(page, "Height", CameraWidgetLocale.Height, Top(3), d => d.Height, (d, v) => d.Height = v, "0.00", -10f, 10f);
+        NumberRow(page, "Pitch", CameraWidgetLocale.Pitch, Top(4), d => d.Pitch, (d, v) => d.Pitch = v, "0.0", -45f, 45f);
+        NumberRow(page, "Roll", CameraWidgetLocale.Roll, Top(5), d => d.Roll, (d, v) => d.Roll = v, "0.0", -180f, 180f);
+        NumberRow(page, "EyeOffset", CameraWidgetLocale.EyeOffset, Top(6), d => d.EyeOffset, (d, v) => d.EyeOffset = v, "0.000", -0.2f, 0.2f);
 
-        Caption(page, "ResetCaption", "Reset", Top(7));
+        Caption(page, "ResetCaption", CameraWidgetLocale.Reset, Top(7));
         var first = Row(page, "Resets", Top(7) + 24f, LineHeight, 0f, 0f);
         var second = Row(page, "MoreResets", Top(7) + 24f + LinePitch, LineHeight, 0f, 0f);
-        Chip(Cell(first, "Fov", 0, 4), "FOV 60", d => d.FieldOfView = 60f);
-        Chip(Cell(first, "Angle", 1, 4), "Angle 0", d => d.Orbit = 0f);
-        Chip(Cell(first, "Distance", 2, 4), "Distance 1.5", d => d.Distance = 1.5f);
-        Chip(Cell(first, "Height", 3, 4), "Height 0", d => d.Height = 0f);
-        Chip(Cell(second, "Pitch", 0, 4), "Pitch 5", d => d.Pitch = 5f);
-        Chip(Cell(second, "Roll", 1, 4), "Roll 0", d => d.Roll = 0f);
-        Chip(Cell(second, "Offset", 2, 4), "Offset 0.02", d => d.EyeOffset = 0.02f);
+        Chip(Cell(first, "Fov", 0, 4), CameraWidgetLocale.ResetFov, d => d.FieldOfView = 60f);
+        Chip(Cell(first, "Angle", 1, 4), CameraWidgetLocale.ResetAngle, d => d.Orbit = 0f);
+        Chip(Cell(first, "Distance", 2, 4), CameraWidgetLocale.ResetDistance, d => d.Distance = 1.5f);
+        Chip(Cell(first, "Height", 3, 4), CameraWidgetLocale.ResetHeight, d => d.Height = 0f);
+        Chip(Cell(second, "Pitch", 0, 4), CameraWidgetLocale.ResetPitch, d => d.Pitch = 5f);
+        Chip(Cell(second, "Roll", 1, 4), CameraWidgetLocale.ResetRoll, d => d.Roll = 0f);
+        Chip(Cell(second, "Offset", 2, 4), CameraWidgetLocale.ResetOffset, d => d.EyeOffset = 0.02f);
     }
 
     // ANCHORS
 
     private void BuildAnchors(Slot page)
     {
-        SwitchRow(page, "Glide", "Glide", Top(0), d => d.AnchorEase, (d, v) => d.AnchorEase = v);
-        NumberRow(page, "Speed", "Speed", Top(1), d => d.AnchorSpeed, (d, v) => d.AnchorSpeed = v, "0.0", 0.1f, 20f);
-        SwitchRow(page, "Steady", "Steady glide", Top(2), d => d.AnchorLinear, (d, v) => d.AnchorLinear = v);
-        Caption(page, "ListCaption", CameraLocale.AnchorsAndRoutes.Resolve(), Top(3));
+        SwitchRow(page, "Glide", CameraWidgetLocale.Glide, Top(0), d => d.AnchorEase, (d, v) => d.AnchorEase = v);
+        NumberRow(page, "Speed", CameraWidgetLocale.Speed, Top(1), d => d.AnchorSpeed, (d, v) => d.AnchorSpeed = v, "0.0", 0.1f, 20f);
+        SwitchRow(page, "Steady", CameraWidgetLocale.SteadyGlide, Top(2), d => d.AnchorLinear, (d, v) => d.AnchorLinear = v);
+        Caption(page, "ListCaption", CameraLocale.AnchorsAndRoutes, Top(3));
 
         float listTop = Top(3) + 24f;
         float listBottom = LineHeight + 8f;
@@ -271,15 +274,15 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         _anchorView = ListingView.Attach(list, ListStyle(AnchorRowHeight), templates, _anchorItems);
 
         _noAnchors = SettingsUI.Fill(page, "None", 0f, listBottom, 0f, listTop);
-        Label(_noAnchors, "Text", "No anchors here", DashTheme.FontSmall, DashTheme.TextMuted,
-            TextHorizontalAlignment.Center, float2.Zero, float2.One, float2.Zero, float2.Zero);
+        LocaleTextRegistry.Bind(Label(_noAnchors, "Text", string.Empty, DashTheme.FontSmall, DashTheme.TextMuted,
+            TextHorizontalAlignment.Center, float2.Zero, float2.One, float2.Zero, float2.Zero), CameraWidgetLocale.NoAnchors);
 
-        // A route runs through every anchor listed, in the list's order.
+        // a route runs through every listed anchor in list order
         var bottom = SettingsUI.Child(page, "Bottom", float2.Zero, new float2(1f, 0f), float2.Zero, new float2(0f, LineHeight));
-        Chip(Cell(bottom, "NewRoute", 0, 2), CameraLocale.NewRoute.Resolve(), d => d.CreateRoute(),
+        Chip(Cell(bottom, "NewRoute", 0, 2), CameraLocale.NewRoute, d => d.CreateRoute(),
             live: _ => _anchorScratch.Count >= 2);
         _release = Cell(bottom, "Release", 1, 2);
-        Chip(_release, "Release", d => d.Release());
+        Chip(_release, CameraWidgetLocale.Release, d => d.Release());
     }
 
     private ListingStyle ListStyle(float rowHeight) => new()
@@ -310,7 +313,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         }
         catch (InvalidOperationException)
         {
-            // The list moved while it was read; the next poll reads it again.
+            // list changed mid-read, next poll retries
             return;
         }
         _anchorScratch.Sort((a, b) => a.ReferenceID.CompareTo(b.ReferenceID));
@@ -331,7 +334,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
             {
                 var anchor = _anchorScratch[i];
                 _anchorItems.AddRoot(new ListingCustom("anchor." + (ulong)anchor.ReferenceID, "anchor",
-                    $"{i + 1}: {anchor.Slot?.SlotName.Value ?? "Anchor"}")
+                    $"{i + 1}: {anchor.Slot?.SlotName.Value ?? CameraWidgetLocale.Anchor.Resolve()}")
                 {
                     Tag = anchor,
                 });
@@ -386,7 +389,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         var anchor = item.Tag as CameraAnchor;
         bool here = anchor != null && !anchor.IsDestroyed;
         bool current = here && director != null && ReferenceEquals(director.Anchor, anchor);
-        // Another camera sitting on it keeps it; one camera to an anchor.
+        // one camera per anchor, another camera sitting on it keeps it
         var user = here ? anchor!.User : null;
         bool free = here && (user == null || user.IsMine);
         PaintChip(row.Chip, current, free, current ? DashTheme.Positive : null);
@@ -403,8 +406,8 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         _userView = ListingView.Attach(list, ListStyle(UserRowHeight), templates, _userItems);
 
         _noWorld = SettingsUI.Fill(page, "NoWorld");
-        Label(_noWorld, "Text", "No world", DashTheme.FontSmall, DashTheme.TextMuted,
-            TextHorizontalAlignment.Center, float2.Zero, float2.One, float2.Zero, float2.Zero);
+        LocaleTextRegistry.Bind(Label(_noWorld, "Text", string.Empty, DashTheme.FontSmall, DashTheme.TextMuted,
+            TextHorizontalAlignment.Center, float2.Zero, float2.One, float2.Zero, float2.Zero), CameraWidgetLocale.NoWorld);
     }
 
     private void RefreshUsers()
@@ -448,8 +451,6 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         Show(_noWorld, world == null);
     }
 
-    // Name, then who works and who is framed; under it how you hear them, how loud, and whether the group
-    // shot counts them.
     private ListingRow BuildUserRow(Slot row)
     {
         LiftRow(row);
@@ -496,7 +497,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
             ?.FindChild("Handle", recursive: false)?.GetComponent<ArcSegment>();
         if (handle != null)
             slider.AddColorDriver(handle.Tint, DashTheme.OnAccent);
-        // Reads the row's CURRENT user: the row is recycled down the whole list.
+        // read the row's CURRENT user, rows are recycled down the whole list
         slider.ValueChanged += (_, value) =>
         {
             if (listingRow.Item?.Tag is not User user || user.IsDestroyed || user.IsLocal)
@@ -508,9 +509,8 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         return listingRow;
     }
 
-    // Each list row is a chunk inside this card's chunk, and both pack into the top of the same band: a
-    // row with as many surfaces as the card would tie with the card's fill and could vanish under it. A
-    // band of their own keeps every row above the card. -xlinka
+    // row and card chunks share a band, a row with as many surfaces ties the cards fill and can just vanish
+    // separate band keeps rows above the card -xlinka
     private static void LiftRow(Slot row)
     {
         var chunk = row.GetComponent<GraphicChunkRoot>();
@@ -551,31 +551,30 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         }
 
         bool local = user.IsLocal;
-        // Whoever runs the camera always works it; the switch is for everyone else.
         bool operates = local || director.Operators.Contains(CameraDirector.KeyOf(user));
-        ListingStyle.SetText(row.Operator.Text, "Operator");
+        ListingStyle.SetText(row.Operator.Text, CameraWidgetLocale.Operator.Resolve());
         PaintChip(row.Operator, operates, true);
         row.Operator.SetInteractable(!local && !editing);
 
         bool mayFrame = local || CameraRules.FramingOthersAllowed(user.World);
         bool subject = director.IsSubject(user);
-        ListingStyle.SetText(row.Frame.Text, subject ? "Framed" : "Frame");
+        ListingStyle.SetText(row.Frame.Text, (subject ? CameraWidgetLocale.Framed : CameraWidgetLocale.Frame).Resolve());
         PaintChip(row.Frame, subject, mayFrame);
         row.Frame.SetInteractable(mayFrame && !editing);
 
         var group = director.GroupOf(user);
-        ListingStyle.SetText(row.Group.Text, group == true ? "Group: Include" : group == false ? "Group: Exclude" : "Group: Auto");
+        ListingStyle.SetText(row.Group.Text, (group == true ? CameraWidgetLocale.GroupInclude
+            : group == false ? CameraWidgetLocale.GroupExclude : CameraWidgetLocale.GroupAuto).Resolve());
         PaintChip(row.Group, group.HasValue, true);
         row.Group.SetInteractable(!editing);
 
-        // Your own voice is not something you hear.
         Show(row.HearHost, !local);
         Show(row.VolumeHost, !local);
         Show(row.Percent.Slot, !local);
         if (local)
             return;
         var hearing = user.LocalVoiceModeOverride;
-        ListingStyle.SetText(row.Hear.Text, "Hear: " + HearingName(hearing));
+        ListingStyle.SetText(row.Hear.Text, CameraWidgetLocale.Hear(HearingName(hearing)).Resolve());
         PaintChip(row.Hear, hearing.HasValue, true);
         row.Hear.SetInteractable(!editing);
         float volume = user.LocalVolume;
@@ -587,12 +586,12 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         ListingStyle.SetInteractable(row.Volume, !editing);
     }
 
-    private static string HearingName(VoiceMode? mode) => mode switch
+    private static Localization.LocaleText HearingName(VoiceMode? mode) => mode switch
     {
-        VoiceMode.Mute => "Mute",
-        VoiceMode.Shout => "Shout",
-        VoiceMode.Broadcast => "Broadcast",
-        _ => "Default",
+        VoiceMode.Mute => CameraWidgetLocale.HearMute,
+        VoiceMode.Shout => CameraWidgetLocale.HearShout,
+        VoiceMode.Broadcast => CameraWidgetLocale.HearBroadcast,
+        _ => CameraWidgetLocale.HearDefault,
     };
 
     private static VoiceMode? NextHearing(VoiceMode? mode) => mode switch
@@ -612,7 +611,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
 
     private static string Percent(float volume) => $"{volume * 100f:0}%";
 
-    // How this machine hears someone belongs to the world they are in, so it is set on that world's update.
+    // local hearing settings belong to the target's world, so set on that world's update
     private void Hear(User user)
     {
         var world = user.World;
@@ -646,45 +645,46 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
     {
         _offline = SettingsUI.Fill(page, "Offline", 0f, SoundHeight, 0f, 0f);
         var address = Row(_offline, "Address", Top(0), LineHeight, 0f, 0f);
-        RowLabel(address, "Address", LabelShare);
+        RowLabel(address, CameraWidgetLocale.Address, LabelShare);
         _address = Field(FieldHost(address), CameraDirector.DefaultObsAddress, d => d.ObsAddress, (d, v) => d.ObsAddress = v);
         var password = Row(_offline, "Password", Top(1), LineHeight, 0f, 0f);
-        RowLabel(password, "Password", LabelShare);
-        _password = Field(FieldHost(password), "No password", d => d.ObsPassword, (d, v) => d.ObsPassword = v, mask: true);
+        RowLabel(password, CameraWidgetLocale.Password, LabelShare);
+        _password = Field(FieldHost(password), CameraWidgetLocale.NoPassword, d => d.ObsPassword, (d, v) => d.ObsPassword = v, mask: true);
         var buttons = Row(_offline, "Buttons", Top(2), LineHeight, 0f, 0f);
-        _connect = Chip(Cell(buttons, "Connect", 0, 2), "Connect", ConnectObs, live: d => !d.ObsConnecting);
-        FreeChip(Cell(buttons, "StartObs", 1, 2), "Start OBS", StartObs, () => _obsPath != null && !_obsRunning);
+        _connect = Chip(Cell(buttons, "Connect", 0, 2), CameraWidgetLocale.Connect, ConnectObs, live: d => !d.ObsConnecting);
+        FreeChip(Cell(buttons, "StartObs", 1, 2), CameraWidgetLocale.StartObs, StartObs, () => _obsPath != null && !_obsRunning);
         var help = Label(Row(_offline, "Help", Top(3), 36f, 0f, 0f), "Text",
-            "Enable the WebSocket server in OBS: Tools > WebSocket Server Settings", DashTheme.FontSmall, DashTheme.TextDim,
+            string.Empty, DashTheme.FontSmall, DashTheme.TextDim,
             TextHorizontalAlignment.Left, float2.Zero, float2.One, float2.Zero, float2.Zero);
+        LocaleTextRegistry.Bind(help, CameraWidgetLocale.ObsHelp);
         help.WordWrap.Value = true;
         _obsError = Label(Row(_offline, "Error", Top(3) + 40f, 36f, 0f, 0f), "Text", string.Empty, DashTheme.FontSmall,
             DashTheme.Negative, TextHorizontalAlignment.Left, float2.Zero, float2.One, float2.Zero, float2.Zero);
         _obsError.WordWrap.Value = true;
 
         _online = SettingsUI.Fill(page, "Online", 0f, SoundHeight, 0f, 0f);
-        _obsState = Label(Row(_online, "State", Top(0), LineHeight, 0f, 0f), "Text", "Idle", DashTheme.FontBody, DashTheme.Text,
+        _obsState = Label(Row(_online, "State", Top(0), LineHeight, 0f, 0f), "Text", CameraWidgetLocale.Idle.Resolve(), DashTheme.FontBody, DashTheme.Text,
             TextHorizontalAlignment.Left, float2.Zero, float2.One, float2.Zero, float2.Zero, SemiboldFont);
         var stream = Row(_online, "Stream", Top(1), LineHeight, 0f, 0f);
-        RowLabel(stream, "Stream", LabelShare);
-        _streamButton = Chip(FieldHost(stream), "Start", d => Output(d.Obs, stream: true),
+        RowLabel(stream, CameraWidgetLocale.Stream, LabelShare);
+        _streamButton = Chip(FieldHost(stream), CameraWidgetLocale.StartLabel, d => Output(d.Obs, stream: true),
             live: d => d.Obs.IsConnected && !Moving(d.Obs.StreamState), painted: true);
         var record = Row(_online, "Record", Top(2), LineHeight, 0f, 0f);
-        RowLabel(record, "Record", LabelShare);
-        _recordButton = Chip(FieldHost(record), "Start", d => Output(d.Obs, stream: false),
+        RowLabel(record, CameraWidgetLocale.Record, LabelShare);
+        _recordButton = Chip(FieldHost(record), CameraWidgetLocale.StartLabel, d => Output(d.Obs, stream: false),
             live: d => d.Obs.IsConnected && !Moving(d.Obs.RecordState), painted: true);
-        // These also stop a live stream or a recording, in one press with nothing to confirm.
+        // these also stop a live stream or recording with no confirm, so act on release
         _streamButton.Button.ActOnRelease.Value = true;
         _recordButton.Button.ActOnRelease.Value = true;
-        SwitchRow(_online, "AutoMirror", "Auto mirror", Top(3), d => d.AutoMirror, (d, v) => d.AutoMirror = v);
+        SwitchRow(_online, "AutoMirror", CameraWidgetLocale.AutoMirror, Top(3), d => d.AutoMirror, (d, v) => d.AutoMirror = v);
         var disconnect = Row(_online, "Disconnect", Top(4), LineHeight, 0f, 0f);
-        Chip(Cell(disconnect, "Disconnect", 0, 2), "Disconnect", d => _ = d.Obs.DisconnectAsync(), live: d => d.Obs.IsConnected);
+        Chip(Cell(disconnect, "Disconnect", 0, 2), CameraWidgetLocale.Disconnect, d => _ = d.Obs.DisconnectAsync(), live: d => d.Obs.IsConnected);
 
-        // Where the stream's sound goes, the same choice the audio settings carry.
+        // stream sound output, same choice as the audio settings
         var sound = SettingsUI.Child(page, "Sound", float2.Zero, new float2(1f, 0f), float2.Zero, new float2(0f, SoundHeight));
-        Caption(sound, "Caption", "Stream sound", 0f);
+        Caption(sound, "Caption", CameraWidgetLocale.StreamSound, 0f);
         var device = Row(sound, "Device", 22f, LineHeight, 0f, 0f);
-        _soundChip = FreeChip(device, "None", PickSoundDevice, () => OperatingSystem.IsWindows());
+        _soundChip = FreeChip(device, CameraWidgetLocale.None, PickSoundDevice, () => OperatingSystem.IsWindows());
 
         SetActive(_online, false);
     }
@@ -713,7 +713,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         if (!linked)
         {
             if (_connect != null)
-                ListingStyle.SetText(_connect.Text, director.ObsConnecting ? "Connecting..." : "Connect");
+                ListingStyle.SetText(_connect.Text, (director.ObsConnecting ? CameraWidgetLocale.Connecting : CameraWidgetLocale.Connect).Resolve());
             if (_obsError != null)
                 ListingStyle.SetText(_obsError, _obsNote.Length > 0 ? _obsNote : obs.LastError ?? string.Empty);
             return;
@@ -721,48 +721,48 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
 
         if (_obsState != null)
         {
-            string state = "Idle";
+            var state = CameraWidgetLocale.Idle;
             if (obs.Streaming && obs.Recording)
-                state = "Live " + Clock(obs.StreamDuration) + " · Recording " + Clock(obs.RecordDuration);
+                state = CameraWidgetLocale.LiveAndRecording(Clock(obs.StreamDuration), Clock(obs.RecordDuration));
             else if (obs.Streaming)
-                state = "Live " + Clock(obs.StreamDuration);
+                state = CameraWidgetLocale.Live(Clock(obs.StreamDuration));
             else if (obs.Recording)
-                state = "Recording " + Clock(obs.RecordDuration);
-            ListingStyle.SetText(_obsState, state);
+                state = CameraWidgetLocale.Recording(Clock(obs.RecordDuration));
+            ListingStyle.SetText(_obsState, state.Resolve());
         }
         PaintOutput(_streamButton, obs.Streaming, obs.StreamState);
         PaintOutput(_recordButton, obs.Recording, obs.RecordState);
     }
 
-    // Stopped is red and starts it, starting is yellow, started is green and stops it, stopping is orange;
-    // each half way to white so the word on it stays readable.
+    // stopped red (press starts), starting yellow, started green (press stops), stopping orange. each mixed halfway
+    // to white so the label stays readable
     private static void PaintOutput(SettingsChip? chip, bool active, string? state)
     {
         if (chip == null)
             return;
-        string label;
+        Localization.LocaleText label;
         color fill;
         if (state != null && state.EndsWith("_STARTING", StringComparison.Ordinal))
         {
-            label = "Starting";
+            label = CameraWidgetLocale.Starting;
             fill = DashTheme.Warning;
         }
         else if (state != null && state.EndsWith("_STOPPING", StringComparison.Ordinal))
         {
-            label = "Stopping";
+            label = CameraWidgetLocale.Stopping;
             fill = Mix(DashTheme.Negative, DashTheme.Warning, 0.5f);
         }
         else if (active)
         {
-            label = "Stop";
+            label = CameraWidgetLocale.Stop;
             fill = DashTheme.Positive;
         }
         else
         {
-            label = "Start";
+            label = CameraWidgetLocale.StartLabel;
             fill = DashTheme.Negative;
         }
-        ListingStyle.SetText(chip.Text, label);
+        ListingStyle.SetText(chip.Text, label.Resolve());
         PaintChip(chip, true, true, Mix(fill, color.White, 0.5f));
     }
 
@@ -786,21 +786,21 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
             _ = obs.Recording ? obs.StopRecordAsync() : obs.StartRecordAsync();
     }
 
-    // What the fields hold, committed or not: a value typed and not yet committed is still the one meant.
+    // use the field text even if uncommitted, a typed value is still the one meant
     private void ConnectObs(CameraDirector director)
     {
         string address = _address?.Text.Value ?? director.ObsAddress;
         string password = _password?.Text.Value ?? director.ObsPassword;
         if (!CameraDirector.TryAddress(address, out _, out _))
         {
-            _obsNote = "OBS cannot be reached at that address";
+            _obsNote = CameraWidgetLocale.ObsUnreachable.Resolve();
             return;
         }
         _obsNote = string.Empty;
         _ = director.ConnectObsAsync(address, password);
     }
 
-    // Off the update: listing every process takes long enough to show as a hitch.
+    // off the update, listing every process is slow enough to hitch
     private void CheckObs()
     {
         _obsChecking = true;
@@ -848,7 +848,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         return null;
     }
 
-    // OBS looks for its data next to the program, so it has to start in its own folder.
+    // OBS looks for its data next to the exe so it has to start in its own folder, cheers OBS
     private void StartObs()
     {
         string? path = _obsPath;
@@ -866,20 +866,20 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         }
         catch (Exception ex)
         {
-            _obsNote = "OBS did not start: " + ex.Message;
+            _obsNote = CameraWidgetLocale.ObsDidNotStart(ex.Message).Resolve();
         }
     }
 
     private string SoundName(string id)
     {
         if (id.Length == 0)
-            return "None";
+            return CameraWidgetLocale.None.Resolve();
         foreach (var output in _outputs)
         {
             if (string.Equals(output.Id, id, StringComparison.Ordinal))
                 return output.Name;
         }
-        return "Device not connected";
+        return CameraWidgetLocale.DeviceGone.Resolve();
     }
 
     private void PickSoundDevice()
@@ -895,17 +895,17 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         }
         var request = new ModalRequest
         {
-            Title = "Stream sound",
-            Message = "Where the stream's sound goes. A virtual audio cable lets a streaming program pick it up.",
+            Title = CameraWidgetLocale.StreamSound,
+            Message = CameraWidgetLocale.SoundMessage,
             Invoker = Slot,
             CancelIndex = 0,
             SelectedChoice = selected,
         };
-        request.AddChoice("None");
+        request.AddChoice(CameraWidgetLocale.None);
         for (int i = 0; i < outputs.Count; i++)
             request.AddChoice(outputs[i].Name);
-        request.AddOption("Cancel");
-        request.AddOption("Use", ModalOptionStyle.Accent);
+        request.AddOption(CameraWidgetLocale.Cancel);
+        request.AddOption(CameraWidgetLocale.Use, ModalOptionStyle.Accent);
         request.Completed = result =>
         {
             if (result.Index != 1 || result.Choice < 0 || result.Choice > outputs.Count)
@@ -921,12 +921,12 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
     private void BuildChat(Slot page)
     {
         var channel = Row(page, "Channel", Top(0), LineHeight, 0f, 0f);
-        RowLabel(channel, "Channel", LabelShare);
-        Field(FieldHost(channel), "Channel name", d => d.ChatChannel, (d, v) => d.ChatChannel = v);
+        RowLabel(channel, CameraWidgetLocale.Channel, LabelShare);
+        Field(FieldHost(channel), CameraWidgetLocale.ChannelName, d => d.ChatChannel, (d, v) => d.ChatChannel = v);
         _chatStatus = Label(Row(page, "Status", Top(1), 20f, 0f, 0f), "Text", string.Empty, DashTheme.FontSmall, DashTheme.TextDim,
             TextHorizontalAlignment.Left, float2.Zero, float2.One, float2.Zero, float2.Zero);
 
-        // Long lines are cut at the card's edge rather than wrapped, so every message keeps one line.
+        // long lines get clipped at the card edge, not wrapped, one line per message
         var lines = SettingsUI.Fill(page, "Lines", 0f, LineHeight + 28f, 0f, Top(1) + 24f);
         lines.AttachComponent<Mask>();
         for (int i = 0; i < ChatLines; i++)
@@ -942,8 +942,8 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
             TextHorizontalAlignment.Left, float2.Zero, float2.One, float2.Zero, float2.Zero);
 
         var buttons = SettingsUI.Child(page, "Buttons", float2.Zero, new float2(1f, 0f), float2.Zero, new float2(0f, LineHeight));
-        FreeChip(Cell(buttons, "PopOut", 0, 2), "Pop out", PopOut, () => (Director?.ChatChannel.Length ?? 0) > 0);
-        FreeChip(Cell(buttons, "PutInWorld", 1, 2), "Put in world", PutInWorld,
+        FreeChip(Cell(buttons, "PopOut", 0, 2), CameraWidgetLocale.PopOut, PopOut, () => (Director?.ChatChannel.Length ?? 0) > 0);
+        FreeChip(Cell(buttons, "PutInWorld", 1, 2), CameraWidgetLocale.PutInWorld, PutInWorld,
             () => FocusedWorld != null && (Director?.ChatChannel.Length ?? 0) > 0);
     }
 
@@ -953,7 +953,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         string channel = director?.ChatChannel ?? string.Empty;
         var chat = channel.Length > 0 ? director!.Chat : null;
         if (_chatStatus != null)
-            ListingStyle.SetText(_chatStatus, chat == null ? "No channel" : "twitch.tv/" + channel + " · " + chat.Status);
+            ListingStyle.SetText(_chatStatus, chat == null ? CameraWidgetLocale.NoChannel.Resolve() : "twitch.tv/" + channel + " · " + chat.Status);
         if (_chatNote != null)
             ListingStyle.SetText(_chatNote, _chatNoteText);
 
@@ -977,8 +977,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         }
     }
 
-    // The sender in their own colour, then what they said, as plain text. A typed tag is defused so a
-    // viewer cannot restyle the card.
+    // typed tags get defused, this renders as plain text so a viewer can't restyle the card
     private string Line(TwitchChatMessage message)
     {
         _line.Clear();
@@ -1003,14 +1002,12 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
 
     private static string Defuse(string? text) => string.IsNullOrEmpty(text) ? string.Empty : text.Replace('<', '‹');
 
-    // In userspace, so it follows this machine from world to world and nobody else sees it. Grabbed by the
-    // panel like the keyboard; a second press brings it back in front.
     private void PopOut()
     {
         var chat = Director?.Chat;
         if (chat == null)
         {
-            _chatNoteText = "Set a channel first";
+            _chatNoteText = CameraWidgetLocale.SetChannel.Resolve();
             return;
         }
         _chatNoteText = string.Empty;
@@ -1028,7 +1025,6 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         PlaceInFront(_popped, FocusedWorld);
     }
 
-    // A chat of its own in the focused world, for everyone there: same channel, read by every peer itself.
     private void PutInWorld()
     {
         var world = FocusedWorld;
@@ -1038,7 +1034,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         if (!world.AllowsItemSpawning
             || world.DataModelPermissions?.AllowsDomain(world.LocalUser, DataModelPermissionDomain.Spawn) == false)
         {
-            _chatNoteText = "This world does not let you add a chat";
+            _chatNoteText = CameraWidgetLocale.NoChat.Resolve();
             return;
         }
         _chatNoteText = string.Empty;
@@ -1060,14 +1056,14 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
             }
             catch (UnauthorizedAccessException)
             {
-                _chatNoteText = "This world does not let you add a chat";
+                _chatNoteText = CameraWidgetLocale.NoChat.Resolve();
                 MarkChanged();
             }
         });
     }
 
-    // Arm's length out along the head's flattened forward, a little under the eyes, turned to face back.
-    // The panel is authored in pixels, so the scale is what makes it a size in the room.
+    // arm's length along the flattened head forward, a bit under the eyes, facing back at the user. the panel is in
+    // pixels, the scale gives it a size in the room
     private static void PlaceInFront(Slot slot, World? world)
     {
         var user = world?.LocalUser?.Root;

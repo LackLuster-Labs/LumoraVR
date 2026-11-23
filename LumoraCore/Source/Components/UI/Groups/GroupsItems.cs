@@ -9,8 +9,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// What a pressed control in the Groups window means. Rows carry one per pill, so the relay stays a lookup
-// and every decision lives on the screen. -xlinka
 internal enum GroupAction
 {
     None,
@@ -46,7 +44,6 @@ internal static class GroupMetrics
 {
     public const float Pad = 12f;
     public const float SplitGap = 12f;
-    // Below this a window stacks the list and the group instead of putting them side by side.
     public const float SplitMinWidth = 760f;
     public const float ListMinWidth = 270f;
     public const float ListMaxWidth = 340f;
@@ -101,7 +98,6 @@ internal static class GroupMetrics
     public const float BannerPreview = 150f;
 }
 
-// One group in the list: a group to open, or an invite waiting on you with its two answers beside it.
 internal sealed class GroupRowItem : ListingItem
 {
     public string GroupId = string.Empty;
@@ -122,7 +118,7 @@ internal sealed class GroupRowItem : ListingItem
     }
 }
 
-// One member. Read only for most; for an admin the role ladder, the storage slice and the escalations.
+// read only for most, admins get the role ladder, storage slice and escalations
 internal sealed class GroupMemberItem : ListingItem
 {
     public string UserId = string.Empty;
@@ -150,7 +146,6 @@ internal sealed class GroupMemberItem : ListingItem
     }
 }
 
-// A person with a note and up to two answers: a join request, an invite out, a ban.
 internal sealed class GroupPersonItem : ListingItem
 {
     public string UserId = string.Empty;
@@ -171,8 +166,8 @@ internal sealed class GroupPersonItem : ListingItem
     }
 }
 
-// An event. Host opens the Worlds create form filled in and hosts nothing on its own; Live is lit when the
-// session browser is actually listing a session for this group under this event's name.
+// Host opens the Worlds create form prefilled and hosts nothing itself
+// Live lights when the session browser lists a session for this group under the event's name
 internal sealed class GroupEventItem : ListingItem
 {
     public string EventId = string.Empty;
@@ -191,7 +186,7 @@ internal sealed class GroupEventItem : ListingItem
     }
 }
 
-// An announcement: who and when over the whole text, wrapped. Its height is worked out from the pane's width.
+// height is computed from the pane width
 internal sealed class GroupPostItem : ListingItem
 {
     public string PostId = string.Empty;
@@ -206,8 +201,7 @@ internal sealed class GroupPostItem : ListingItem
     }
 }
 
-// One card of typed values, a label over each, on one or two lines, with the pill that sends them. The row
-// is pooled, so typing writes through the cell to the screen's buffer, never to the row.
+// row is pooled so typing writes through the cell to the screens buffer, never to the row
 internal sealed class GroupFormItem : ListingItem
 {
     internal sealed class Cell
@@ -225,10 +219,9 @@ internal sealed class GroupFormItem : ListingItem
     public bool Multiline;
     public string PillLabel = string.Empty;
     public GroupAction Pill;
-    // Enter in any of the cells.
+    // fired by Enter in any cell
     public Action? Submit;
 
-    // One line of fields with no labels over them: a composer whose section header already says what it is.
     public bool Compact
     {
         get
@@ -277,7 +270,6 @@ internal sealed class GroupFormItem : ListingItem
     }
 }
 
-// One of a few: who may join.
 internal sealed class GroupSegmentItem : ListingItem
 {
     public string[] Options = Array.Empty<string>();
@@ -326,8 +318,6 @@ internal sealed class GroupActionsItem : ListingItem
     }
 }
 
-// The group's icon or its banner on the Admin page: what it is now, or what was just picked, and the two ways
-// to change it.
 internal sealed class GroupPictureItem : ListingItem
 {
     public bool Banner;

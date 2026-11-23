@@ -7,30 +7,26 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Spawn the in-world avatar creator in front of you, in the FOCUSED world. Toggles: a second press
-// removes the one that is already up.
 [ComponentCategory("Hidden")]
 public sealed class AvatarStudioWidgetPreset : ActionWidgetPreset
 {
-    protected override string Title => "Avatar Studio";
+    protected override string Title => WidgetLocale.AvatarStudio.Resolve();
     protected override string? Icon => "avatar";
     protected override color IconTint => DashTheme.IconBlue;
 
-    // The second press throws away the studio and the work in it.
+    // second press destroys the studio and the work in it, so act on release
     protected override bool CardActsOnRelease => true;
 
-    // The studio opens with or without a model in the world: finding the model is what it is for.
-    // The only thing that can stop it is a world that refuses spawning at all, and that says so.
     protected override string? Unavailable
     {
         get
         {
             var world = FocusedWorld;
             if (world?.RootSlot == null)
-                return "No world";
+                return WidgetLocale.NoWorld.Resolve();
             if (!world.AllowsItemSpawning
                 || world.DataModelPermissions?.AllowsDomain(world.LocalUser, DataModelPermissionDomain.Spawn) == false)
-                return "Spawning off here";
+                return WidgetLocale.SpawningOff.Resolve();
             return null;
         }
     }
@@ -53,7 +49,7 @@ public sealed class AvatarStudioWidgetPreset : ActionWidgetPreset
         var userRoot = world.LocalUser?.Root;
         if (userRoot?.HeadSlot != null)
         {
-            // -Z (Backward) is the view direction in our head convention; +Z is behind the user.
+            // -Z aka Backward is the view direction in our head convention, +Z is behind you, dont ask
             position = userRoot.HeadPosition + userRoot.HeadRotation * (float3.Backward * 1.25f);
             rotation = userRoot.HeadRotation;
         }

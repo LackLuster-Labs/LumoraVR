@@ -9,14 +9,10 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Seated mode on the desk. Playing in a chair, on lifts you so your avatar stands at your full height. Turning
-// it on measures where the headset is, so off and on again measures again, and the line under the title says
-// so along with how far it lifts. On a screen there is nothing to measure: it says it is for a headset and a
-// press cannot turn it on. -xlinka
 [ComponentCategory("Hidden")]
 public sealed class SeatedModeWidgetPreset : ToggleWidgetPreset
 {
-    // Two lines, the title and what it is doing.
+    // two lines, title and state
     public const float CardHeight = 54f;
 
     protected override string Title => "Widget.SeatedMode.Title".AsLocale("Seated mode").Resolve();
@@ -24,7 +20,7 @@ public sealed class SeatedModeWidgetPreset : ToggleWidgetPreset
     protected override color IconTint => DashTheme.Positive;
     protected override bool StateLine => true;
 
-    // Whatever changes the line with the switch where it is: a headset coming or going, the lift, the units.
+    // anything that changes the state line without the value moving, headset on/off, the lift, the units
     protected override int StateRevision
         => (SeatedMode.InHeadset ? 1 : 0)
            | (EngineSettings.ImperialUnits ? 2 : 0)

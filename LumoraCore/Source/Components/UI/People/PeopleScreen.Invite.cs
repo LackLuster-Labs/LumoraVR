@@ -10,7 +10,7 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// INVITES: sending one from a friend's profile, and the card one makes in the chat.
+// INVITES
 public sealed partial class PeopleScreen
 {
     private const double InviteStateSeconds = 30.0;
@@ -24,7 +24,7 @@ public sealed partial class PeopleScreen
     private string _inviteRightKey = string.Empty;
     private bool _inviting;
 
-    // The world a friend can be invited to from here: the focused one, when this account may invite there.
+    // the focused world, when this account may invite there
     private static World? InviteWorld(out InviteRight right)
     {
         var world = Engine.Current?.WorldManager?.FocusedWorld;
@@ -48,8 +48,6 @@ public sealed partial class PeopleScreen
         return name.Length > InviteNameMax ? name.Substring(0, InviteNameMax - 1).TrimEnd() + "…" : name;
     }
 
-    // What the header's Invite pill hangs on, looked at twice a second: focus moving, the level or a role
-    // changing, the person on show arriving in that world or leaving it.
     private string InviteKey()
     {
         var world = InviteWorld(out var right);
@@ -106,7 +104,6 @@ public sealed partial class PeopleScreen
                 {
                     _paneNotice = InviteLocale.SentTo(name).Resolve();
                     _paneError = null;
-                    // the card is the proof it went; their chat is where it sits
                     if (string.Equals(person, _personId, StringComparison.Ordinal) && _tab == PersonTab.Profile)
                         SwitchTab(PersonTab.Chat);
                 }
@@ -178,7 +175,7 @@ public sealed partial class PeopleScreen
         return null;
     }
 
-    // Whether the sessions the open chat's invites name still run, newest first, at most the service's twenty.
+    // checks whether the open chat's invited sessions still run, newest first, capped at the service's twenty
     private async void RefreshInviteStates()
     {
         var social = Social;
@@ -219,7 +216,7 @@ public sealed partial class PeopleScreen
                         moved = true;
                     }
                 }
-                // the cards carry their state, so they are made again rather than rebound
+                // cards carry state so rebuilt, never rebound
                 if (moved && string.Equals(person, _chatFor, StringComparison.Ordinal) && _tab == PersonTab.Chat)
                     _paneDirty = true;
             });
@@ -246,9 +243,8 @@ public sealed partial class PeopleScreen
         }
     }
 
-    // Focus it when it is open here; else the directory's listing, as any join from a friend's profile goes; else
-    // the addresses the invite carries, which is how an account the directory would not show the session to
-    // gets there.
+    // focus it if open here, else join via the directory listing like a profile join
+    // else the invite's addresses, for accounts the directory won't show the session to
     private void JoinInvite(PeopleInviteMessageItem card)
     {
         var invite = card.Message.Invite;

@@ -14,10 +14,9 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// THE PERSON PANE: the header that says who, the things to do with them, and the body under it.
 public sealed partial class PeopleScreen
 {
-    private const int TagCount = 4;
+    private const int TagCount = 5;
     private const float TagHeight = 18f;
     private const float MoreWidth = 34f;
     private const float SwitchWidth = PeopleMetrics.SwitchSegment * 2f + 4f;
@@ -87,8 +86,7 @@ public sealed partial class PeopleScreen
         BuildEmptyPane(pane);
     }
 
-    // The header as fixed parts placed once; BindHeader moves and fills them. The face, the back button and
-    // the action row sit on their own chunks so they always draw over the banner's picture.
+    // face, back button and action row on separate chunks so they always draw over the banner picture
     private void BuildPersonHeader(Slot pane)
     {
         var header = SettingsUI.Fill(pane, "PersonHeader");
@@ -113,9 +111,9 @@ public sealed partial class PeopleScreen
         _name = SettingsUI.Label(header, "Name", _fonts.Strong, DashTheme.FontTitle, DashTheme.Text, TextHorizontalAlignment.Left,
             new float2(0f, 1f), new float2(1f, 1f), new float2(PeopleMetrics.NameLeft, -104f), new float2(-150f, -80f), shrinkToFit: true);
         _nameRect = SettingsUI.Rect(_name.Slot);
-        // rich for the pronouns after the name; PeopleFormat.NameWithPronouns escapes both
+        // rich for the pronouns after the name, PeopleFormat.NameWithPronouns escapes both
         _name.RichText.Value = true;
-        // From the chat, the face and the name lead back to the profile.
+        // from the chat, the face and name link back to the profile
         _headerLink = ProfileLink.On(_name);
         _headerLink.Add(_faceHost);
         for (int i = 0; i < TagCount; i++)
@@ -134,7 +132,8 @@ public sealed partial class PeopleScreen
         _statusRect = SettingsUI.Rect(_statusText.Slot);
 
         _noteHost = SettingsUI.Child(header, "Note", new float2(0f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
-        _note = DashTextField.Attach(_noteHost, _fonts.Body, DashTheme.FontSmall, PeopleLocale.NoteHint.Resolve(), SocialLimits.NoteMax);
+        _note = DashTextField.Attach(_noteHost, _fonts.Body, DashTheme.FontSmall, string.Empty, SocialLimits.NoteMax);
+        LocaleTextRegistry.Bind(_note.Placeholder, PeopleLocale.NoteHint);
         _note.SubmitOnBlur.Value = true;
         _note.EditingFinished += (_, text) => CommitNote(text);
 
@@ -191,11 +190,11 @@ public sealed partial class PeopleScreen
         image.Tint.Value = DashTheme.Accent;
         var title = SettingsUI.Label(column, "Title", _fonts.Medium, DashTheme.FontHeading, DashTheme.Text, TextHorizontalAlignment.Center,
             new float2(0f, 1f), new float2(1f, 1f), new float2(0f, -96f), new float2(0f, -68f), shrinkToFit: true);
-        title.Content.Value = PeopleLocale.PickSomeone.Resolve();
+        LocaleTextRegistry.Bind(title, PeopleLocale.PickSomeone);
         var hint = SettingsUI.Label(column, "Hint", _fonts.Body, DashTheme.FontSmall, DashTheme.TextMuted, TextHorizontalAlignment.Center,
             new float2(0f, 1f), new float2(1f, 1f), new float2(0f, -140f), new float2(0f, -100f));
         hint.WordWrap.Value = true;
-        hint.Content.Value = PeopleLocale.PickSomeoneHint.Resolve();
+        LocaleTextRegistry.Bind(hint, PeopleLocale.PickSomeoneHint);
     }
 
     private void RebuildHeaders()
@@ -206,7 +205,6 @@ public sealed partial class PeopleScreen
         _headerDirty = true;
     }
 
-    // A glyph on a plate that lights under the pointer.
     private void IconButton(Slot cell, string icon, in color rest, Action onClick)
     {
         var plate = SettingsUI.Panel(cell, rest, color.Transparent, DashTheme.RadiusControl);
@@ -229,8 +227,6 @@ public sealed partial class PeopleScreen
 
     // WHO IS ON SHOW
 
-    // The profile when it has come back, otherwise the best the live lists know, so a press shows a name and
-    // a face at once and fills in the rest when the answer lands.
     private ProfileInfo? Shown()
     {
         if (_personId.Length == 0)
@@ -279,7 +275,7 @@ public sealed partial class PeopleScreen
 
     private string ShownName() => Shown()?.Username is { Length: > 0 } name ? name : "...";
 
-    // A friend's presence from the live list (it moves with the hub); a profile's copy otherwise.
+    // friend presence from the live hub-updated list, else the profile's copy
     private PresenceInfo? LivePresence(string userId)
     {
         var friend = Social?.FindFriend(userId);
@@ -572,9 +568,8 @@ public sealed partial class PeopleScreen
         string relation = RelationOf(_personId, shown?.Relation);
         bool self = relation == SocialRelations.Self;
         var presence = self ? null : LivePresence(_personId);
-        string? mode = self ? (shown?.StatusMode ?? StatusModes.Online) : presence?.Mode ?? (relation == SocialRelations.Friend ? StatusModes.Offline : null);
+        string? mode = self ? (Social?.OwnStatusMode ?? shown?.StatusMode ?? StatusModes.Online) : presence?.Mode ?? (relation == SocialRelations.Friend ? StatusModes.Offline : null);
 
-        // The header is where an animated picture plays: the owner holds a supporter tier now.
         bool animate = shown?.AnimatedPictures == true;
         _banner!.Bind(_pictures, shown?.BannerHash, tint, animate);
         _face!.Bind(_pictures, shown?.AvatarHash, name, tint, mode, animate);
@@ -595,19 +590,19 @@ public sealed partial class PeopleScreen
         int tag = 0;
         if (shown != null)
         {
-            // first: before anything else about them, whether there is a person behind the account
             if (AccountKinds.IsBot(shown.AccountKind))
                 x += _tags[tag++].Place(PeopleLocale.ChipBot.Resolve(), PeopleFormat.BotTint, x, 108f, TagHeight) + 6f;
             if (shown.IsStaff)
                 x += _tags[tag++].Place(PeopleLocale.ChipStaff.Resolve(), DashTheme.Accent, x, 108f, TagHeight) + 6f;
             if (shown.IsModerator)
                 x += _tags[tag++].Place(PeopleLocale.ChipModerator.Resolve(), DashTheme.Positive, x, 108f, TagHeight) + 6f;
+            if (shown.AgeVerified)
+                x += _tags[tag++].Place(PeopleLocale.ChipAdult.Resolve(), DashTheme.Warning, x, 108f, TagHeight) + 6f;
             if (!string.IsNullOrEmpty(shown.SupporterTier) && tag < TagCount)
                 x += _tags[tag++].Place(shown.SupporterTier!, PeopleFormat.ParseColor(shown.SupporterColor, DashTheme.Warning), x, 108f, TagHeight) + 6f;
         }
         for (int i = tag; i < TagCount; i++)
             _tags[i].Place(string.Empty, DashTheme.Field, 0f, 0f, 0f);
-        // The languages ride the end of the chip row: two letters each, so they fit where a chip would.
         string languages = PeopleFormat.LanguageCodes(shown?.Languages ?? (IReadOnlyList<string>)Array.Empty<string>());
         ListingStyle.SetText(_languagesText!, languages);
         PeopleShow.Set(_languagesText!.Slot, languages.Length > 0);
@@ -647,7 +642,7 @@ public sealed partial class PeopleScreen
         float paneWidth = SettingsUI.Rect(_personPane!).LocalComputeRect.width;
         bool showSwitch = !self && _tab != PersonTab.Edit;
         RebuildActions(relation, presence, self);
-        // The switch rides the end of the action row when the row has room for it, else gets a row of its own.
+        // switch goes at the end of the action row when it fits, else on its own row
         float room = paneWidth - PeopleMetrics.FaceLeft - 14f;
         bool inline = showSwitch && _actionsWidth + SwitchWidth + MoreWidth + 2f * PeopleMetrics.PillGap <= room;
         SettingsUI.SetOffsets(SettingsUI.Rect(_actions!), new float2(PeopleMetrics.FaceLeft, -(y + PeopleMetrics.ActionHeight)), new float2(-14f, -y));
@@ -683,12 +678,11 @@ public sealed partial class PeopleScreen
         _headerHeight = y + 12f;
     }
 
-    // While they type the line says so in place of where they are; it goes back when the dots do.
     private static string TypingLine(string? mode)
     {
         string label = PeopleFormat.IsOnline(mode) ? PeopleFormat.StatusLabel(mode) : string.Empty;
         string typing = PeopleLocale.ChatTyping.Resolve();
-        return label.Length > 0 ? label + "  ·  " + typing : typing;
+        return label.Length > 0 ? PeopleLocale.StatusPair(label, typing).Resolve() : typing;
     }
 
     private static string StatusLine(ProfileInfo? shown, string relation, PresenceInfo? presence, string? mode)
@@ -698,18 +692,20 @@ public sealed partial class PeopleScreen
         string label = mode != null ? PeopleFormat.StatusLabel(mode) : string.Empty;
         string text = shown.StatusText ?? string.Empty;
         if (relation == SocialRelations.Self)
-            return text.Length > 0 ? label + "  ·  " + text : label;
+            return text.Length > 0 ? PeopleLocale.StatusPair(label, text).Resolve() : label;
         if (relation != SocialRelations.Friend)
             return text;
         if (presence != null && !presence.IsOnline)
             return PeopleFormat.WhereLine(presence);
         if (presence != null && PeopleFormat.InWorld(presence))
-            label += "  ·  " + PeopleFormat.WhereLine(presence);
-        return text.Length > 0 ? label + "  ·  " + text : label;
+        {
+            string where = PeopleFormat.WhereLine(presence);
+            return text.Length > 0 ? PeopleLocale.StatusTriple(label, where, text).Resolve() : PeopleLocale.StatusPair(label, where).Resolve();
+        }
+        return text.Length > 0 ? PeopleLocale.StatusPair(label, text).Resolve() : label;
     }
 
-    // The things to do with this person, rebuilt only when what they are changes. Built with closures:
-    // the header is never pooled, so a pill belongs to exactly one meaning for its whole life.
+    // closures are safe here, the header is never pooled
     private void RebuildActions(string relation, PresenceInfo? presence, bool self)
     {
         var strip = _actions;
@@ -736,7 +732,6 @@ public sealed partial class PeopleScreen
             chip.Button.Clicked += (_, _) => onClick();
             x += width + PeopleMetrics.PillGap;
         }
-        // Where you stand, said in colour on a plate with no edge, so it never reads as one more button.
         void State(string slotName, LocaleText label, color tint)
         {
             string text = label.Resolve();
@@ -889,9 +884,16 @@ public sealed partial class PeopleScreen
             _bodyItems.AddRoot(links);
         }
 
+        // TODO - xlinka: verify button goes here once there's an age verification provider
+        if (self)
+        {
+            _bodyItems.AddRoot(new ListingHeader("h.age", PeopleLocale.SectionAge));
+            _bodyItems.AddRoot(new PeopleNoteItem("age", shown.AgeVerified ? PeopleLocale.AgeOn : PeopleLocale.AgeUnavailable));
+        }
+
         if (shown.Badges.Count > 0)
         {
-            _bodyItems.AddRoot(new ListingHeader("h.badges", PeopleLocale.SectionBadges.Resolve() + "  " + shown.Badges.Count));
+            _bodyItems.AddRoot(new ListingHeader("h.badges", PeopleLocale.SectionCount(PeopleLocale.SectionBadges, shown.Badges.Count)));
             for (int i = 0; i < shown.Badges.Count; i++)
             {
                 var badge = shown.Badges[i];
@@ -907,7 +909,7 @@ public sealed partial class PeopleScreen
 
         if (shown.Groups.Count > 0)
         {
-            _bodyItems.AddRoot(new ListingHeader("h.groups", PeopleLocale.SectionGroups.Resolve() + "  " + shown.Groups.Count));
+            _bodyItems.AddRoot(new ListingHeader("h.groups", PeopleLocale.SectionCount(PeopleLocale.SectionGroups, shown.Groups.Count)));
             for (int pass = 0; pass < 2; pass++)
             {
                 for (int i = 0; i < shown.Groups.Count; i++)
@@ -993,7 +995,7 @@ public sealed partial class PeopleScreen
         return item;
     }
 
-    // A steady tint per world name, so the same world keeps its colour from one profile to the next.
+    // stable tint per world name, same world same colour across profiles
     internal static color WorldTint(string name)
     {
         uint hash = 2166136261;
@@ -1023,7 +1025,7 @@ public sealed partial class PeopleScreen
         }
         if (incoming.Count > 0)
         {
-            _bodyItems.AddRoot(new ListingHeader("h.in", PeopleLocale.RequestsIncoming.Resolve() + "  " + incoming.Count));
+            _bodyItems.AddRoot(new ListingHeader("h.in", PeopleLocale.SectionCount(PeopleLocale.RequestsIncoming, incoming.Count)));
             foreach (var request in incoming)
             {
                 _bodyItems.AddRoot(new PeopleAnswerItem("in." + request.Id)
@@ -1046,7 +1048,7 @@ public sealed partial class PeopleScreen
         }
         if (outgoing.Count > 0)
         {
-            _bodyItems.AddRoot(new ListingHeader("h.out", PeopleLocale.RequestsOutgoing.Resolve() + "  " + outgoing.Count));
+            _bodyItems.AddRoot(new ListingHeader("h.out", PeopleLocale.SectionCount(PeopleLocale.RequestsOutgoing, outgoing.Count)));
             foreach (var request in outgoing)
             {
                 _bodyItems.AddRoot(new PeopleAnswerItem("out." + request.Id)
@@ -1092,8 +1094,6 @@ public sealed partial class PeopleScreen
         }
     }
 
-    // A bio's link goes out through the question every link in the game asks: the whole address, the host in
-    // the form it really resolves, and nothing opens until the person says Open.
     private void OpenBioLink(Uri uri)
     {
         if (!Uri.TryCreate(BioMarkdown.Display(uri), UriKind.Absolute, out var address))
@@ -1101,9 +1101,8 @@ public sealed partial class PeopleScreen
         Lumora.Core.Components.Utility.WebLink.AskToOpen(address, PeopleLocale.LinkReason(ShownName()).Resolve());
     }
 
-    // Lines a block of text wraps to at a width, from characters per line: a word longer than a line still
-    // gets one, a newline always starts one. Generous on purpose, because a row a line too tall is padding
-    // and a row a line too short cuts the last line off.
+    // estimates wrapped lines from chars per line, an overlong word still gets a line and a newline always starts one
+    // generous on purpose, too tall is padding, too short cuts the last line off
     private static float ProseHeight(string text, float width, float size)
     {
         int perLine = System.Math.Max(8, (int)(width / (size * PeopleMetrics.GlyphWidth)));
@@ -1165,6 +1164,14 @@ public sealed partial class PeopleScreen
                     OpenMessageMenu(typed.Message);
                 else if (typed.Failed)
                     Retry(typed.Message.Id);
+                break;
+            case PeopleVoiceItem voice:
+                if (index == 2)
+                    OpenMessageMenu(voice.Message);
+                else if (index == 1)
+                    ToggleVoice(voice);
+                else if (voice.Failed)
+                    Retry(voice.Message.Id);
                 break;
             case PeopleActionsItem actions:
                 if (index >= 0 && index < actions.Buttons.Count)
@@ -1272,8 +1279,6 @@ public sealed partial class PeopleScreen
 
     // THE CALLS
 
-    // Run one call on the service, then let its answer and the lists it changed redraw the page. A refusal
-    // puts the service's own words at the top of the pane.
     private async void Run(Func<ISocialService, Task<ApiResponse>> call, Action? onSuccess = null)
     {
         var social = Social;
@@ -1359,66 +1364,7 @@ public sealed partial class PeopleScreen
     }
 
     private void JoinPerson()
-    {
-        var presence = LivePresence(_personId);
-        string? session = presence?.SessionId;
-        if (presence == null || !presence.Joinable || string.IsNullOrEmpty(session))
-            return;
-
-        var manager = Engine.Current?.WorldManager;
-        if (manager != null)
-        {
-            foreach (var world in manager.Worlds)
-            {
-                if (world != null && !world.IsDestroyed && string.Equals(world.SessionID.Value, session, StringComparison.Ordinal))
-                {
-                    manager.FocusWorld(world);
-                    return;
-                }
-            }
-        }
-
-        // Listed or not: a Friends session never rides the public list, so the browser asks the directory for
-        // it by id, which answers only a friend of its host. -xlinka
-        var browser = manager?.UserspaceWorld?.RootSlot?.GetComponent<SessionBrowser>();
-        if (browser == null)
-        {
-            JoinMissing();
-            return;
-        }
-        JoinFound(browser, session!);
-    }
-
-    private async void JoinFound(SessionBrowser browser, string session)
-    {
-        var world = World;
-        SessionListEntry? entry = null;
-        try
-        {
-            entry = await browser.FindSessionAsync(session);
-        }
-        catch (Exception ex)
-        {
-            Lumora.Core.Logging.Logger.Warn($"PeopleScreen: session lookup failed - {ex.Message}");
-        }
-        OnUi(world, () =>
-        {
-            var dash = _dashboard ?? Dashboard.Of(Slot);
-            if (entry == null || dash == null)
-            {
-                JoinMissing();
-                return;
-            }
-            foreach (var screen in dash.Screens)
-            {
-                if (screen is WorldsScreen worlds)
-                {
-                    worlds.JoinListedSession(entry);
-                    return;
-                }
-            }
-        });
-    }
+        => FriendJoin.Go(LivePresence(_personId), World, _dashboard ?? Dashboard.Of(Slot), JoinMissing);
 
     private void JoinMissing()
     {
@@ -1443,8 +1389,6 @@ public sealed partial class PeopleScreen
     }
 
     // THE "..." MENU
-    // What else there is to do with this person, in a list that says each one in words. The two that end
-    // something (block, remove) ask first.
     private void OpenMoreMenu()
     {
         var options = new List<(LocaleText Label, Action Act)>();

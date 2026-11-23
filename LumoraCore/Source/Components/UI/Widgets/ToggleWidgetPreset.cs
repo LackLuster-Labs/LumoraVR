@@ -9,32 +9,26 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// One-line switch card, drawn as a plain card rather than a card with a control on it: the title
-// carries the state and the fill carries it again, so the whole tile is one press with nothing small
-// to aim at in VR. The value is polled rather than cached, because these flags are also flipped from
-// Settings and from the toggle's own twin on a popped-out panel. -xlinka
 public abstract class ToggleWidgetPreset : HomeWidgetPreset
 {
     protected abstract string Title { get; }
 
     protected abstract bool Value { get; set; }
 
-    // Edit mode kills every click target inside a widget so drags reach the grid instead. The card
-    // that TURNS EDIT MODE OFF cannot follow that rule or there is no way back out of it. -xlinka
+    // edit mode kills every click target inside a widget so drags reach the grid. the card that TURNS EDIT MODE OFF
+    // has to stay live or there's no way out -xlinka
     protected virtual bool LiveInEditMode => false;
 
     protected virtual string? Icon => null;
     protected virtual color IconTint => DashTheme.Accent;
 
-    // A card whose state says more than On or Off keeps it on a line of its own under the title at any width.
-    // StateRevision changes whenever that line would read differently with the value unchanged.
+    // StateRevision must change when this line reads differently with the value unchanged
     protected virtual bool StateLine => false;
     protected virtual int StateRevision => 0;
 
     protected virtual string StateText(bool on) => StateFor(on);
 
-    // Under this width the card is a tile: the title on one line and the state under it, instead of
-    // "Title: State" squeezed onto one.
+    // under this width the card is a tile, title on one line and state under it instead of "Title: State" squeezed onto one
     private const float CompactWidth = 210f;
 
     private Text? _title;

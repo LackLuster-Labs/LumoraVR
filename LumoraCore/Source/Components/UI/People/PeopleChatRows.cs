@@ -10,20 +10,14 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// A chat's rows: the day, a message, a thing sent from an inventory, their dots while they type. Yours lean
-// right in the accent, theirs lean left on the plain card, so a glance down the column tells who said what
-// without a name on each. Holding a message, or pressing the "..." that comes up beside it under the pointer,
-// asks what to do with it.
-
 internal static class PeopleChatPaint
 {
     public static readonly color Mine = Mix(DashTheme.Surface, DashTheme.Accent, 0.3f);
     public static readonly color MineHover = Mix(DashTheme.Surface, DashTheme.Accent, 0.4f);
     public static readonly color Theirs = DashTheme.Surface;
-    // one of ours the service turned back: an edge, not a fill, so it reads as a note on the message
+    // one of ours the service turned back. an edge not a fill so it reads as a note on the message
     public static readonly color FailedEdge = DashTheme.Warning.WithAlpha(0.55f);
 
-    // their typing dots: one lit, the one it just left on its way down, the last at rest
     public static readonly color DotLit = DashTheme.TextDim;
     public static readonly color DotFading = Mix(DashTheme.TextMuted, DashTheme.TextDim, 0.45f);
     public static readonly color DotRest = DashTheme.TextMuted.WithAlpha(0.7f);
@@ -35,9 +29,8 @@ internal static class PeopleChatPaint
         => new color(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1f);
 }
 
-// The "..." beside one message. Drawn while the pointer is on the message or on it, but it takes a press
-// wherever it sits even while it is not drawn, so a beam on its way across from the bubble never finds it gone
-// half way. -xlinka
+// the "..." beside a message. drawn while hovering the message or it, but takes presses even when hidden so a beam
+// moving over from the bubble never loses it half way -xlinka
 internal sealed class PeopleMessageMore
 {
     public const float Size = 28f;
@@ -86,7 +79,6 @@ internal sealed class PeopleMessageMore
         return more;
     }
 
-    // Beside a block that leans right (ours) or left (theirs), top down from the top of the row.
     public void Place(bool mine, float inset, float blockWidth, float top, string tip)
     {
         float near = inset + blockWidth + Gap;
@@ -164,10 +156,6 @@ internal sealed class PeopleDayTemplate : ListingRowTemplate
     }
 }
 
-// One typed message. Rich text is off: what somebody typed is shown as typed, a tag and all. One of ours the
-// service turned back carries the warning colour on its edge and its status, and a short press on the bubble
-// sends it again; a short press on any other bubble does nothing. A held press on any of them, or its "...",
-// asks what to do with it.
 internal sealed class PeopleMessageTemplate : ListingRowTemplate
 {
     private const float Inset = 6f;
@@ -206,9 +194,8 @@ internal sealed class PeopleMessageTemplate : ListingRowTemplate
             TextHorizontalAlignment.Right, float2.Zero, new float2(1f, 0f),
             new float2(PeopleMetrics.BubblePadX, PeopleMetrics.BubblePadY - 2f),
             new float2(-PeopleMetrics.BubblePadX, PeopleMetrics.BubblePadY - 2f + PeopleMetrics.BubbleMetaHeight));
-        // after the panel: a button takes an Image on its own slot over as its colour, and this paint is ours
+        // after the panel, a button takes over an Image on its own slot as its colour and this paint is ours
         var button = bubble.AttachComponent<Button>();
-        // a hold has to be told from a press, so a press acts as it lets go
         button.ActOnRelease.Value = true;
         var more = PeopleMessageMore.Build(row, _moreIcon, button);
         var messageRow = new MessageRow { Bubble = SettingsUI.Rect(bubble), Panel = panel, Text = text, Meta = meta, Button = button, More = more };
@@ -270,7 +257,6 @@ internal sealed class PeopleMessageTemplate : ListingRowTemplate
             Paint();
         }
 
-        // only one that a press sends again lights under the pointer; the rest bring up their "..." instead
         private void Paint()
             => SettingsUI.SetPaint(Panel,
                 _mine ? (_hovered && _failed ? PeopleChatPaint.MineHover : PeopleChatPaint.Mine) : PeopleChatPaint.Theirs,
@@ -278,9 +264,6 @@ internal sealed class PeopleMessageTemplate : ListingRowTemplate
     }
 }
 
-// Something sent from an inventory: its picture, its name, what it is, and Spawn while it can still be had.
-// One of ours that did not go through swaps Spawn for Retry. Held anywhere off its pills, or through its "...",
-// it asks what to do with it like a typed one.
 internal sealed class PeopleItemMessageTemplate : ListingRowTemplate
 {
     private const float Inset = 6f;
@@ -296,7 +279,7 @@ internal sealed class PeopleItemMessageTemplate : ListingRowTemplate
     private readonly IAssetProvider<TextureAsset>? _moreIcon;
     private readonly Func<string, IAssetProvider<TextureAsset>?>? _icons;
 
-    // icons: a bundled icon by name, for the kind of a thing sent without a picture
+    // icons = a bundled icon by name, for the kind of thing sent without a picture
     public PeopleItemMessageTemplate(SettingsFonts fonts, PeopleRelay relay, PeoplePictureCache pictures, IAssetProvider<TextureAsset>? moreIcon,
         Func<string, IAssetProvider<TextureAsset>?>? icons = null)
     {
@@ -316,7 +299,7 @@ internal sealed class PeopleItemMessageTemplate : ListingRowTemplate
         var card = SettingsUI.Child(row, "Card", float2.Zero, new float2(0f, 1f), new float2(Inset, 0f),
             new float2(Inset + PeopleMetrics.ItemCardWidth, 0f));
         var panel = SettingsUI.Panel(card, PeopleChatPaint.Theirs, DashTheme.Outline, DashTheme.RadiusCard);
-        // under the pills, which are built after it and so take their own presses; this one only holds
+        // pills are built after this so presses on a pill stay on the pill, this only holds
         var hold = card.AttachComponent<Button>();
         hold.ActOnRelease.Value = true;
         var thumbHost = SettingsUI.Child(card, "Thumb", new float2(0f, 1f), new float2(0f, 1f),
@@ -393,7 +376,7 @@ internal sealed class PeopleItemMessageTemplate : ListingRowTemplate
                 : message.Expired ? PeopleLocale.Expired.Resolve()
                 : message.IsWorld ? PeopleLocale.Open.Resolve() : PeopleLocale.Spawn.Resolve();
             GroupBand.PaintAction(Spawn, label, live, false, live);
-            // yours already, or gone: nothing to keep
+            // yours already or gone, nothing to keep
             bool keepable = !message.Mine && !message.Expired;
             PeopleShow.Set(Keep.Slot, keepable);
             if (keepable)
@@ -404,9 +387,6 @@ internal sealed class PeopleItemMessageTemplate : ListingRowTemplate
     }
 }
 
-// Their dots, on their side at the foot of the chat while their pings keep coming. A light steps along the
-// three off the world clock a few times a second; each step is a tint or two on a row that is its own chunk,
-// so nothing else in the chat re-meshes for it, and nothing moves at all while nobody types. -xlinka
 internal sealed class PeopleTypingTemplate : ListingRowTemplate
 {
     private const float Inset = 6f;
@@ -439,7 +419,7 @@ internal sealed class PeopleTypingTemplate : ListingRowTemplate
         return typing;
     }
 
-    // step counts up with the clock: four beats a round, one per dot and a rest with the last on its way down
+    // step counts up with the clock, four beats a round, one per dot and a rest with the last on its way down
     public void Animate(long step)
     {
         if (step == _step)

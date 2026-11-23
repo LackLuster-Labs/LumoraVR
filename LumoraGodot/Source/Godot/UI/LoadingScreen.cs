@@ -5,12 +5,11 @@ using Godot;
 using System;
 using Lumora.Core;
 using Lumora.Core.Components.UI;
+using Lumora.Core.Localization;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot.UI;
 
-// The desktop boot scene and its headset twin share actual initialization progress. The background
-// is opaque from the first frame; only the content enters, then both views fade when boot is ready.
 public partial class LoadingScreen : Control
 {
 	private Label _statusLabel = null!;
@@ -28,7 +27,7 @@ public partial class LoadingScreen : Control
 
 	private float _targetProgress;
 	private float _currentProgress;
-	private string _status = PhaseMessages.EngineCoreInit;
+	private LocaleText _status = PhaseMessages.EngineCoreInit;
 	private double _clock;
 	private bool _dismissing;
 	private bool _failed;
@@ -49,9 +48,8 @@ public partial class LoadingScreen : Control
 		_activity = GetNode<Panel>("%Activity");
 		_activityStyle = (StyleBoxFlat)_activity.GetThemeStylebox("panel");
 
-		GetNode<Label>("%VersionLabel").Text = BuildInfo.Version == "0.0.0-dev"
-			? "Development build" : $"v{BuildInfo.Version}";
-		_statusLabel.Text = _status;
+		ShowWords();
+		LocaleManager.Changed += OnLocaleChanged;
 		ApplyTheme();
 		UpdateProgressDisplay();
 		Resized += ApplyLayout;
@@ -62,7 +60,7 @@ public partial class LoadingScreen : Control
 		_entrance.TweenProperty(_content, "modulate:a", 1f, 0.45);
 	}
 
-	// DashTheme stores linear colors for the engine's UI meshes. Godot Controls take sRGB colors.
+	// DashTheme stores linear colors for our UI meshes, godot Controls take sRGB, of course
 	internal static Color ThemeColor(in Lumora.Core.Math.color value)
 	{
 		var srgb = DashTheme.MeshTint(value);
@@ -109,6 +107,7 @@ public partial class LoadingScreen : Control
 
 	public override void _Process(double delta)
 	{
+		using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("LoadingScreen");
 		_clock += delta;
 		if (_currentProgress < _targetProgress)
 		{
@@ -116,16 +115,12 @@ public partial class LoadingScreen : Control
 			UpdateProgressDisplay();
 		}
 
-		// Keep a stalled loading phase visibly alive without inventing additional progress.
+		// pulse a stalled phase so it looks alive without faking progress
 		bool complete = _currentProgress >= 100f || _failed;
 		_activity.Modulate = new Color(1f, 1f, 1f, complete ? 1f : 0.65f + 0.35f * MathF.Sin((float)_clock * 2.6f));
 		_logo.Scale = Vector2.One * (1f + 0.012f * MathF.Sin((float)_clock * 1.2f));
 	}
 
-	// Grows the headset twin. Called by the runner the moment the XR viewport is configured, which is
-	// mid-phase-2, so the twin is seeded with whatever the 2D screen already shows. Returns false and
-	// leaves the 2D screen alone when XR is not actually presenting; both may coexist (PCVR shows the
-	// Control on the monitor and the environment in the headset). -xlinka
 	public bool AttachVrEnvironment(Camera3D? xrCamera, Viewport? xrViewport)
 	{
 		if (_dismissing || IsQueuedForDeletion())
@@ -150,7 +145,7 @@ public partial class LoadingScreen : Control
 		{
 			_vrEnvironment = new VrLoadingEnvironment { Name = "VrLoadingEnvironment" };
 			_vrEnvironment.Bind(xrCamera, xrViewport);
-			_vrEnvironment.SetStatus(_status);
+			_vrEnvironment.SetStatus(_status.Resolve());
 			_vrEnvironment.SetProgress(_targetProgress);
 			_vrEnvironment.SnapProgress(_currentProgress);
 			AddChild(_vrEnvironment);
@@ -173,27 +168,49 @@ public partial class LoadingScreen : Control
 		_vrEnvironment?.SetProgress(_targetProgress);
 	}
 
-	public void SetStatus(string status)
+	public void SetStatus(string status) => SetStatus(LocaleText.Plain(status ?? string.Empty));
+
+	public void SetStatus(in LocaleText status)
 	{
 		if (_dismissing) return;
-		_status = status ?? string.Empty;
-		if (_statusLabel != null) _statusLabel.Text = _status;
-		_vrEnvironment?.SetStatus(_status);
+		_status = status;
+		string shown = _status.Resolve();
+		if (_statusLabel != null) _statusLabel.Text = shown;
+		_vrEnvironment?.SetStatus(shown);
 	}
 
-	public void SetPhase(int phaseNumber, int totalPhases, string phaseName)
+	private void ShowWords()
+	{
+		GetNode<Label>("%VersionLabel").Text = BuildInfo.Version == "0.0.0-dev"
+			? DevelopmentBuild.Resolve() : $"v{BuildInfo.Version}";
+		GetNode<Label>("%EngineLabel").Text = PoweredBy.Resolve();
+		string shown = _status.Resolve();
+		_statusLabel.Text = shown;
+		_vrEnvironment?.SetStatus(shown);
+	}
+
+	// the stored language lands mid boot and Changed can fire off the main thread
+	private void OnLocaleChanged() => Callable.From(() =>
+	{
+		if (IsInstanceValid(this) && !_dismissing && IsInsideTree())
+			ShowWords();
+	}).CallDeferred();
+
+	public void SetPhase(int phaseNumber, int totalPhases, in LocaleText phaseName)
 	{
 		if (_dismissing || _failed) return;
 		if (totalPhases > 0)
 		{
 			int phase = Math.Clamp(phaseNumber, 1, totalPhases);
-			// A phase is just starting here; do not report its work as already complete.
+			// phase is just starting, don't report its work as done
 			SetProgress((phase - 1f) / totalPhases * 100f);
 		}
 		SetStatus(phaseName);
 	}
 
-	public void ShowError(string message)
+	public void ShowError(string message) => ShowError(LocaleText.Plain(message ?? string.Empty));
+
+	public void ShowError(in LocaleText message)
 	{
 		if (_dismissing) return;
 		SetStatus(message);
@@ -204,10 +221,10 @@ public partial class LoadingScreen : Control
 			_activityStyle.BgColor = ThemeColor(DashTheme.Negative);
 			((StyleBoxFlat)_progressBar.GetThemeStylebox("fill")).BgColor = ThemeColor(DashTheme.Negative);
 		}
-		_vrEnvironment?.ShowError(message);
+		_vrEnvironment?.ShowError(message.Resolve());
 	}
 
-	// Idempotent: callbacks arriving during the transition cannot restart it or touch freed UI.
+	// idempotent so callbacks during the transition cant restart it or touch freed UI
 	public void Dismiss()
 	{
 		if (_dismissing || IsQueuedForDeletion()) return;
@@ -243,6 +260,7 @@ public partial class LoadingScreen : Control
 
 	public override void _ExitTree()
 	{
+		LocaleManager.Changed -= OnLocaleChanged;
 		Resized -= ApplyLayout;
 		_entrance?.Kill();
 		_exit?.Kill();
@@ -252,21 +270,20 @@ public partial class LoadingScreen : Control
 
 	public static class PhaseMessages
 	{
-		public const string EnvironmentSetup = "Preparing your space…";
-		public const string XRDetection = "Checking your headset…";
-		public const string HeadOutputCreation = "Preparing your view…";
-		public const string EngineCoreInit = "Starting Lumora…";
-		public const string SystemIntegration = "Connecting your devices…";
-		public const string UserspaceSetup = "Getting things ready…";
-		public const string Ready = "Welcome to Lumora";
-		public const string ConnectingToWorld = "Connecting to world…";
-		public const string WaitingForJoinGrant = "Requesting access…";
-		public const string DownloadingWorldState = "Downloading world data…";
-		public const string InitializingWorld = "Opening world…";
-		public const string WorldReady = "World ready";
+		public static readonly LocaleText EnvironmentSetup = "Startup.Phase.Space".AsLocale("Preparing your space…");
+		public static readonly LocaleText XRDetection = "Startup.Phase.Headset".AsLocale("Checking your headset…");
+		public static readonly LocaleText HeadOutputCreation = "Startup.Phase.View".AsLocale("Preparing your view…");
+		public static readonly LocaleText EngineCoreInit = "Startup.Phase.Engine".AsLocale("Starting Lumora…");
+		public static readonly LocaleText SystemIntegration = "Startup.Phase.Devices".AsLocale("Connecting your devices…");
+		public static readonly LocaleText UserspaceSetup = "Startup.Phase.Userspace".AsLocale("Getting things ready…");
+		public static readonly LocaleText Ready = "Startup.Phase.Ready".AsLocale("Welcome to Lumora");
+		public static readonly LocaleText Failed = "Startup.Failed".AsLocale("Startup could not finish. Please restart Lumora.");
 	}
 
-	private static readonly string[] DefaultMessages =
+	private static readonly LocaleText DevelopmentBuild = "Startup.DevelopmentBuild".AsLocale("Development build");
+	private static readonly LocaleText PoweredBy = "Startup.PoweredBy".AsLocale("Powered by LumoraCore");
+
+	private static readonly LocaleText[] DefaultMessages =
 	{
 		PhaseMessages.EnvironmentSetup, PhaseMessages.XRDetection, PhaseMessages.HeadOutputCreation,
 		PhaseMessages.EngineCoreInit, PhaseMessages.SystemIntegration, PhaseMessages.UserspaceSetup,
@@ -277,7 +294,7 @@ public partial class LoadingScreen : Control
 	{
 		if (_dismissing || _failed) return;
 		phaseIndex = Math.Clamp(phaseIndex, 0, DefaultMessages.Length - 1);
-		string message = string.IsNullOrWhiteSpace(customMessage) ? DefaultMessages[phaseIndex] : customMessage;
+		LocaleText message = string.IsNullOrWhiteSpace(customMessage) ? DefaultMessages[phaseIndex] : LocaleText.Plain(customMessage);
 		if (phaseIndex == DefaultMessages.Length - 1)
 		{
 			SetProgress(100f);

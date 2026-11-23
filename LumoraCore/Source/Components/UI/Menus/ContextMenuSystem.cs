@@ -1,0 +1,2684 @@
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Helio.UI;
+using Lumora.Core.Audio;
+using Lumora.Core.Components.Assets;
+using Lumora.Core.Components.Touch;
+using Lumora.Core.Math;
+using LumoraLogger = Lumora.Core.Logging.Logger;
+
+namespace Lumora.Core.Components.UI;
+
+// mint all slots in the owners byte, creating under own root passes on structure, destroying needs id ownership
+// a ring minted in another byte cant come down and the rings stack, lovely -xlinka
+[ComponentCategory("UI/Context Menu")]
+public class ContextMenuSystem : Component
+{
+    // canvas units are mm at the menus scale, user scale in VR
+    private const float CanvasScale = 0.001f;
+    // hub names what's under the pointer, plates on a ring around it with no text outside, thin outer row for history
+    // and page turns
+    // every action keeps its own direction so a stick flick reaches each one -xlinka
+    private const float HubRadius = 48f;
+    private const float PlateSize = 50f;
+    private const float PlateCorner = 17f;
+    private const float PlateHitSize = 56f;
+    private const float PlateHitCorner = 24f;
+    private const float PlateReach = 30f;
+    private const float PlateGap = 3f;
+    private const float IconSize = 24f;
+    // ring grows only when plates need room, up to RingMax. past that the page splits into windows
+    private const float RingMin = HubRadius + 8f + PlateReach;
+    private const float RingMax = 104f;
+    private const float OuterGap = 5f;
+    private const float OuterThickness = 18f;
+    private const float OuterLength = 48f;
+    // pointer can go this far past the outermost control before the menu closes
+    private const float EdgeMargin = 30f;
+    private const float EdgeMin = 150f;
+    private const float AnimationRate = 8f;
+    private const float OpeningScale = 0.92f;
+    private const float ClosingScale = 1.04f;
+    // plates stagger in over this fraction of the open animation
+    private const float Stagger = 0.35f;
+    private const float FocusArc = 28f;
+    // value dial, see ContextMenuDial. track round the hub filled from the lower left, handle at the value, tick
+    // every
+    // tenth outside
+    // pointer turns it anywhere past DialFollow out to the edge, inside that it rests
+    private const float DialTrackInner = 60f;
+    private const float DialTrackOuter = 80f;
+    private const float DialFillInset = 3f;
+    private const float DialHandle = 11f;
+    private const float DialTickInner = 84f;
+    private const float DialTickOuter = 88f;
+    private const float DialFollow = HubRadius + 6f;
+    private const float DialReach = 112f;
+    // track along a value plate's bottom edge
+    private const float ValueBar = 22f;
+    // pad for a two or four way item, see ContextMenuPad. square the dot gets dragged on while pressed, stays where
+    // released
+    // way names outside the edges, item name above, value below, then a back disc where the dial has its hub -xlinka
+    private const float PadHalf = 62f;
+    private const float PadCorner = 14f;
+    // middle to the dot at either end of an axis
+    private const float PadTravel = 50f;
+    private const float PadDot = 8f;
+    // presses this far off the frame still take the dot, to the edge
+    private const float PadGrab = 6f;
+    private const float PadBackRadius = 12f;
+    private const float PadBackAt = PadHalf + 44f;
+    private const float PadReach = PadBackAt + PadBackRadius;
+    // full stick moves the dot this much of an axis per second, it stays where it stops
+    private const float PadStickSpeed = 1.4f;
+    private const float PadStickRest = 0.2f;
+    // small square on a pad plate, where a value plate has its track
+    private const float PadMark = 8f;
+    private const float PadMarkY = -18.5f;
+    // VR, how far past the summoning pointer the ring opens
+    // a hand carrying something on its beam reads this to keep the load behind the ring -xlinka
+    public const float OpenDistance = 0.075f;
+    // headset ring opens at the hand about a palm across, largest ring 0.17 m wide at user scale
+    // full size is a quarter metre plus that close to the face -xlinka
+    private const float HeadsetRingScale = 0.085f / ((RingMax + PlateSize * 0.5f) * CanvasScale);
+    private const double SlowBuildMs = 50.0;
+
+    private static readonly int PrimaryLimit = LargestRing();
+
+    public readonly Sync<bool> IsOpen = null!;
+
+    // local menu state. IsOpen is for other peers, menu logic never reads a synced field for this
+    // one reading closed while the ring is up rejects every Close and leaves the ring and its stick hold behind
+    // -xlinka
+    public bool IsShown => _shown;
+    private bool _shown;
+
+    // null when closed
+    public ContextMenuPage? CurrentPage { get; private set; }
+
+    // null when closed
+    public ContextMenuContext? CurrentContext { get; private set; }
+
+    public bool HasPageHistory => _pageStack.Count > 0;
+
+    // window index and count when the page has more actions than the ring fits
+    public int Window => _window;
+    public int WindowCount => _windowCount;
+
+    public event Action<ContextMenuPage>? MenuOpened;
+    public event Action? MenuClosed;
+    public event Action<ContextMenuPage>? PageChanged;
+
+    private readonly Stack<ContextMenuPage> _pageStack = new();
+    // window each stacked page was on, so going back lands where it was
+    private readonly Dictionary<ContextMenuPage, int> _windows = new();
+    private int _window;
+    private int _windowCount = 1;
+
+    private Slot _menuRoot = null!;
+
+    // kept between opens, the ring under it comes and goes with the menu
+    public Slot? VisualRoot => _menuRoot != null && !_menuRoot.IsDestroyed ? _menuRoot : null;
+    private Slot _canvasSlot = null!;
+    private FontProvider _font = null!;
+    private readonly Dictionary<string, Lumora.Core.Assets.ImageProvider> _icons = new();
+
+    // flick select, push the summoning hands stick toward an item and release to pick
+    private const float FlickEngageThreshold = 0.65f;
+    private const float FlickReleaseThreshold = 0.35f;
+    private readonly List<BuiltItem> _builtItems = new();
+    private BuiltCenter? _center;
+    private ContextMenuItem? _flickItem;
+    // current dial, and where the next one centres in menu space
+    private BuiltDial? _dial;
+    private float3 _dialCentre;
+    // current pad, when the page is a pad
+    private BuiltPad? _pad;
+
+    private readonly ContextMenuItem _previousWindow = new() { Label = ContextMenuText.Previous.Resolve(), IconPath = "back", OnPressed = _ => { } };
+    private readonly ContextMenuItem _nextWindow = new() { Label = ContextMenuText.Next.Resolve(), IconPath = "forward", OnPressed = _ => { } };
+
+    public void Toggle(ContextMenuContext? context = null)
+    {
+        if (_shown) Close();
+        else Open(context);
+    }
+
+    // collects items from RootContextMenuItem and ContextMenuItemSource components under this
+    // slot's user hierarchy
+    public void Open(ContextMenuContext? context = null)
+    {
+        // runs on observers for a remote hand too, without this gate local input opens a ghost menu there -xlinka
+        if (Slot?.ActiveUserRoot?.ActiveUser != World?.LocalUser)
+        {
+            return;
+        }
+
+        // a dash-owned hand has no world pointer. the summoning press is on the panel and the menu would open on the
+        // world behind -xlinka
+        if (IsHandOwnedByUserspace(context?.Side))
+        {
+            return;
+        }
+
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        CurrentContext = context ?? new ContextMenuContext();
+        _guardOpeningPress = false;  // opens on a non-select button, no opening-press guard needed
+        _disableAutoClose = false;   // radial keeps its edge-close, point away to dismiss
+        var page = BuildRootPage(CurrentContext);
+        if (page.Items.Count == 0)
+        {
+            LumoraLogger.Debug("ContextMenuSystem: No items to show");
+            CurrentContext = null;
+            return;
+        }
+
+        page.LayoutItems();
+
+        _pageStack.Clear();
+        _windows.Clear();
+        _window = 0;
+        CurrentPage = page;
+        _shown = true;
+        IsOpen.Value = true;
+
+        _openTime = 0f;
+        _edgeArmed = Engine.Current?.InputInterface?.VR_Active == true;
+        PositionMenu(CurrentContext.Pointer);
+        RebuildVisual();
+        SuppressLocomotion();
+
+        MenuOpened?.Invoke(page);
+        if (!ReportSlowBuild("Opened", page, started))
+            LumoraLogger.Debug($"ContextMenuSystem: Opened '{page.Title}' ({page.Items.Count} items)");
+    }
+
+    // confirm pages bypass collected root-menu entries - xlinka
+    public void OpenConfirm(string title, string confirmLabel, float[] confirmColor, Action onConfirm, ContextMenuContext? context = null)
+    {
+        var page = new ContextMenuPage(title);
+        page.AddItem(new ContextMenuItem
+        {
+            Label = confirmLabel,
+            FillColor = confirmColor,
+            OnPressed = _ => { Close(); onConfirm?.Invoke(); },
+        });
+        page.AddItem(new ContextMenuItem
+        {
+            Label = ContextMenuText.Cancel.Resolve(),
+            FillColor = new[] { 0.30f, 0.30f, 0.32f, 0.92f },
+            OnPressed = _ => Close(),
+        });
+        OpenPage(page, context);
+    }
+
+    // item handlers have to call Close themselves, multi step flows PushPage instead
+    // persistent = no edge-close on pointer drift -xlinka
+    public void OpenPage(ContextMenuPage page, ContextMenuContext? context = null, bool persistent = true)
+    {
+        if (Slot?.ActiveUserRoot?.ActiveUser != World?.LocalUser)
+            return;
+        if (page == null || page.Items.Count == 0)
+            return;
+
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        // carry the summoning hands laser slot + side like the radial menu or edge-close and desktop mouse aim have
+        // no laser
+        // and the menu shuts a frame after opening ffs -xlinka
+        CurrentContext = context ?? new ContextMenuContext { Pointer = Slot };
+        _guardOpeningPress = true;   // opened by the primary button, still held. ring ignores input until release
+        _openingPrimaryReleased = false;
+        _disableAutoClose = persistent;
+        page.LayoutItems();
+        _pageStack.Clear();
+        _windows.Clear();
+        _window = 0;
+        CurrentPage = page;
+        _shown = true;
+        IsOpen.Value = true;
+        _openTime = 0f;
+        _edgeArmed = Engine.Current?.InputInterface?.VR_Active == true;
+        PositionMenu(CurrentContext.Pointer);
+        RebuildVisual();
+        SuppressLocomotion();
+        MenuOpened?.Invoke(page);
+        ReportSlowBuild("Opened", page, started);
+    }
+
+    // true when it took long enough to log
+    private static bool ReportSlowBuild(string what, ContextMenuPage? page, long started)
+    {
+        double took = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        if (took <= SlowBuildMs)
+            return false;
+        LumoraLogger.Log($"ContextMenuSystem: {what} '{page?.Title}' ({page?.Items.Count ?? 0} items) in {took:0} ms");
+        return true;
+    }
+
+    // PopPage goes back
+    public void PushPage(ContextMenuPage page)
+    {
+        if (page == null || CurrentPage == null) return;
+
+        _windows[CurrentPage] = _window;
+        _pageStack.Push(CurrentPage);
+        CurrentPage = page;
+        _window = 0;
+        CurrentPage.LayoutItems();
+        RebuildVisual(pageChange: true);
+        PageChanged?.Invoke(CurrentPage);
+    }
+
+    // closes the menu if already at the root page
+    public void PopPage()
+    {
+        // same guard as SelectItem. the opening press lands on the centre back disc, menu opens under the laser, and
+        // would
+        // close it at once
+        // ignore till that press is released -xlinka
+        if (_guardOpeningPress) return;
+
+        if (_pageStack.Count == 0) { Close(); return; }
+
+        CurrentPage = _pageStack.Pop();
+        _window = RecallWindow(CurrentPage);
+        RebuildVisual(pageChange: true);
+        PageChanged?.Invoke(CurrentPage);
+    }
+
+    private int RecallWindow(ContextMenuPage page)
+    {
+        if (!_windows.Remove(page, out int window))
+            window = 0;
+        return window;
+    }
+
+    public void Close()
+    {
+        if (Slot?.ActiveUserRoot?.ActiveUser != World?.LocalUser)
+        {
+            return;
+        }
+
+        if (!_shown) return;
+
+        _pageStack.Clear();
+        _windows.Clear();
+        _window = 0;
+        CurrentPage = null;
+        CurrentContext = null;
+        _shown = false;
+        IsOpen.Value = false;
+
+        ReleaseLocomotionSuppression();
+        BeginClosing();
+        MenuClosed?.Invoke();
+    }
+
+    public void SelectItem(ContextMenuItem item) => Select(item, null, null);
+
+    // wraps at either end
+    public void TurnWindow(int step)
+    {
+        if (!_shown || CurrentPage == null || _windowCount <= 1)
+            return;
+        _window = ((_window + step) % _windowCount + _windowCount) % _windowCount;
+        RebuildVisual(pageChange: true);
+    }
+
+    private void Select(ContextMenuItem item, Button? button, UIInteractionContext? context)
+    {
+        if (item == null || !item.IsEnabled) return;
+
+        if (_guardOpeningPress) return;
+
+        // a canvas press pulses through the canvas, a flick has no element so pulse here
+        if (button == null)
+            PulseHand(TouchHaptics.Click);
+
+        if (ReferenceEquals(item, _previousWindow) || ReferenceEquals(item, _nextWindow))
+        {
+            TurnWindow(ReferenceEquals(item, _nextWindow) ? 1 : -1);
+        }
+        else if (item.IsValue || item.IsPad)
+        {
+            OpenDial(item, context);
+        }
+        else if (item.SubPage != null)
+        {
+            // going back lands on the window holding it, even when code pressed it from another
+            if (WindowOf(item) is int at and >= 0)
+                _window = at;
+            PushPage(item.SubPage);
+        }
+        else if (item.OnButton != null)
+        {
+            // fired while the ring is up so listeners get a pressable button. off-window items rotate in first
+            var by = button ?? ButtonFor(item);
+            if (by == null && Reveal(item))
+                by = ButtonFor(item);
+            if (by == null || by.IsDestroyed)
+                return;
+            item.OnButton(this, by, context ?? PressAt(by));
+            if (!item.KeepsOpen && _shown)
+                Close();
+        }
+        else if (item.KeepsOpen)
+        {
+            // its Refresh updates the plate still under the pointer
+            item.OnPressed?.Invoke(item);
+        }
+        else
+        {
+            var pressed = item.OnPressed;
+            Close();
+            pressed?.Invoke(item);
+        }
+    }
+
+    // value item opens its dial centred under the pressing pointer, the value only moves once the pointer leaves the
+    // hub
+    // a flick opens it in the middle. pads are placed the same way, the dot only moves for a press on the pad
+    private void OpenDial(ContextMenuItem item, UIInteractionContext? context)
+    {
+        if (WindowOf(item) is int window and >= 0)
+            _window = window;
+        _dialCentre = float3.Zero;
+        if (context is { } press && _menuRoot != null && !_menuRoot.IsDestroyed)
+        {
+            var under = _menuRoot.GlobalPointToLocal(press.WorldPoint);
+            _dialCentre = new float3(under.x, under.y, 0f);
+        }
+        PushPage(new ContextMenuPage(item.Label) { Dial = item });
+    }
+
+    private void PulseHand(TouchHaptics preset)
+    {
+        if (CurrentContext?.Side is Input.Chirality side)
+            Haptics.Pulse(World?.LocalUser, side, preset);
+    }
+
+    private Button? ButtonFor(ContextMenuItem item)
+    {
+        foreach (var built in _builtItems)
+        {
+            if (ReferenceEquals(built.Item, item))
+                return built.Button;
+        }
+        return null;
+    }
+
+    // false when no other window has it
+    private bool Reveal(ContextMenuItem item)
+    {
+        int window = WindowOf(item);
+        if (window < 0 || window == _window)
+            return false;
+        _window = window;
+        RebuildVisual(pageChange: true);
+        return true;
+    }
+
+    // -1 if none
+    private int WindowOf(ContextMenuItem item)
+    {
+        var page = CurrentPage;
+        if (page == null || !page.Items.Contains(item))
+            return -1;
+        for (int window = 0; window < _windowCount; window++)
+        {
+            foreach (var placed in Arrange(page, window).Items)
+            {
+                if (ReferenceEquals(placed.Item, item))
+                    return window;
+            }
+        }
+        return -1;
+    }
+
+    // a flick has no pointer on the button, press its middle from the summoning pointer
+    private UIInteractionContext PressAt(Button button)
+    {
+        var point = button.Slot.GlobalPosition;
+        var origin = CurrentContext?.Pointer is { IsDestroyed: false } pointer ? pointer.GlobalPosition : point;
+        var toward = point - origin;
+        float distance = toward.Length;
+        var source = CurrentContext?.Side switch
+        {
+            Input.Chirality.Left => UIInteractionSource.VRLeft,
+            Input.Chirality.Right => UIInteractionSource.VRRight,
+            _ => UIInteractionSource.Desktop,
+        };
+        return new UIInteractionContext(_canvasSlot.GetComponent<Canvas>()!, source, 0, float2.Zero, point, origin,
+            distance > 1e-6f ? toward / distance : float3.Forward, distance, World?.LocalUser);
+    }
+
+    public void OpenBranch(ContextMenuPage page)
+    {
+        if (!_shown || CurrentPage == null || page == null || page.Items.Count == 0)
+            return;
+        ContextMenuPage? passed = null;
+        int window = 0;
+        if (page.Key != null && Equals(CurrentPage.Key, page.Key))
+        {
+            passed = CurrentPage;
+            window = _window;
+        }
+        else if (page.Key != null && _pageStack.Any(earlier => Equals(earlier.Key, page.Key)))
+        {
+            while (!Equals(_pageStack.Peek().Key, page.Key))
+                _windows.Remove(_pageStack.Pop());
+            passed = _pageStack.Pop();
+            window = RecallWindow(passed);
+        }
+        if (passed == null)
+        {
+            PushPage(page);
+            return;
+        }
+        page.Title = passed.Title;
+        CurrentPage = page;
+        _window = window;
+        CurrentPage.LayoutItems();
+        RebuildVisual(pageChange: true);
+        PageChanged?.Invoke(CurrentPage);
+    }
+
+    // a state change remakes the ring since state decides whether the plate is a button
+    private void RefreshItems()
+    {
+        if (!_shown || _closing || _canvasSlot == null || _canvasSlot.IsDestroyed)
+            return;
+        bool remake = false;
+        foreach (var built in _builtItems)
+        {
+            var item = built.Item;
+            if (item.Refresh == null)
+                continue;
+            bool enabled = item.IsEnabled;
+            if (!item.Refresh(item))
+                continue;
+            if (item.IsEnabled != enabled || built.HasIcon != HasIcon(item) || (!built.Outer && (built.Branch != null) != LeadsOn(item)))
+            {
+                remake = true;
+                continue;
+            }
+            (built.Rich, built.Content) = LabelText(item);
+            if (built.Label != null)
+            {
+                built.Label.RichText.Value = built.Rich;
+                built.Label.Content.Value = built.Content;
+            }
+            built.Accent = ItemAccent(item);
+            built.Tinted = item.OutlineColor != null;
+            if (built.Icon != null && item.IconAsset != null && !ReferenceEquals(built.Icon.Texture.Target, item.IconAsset))
+                built.Icon.Texture.Target = item.IconAsset;
+        }
+        if (remake)
+            RebuildVisual(pageChange: true);
+    }
+
+    public override void OnDestroy()
+    {
+        ReleaseLocomotionSuppression();
+        DropStickHold();
+        DestroyVisual();
+        base.OnDestroy();
+    }
+
+    // ── Flick select ────────────────────────────────────────────────────────
+
+    public override void OnUpdate(float delta)
+    {
+        base.OnUpdate(delta);
+        // hand on the dash silences its world laser so the ring cant be picked or dismissed, close it
+        if (_shown && IsHandOwnedByUserspace(CurrentContext?.Side))
+        {
+            Close();
+            return;
+        }
+        // ring destroyed by anything but Close still closes properly, and the stick hold never outlives it by more
+        // than a frame
+        if (_shown && (VisualRoot == null || _canvasSlot == null || _canvasSlot.IsDestroyed))
+        {
+            Close();
+            return;
+        }
+        if (_shown && World?.Focus == World.WorldFocus.Background)
+            Close();
+        if ((_heldState != null || _cursorFreed) && !_shown)
+            ReleaseLocomotionSuppression();
+        UpdateStickHold();
+        RefreshItems();
+        UpdateDialInput();
+        UpdatePadInput(delta);
+        PinToView();
+        UpdateVisuals(delta);
+        UpdateOpeningPressGuard();
+        UpdateFlickSelect();
+        UpdateEdgeClose(delta);
+    }
+
+    // VR only. on desktop the hand tools are off while the dash is up, and the dash flag is set hit or no hit
+    public static bool IsHandOwnedByUserspace(Input.Chirality? side)
+    {
+        if (side == null)
+            return false;
+        var input = Engine.Current?.InputInterface;
+        return input != null && input.IsVRActive && input.IsUserspaceLaserActive(side.Value);
+    }
+
+    private float _openLerp = 1f;
+    private float _openRate = AnimationRate;
+    private bool _closing;
+    // still easing onto the summoning pointer, VR while opening
+    private bool _placing;
+
+    private void UpdateVisuals(float delta)
+    {
+        if (_canvasSlot == null || _canvasSlot.IsDestroyed)
+            return;
+
+        if (_closing)
+        {
+            _openLerp = MathF.Max(0f, _openLerp - delta * AnimationRate);
+            if (_openLerp <= 0f)
+            {
+                DestroyCanvas();
+                return;
+            }
+        }
+        else if (_openLerp < 1f)
+        {
+            _openLerp = MathF.Min(1f, _openLerp + delta * _openRate);
+            if (_placing)
+                TrackPointer();
+            if (_openLerp >= 1f)
+                _placing = false;
+        }
+
+        float shown = Smoother(_openLerp);
+        float scale = _closing ? ClosingScale + (1f - ClosingScale) * shown : OpeningScale + (1f - OpeningScale) * shown;
+        _canvasSlot.LocalScale.Value = float3.One * (CanvasScale * scale);
+        LayoutVisuals(delta, shown);
+    }
+
+    private static float Smoother(float t)
+    {
+        t = System.Math.Clamp(t, 0f, 1f);
+        return t * t * t * (t * (t * 6f - 15f) + 10f);
+    }
+
+    private static float MoveTowards(float value, float target, float step)
+        => value < target ? MathF.Min(value + step, target) : MathF.Max(value - step, target);
+
+    private void LayoutVisuals(float delta, float shown)
+    {
+        BuiltItem? hovered = null;
+        int count = _builtItems.Count;
+        for (int i = 0; i < count; i++)
+        {
+            var built = _builtItems[i];
+            bool hover = !_closing && built.Item.IsEnabled && built.Button != null && !built.Button.IsDestroyed
+                && (built.Button.IsHovering.Value || ReferenceEquals(built.Item, _flickItem));
+            if (hover)
+                hovered = built;
+            built.Hovered = hover;
+            built.Hover = MoveTowards(built.Hover, hover ? 1f : 0f, delta * AnimationRate * 1.5f);
+            ApplyItem(built, Appear(i, count, shown));
+        }
+        UpdateCenter(hovered, shown, delta);
+        if (_dial != null)
+            LayoutDial(delta, shown);
+        if (_pad != null)
+            LayoutPad(delta, shown);
+    }
+
+    // closing fades the whole menu at once, opening staggers each item after the one before
+    private float Appear(int index, int count, float shown)
+    {
+        if (_closing || count <= 1)
+            return shown;
+        float delay = Stagger * index / (count - 1);
+        return Smoother((_openLerp - delay) / (1f - Stagger));
+    }
+
+    private void ApplyItem(BuiltItem built, float appear)
+    {
+        var item = built.Item;
+        bool enabled = item.IsEnabled;
+        bool actionable = built.Button != null && !built.Button.IsDestroyed;
+        bool pressed = actionable && built.Button!.IsPressed.Value;
+        bool on = item.IsToggle && item.IsToggled;
+        float hover = Smoother(built.Hover);
+
+        color ground, edge;
+        float edgeWidth;
+        if (!enabled)
+        {
+            ground = Faded(PlateRest, 0.45f);
+            edge = Faded(Hairline, 0.5f);
+            edgeWidth = 1f;
+        }
+        else if (!actionable)
+        {
+            ground = color.Transparent;
+            edge = Hairline;
+            edgeWidth = 1f;
+        }
+        else
+        {
+            ground = color.Lerp(built.Outer ? OuterRest : PlateRest, PlateHover, hover);
+            if (on)
+                ground = color.Lerp(ground, built.Accent, 0.14f);
+            if (pressed)
+                ground = PlatePressed;
+            var rest = built.Tinted ? built.Accent : Hairline;
+            edge = color.Lerp(rest, built.Accent, hover);
+            edgeWidth = built.Tinted || hover > 0.5f ? 1.5f : 1f;
+        }
+        var ink = !enabled ? Faded(DashTheme.TextMuted, 0.7f) : !actionable ? DashTheme.TextDim : DashTheme.Text;
+
+        if (built.Plate != null)
+        {
+            built.Plate.Color.Value = Faded(ground, appear);
+            built.Plate.OutlineColor.Value = Faded(edge, appear);
+            built.Plate.OutlineThickness.Value = edgeWidth;
+            // lifts out on hover, sinks on press, slides out from the hub while opening
+            float lift = hover * 1.5f - (pressed ? 1f : 0f) - (1f - appear) * 10f;
+            float size = PlateSize + hover * 2f - (pressed ? 2f : 0f);
+            CenterRect(built.PlateRect!, built.Direction * lift, new float2(size, size));
+        }
+        if (built.Arc != null)
+        {
+            built.Arc.Tint.Value = Faded(ground, appear);
+            built.Arc.OutlineColor.Value = Faded(edge, appear);
+            built.Arc.OutlineThickness.Value = edgeWidth;
+        }
+        if (built.Icon != null)
+            built.Icon.Tint.Value = Faded(ink, appear);
+        if (built.Label != null)
+            built.Label.Color.Value = Faded(ink, appear);
+        if (built.Status != null)
+            built.Status.Color.Value = Faded(on ? built.Accent : Faded(DashTheme.TextMuted, 0.5f), appear);
+        if (built.ValueFill != null && built.ValueFillRect != null && item.ReadValue != null)
+        {
+            float value = ContextMenuDial.Clamp01(item.ReadValue());
+            float width = MathF.Max(3f, ValueBar * value);
+            CenterRect(built.ValueFillRect, new float2((width - ValueBar) * 0.5f, -19.5f), new float2(width, 3f));
+            built.ValueTrack!.Color.Value = Faded(Faded(DashTheme.TextMuted, 0.35f), appear);
+            built.ValueFill.Color.Value = Faded(value > 0.001f ? built.Accent : color.Transparent, appear);
+        }
+        if (built.PadFrame != null && built.PadSpot != null && built.PadSpotRect != null && item.Pad?.Read != null)
+        {
+            var at = item.Pad.Clamp(item.Pad.Read());
+            CenterRect(built.PadSpotRect, new float2(0f, PadMarkY) + at * ((PadMark - 3f) * 0.5f), new float2(3f, 3f));
+            built.PadFrame.OutlineColor.Value = Faded(Faded(DashTheme.TextMuted, 0.5f), appear);
+            built.PadSpot.Color.Value = Faded(at.x != 0f || at.y != 0f ? built.Accent : Faded(DashTheme.TextMuted, 0.8f), appear);
+        }
+        if (built.Branch != null)
+            built.Branch.Tint.Value = Faded(DashTheme.TextDim, appear * (enabled ? 0.85f : 0.4f));
+    }
+
+    private void UpdateCenter(BuiltItem? hovered, float shown, float delta)
+    {
+        var center = _center;
+        if (center == null || center.Disc.IsDestroyed)
+            return;
+        bool own = hovered == null && !_closing && !center.Button.IsDestroyed;
+        bool hubHover = own && center.Button.IsHovering.Value;
+        bool hubPress = hubHover && center.Button.IsPressed.Value;
+        center.Disc.Tint.Value = Faded(hubPress ? PlatePressed : hubHover ? PlateHover : HubRest, shown);
+        center.Disc.OutlineColor.Value = Faded(hubHover ? DashTheme.Accent : Hairline, shown);
+        center.Rail.Tint.Value = Faded(RailColor, shown);
+        center.Title.Color.Value = Faded(DashTheme.TextMuted, shown);
+        center.Label.Color.Value = Faded(DashTheme.Text, shown);
+
+        center.Title.Content.Value = center.TitleText;
+
+        string detail;
+        bool lit = false;
+        if (hovered != null)
+        {
+            var item = hovered.Item;
+            center.Label.RichText.Value = hovered.Rich;
+            center.Label.Content.Value = hovered.Content;
+            if (ReferenceEquals(item, _previousWindow))
+                detail = center.PreviousText;
+            else if (ReferenceEquals(item, _nextWindow))
+                detail = center.NextText;
+            else if (item.IsToggle)
+            {
+                detail = ContextMenuText.Cached(item.IsToggled ? ContextMenuText.On : ContextMenuText.Off);
+                lit = item.IsToggled;
+            }
+            else if (item.IsValue)
+            {
+                detail = ContextMenuDial.Percent(item.ReadValue!());
+                lit = true;
+            }
+            else if (item.IsPad)
+            {
+                detail = item.Pad!.Describe(item.Pad.Clamp(item.Pad.Read!()), brief: true);
+                lit = true;
+            }
+            else
+                detail = ContextMenuText.Cached(LeadsOn(item) ? ContextMenuText.Open : ContextMenuText.Select);
+            if (!string.IsNullOrEmpty(item.Detail))
+                detail = item.Detail;
+        }
+        else
+        {
+            center.Label.RichText.Value = false;
+            center.Label.Content.Value = ContextMenuText.Cached(HasPageHistory ? ContextMenuText.Back : ContextMenuText.Close);
+            detail = center.WindowText;
+        }
+        center.Detail.Content.Value = detail;
+        center.Detail.Color.Value = Faded(lit ? hovered!.Accent : DashTheme.TextDim, shown);
+
+        // pointer arc swings the short way to the hovered item, fades out with no hover
+        // lands exactly so a settled hover doesn't touch the mesh
+        float target = hovered?.Item.AngleMiddle ?? center.FocusAngle;
+        if (center.FocusShown <= 0f)
+            center.FocusAngle = target;
+        float turn = target - center.FocusAngle;
+        turn -= MathF.Floor((turn + 180f) / 360f) * 360f;
+        center.FocusAngle = MathF.Abs(turn) < 0.05f ? target : center.FocusAngle + turn * MathF.Min(1f, delta * 16f);
+        center.FocusShown = MoveTowards(center.FocusShown, hovered != null ? 1f : 0f, delta * AnimationRate * 1.5f);
+        center.Focus.AngleStart.Value = center.FocusAngle - FocusArc * 0.5f;
+        center.Focus.Tint.Value = Faded(hovered?.Accent ?? DashTheme.Accent, shown * Smoother(center.FocusShown));
+    }
+
+    private static color Faded(in color c, float shown) => new(c.r, c.g, c.b, c.a * shown);
+
+    // theme colours are linear already, which is what the canvas takes -xlinka
+    private static readonly color HubRest = Faded(DashTheme.Panel, 0.96f);
+    private static readonly color PlateRest = Faded(DashTheme.Surface, 0.94f);
+    private static readonly color OuterRest = Faded(DashTheme.Panel, 0.92f);
+    private static readonly color PlateHover = color.Lerp(DashTheme.SurfaceHover, DashTheme.Accent, 0.12f);
+    private static readonly color PlatePressed = DashTheme.SurfacePressed;
+    private static readonly color Hairline = new(1f, 1f, 1f, 0.1f);
+    private static readonly color RailColor = new(1f, 1f, 1f, 0.06f);
+    // dial track is fully opaque, the few percent a plate lets through tints the dark ground with a bright sky behind
+    private static readonly color TrackGround = new(PlateRest.r, PlateRest.g, PlateRest.b, 1f);
+
+    private static color ItemAccent(ContextMenuItem item)
+    {
+        if (item.OutlineColor is { Length: >= 3 } outline)
+            return new color(outline[0], outline[1], outline[2], 1f);
+        var fill = item.FillColor;
+        if (fill != null && fill.Length >= 3 && fill[0] > 0.3f && fill[0] > fill[1] * 1.6f)
+            return DashTheme.Negative;
+        return DashTheme.Accent;
+    }
+
+    // confirm menu opens on primary, left/trigger, also the select button. ignore selection till that press
+    // is released or it picks an item on open
+    // cleared the frame AFTER release so nothing on that release gets through -xlinka
+    private bool _guardOpeningPress;
+    private bool _openingPrimaryReleased;
+    private bool _disableAutoClose;
+
+    private void UpdateOpeningPressGuard()
+    {
+        if (!_guardOpeningPress) return;
+        if (_openingPrimaryReleased)
+        {
+            _guardOpeningPress = false;
+            return;
+        }
+        if (!OpeningHandPrimaryHeld())
+            _openingPrimaryReleased = true;
+    }
+
+    private bool OpeningHandPrimaryHeld()
+    {
+        var side = CurrentContext?.Side;
+        var userRoot = Slot?.ActiveUserRoot?.Slot;
+        if (side == null || userRoot == null) return false;
+        foreach (var hand in OwnParts.Components<Lumora.Core.Components.Interaction.HandTool>(userRoot))
+            if (hand.Side.Value == side) return hand.PrimaryHeld;
+        return false;
+    }
+
+    // closes when the pointer goes EdgeMargin past the outermost control, no button needed. set on each layout
+    private float _edgeRadius = EdgeMin;
+    private float _openTime;
+    // screen = edge-close arms once the pointer reaches the controls or a ring opened out of reach shuts at once
+    // headset = armed from the start
+    private bool _edgeArmed;
+
+    private void UpdateEdgeClose(float delta)
+    {
+        if (!_shown || _canvasSlot == null || _canvasSlot.IsDestroyed)
+            return;
+
+        if (_disableAutoClose)
+            return;
+
+        // a drag that runs on past the edge is still the pad's
+        if (_pad is { Dragging: true })
+            return;
+
+        if (Slot?.ActiveUserRoot?.ActiveUser != World?.LocalUser)
+            return;
+
+        // 0.35s grace so it doesn't dismiss while settling
+        _openTime += delta;
+        if (_openTime < 0.35f)
+            return;
+
+        // pointing away from the plane counts as leaving
+        if (!TryAimPoint(out var point, out bool behind))
+        {
+            if (behind && _edgeArmed)
+                Close();
+            return;
+        }
+        float reach = MathF.Sqrt(point.x * point.x + point.y * point.y);
+        if (reach <= _edgeRadius - EdgeMargin)
+            _edgeArmed = true;
+        else if (reach > _edgeRadius && _edgeArmed)
+            Close();
+    }
+
+    // pointer ray hit on the ring plane, canvas units from the ring centre
+    // false with no ray, behind set when it points away from the plane
+    private bool TryAimPoint(out float2 point, out bool behind)
+    {
+        point = float2.Zero;
+        behind = false;
+        if (_canvasSlot == null || _canvasSlot.IsDestroyed)
+            return false;
+
+        Slot? rayOrigin = CurrentContext?.Pointer;
+        if (rayOrigin == null || rayOrigin.IsDestroyed)
+            rayOrigin = Slot?.ActiveUserRoot?.HeadSlot;
+        if (rayOrigin == null || rayOrigin.IsDestroyed)
+            return false;
+
+        // CAST ray, under an external camera the exposed ray is re-anchored at the hand
+        // and crosses this plane elsewhere, often behind it, slamming the bloody menu shut -xlinka
+        float3 origin, direction;
+        var laser = rayOrigin.GetComponent<Interaction.InteractionLaser>();
+        var input = Engine.Current?.InputInterface;
+        if (input?.IsVRActive == false && input.CursorFree && input.DesktopCursorRayValid
+            && TryDesktopView(out var viewPosition, out var viewRotation))
+        {
+            // the menu already followed the view this update, use the same view for the pointer
+            // or walking makes last frame's cast look like the cursor left the ring -xlinka
+            origin = viewPosition;
+            direction = viewRotation * (input.DesktopCameraRotation.Inverse * input.DesktopCursorRayDirection);
+        }
+        else if (laser != null)
+        {
+            origin = laser.CastOrigin;
+            direction = laser.CastDirection;
+        }
+        else
+        {
+            origin = rayOrigin.GlobalPosition;
+            direction = rayOrigin.GlobalRotation * float3.Backward;
+        }
+
+        var planeNormal = _canvasSlot.GlobalRotation * float3.Forward;
+        float denom = float3.Dot(direction, planeNormal);
+        if (MathF.Abs(denom) < 1e-4f)
+            return false;
+
+        float t = float3.Dot(_canvasSlot.GlobalPosition - origin, planeNormal) / denom;
+        if (t < 0f)
+        {
+            behind = true;
+            return false;
+        }
+
+        var local = _canvasSlot.GlobalPointToLocal(origin + direction * t);
+        point = new float2(local.x, local.y);
+        return true;
+    }
+
+    // dial follows the stick while pushed and the pointer anywhere past the hub
+    // value is written live while turning, not on release
+    private void UpdateDialInput()
+    {
+        var dial = _dial;
+        if (dial == null || !_shown || _closing || _canvasSlot == null || _canvasSlot.IsDestroyed)
+            return;
+        if (Slot?.ActiveUserRoot?.ActiveUser != World?.LocalUser)
+            return;
+        var item = dial.Item;
+        item.Refresh?.Invoke(item);
+        if (!item.IsEnabled || !item.IsValue)
+        {
+            PopPage();
+            return;
+        }
+
+        float current = ContextMenuDial.Clamp01(item.ReadValue!());
+        float? wanted = null;
+        dial.Turning = false;
+        var side = CurrentContext?.Side;
+        var actions = Engine.Current?.InputInterface?.Actions;
+        if (side != null && actions != null && HasStick(side.Value))
+        {
+            var push = actions.Interaction(side.Value).Stick.Value;
+            float magnitude = MathF.Sqrt(push.x * push.x + push.y * push.y);
+            if (magnitude >= FlickEngageThreshold)
+            {
+                dial.Turning = dial.Stick.IsArmed;
+                wanted = dial.Stick.Point(ContextMenuDial.AngleAt(push.x, push.y));
+            }
+            else if (magnitude <= FlickReleaseThreshold)
+            {
+                dial.Stick.Centre();
+            }
+        }
+        dial.Aimed = false;
+        if (!dial.Turning && TryAimPoint(out var point, out _))
+        {
+            float radius = MathF.Sqrt(point.x * point.x + point.y * point.y);
+            if (radius < DialFollow)
+            {
+                dial.Pointer.Centre();
+            }
+            else if (radius <= _edgeRadius)
+            {
+                wanted = dial.Pointer.Point(ContextMenuDial.AngleAt(point.x, point.y));
+                dial.Aimed = dial.Pointer.IsArmed;
+            }
+        }
+
+        if (wanted is not float value || MathF.Abs(value - current) < 1e-4f)
+            return;
+        (dial.Turning ? dial.Pointer : dial.Stick).Yield();
+        item.WriteValue!(value);
+        // haptic tick every tenth, firmer one at either end
+        if ((value <= 0f || value >= 1f) && current > 0f && current < 1f)
+            PulseHand(TouchHaptics.Medium);
+        else if ((int)MathF.Floor(value * 10f + 1e-4f) != (int)MathF.Floor(current * 10f + 1e-4f))
+            PulseHand(TouchHaptics.Light);
+    }
+
+    // dot follows a press on the pad via DragPad. with nothing holding it the stick steers it
+    // faster the further its pushed, stays put once the stick rests
+    private void UpdatePadInput(float delta)
+    {
+        var pad = _pad;
+        if (pad == null || !_shown || _closing || _canvasSlot == null || _canvasSlot.IsDestroyed)
+            return;
+        if (Slot?.ActiveUserRoot?.ActiveUser != World?.LocalUser)
+            return;
+        var item = pad.Item;
+        item.Refresh?.Invoke(item);
+        if (!item.IsEnabled || !item.IsPad)
+        {
+            PopPage();
+            return;
+        }
+        pad.Steering = false;
+        // canvas dropped the press without a release, still let the dot go
+        if (pad.Dragging && (pad.Surface.IsDestroyed || !pad.Surface.IsPressed.Value))
+            pad.Dragging = false;
+        if (pad.Dragging)
+            return;
+        var side = CurrentContext?.Side;
+        var actions = Engine.Current?.InputInterface?.Actions;
+        if (side == null || actions == null || !HasStick(side.Value))
+            return;
+        var push = actions.Interaction(side.Value).Stick.Value;
+        float magnitude = MathF.Sqrt(push.x * push.x + push.y * push.y);
+        if (magnitude <= PadStickRest)
+            return;
+        float speed = PadStickSpeed * MathF.Min(1f, (magnitude - PadStickRest) / (1f - PadStickRest)) / magnitude;
+        var spec = pad.Spec;
+        var at = spec.Clamp(spec.Read!());
+        pad.Steering = true;
+        MovePad(pad, new float2(at.x + push.x * speed * delta, at.y + push.y * speed * delta));
+    }
+
+    // dot goes to the press point, clamped at the edge
+    private void DragPad(BuiltPad pad, UIInteractionContext context)
+    {
+        if (!ReferenceEquals(pad, _pad) || _closing || pad.Ground.IsDestroyed)
+            return;
+        var point = context.PointIn(pad.Ground.Slot);
+        MovePad(pad, pad.Spec.Snap(new float2(point.x / PadTravel, point.y / PadTravel)));
+    }
+
+    // haptic tick on landing on or crossing a centre line, firmer one at an edge
+    private void MovePad(BuiltPad pad, float2 wanted)
+    {
+        var spec = pad.Spec;
+        if (spec.Read == null || spec.Write == null)
+            return;
+        var current = spec.Clamp(spec.Read());
+        wanted = spec.Clamp(wanted);
+        if (MathF.Abs(wanted.x - current.x) < 1e-4f && MathF.Abs(wanted.y - current.y) < 1e-4f)
+            return;
+        spec.Write(wanted);
+        if (Arrives(wanted.x, current.x) || Arrives(wanted.y, current.y))
+            PulseHand(TouchHaptics.Medium);
+        else if (Lands(wanted.x, current.x) || Lands(wanted.y, current.y))
+            PulseHand(TouchHaptics.Light);
+    }
+
+    private static bool Arrives(float now, float was) => MathF.Abs(now) >= 1f && MathF.Abs(was) < 1f;
+
+    private static bool Lands(float now, float was) => now == 0f && was != 0f || now * was < 0f;
+
+    // push the summoning hands stick toward an item, release to pick
+    // the ring holds that stick while up via UpdateStickHold so the flick never walks or snap turns
+    private void UpdateFlickSelect()
+    {
+        if (!_shown || _builtItems.Count == 0)
+            return;
+
+        if (Slot?.ActiveUserRoot?.ActiveUser != World?.LocalUser)
+            return;
+
+        var side = CurrentContext?.Side;
+        if (side == null)
+            return;
+
+        if (!HasStick(side.Value))
+        {
+            if (_flickItem != null)
+                SetFlickItem(null);
+            return;
+        }
+
+        var actions = Engine.Current?.InputInterface?.Actions;
+        if (actions == null)
+            return;
+
+        var stick = actions.Interaction(side.Value).Stick.Value;
+        float magnitude = MathF.Sqrt(stick.x * stick.x + stick.y * stick.y);
+
+        if (magnitude >= FlickEngageThreshold)
+        {
+            // stick up = top item, same clockwise-from-right angles as the arc layout
+            float angle = MathF.Atan2(-stick.y, stick.x) * (180f / MathF.PI);
+            SetFlickItem(FindItemAtAngle(angle));
+        }
+        else if (magnitude <= FlickReleaseThreshold && _flickItem != null)
+        {
+            var selected = _flickItem;
+            SetFlickItem(null);
+            Select(selected, null, null);
+        }
+    }
+
+    // nearest action by direction on either row, so gaps are never a dead zone. pressable items only
+    private ContextMenuItem? FindItemAtAngle(float angle)
+    {
+        ContextMenuItem? best = null;
+        float bestDistance = float.MaxValue;
+        foreach (var built in _builtItems)
+        {
+            var item = built.Item;
+            if (!item.IsEnabled || built.Button == null)
+                continue;
+            float distance = MathF.Abs(angle - item.AngleMiddle);
+            distance -= MathF.Floor(distance / 360f) * 360f;
+            distance = MathF.Min(distance, 360f - distance);
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = item;
+            }
+        }
+        return best;
+    }
+
+    // flicked item draws like a hovered one, LayoutVisuals reads it
+    private void SetFlickItem(ContextMenuItem? item)
+    {
+        if (item != null && !ReferenceEquals(item, _flickItem))
+            PulseHand(TouchHaptics.Light);
+        _flickItem = item;
+    }
+
+    // ── The summoning hand's stick ──────────────────────────────────────────
+
+    // holds only the controls bound to the hand's flick action, at the hand's priority. walking below reads centred
+    // taken once at rest after opening, kept past close until back at rest, so the picking release never turns or
+    // walks -xlinka
+    private const float StickRest = 0.15f;
+    // counted in input passes, not time, so one long hitch can't let a held stick through
+    private const int StickHoldStalePasses = 30;
+
+    private static readonly Input.Chirality[] StickHands = { Input.Chirality.Left, Input.Chirality.Right };
+
+    // one bit per held hand stick. written on world update, read by the input pass
+    private int _stickHands;
+    private int _stickPassesSinceStep;
+    private Input.Actions.InputBindingMap? _stickMap;
+
+    private static int StickBit(Input.Chirality side)
+        => side == Input.Chirality.Left ? 1 : side == Input.Chirality.Right ? 2 : 0;
+
+    // headset = once the ring holds it. screen = a pad owns the stick while up and the view stays still via
+    // SuppressLocomotion
+    private bool HasStick(Input.Chirality side)
+    {
+        var input = Engine.Current?.InputInterface;
+        if (input == null || !input.IsVRActive)
+            return true;
+        return (System.Threading.Volatile.Read(ref _stickHands) & StickBit(side)) != 0;
+    }
+
+    private void UpdateStickHold()
+    {
+        var input = Engine.Current?.InputInterface;
+        var map = input?.Actions;
+        int hands = System.Threading.Volatile.Read(ref _stickHands);
+        if (map == null)
+        {
+            hands = 0;
+        }
+        else
+        {
+            int wanted = 0;
+            if (_shown && input!.IsVRActive && World != null && World.Focus != World.WorldFocus.Background
+                && Slot?.ActiveUserRoot?.ActiveUser == World.LocalUser && CurrentContext?.Side is Input.Chirality side)
+                wanted = StickBit(side);
+            foreach (var hand in StickHands)
+            {
+                int bit = StickBit(hand);
+                bool atRest = map.Interaction(hand).Stick.Value.Length <= StickRest;
+                if ((wanted & bit) != 0)
+                {
+                    if (atRest)
+                        hands |= bit;
+                }
+                else if (atRest)
+                {
+                    hands &= ~bit;
+                }
+            }
+        }
+        System.Threading.Volatile.Write(ref _stickPassesSinceStep, 0);
+        System.Threading.Volatile.Write(ref _stickHands, hands);
+        BindStickHold(hands != 0 ? map : null);
+    }
+
+    private void DropStickHold()
+    {
+        System.Threading.Volatile.Write(ref _stickHands, 0);
+        BindStickHold(null);
+    }
+
+    private void BindStickHold(Input.Actions.InputBindingMap? map)
+    {
+        if (ReferenceEquals(map, _stickMap))
+            return;
+        if (_stickMap != null)
+            _stickMap.BeforeEvaluate -= HoldSticks;
+        _stickMap = map;
+        if (map != null)
+            map.BeforeEvaluate += HoldSticks;
+    }
+
+    // in the input pass, before any action is read
+    // a hold lapses a pass after the last request, so renew every pass
+    private void HoldSticks()
+    {
+        var map = _stickMap;
+        int hands = System.Threading.Volatile.Read(ref _stickHands);
+        if (map == null || hands == 0)
+            return;
+        if (System.Threading.Interlocked.Increment(ref _stickPassesSinceStep) > StickHoldStalePasses
+            || IsDestroyed || !Enabled.Value || World == null || World.Focus == World.WorldFocus.Background)
+            return;
+        foreach (var hand in StickHands)
+        {
+            if ((hands & StickBit(hand)) == 0)
+                continue;
+            var actions = map.Interaction(hand);
+            var bindings = actions.Stick.Bindings;
+            for (int i = 0; i < bindings.Count; i++)
+                map.HoldControl(actions.Set, bindings[i].Control);
+        }
+    }
+
+    // release this same state, a world switch while up frees the wrong worlds and leaves this ones locomotion off
+    // -xlinka
+    private UserInputState? _heldState;
+
+    private UserInputState? OwnInputState()
+        => Slot?.ActiveUserRoot?.Slot?.GetComponent<UserInputState>() ?? UserInputState.ForFocusedLocalUser;
+
+    private void SuppressLocomotion()
+    {
+        if (Slot?.ActiveUserRoot?.ActiveUser != World?.LocalUser)
+            return;
+
+        var input = Engine.Current?.InputInterface;
+        if (input != null && !input.IsVRActive
+            && input.Actions?.HintDevice != Lumora.Core.Input.Actions.InputDeviceKind.Gamepad)
+        {
+            input.SetCursorFree(this, true);
+            _cursorFreed = true;
+        }
+
+        // headset takes nothing here, the stick is held in the action map by UpdateStickHold
+        // walking, turning and the other hand keep working
+        if (Engine.Current?.InputInterface?.VR_Active == true)
+            return;
+
+        var state = OwnInputState();
+        if (state == null)
+            return;
+        if (_heldState != null && !ReferenceEquals(_heldState, state))
+            ReleaseLocomotionSuppression();
+        _heldState = state;
+
+        state.SetViewHeld(this, true);
+    }
+
+    private bool _cursorFreed;
+
+    private void ReleaseLocomotionSuppression()
+    {
+        if (_cursorFreed)
+        {
+            _cursorFreed = false;
+            Engine.Current?.InputInterface?.SetCursorFree(this, false);
+        }
+
+        var state = _heldState;
+        _heldState = null;
+        state?.SetDesktopInputSuppressed(this, false);
+        state?.SetViewHeld(this, false);
+    }
+
+    // visual, a replicated Helio canvas only the owner builds and drives
+
+    private void PositionMenu(Slot? pointer)
+    {
+        EnsureVisualRoot();
+        _placing = false;
+        _viewPinned = false;
+
+        var head = Slot.ActiveUserRoot?.HeadSlot;
+        var input = Engine.Current?.InputInterface;
+        bool vrActive = input?.VR_Active == true;
+
+        // external is published per frame, the free-cam flag is written in the mode switch so never a frame stale
+        // either one anchors on the camera, the head branch opens the ring at the body metres behind the lens -xlinka
+        bool freeCam = !vrActive
+            && input?.DesktopCameraPoseValid == true
+            && UserInputState.FocusedFreeCamActive;
+
+        // viewpoint the menu opens in front of. first person = head, third person and free-cam = a camera elsewhere
+        // the parked head there puts the menu off screen or inside the avatar's skull, unclickable -xlinka
+        bool external = freeCam || input?.DesktopExternalCameraAim == true;
+        bool hasView = external || head != null;
+        float3 viewPosition = external ? input!.DesktopCameraPosition : (head?.GlobalPosition ?? float3.Zero);
+        floatQ viewRotation = external ? input!.DesktopCameraRotation : (head?.GlobalRotation ?? floatQ.Identity);
+
+        // VR, a hands length past the pointer, eased onto the hand while opening by TrackPointer
+        if (vrActive && pointer != null && !pointer.IsDestroyed)
+        {
+            _menuRoot.LocalScale.Value = float3.One * HeadsetRingScale;
+            if (TryPointerPose(pointer, hasView ? viewPosition : pointer.GlobalPosition, out var position, out var rotation))
+            {
+                _menuRoot.GlobalPosition = position;
+                _menuRoot.GlobalRotation = rotation;
+                _placing = true;
+            }
+            return;
+        }
+
+        if (hasView && !vrActive)
+        {
+            float scale = freeCam ? 1f : (Slot.ActiveUserRoot?.GlobalScale ?? 1f);
+            _viewOffset = OpenDirection(input, viewRotation) * (0.5f * scale);
+            _viewPinned = true;
+            PinToView();
+            return;
+        }
+
+        // headset with no pointer goes in front of the head
+        if (hasView)
+        {
+            float scale = freeCam ? 1f : (Slot.ActiveUserRoot?.GlobalScale ?? 1f);
+            float distance = 0.5f * scale;
+            _menuRoot.GlobalPosition = viewPosition + viewRotation * float3.Backward * distance;
+            if (Utility.UserFacing.TryLookRotation(
+                    _menuRoot.GlobalPosition, viewPosition, viewRotation * float3.Up, yawOnly: false, out var facing))
+            {
+                _menuRoot.GlobalRotation = facing;
+            }
+            float parentScale = MathF.Max(Slot.GlobalScale.x, 1e-4f);
+            _menuRoot.LocalScale.Value = float3.One * (1.5f * distance / parentScale);
+            return;
+        }
+
+        if (pointer != null && !pointer.IsDestroyed
+            && TryPointerPose(pointer, pointer.GlobalPosition, out var fallbackPosition, out var fallbackRotation))
+        {
+            _menuRoot.LocalScale.Value = float3.One;
+            _menuRoot.GlobalPosition = fallbackPosition;
+            _menuRoot.GlobalRotation = fallbackRotation;
+        }
+    }
+
+    // OpenDistance past the tip along the beam, facing halfway between the beam and the eye line
+    // tipped toward the summoning hand but readable from the head, kept upright, doesn't roll with the wrist -xlinka
+    private bool TryPointerPose(Slot pointer, in float3 eye, out float3 position, out floatQ rotation)
+    {
+        var beam = (pointer.GlobalRotation * float3.Backward).Normalized;
+        float scale = Slot.ActiveUserRoot?.GlobalScale ?? 1f;
+        position = pointer.GlobalPosition + beam * (OpenDistance * scale);
+        var sight = position - eye;
+        var facing = sight.LengthSquared > 1e-8f ? (beam + sight.Normalized) : beam;
+        if (facing.LengthSquared < 1e-8f)
+            facing = beam;
+        facing = facing.Normalized;
+        var up = (Slot.ActiveUserRoot?.Slot.GlobalRotation ?? floatQ.Identity) * float3.Up;
+        return Utility.UserFacing.TryLookRotation(position, position - facing, up, yawOnly: false, out rotation);
+    }
+
+    // eases onto the moving hand while opening, once open it stays put and rides with the user
+    // keeps the open lerp to the sixth power of its old spot each frame, follows closely at first and stops by fully
+    // open -xlinka
+    private void TrackPointer()
+    {
+        var pointer = CurrentContext?.Pointer;
+        var head = Slot.ActiveUserRoot?.HeadSlot;
+        if (_menuRoot == null || _menuRoot.IsDestroyed || pointer == null || pointer.IsDestroyed || head == null)
+        {
+            _placing = false;
+            return;
+        }
+        if (!TryPointerPose(pointer, head.GlobalPosition, out var position, out var rotation))
+            return;
+        float keep = MathF.Pow(_openLerp, 6f);
+        _menuRoot.GlobalPosition = float3.Lerp(position, _menuRoot.GlobalPosition, keep);
+        _menuRoot.GlobalRotation = floatQ.Slerp(rotation, _menuRoot.GlobalRotation, keep);
+    }
+
+    // DESKTOP: THE RING STAYS IN VIEW
+    // pinned in view space, in user space a camera switch takes it out of sight and the edge close shuts it -xlinka
+    private bool _viewPinned;
+    // metres from the eye in view space, looking down -Z
+    private float3 _viewOffset;
+    // a canvas unit is 1.5 mm per metre of distance so the ring keeps one screen size
+    // FitRadius = largest possible ring with the outer row, so one opened near the window edge pulls in far enough to
+    // show whole
+    private const float DesktopScalePerMetre = 1.5f;
+    private const float FitRadius = RingMax + PlateSize * 0.5f + OuterGap + OuterThickness;
+
+    // desktop eye = the camera while its detached, third person, free cam, a view taken by something worn or
+    // returning to the head, else the head
+    private bool TryDesktopView(out float3 position, out floatQ rotation)
+    {
+        var input = Engine.Current?.InputInterface;
+        bool external = input != null && !input.VR_Active && input.DesktopCameraPoseValid
+            && (input.DesktopExternalCameraAim || UserInputState.FocusedFreeCamActive);
+        if (external)
+        {
+            position = input!.DesktopCameraPosition;
+            rotation = input.DesktopCameraRotation;
+            return true;
+        }
+        var head = Slot.ActiveUserRoot?.HeadSlot;
+        position = head?.GlobalPosition ?? float3.Zero;
+        rotation = head?.GlobalRotation ?? floatQ.Identity;
+        return head != null && !head.IsDestroyed;
+    }
+
+    // view space open direction, through the free mouse arrow if theres one else the crosshair
+    // then pulled in till the largest ring fits the window
+    private static float3 OpenDirection(Input.InputInterface? input, in floatQ viewRotation)
+    {
+        float3 look = float3.Backward;
+        if (input == null)
+            return look;
+        if (input.CursorFree && input.DesktopCursorRayValid)
+        {
+            float3 through = viewRotation.Inverse * input.DesktopCursorRayDirection;
+            if (through.z < -0.05f)
+                look = through;
+        }
+        float tanY = MathF.Tan(input.DesktopCameraFovY * 0.5f * (MathF.PI / 180f));
+        float tanX = tanY * input.DesktopViewportAspect;
+        // ring reach as a slope off the line of sight, distance-independent since the ring scales with distance
+        float reach = FitRadius * CanvasScale * DesktopScalePerMetre;
+        float limitX = MathF.Max(tanX - reach, 0f);
+        float limitY = MathF.Max(tanY - reach, 0f);
+        float x = System.Math.Clamp(look.x / -look.z, -limitX, limitX);
+        float y = System.Math.Clamp(look.y / -look.z, -limitY, limitY);
+        return new float3(x, y, -1f).Normalized;
+    }
+
+    private void PinToView()
+    {
+        if (!_viewPinned || _menuRoot == null || _menuRoot.IsDestroyed)
+            return;
+        if (Engine.Current?.InputInterface?.VR_Active == true)
+        {
+            _viewPinned = false;
+            return;
+        }
+        if (!TryDesktopView(out var viewPosition, out var viewRotation))
+            return;
+
+        var parent = _menuRoot.Parent;
+        float3 position = viewPosition + viewRotation * _viewOffset;
+        float3 localPosition = parent != null ? parent.GlobalPointToLocal(position) : position;
+        floatQ localRotation = parent != null ? parent.GlobalRotationToLocal(viewRotation) : viewRotation;
+        float parentScale = MathF.Max(Slot.GlobalScale.x, 1e-4f);
+        // screen size follows depth so an off-centre ring fits the same edge margin -xlinka
+        float3 localScale = float3.One * (DesktopScalePerMetre * MathF.Max(-_viewOffset.z, 0.001f) / parentScale);
+
+        if ((localPosition - _menuRoot.LocalPosition.Value).LengthSquared > 1e-10f)
+            _menuRoot.LocalPosition.Value = localPosition;
+        float dot = MathF.Abs(floatQ.Dot(localRotation, _menuRoot.LocalRotation.Value));
+        if (1f - dot > 1e-9f)
+            _menuRoot.LocalRotation.Value = localRotation;
+        if ((localScale - _menuRoot.LocalScale.Value).LengthSquared > 1e-10f)
+            _menuRoot.LocalScale.Value = localScale;
+    }
+
+    private void EnsureVisualRoot()
+    {
+        if (_menuRoot != null && !_menuRoot.IsDestroyed)
+            return;
+
+        // faced once on open, scale only anim, per frame re-facing lags the body a frame and jitters like shit moving
+        using (World.EnterLocalUserAllocation())
+        {
+            _menuRoot = Slot.AddSlot("ContextMenu");
+            _menuRoot.Persistent.Value = false;
+            _font = _menuRoot.AttachComponent<FontProvider>();
+            _font.URL.Value = DashTheme.FontSemibold;
+        }
+        _icons.Clear();
+    }
+
+    private sealed class BuiltItem
+    {
+        public ContextMenuItem Item = null!;
+        public bool Outer;
+        public float2 Direction;
+        public Button? Button;
+        public RoundedPanel? Plate;
+        public RectTransform? PlateRect;
+        public ArcSegment? Arc;
+        public Text? Label;
+        public Image? Icon;
+        public bool HasIcon;
+        public RoundedPanel? Status;
+        public RoundedPanel? ValueTrack;
+        public RoundedPanel? ValueFill;
+        public RectTransform? ValueFillRect;
+        public RoundedPanel? PadFrame;
+        public RoundedPanel? PadSpot;
+        public RectTransform? PadSpotRect;
+        public Image? Branch;
+        public color Accent;
+        public bool Tinted;
+        public bool Hovered;
+        public float Hover;
+        public bool Rich;
+        public string Content = "";
+    }
+
+    private sealed class BuiltCenter
+    {
+        public ArcSegment Disc = null!;
+        public ArcButton Button = null!;
+        public ArcSegment Rail = null!;
+        public ArcSegment Focus = null!;
+        public Text Title = null!;
+        public Text Label = null!;
+        public Text Detail = null!;
+        public float FocusAngle;
+        public float FocusShown;
+        public string TitleText = "";
+        public string WindowText = "";
+        public string PreviousText = "";
+        public string NextText = "";
+    }
+
+    private sealed class BuiltDial
+    {
+        public ContextMenuItem Item = null!;
+        public readonly ContextMenuDial.Follower Pointer = new();
+        public readonly ContextMenuDial.Follower Stick = new();
+        public ArcButton Face = null!;
+        public ArcSegment Track = null!;
+        public ArcSegment Fill = null!;
+        public readonly List<(ArcSegment Arc, float At)> Ticks = new();
+        public Text Low = null!;
+        public Text High = null!;
+        public ArcSegment? Default;
+        public RectTransform HandleRect = null!;
+        public ArcSegment Handle = null!;
+        public ArcSegment Dot = null!;
+        public ArcSegment Hub = null!;
+        public ArcButton HubButton = null!;
+        public ArcSegment Focus = null!;
+        public Text Title = null!;
+        public Text Value = null!;
+        public Text Detail = null!;
+        public float Shown;
+        public float Grip;
+        public bool Aimed;
+        public bool Turning;
+    }
+
+    private sealed class BuiltPad
+    {
+        public ContextMenuItem Item = null!;
+        public ContextMenuPad Spec = null!;
+        public InteractionElement Surface = null!;
+        public RoundedPanel Ground = null!;
+        public RoundedPanel Across = null!;
+        public RoundedPanel Upright = null!;
+        public RoundedPanel GuideX = null!;
+        public RoundedPanel GuideY = null!;
+        public RectTransform GuideXRect = null!;
+        public RectTransform GuideYRect = null!;
+        // four ways only, up right down left
+        public readonly RoundedPanel?[] Reach = new RoundedPanel?[4];
+        public readonly RectTransform?[] ReachRects = new RectTransform?[4];
+        public RectTransform DotRect = null!;
+        public ArcSegment Dot = null!;
+        public ArcSegment Core = null!;
+        // up, right, down, left, where the item names them
+        public readonly Text?[] Ways = new Text?[4];
+        public Text Title = null!;
+        public Text Value = null!;
+        public ArcSegment Back = null!;
+        public ArcButton BackButton = null!;
+        public Image BackIcon = null!;
+        public float2 Shown;
+        public float Grip;
+        public bool Dragging;
+        public bool Steering;
+    }
+
+    private readonly struct Placed
+    {
+        public readonly ContextMenuItem Item;
+        public readonly bool Outer;
+        public readonly float Angle;
+        public readonly float Arc;
+
+        public Placed(ContextMenuItem item, bool outer, float angle, float arc)
+        {
+            Item = item;
+            Outer = outer;
+            Angle = angle;
+            Arc = arc;
+        }
+    }
+
+    private sealed class Arrangement
+    {
+        public readonly List<Placed> Items = new();
+        public float Ring = RingMin;
+        public float OuterInner;
+        public float OuterOuter;
+        public float Edge = EdgeMin;
+        public int Window;
+        public int Windows = 1;
+    }
+
+    private Arrangement Arrange(ContextMenuPage page, int window)
+    {
+        var result = new Arrangement();
+        var history = new List<ContextMenuItem>();
+        var primary = new List<ContextMenuItem>();
+        foreach (var item in page.Items)
+        {
+            if (!HasPageHistory && item.Group == ContextMenuGroup.History && history.Count < 2)
+                history.Add(item);
+            else
+                primary.Add(item);
+        }
+        if (primary.Count == 0)
+        {
+            primary.AddRange(history);
+            history.Clear();
+        }
+
+        int windows = System.Math.Max(1, (primary.Count + PrimaryLimit - 1) / PrimaryLimit);
+        int per = (primary.Count + windows - 1) / windows;
+        window = System.Math.Clamp(window, 0, windows - 1);
+        int first = window * per;
+        int count = System.Math.Min(per, primary.Count - first);
+        result.Window = window;
+        result.Windows = windows;
+
+        float ring = RingFor(count);
+        float step = 360f / System.Math.Max(count, 1);
+        float start = history.Count > 0 ? 270f + step * 0.5f : 270f;
+        result.Ring = ring;
+        for (int i = 0; i < count; i++)
+            result.Items.Add(new Placed(primary[first + i], false, Wrap(start + step * i), step));
+
+        // preferred angles a few degrees either side of straight up/down, inside the gap the plates leave
+        var outer = new List<(ContextMenuItem Item, float Prefer)>();
+        for (int i = 0; i < history.Count; i++)
+            outer.Add((history[i], history.Count == 1 ? 270f : 262f + 16f * i));
+        if (windows > 1)
+        {
+            outer.Add((_previousWindow, 98f));
+            outer.Add((_nextWindow, 82f));
+        }
+
+        float reach = ring + PlateReach;
+        if (outer.Count > 0)
+        {
+            result.OuterInner = ring + PlateReach + OuterGap;
+            result.OuterOuter = result.OuterInner + OuterThickness;
+            float middle = (result.OuterInner + result.OuterOuter) * 0.5f;
+            float length = OuterLength / middle * (180f / MathF.PI);
+            var angles = OuterAngles(outer, count, start, length + 4f);
+            float closest = 360f;
+            for (int i = 0; i < angles.Length; i++)
+            {
+                for (int j = i + 1; j < angles.Length; j++)
+                {
+                    float apart = MathF.Abs(angles[i] - angles[j]);
+                    closest = MathF.Min(closest, MathF.Min(apart, 360f - apart));
+                }
+            }
+            float arc = MathF.Min(length, closest - 3f);
+            for (int i = 0; i < outer.Count; i++)
+                result.Items.Add(new Placed(outer[i].Item, true, angles[i], arc));
+            reach = result.OuterOuter;
+        }
+        result.Edge = MathF.Max(EdgeMin, reach + EdgeMargin);
+        return result;
+    }
+
+    // items sharing a gap sit a pill's length apart about its middle, or spread evenly if it's too narrow
+    private static float[] OuterAngles(List<(ContextMenuItem Item, float Prefer)> outer, int plates, float start, float pitch)
+    {
+        var angles = new float[outer.Count];
+        if (plates <= 1)
+        {
+            // a lone plate sits at the bottom under history, every preferred angle is clear of it
+            for (int i = 0; i < outer.Count; i++)
+                angles[i] = outer[i].Prefer;
+            return angles;
+        }
+        float step = 360f / plates;
+        var gaps = new Dictionary<int, List<int>>();
+        for (int i = 0; i < outer.Count; i++)
+        {
+            float from = Wrap(outer[i].Prefer - start);
+            int gap = System.Math.Min((int)MathF.Floor(from / step), plates - 1);
+            if (!gaps.TryGetValue(gap, out var members))
+                gaps[gap] = members = new List<int>();
+            members.Add(i);
+        }
+        foreach (var (gap, members) in gaps)
+        {
+            members.Sort((a, b) => Wrap(outer[a].Prefer - start).CompareTo(Wrap(outer[b].Prefer - start)));
+            float spacing = MathF.Min(step / (members.Count + 1), pitch);
+            float middle = start + step * (gap + 0.5f);
+            for (int j = 0; j < members.Count; j++)
+                angles[members[j]] = Wrap(middle + spacing * (j - (members.Count - 1) * 0.5f));
+        }
+        return angles;
+    }
+
+    private static float Wrap(float degrees) => degrees - MathF.Floor(degrees / 360f) * 360f;
+
+    // smallest ring keeping this many plates clear of the hub and each other
+    private static float RingFor(int plates)
+    {
+        if (plates <= 1)
+            return RingMin;
+        float apart = (2f * PlateReach + PlateGap) / (2f * MathF.Sin(MathF.PI / plates));
+        return MathF.Max(RingMin, apart);
+    }
+
+    private static int LargestRing()
+    {
+        int largest = 1;
+        for (int plates = 2; plates <= 24; plates++)
+        {
+            if (RingFor(plates) <= RingMax)
+                largest = plates;
+        }
+        return largest;
+    }
+
+    private void RebuildVisual(bool pageChange = false)
+    {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        using (World.EnterLocalUserAllocation())
+            BuildVisual(pageChange);
+        // open is timed including sources
+        if (pageChange)
+            ReportSlowBuild("Built", CurrentPage, started);
+    }
+
+    private void BuildVisual(bool pageChange)
+    {
+        EnsureVisualRoot();
+        _builtItems.Clear();
+        _center = null;
+        _dial = null;
+        _pad = null;
+        _flickItem = null;
+        _closing = false;
+        ClearCanvases();
+        _canvasSlot = _menuRoot.AddSlot("Canvas");
+        _openLerp = 0f;
+        _openRate = pageChange ? AnimationRate * 1.5f : AnimationRate;
+        _canvasSlot.LocalScale.Value = float3.One * (CanvasScale * OpeningScale);
+
+        var page = CurrentPage;
+        var dialed = page?.Dial;
+        DialFor(dialed);
+        Arrangement? layout = null;
+        if (page != null && dialed == null)
+        {
+            foreach (var item in page.Items)
+                item.Refresh?.Invoke(item);
+            layout = Arrange(page, _window);
+            _window = layout.Window;
+            _windowCount = layout.Windows;
+        }
+        else
+        {
+            _window = 0;
+            _windowCount = 1;
+        }
+        _edgeRadius = dialed != null ? MathF.Max(EdgeMin, (dialed.IsPad ? PadReach : DialReach) + EdgeMargin) : layout?.Edge ?? EdgeMin;
+        if (dialed != null)
+            _canvasSlot.LocalPosition.Value = _dialCentre;
+
+        // centred root rect, everything is laid out around its middle
+        // it reaches as far as the pointer can go before the menu closes
+        var rootRect = _canvasSlot.AttachComponent<RectTransform>();
+        rootRect.OffsetMin.Value = new float2(-_edgeRadius, -_edgeRadius);
+        rootRect.OffsetMax.Value = new float2(_edgeRadius, _edgeRadius);
+        var canvas = _canvasSlot.AttachComponent<Canvas>();
+        // only the owner's pointers reach it, the overlay below only applies on the owner's machine
+        canvas.Exclusive.Target = World.LocalUser;
+        // SortingOrder wins the transparent sort, Overlay skips the depth test, or world geometry clips into the menu
+        // other viewers, ring stands in the world, depth tested -xlinka
+        canvas.SortingOrder.Value = 10000;
+        canvas.Overlay.Value = true;
+        canvas.Culling.Value = Lumora.Core.Assets.Culling.None;
+        // all text is on the menu's dark ground, no outline needed
+        canvas.TextOutlineThickness.Value = 0f;
+        canvas.TextFaceDilate.Value = 0f;
+        // build parts here, not at start a frame later, so the parts replicate with it
+        canvas.EnsureRoot();
+        if (dialed != null)
+        {
+            if (dialed.IsPad)
+                BuildPad(dialed);
+            else
+                BuildDial(dialed);
+            LayoutVisuals(0f, 0f);
+            return;
+        }
+        if (layout == null)
+            return;
+
+        BuildCenter(layout.Ring);
+        foreach (var placed in layout.Items)
+        {
+            var item = placed.Item;
+            item.AngleStart = placed.Angle - placed.Arc * 0.5f;
+            item.ArcLength = placed.Arc;
+            if (placed.Outer)
+            {
+                item.RadiusStart = layout.OuterInner;
+                item.Thickness = OuterThickness;
+                BuildOuter(item, placed.Angle, placed.Arc, layout.OuterInner, layout.OuterOuter);
+            }
+            else
+            {
+                item.RadiusStart = layout.Ring - PlateSize * 0.5f;
+                item.Thickness = PlateSize;
+                BuildPlate(item, placed.Angle, layout.Ring);
+            }
+        }
+        LayoutVisuals(0f, 0f);
+    }
+
+    private ArcSegment DecorativeArc(Slot parent, string name, float inner, float outer, float length = 360f)
+    {
+        var slot = parent.AddSlot(name);
+        Fill(slot.AttachComponent<RectTransform>());
+        var arc = slot.AttachComponent<ArcSegment>();
+        arc.AngleStart.Value = 0f;
+        arc.ArcLength.Value = length;
+        arc.InnerRadius.Value = inner;
+        arc.OuterRadius.Value = outer;
+        arc.OutlineThickness.Value = 0f;
+        arc.EdgeSoftness.Value = 0.5f;
+        arc.CornerRadius.Value = length < 360f ? (outer - inner) * 0.5f : 0f;
+        arc.Tint.Value = color.Transparent;
+        return arc;
+    }
+
+    private void BuildCenter(float ring)
+    {
+        var center = _canvasSlot.AddSlot("Center");
+        Fill(center.AttachComponent<RectTransform>());
+        var disc = center.AttachComponent<ArcSegment>();
+        disc.AngleStart.Value = 0f;
+        disc.ArcLength.Value = 360f;
+        disc.InnerRadius.Value = 0f;
+        disc.OuterRadius.Value = HubRadius;
+        disc.OutlineThickness.Value = 1f;
+        disc.Tint.Value = color.Transparent;
+        disc.OutlineColor.Value = color.Transparent;
+        var button = center.AttachComponent<ArcButton>();
+        button.Clicked += (_, _) => PopPage();
+        _center = new BuiltCenter
+        {
+            Disc = disc,
+            Button = button,
+            Rail = DecorativeArc(center, "Rail", ring - 0.6f, ring + 0.6f),
+            Focus = DecorativeArc(center, "Focus", HubRadius + 2.5f, HubRadius + 5f, FocusArc),
+            Title = AddMenuText(center, "Page", new float2(0f, 25f), new float2(66f, 11f), 8.5f, 7f),
+            Label = AddMenuText(center, "Action", new float2(0f, 1f), new float2(82f, 36f), 15f, 10.5f),
+            Detail = AddMenuText(center, "State", new float2(0f, -24f), new float2(66f, 12f), 9.5f, 8f),
+        };
+        _center.Title.RichText.Value = false;
+        _center.Detail.RichText.Value = false;
+        // once per layout, not per frame
+        string title = CurrentPage?.Title is { Length: > 0 } named ? (named == "Menu" ? "LUMORA" : named.ToUpperInvariant()) : "";
+        _center.TitleText = _windowCount > 1 ? $"{title}  {_window + 1}/{_windowCount}" : title;
+        if (_windowCount > 1)
+        {
+            _center.WindowText = ContextMenuText.Page(_window + 1, _windowCount);
+            _center.PreviousText = ContextMenuText.Page((_window + _windowCount - 1) % _windowCount + 1, _windowCount);
+            _center.NextText = ContextMenuText.Page((_window + 1) % _windowCount + 1, _windowCount);
+        }
+    }
+
+    private static bool Actionable(ContextMenuItem item)
+        => item.IsEnabled && (item.OnPressed != null || item.SubPage != null || item.OnButton != null || item.IsValue || item.IsPad);
+
+    private static bool LeadsOn(ContextMenuItem item) => item.SubPage != null || item.OpensPage;
+
+    private static float2 Direction(float degrees)
+    {
+        float radians = degrees * (MathF.PI / 180f);
+        return new float2(MathF.Cos(radians), -MathF.Sin(radians));
+    }
+
+    private void BuildPlate(ContextMenuItem item, float angle, float ring)
+    {
+        var slot = _canvasSlot.AddSlot(item.Label);
+        var direction = Direction(angle);
+        CenterRect(slot.AttachComponent<RectTransform>(), direction * ring, new float2(PlateHitSize, PlateHitSize));
+        RoundedButton? button = null;
+        if (Actionable(item))
+        {
+            button = slot.AttachComponent<RoundedButton>();
+            button.CornerRadius.Value = PlateHitCorner;
+            button.Clicked += (pressed, context) => Select(item, pressed, context);
+        }
+
+        var plateSlot = slot.AddSlot("Plate");
+        var plateRect = plateSlot.AttachComponent<RectTransform>();
+        CenterRect(plateRect, float2.Zero, new float2(PlateSize, PlateSize));
+        var plate = plateSlot.AttachComponent<RoundedPanel>();
+        plate.CornerRadius.Value = PlateCorner;
+        plate.Color.Value = color.Transparent;
+        plate.OutlineColor.Value = color.Transparent;
+        plate.OutlineThickness.Value = 1f;
+
+        var (rich, content) = LabelText(item);
+        var icon = AddIcon(plateSlot, item, new float2(0f, 1f), IconSize);
+        Text? label = null;
+        if (icon == null)
+        {
+            bool marked = item.IsToggle || item.IsValue || item.IsPad || LeadsOn(item);
+            label = AddMenuText(plateSlot, "Label", float2.Zero, marked ? new float2(42f, 30f) : new float2(44f, 40f), 11f, 8.5f);
+            label.RichText.Value = rich;
+            label.Content.Value = content;
+        }
+
+        // toggle = short bar on the bottom edge, lit while on. page link = small chevron top corner
+        RoundedPanel? status = null;
+        if (item.IsToggle)
+        {
+            var statusSlot = plateSlot.AddSlot("State");
+            CenterRect(statusSlot.AttachComponent<RectTransform>(), new float2(0f, -19.5f), new float2(14f, 3f));
+            status = statusSlot.AttachComponent<RoundedPanel>();
+            status.CornerRadius.Value = 1.5f;
+            status.OutlineThickness.Value = 0f;
+            status.Color.Value = color.Transparent;
+        }
+        // value = longer track there, filled to the value
+        RoundedPanel? valueTrack = null;
+        RoundedPanel? valueFill = null;
+        RectTransform? valueFillRect = null;
+        if (item.IsValue)
+        {
+            var trackSlot = plateSlot.AddSlot("Value");
+            CenterRect(trackSlot.AttachComponent<RectTransform>(), new float2(0f, -19.5f), new float2(ValueBar, 3f));
+            valueTrack = trackSlot.AttachComponent<RoundedPanel>();
+            valueTrack.CornerRadius.Value = 1.5f;
+            valueTrack.OutlineThickness.Value = 0f;
+            valueTrack.Color.Value = color.Transparent;
+            var fillSlot = plateSlot.AddSlot("Filled");
+            valueFillRect = fillSlot.AttachComponent<RectTransform>();
+            CenterRect(valueFillRect, new float2((3f - ValueBar) * 0.5f, -19.5f), new float2(3f, 3f));
+            valueFill = fillSlot.AttachComponent<RoundedPanel>();
+            valueFill.CornerRadius.Value = 1.5f;
+            valueFill.OutlineThickness.Value = 0f;
+            valueFill.Color.Value = color.Transparent;
+        }
+        // pad = small square there, a spot where the dot sits
+        RoundedPanel? padFrame = null;
+        RoundedPanel? padSpot = null;
+        RectTransform? padSpotRect = null;
+        if (item.IsPad)
+        {
+            var frameSlot = plateSlot.AddSlot("Pad");
+            CenterRect(frameSlot.AttachComponent<RectTransform>(), new float2(0f, PadMarkY), new float2(PadMark, PadMark));
+            padFrame = frameSlot.AttachComponent<RoundedPanel>();
+            padFrame.CornerRadius.Value = 2f;
+            padFrame.OutlineThickness.Value = 1f;
+            padFrame.Color.Value = color.Transparent;
+            padFrame.OutlineColor.Value = color.Transparent;
+            var spotSlot = plateSlot.AddSlot("Spot");
+            padSpotRect = spotSlot.AttachComponent<RectTransform>();
+            CenterRect(padSpotRect, new float2(0f, PadMarkY), new float2(3f, 3f));
+            padSpot = spotSlot.AttachComponent<RoundedPanel>();
+            padSpot.CornerRadius.Value = 1.5f;
+            padSpot.OutlineThickness.Value = 0f;
+            padSpot.Color.Value = color.Transparent;
+        }
+        Image? branch = null;
+        if (LeadsOn(item))
+        {
+            var branchSlot = plateSlot.AddSlot("Opens");
+            CenterRect(branchSlot.AttachComponent<RectTransform>(), new float2(15.5f, 15.5f), new float2(8f, 8f));
+            branch = branchSlot.AttachComponent<Image>();
+            branch.Texture.Target = IconProvider("forward");
+            branch.InteractionTarget.Value = false;
+            branch.Tint.Value = color.Transparent;
+        }
+
+        _builtItems.Add(new BuiltItem
+        {
+            Item = item, Direction = direction, Button = button, Plate = plate, PlateRect = plateRect,
+            Label = label, Icon = icon, HasIcon = icon != null, Status = status, Branch = branch,
+            ValueTrack = valueTrack, ValueFill = valueFill, ValueFillRect = valueFillRect,
+            PadFrame = padFrame, PadSpot = padSpot, PadSpotRect = padSpotRect,
+            Accent = ItemAccent(item), Tinted = item.OutlineColor != null, Rich = rich, Content = content,
+        });
+    }
+
+    private void BuildOuter(ContextMenuItem item, float angle, float arcLength, float inner, float outer)
+    {
+        var slot = _canvasSlot.AddSlot(item.Label);
+        Fill(slot.AttachComponent<RectTransform>());
+        var arc = slot.AttachComponent<ArcSegment>();
+        arc.AngleStart.Value = angle - arcLength * 0.5f;
+        arc.ArcLength.Value = arcLength;
+        arc.InnerRadius.Value = inner;
+        arc.OuterRadius.Value = outer;
+        arc.CornerRadius.Value = (outer - inner) * 0.5f - 0.5f;
+        arc.OutlineThickness.Value = 1f;
+        arc.Tint.Value = color.Transparent;
+        arc.OutlineColor.Value = color.Transparent;
+        ArcButton? button = null;
+        if (Actionable(item))
+        {
+            button = slot.AttachComponent<ArcButton>();
+            button.Clicked += (pressed, context) => Select(item, pressed, context);
+        }
+        var direction = Direction(angle);
+        var middle = direction * ((inner + outer) * 0.5f);
+        var (rich, content) = LabelText(item);
+        var icon = AddIcon(slot, item, middle, 12f);
+        Text? label = null;
+        if (icon == null)
+        {
+            label = AddMenuText(slot, "Label", middle, new float2(OuterLength - 10f, 14f), 8.5f, 7f);
+            label.RichText.Value = rich;
+            label.Content.Value = content;
+        }
+        _builtItems.Add(new BuiltItem
+        {
+            Item = item, Outer = true, Direction = direction, Button = button, Arc = arc, Label = label,
+            Icon = icon, HasIcon = icon != null, Accent = ItemAccent(item), Tinted = item.OutlineColor != null,
+            Rich = rich, Content = content,
+        });
+    }
+
+    private void BuildDial(ContextMenuItem item)
+    {
+        var dial = new BuiltDial { Item = item };
+        float value = item.ReadValue != null ? ContextMenuDial.Clamp01(item.ReadValue()) : 0f;
+        dial.Shown = value;
+
+        var face = DecorativeArc(_canvasSlot, "Face", HubRadius, DialReach);
+        dial.Face = face.Slot.AttachComponent<ArcButton>();
+        dial.Face.Clicked += (_, _) => PopPage();
+
+        // hub first, same as the ring, so its text stays over the disc whatever the surrounding surfaces merge into
+        var hub = _canvasSlot.AddSlot("Center");
+        Fill(hub.AttachComponent<RectTransform>());
+        dial.Hub = hub.AttachComponent<ArcSegment>();
+        dial.Hub.AngleStart.Value = 0f;
+        dial.Hub.ArcLength.Value = 360f;
+        dial.Hub.InnerRadius.Value = 0f;
+        dial.Hub.OuterRadius.Value = HubRadius;
+        dial.Hub.OutlineThickness.Value = 1f;
+        dial.Hub.Tint.Value = color.Transparent;
+        dial.Hub.OutlineColor.Value = color.Transparent;
+        dial.HubButton = hub.AttachComponent<ArcButton>();
+        dial.HubButton.Clicked += (_, _) => PopPage();
+        dial.Focus = DecorativeArc(hub, "Focus", HubRadius + 2.5f, HubRadius + 5f, FocusArc);
+        dial.Title = AddMenuText(hub, "Page", new float2(0f, 24f), new float2(70f, 11f), 8.5f, 6.5f);
+        dial.Title.RichText.Value = false;
+        dial.Title.Content.Value = ContextMenuEntry.Plain(item.Label).ToUpperInvariant();
+        dial.Value = AddMenuText(hub, "Value", new float2(0f, 1f), new float2(84f, 30f), 24f, 14f);
+        dial.Value.RichText.Value = false;
+        dial.Detail = AddMenuText(hub, "State", new float2(0f, -24f), new float2(70f, 12f), 9.5f, 8f);
+        dial.Detail.RichText.Value = false;
+
+        dial.Track = DecorativeArc(_canvasSlot, "Track", DialTrackInner, DialTrackOuter, ContextMenuDial.Sweep);
+        dial.Track.AngleStart.Value = ContextMenuDial.Start;
+        dial.Track.OutlineThickness.Value = 1f;
+        dial.Track.OutlineColor.Value = color.Transparent;
+        dial.Fill = DecorativeArc(_canvasSlot, "Fill", DialTrackInner + DialFillInset, DialTrackOuter - DialFillInset, ContextMenuDial.Sweep);
+        dial.Fill.AngleStart.Value = ContextMenuDial.Start;
+        dial.Fill.ArcLength.Value = 0f;
+
+        for (int i = 0; i <= 10; i++)
+        {
+            bool major = i % 5 == 0;
+            float outer = major ? DialTickOuter + 3f : DialTickOuter;
+            float width = (major ? 1.6f : 1.1f) / ((DialTickInner + outer) * 0.5f) * (180f / MathF.PI);
+            var tick = DecorativeArc(_canvasSlot, "Tick", DialTickInner, outer, width);
+            tick.AngleStart.Value = ContextMenuDial.Start + ContextMenuDial.Sweep * (i / 10f) - width * 0.5f;
+            tick.CornerRadius.Value = 0f;
+            dial.Ticks.Add((tick, i / 10f));
+        }
+
+        // end labels inside the gap below the track, clear of the handle at either end
+        dial.Low = AddMenuText(_canvasSlot, "Nought", Direction(ContextMenuDial.Start - 17f) * DialTickInner, new float2(22f, 12f), 8.5f, 7f);
+        dial.Low.RichText.Value = false;
+        dial.Low.Content.Value = "0";
+        dial.High = AddMenuText(_canvasSlot, "Whole", Direction(ContextMenuDial.Start + ContextMenuDial.Sweep + 17f) * DialTickInner, new float2(22f, 12f), 8.5f, 7f);
+        dial.High.RichText.Value = false;
+        dial.High.Content.Value = "100";
+
+        if (item.DefaultValue is float fallback)
+        {
+            var mark = _canvasSlot.AddSlot("Default");
+            CenterRect(mark.AttachComponent<RectTransform>(), Direction(ContextMenuDial.AngleOf(fallback)) * (DialTickOuter + 7f), new float2(8f, 8f));
+            dial.Default = mark.AttachComponent<ArcSegment>();
+            dial.Default.AngleStart.Value = 0f;
+            dial.Default.ArcLength.Value = 360f;
+            dial.Default.InnerRadius.Value = 0f;
+            dial.Default.OuterRadius.Value = 2.4f;
+            dial.Default.OutlineThickness.Value = 0f;
+            dial.Default.EdgeSoftness.Value = 0.5f;
+            dial.Default.Tint.Value = color.Transparent;
+        }
+
+        var handle = _canvasSlot.AddSlot("Handle");
+        dial.HandleRect = handle.AttachComponent<RectTransform>();
+        CenterRect(dial.HandleRect, Direction(ContextMenuDial.AngleOf(value)) * ((DialTrackInner + DialTrackOuter) * 0.5f), new float2(32f, 32f));
+        dial.Handle = handle.AttachComponent<ArcSegment>();
+        dial.Handle.AngleStart.Value = 0f;
+        dial.Handle.ArcLength.Value = 360f;
+        dial.Handle.InnerRadius.Value = 0f;
+        dial.Handle.OuterRadius.Value = DialHandle;
+        dial.Handle.OutlineThickness.Value = 2f;
+        dial.Handle.EdgeSoftness.Value = 0.6f;
+        dial.Handle.Tint.Value = color.Transparent;
+        dial.Handle.OutlineColor.Value = color.Transparent;
+        dial.Dot = DecorativeArc(handle, "Dot", 0f, 4f);
+
+        _dial = dial;
+    }
+
+    // fill and handle ease toward the value, close enough to read as the turn. the fill sweeps out from 0 while
+    // opening
+    // handle swells while turned, the hub rim arc points at it
+    private void LayoutDial(float delta, float shown)
+    {
+        var dial = _dial;
+        if (dial == null || dial.Hub.IsDestroyed)
+            return;
+        var item = dial.Item;
+        float value = item.ReadValue != null ? ContextMenuDial.Clamp01(item.ReadValue()) : dial.Shown;
+        float ease = 1f - MathF.Exp(-delta * 24f);
+        dial.Shown = MathF.Abs(value - dial.Shown) < 0.001f ? value : dial.Shown + (value - dial.Shown) * ease;
+        float drawn = dial.Shown * (_closing ? 1f : Smoother(_openLerp));
+        bool hubHover = !_closing && !dial.HubButton.IsDestroyed && dial.HubButton.IsHovering.Value;
+        bool hubPress = hubHover && dial.HubButton.IsPressed.Value;
+        dial.Grip = MoveTowards(dial.Grip, !_closing && (dial.Aimed || dial.Turning) ? 1f : 0f, delta * AnimationRate * 1.5f);
+        float grip = Smoother(dial.Grip);
+        float angle = ContextMenuDial.Start + ContextMenuDial.Sweep * drawn;
+
+        dial.Hub.Tint.Value = Faded(hubPress ? PlatePressed : hubHover ? PlateHover : HubRest, shown);
+        dial.Hub.OutlineColor.Value = Faded(hubHover ? DashTheme.Accent : Hairline, shown);
+        dial.Title.Color.Value = Faded(DashTheme.TextMuted, shown);
+        dial.Value.Color.Value = Faded(DashTheme.Text, shown);
+        dial.Value.Content.Value = ContextMenuDial.Percent(value);
+        dial.Detail.Content.Value = ContextMenuText.Cached(hubHover ? ContextMenuText.Back
+            : item.DefaultValue is float fallback && MathF.Abs(fallback - value) < 0.005f ? ContextMenuText.Default : ContextMenuText.TurnToSet);
+        dial.Detail.Color.Value = Faded(hubHover ? DashTheme.Accent : DashTheme.TextDim, shown);
+
+        dial.Track.Tint.Value = Faded(TrackGround, shown);
+        dial.Track.OutlineColor.Value = Faded(color.Lerp(Hairline, DashTheme.AccentSoft, grip), shown);
+        dial.Fill.ArcLength.Value = ContextMenuDial.Sweep * drawn;
+        dial.Fill.Tint.Value = Faded(color.Lerp(DashTheme.AccentPressed, DashTheme.AccentHover, grip), shown);
+        var unlit = Faded(DashTheme.TextMuted, 0.6f);
+        foreach (var (tick, at) in dial.Ticks)
+            tick.Tint.Value = Faded(at <= drawn + 0.001f && drawn > 0.001f ? DashTheme.Accent : unlit, shown);
+        dial.Low.Color.Value = Faded(drawn <= 0.001f ? DashTheme.Text : DashTheme.TextMuted, shown);
+        dial.High.Color.Value = Faded(drawn >= 0.999f ? DashTheme.Text : DashTheme.TextMuted, shown);
+        if (dial.Default != null)
+            dial.Default.Tint.Value = Faded(DashTheme.TextDim, shown);
+
+        float middle = (DialTrackInner + DialTrackOuter) * 0.5f;
+        CenterRect(dial.HandleRect, Direction(angle) * middle, new float2(32f, 32f));
+        dial.Handle.OuterRadius.Value = DialHandle + grip * 2f;
+        dial.Handle.Tint.Value = Faded(DashTheme.Text, shown);
+        dial.Handle.OutlineColor.Value = Faded(color.Lerp(DashTheme.AccentPressed, DashTheme.Accent, grip), shown);
+        dial.Dot.OuterRadius.Value = 4f + grip * 1.5f;
+        dial.Dot.Tint.Value = Faded(DashTheme.Accent, shown);
+        dial.Focus.AngleStart.Value = angle - FocusArc * 0.5f;
+        dial.Focus.Tint.Value = Faded(DashTheme.Accent, shown * (0.35f + 0.65f * grip));
+    }
+
+    private void BuildPad(ContextMenuItem item)
+    {
+        var spec = item.Pad!;
+        var pad = new BuiltPad { Item = item, Spec = spec };
+        pad.Shown = spec.Clamp(spec.Read!());
+
+        var square = _canvasSlot.AddSlot("Pad");
+        CenterRect(square.AttachComponent<RectTransform>(), float2.Zero, new float2(PadHalf * 2f, PadHalf * 2f));
+        pad.Ground = square.AttachComponent<RoundedPanel>();
+        pad.Ground.CornerRadius.Value = PadCorner;
+        pad.Ground.OutlineThickness.Value = 1f;
+        pad.Ground.Color.Value = color.Transparent;
+        pad.Ground.OutlineColor.Value = color.Transparent;
+        pad.Surface = square.AttachComponent<InteractionElement>();
+        pad.Surface.HitOutset.Value = PadGrab;
+        pad.Surface.Pressed += context =>
+        {
+            pad.Dragging = true;
+            DragPad(pad, context);
+        };
+        pad.Surface.Dragged += context => DragPad(pad, context);
+        pad.Surface.Released += _ => pad.Dragging = false;
+
+        // draw order = centre lines, each ways reach, the lines through the dot, dot on top
+        float inner = PadHalf * 2f - 18f;
+        pad.Across = PadLine(square, "Across", float2.Zero, new float2(inner, 1f), out _);
+        pad.Upright = PadLine(square, "Upright", float2.Zero, new float2(1f, inner), out _);
+        if (spec.FourWay)
+        {
+            for (int way = 0; way < 4; way++)
+            {
+                pad.Reach[way] = PadLine(square, "Reach", float2.Zero, new float2(3f, 3f), out var rect);
+                pad.Reach[way]!.CornerRadius.Value = 1.5f;
+                pad.ReachRects[way] = rect;
+            }
+        }
+        pad.GuideX = PadLine(square, "Guide", float2.Zero, new float2(1f, inner), out pad.GuideXRect);
+        pad.GuideY = PadLine(square, "Guide", float2.Zero, new float2(inner, 1f), out pad.GuideYRect);
+
+        var dot = square.AddSlot("Dot");
+        pad.DotRect = dot.AttachComponent<RectTransform>();
+        CenterRect(pad.DotRect, pad.Shown * PadTravel, new float2(32f, 32f));
+        pad.Dot = dot.AttachComponent<ArcSegment>();
+        pad.Dot.AngleStart.Value = 0f;
+        pad.Dot.ArcLength.Value = 360f;
+        pad.Dot.InnerRadius.Value = 0f;
+        pad.Dot.OuterRadius.Value = PadDot;
+        pad.Dot.OutlineThickness.Value = 2f;
+        pad.Dot.EdgeSoftness.Value = 0.6f;
+        pad.Dot.Tint.Value = color.Transparent;
+        pad.Dot.OutlineColor.Value = color.Transparent;
+        pad.Core = DecorativeArc(dot, "Core", 0f, 3.5f);
+
+        // up/down above and below the square, right/left beside it, reading outward
+        for (int way = 0; way < 4; way++)
+        {
+            var words = way < spec.Labels.Length ? spec.Labels[way]?.Trim() : null;
+            if (string.IsNullOrEmpty(words))
+                continue;
+            var (at, size, align) = way switch
+            {
+                0 => (new float2(0f, PadHalf + 8f), new float2(inner, 11f), TextHorizontalAlignment.Center),
+                1 => (new float2(PadHalf + 27f, 0f), new float2(44f, 24f), TextHorizontalAlignment.Left),
+                2 => (new float2(0f, -(PadHalf + 8f)), new float2(inner, 11f), TextHorizontalAlignment.Center),
+                _ => (new float2(-(PadHalf + 27f), 0f), new float2(44f, 24f), TextHorizontalAlignment.Right),
+            };
+            var text = AddMenuText(_canvasSlot, spec.WayName(way), at, size, 8.5f, 7f);
+            text.RichText.Value = false;
+            text.HorizontalAlignment.Value = align;
+            text.Content.Value = words;
+            pad.Ways[way] = text;
+        }
+
+        pad.Title = AddMenuText(_canvasSlot, "Page", new float2(0f, PadHalf + 24f), new float2(120f, 11f), 8.5f, 6.5f);
+        pad.Title.RichText.Value = false;
+        pad.Title.Content.Value = ContextMenuEntry.Plain(item.Label).ToUpperInvariant();
+        pad.Value = AddMenuText(_canvasSlot, "Value", new float2(0f, -(PadHalf + 22f)), new float2(140f, 14f), 11.5f, 8f);
+        pad.Value.RichText.Value = false;
+
+        var back = _canvasSlot.AddSlot("Back");
+        CenterRect(back.AttachComponent<RectTransform>(), new float2(0f, -PadBackAt), new float2(PadBackRadius * 2f + 4f, PadBackRadius * 2f + 4f));
+        pad.Back = back.AttachComponent<ArcSegment>();
+        pad.Back.AngleStart.Value = 0f;
+        pad.Back.ArcLength.Value = 360f;
+        pad.Back.InnerRadius.Value = 0f;
+        pad.Back.OuterRadius.Value = PadBackRadius;
+        pad.Back.OutlineThickness.Value = 1f;
+        pad.Back.Tint.Value = color.Transparent;
+        pad.Back.OutlineColor.Value = color.Transparent;
+        pad.BackButton = back.AttachComponent<ArcButton>();
+        pad.BackButton.Clicked += (_, _) => PopPage();
+        var icon = back.AddSlot("Icon");
+        CenterRect(icon.AttachComponent<RectTransform>(), float2.Zero, new float2(12f, 12f));
+        pad.BackIcon = icon.AttachComponent<Image>();
+        pad.BackIcon.Texture.Target = IconProvider("back");
+        pad.BackIcon.PreserveAspect.Value = true;
+        pad.BackIcon.InteractionTarget.Value = false;
+        pad.BackIcon.Tint.Value = color.Transparent;
+
+        _pad = pad;
+    }
+
+    private static RoundedPanel PadLine(Slot parent, string name, float2 at, float2 size, out RectTransform rect)
+    {
+        var slot = parent.AddSlot(name);
+        rect = slot.AttachComponent<RectTransform>();
+        CenterRect(rect, at, size);
+        var line = slot.AttachComponent<RoundedPanel>();
+        line.CornerRadius.Value = 0.5f;
+        line.OutlineThickness.Value = 0f;
+        line.Color.Value = color.Transparent;
+        return line;
+    }
+
+    // dot eases toward the value, close enough to read as the drag, slides out from the middle while opening
+    // swells while held, a line runs through it on each axis it moves on
+    private void LayoutPad(float delta, float shown)
+    {
+        var pad = _pad;
+        if (pad == null || pad.Ground.IsDestroyed)
+            return;
+        var spec = pad.Spec;
+        var value = spec.Read != null ? spec.Clamp(spec.Read()) : pad.Shown;
+        float ease = 1f - MathF.Exp(-delta * 24f);
+        var gap = value - pad.Shown;
+        pad.Shown = gap.x * gap.x + gap.y * gap.y < 1e-6f ? value : pad.Shown + gap * ease;
+        var drawn = pad.Shown * (_closing ? 1f : Smoother(_openLerp));
+        bool hover = !_closing && !pad.Surface.IsDestroyed && pad.Surface.IsHovering.Value;
+        bool held = !_closing && (pad.Dragging || pad.Steering);
+        pad.Grip = MoveTowards(pad.Grip, held ? 1f : hover ? 0.4f : 0f, delta * AnimationRate * 1.5f);
+        float grip = Smoother(pad.Grip);
+        bool backHover = !_closing && !pad.BackButton.IsDestroyed && pad.BackButton.IsHovering.Value;
+        bool backPress = backHover && pad.BackButton.IsPressed.Value;
+        bool movesX = spec.Max.x > spec.Min.x;
+        bool movesY = spec.Max.y > spec.Min.y;
+
+        pad.Ground.Color.Value = Faded(TrackGround, shown);
+        pad.Ground.OutlineColor.Value = Faded(color.Lerp(Hairline, DashTheme.AccentSoft, grip), shown);
+        pad.Across.Color.Value = Faded(movesX ? Hairline : RailColor, shown);
+        pad.Upright.Color.Value = Faded(movesY ? Hairline : RailColor, shown);
+
+        float inner = PadHalf * 2f - 18f;
+        var at = drawn * PadTravel;
+        CenterRect(pad.GuideXRect, new float2(at.x, 0f), new float2(1f, inner));
+        CenterRect(pad.GuideYRect, new float2(0f, at.y), new float2(inner, 1f));
+        var guide = Faded(DashTheme.Accent, shown * (0.22f + 0.33f * grip));
+        pad.GuideX.Color.Value = movesX && MathF.Abs(drawn.x) > 0.001f ? guide : color.Transparent;
+        pad.GuideY.Color.Value = movesY && MathF.Abs(drawn.y) > 0.001f ? guide : color.Transparent;
+
+        float edge = PadHalf - 5f;
+        for (int way = 0; way < 4; way++)
+        {
+            if (pad.Reach[way] is not { } bar || pad.ReachRects[way] is not { } rect)
+                continue;
+            float reach = ContextMenuPad.Way(drawn, way);
+            float length = MathF.Max(3f, reach * (inner - 12f));
+            var (centre, size) = way switch
+            {
+                0 => (new float2(0f, edge), new float2(length, 3f)),
+                1 => (new float2(edge, 0f), new float2(3f, length)),
+                2 => (new float2(0f, -edge), new float2(length, 3f)),
+                _ => (new float2(-edge, 0f), new float2(3f, length)),
+            };
+            CenterRect(rect, centre, size);
+            bar.Color.Value = Faded(reach > 0.001f ? DashTheme.Accent : Faded(DashTheme.TextMuted, 0.35f), shown);
+        }
+
+        CenterRect(pad.DotRect, at, new float2(32f, 32f));
+        pad.Dot.OuterRadius.Value = PadDot + grip * 2f;
+        pad.Dot.Tint.Value = Faded(DashTheme.Text, shown);
+        pad.Dot.OutlineColor.Value = Faded(color.Lerp(DashTheme.AccentPressed, DashTheme.Accent, grip), shown);
+        pad.Core.OuterRadius.Value = 3.5f + grip * 1.5f;
+        pad.Core.Tint.Value = Faded(DashTheme.Accent, shown);
+
+        for (int way = 0; way < 4; way++)
+        {
+            if (pad.Ways[way] is { } words)
+                words.Color.Value = Faded(ContextMenuPad.Way(value, way) >= 0.5f ? DashTheme.Text : DashTheme.TextMuted, shown);
+        }
+        pad.Title.Color.Value = Faded(DashTheme.TextMuted, shown);
+        pad.Value.Content.Value = backHover ? "Back" : spec.Describe(value, brief: false);
+        pad.Value.Color.Value = Faded(backHover ? DashTheme.Accent : DashTheme.Text, shown);
+        pad.Back.Tint.Value = Faded(backPress ? PlatePressed : backHover ? PlateHover : HubRest, shown);
+        pad.Back.OutlineColor.Value = Faded(backHover ? DashTheme.Accent : Hairline, shown);
+        pad.BackIcon.Tint.Value = Faded(backHover ? DashTheme.Text : DashTheme.TextDim, shown);
+    }
+
+    private Image? AddIcon(Slot parent, ContextMenuItem item, float2 at, float size)
+    {
+        var picture = SharedPicture(item);
+        string? name = picture == null ? IconName(item) : null;
+        if (picture == null && name == null)
+            return null;
+        var slot = parent.AddSlot("Icon");
+        CenterRect(slot.AttachComponent<RectTransform>(), at, new float2(size, size));
+        var icon = slot.AttachComponent<Image>();
+        icon.Texture.Target = picture ?? IconProvider(name!);
+        icon.PreserveAspect.Value = true;
+        icon.InteractionTarget.Value = false;
+        icon.Tint.Value = color.Transparent;
+        return icon;
+    }
+
+    private static string? IconName(ContextMenuItem item)
+    {
+        if (!string.IsNullOrEmpty(item.IconPath))
+            return item.IconPath;
+        return item.SafeMarkup ? null : IconFor(item.Label);
+    }
+
+    private bool HasIcon(ContextMenuItem item) => SharedPicture(item) != null || IconName(item) != null;
+
+    // item icon only if every machine can see it. the ring is replicated, a local or other-world texture can't be
+    // referenced from it
+    private Lumora.Core.Assets.IAssetProvider<Lumora.Core.Assets.TextureAsset>? SharedPicture(ContextMenuItem item)
+        => item.IconAsset is IWorldElement element && (element.ReferenceID.IsLocalID || element.World != World) ? null : item.IconAsset;
+
+    private Text AddMenuText(Slot parent, string name, float2 at, float2 size, float fontSize, float smallest)
+    {
+        var slot = parent.AddSlot(name);
+        CenterRect(slot.AttachComponent<RectTransform>(), at, size);
+        var text = slot.AttachComponent<Text>();
+        text.Font.Target = _font;
+        text.Size.Value = fontSize;
+        text.Color.Value = color.Transparent;
+        text.LineSpacing.Value = 0.9f;
+        text.WordWrap.Value = true;
+        text.AutoSizeHorizontal.Value = true;
+        text.AutoSizeVertical.Value = true;
+        text.AutoSizeMin.Value = smallest;
+        text.ClipToRect.Value = true;
+        text.InteractionTarget.Value = false;
+        text.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
+        text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
+        return text;
+    }
+
+    private static void CenterRect(RectTransform rect, float2 at, float2 size)
+    {
+        rect.AnchorMin.Value = new float2(0.5f, 0.5f);
+        rect.AnchorMax.Value = new float2(0.5f, 0.5f);
+        rect.OffsetMin.Value = at - size * 0.5f;
+        rect.OffsetMax.Value = at + size * 0.5f;
+    }
+
+    // fresh rects carry 50-unit offsets that grow a stretch rect past the canvas, ffs -xlinka
+    private static void Fill(RectTransform rect)
+    {
+        rect.AnchorMin.Value = float2.Zero;
+        rect.AnchorMax.Value = float2.One;
+        rect.OffsetMin.Value = float2.Zero;
+        rect.OffsetMax.Value = float2.Zero;
+    }
+
+    // second line is the detail, smaller. world text never gets markup parsed unless it went through the entry
+    // sanitizer, colour and emphasis only
+    private static (bool Rich, string Content) LabelText(ContextMenuItem item)
+    {
+        bool plain = !item.SafeMarkup && item.Label.Contains('<');
+        return (!plain, plain ? item.Label : LabelMarkup(item.Label));
+    }
+
+    private static string LabelMarkup(string label)
+    {
+        int newline = label.IndexOf('\n');
+        if (newline < 0)
+            return label;
+        return label[..newline] + "\n<size=75%>" + label[(newline + 1)..] + "</size>";
+    }
+
+    // one provider per icon while the menu is up, shared by every item, so a repeated icon is one texture and one
+    // draw
+    private Lumora.Core.Assets.ImageProvider IconProvider(string icon)
+    {
+        if (_icons.TryGetValue(icon, out var cached) && !cached.IsDestroyed)
+            return cached;
+        var provider = _menuRoot.AttachComponent<Lumora.Core.Assets.ImageProvider>();
+        provider.URL.Value = icon.Contains("://")
+            ? new Uri(icon)
+            : new Uri("res://Assets/Textures/Icons/" + icon + ".svg");
+        _icons[icon] = provider;
+        return provider;
+    }
+
+    private static string? IconFor(string label)
+    {
+        int newline = label.IndexOf('\n');
+        string first = newline >= 0 ? label[..newline] : label;
+        // labels arrive in the pressers language and every guess below is an English word
+        var text = (Lumora.Core.Localization.LocaleManager.EnglishOf(first) ?? first).ToLowerInvariant();
+        if (text.StartsWith("undo")) return "undo";
+        if (text.StartsWith("redo")) return "redo";
+        if (text.Contains("locomotion")) return "walk";
+        if (text.Contains("laser")) return "laser";
+        if (text.Contains("inspector")) return "inspect";
+        if (text.Contains("rotate")) return "rotate";
+        if (text.Contains("scal")) return "scale";
+        if (text.Contains("gizmo") || text.Contains("translate")) return "move";
+        if (text.StartsWith("create") || text == "new" || text.StartsWith("new ")) return "plus";
+        if (text.Contains("duplicate") || text.StartsWith("copy")) return "copy";
+        if (text.Contains("destroy") || text.StartsWith("delete")) return "trash";
+        if (text.StartsWith("unequip") || text.StartsWith("eject")) return "eject";
+        if (text.StartsWith("equip avatar")) return "avatar";
+        if (text.StartsWith("equip")) return "wrench";
+        if (text.StartsWith("save")) return "save";
+        if (text.StartsWith("pack") || text.StartsWith("unpack")) return "package";
+        if (text.StartsWith("edit")) return "edit-widgets";
+        if (text.Contains("material") || text.StartsWith("convert")) return "material";
+        if (text.StartsWith("settings")) return "settings";
+        if (text.StartsWith("cancel") || text.StartsWith("deselect") || text.StartsWith("clear")
+            || text.StartsWith("close") || text.StartsWith("stop")) return "close";
+        return null;
+    }
+
+    private void BeginClosing()
+    {
+        if (_canvasSlot == null || _canvasSlot.IsDestroyed)
+        {
+            DestroyCanvas();
+            return;
+        }
+        _closing = true;
+        _placing = false;
+        _flickItem = null;
+        foreach (var built in _builtItems)
+        {
+            if (built.Button != null && !built.Button.IsDestroyed)
+                built.Button.Enabled.Value = false;
+        }
+        if (_center != null && !_center.Button.IsDestroyed)
+            _center.Button.Enabled.Value = false;
+        if (_dial != null)
+        {
+            if (!_dial.Face.IsDestroyed)
+                _dial.Face.Enabled.Value = false;
+            if (!_dial.HubButton.IsDestroyed)
+                _dial.HubButton.Enabled.Value = false;
+        }
+        if (_pad != null)
+        {
+            _pad.Dragging = false;
+            if (!_pad.Surface.IsDestroyed)
+                _pad.Surface.Enabled.Value = false;
+            if (!_pad.BackButton.IsDestroyed)
+                _pad.BackButton.Enabled.Value = false;
+        }
+    }
+
+    private void DestroyVisual()
+    {
+        if (_menuRoot != null && !_menuRoot.IsDestroyed)
+            _menuRoot.Destroy();
+        _menuRoot = null!;
+        _font = null!;
+        _icons.Clear();
+        DestroyCanvas();
+    }
+
+    // item whose dial is up, notified when it opens and closes -xlinka
+    private ContextMenuItem? _dialFor;
+
+    private void DialFor(ContextMenuItem? item)
+    {
+        if (ReferenceEquals(item, _dialFor))
+            return;
+        var was = _dialFor;
+        _dialFor = item;
+        was?.DialOpen?.Invoke(false);
+        item?.DialOpen?.Invoke(true);
+    }
+
+    // destroys the ring, keeps the menu slot with its font and icons for the next open
+    private void DestroyCanvas()
+    {
+        DialFor(null);
+        if (_menuRoot != null && !_menuRoot.IsDestroyed)
+            ClearCanvases();
+        else if (_canvasSlot != null && !_canvasSlot.IsDestroyed)
+            _canvasSlot.Destroy();
+        _canvasSlot = null!;
+        _builtItems.Clear();
+        _center = null;
+        _dial = null;
+        _pad = null;
+        _closing = false;
+        _placing = false;
+        _viewPinned = false;
+    }
+
+    // clears every ring under the menu slot, not just the current one, so opens never stack
+    private void ClearCanvases()
+    {
+        foreach (var child in _menuRoot.Children.ToArray())
+            child.Destroy();
+    }
+
+    private ContextMenuPage BuildRootPage(ContextMenuContext context)
+    {
+        var page = new ContextMenuPage("Menu");
+
+        var rootItems = new List<(int priority, ContextMenuItem item)>();
+        foreach (var root in CollectComponents<RootContextMenuItem>())
+            rootItems.Add((root.Priority.Value, root.ToMenuItem()));
+
+        foreach (var (_, item) in rootItems.OrderByDescending(x => x.priority))
+            page.AddItem(item);
+
+        // held objects hang under the user root, so sources on those are collected too
+        // keyed ones collapse per ContextMenuItemSource.SingleItemKey -xlinka
+        var sources = CollectComponents<ContextMenuItemSource>()
+            .OrderByDescending(s => s.Priority.Value)
+            .ToList();
+        CollapseKeyedSources(sources);
+        foreach (var source in sources)
+        {
+            try
+            {
+                source.PopulateContextMenu(page, context);
+            }
+            catch (Exception ex)
+            {
+                LumoraLogger.Error($"ContextMenuSystem: {source.GetType().Name}.PopulateContextMenu threw: {ex.Message}");
+            }
+        }
+
+        // group order round the ring. OrderBy is stable so each source keeps its item order
+        var ordered = page.Items.OrderBy(item => (int)item.Group).ToList();
+        page.Items.Clear();
+        page.Items.AddRange(ordered);
+        return page;
+    }
+
+    private static void CollapseKeyedSources(List<ContextMenuItemSource> sources)
+    {
+        Dictionary<string, int>? counts = null;
+        foreach (var source in sources)
+        {
+            var key = source.SingleItemKey;
+            if (key == null)
+                continue;
+            counts ??= [];
+            counts[key] = counts.TryGetValue(key, out int n) ? n + 1 : 1;
+        }
+        if (counts == null)
+            return;
+
+        HashSet<string> kept = [];
+        sources.RemoveAll(source =>
+        {
+            var key = source.SingleItemKey;
+            if (key == null || counts[key] <= 1)
+                return false;
+            if (source.KeepFirstSingleItem && kept.Add(key))
+                return false;
+            return true;
+        });
+    }
+
+    private IEnumerable<T> CollectComponents<T>() where T : Component
+    {
+        var results = new List<T>();
+        var root = Slot.ActiveUserRoot?.Slot ?? Slot;
+        CollectRecursive<T>(root, root, results);
+        return results;
+    }
+
+    // a user root hung under this one by a seat in the avatar keeps its own menu out of this ring -xlinka
+    private static void CollectRecursive<T>(Slot slot, Slot root, List<T> results) where T : Component
+    {
+        if (!slot.IsActive)
+            return;
+        if (OwnParts.IsOtherBody(slot, root))
+            return;
+        foreach (var comp in slot.Components)
+            if (comp is T t) results.Add(t);
+        foreach (var child in slot.Children)
+            CollectRecursive<T>(child, root, results);
+    }
+}

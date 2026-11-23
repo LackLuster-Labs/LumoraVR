@@ -9,26 +9,22 @@ using Helio.UI;
 using Helio.UI.Layout;
 using Helio.UI.Listing;
 using Lumora.Core;
+using Lumora.Core.Input;
 using Lumora.Core.Math;
 using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// A compact profile header followed by a separate cloud-storage section.
-// The form that used to live in the card is a modal on the dashboard slot now, so the card stays a card
-// and the typing happens in one place.
-//
-// This is still the only thing in the client that calls the account service sign-in, so read it twice
-// before changing it: the typed password lives in a private field and nowhere else, it is never put in a
-// sync member, never written to the settings store and never logged. What CAN be remembered is the
-// session token the server hands back, and only when the box is ticked. -xlinka
+// typed password is a private field only, never a sync member, settings store or log
+// only the servers session token gets remembered and only when the box is ticked -xlinka
 [ComponentCategory("Hidden")]
 public sealed partial class AccountWidgetPreset : HomeWidgetPreset
 {
-    private const string UserKey = "Account.UserId";
-    private const string TokenKey = "Account.Token";
+    private const string UserKey = AccountSettings.SignInUserKey;
+    private const string TokenKey = AccountSettings.SignInTokenKey;
 
-    // CARD. The picture and name share the header; storage spans the full width below it.
+    // CARD
+    // avatar and name share the header, storage spans the full width under it
     private const float AvatarSize = 52f;
     private const float AvatarGap = 12f;
     private const float TextLeft = Pad + AvatarSize + AvatarGap;
@@ -39,12 +35,11 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
     private const float SignOutHeight = 36f;
     private const float BarHeight = 7f;
     private const float CardBaseHeight = 196f;
-    // The group storage row and its bar, under the account's own.
     private const float GroupRowsHeight = 44f;
-    // Right-hand strip the sign-out pill sits in, kept clear of the status line.
+    // right strip for the sign-out pill, kept clear of the status line
     private const float StatusRightInset = Pad + 96f;
 
-    // DIALOG.
+    // DIALOG
     private const float DialogWidth = 460f;
     private const float DialogPad = 28f;
     private const float FieldHeight = 68f;
@@ -57,28 +52,29 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
     private const float CancelWidth = 132f;
     private const float ActionHeight = 44f;
 
-    // Row tops for the two shapes the dialog takes, and the panel height that goes with each. The
-    // two-factor field only shows once the service asks for a code or you open it from the link, and
-    // reserving its space up front left the form floating above its own buttons. Order: title, username,
-    // password, code, remember, buttons, status.
+    // order = title, username, password, code, remember, buttons, status
     private static readonly float[] TopsPlain = { 24f, 88f, 166f, 0f, 244f, 294f, 352f };
     private static readonly float[] TopsWithCode = { 24f, 88f, 166f, 244f, 322f, 372f, 430f };
     private const float DialogHeightPlain = 400f;
     private const float DialogHeightWithCode = 478f;
 
-    // Same dim the create-world modal uses, so two dialogs raised from the same screen read as one thing.
+    // same scrim as the create-world modal so the two dialogs match
     private static readonly color ScrimFill = DashTheme.ModalScrim;
 
-    // STORAGE. Read when the card comes up, and again whenever the sync says the account's storage may
-    // read differently (a save went up or was parked, something was deleted, the out of space flag came or
-    // went): at most once every StorageGap seconds, and once more StorageSettle seconds after the last
-    // change, by when the service has counted what that change did. -xlinka
+    // STORAGE
+    // StorageGap, StorageSettle = seconds. settle gives the service time to count the change -xlinka
     private const double StorageGap = 2.0;
     private const double StorageSettle = 5.0;
     private const double StorageRefresh = 30.0;
     private const long Megabyte = 1024L * 1024L;
 
-    private enum Focus { None, Username, Password, Code, NewName, NewEmail, NewPassword, NewConfirm, Totp }
+    private enum Focus { None, Username, Password, Code, NewName, NewEmail, NewPassword, NewConfirm, Totp, CurrentPassword, ReplaceCode }
+
+    private const int UsernameMax = 64;
+    private const int PasswordEntryMax = 128;
+    private const int CodeMax = 12;
+    private const int EmailMax = 254;
+    private const int TotpLength = 6;
 
     private sealed class Pill
     {
@@ -103,7 +99,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         public Button Button = null!;
     }
 
-    // Only one widget may try the remembered token per run, however many copies of this card exist.
+    // the remembered token is tried once per run, however many copies of this card exist
     private static bool _resumeTried;
 
     private string _username = string.Empty;
@@ -121,6 +117,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
     private Pill? _signOutPill;
     private Text? _status;
     private Slot? _avatar;
+    private PeopleOwnFace? _ownFace;
     private Text? _name;
     private ProfileLink? _nameLink;
     private color _nameInk = DashTheme.Text;
@@ -160,14 +157,13 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
     private double _storageReadAt = double.NegativeInfinity;
     private bool _storageDue;
     private bool _storageSettling;
-    // Only the newest read is drawn, so an answer that comes back late never paints over a fresher one.
+    // only the newest read draws, a late result cant paint over a fresher one
     private int _storageReads;
     private int _accountGeneration;
 
     private static LumoraClient? Client => Engine.Current?.CDNClient;
 
-    // The Home screen of the dash this card is on (the desk, or the top bar over it). It owns which of the
-    // two dashboard modals is up.
+    // home screen of this cards dash, the desk or the top bar over it, tracks which of the two dashboard modals is up
     private HomeScreen? HomeHost
     {
         get
@@ -177,18 +173,18 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         }
     }
 
-    // What the dash's top bar shows for this account: the name once the profile is in, empty before that.
+    // for the top bar. ProfileName stays empty until the profile is in
     public bool IsSignedIn => SignedIn;
     public string ProfileName { get; private set; } = string.Empty;
     public bool DialogOpen => _dialogOpen || _flowOpen;
     public bool HasStorageUsage { get; private set; }
-    public string StorageLabel { get; private set; } = "Loading storage…";
+    public string StorageLabel { get; private set; } = AccountCardLocale.LoadingStorage.Resolve();
     public long StorageUsedBytes { get; private set; }
     public long StorageLimitBytes { get; private set; }
     public float StorageFraction => !HasStorageUsage ? 0f : StorageLimitBytes <= 0 ? 1f
         : (float)System.Math.Clamp((double)StorageUsedBytes / StorageLimitBytes, 0d, 1d);
     public bool HasGroupStorage { get; private set; }
-    public float CardHeight => CardBaseHeight + (HasGroupStorage ? GroupRowsHeight : 0f) + (HasAccountRow ? AccountRowHeight : 0f);
+    public float CardHeight => CardBaseHeight + GiftShift + (HasGroupStorage ? GroupRowsHeight : 0f) + (HasAccountRow ? AccountRowHeight : 0f);
 
     public AccountWidgetPreset()
     {
@@ -225,29 +221,32 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
     public override void OnDestroy()
     {
         Unhook();
-        // The dialog hangs off the dashboard slot, not off this widget, so nothing tears it down when the
-        // card is dragged off the grid and destroyed. Take it with us. -xlinka
+        // the dialog is parented to the dashboard slot, not this widget, so dragging the card off the grid would
+        // leave it behind. destroy it here -xlinka
         if (_dialogBackdrop != null && !_dialogBackdrop.IsDestroyed)
             _dialogBackdrop.Destroy();
         if (_dialogPanel != null && !_dialogPanel.IsDestroyed)
             _dialogPanel.Destroy();
         DestroyFlow();
+        _ownFace?.Clear();
         base.OnDestroy();
     }
 
     protected override void Poll()
     {
-        // Only the pills on the card are gated: the dialog lives above the grid, never under a drag.
+        // only the card pills are gated, the dialog sits above the grid and is never under a drag
         GateForEdit(_loginPill?.Button);
         GateForEdit(_signOutPill?.Button);
         _nameLink?.Bind(_nameLink.Account, _nameInk, !WidgetPanel.EditMode);
         PollStorage();
     }
 
-    // The top bar calls this too: a closed account popover does not receive component updates.
+    // the top bar calls this too, a closed account popover gets no component updates
     internal void PollStorage()
     {
         PollEmailNotice();
+        if (_ownFace?.Refresh(ProfileName) == true)
+            Repaint();
         double now = World.Time.TotalTime;
         if (SignedIn && now - _storageReadAt >= StorageRefresh)
             _storageDue = true;
@@ -278,10 +277,8 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
 
     // CARD
 
-    // The disc, and the silhouette that stands in for a picture. Nothing in the profile carries a picture
-    // URL, so this is what everyone gets rather than a broken image slot. The head and the shoulder bar sit
-    // under a circular stencil mask, which is what lets the shoulders run off the bottom of the disc
-    // instead of squaring off inside it. -xlinka
+    // disc + avatar picture, silhouette when there's none. head and shoulders sit under a circular stencil mask so
+    // the shoulders run off the disc bottom instead of squaring off -xlinka
     private void BuildAvatar(Slot root)
     {
         float half = AvatarSize * 0.5f;
@@ -305,53 +302,56 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         var shoulders = SettingsUI.Child(clip, "Shoulders", new float2(0.5f, 1f), new float2(0.5f, 1f),
             new float2(-shoulderHalf, -(34f + ShoulderHeight)), new float2(shoulderHalf, -34f));
         SettingsUI.Panel(shoulders, DashTheme.TextMuted, color.Transparent, ShoulderHeight * 0.5f);
+
+        _ownFace = new PeopleOwnFace(disc, clip, SemiboldFont, AvatarSize, 0f, 20f);
     }
 
     private void BuildSignedOut(Slot root)
     {
         _signedOutRoot = SettingsUI.Fill(root, "SignedOut");
-        CardLabel(_signedOutRoot, "Welcome", "Welcome to Lumora", TextLeft, 18f, Pad, 24f, 18f, DashTheme.Text, BoldFont);
-        CardLabel(_signedOutRoot, "Subtitle", "Make yourself at home.", TextLeft, 44f, Pad, 20f, 13f, DashTheme.TextDim);
+        CardLabel(_signedOutRoot, "Welcome", AccountCardLocale.Welcome.Resolve(), TextLeft, 18f, Pad, 24f, 18f, DashTheme.Text, BoldFont);
+        CardLabel(_signedOutRoot, "Subtitle", AccountCardLocale.AtHome.Resolve(), TextLeft, 44f, Pad, 20f, 13f, DashTheme.TextDim);
         if (_dialogPanel != null)
         {
             var row = Row(_signedOutRoot, "Login", 88f, 40f, Pad, Pad);
             var signIn = SettingsUI.Child(row, "SignIn", float2.Zero, new float2(0.5f, 1f), float2.Zero, new float2(-4f, 0f));
-            _loginPill = AttachPill(signIn, "Sign in", 16f, OnLoginPressed);
+            _loginPill = AttachPill(signIn, AccountCardLocale.SignIn.Resolve(), 16f, OnLoginPressed);
             var join = SettingsUI.Child(row, "Create", new float2(0.5f, 0f), float2.One, new float2(4f, 0f), float2.Zero);
             _createPill = AttachPill(join, AccountFlowLocale.CreatePill.Resolve(), 16f, () => OpenFlow(FlowPage.Register));
         }
         else
-            CardLabel(_signedOutRoot, "LoginNote", "Sign in from this widget on the workspace", Pad, 88f, Pad, 40f, 15f, DashTheme.TextDim);
-        var note = CardLabel(_signedOutRoot, "Note", "Your worlds and inventory, wherever you play.", Pad, 138f, Pad, 34f, 13f, DashTheme.TextDim);
+            CardLabel(_signedOutRoot, "LoginNote", AccountCardLocale.SignInHere.Resolve(), Pad, 88f, Pad, 40f, 15f, DashTheme.TextDim);
+        var note = CardLabel(_signedOutRoot, "Note", AccountCardLocale.Wherever.Resolve(), Pad, 138f, Pad, 34f, 13f, DashTheme.TextDim);
         note.WordWrap.Value = true;
     }
 
     private void BuildSignedIn(Slot root)
     {
         _signedInRoot = SettingsUI.Fill(root, "SignedIn");
-        _name = CardLabel(_signedInRoot, "Name", "Your account", TextLeft, 18f, Pad, 26f, 20f, DashTheme.Text, BoldFont);
+        _name = CardLabel(_signedInRoot, "Name", AccountCardLocale.YourAccount.Resolve(), TextLeft, 18f, Pad, 26f, 20f, DashTheme.Text, BoldFont);
         _nameLink = ProfileLink.On(_name);
         if (_avatar != null)
             _nameLink.Add(_avatar);
-        _accountState = CardLabel(_signedInRoot, "AccountState", "Signed in", TextLeft, 46f, Pad, 18f, 13f, DashTheme.TextDim);
+        _accountState = CardLabel(_signedInRoot, "AccountState", AccountCardLocale.SignedIn.Resolve(), TextLeft, 46f, Pad, 18f, 13f, DashTheme.TextDim);
         _verified = SettingsUI.Child(_signedInRoot, "Verified", new float2(0f, 1f), new float2(0f, 1f),
             new float2(Pad + AvatarSize - 15f, -Pad - AvatarSize), new float2(Pad + AvatarSize + 3f, -Pad - AvatarSize + 18f));
         SettingsUI.Panel(_verified, DashTheme.Positive, DashTheme.Surface, 9f);
         CheckIcon(_verified, DashTheme.TextOnLight);
         SetActive(_verified, false);
-        // The tier as the account service names and colours it; the game keeps no list of tiers.
+        // tier name and colour come from the account service, the game keeps no tier list
         _tier = CardLabel(_signedInRoot, "Tier", string.Empty, TextLeft, 65f, Pad, 18f, 13f, DashTheme.Text, SemiboldFont);
         SetActive(_tier.Slot.Parent, false);
-        CardLabel(_signedInRoot, "StorageTitle", "Cloud storage", Pad, 88f, 160f, 20f, 13f, DashTheme.TextDim);
-        _storage = CardLabel(_signedInRoot, "Storage", "Loading…", 140f, 88f, Pad, 20f, 13f, DashTheme.Text, SemiboldFont);
+        CardLabel(_signedInRoot, "StorageTitle", AccountCardLocale.CloudStorage.Resolve(), Pad, 88f, 160f, 20f, 13f, DashTheme.TextDim);
+        _storage = CardLabel(_signedInRoot, "Storage", AccountCardLocale.Loading.Resolve(), 140f, 88f, Pad, 20f, 13f, DashTheme.Text, SemiboldFont);
         _storage.HorizontalAlignment.Value = TextHorizontalAlignment.Right;
         var track = Row(_signedInRoot, "StorageTrack", 118f, BarHeight, Pad, Pad);
         SettingsUI.Panel(track, DashTheme.Field, color.Transparent, BarHeight * 0.5f);
         var fill = SettingsUI.Child(track, "Fill", float2.Zero, new float2(0f, 1f), float2.Zero, float2.Zero);
         _barPaint = SettingsUI.Panel(fill, DashTheme.Accent, color.Transparent, BarHeight * 0.5f);
         _barFill = SettingsUI.Rect(fill);
+        BuildGiftLine(_signedInRoot);
         _groupRows = SettingsUI.Fill(_signedInRoot, "GroupStorage");
-        _groupTitle = CardLabel(_groupRows, "GroupTitle", "Group storage", Pad, 138f, 160f, 20f, 13f, DashTheme.TextDim);
+        _groupTitle = CardLabel(_groupRows, "GroupTitle", AccountCardLocale.GroupStorage.Resolve(), Pad, 138f, 160f, 20f, 13f, DashTheme.TextDim);
         _groupStorage = CardLabel(_groupRows, "GroupValue", string.Empty, 140f, 138f, Pad, 20f, 13f, DashTheme.Text, SemiboldFont);
         _groupStorage.HorizontalAlignment.Value = TextHorizontalAlignment.Right;
         var groupTrack = Row(_groupRows, "GroupTrack", 166f, BarHeight, Pad, Pad);
@@ -361,14 +361,14 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         _groupBarFill = SettingsUI.Rect(groupFill);
         SetActive(_groupRows, false);
         BuildAccountRow(_signedInRoot);
-        _storageHint = Label(_signedInRoot, "StorageHint", "Checking storage…", 13f, DashTheme.TextDim,
+        _storageHint = Label(_signedInRoot, "StorageHint", AccountCardLocale.CheckingStorage.Resolve(), 13f, DashTheme.TextDim,
             TextHorizontalAlignment.Left, float2.Zero, new float2(1f, 0f),
             new float2(Pad, Pad + 8f), new float2(-StatusRightInset, Pad + 28f));
         FitLabel(_storageHint);
         var signOut = SettingsUI.Child(_signedInRoot, "SignOut", new float2(1f, 0f), new float2(1f, 0f),
             new float2(-(Pad + SignOutWidth), Pad), new float2(-Pad, Pad + SignOutHeight));
-        _signOutPill = AttachPill(signOut, "Sign out", 13f, SignOut);
-        // Forgets the saved sign-in, with nothing to confirm it.
+        _signOutPill = AttachPill(signOut, AccountCardLocale.SignOut.Resolve(), 13f, SignOut);
+        // sign out drops the saved sign-in with no confirm, so act on release
         _signOutPill.Button.ActOnRelease.Value = true;
     }
 
@@ -413,10 +413,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         return icon;
     }
     // DIALOG
-    // Hosted on the CANVAS ROOT (the dashboard slot), the same place the create-world modal goes: the
-    // backdrop has to cover the whole dash and the panel has to draw above the nav chrome, and neither is
-    // possible from inside a widget on the grid. Owned here all the same, because the fields, the focus,
-    // the private password and the whole sign-in flow live in this component. -xlinka
+    // canvas root, the backdrop has to cover the whole dash and the panel draw above the nav chrome -xlinka
 
     private void BuildDialog()
     {
@@ -431,19 +428,17 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         backRect.OffsetMin.Value = float2.Zero;
         backRect.OffsetMax.Value = float2.Zero;
         _dialogBackdrop.OrderOffset.Value = 9000L;
-        // OverlayLevel 1 reserves a render band above all normal UI so the dim covers the nav bar and the
-        // header rather than fighting them for order.
+        // OverlayLevel 1 = render band above normal UI so the dim covers nav bar and header
         _dialogBackdrop.AttachComponent<GraphicChunkRoot>().OverlayLevel = 1;
         _dialogBackdrop.AttachComponent<Button>().Clicked += (_, ctx) =>
         {
-            // Dismiss only when the click lands OUTSIDE the panel, so a click on a field never closes the
-            // dialog even though the full-screen backdrop caught the hit.
+            // dismiss only on clicks OUTSIDE the panel, the full-screen backdrop catches field clicks too
             var panelRect = _dialogPanel?.GetComponent<RectTransform>()?.LocalComputeRect;
             if (panelRect.HasValue && panelRect.Value.Contains(ctx.PointIn(_dialogPanel)))
                 return;
             CloseSignInDialog();
         };
-        // The dismiss button must not auto-drive the full-screen image's tint on hover or press.
+        // the dismiss button must not drive the scrim tint on hover or press
         _dialogBackdrop.AttachComponent<Image>().Tint.Value = ScrimFill;
         _dialogBackdrop.ActiveSelf.Value = false;
 
@@ -454,15 +449,14 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         _dialogPanel.OrderOffset.Value = 10000L;
         _dialogPanel.AttachComponent<GraphicChunkRoot>().OverlayLevel = 2;
         SettingsUI.Panel(_dialogPanel, DashTheme.Panel, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
-        // Absorb clicks on the panel background so they never fall through to the backdrop's dismiss.
+        // eat panel background clicks so they don't fall through to the backdrop dismiss
         _dialogPanel.AttachComponent<Button>();
 
-        var title = Label(_dialogPanel, "Title", "Welcome back", 24f, DashTheme.Text,
+        var title = Label(_dialogPanel, "Title", AccountCardLocale.WelcomeBack.Resolve(), 24f, DashTheme.Text,
             TextHorizontalAlignment.Left, new float2(0f, 1f), new float2(1f, 1f),
             new float2(DialogPad, -52f), new float2(-DialogPad, -24f), BoldFont);
         _titleRect = SettingsUI.Rect(title.Slot);
-        CardLabel(_dialogPanel, "Subtitle", "Sign in to your Lumora account", DialogPad, 57f, DialogPad + CreateLinkWidth, 22f, 14f, DashTheme.TextDim);
-        // The way to a new account sits where a newcomer looks first, beside the line that asks for one.
+        CardLabel(_dialogPanel, "Subtitle", AccountCardLocale.SignInToAccount.Resolve(), DialogPad, 57f, DialogPad + CreateLinkWidth, 22f, 14f, DashTheme.TextDim);
         var createLink = SettingsUI.Child(_dialogPanel, "CreateLink", new float2(1f, 1f), new float2(1f, 1f),
             new float2(-(DialogPad + CreateLinkWidth), -79f), new float2(-DialogPad, -57f));
         var createText = Label(createLink, "Text", AccountFlowLocale.CreateLink.Resolve(), 14f, DashTheme.Accent,
@@ -483,14 +477,14 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
 
         var rememberRow = Row(_dialogPanel, "Remember", TopsPlain[4], RememberHeight, DialogPad, DialogPad);
         _rememberRect = SettingsUI.Rect(rememberRow);
-        // The toggle is the box and its words only, so the right end of the row is free for the code link.
+        // toggle covers the box and its label only, the row's right end is for the code link
         var toggle = SettingsUI.Child(rememberRow, "Toggle", float2.Zero, new float2(0f, 1f),
             float2.Zero, new float2(RememberToggleWidth, 0f));
         var box = SettingsUI.Child(toggle, "Box", new float2(0f, 0.5f), new float2(0f, 0.5f),
             new float2(0f, -11f), new float2(22f, 11f));
         _rememberBox = SettingsUI.Panel(box, DashTheme.Field, DashTheme.Outline, DashTheme.RadiusChip);
         _rememberCheck = CheckIcon(box, DashTheme.OnAccent);
-        Label(toggle, "Text", "Keep me signed in", 14f, DashTheme.TextDim,
+        Label(toggle, "Text", AccountCardLocale.KeepSignedIn.Resolve(), 14f, DashTheme.TextDim,
             TextHorizontalAlignment.Left, float2.Zero, new float2(1f, 1f), new float2(34f, 0f), float2.Zero);
         _rememberButton = toggle.AttachComponent<Button>();
         _rememberButton.Clicked += (_, _) =>
@@ -501,11 +495,9 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             UpdateRemember();
         };
 
-        // Anyone who knows their account has two-factor on can open the code field before the first try,
-        // instead of failing once to be asked for it. -xlinka
         var codeLink = SettingsUI.Child(rememberRow, "CodeLink", new float2(1f, 0f), new float2(1f, 1f),
             new float2(-CodeLinkWidth, 0f), float2.Zero);
-        _codeLink = Label(codeLink, "Text", "Use 2FA code", 14f, DashTheme.Accent,
+        _codeLink = Label(codeLink, "Text", AccountCardLocale.UseCode.Resolve(), 14f, DashTheme.Accent,
             TextHorizontalAlignment.Right, float2.Zero, float2.One, float2.Zero, float2.Zero);
         var codeButton = codeLink.AttachComponent<Button>();
         var ink = codeButton.AddColorDriver(_codeLink.Color, DashTheme.Accent, InteractionColorMode.Direct);
@@ -519,8 +511,8 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
 
         var buttonRow = Row(_dialogPanel, "Actions", TopsPlain[5], ActionHeight, DialogPad, DialogPad);
         _buttonRowRect = SettingsUI.Rect(buttonRow);
-        _submit = BuildPill(buttonRow, "Submit", "Sign in", 0f, SubmitWidth, SignIn);
-        _cancel = BuildPill(buttonRow, "Cancel", "Cancel", SubmitWidth + DashTheme.Gap + 4f, CancelWidth,
+        _submit = BuildPill(buttonRow, "Submit", AccountCardLocale.SignIn.Resolve(), 0f, SubmitWidth, SignIn);
+        _cancel = BuildPill(buttonRow, "Cancel", AccountCardLocale.Cancel.Resolve(), SubmitWidth + DashTheme.Gap + 4f, CancelWidth,
             CloseSignInDialog);
 
         _dialogStatus = Label(_dialogPanel, "Status", string.Empty, DashTheme.FontSmall, DashTheme.TextMuted,
@@ -563,7 +555,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
     private Field BuildField(Slot parent, string name, float top)
     {
         var slot = Row(parent, name, top, FieldHeight, DialogPad, DialogPad);
-        CardLabel(slot, "Label", name == "Username" ? "Username or email" : name == "Code" ? "Authentication code" : "Password",
+        CardLabel(slot, "Label", (name == "Username" ? AccountCardLocale.UsernameOrEmail : name == "Code" ? AccountCardLocale.AuthCode : AccountCardLocale.Password).Resolve(),
             0f, 0f, 0f, 18f, 13f, DashTheme.TextDim);
         var entry = Row(slot, "Entry", 24f, 44f, 0f, 0f);
         var field = new Field
@@ -600,8 +592,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         _dialogOpen = false;
         SetActive(_dialogBackdrop, false);
         SetActive(_dialogPanel, false);
-        // Nothing typed outlives the dialog. The username is not a secret and coming back to a filled-in
-        // name is worth keeping; the password and the code are neither.
+        // password and code die with the dialog. username stays, it's not a secret
         _password = string.Empty;
         _code = string.Empty;
         _focus = Focus.None;
@@ -611,8 +602,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
 
     private void OnLoginPressed()
     {
-        // The Home screen decides which modal is up, because the create-world dialog is the other one and
-        // two of them open at once is two backdrops deep.
+        // Home screen picks the modal, the create-world dialog is the other and two at once stack backdrops
         var home = HomeHost;
         if (home != null)
             home.OpenSignIn();
@@ -659,7 +649,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
     private void UpdateCodeLink()
     {
         if (_codeLink != null && !_codeLink.IsDestroyed)
-            ListingStyle.SetText(_codeLink, _needsCode ? "Hide 2FA code" : "Use 2FA code");
+            ListingStyle.SetText(_codeLink, (_needsCode ? AccountCardLocale.HideCode : AccountCardLocale.UseCode).Resolve());
     }
 
     private void ApplyDialogLayout()
@@ -705,9 +695,9 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
 
     private void UpdateFields()
     {
-        Paint(_userField, Focus.Username, _username, "Username or email");
-        Paint(_passField, Focus.Password, new string('•', _password.Length), "Password");
-        Paint(_codeField, Focus.Code, _code, "Two-factor code");
+        Paint(_userField, Focus.Username, _username, AccountCardLocale.UsernameOrEmail.Resolve());
+        Paint(_passField, Focus.Password, new string('•', _password.Length), AccountCardLocale.Password.Resolve());
+        Paint(_codeField, Focus.Code, _code, AccountFlowLocale.SignInCode.Resolve());
         UpdateFlowFields();
     }
 
@@ -747,7 +737,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             return;
         bool live = !_busy && Connectivity.IsOnline;
         ListingStyle.SetInteractable(_submit.Button, live);
-        ListingStyle.SetText(_submit.Text, _busy ? "Signing in…" : _needsCode ? "Verify & sign in" : "Sign in");
+        ListingStyle.SetText(_submit.Text, (_busy ? AccountCardLocale.SigningIn : _needsCode ? AccountCardLocale.VerifyAndSignIn : AccountCardLocale.SignIn).Resolve());
         if (live)
             _submit.SetRamp(DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed,
                 WidgetScreen.OnFill(DashTheme.Accent));
@@ -755,11 +745,10 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             _submit.SetRamp(DashTheme.Field, DashTheme.Field, DashTheme.Field, DashTheme.TextMuted);
 
         if (!Connectivity.IsOnline && !SignedIn)
-            SetStatus("Offline", DashTheme.TextMuted);
+            SetStatus(AccountCardLocale.Offline.Resolve(), DashTheme.TextMuted);
     }
 
-    // One message, written to the card and to the dialog at once: the dialog shows it while you are in it,
-    // the card keeps it after the dialog goes away.
+    // writes the card and the dialog at once, the card keeps it after the dialog closes
     private void SetStatus(string text, in color tint)
     {
         WriteStatus(_status, true, text, tint);
@@ -779,8 +768,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             SetActive(label.Slot, text.Length > 0);
     }
 
-    // KEY INPUT (routed here by HomeScreen while this widget is docked on it)
-    // The dialog is modal, so while it is up it takes the keyboard whole and everything else answers false.
+    // KEY INPUT
 
     public bool HasFieldFocus => (_dialogOpen || _flowOpen) && _focus != Focus.None;
     public string? CopyText => _flowOpen ? FlowCopyText : !_dialogOpen ? null : _focus switch
@@ -788,6 +776,15 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         Focus.Username => _username,
         Focus.Code => _code,
         _ => null,
+    };
+
+    public KeyboardField FocusedField => !HasFieldFocus ? default : _flowOpen ? FlowKeyboardField : _focus switch
+    {
+        Focus.Username => new KeyboardField((int)_focus, KeyboardFieldKind.Email, _userField?.Slot, _username.Length, UsernameMax),
+        Focus.Password => new KeyboardField((int)_focus, KeyboardFieldKind.Password, _passField?.Slot, _password.Length, PasswordEntryMax),
+        // a recovery code has letters and a dash, so no number pad here
+        Focus.Code => new KeyboardField((int)_focus, KeyboardFieldKind.Password, _codeField?.Slot, _code.Length, CodeMax),
+        _ => default,
     };
 
     public bool ConsumeChar(char c)
@@ -800,13 +797,13 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             return true;
         switch (_focus)
         {
-            case Focus.Username when _username.Length < 64:
+            case Focus.Username when _username.Length < UsernameMax:
                 _username += c;
                 break;
-            case Focus.Password when _password.Length < 128:
+            case Focus.Password when _password.Length < PasswordEntryMax:
                 _password += c;
                 break;
-            case Focus.Code when _code.Length < 12:
+            case Focus.Code when _code.Length < CodeMax:
                 _code += c;
                 break;
         }
@@ -844,6 +841,12 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             return FlowEnter();
         if (!_dialogOpen)
             return false;
+        // Enter on username goes to password while it's empty, same as the account form
+        if (_focus == Focus.Username && _password.Length == 0)
+        {
+            SetFocus(Focus.Password);
+            return true;
+        }
         SetFocus(Focus.None);
         SignIn();
         return true;
@@ -874,23 +877,23 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         var client = Client;
         if (client == null)
         {
-            SetStatus("No account service.", DashTheme.Negative);
+            SetStatus(AccountCardLocale.NoService.Resolve(), DashTheme.Negative);
             return;
         }
         if (!Connectivity.IsOnline)
         {
-            SetStatus("Offline", DashTheme.TextMuted);
+            SetStatus(AccountCardLocale.Offline.Resolve(), DashTheme.TextMuted);
             return;
         }
         if (_username.Length == 0 || _password.Length == 0)
         {
-            SetStatus("Username and password are needed.", DashTheme.Warning);
+            SetStatus(AccountCardLocale.NeedBoth.Resolve(), DashTheme.Warning);
             return;
         }
 
         _busy = true;
         UpdateSubmitButton();
-        SetStatus("Signing in...", DashTheme.TextDim);
+        SetStatus(AccountCardLocale.SigningInDots.Resolve(), DashTheme.TextDim);
 
         var world = World;
         string user = _username;
@@ -906,23 +909,31 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
                 _busy = false;
                 if (result.Success)
                 {
-                    // The Authenticated event has already flipped the view and closed the dialog; this only
-                    // makes sure nothing typed outlives the form.
+                    // Authenticated already switched the view and closed the dialog, this only clears what was typed
                     _password = string.Empty;
                     _code = string.Empty;
                     UpdateFields();
+                    if (result.Data?.RecoveryCodesLeft is { } left)
+                        AfterRecoverySignIn(left);
                     return;
                 }
                 if (result.Status == HttpStatusCode.Forbidden)
                 {
-                    // 403 is the answer when the account has two-factor on and no code came with the
-                    // request. Same credentials, resubmitted with the code.
+                    // 403 = two-factor on and no code sent. resubmit same credentials with the code
                     ShowCodeField(true);
-                    SetStatus(result.Message ?? "Enter your two-factor code.", DashTheme.Warning);
+                    SetStatus(result.Message ?? AccountCardLocale.EnterCode.Resolve(), DashTheme.Warning);
+                }
+                else if (result.Error == "too_many_wrong_codes" && result.RetryAfterSeconds > 0)
+                {
+                    SetStatus(AccountFlowLocale.TooManyWrongCodes(result.RetryAfterSeconds).Resolve(), DashTheme.Negative);
+                }
+                else if (result.Error == "two_factor_unavailable")
+                {
+                    SetStatus(AccountFlowLocale.UseRecoveryCode.Resolve(), DashTheme.Warning);
                 }
                 else
                 {
-                    SetStatus(result.Message ?? "Sign in failed.", DashTheme.Negative);
+                    SetStatus(result.Message ?? AccountCardLocale.SignInFailed.Resolve(), DashTheme.Negative);
                 }
                 UpdateSubmitButton();
             });
@@ -933,7 +944,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             {
                 _busy = false;
                 UpdateSubmitButton();
-                SetStatus("Unable to sign in. Please try again.", DashTheme.Negative);
+                SetStatus(AccountCardLocale.TryAgain.Resolve(), DashTheme.Negative);
             });
         }
     }
@@ -944,7 +955,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         if (client == null || _busy)
             return;
         _busy = true;
-        SetStatus("Signing out...", DashTheme.TextDim);
+        SetStatus(AccountCardLocale.SigningOut.Resolve(), DashTheme.TextDim);
         ForgetToken();
 
         var world = World;
@@ -955,7 +966,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             {
                 _busy = false;
                 if (result.Failed)
-                    SetStatus(result.Message ?? "Signed out locally.", DashTheme.TextMuted);
+                    SetStatus(result.Message ?? AccountCardLocale.SignedOutLocally.Resolve(), DashTheme.TextMuted);
             });
         }
         catch (Exception ex)
@@ -1001,15 +1012,15 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
                 UpdateSubmitButton();
                 if (result.Success)
                     return;
-                // Only a refusal ends the saved sign in. The service being away, slow or erroring keeps it
-                // for the next launch, or one bad connection at startup signs you out for good.
+                // only a refusal, 401/400/403, drops the saved token. service down, slow or erroring keeps it or one
+                // shit connection at startup signs you out for good
                 if (result.Status is HttpStatusCode.Unauthorized or HttpStatusCode.BadRequest or HttpStatusCode.Forbidden)
                 {
                     ForgetToken();
-                    SetStatus("Saved sign-in expired.", DashTheme.TextMuted);
+                    SetStatus(AccountCardLocale.Expired.Resolve(), DashTheme.TextMuted);
                     return;
                 }
-                SetStatus("Could not reach the sign-in service.", DashTheme.TextMuted);
+                SetStatus(AccountCardLocale.Unreachable.Resolve(), DashTheme.TextMuted);
             });
         }
         catch (Exception ex)
@@ -1057,14 +1068,14 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
                 if (!SignedIn || generation != _accountGeneration)
                     return;
                 if (!HasStorageUsage)
-                    StorageLabel = "Storage unavailable";
+                    StorageLabel = AccountCardLocale.StorageUnavailable.Resolve();
                 SetStatus(message, DashTheme.Negative);
             });
         }
     }
 
-    // The storage figure alone, for a change the sync reported. One that does not get through leaves the
-    // last figure up rather than blanking a card that was right a moment ago.
+    // re-reads storage only, after a change the sync reported. a failed read keeps the last figure instead of
+    // blanking the card
     private async void ReadStorage()
     {
         var client = Client;
@@ -1105,28 +1116,29 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             if (_name != null && !_name.IsDestroyed)
             {
                 ListingStyle.SetText(_name, ProfileName);
-                // The display color comes back as hex, written in sRGB like every other token, so it has
-                // to be decoded before it lands on a vertex.
+                // name color comes back as sRGB hex, convert to linear before it hits a vertex
                 _nameInk = ColorSwatchStore.TryParseHex(data.NameColor, out var tint) ? tint.ToLinear() : DashTheme.Text;
                 _nameLink?.Bind(data.Id, _nameInk, !WidgetPanel.EditMode);
             }
             _profileKnown = true;
             _profileVerified = data.IsVerified;
             _twoFactorOn = data.TwoFactorEnabled;
+            _codesLeft = data.RecoveryCodesLeft ?? -1;
+            _recoveredSignIn = data.MayReplaceWithoutCode;
             ApplyEmailState();
             ApplyTier(data.PatreonData);
-            SetStatus(string.Empty, DashTheme.TextMuted);
+            ShowCodesLow();
             RememberToken(data.Id);
         }
         else
         {
-            SetStatus(profile.Message ?? "Could not load your profile.", DashTheme.Negative);
+            SetStatus(profile.Message ?? AccountCardLocale.ProfileFailed.Resolve(), DashTheme.Negative);
         }
 
         Repaint();
     }
 
-    // The line and the bar from the newest read, in exact bytes.
+    // applies only the newest read, figures in exact bytes
     private void ApplyQuota(ApiResponse<UserQuotaResponse> quota, int read, bool keepOnFailure)
     {
         if (IsDestroyed || !SignedIn || read != _storageReads || _storage == null || _storage.IsDestroyed)
@@ -1141,32 +1153,33 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             StorageUsedBytes = used;
             StorageLimitBytes = limit;
             StorageLabel = $"{FormatSize(used)} / {FormatSize(limit)}";
-            ListingStyle.SetText(_storage, $"{FormatSize(used)} of {FormatSize(limit)}");
+            ListingStyle.SetText(_storage, AccountCardLocale.UsedOf(FormatSize(used), FormatSize(limit)).Resolve());
             float fraction = StorageFraction;
             color tint = fraction >= 1f ? DashTheme.Negative : fraction >= 0.85f ? DashTheme.Warning : DashTheme.Accent;
             if (_barPaint != null && !_barPaint.IsDestroyed)
                 _barPaint.Color.Value = tint;
             if (_storageHint != null)
             {
-                ListingStyle.SetText(_storageHint, limit <= 0 ? "No storage available" : used >= limit ? "Storage full" : $"{FormatSize(limit - used)} free");
+                ListingStyle.SetText(_storageHint, (limit <= 0 ? AccountCardLocale.NoStorage : used >= limit ? AccountCardLocale.StorageFull
+                    : AccountCardLocale.Free(FormatSize(limit - used))).Resolve());
                 ListingStyle.SetTextColor(_storageHint, fraction >= 0.85f ? tint : DashTheme.TextDim);
             }
             if (_barFill != null && !_barFill.IsDestroyed)
                 SettingsUI.SetAnchors(_barFill, float2.Zero, new float2(System.Math.Clamp(fraction, 0f, 1f), 1f));
             InventorySync.QuotaSeen(string.IsNullOrEmpty(data.UserId) ? Client?.AccountUserId : data.UserId, used, limit);
+            ApplyGifts(data);
         }
         else if (!keepOnFailure || !HasStorageUsage)
         {
-            StorageLabel = "Storage unavailable";
-            ListingStyle.SetText(_storage, "Unavailable");
-            if (_storageHint != null) ListingStyle.SetText(_storageHint, "Check your connection");
+            ApplyGifts(null);
+            StorageLabel = AccountCardLocale.StorageUnavailable.Resolve();
+            ListingStyle.SetText(_storage, AccountCardLocale.Unavailable.Resolve());
+            if (_storageHint != null) ListingStyle.SetText(_storageHint, AccountCardLocale.CheckConnection.Resolve());
         }
 
         Repaint();
     }
 
-    // The tier name in the tier's own colour, both straight from the account service. A tier with no
-    // colour of its own reads in the text colour; nobody who is not an active supporter shows a tier.
     private void ApplyTier(PatreonInfo? patreon)
     {
         if (_tier == null || _tier.IsDestroyed)
@@ -1180,10 +1193,6 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             ColorSwatchStore.TryParseHex(patreon.TierColor, out var tint) ? tint.ToLinear() : DashTheme.Text);
     }
 
-    // The group storage this account answers for. An owner's tier gives ONE pool for all the groups they own,
-    // so an owner sees the whole of it, used across every one of those groups; anyone else sees their own
-    // slice of a group they are in. Neither, and there is no second bar. A read that fails leaves the last
-    // bar up rather than blanking it.
     private void ApplyGroupStorage(ApiResponse<List<GroupInfo>> groups, ApiResponse<GroupStorageInfo> pool, bool keepOnFailure)
     {
         if (IsDestroyed)
@@ -1192,7 +1201,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         if (pool.Success && pool.Data is { TotalBytes: > 0 } owned && owned.Groups.Count > 0)
         {
             int count = owned.Groups.Count;
-            DrawGroupBar(count == 1 ? "Group storage · 1 group" : $"Group storage · {count} groups",
+            DrawGroupBar(AccountCardLocale.GroupCount(count).Resolve(),
                 owned.UsedBytes, owned.TotalBytes);
             return;
         }
@@ -1220,7 +1229,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         }
 
         string name = string.IsNullOrWhiteSpace(slice.Tag) ? slice.Name : slice.Tag;
-        DrawGroupBar($"Group storage · {name}", slice.MyUsedBytes, slice.MyAllocatedBytes);
+        DrawGroupBar(AccountCardLocale.GroupNamed(name).Resolve(), slice.MyUsedBytes, slice.MyAllocatedBytes);
     }
 
     private void DrawGroupBar(string title, long usedBytes, long limitBytes)
@@ -1231,7 +1240,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         if (_groupTitle != null && !_groupTitle.IsDestroyed)
             ListingStyle.SetText(_groupTitle, title);
         if (_groupStorage != null && !_groupStorage.IsDestroyed)
-            ListingStyle.SetText(_groupStorage, $"{FormatSize(used)} of {FormatSize(limit)}");
+            ListingStyle.SetText(_groupStorage, AccountCardLocale.UsedOf(FormatSize(used), FormatSize(limit)).Resolve());
         if (_groupBarPaint != null && !_groupBarPaint.IsDestroyed)
             _groupBarPaint.Color.Value = fraction >= 1f ? DashTheme.Negative : fraction >= 0.85f ? DashTheme.Warning : DashTheme.Accent;
         if (_groupBarFill != null && !_groupBarFill.IsDestroyed)
@@ -1248,19 +1257,16 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         FitCard();
     }
 
-    // The card grows a row for group storage and one for the account's own actions, the actions under whichever
-    // comes last.
+    // extra rows for group storage and account actions, the actions go under whichever is last
     private void FitCard()
     {
-        float extra = (HasGroupStorage ? GroupRowsHeight : 0f) + (HasAccountRow ? AccountRowHeight : 0f);
+        float extra = GiftShift + (HasGroupStorage ? GroupRowsHeight : 0f) + (HasAccountRow ? AccountRowHeight : 0f);
         MinSize.Value = new float2(MinSize.Value.x, 188f + extra);
         PreferredSize.Value = new float2(PreferredSize.Value.x, CardBaseHeight + extra);
         PlaceAccountRow();
         Repaint();
     }
 
-    // Megabytes are what a person reads for a save, gigabytes once there are thousands of them. One decimal,
-    // and no trailing .0 so a round quota stays "5 GB".
     private static string FormatSize(long bytes)
     {
         double megabytes = bytes / (double)Megabyte;
@@ -1270,13 +1276,8 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
     }
 
     // REMEMBERED SESSION
-    // The token, not the password: the password is never persisted anywhere. The store is the engine keyed
-    // config (a binary data tree in the user roaming folder), the same one the color swatches use, but a
-    // bearer token in a plain data tree is a bearer token for anyone who can read the file, so it goes
-    // through LocalEncryption (AES-GCM under the platform-sealed vault key, the same wrap saved worlds
-    // get) and only the base64 of that blob is written. A blob that fails to open (tampered, or the vault
-    // key was re-sealed on another machine) counts as no token. Signing out, or clearing the box, deletes
-    // it. -xlinka
+    // token only, never the password. goes through LocalEncryption, only the blobs base64 is written
+    // a blob that fails to open, tampered or vault key re-sealed on another machine, counts as no token -xlinka
 
     private void RememberToken(string userId)
     {
@@ -1302,6 +1303,9 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         Lumora.Core.Settings.WriteValue(UserKey, userId);
         Lumora.Core.Settings.WriteValue(TokenKey, sealedToken);
     }
+
+    public static bool HasSavedSignIn
+        => !string.IsNullOrEmpty(Lumora.Core.Settings.ReadValue<string>(UserKey, string.Empty)) && ReadSealedToken().Length > 0;
 
     private static string ReadSealedToken()
     {
@@ -1380,6 +1384,8 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             _profileKnown = false;
             _profileVerified = false;
             _twoFactorOn = false;
+            _codesLeft = -1;
+            _recoveredSignIn = false;
             CloseFlow();
             ApplyState();
             ApplyEmailState();
@@ -1394,21 +1400,21 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         _nameLink?.Bind(null, _nameInk);
         HasStorageUsage = false;
         StorageUsedBytes = StorageLimitBytes = 0;
-        StorageLabel = "Loading storage…";
+        StorageLabel = AccountCardLocale.LoadingStorage.Resolve();
         _storageDue = _storageSettling = false;
         if (_storage != null && !_storage.IsDestroyed)
-            ListingStyle.SetText(_storage, "Loading…");
+            ListingStyle.SetText(_storage, AccountCardLocale.Loading.Resolve());
         if (_storageHint != null && !_storageHint.IsDestroyed)
-            ListingStyle.SetText(_storageHint, "Checking storage…");
+            ListingStyle.SetText(_storageHint, AccountCardLocale.CheckingStorage.Resolve());
         if (_barFill != null && !_barFill.IsDestroyed)
             SettingsUI.SetAnchors(_barFill, float2.Zero, new float2(0f, 1f));
         ApplyTier(null);
+        ApplyGifts(null);
         ShowGroupStorage(false);
     }
 
-    // The account service answers on a background thread; nothing here may touch the UI tree until it is
-    // back on the world update thread. The widget can also be dragged off the grid (and destroyed) while a
-    // request is in flight, so the continuation checks it is still alive before it paints anything.
+    // account service returns on a background thread so no UI tree access until back on the world update thread
+    // widget can be dragged off the grid and destroyed mid-request so the continuation checks its alive before painting
     private void OnUi(World? world, Action action)
     {
         if (world == null || world.IsDestroyed)

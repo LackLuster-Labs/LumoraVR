@@ -27,7 +27,7 @@ internal sealed class SettingsDropdownTemplate : SettingsRowTemplate
         var labelRect = chip.Text.Slot.GetComponent<RectTransform>()!;
         labelRect.OffsetMin.Value = new float2(12f, 0f);
         labelRect.OffsetMax.Value = new float2(-32f, 0f);
-        // The fonts have no arrow glyph, so the chevron is an icon. -xlinka
+        // fonts have no arrow glyph, so the chevron is an icon -xlinka
         var arrow = SettingsUI.Child(host, "Arrow", new float2(1f, 0.5f), new float2(1f, 0.5f),
             new float2(-24f, -6f), new float2(-12f, 6f));
         var arrowPicture = arrow.AttachComponent<ImageProvider>();
@@ -51,8 +51,8 @@ internal sealed class SettingsDropdownTemplate : SettingsRowTemplate
         {
             if (Item is not ListingDropdown choice || !choice.Interactable || choice.Options.Count == 0)
                 return;
-            // Capture the write delegate with this option snapshot. A device refresh must not turn an
-            // index in the open list into a different device, nor can a recycled row change its target.
+            // capture write with this option snapshot, a device refresh mustnt remap an open-list index to another
+            // device and a recycled row cant change the target
             var write = choice.Write;
             var request = new ModalRequest
             {

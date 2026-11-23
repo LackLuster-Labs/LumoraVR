@@ -17,12 +17,8 @@ public partial class DashboardToggle : Node
 	public static DashboardToggle? Instance => _instance;
 	public static bool IsDashboardVisible { get; private set; }
 
-	// Escape does two jobs: back out of whatever dash screen is up, and close the dash. The first
-	// runs off the raw key event, the second off the rebindable action, and the action's edge can
-	// land a frame later than the event depending on where this node sits in the tree - so a
-	// consumed back-out latches here and eats the next toggle edge instead of racing it. The timeout
-	// covers the case where the toggle was rebound off Escape entirely and no edge ever arrives.
-	// -xlinka
+	// action edge can land a frame after the raw key event so a consumed back-out latches and eats the next edge
+	// timeout covers the toggle rebound off Escape where no edge arrives, fiddly as fuck -xlinka
 	private bool _escapeConsumedByScreen;
 	private double _escapeConsumedAge;
 	private const double EscapeConsumeWindow = 0.35;
@@ -46,7 +42,7 @@ public partial class DashboardToggle : Node
 				else if (mouseBtn.ButtonIndex == MouseButton.WheelDown) delta = -1f;
 				if (delta != 0f)
 				{
-					// A carried window slides on the wheel, so it must reach the mouse driver unhandled.
+					// a carried window slides on the wheel, so the wheel must reach the mouse driver unhandled
 					if (Lumora.Core.Components.UserInputState.FocusedScrollWheelCaptured)
 						return;
 					if (dashboard.FeedAxis(new Lumora.Core.Math.float2(0f, delta)))
@@ -59,8 +55,8 @@ public partial class DashboardToggle : Node
 		if (@event is not InputEventKey key || !key.Pressed)
 			return;
 
-		// Escape stops a middle-button scroll and does nothing else: no screen backs out, the dash stays as it is.
-		// Left unhandled so the keyboard still sees the key that ends the scroll.
+		// escape only stops a middle-button scroll here, no screen backs out and the dash stays
+		// left unhandled so the keyboard still sees the key that ends the scroll
 		if (key.Keycode == Key.Escape && Lumora.Core.Components.Interaction.DesktopAutoscroll.IsActive)
 		{
 			_escapeConsumedByScreen = true;
@@ -68,16 +64,15 @@ public partial class DashboardToggle : Node
 			return;
 		}
 
-		// Helio fields consume the keyboard driver themselves. Feeding the dashboard as well
-		// would edit its search box behind the focused field or swallow that field's typed text.
+		// Helio fields consume the keyboard driver, feeding the dash too edits its search box behind the focused field or
+		// swallows the typed text
 		if (Helio.UI.TextInput.Focused is { IsDestroyed: false })
 			return;
 
 		if (key.Keycode == Key.Escape)
 		{
-			// Escape inside an open dash backs out of whatever screen is up. Only that part is
-			// handled here; the open/close toggle itself is an action, polled in _Process, so it can
-			// be rebound and so a pad's Start button reaches it too.
+			// escape inside an open dash backs out of the current screen. only that part is here,
+			// the open/close toggle is an action polled in _Process so it can be rebound and a pad's Start reaches it too
 			if (TryGetDashboard(out var escDash) && (escDash.IsOpen.Value || escDash.PanelTakesKeys) && escDash.FeedEscape())
 			{
 				_escapeConsumedByScreen = true;
@@ -88,14 +83,14 @@ public partial class DashboardToggle : Node
 			return;
 		}
 
-		// Everything below is the dash search box TYPING, not controls: characters, backspace and
-		// enter belong to whatever field has focus, the same way a text field owns the keyboard
-		// while it is focused. Nothing here is rebindable and nothing here should be. An app out in
-		// the room with a field waiting takes them with the dash closed too.
+		// a phone keyboard holding a field sends its keys in order through the link, taking them here too would type
+		// everything twice
+		if (Lumora.Source.Godot.Input.Drivers.GodotKeyboardDriver.TextSink != null)
+			return;
+
 		if (TryGetDashboard(out var dash) && (dash.IsOpen.Value || dash.PanelTakesKeys))
 		{
-			// Ctrl+V and Ctrl+C are the keyboard's Paste and Copy keys here. A field typed into directly reads
-			// them itself. Ctrl with Alt is AltGr on many layouts and still types its character. -xlinka
+			// Ctrl with Alt is AltGr on many layouts and still types its character -xlinka
 			bool shortcut = (key.CtrlPressed || key.MetaPressed) && !key.AltPressed && key.Keycode >= Key.A && key.Keycode <= Key.Z;
 			if (shortcut)
 			{
@@ -130,9 +125,10 @@ public partial class DashboardToggle : Node
 
 	public override void _Process(double delta)
 	{
-		// The dash toggle is the one action that must survive its own set being blocked: the menu set
-		// asserts itself while the dash is open, and it sits at the top of the priority order, so it
-		// keeps evaluating and the same control closes what it opened.
+		using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("DashboardToggle");
+		// the dash toggle is the one action that has to survive its own set being blocked, the menu set asserts itself
+		// while the dash is open
+		// and sits at the top of the priority order so it keeps evaluating and the same control closes what it opened
 		if (_escapeConsumedByScreen)
 		{
 			_escapeConsumedAge += delta;
@@ -152,10 +148,6 @@ public partial class DashboardToggle : Node
 		HandlePad(IsDashboardVisible || dashboard?.PanelTakesKeys == true ? dashboard : null, delta);
 	}
 
-	// The pad's way back and its scroll. Back closes a focused text field first (the chat box, a panel's
-	// field), then backs a dash screen out the way Escape does, then closes the dash. The right stick scrolls
-	// whatever the dash cursor is over, faster the further it is pushed. The radial menu's back is the hand
-	// tool's, which owns that menu. -xlinka
 	private const float PadScrollNotchesPerSecond = 10f;
 
 	private void HandlePad(UserspaceDashboard? dash, double delta)
@@ -209,8 +201,7 @@ public partial class DashboardToggle : Node
 
 		dashboard.Open();
 		IsDashboardVisible = true;
-		// Mouse stays captured: it steers the hand laser over the world-space
-		// dash surface, not an OS cursor over a flat blit.
+		// mouse stays captured, it steers the hand laser over the world-space dash surface, not an OS cursor over a flat blit
 	}
 
 	public void HideDashboard()
@@ -221,7 +212,7 @@ public partial class DashboardToggle : Node
 		}
 
 		IsDashboardVisible = false;
-		// No capture here: the mouse driver takes the mouse back next frame, and only for a focused window.
+		// no capture here, the mouse driver takes the mouse back next frame, and only for a focused window
 	}
 
 	private bool TryGetDashboard(out UserspaceDashboard dashboard)

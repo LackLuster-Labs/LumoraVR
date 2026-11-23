@@ -5,11 +5,6 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Core.Components.UI;
 
-// Every string the Groups window can put on screen, in one place, so a locale sweep can walk it by
-// reflection and prove nothing ships a key with no English behind it.
-//
-// The wording stays out of the service's vocabulary. Nobody knows what "visibility: Private" means the
-// first time they read it, so the chip says what happens instead: Open, Request, Invite only. -xlinka
 public static class GroupsLocale
 {
     public static readonly LocaleText Title = "Groups.Title".AsLocale("Groups");
@@ -85,6 +80,8 @@ public static class GroupsLocale
     public static readonly LocaleText AnnouncementsEmpty =
         "Groups.Announcements.Empty".AsLocale("Nothing posted yet.");
     public static readonly LocaleText MembersEmpty = "Groups.Members.Empty".AsLocale("No members listed.");
+    public static readonly LocaleText LibraryStaffMembers = "Groups.Library.StaffMembers".AsLocale(
+        "Members come from staff roles. Getting one puts you in and losing it takes you out. Nobody joins, leaves or gets moved here.");
     public static readonly LocaleText RequestsEmpty = "Groups.Requests.Empty".AsLocale("Nobody waiting.");
     public static readonly LocaleText InvitesEmpty = "Groups.Invites.Empty".AsLocale("No invites out.");
     public static readonly LocaleText BansEmpty = "Groups.Bans.Empty".AsLocale("Nobody banned.");

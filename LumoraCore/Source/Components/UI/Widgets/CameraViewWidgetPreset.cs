@@ -9,9 +9,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// What the camera sees, live, with the hands-on controls over it: click the picture and the subject moves
-// to that spot, hold an arrow and the camera moves until let go, and the width of view runs along the
-// bottom. The picture belongs to another world; a texture link carries it across. -xlinka
+// Feed is in another world and must cross through TextureLink.
 [ComponentCategory("Hidden")]
 public sealed class CameraViewWidgetPreset : DirectorWidgetPreset
 {
@@ -23,12 +21,12 @@ public sealed class CameraViewWidgetPreset : DirectorWidgetPreset
     private const float FovMin = 5f;
     private const float FovMax = 100f;
 
-    // Drawn the size it has on the feed, so it frames the same share of the picture at any widget size.
+    // sized in feed pixels so it frames the same share of the picture at any widget size
     private const float ReticleSide = 128f;
     private static readonly color ReticleTint = new(1f, 0.75f, 0f, 0.4f);
 
-    // The dash is captured only when it changes, and a live picture changes without touching the mesh, so
-    // it asks for captures itself; at most this often, since each one is the whole dash.
+    // dash captures only on change but a live picture changes without touching the mesh, so request captures
+    // capped here cos each capture is the whole dash
     private const float PreviewInterval = 1f / 30f;
 
     private static readonly CameraDirector.Nudge[] Nudges =
@@ -72,8 +70,8 @@ public sealed class CameraViewWidgetPreset : DirectorWidgetPreset
         var frame = SettingsUI.Fill(root, "Frame", FrameInset, FrameInset, FrameInset, FrameInset);
         SettingsUI.Panel(frame, DashTheme.Field, color.Transparent, DashTheme.RadiusControl);
 
-        // In the card's own chunk, after the well it sits in. A chunk of its own would pack into the same
-        // top slot of the band as the well and the two would fight over which draws last.
+        // stays in the card's chunk, after the well. its own chunk would land in the same band slot as the well and
+        // the two would fight over draw order
         _picture = SettingsUI.Fill(frame, "Picture");
         var aspect = _picture.AttachComponent<AspectRatioConstraint>();
         aspect.Mode.Value = AspectRatioConstraint.AspectMode.FitInParent;
@@ -81,8 +79,8 @@ public sealed class CameraViewWidgetPreset : DirectorWidgetPreset
         _aim = _picture.AttachComponent<Button>();
         _aim.Clicked += (_, context) => Aim(context);
 
-        // On the picture, not on the feed beside it: the feed is hidden until there is a picture, and a
-        // component on a hidden slot is never updated, so a link there would never see one arrive.
+        // on the picture not the feed, the feed is hidden until a picture exists and components on hidden slots
+        // never update so the link would never see one arrive
         _link = _picture.AttachComponent<TextureLink>();
         _link.Source = () => Director is { Active: true } director ? director.Feed : null;
         _feed = SettingsUI.Fill(_picture, "Feed");
@@ -90,7 +88,7 @@ public sealed class CameraViewWidgetPreset : DirectorWidgetPreset
         _image.Texture.Target = _link;
         _image.Tint.Value = color.White;
 
-        // A band above the card's, so the bars and the buttons always draw over the picture.
+        // overlay band above the card's so bars and buttons always draw over the picture
         var overlay = SettingsUI.Fill(_picture, "Overlay");
         overlay.AttachComponent<GraphicChunkRoot>().OverlayLevel = 1;
         _controls = SettingsUI.Fill(overlay, "Controls");
@@ -105,8 +103,8 @@ public sealed class CameraViewWidgetPreset : DirectorWidgetPreset
 
         _warning = SettingsUI.Child(_controls, "Warning", float2.Zero, new float2(1f, 0f),
             new float2(OverlayInset, OverlayInset + BarHeight + 4f), new float2(-OverlayInset, OverlayInset + BarHeight + 24f));
-        Label(_warning, "Text", "Not on your desktop window", DashTheme.FontSmall, DashTheme.Negative.WithAlpha(0.5f),
-            TextHorizontalAlignment.Center, float2.Zero, float2.One, float2.Zero, float2.Zero, SemiboldFont);
+        LocaleTextRegistry.Bind(Label(_warning, "Text", string.Empty, DashTheme.FontSmall, DashTheme.Negative.WithAlpha(0.5f),
+            TextHorizontalAlignment.Center, float2.Zero, float2.One, float2.Zero, float2.Zero, SemiboldFont), CameraWidgetLocale.NotOnDesktop);
 
         _message = SettingsUI.Fill(overlay, "Message");
         var line = SettingsUI.Child(_message, "Line", new float2(0f, 0.5f), new float2(1f, 0.5f),
@@ -116,13 +114,12 @@ public sealed class CameraViewWidgetPreset : DirectorWidgetPreset
         _messageText.WordWrap.Value = true;
         _start = SettingsUI.Child(_message, "Start", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
             new float2(-48f, -38f), new float2(48f, -8f));
-        Chip(_start, "Start", director => director.Active = true);
+        Chip(_start, CameraWidgetLocale.Start, director => director.Active = true);
 
         Settle();
     }
 
-    // A d-pad in the top-left corner: turn and raise in the top row, nearer, lower and further under it,
-    // and Reset across the bottom.
+    // d-pad top-left, turn and raise on top, nearer/lower/further under it, Reset across the bottom
     private void BuildHolds(Slot parent)
     {
         for (int i = 0; i < Nudges.Length; i++)
@@ -144,7 +141,7 @@ public sealed class CameraViewWidgetPreset : DirectorWidgetPreset
         float resetWidth = 3f * HoldSize + 2f * HoldGap;
         _reset = SettingsUI.Child(parent, "Reset", new float2(0f, 1f), new float2(0f, 1f),
             new float2(OverlayInset, -(resetTop + BarHeight)), new float2(OverlayInset + resetWidth, -resetTop));
-        Chip(_reset, "Reset", director => director.ResetFraming());
+        Chip(_reset, CameraWidgetLocale.Reset, director => director.ResetFraming());
     }
 
     private void BuildFov(Slot parent)
@@ -152,8 +149,8 @@ public sealed class CameraViewWidgetPreset : DirectorWidgetPreset
         _fov = SettingsUI.Child(parent, "Fov", float2.Zero, new float2(1f, 0f),
             new float2(OverlayInset, OverlayInset), new float2(-OverlayInset, OverlayInset + BarHeight));
         SettingsUI.Panel(_fov, DashTheme.Backdrop.WithAlpha(0.7f), color.Transparent, DashTheme.RadiusControl);
-        Label(_fov, "Label", "FOV", DashTheme.FontLabel, DashTheme.TextDim, TextHorizontalAlignment.Left,
-            float2.Zero, new float2(0f, 1f), new float2(10f, 0f), new float2(44f, 0f), SemiboldFont);
+        LocaleTextRegistry.Bind(Label(_fov, "Label", string.Empty, DashTheme.FontLabel, DashTheme.TextDim, TextHorizontalAlignment.Left,
+            float2.Zero, new float2(0f, 1f), new float2(10f, 0f), new float2(44f, 0f), SemiboldFont), CameraWidgetLocale.Fov);
         var value = Label(_fov, "Value", string.Empty, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Right,
             new float2(1f, 0f), float2.One, new float2(-48f, 0f), new float2(-10f, 0f));
         var host = SettingsUI.Child(_fov, "Bar", float2.Zero, float2.One, new float2(48f, 0f), new float2(-52f, 0f));
@@ -179,7 +176,7 @@ public sealed class CameraViewWidgetPreset : DirectorWidgetPreset
         Show(_message, !showing);
         Show(_start, !active);
         if (_messageText != null)
-            ListingStyle.SetText(_messageText, active ? director!.Status : "Camera off");
+            ListingStyle.SetText(_messageText, active ? director!.Status : CameraWidgetLocale.CameraOff.Resolve());
         if (_aim != null)
             ListingStyle.SetInteractable(_aim, showing && !Editing);
         if (!showing || director == null)
@@ -219,8 +216,7 @@ public sealed class CameraViewWidgetPreset : DirectorWidgetPreset
 
     protected override void Tick(float delta)
     {
-        // A release that never arrived (the pointer left the canvas, the button went away) must not keep
-        // the camera moving.
+        // a lost release, pointer left the canvas or button gone, must not keep the camera moving
         for (int i = 0; i < _held.Length; i++)
         {
             if (_held[i] && _holds[i] is { } chip && !chip.Button.IsPressedNow)
@@ -244,8 +240,8 @@ public sealed class CameraViewWidgetPreset : DirectorWidgetPreset
         base.OnDestroy();
     }
 
-    // Where the click landed on the picture, left to right and top to bottom; a mirrored preview is turned
-    // back first so the subject goes where it was clicked.
+    // click position on the picture, left-to-right and top-to-bottom. a mirrored preview gets unflipped first so the
+    // subject goes where clicked
     private void Aim(UIInteractionContext context)
     {
         var director = Director;

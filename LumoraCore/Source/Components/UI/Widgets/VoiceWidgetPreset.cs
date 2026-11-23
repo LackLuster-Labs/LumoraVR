@@ -10,9 +10,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// The voice strip on the dash's top bar: mute and the four ranges you can talk at, one row, one
-// glance from every screen. The active range is lit in its own colour; mute is lit red; a range the
-// host does not allow is greyed. -xlinka
 [ComponentCategory("Hidden")]
 public sealed class VoiceWidgetPreset : HomeWidgetPreset
 {
@@ -23,19 +20,16 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
 
     private static readonly string[] ModeIcons = { "whisper", "mic", "shout", "broadcast" };
 
-    // One hue per range, so the strip says which way you are talking before you read the glyph.
     private static readonly color[] ModeLit = { DashTheme.IconBlue, DashTheme.Positive, DashTheme.Warning, DashTheme.IconPink };
 
-    // Each switch gets the same fixed cell; everything left over goes to the meter, so the level is the
-    // widest thing on the strip instead of a stub at the end of it.
+    // fixed cell per switch, everything left over goes to the meter so it's the widest thing on the strip
     private const float ButtonWidth = 44f;
     private const float MeterMinWidth = 120f;
-    // On the dash's top bar: laser-sized switches and a short meter.
+    // top bar sizes, laser-sized switches and a short meter
     private const float CompactButtonWidth = 28f;
     private const float CompactMeterWidth = 40f;
     private const float CompactGlyph = 16f;
 
-    // The strip at its compact width, and at its own.
     public static float CompactWidth => 5f * CompactButtonWidth + 5f * Gap + CompactMeterWidth + 2f * Inset;
     public static float FullWidth => 5f * ButtonWidth + 5f * Gap + MeterMinWidth + 2f * Inset;
     public static float ControlsWidth => 5f * ButtonWidth + 4f * Gap + 2f * Inset;
@@ -44,15 +38,14 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
     private const float PeakWidth = 3f;
     private const float MeterInterval = 0.05f;
 
-    // A rect write is a re-tessellation of the chunk, so the bar only moves when the eye could tell.
+    // a rect write re-tessellates the chunk, only move the bar when it's visible
     private const float MeterEpsilon = 0.01f;
 
-    // Full-scale units the bar is allowed to fall per second. The rise is instant so a syllable lands
-    // on it; a matching instant fall would read as flicker rather than as a meter. -xlinka
+    // max fall in full-scale units per second. rise is instant so a syllable lands, an instant fall would just
+    // flicker -xlinka
     private const float MeterRelease = 4f;
 
-    // The peak marker falls far slower than the bar: that lag is the whole point of it, it is how you
-    // see the loudest thing you just did after the bar has already dropped. -xlinka
+    // peak marker falls much slower than the bar on purpose, it shows the last loud peak after the bar has dropped -xlinka
     private const float PeakRelease = 0.6f;
 
     private readonly Button?[] _modeButtons = new Button?[4];
@@ -68,16 +61,16 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
     private VoiceMode _lastActive;
     private VoiceMode _lastMax;
     private bool _lastMuted;
+    private bool _lastWaiting;
     private bool _stateKnown;
 
-    // Set before it builds by a host that has little room for it.
+    // set before Build by a host with little room
     public bool Compact { get; set; }
 
-    // Set before it builds by a host that keeps to one accent (the voice popover on the dash's top bar): the
-    // lit switch is the accent whichever range it is.
+    // set before Build to use one accent across all voice ranges - xlinka
     public bool Quiet { get; set; }
 
-    // The top bar owns the visible meter; its dropdown only needs the voice switches.
+    // the top bar draws the meter, its dropdown only needs the switches
     public bool ShowMeter { get; set; } = true;
 
     public VoiceWidgetPreset()
@@ -122,8 +115,6 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
             return;
         }
 
-        // The microphone's level beside the switches, so you can see you are being heard: one continuous
-        // bar taking every unit the switches did not.
         ui.PushStyle().MinWidth(meterWidth).PreferredWidth(meterWidth).FlexibleWidth(1f);
         var meter = ui.Empty("Meter");
         ui.PopStyle();
@@ -135,9 +126,7 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
         trackRect.OffsetMax.Value = new float2(0f, MeterHeight * 0.5f);
         SettingsUI.Panel(track, DashTheme.MeterTrack, DashTheme.Outline, MeterHeight * 0.5f);
 
-        // The fill and the marker ride an inner slot rather than the track itself, so they can be
-        // anchored 0..1 across it and still keep the track's padding without signed offset maths that
-        // inverts the rect at zero level. -xlinka
+        // inner slot, anchor 0..1 and keep the tracks padding. signed offsets invert the rect at zero level, fun -xlinka
         var inner = track.AddSlot("Inner");
         var innerRect = inner.AttachComponent<RectTransform>();
         innerRect.AnchorMin.Value = float2.Zero;
@@ -167,9 +156,7 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
         _shownPeak = 0f;
         ui.NestOut();
 
-        // OnUpdate does not run while the slot is inactive, so closing the dash would leave the
-        // subscription held and the capture device open. The effective-active signal is the only
-        // cheap way to hear about it. -xlinka
+        // OnUpdate stops while inactive so closing the dash would leave the subscription held and the capture device open -xlinka
         Slot.ActiveChanged += OnSlotActiveChanged;
 
         _stateKnown = false;
@@ -183,12 +170,15 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
             return;
 
         bool muted = EngineSettings.MicrophoneMuted;
+        // push to talk with the control up, the picked range shows in its colour on an unlit switch till you talk
+        bool waiting = !muted && !MicTalk.Sending;
         var active = user.ActiveVoiceMode;
         var max = user.MaxAllowedVoiceMode;
-        if (_stateKnown && muted == _lastMuted && active == _lastActive && max == _lastMax)
+        if (_stateKnown && muted == _lastMuted && waiting == _lastWaiting && active == _lastActive && max == _lastMax)
             return;
         _stateKnown = true;
         _lastMuted = muted;
+        _lastWaiting = waiting;
         _lastActive = active;
         _lastMax = max;
 
@@ -198,12 +188,12 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
             if (button == null || button.IsDestroyed)
                 continue;
             bool allowed = Modes[i] <= max;
-            Paint(button, !muted && active == Modes[i], allowed, Quiet ? DashTheme.Accent : ModeLit[i]);
+            bool picked = !muted && active == Modes[i];
+            Paint(button, picked && !waiting, allowed, Quiet ? DashTheme.Accent : ModeLit[i], standby: picked && waiting);
             ListingStyle.SetInteractable(button, allowed && !WidgetPanel.EditMode);
         }
 
-        // Mute is the capture switch, not a range: it leaves the range you picked intact, so
-        // unmuting drops you back where you were.
+        // mute is the capture switch, not a range. the picked range stays, so unmuting goes back to it
         if (_muteButton != null && !_muteButton.IsDestroyed)
             Paint(_muteButton, muted || active == VoiceMode.Mute, true, Quiet ? DashTheme.Accent : DashTheme.Negative);
     }
@@ -238,16 +228,16 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
         _meterTimer = 0f;
 
         bool muted = EngineSettings.MicrophoneMuted;
-        // The capture device only runs while something is subscribed, so the meter has to hold its own
-        // subscription or it reads a closed device and sits flat. Muted drops it: a level meter is not a
-        // reason to keep somebody's microphone open. -xlinka
+        // capture runs only while subscribed so the meter holds its own subscription or reads a closed device
+        // muted drops it, no open mic just for a meter -xlinka
         SetMetering(Slot.IsActive && !muted);
         if (!Slot.IsActive)
             return;
 
         float peak = _metered?.LastPeak ?? 0f;
-        // Square root so a quiet room still moves the bar; a linear meter sits at zero until you shout.
-        float target = muted ? 0f : MathF.Min(1f, MathF.Sqrt(MathF.Max(0f, peak)));
+        // sqrt so quiet speech still moves the bar, linear sits at zero until you shout. push to talk let go reads
+        // nothing, nothing is sent
+        float target = muted || !MicTalk.Sending ? 0f : MathF.Min(1f, MathF.Sqrt(MathF.Max(0f, peak)));
         _meterLevel = target >= _meterLevel ? target : MathF.Max(target, _meterLevel - MeterRelease * step);
         _peakLevel = _meterLevel >= _peakLevel ? _meterLevel : MathF.Max(_meterLevel, _peakLevel - PeakRelease * step);
 
@@ -267,8 +257,7 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
             SetMetering(false);
     }
 
-    // Holds at most one subscription at a time, and re-takes it on the other device if the default
-    // changes under us, so a device swap does not leave the old one held open.
+    // at most one subscription. if the default device changes, move it to the new one so the old device isn't left open
     private void SetMetering(bool on)
     {
         var wanted = on ? Engine.Current?.AudioSystem?.DefaultAudioInput : null;
@@ -296,8 +285,7 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
             float at = Clamp01(peak);
             _meterPeak.AnchorMin.Value = new float2(at, 0f);
             _meterPeak.AnchorMax.Value = new float2(at, 1f);
-            // The marker is pulled back into the bar as it approaches the right end, so it never hangs
-            // off the track's rounded cap. -xlinka
+            // pull the marker back into the bar near the right end so it never hangs off the rounded cap -xlinka
             _meterPeak.OffsetMin.Value = new float2(-PeakWidth * at, 0f);
             _meterPeak.OffsetMax.Value = new float2(PeakWidth * (1f - at), 0f);
             moved = true;
@@ -312,7 +300,7 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
         var user = World?.LocalUser;
         if (user == null || user.IsDestroyed)
             return;
-        // Picking a range is also the way back from mute.
+        // picking a range also unmutes
         EngineSettings.MicrophoneMuted = false;
         user.VoiceMode = mode;
         _stateKnown = false;
@@ -324,7 +312,7 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
         _stateKnown = false;
     }
 
-    private static void Paint(Button button, bool on, bool allowed, in color lit)
+    private static void Paint(Button button, bool on, bool allowed, in color lit, bool standby = false)
     {
         color normal = !allowed ? DashTheme.Field : on ? lit : DashTheme.GlassCard;
         color hover = !allowed ? DashTheme.Field : on ? Shade(lit, 0.08f) : DashTheme.GlassCardHover;
@@ -341,11 +329,11 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
         }
         var glyph = button.Slot?.FindChild("Icon", recursive: false)?.GetComponent<Image>();
         if (glyph != null && !glyph.IsDestroyed)
-            glyph.Tint.Value = !allowed ? DashTheme.TextMuted : on ? WidgetScreen.OnFill(normal) : color.White;
+            glyph.Tint.Value = !allowed ? DashTheme.TextMuted : on ? WidgetScreen.OnFill(normal) : standby ? lit : color.White;
     }
 
-    // Same step the accent ramp uses, applied to whatever hue the button is lit with, so every range
-    // reacts to the pointer the same way. These are linear values, which is where the ramp was measured.
+    // same step as the accent ramp on whatever hue the button is lit with, so every range reacts to hover the same
+    // linear values, the ramp was measured there
     private static color Shade(in color value, float amount)
         => new color(Clamp01(value.r + amount), Clamp01(value.g + amount), Clamp01(value.b + amount), value.a);
 

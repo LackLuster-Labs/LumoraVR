@@ -12,18 +12,6 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// The People window: your friends on one side, one person on the other.
-//
-// The left half is the list: a search box that finds anybody by name, the requests waiting, then friends in
-// sections by where they are (pinned, in a world, online, offline, headless). The right half is the person:
-// a header that always says who they are (banner, face with its status ring, name in their colour, what
-// the platform marks them as, their languages, your note on them, their clock), the things you can do with
-// them, and a switch between their Profile and your Chat with them. Your own row opens your profile, which
-// is where it is edited. A narrow window stacks the two: the list, then the person with a way back.
-//
-// Everything reads Engine.Social and nothing else. Its lists are kept current by the live hub, so this page
-// never polls: it rebuilds when the service says something changed, and asks only for what it shows one
-// person at a time (a profile, a chat). -xlinka
 [ComponentCategory("Hidden")]
 public sealed partial class PeopleScreen : WidgetScreen
 {
@@ -40,6 +28,7 @@ public sealed partial class PeopleScreen : WidgetScreen
     public const string KindMessage = "pplmsg";
     public const string KindItemMessage = "pplitem";
     public const string KindInviteMessage = "pplinvite";
+    public const string KindVoiceMessage = "pplvoice";
     public const string KindActions = "pplactions";
     public const string KindField = "pplfield";
     public const string KindSegment = "pplseg";
@@ -102,8 +91,7 @@ public sealed partial class PeopleScreen : WidgetScreen
     private ProfileInfo? _self;
     private LoadState _selfLoad = LoadState.Idle;
 
-    // For a test or a capture: where the picker and an item's Spawn get the inventory from.
-    internal IInventorySource InventorySource = new CloudInventorySource();
+    private readonly IInventorySource _inventory = new CloudInventorySource();
 
     private static ISocialService? Social => Engine.Current?.Social;
 
@@ -138,6 +126,7 @@ public sealed partial class PeopleScreen : WidgetScreen
     {
         Profiles.OpenRequested -= OnOpenRequested;
         DropShot();
+        DropVoice();
         Unbind();
         if (_localeHooked)
         {
@@ -166,10 +155,10 @@ public sealed partial class PeopleScreen : WidgetScreen
     {
         base.OnHide();
         _chatVisible = false;
+        DropVoice();
     }
 
-    // A name was pressed somewhere. Raised from whichever world the press landed in, so the work is queued
-    // onto this window's own world.
+    // raised from whichever world the name press landed in, so the work is queued onto this window's world
     private void OnOpenRequested(string accountId, PersonView view)
     {
         if (IsDestroyed || string.IsNullOrEmpty(accountId))
@@ -184,8 +173,6 @@ public sealed partial class PeopleScreen : WidgetScreen
         });
     }
 
-    // Open the window (and the dash, when this is the local one) on a person, on their Profile or on the
-    // chat with them. Safe to call before the window was ever opened.
     public void ShowPerson(string accountId, PersonView view = PersonView.Profile)
     {
         if (string.IsNullOrEmpty(accountId))
@@ -194,7 +181,6 @@ public sealed partial class PeopleScreen : WidgetScreen
         var local = UserspaceDashboard.LocalInstance;
         if (local != null && ReferenceEquals(local.Dashboard, dash) && !local.IsOpen.Value)
             local.Open();
-        // A guest asking to report goes to the sign in rather than to a window with nothing in it for them.
         if (view == PersonView.Report && !SignedIn)
         {
             SignInFromBar();
@@ -291,7 +277,11 @@ public sealed partial class PeopleScreen : WidgetScreen
     {
         _profiles.Remove(userId);
         if (string.Equals(userId, SelfId, StringComparison.Ordinal))
+        {
             LoadSelf();
+            FollowOwnStatus();
+            _headerDirty = true;
+        }
         if (_pane == PaneView.Person && string.Equals(userId, _personId, StringComparison.Ordinal) && _tab != PersonTab.Edit)
             LoadProfile(userId);
     }
@@ -381,6 +371,7 @@ public sealed partial class PeopleScreen : WidgetScreen
 
         TickChat();
         TickTyping();
+        TickVoice();
         TickHold();
         TickReport();
         TickInvites();
@@ -443,7 +434,7 @@ public sealed partial class PeopleScreen : WidgetScreen
         HeaderText = DashTheme.TextMuted,
     };
 
-    // Every template either half can show. One mapper per list: a template instance owns a row pool.
+    // one mapper per list, a template instance owns a row pool
     private ListingTemplateMapper Templates()
     {
         var templates = new ListingTemplateMapper { DefaultHeight = SettingsMetrics.RowHeight };
@@ -466,6 +457,9 @@ public sealed partial class PeopleScreen : WidgetScreen
         templates.MapKind(KindTyping, typing);
         templates.MapKind(KindItemMessage, new PeopleItemMessageTemplate(_fonts, _relay!, _pictures!, more, name => _dashboard?.IconProvider(name)));
         templates.MapKind(KindInviteMessage, new PeopleInviteTemplate(_fonts, _relay!, _pictures!, more));
+        var voice = new PeopleVoiceTemplate(_fonts, _relay!, more, _dashboard?.IconProvider("media-play"));
+        _voiceTemplates.Add(voice);
+        templates.MapKind(KindVoiceMessage, voice);
         templates.MapKind(KindActions, new PeopleActionsTemplate(_fonts, _relay!));
         templates.MapKind(KindField, new PeopleFieldTemplate(_fonts));
         templates.MapKind(KindSegment, new PeopleSegmentTemplate(_fonts, _relay!));
@@ -491,7 +485,8 @@ public sealed partial class PeopleScreen : WidgetScreen
     {
         var searchHost = SettingsUI.Child(pane, "Search", new float2(0f, 1f), new float2(1f, 1f),
             new float2(0f, -PeopleMetrics.SearchHeight), float2.Zero);
-        _search = DashTextField.Attach(searchHost, _fonts.Body, DashTheme.FontBody, PeopleLocale.SearchHint.Resolve(), 64);
+        _search = DashTextField.Attach(searchHost, _fonts.Body, DashTheme.FontBody, string.Empty, 64);
+        LocaleTextRegistry.Bind(_search.Placeholder, PeopleLocale.SearchHint);
         _search.EditingChanged += (_, text) => OnSearchTyped(text);
         _search.Text.OnChanged += _ => OnSearchTyped(_search.Text.Value ?? string.Empty);
 
@@ -668,7 +663,7 @@ public sealed partial class PeopleScreen : WidgetScreen
             int unread = social.UnreadFrom(b.UserId).CompareTo(social.UnreadFrom(a.UserId));
             return unread != 0 ? unread : string.Compare(a.Username, b.Username, StringComparison.OrdinalIgnoreCase);
         });
-        _listItems.AddRoot(new ListingHeader("h." + key, title.Resolve() + "  " + friends.Count));
+        _listItems.AddRoot(new ListingHeader("h." + key, PeopleLocale.SectionCount(title, friends.Count)));
         for (int i = 0; i < friends.Count; i++)
             _listItems.AddRoot(FriendItem("f." + key + "." + friends[i].UserId, friends[i], social));
     }
@@ -743,7 +738,6 @@ public sealed partial class PeopleScreen : WidgetScreen
                 AvatarHash = hit.AvatarHash,
                 Animated = hit.AnimatedPictures,
                 Mode = null,
-                // the chip says where you stand when there is something to say, and Bot otherwise
                 Line = bot && standing.Length > 0 ? PeopleLocale.ChipBot.Resolve() : string.Empty,
                 Chip = standing.Length > 0 ? standing : bot ? PeopleLocale.ChipBot.Resolve() : string.Empty,
                 ChipTint = standing.Length == 0 && bot ? PeopleFormat.BotTint
@@ -772,7 +766,7 @@ public sealed partial class PeopleScreen : WidgetScreen
 
     // LAYOUT
 
-    // Side by side when there is room for a list and a profile; otherwise one at a time, the list first.
+    // side by side when list and profile both fit, else one at a time, list first
     private void ApplyLayout()
     {
         if (_listPane == null || _personPane == null || _divider == null)
@@ -816,7 +810,6 @@ public sealed partial class PeopleScreen : WidgetScreen
     }
 
     // SIGNED OUT
-    // What friends are for and the way in, over a page with nothing to list.
     private void BuildSignedOut(Slot root)
     {
         _signedOut = SettingsUI.Fill(root, "SignedOut");
@@ -834,11 +827,11 @@ public sealed partial class PeopleScreen : WidgetScreen
 
         var title = SettingsUI.Label(column, "Title", _fonts.Strong, DashTheme.FontTitle, DashTheme.Text, TextHorizontalAlignment.Center,
             new float2(0f, 1f), new float2(1f, 1f), new float2(0f, -96f), new float2(0f, -68f), shrinkToFit: true);
-        title.Content.Value = PeopleLocale.SignedOutTitle.Resolve();
+        LocaleTextRegistry.Bind(title, PeopleLocale.SignedOutTitle);
         var body = SettingsUI.Label(column, "Body", _fonts.Body, DashTheme.FontBody, DashTheme.TextDim, TextHorizontalAlignment.Center,
             new float2(0f, 1f), new float2(1f, 1f), new float2(0f, -158f), new float2(0f, -102f));
         body.WordWrap.Value = true;
-        body.Content.Value = PeopleLocale.SignedOutBody.Resolve();
+        LocaleTextRegistry.Bind(body, PeopleLocale.SignedOutBody);
 
         var signIn = SettingsUI.Child(column, "SignIn", new float2(0.5f, 1f), new float2(0.5f, 1f), new float2(-80f, -206f), new float2(80f, -170f));
         var plate = SettingsUI.Panel(signIn, DashTheme.Accent, color.Transparent, DashTheme.RadiusControl);
@@ -851,12 +844,12 @@ public sealed partial class PeopleScreen : WidgetScreen
         fill.DisabledColor.Value = DashTheme.Accent;
         fill.Apply();
         var label = SettingsUI.FillLabel(signIn, "Text", _fonts.Medium, DashTheme.FontBody, OnFill(DashTheme.Accent), TextHorizontalAlignment.Center, true);
-        label.Content.Value = PeopleLocale.SignIn.Resolve();
+        LocaleTextRegistry.Bind(label, PeopleLocale.SignIn);
 
         var after = SettingsUI.Label(column, "After", _fonts.Body, DashTheme.FontSmall, DashTheme.TextMuted, TextHorizontalAlignment.Center,
             new float2(0f, 1f), new float2(1f, 1f), new float2(0f, -258f), new float2(0f, -218f));
         after.WordWrap.Value = true;
-        after.Content.Value = PeopleLocale.SignedOutAfter.Resolve();
+        LocaleTextRegistry.Bind(after, PeopleLocale.SignedOutAfter);
         _signedOut.ActiveSelf.Value = false;
     }
 
@@ -878,8 +871,6 @@ public sealed partial class PeopleScreen : WidgetScreen
 
     private static void OnUi(World? world, Action action) => world?.RunInUpdates(0, action);
 
-    // Where the signed-in account stands with someone, from the live lists first: they move the moment a
-    // request is answered, while a fetched profile only knows what was true when it was fetched.
     private string RelationOf(string userId, string? fetched = null)
     {
         var social = Social;

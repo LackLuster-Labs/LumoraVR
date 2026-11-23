@@ -8,15 +8,11 @@ using Helio.UI.Listing;
 using Lumora.Core.Assets;
 using Lumora.Core.Input;
 using Lumora.Core.Input.Actions;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// How the rows of one list lay out at the width the list has right now. The screen that owns the list
-// feeds it the list's width every frame; the templates read it for each row's height and geometry, and a
-// width change is the screen's cue to Refresh the list so every row is measured again. Below StackBelow, or
-// with a label column under LabelMin, a label beside its control leaves one of them too narrow, so the
-// label goes above the control. -xlinka
 internal sealed class SettingsRowFit
 {
     public const float StackBelow = 380f;
@@ -24,11 +20,7 @@ internal sealed class SettingsRowFit
     public const float StackLabel = 22f;
     public const float StackGap = 4f;
     public const float SidePad = 8f;
-    // A hint wraps to this many lines and a note or a prose value to ProseLines; the last line kept ends
-    // in an ellipsis.
-    public const int HintLines = 3;
-    public const int ProseLines = 4;
-    // A label column narrower than this wraps its hint every few words, so the label goes above instead.
+    // below this the hint wraps every few words, so the label stacks above instead
     public const float LabelMin = 150f;
 
     private static readonly TextShaper Shaper = new();
@@ -41,21 +33,20 @@ internal sealed class SettingsRowFit
     public bool Stacked => Measured
         && (Width < StackBelow || Width * SettingsMetrics.LabelSplit - SettingsMetrics.RowInset - SettingsMetrics.LabelGutter < LabelMin);
 
-    // Height of one line of small text, read off the font the last time something was measured with it.
+    // small text line height, from the font at the last measure
     public float LineHeight { get; private set; } = SettingsMetrics.HintHeight;
 
-    // Room the control column has: beside the label at the shared label share, or the row less its insets.
+    // beside the label at the label split, or the row minus insets when stacked
     public float ControlWidth => Stacked
         ? Width - SettingsMetrics.RowInset * 2f
         : Width * (1f - SettingsMetrics.LabelSplit) - SettingsMetrics.RowInset;
 
-    // Room the label column has, which is the width a hint wraps at.
+    // also the width a hint wraps at
     public float LabelWidth(float labelSplit, float labelRightInset) => Stacked
         ? Width - SettingsMetrics.RowInset * 2f
         : Width * labelSplit - SettingsMetrics.RowInset - labelRightInset;
 
-    // One line keeps the band every row had before hints wrapped, so a short hint moves nothing.
-    public float HintBand(int lines) => lines <= 0 ? 0f : lines == 1 ? SettingsMetrics.HintHeight : lines * LineHeight;
+    public float HintBand(int lines) => lines <= 0 ? 0f : MathF.Max(SettingsMetrics.HintHeight, lines * LineHeight);
 
     public float LabelBand(int hintLines) => StackLabel + HintBand(hintLines);
 
@@ -65,10 +56,8 @@ internal sealed class SettingsRowFit
             : MathF.Max(MathF.Max(SettingsMetrics.RowHeight, controlHeight + SidePad * 2f),
                 SettingsMetrics.RowHeight - SettingsMetrics.HintHeight + HintBand(hintLines));
 
-    // Lines text takes wrapped at this width, shaped exactly as the Text drawing it shapes it, capped at
-    // max. Shaping reads the font server, so this runs where HeightFor and Bind run, on the main thread.
-    // A font that has not landed yet counts one line, and its landing measures the rows again.
-    public int MeasureLines(IAssetProvider<FontSet>? font, string text, float size, float width, int max)
+    // shaping uses the font server, so main thread only; unloaded fonts count as one line until they load - xlinka
+    public int MeasureLines(IAssetProvider<FontSet>? font, string text, float size, float width)
     {
         if (string.IsNullOrEmpty(text))
             return 0;
@@ -85,17 +74,16 @@ internal sealed class SettingsRowFit
         float line = set.GetLineHeight(size);
         if (size == DashTheme.FontSmall && line > 0f)
             LineHeight = line;
-        return System.Math.Clamp(Shaper.Lines.Count, 1, max);
+        return System.Math.Max(Shaper.Lines.Count, 1);
     }
 
-    // A row whose height no longer matches what it shows (a strip whose options arrived late) asks for
-    // the list to be measured again.
     public void MarkStale() => _stale = true;
 
-    // True when the rows need measuring again.
+    // true when rows need re-measuring
     public bool Update(float width)
     {
-        width = MathF.Round(width);
+        // floor fractional widths so measurement never exceeds the viewport - xlinka
+        width = MathF.Floor(width);
         bool changed = width > 0f && width != Width;
         if (changed)
             Width = width;
@@ -111,9 +99,7 @@ internal sealed class SettingsRowFit
     }
 }
 
-// The parts every settings row shares: one rounded surface, a label column that can carry a second
-// quieter line, and an empty control column. Templates fill the control column and never touch the
-// geometry, so a toggle, a slider and a pill strip all line up down the page.
+// Templates fill the control column; the row owns all geometry.
 internal sealed class SettingsRowShell
 {
     public required RoundedPanel Background;
@@ -131,14 +117,13 @@ internal sealed class SettingsRowShell
     public float LabelRightInset;
     public float ControlLeftInset;
     public float ControlRightInset;
-    // Stacked, the control sits under the label this wide against the right edge; 0 spans the row.
+    // stacked = control width under the label against the right edge, 0 spans the row
     public float StackedControlWidth;
 
     private bool _hovered;
     private bool _interactable = true;
 
-    // The hint's line count, kept against the text and width it was measured for: a bind ten times a
-    // second must not reshape a hint that has not changed.
+    // hint line count cached against its text and width, a bind ten times a second must not reshape an unchanged hint
     private ListingItem? _linesFor;
     private string? _linesText;
     private float _linesWidth;
@@ -153,8 +138,8 @@ internal sealed class SettingsRowShell
         Repaint();
     }
 
-    // useDetailAsHint is off for rows whose Detail IS the value (the read-only status rows), on for the
-    // ones where it is a second line under the label.
+    // useDetailAsHint off for rows whose Detail IS the value like read-only status rows, on where its a second line
+    // under the label
     public void Bind(ListingItem item, bool useDetailAsHint)
     {
         _interactable = item.Interactable;
@@ -175,8 +160,7 @@ internal sealed class SettingsRowShell
         {
             _linesFor = null;
         }
-        // The label sits centred in whatever is left above the hint lines, so a row with no hint centres
-        // in the whole row and the two kinds still share a baseline grid.
+        // label centres in the space above the hint lines, so hintless rows centre in the whole row and both share a baseline grid
         float band = Fit?.HintBand(lines) ?? (hasHint ? SettingsMetrics.HintHeight : 0f);
         SettingsUI.SetOffsets(HintRect, new float2(0f, 1f), new float2(0f, band + 1f));
         SettingsUI.SetOffsets(LabelRect, new float2(0f, band), float2.Zero);
@@ -186,9 +170,7 @@ internal sealed class SettingsRowShell
         Repaint();
     }
 
-    // The template measured this hint for the row's height. One that changed under the same item since (a
-    // live hint following its answer) and now takes another line count asks for the list to be measured
-    // again, or the lines past the row's height would be cut off.
+    // a live hints line count can change under the same item so re-measure or lines past the row height get cut
     private int HintLines(ListingItem item, string hint)
     {
         if (Fit is not { Measured: true })
@@ -198,7 +180,7 @@ internal sealed class SettingsRowShell
             && string.Equals(_linesText, hint, StringComparison.Ordinal))
             return _lines;
 
-        int lines = Fit.MeasureLines(HintText.Font.Target, hint, DashTheme.FontSmall, width, SettingsRowFit.HintLines);
+        int lines = Fit.MeasureLines(HintText.Font.Target, hint, DashTheme.FontSmall, width);
         if (ReferenceEquals(_linesFor, item) && _linesWidth == width && lines != _lines)
             Fit.MarkStale();
         _linesFor = item;
@@ -209,7 +191,7 @@ internal sealed class SettingsRowShell
         return lines;
     }
 
-    // Beside the label, or under it when the list is too narrow for both on one line.
+    // beside the label, or under it when the list is too narrow
     private void Arrange(int hintLines)
     {
         if (Fit is not { Stacked: true })
@@ -253,15 +235,14 @@ internal abstract class SettingsRowTemplate : ListingRowTemplate
 
     public override float Height => SettingsMetrics.RowHeight;
 
-    // Set by a list that can be narrow enough to stack its rows; without one every row keeps one line.
+    // null = every row keeps one line, set by lists narrow enough to stack
     public SettingsRowFit? Fit { get; init; }
 
-    // Whether the item's Detail shows as a second line under the label, which a stacked row makes room for.
     protected virtual bool HintFromDetail => true;
 
     protected virtual float ControlHeight(ListingItem item) => SettingsMetrics.ControlBand;
 
-    // For a row whose hint is worked out at bind time, so the height is measured for the hint it shows.
+    // for rows whose hint is computed at bind time, so the height is measured for the shown hint
     protected virtual void PrepareHint(ListingItem item) { }
 
     public override float HeightFor(ListingItem item)
@@ -274,18 +255,17 @@ internal abstract class SettingsRowTemplate : ListingRowTemplate
             PrepareHint(item);
             if (!item.DetailText.IsEmpty)
                 lines = Fit.MeasureLines(Fonts.Body, item.Detail, DashTheme.FontSmall,
-                    Fit.LabelWidth(SettingsMetrics.LabelSplit, SettingsMetrics.LabelGutter), SettingsRowFit.HintLines);
+                    Fit.LabelWidth(SettingsMetrics.LabelSplit, SettingsMetrics.LabelGutter));
         }
         return Fit.RowHeight(lines, ControlHeight(item));
     }
 
-    // The view's own row background is the nine-slice sprite the rest of the dash was built from. These
-    // rows paint a RoundedPanel instead so the corner radius and the hairline outline come from the
-    // theme, and so hover can repaint without the view's rebind overwriting it every tick. -xlinka
+    // rows paint a RoundedPanel not the views nine-slice sprite, radius and outline come from the theme and hover
+    // repaints without the views rebind overwriting it every tick -xlinka
     public override bool UsesRowBackground => false;
 
-    // No layout controller. Columns are anchored fractions of the row, which a LayoutElement cannot
-    // express, and a controller would fight the free-anchored placement the virtual list does anyway.
+    // no layout controller, columns are anchored fractions of the row. a LayoutElement cant express that and a
+    // controller would fight the virtual lists free-anchored placement
     public override void ConfigureRow(Slot row, ListingStyle style) { }
 
     protected SettingsRowShell BuildShell(Slot row, bool clickable)
@@ -295,8 +275,8 @@ internal abstract class SettingsRowTemplate : ListingRowTemplate
     protected SettingsRowShell BuildShell(Slot row, bool clickable, float labelSplit, float labelRightInset,
         float controlLeftInset, float controlRightInset)
     {
-        // RoundedPanel, not Image: Button.OnAttach adopts an Image on its own slot into a color driver,
-        // and a driven tint can no longer be written from Bind.
+        // RoundedPanel not Image, Button.OnAttach adopts an Image on its slot into a color driver
+        // and a driven tint cant be written from Bind
         var background = SettingsUI.Panel(row, DashTheme.Surface, DashTheme.Outline, DashTheme.RadiusControl);
 
         var labels = SettingsUI.Child(row, "Labels", float2.Zero, new float2(labelSplit, 1f),
@@ -305,12 +285,13 @@ internal abstract class SettingsRowTemplate : ListingRowTemplate
         var label = SettingsUI.Label(labels, "Label", Fonts.Body, DashTheme.FontBody, DashTheme.Text,
             TextHorizontalAlignment.Left, float2.Zero, float2.One, float2.Zero, float2.Zero, shrinkToFit: true);
 
-        // With a fit the hint wraps at its full size, the size its row was measured at; shrinking it as
-        // well would draw something other than what was measured. Without one the row has a single line.
+        // with a fit the hint wraps at full size, the size the row was measured at. shrinking it too would draw
+        // something other than what was measured. no fit = one line
         var hint = SettingsUI.Label(labels, "Hint", Fonts.Body, DashTheme.FontSmall, DashTheme.TextDim,
             TextHorizontalAlignment.Left, float2.Zero, new float2(1f, 0f),
             new float2(0f, 1f), new float2(0f, SettingsMetrics.HintHeight + 1f), shrinkToFit: Fit == null);
         hint.WordWrap.Value = Fit != null;
+        hint.Ellipsis.Value = Fit == null;
         hint.Slot.ActiveSelf.Value = false;
 
         var control = SettingsUI.Child(row, "Control", new float2(labelSplit, 0f), float2.One,
@@ -373,8 +354,8 @@ internal sealed class SettingsSectionTemplate : ListingRowTemplate
         private string _resolved = string.Empty;
         private string _upper = string.Empty;
 
-        // Uppercasing allocates and this rebinds ten times a second, so cache against the resolved label.
-        // A language switch still gets a fresh cap-up; a quiet tick costs one string compare. -xlinka
+        // uppercasing allocates and this rebinds 10x a second, so cache against the resolved label. a language switch
+        // still re-uppercases, a quiet tick costs one string compare -xlinka
         public override void Bind(ListingItem item)
         {
             string resolved = item.Label;
@@ -400,14 +381,13 @@ internal sealed class SettingsToggleTemplate : SettingsRowTemplate
         var toggle = ToggleSwitch.Build(shell.Control, Fonts.Body);
         var listingRow = new ToggleRow { Shell = shell, Switch = toggle };
 
-        // Reads the row's CURRENT item, never the one it was first built for: this instance is recycled
-        // across the whole list.
+        // read the row's CURRENT item, never the one it was built for, this instance is recycled across the whole list
         shell.Click!.Clicked += (_, _) =>
         {
             if (listingRow.Item is not ListingToggle item || !item.Interactable)
                 return;
             item.Write(!item.Read());
-            // The write can refuse or clamp; rebinding shows what the setting actually holds.
+            // the write can refuse or clamp, rebind to show what the setting actually holds
             listingRow.Bind(item);
         };
         return listingRow;
@@ -428,9 +408,15 @@ internal sealed class SettingsToggleTemplate : SettingsRowTemplate
 
 // SLIDER
 
+internal sealed record SliderSideButton(LocaleText Label, Func<bool> Shown, Action Press);
+
 internal sealed class SettingsSliderTemplate : SettingsRowTemplate
 {
+    private const float SideWidth = 84f;
+
     public SettingsSliderTemplate(SettingsFonts fonts) : base(fonts) { }
+
+    public SliderSideButton? Side { get; init; }
 
     public override ListingRow Build(ListingView view, UIBuilder builder, Slot row)
     {
@@ -450,7 +436,7 @@ internal sealed class SettingsSliderTemplate : SettingsRowTemplate
         builder.NestOut();
         builder.PopStyle();
 
-        // Slider() sizes itself for a horizontal layout cell; this row anchors instead, so pin it.
+        // Slider() sizes itself for a horizontal layout cell, this row anchors, so pin it
         var rect = SettingsUI.Rect(slider.Slot);
         rect.AnchorMin.Value = float2.Zero;
         rect.AnchorMax.Value = float2.One;
@@ -461,13 +447,23 @@ internal sealed class SettingsSliderTemplate : SettingsRowTemplate
         var fill = track?.FindChild("Fill", recursive: false)?.GetComponent<Image>();
         var handle = slider.Slot.FindChild("HandleArea", recursive: false)
             ?.FindChild("Handle", recursive: false)?.GetComponent<ArcSegment>();
-        // The builder paints the handle in the same accent as the fill, which loses the handle against a
-        // filled track. Reconfigure the driver that already owns the tint rather than stacking a second
-        // one behind it, which would sit there inert.
+        // the builder paints the handle the same accent as the fill so it vanishes on a filled track, genius.
+        // reconfigure
+        // the existing tint driver, a second one stacked behind it does fuck all
         if (handle != null)
             slider.AddColorDriver(handle.Tint, DashTheme.OnAccent);
 
-        var listingRow = new SliderRow { Shell = shell, Bar = slider, Value = value, Fill = fill };
+        var listingRow = new SliderRow { Shell = shell, Bar = slider, Value = value, Fill = fill, BarHost = SettingsUI.Rect(host) };
+        if (Side != null)
+        {
+            var sideHost = SettingsUI.Child(shell.Control, "Side", new float2(1f, 0.5f), new float2(1f, 0.5f),
+                new float2(-SideWidth, -SettingsMetrics.ControlBand * 0.5f), new float2(0f, SettingsMetrics.ControlBand * 0.5f));
+            var chip = SettingsChip.Build(sideHost, Fonts.Medium, DashTheme.FontSmall, DashTheme.RadiusControl);
+            chip.Button.Clicked += (_, _) => Side.Press();
+            sideHost.ActiveSelf.Value = false;
+            listingRow.Side = Side;
+            listingRow.SideChip = chip;
+        }
         slider.ValueChanged += (_, raw) =>
         {
             if (listingRow.Item is not ListingSlider item || !item.Interactable)
@@ -476,8 +472,7 @@ internal sealed class SettingsSliderTemplate : SettingsRowTemplate
             item.Write(snapped);
             float applied = item.Read();
             listingRow.ShowValue(item, applied);
-            // The write can clamp or bucket; put the handle where the setting landed, not where the
-            // finger did.
+            // the write can clamp or bucket, put the handle where the setting landed, not where the pointer let go
             if (applied != raw)
             {
                 slider.Value.Value = applied;
@@ -492,8 +487,12 @@ internal sealed class SettingsSliderTemplate : SettingsRowTemplate
         public required SettingsRowShell Shell;
         public required Slider Bar;
         public required Text Value;
+        public required RectTransform BarHost;
         public Image? Fill;
+        public SliderSideButton? Side;
+        public SettingsChip? SideChip;
 
+        private bool _sideShown;
         private ListingItem? _shownFor;
         private float _shown;
         private int _shownUnits;
@@ -514,6 +513,7 @@ internal sealed class SettingsSliderTemplate : SettingsRowTemplate
                 return;
             }
 
+            BindSide();
             float current = slider.Read();
             ListingStyle.SetSlider(Bar, slider.Min, slider.Max, current);
             ListingStyle.SetInteractable(Bar, item.Interactable);
@@ -521,10 +521,8 @@ internal sealed class SettingsSliderTemplate : SettingsRowTemplate
             if (Fill != null)
                 SettingsUI.SetTint(Fill, item.Interactable ? DashTheme.Accent : DashTheme.TextMuted);
 
-            // Formatting a value that has not moved is a string allocation per row per tick for text the
-            // equality gate then throws away. Keyed on the item too: a recycled row can land on a
-            // different setting holding the same number. And on the units, which rewrite a length's text
-            // without moving its value. -xlinka
+            // skip formatting unmoved values. keyed on the item too, a recycled row can land on the same number
+            // and on the units, which rewrite a lengths text without moving its value -xlinka
             if (!ReferenceEquals(_shownFor, item) || _shown != current || _shownUnits != EngineSettings.UnitsVersion)
             {
                 _shownUnits = EngineSettings.UnitsVersion;
@@ -533,6 +531,24 @@ internal sealed class SettingsSliderTemplate : SettingsRowTemplate
         }
 
         public override void Unbind() => _shownFor = null;
+
+        // value and bar only make room for the side button while it's shown
+        private void BindSide()
+        {
+            if (Side == null || SideChip == null)
+                return;
+            bool shown = Side.Shown();
+            ListingStyle.SetText(SideChip.Text, Side.Label.Resolve());
+            if (shown == _sideShown)
+                return;
+            _sideShown = shown;
+            ListingStyle.SetActive(SideChip.Slot, shown);
+            SideChip.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.Outline, DashTheme.Text);
+            float room = shown ? SideWidth + SettingsMetrics.ValueGap : 0f;
+            SettingsUI.SetOffsets(SettingsUI.Rect(Value.Slot), new float2(-(SettingsMetrics.ValueWidth + room), 0f), new float2(-room, 0f));
+            float half = SettingsMetrics.SliderBand * 0.5f;
+            SettingsUI.SetOffsets(BarHost, new float2(0f, -half), new float2(-(SettingsMetrics.ValueWidth + SettingsMetrics.ValueGap + room), half));
+        }
     }
 }
 
@@ -540,9 +556,8 @@ internal sealed class SettingsSliderTemplate : SettingsRowTemplate
 
 internal sealed class SettingsChoiceTemplate : SettingsRowTemplate
 {
-    // Segments are built on demand and never destroyed, only hidden: a recycled row lands on items with
-    // different option counts and rebuilding the strip each time would churn slots inside a live chunk
-    // on every scroll step.
+    // segments are built on demand and only hidden, never destroyed. recycled rows land on different option counts
+    // and rebuilding would churn slots in a live chunk every scroll step
     private const int InitialSegments = 3;
 
     public SettingsChoiceTemplate(SettingsFonts fonts) : base(fonts) { }
@@ -591,15 +606,11 @@ internal sealed class SettingsChoiceTemplate : SettingsRowTemplate
     }
 }
 
-// A row of pills that divide their strip evenly. Shared by the enum choices and the locomotion picker
-// so both pick up the same active/hover/disabled treatment.
 internal sealed class SettingsSegments
 {
-    // The strip stops short of the control column's right edge: pills that ran the full width came out
-    // as two enormous slabs on a two-option setting.
+    // strip stops short of the column's right edge, full-width pills on a two-option setting come out as two huge slabs
     private const float StripSpan = 0.66f;
-    // A pill narrower than this cannot hold its word, so a strip with more options than fit at this width
-    // wraps onto more lines instead of squeezing every pill.
+    // narrowest pill that still holds its word, past that the strip wraps to more lines instead of squeezing
     public const float PillMin = 72f;
 
     private readonly Slot _strip;
@@ -632,11 +643,10 @@ internal sealed class SettingsSegments
             Add(pick);
     }
 
-    // A short strip keeps to its share of the column; four options or more, or a stacked row, take all of it.
+    // under 4 options keeps its share of the column, 4+ or a stacked row takes all of it
     public static float SpanFor(SettingsRowFit fit, int count, float shortSpan = StripSpan)
         => fit.Stacked || count > 3 ? 1f : shortSpan;
 
-    // Pills per line in a strip this wide, evened out over the lines they need.
     public static int PerLine(SettingsRowFit? fit, int count, float shortSpan = StripSpan)
     {
         if (fit == null || !fit.Measured || count <= 1)
@@ -663,8 +673,7 @@ internal sealed class SettingsSegments
             Arrange(SettingsUI.Rect(_strip), _chips, fit, count, StripSpan);
     }
 
-    // The strip as a block of lines centred in the control column, every pill one column of the line
-    // grid so a short last line still lines up under the ones above it.
+    // lines centred in the control column, every pill on one grid column so a short last line still lines up under the others
     public static void Arrange(RectTransform strip, List<SettingsChip> chips, SettingsRowFit fit, int count, float shortSpan)
     {
         int perLine = PerLine(fit, count, shortSpan);
@@ -685,8 +694,8 @@ internal sealed class SettingsSegments
         }
     }
 
-    // Fractional anchors so any option count fills the strip exactly; a fixed pill width either
-    // overflows the column or leaves a gap that changes with the count.
+    // fractional anchors so any option count fills the strip exactly, a fixed pill width overflows or leaves a gap
+    // that changes with the count
     public void Layout(int count)
     {
         for (int i = 0; i < _chips.Count; i++)
@@ -729,7 +738,7 @@ internal sealed class SettingsActionTemplate : SettingsRowTemplate
 
     public override ListingRow Build(ListingView view, UIBuilder builder, Slot row)
     {
-        // No label share here: an action row is a sentence and a button, so the sentence gets the row.
+        // no label split, an action row is a sentence and a button and the sentence gets the row
         var shell = BuildShell(row, clickable: false, labelSplit: 1f,
             labelRightInset: SettingsMetrics.ActionWidth + SettingsMetrics.ValueGap + SettingsMetrics.RowInset,
             controlLeftInset: -(SettingsMetrics.ActionWidth + SettingsMetrics.RowInset),
@@ -757,9 +766,8 @@ internal sealed class SettingsActionTemplate : SettingsRowTemplate
         {
             Shell.Bind(item, useDetailAsHint: false);
             var action = item as ListingAction;
-            ListingStyle.SetText(Chip.Text, action != null ? action.ButtonLabel.Resolve() : "Apply");
-            // Destructive reads in the negative color, not as a red slab: the row is neutral chrome and
-            // the word is the warning.
+            ListingStyle.SetText(Chip.Text, (action != null ? action.ButtonLabel : "Settings.Row.Apply".AsLocale("Apply")).Resolve());
+            // destructive = negative-colored text, not a red slab. the row stays neutral, the word is the warning
             color text = !item.Interactable
                 ? DashTheme.TextMuted
                 : action != null && action.Destructive ? DashTheme.Negative : DashTheme.Text;
@@ -818,8 +826,7 @@ internal sealed class SettingsNavTemplate : ListingRowTemplate
 
     public override ListingRow Build(ListingView view, UIBuilder builder, Slot row)
     {
-        // No box in the idle state: the rail is a list of words, and only the current one carries a
-        // wash. A border on every item is what made the old sidebar read as five stacked buttons.
+        // no box when idle, only the current item gets a wash. a border on every item reads as a stack of buttons
         var panel = SettingsUI.Panel(row, color.Transparent, color.Transparent, DashTheme.RadiusControl);
         var button = row.AttachComponent<Button>();
         var text = SettingsUI.Label(row, "Label", _fonts.Medium, DashTheme.FontBody, DashTheme.TextDim,
@@ -829,8 +836,8 @@ internal sealed class SettingsNavTemplate : ListingRowTemplate
         var listingRow = new NavRow { Panel = panel, Text = text };
         button.HoverEntered += _ => listingRow.SetHovered(true);
         button.HoverExited += _ => listingRow.SetHovered(false);
-        // The sidebar SELECTS, it does not navigate: pushing the key onto the sidebar's own path would
-        // walk that list into an empty category. The entry view is the one that moves.
+        // the sidebar selects, never navigates. pushing the key onto its own path walks that list into an empty
+        // category. only the entry view moves
         button.Clicked += (_, _) => _pick(listingRow.Item);
         return listingRow;
     }
@@ -868,10 +875,6 @@ internal sealed class SettingsNavTemplate : ListingRowTemplate
 }
 
 // BINDINGS
-//
-// Six cells across, so this row keeps its own column table instead of the shared label share. Keyboard
-// and mouse share one cell because they share one desk. A narrower list scales the cells, then puts the
-// label above them, then gives Clear and Reset a line of their own.
 
 internal sealed class SettingsBindingTemplate : SettingsRowTemplate
 {
@@ -881,13 +884,13 @@ internal sealed class SettingsBindingTemplate : SettingsRowTemplate
 
     private readonly SettingsScreen _screen;
 
-    // Desktop, gamepad, VR, Clear, Reset at full size; the cells scale from these.
+    // desktop, gamepad, VR, clear, reset at full size, the cells scale from these
     private static readonly float[] CellWidths =
     {
         SettingsMetrics.BindDesktopWidth, SettingsMetrics.BindPadWidth, SettingsMetrics.BindVRWidth,
         SettingsMetrics.BindClearWidth, SettingsMetrics.BindResetWidth,
     };
-    // How far the cells may shrink before the row changes shape.
+    // cells shrink to this before the row changes shape
     private const float MinScale = 0.7f;
 
     public SettingsBindingTemplate(SettingsFonts fonts, SettingsScreen screen) : base(fonts) => _screen = screen;
@@ -902,7 +905,7 @@ internal sealed class SettingsBindingTemplate : SettingsRowTemplate
         return sum;
     }
 
-    // 0: one line. 1: the label above all five cells. 2: the label, the three bindings, then Clear and Reset.
+    // 0 = one line. 1 = the label above all five cells. 2 = the label, the three bindings, then Clear and Reset
     private static int ShapeFor(SettingsRowFit? fit)
     {
         if (fit == null || fit.Width <= 0f)
@@ -952,6 +955,7 @@ internal sealed class SettingsBindingTemplate : SettingsRowTemplate
     {
         var host = SettingsUI.Child(row, "Cell", new float2(0f, 1f), new float2(0f, 1f), float2.Zero, float2.Zero);
         var chip = SettingsChip.Build(host, Fonts.Body, DashTheme.FontSmall, DashTheme.RadiusChip);
+        chip.Button.ActOnRelease.Value = true;
         chip.Button.Clicked += (_, _) =>
         {
             if (listingRow.Item?.Tag is InputAction action)
@@ -980,8 +984,8 @@ internal sealed class SettingsBindingTemplate : SettingsRowTemplate
         private int _shape = -1;
         private float _width = -1f;
 
-        // Every part hangs from the row's top-left corner, placed in row units for the width the fit last
-        // measured; with no fit the row keeps its full-size table.
+        // every part anchors to the row's top-left, placed in row units for the last measured fit width. no fit =
+        // full-size table
         private void Arrange()
         {
             int shape = ShapeFor(Fit);
@@ -1051,12 +1055,12 @@ internal sealed class SettingsBindingTemplate : SettingsRowTemplate
             SettingsUI.SetPaint(Background, DashTheme.Surface, DashTheme.Outline);
             if (Clear != null)
             {
-                ListingStyle.SetText(Clear.Text, "Clear");
+                ListingStyle.SetText(Clear.Text, "Settings.Row.Clear".AsLocale("Clear").Resolve());
                 Clear.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.Outline, DashTheme.TextDim);
             }
             if (Reset != null)
             {
-                ListingStyle.SetText(Reset.Text, "Reset");
+                ListingStyle.SetText(Reset.Text, "Settings.Row.Reset".AsLocale("Reset").Resolve());
                 Reset.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.Outline, DashTheme.TextDim);
             }
 
@@ -1107,22 +1111,13 @@ internal sealed class SettingsBindingTemplate : SettingsRowTemplate
     }
 }
 
-// LOCOMOTION
-//
-// Segmented row over the local user's registered locomotion modules, current one highlighted. Selecting
-// activates it immediately (the same call the radial context menu makes) and remembers it as the spawn
-// preference. A module the world's permission gate currently denies stays visible but non-interactive
-// rather than disappearing, matching how the radial menu never hides one.
-//
-// Built lazily against whatever the controller holds at bind time, so a dashboard opened before the
-// avatar finished spawning fills itself in on the next refresh instead of staying empty. -xlinka
+// LOCOMOTION -xlinka
 
 internal sealed class SettingsLocomotionTemplate : SettingsRowTemplate
 {
     private readonly SettingsScreen _screen;
 
-    // How many modules the height was last measured for: modules arrive with the avatar, after the list
-    // was first measured, and a row that then needs another line asks to be measured again.
+    // modules arrive with the avatar after the first list measure, a new line count re-measures
     private int _measuredFor;
 
     public SettingsLocomotionTemplate(SettingsFonts fonts, SettingsScreen screen) : base(fonts) => _screen = screen;
@@ -1133,8 +1128,6 @@ internal sealed class SettingsLocomotionTemplate : SettingsRowTemplate
         return SettingsSegments.BlockHeight(Fit, _measuredFor);
     }
 
-    // The modules a user can pick, the radial menu's own filter: the "no locomotion" fallback is an
-    // implementation detail, not something a user picks. Counts them, and lists them when handed a list.
     private static int Pickable(SettingsScreen screen, List<LocomotionModule>? into)
     {
         into?.Clear();

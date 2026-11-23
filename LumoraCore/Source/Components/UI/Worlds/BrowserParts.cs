@@ -9,14 +9,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI.Worlds;
 
-// The handful of primitives the world browser draws with: a rounded panel, a line of text, a chip,
-// a pill button. They live here rather than on the shared UIBuilder because the browser is the only
-// screen that wants them in this shape and the builder is common ground - a card here must not be
-// able to move an inspector row. Colors come from DashTheme, fonts from the dashboard.
-//
-// Everything the browser writes AFTER build goes through the Set* helpers: Sync fields have no
-// equality gate, so writing the same string back still dirties the rect and re-meshes the chunk, and
-// this screen rewrites every visible value about once a second off session discovery. -xlinka
+// post-build writes go through Set*, Sync fields have no equality gate and a same-string write re-meshes the bloody chunk -xlinka
 internal sealed class BrowserParts
 {
     public enum Weight
@@ -64,7 +57,7 @@ internal sealed class BrowserParts
         return rect;
     }
 
-    // Anchored to the parent's bottom edge, spanning its width, sitting between y and y + height.
+    // bottom edge, full width, from y to y + height
     public static RectTransform PinBottom(RectTransform rect, float y, float height, float sideInset = 0f)
     {
         rect.AnchorMin.Value = new float2(0f, 0f);
@@ -74,7 +67,7 @@ internal sealed class BrowserParts
         return rect;
     }
 
-    // Anchored to the parent's top edge, spanning its width, y measured DOWN from that edge.
+    // top edge, full width, y measured DOWN from it
     public static RectTransform PinTop(RectTransform rect, float y, float height, float sideInset = 0f)
     {
         rect.AnchorMin.Value = new float2(0f, 1f);
@@ -84,9 +77,7 @@ internal sealed class BrowserParts
         return rect;
     }
 
-    // Anchored to the parent's right edge, spanning its height, x measured LEFT from that edge. A
-    // NEGATIVE x puts it outside, which is how a rule sits in the gap between two columns instead of
-    // tight against one of them.
+    // x measured LEFT from the right edge, negative x goes outside like a rule in a column gap
     public static RectTransform PinRight(RectTransform rect, float x, float width, float endInset = 0f)
     {
         rect.AnchorMin.Value = new float2(1f, 0f);
@@ -96,8 +87,7 @@ internal sealed class BrowserParts
         return rect;
     }
 
-    // Anchored to a bottom corner. fromRight flips it to the bottom-right; xOffset walks it inward
-    // along the edge, which is how a second chip sits beside the first.
+    // bottom corner, fromRight = bottom-right. xOffset moves it inward along the edge, for a second chip beside the first
     public static RectTransform PinBottomCorner(RectTransform rect, float inset, float width, float height,
         bool fromRight, float xOffset = 0f)
     {
@@ -114,7 +104,6 @@ internal sealed class BrowserParts
         return rect;
     }
 
-    // Anchored to a top corner. fromRight flips it to the top-right.
     public static RectTransform PinTopCorner(RectTransform rect, float inset, float width, float height, bool fromRight)
     {
         float x = fromRight ? 1f : 0f;
@@ -196,8 +185,6 @@ internal sealed class BrowserParts
         return text;
     }
 
-    // A fixed-size state chip. It is never interactive: it says what something IS, and a thing that
-    // looks like a button but does nothing is worse than a label.
     public Chip AddChip(Slot parent, string content, in color fill, in color textColor, float width,
         float height = DashTheme.ChipHeight)
     {
@@ -301,8 +288,8 @@ internal sealed class Chip
     }
 }
 
-// A pill button that can be greyed out. Disabled is a look AND a gate: the click closure checks
-// Enabled itself, because a ColorDriver only changes the colour, it does not stop the press.
+// disabled is a look AND a gate, the click closure checks Enabled itself cos a ColorDriver only changes the colour,
+// it doesnt stop the press
 internal sealed class PillButton
 {
     public readonly Slot Root;
@@ -346,9 +333,8 @@ internal sealed class PillButton
         BrowserParts.SetColor(Text?.Color, enabled ? NormalTextColor : DashTheme.TextMuted);
     }
 
-    // Recolour a pill (selected / not selected). This goes through the ColorDriver rather than writing
-    // Panel.Color, because the driver OWNS that field: a direct write is refused and the pill silently
-    // keeps whatever the driver last applied. Only the text colour can be written straight. -xlinka
+    // goes through the ColorDriver because it OWNS Panel.Color, a direct write is refused and the pill silently keeps
+    // the drivers last colour, lovely. only the text colour can be written straight -xlinka
     public void SetPaint(in color normal, in color hover, in color pressed, in color textColor)
     {
         _fill = normal;

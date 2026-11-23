@@ -9,19 +9,13 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI.Worlds;
 
-// The filter rail down the left of the world browser: a list of words, a live count beside each, and
-// one accent button pinned to the bottom.
-//
-// Same rail as the Settings screen, on purpose, down to the numbers: 172 wide, 34-high rows, a 14 inset
-// on the label, and only the selected row carrying a wash. Two screens that both put a category column
-// on the left have to look like the same product. -xlinka
 internal sealed class FilterSidebar
 {
     public const float Width = 172f;
-    public const float RowHeight = 34f;
-    public const float RowSpacing = 4f;
+    public const float RowHeight = 30f;
+    public const float RowSpacing = 3f;
     public const float RowInset = 14f;
-    // Room for the count on the right so a long filter name runs into it instead of over it.
+    // room for the count on the right so a long filter name stops before it, not over it
     private const float CountGutter = 44f;
 
     public readonly Slot Root;
@@ -48,8 +42,6 @@ internal sealed class FilterSidebar
         column.ForceExpandWidth.Value = true;
         column.ForceExpandHeight.Value = false;
 
-        // The rows live in their own column so the spacer, the rule and the button can be built here
-        // and still sit under whatever gets added later.
         _list = Root.AddSlot("Filters");
         _list.AttachComponent<RectTransform>();
         var listColumn = _list.AttachComponent<VerticalLayout>();
@@ -57,8 +49,6 @@ internal sealed class FilterSidebar
         listColumn.ForceExpandWidth.Value = true;
         listColumn.ForceExpandHeight.Value = false;
 
-        // Everything above the action button is pushed up by this: the rows keep their own heights and
-        // the leftover height lands here, which is what pins the button to the bottom edge.
         var spacer = Root.AddSlot("Spacer");
         spacer.AttachComponent<RectTransform>();
         var spacerElement = spacer.AttachComponent<LayoutElement>();
@@ -95,8 +85,7 @@ internal sealed class FilterSidebar
         _rows.Add(row);
 
         var button = slot.AttachComponent<Button>();
-        // Painted by hand rather than through a ColorDriver: the driver would own Panel.Color and refuse
-        // the selection write, which is the trap the create page's pills already hit. -xlinka
+        // hand painted, no ColorDriver, the driver would own Panel.Color and refuse the selection write -xlinka
         button.HoverEntered += _ => row.SetHovered(true);
         button.HoverExited += _ => row.SetHovered(false);
         button.Clicked += (_, _) => Picked?.Invoke(id);
@@ -109,8 +98,6 @@ internal sealed class FilterSidebar
         {
             if (_rows[i].Id != id)
                 continue;
-            // A zero is left blank. It is true, but eight rows of "0" is noise, and the empty grid
-            // already says what nothing means for the filter you are on.
             BrowserParts.SetText(_rows[i].Count, count > 0 ? count.ToString() : string.Empty);
             return;
         }

@@ -9,8 +9,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// The rows of your own profile's edit page and of the inventory picker. Every edit row is a card with its
-// label on top and the control under it, so the page reads as one column of questions.
 
 internal static class PeopleFormRow
 {
@@ -26,8 +24,7 @@ internal static class PeopleFormRow
             new float2(-SettingsMetrics.RowInset, -LabelTop));
 }
 
-// A typed value, one line or many. Typing stays in the field until Enter or a click away, then goes to
-// the item, which writes the draft; nothing is sent until Save.
+// typing stays in the field until Enter or focus loss, then goes to the item which writes the draft. nothing is sent until Save
 internal sealed class PeopleFieldTemplate : ListingRowTemplate
 {
     private readonly SettingsFonts _fonts;
@@ -116,8 +113,7 @@ internal sealed class PeopleFieldTemplate : ListingRowTemplate
     }
 }
 
-// The bio: markdown typed in the box, and under it the way it reads, redrawn on every key so the preview never
-// waits for Enter or a click away. Only the box writes the draft, and only when typing ends, like any field.
+// Preview updates per keystroke; draft writes occur only when editing ends.
 internal sealed class PeopleBioEditTemplate : ListingRowTemplate
 {
     private const float FieldTop = PeopleFormRow.LabelTop + PeopleFormRow.LabelHeight + 4f;
@@ -142,8 +138,9 @@ internal sealed class PeopleBioEditTemplate : ListingRowTemplate
 
         var host = SettingsUI.Child(row, "Field", new float2(0f, 1f), new float2(1f, 1f),
             new float2(inset, -(FieldTop + FieldHeight)), new float2(-inset, -FieldTop));
-        var input = DashTextField.Attach(host, _fonts.Body, DashTheme.FontBody, PeopleLocale.BioHint.Resolve(),
+        var input = DashTextField.Attach(host, _fonts.Body, DashTheme.FontBody, string.Empty,
             Lumora.Nexus.Cloud.Cdn.SocialLimits.BioMax);
+        LocaleTextRegistry.Bind(input.Placeholder, PeopleLocale.BioHint);
         input.SubmitOnBlur.Value = true;
         input.Multiline.Value = true;
         var typed = host.FindChild("Text")?.GetComponent<Text>();
@@ -239,8 +236,6 @@ internal sealed class PeopleBioEditTemplate : ListingRowTemplate
     }
 }
 
-// Pronouns: typed, or one of the common sets from the pill. The line under says the rule, and turns into the
-// warning while what is typed would be refused, so Save is never the first to say so.
 internal sealed class PeoplePronounsTemplate : ListingRowTemplate
 {
     private const float PickWidth = 104f;
@@ -266,8 +261,9 @@ internal sealed class PeoplePronounsTemplate : ListingRowTemplate
         var label = PeopleFormRow.Label(row, _fonts);
         var host = SettingsUI.Child(row, "Field", new float2(0f, 1f), new float2(1f, 1f),
             new float2(inset, -(BandTop + PeopleMetrics.ActionHeight)), new float2(-(14f + PickWidth + PeopleMetrics.PillGap), -BandTop));
-        var input = DashTextField.Attach(host, _fonts.Body, DashTheme.FontBody, PeopleLocale.PronounsNone.Resolve(),
+        var input = DashTextField.Attach(host, _fonts.Body, DashTheme.FontBody, string.Empty,
             Lumora.Nexus.Cloud.Cdn.SocialLimits.PronounsMax + 8);
+        LocaleTextRegistry.Bind(input.Placeholder, PeopleLocale.PronounsNone);
         input.SubmitOnBlur.Value = true;
         var pickHost = SettingsUI.Child(row, "Pick", new float2(1f, 1f), new float2(1f, 1f),
             new float2(-(14f + PickWidth), -(BandTop + PeopleMetrics.ActionHeight)), new float2(-14f, -BandTop));
@@ -340,7 +336,6 @@ internal sealed class PeoplePronounsTemplate : ListingRowTemplate
     }
 }
 
-// One of a few: status mode, who sees where you are.
 internal sealed class PeopleSegmentTemplate : ListingRowTemplate
 {
     private const int MaxOptions = 4;
@@ -411,7 +406,6 @@ internal sealed class PeopleSegmentTemplate : ListingRowTemplate
     }
 }
 
-// The picture or the banner: what it is now, and the two ways to change it.
 internal sealed class PeoplePictureTemplate : ListingRowTemplate
 {
     private const float Preview = 56f;
@@ -504,7 +498,6 @@ internal sealed class PeoplePictureTemplate : ListingRowTemplate
     }
 }
 
-// Up to five languages as chips you press to drop, and Add.
 internal sealed class PeopleLanguagesTemplate : ListingRowTemplate
 {
     private const int MaxChips = 5;
@@ -587,7 +580,6 @@ internal sealed class PeopleLanguagesTemplate : ListingRowTemplate
     }
 }
 
-// A value picked from a long list (the time zone), with the pills that change it.
 internal sealed class PeopleChoiceTemplate : ListingRowTemplate
 {
     private const float PrimaryWidth = 104f;

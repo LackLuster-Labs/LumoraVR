@@ -8,32 +8,23 @@ using Lumora.Core.Assets;
 using Lumora.Core.Components.Audio;
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.UI;
 
-// The last moments of a sound drawn as a line across its rect: the oldest sample at the left edge, the newest
-// at the right, silence along the middle and full scale at the top and bottom. HistoryLength is how many
-// seconds the line spans, Points how many places along it are measured (evenly, between the samples either
-// side), Width the line's thickness in canvas units. A rect whose anchors run backwards draws it mirrored.
-//
-// Source is what to watch: an AudioOutput, or anything an output plays, whose output is found beside it (its
-// own slot, then the slot above). The sound is copied block by block as the mixer makes it (OutputMonitorTap),
-// so the line never takes audio from the speaker and never skips a block between frames, and every machine
-// draws it from the sound it hears itself; nothing about it crosses the wire.
-//
-// It re-meshes every frame while sound comes in, so it belongs on a slot with a GraphicChunkRoot of its own,
-// or everything sharing its chunk re-meshes with it. -xlinka
+// re-meshes every frame while sound comes in so it needs its own GraphicChunkRoot or the whole chunk re-meshes too -xlinka
 [ComponentCategory("UI/Helio/Graphics")]
 public sealed class AudioWaveformGraphic : Graphic
 {
     public readonly SyncRef<Component> Source;
     [Range(0.01f, 1f, "0.00")]
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> HistoryLength;
     public readonly Sync<int> Points;
     public readonly Sync<float> Width;
     public readonly Sync<colorHDR> Color;
     public readonly Sync<float2> UVScale;
-    // Empty draws with the canvas's own material.
+    // empty = the canvas material
     public readonly AssetRef<MaterialAsset> Material;
 
     private const int MaxPoints = 4096;
@@ -48,13 +39,13 @@ public sealed class AudioWaveformGraphic : Graphic
     private double _nextSearch;
     private double _lastListen = double.NegativeInfinity;
 
-    // The history: mono samples in a ring, _head the next to write. Zeros until it has filled once.
+    // mono sample ring, _head is the next write. zeros until it fills once
     private float[] _history = Array.Empty<float>();
     private int _head;
-    // Samples written since the last that was not silence.
+    // samples since the last non-silent one
     private int _quietRun = int.MaxValue;
 
-    // Snapshot for the emit pass, taken on the main thread.
+    // emit pass snapshot, taken on the main thread
     private float[] _snapshot = Array.Empty<float>();
     private float2[] _line = Array.Empty<float2>();
     private int _points;
@@ -100,7 +91,7 @@ public sealed class AudioWaveformGraphic : Graphic
         base.OnDestroy();
     }
 
-    // Moves whatever the output played since the last frame into the history. True when the picture moved.
+    // pulls what the output played since last frame into the history, true if the line moved
     private bool Listen()
     {
         var simulator = Engine.Current?.AudioSystem?.Simulator;
@@ -123,8 +114,7 @@ public sealed class AudioWaveformGraphic : Graphic
         _lastListen = now;
         _tap.Voice = voice;
 
-        // A stopped source still sends blocks of silence; once the whole history is silence the line is
-        // flat and stays drawn as it is.
+        // a stopped source still sends silence blocks. once the whole history is silent the line is flat and stays as drawn
         bool wasFlat = _quietRun >= _history.Length;
         bool moved = false;
         int read;
@@ -152,7 +142,7 @@ public sealed class AudioWaveformGraphic : Graphic
         return moved;
     }
 
-    // With nothing to watch the line lies flat, once.
+    // nothing to watch, flatten the line once
     private bool Quieten()
     {
         if (_quietRun >= _history.Length)
@@ -173,8 +163,8 @@ public sealed class AudioWaveformGraphic : Graphic
         _quietRun = int.MaxValue;
     }
 
-    // The output playing Source: Source itself, or one beside it. Kept while it still plays it, looked for
-    // again at most once a second while there is none.
+    // the output playing Source, Source itself or one next to it. kept while it plays, re-searched at most once a
+    // second while there's none
     private AudioOutput? FindOutput()
     {
         var source = Source.Target;
@@ -209,7 +199,7 @@ public sealed class AudioWaveformGraphic : Graphic
         _searchedFor = null;
     }
 
-    // Main thread: the history measured at each point, oldest first.
+    // main thread, samples the history at each point, oldest first
     public override void PrepareCompute()
     {
         _points = System.Math.Clamp(Points.Value, 2, MaxPoints);
@@ -267,8 +257,8 @@ public sealed class AudioWaveformGraphic : Graphic
             _line[i] = new float2(rect.xMin + rect.width * (i / last), rect.yMin + rect.height * (amplitude * 0.5f + 0.5f));
         }
 
-        // A ribbon two vertices wide, each pair across the line's direction there, which is the next segment's
-        // eased into the one before so the joins do not pinch.
+        // ribbon two verts wide, each pair across the local direction, which is the next segment's direction eased
+        // into the previous so joins don't pinch
         float half = _width * 0.5f;
         float travelled = 0f;
         float2 before = float2.Zero;

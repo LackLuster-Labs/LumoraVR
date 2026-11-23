@@ -8,8 +8,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// A label over a paragraph, for a value written in sentences (a world's description) rather than a
-// setting: the row's whole width and a few lines, where the control column would cut it to one.
 internal sealed class SettingsProseTemplate : SettingsRowTemplate
 {
     public SettingsProseTemplate(SettingsFonts fonts) : base(fonts) { }
@@ -22,7 +20,7 @@ internal sealed class SettingsProseTemplate : SettingsRowTemplate
 
     private static float ValueWidth(SettingsRowFit fit) => fit.Width - SettingsMetrics.RowInset * 2f;
 
-    // Read after measuring: the measure is what reads the line height off the font.
+    // read after measuring, the measure reads the line height off the font
     private static float HeightOf(SettingsRowFit? fit, int lines)
         => ValueTop + System.Math.Max(1, lines) * (fit?.LineHeight ?? SettingsMetrics.HintHeight) + SettingsRowFit.StackPad;
 
@@ -30,7 +28,7 @@ internal sealed class SettingsProseTemplate : SettingsRowTemplate
     {
         if (Fit == null)
             return HeightOf(null, 1);
-        int lines = Fit.MeasureLines(Fonts.Body, ValueOf(item), DashTheme.FontSmall, ValueWidth(Fit), SettingsRowFit.ProseLines);
+        int lines = Fit.MeasureLines(Fonts.Body, ValueOf(item), DashTheme.FontSmall, ValueWidth(Fit));
         return HeightOf(Fit, lines);
     }
 
@@ -42,11 +40,11 @@ internal sealed class SettingsProseTemplate : SettingsRowTemplate
             TextHorizontalAlignment.Left, new float2(0f, 1f), float2.One,
             new float2(inset, -(SettingsRowFit.StackPad + SettingsRowFit.StackLabel)),
             new float2(-inset, -SettingsRowFit.StackPad), shrinkToFit: true);
-        // Sized to exactly the lines the row was measured for; the ellipsis only ever ends the last one.
         var value = SettingsUI.Label(row, "Value", Fonts.Body, DashTheme.FontSmall, DashTheme.TextDim,
             TextHorizontalAlignment.Left, float2.Zero, float2.One,
             new float2(inset, SettingsRowFit.StackPad), new float2(-inset, -ValueTop));
         value.WordWrap.Value = Fit != null;
+        value.Ellipsis.Value = Fit == null;
         value.VerticalAlignment.Value = TextVerticalAlignment.Top;
         return new ProseRow { Background = background, Label = label, Value = value, Fit = Fit };
     }
@@ -75,9 +73,7 @@ internal sealed class SettingsProseTemplate : SettingsRowTemplate
             float width = ValueWidth(Fit);
             if (_measuredWidth == width && string.Equals(_measured, value, StringComparison.Ordinal))
                 return;
-            // The text can change while it is on screen (the host edits the description), and a row placed
-            // for another line count asks for the list to be measured again.
-            int lines = Fit.MeasureLines(Value.Font.Target, value, DashTheme.FontSmall, width, SettingsRowFit.ProseLines);
+            int lines = Fit.MeasureLines(Value.Font.Target, value, DashTheme.FontSmall, width);
             _measured = Value.Font.Target?.Asset is { IsValid: true } ? value : null;
             _measuredWidth = width;
             var rect = SettingsUI.Rect(Slot);

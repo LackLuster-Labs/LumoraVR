@@ -11,8 +11,7 @@ public class MultiValueTextFormatDriver : Component
 {
     public readonly SyncRefList<IField> Sources;
     public readonly Sync<string> Format;
-    // Target and drive are one member: pointing this at a string field is what establishes the drive,
-    // on every peer and after a load.
+    // target and drive are one member, pointing it at a string field establishes the drive on every peer and after a load
     public readonly FieldDrive<string> Target;
 
     private IField<string>? _linkedTarget;
@@ -28,15 +27,14 @@ public class MultiValueTextFormatDriver : Component
         Target = new FieldDrive<string>(this);
     }
 
-    // SyncRefList only relays membership changes, not value changes on the referenced
-    // fields, so OnChanges won't fire when a source value moves. Poll instead and only
-    // reformat when something actually changed. - xlinka
+    // SyncRefList only relays membership changes not value changes on the referenced fields, so OnChanges wont
+    // fucking fire
+    // when a source moves. poll and reformat only on a real change - xlinka
     public override void OnCommonUpdate()
     {
         base.OnCommonUpdate();
 
-        // A retarget invalidates the cached result so the new field gets written even when the format
-        // output happens to be unchanged.
+        // retarget drops the cached result so the new field gets written even if the output is the same
         var linked = Target.Target;
         if (!ReferenceEquals(linked, _linkedTarget))
         {

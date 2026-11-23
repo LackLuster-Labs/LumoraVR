@@ -7,12 +7,11 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Close the world you are in. The confirm, the fallback world and the focus hand-off all belong to the
-// Worlds screen, so this is a shortcut to that path rather than a second copy of it.
+// shortcut into the Worlds screen close path. confirm, fallback world and focus hand-off live there, don't duplicate them
 [ComponentCategory("Hidden")]
 public sealed class LeaveWorldWidgetPreset : ActionWidgetPreset
 {
-    protected override string Title => "Leave World";
+    protected override string Title => WidgetLocale.LeaveWorld.Resolve();
     protected override string? Icon => "leave";
     protected override color IconTint => DashTheme.Negative;
 
@@ -22,8 +21,8 @@ public sealed class LeaveWorldWidgetPreset : ActionWidgetPreset
         {
             var world = FocusedWorld;
             if (world == null)
-                return "No world";
-            return IsLocalHome(world) ? "You are home" : null;
+                return WidgetLocale.NoWorld.Resolve();
+            return IsLocalHome(world) ? WidgetLocale.YouAreHome.Resolve() : null;
         }
     }
 

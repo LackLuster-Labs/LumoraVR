@@ -5,15 +5,13 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// This machine's camera from Home. Off, a press puts it in the FOCUSED world and opens its panel; on with
-// the panel put away, a press brings the panel back; on with the panel up, a press takes both away. The
-// camera itself is the director's, and everything else about it is on the panel. -xlinka
+// Director owns the camera. Press creates it in the focused world, reopens a hidden panel, or removes both when already visible.
 [ComponentCategory("Hidden")]
 public sealed class CameraWidgetPreset : ActionWidgetPreset
 {
     private static CameraDirector? Director => CameraDirector.Local is { IsDestroyed: false } director ? director : null;
 
-    protected override string Title => Director is { Active: true } ? "Camera on" : "Camera";
+    protected override string Title => (Director is { Active: true } ? WidgetLocale.CameraOn : WidgetLocale.Camera).Resolve();
     protected override string? Icon => "camera";
     protected override color IconTint => DashTheme.IconBlue;
 
@@ -21,15 +19,15 @@ public sealed class CameraWidgetPreset : ActionWidgetPreset
     {
         get
         {
-            // The checks are about putting a camera in; taking one away is always allowed.
+            // checks only gate spawning a camera, removing one is always allowed
             if (Director is { Active: true })
                 return null;
             var world = FocusedWorld;
             if (world?.RootSlot == null)
-                return "No world";
+                return WidgetLocale.NoWorld.Resolve();
             if (!world.AllowsItemSpawning
                 || world.DataModelPermissions?.AllowsDomain(world.LocalUser, DataModelPermissionDomain.Spawn) == false)
-                return "Spawning off here";
+                return WidgetLocale.SpawningOff.Resolve();
             return null;
         }
     }

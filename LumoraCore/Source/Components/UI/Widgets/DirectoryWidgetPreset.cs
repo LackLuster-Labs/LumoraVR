@@ -12,18 +12,9 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// Who is online, at a glance: how many clients are running on the services this client talks to, on the title
-// row, and under it one icon per kind of machine with how many are on it. The numbers are the services' own,
-// brought back by this client's presence report (OnlinePresence). Services that keep no count say so, and
-// unreachable ones read Offline, and either way the card is one quiet line.
-//
-// The card owns its own footprint: it writes GridY/GridHeight on its Widget and keeps its BOTTOM edge where it
-// is, so going quiet takes rows off the top rather than leaving a hole above it. Polled once a second, same
-// as before: the counts behind it move on a backend poll, not per frame. -xlinka
 [ComponentCategory("Hidden")]
 public sealed class DirectoryWidgetPreset : HomeWidgetPreset
 {
-    // The two heights the card wants, in canvas units; the rows they take come from the grid it is on.
     private const float CollapsedHeight = 36f;
     private const float ExpandedHeight = 62f;
 
@@ -34,7 +25,7 @@ public sealed class DirectoryWidgetPreset : HomeWidgetPreset
     private const float Glyph = 16f;
     private const float ChipWidth = 56f;
 
-    // Counts are indexed by the Platform enum, so the icons come out in its order without a lookup table.
+    // counts are indexed by the Platform enum, Icons is in the same order so no lookup table
     private const int PlatformCount = 4;
     private static readonly string[] Icons = { "panes", "prompt", "phone", "more" };
 
@@ -53,11 +44,10 @@ public sealed class DirectoryWidgetPreset : HomeWidgetPreset
     private Text? _total;
     private Slot? _platforms;
 
-    // Null until the first poll applies one, so the card always writes its own footprint once instead of
-    // trusting whatever the grid placed it at.
+    // null until the first poll, so the card writes its own footprint once instead of trusting where the grid put it
     private bool? _expanded;
 
-    // What the card shows, for checks: the count on the title row, or -1 while it says Offline.
+    // title row count, -1 while Offline
     public int Shown { get; private set; } = -1;
     public int ShownOn(Platform platform)
     {
@@ -74,14 +64,15 @@ public sealed class DirectoryWidgetPreset : HomeWidgetPreset
 
     protected override void Build(Widget widget, Slot root)
     {
-        // The title row is the only thing both shapes share, so it moves rather than being built twice:
-        // pinned under the top edge while the card is open, centred in the card once it goes quiet.
+        // title row is shared by both shapes so it moves instead of being built twice, pinned under the top edge
+        // when open and centred when collapsed
         var title = SettingsUI.Child(root, "Title", new float2(0f, 1f), new float2(1f, 1f),
             new float2(Pad, -(TitleTop + RowHeight)), new float2(-Pad, -TitleTop));
         _titleRect = SettingsUI.Rect(title);
-        _title = Label(title, "Text", "Users online", DashTheme.FontBody, DashTheme.Text,
+        _title = Label(title, "Text", string.Empty, DashTheme.FontBody, DashTheme.Text,
             TextHorizontalAlignment.Left, float2.Zero, new float2(1f, 1f),
             float2.Zero, new float2(-TotalWidth, 0f), SemiboldFont);
+        LocaleTextRegistry.Bind(_title, WidgetLocale.UsersOnline);
         _total = Label(title, "Total", string.Empty, DashTheme.FontBody, DashTheme.Text,
             TextHorizontalAlignment.Right, new float2(1f, 0f), new float2(1f, 1f),
             new float2(-TotalWidth, 0f), float2.Zero, BoldFont);
@@ -118,7 +109,7 @@ public sealed class DirectoryWidgetPreset : HomeWidgetPreset
         if (_total == null || _total.IsDestroyed)
             return;
 
-        // Still wakes the session browser: the dash's other cards and the world links read its listing.
+        // still start the session browser, the other dash cards and the world links read its listing
         Browser();
 
         var counts = OnlinePresence.Counts;
@@ -142,8 +133,8 @@ public sealed class DirectoryWidgetPreset : HomeWidgetPreset
             string quiet = OnlinePresence.State switch
             {
                 OnlinePresenceState.Waiting => string.Empty,
-                OnlinePresenceState.NoCount => "No count",
-                _ => "Offline",
+                OnlinePresenceState.NoCount => WidgetLocale.NoCount.Resolve(),
+                _ => WidgetLocale.Offline.Resolve(),
             };
             changed = SetLine(_total, quiet, DashTheme.TextMuted);
         }
@@ -161,7 +152,6 @@ public sealed class DirectoryWidgetPreset : HomeWidgetPreset
             Repaint();
     }
 
-    // One icon per platform somebody is on, left to right in enum order, none for a platform nobody is on.
     private bool LayChips()
     {
         bool changed = false;
@@ -208,14 +198,12 @@ public sealed class DirectoryWidgetPreset : HomeWidgetPreset
         return changed;
     }
 
-    // Collapsed is one line, expanded two, and the bottom edge does not move: the card takes its rows off the
-    // top, so the row it was anchored to stays the row it is anchored to. A grid too short to hold the open
-    // card keeps the footprint it placed us at and only the content switches. -xlinka
+    // collapsed = one line, expanded = two. the bottom edge stays put, rows come off the top so the anchor row
+    // doesn't change. a grid too short for the open card keeps its footprint and only the content switches -xlinka
     private void ApplyFootprint(bool expanded)
     {
-        // The layout switch is latched, the footprint write is not: the first poll can run before the
-        // Widget exists, and a latch taken then would skip the write for good. The grid writes below
-        // are equality-gated, so asking every poll costs nothing. -xlinka
+        // layout switch latched, footprint write not, first poll can run before the Widget even exists
+        // grid writes are equality-gated so every poll costs nothing -xlinka
         bool switched = _expanded != expanded;
         _expanded = expanded;
 
@@ -251,8 +239,7 @@ public sealed class DirectoryWidgetPreset : HomeWidgetPreset
         _ => DashTheme.TextMuted,
     };
 
-    // Same browser the world browser lists from: on the userspace root, attached on first use, and
-    // StartScanning is idempotent.
+    // same SessionBrowser the world browser uses, on the userspace root, attached on first use. StartScanning is idempotent
     private static SessionBrowser? Browser()
     {
         var root = Engine.Current?.WorldManager?.UserspaceWorld?.RootSlot;

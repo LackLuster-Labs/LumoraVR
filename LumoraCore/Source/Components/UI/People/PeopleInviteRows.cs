@@ -8,11 +8,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// An invite in a chat: the world's picture across the top with its name on it and who may come, then who sent
-// it and who hosts, how full it is, and Join beside Copy link. The host's name opens their profile. Once the
-// session ends, or the invite runs out, the picture dims, the line under it says which, and Join stands down;
-// the card stays where it was in the chat. Leans like any message, ours right in the accent. Held anywhere off
-// its pills, or through its "...", it asks what to do with it like the others. -xlinka
 internal sealed class PeopleInviteTemplate : ListingRowTemplate
 {
     private const float Inset = 6f;
@@ -45,7 +40,7 @@ internal sealed class PeopleInviteTemplate : ListingRowTemplate
         var card = SettingsUI.Child(row, "Card", float2.Zero, new float2(0f, 1f), new float2(Inset, 0f),
             new float2(Inset + PeopleMetrics.InviteCardWidth, 0f));
         var panel = SettingsUI.Panel(card, PeopleChatPaint.Theirs, DashTheme.Outline, DashTheme.RadiusCard);
-        // under everything pressable on the card, which is built after it; this one only holds
+        // under everything pressable on the card which is built after it, this one only holds
         var hold = card.AttachComponent<Button>();
         hold.ActOnRelease.Value = true;
 

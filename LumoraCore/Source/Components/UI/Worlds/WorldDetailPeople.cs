@@ -2,14 +2,15 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Collections.Generic;
 using System.Text;
 using Helio.UI;
 using Helio.UI.Layout;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI.Worlds;
 
-// Only open worlds expose a roster. Discovery announces counts and hosts, not individual users.
 internal sealed class WorldDetailPeople
 {
     public readonly Slot Root;
@@ -30,7 +31,7 @@ internal sealed class WorldDetailPeople
         var title = Root.AddSlot("Heading");
         title.AttachComponent<RectTransform>();
         BrowserParts.Height(title, 26f);
-        _heading = parts.Label(title, "People here", DashTheme.FontHeading, DashTheme.Text, BrowserParts.Weight.Semibold);
+        _heading = parts.Label(title, string.Empty, DashTheme.FontHeading, DashTheme.Text, BrowserParts.Weight.Semibold);
         _rows = Root.AddSlot("Users");
         _rows.AttachComponent<RectTransform>();
         var wrap = _rows.AttachComponent<WrapLayout>();
@@ -53,7 +54,7 @@ internal sealed class WorldDetailPeople
             signature.Append(user.ReferenceID).Append('|').Append(SessionPermissionsPanel.DisplayName(user))
                 .Append('|').Append(user.AccountId.Value).Append('|').Append(Status(world, user)).Append('\n');
         }
-        BrowserParts.SetText(_heading, $"People here · {count}");
+        BrowserParts.SetText(_heading, Heading(count).Resolve());
         string key = signature.ToString();
         if (key == _signature && _rows.Children.Count > 0) return;
         _signature = key;
@@ -78,7 +79,52 @@ internal sealed class WorldDetailPeople
             var empty = _rows.AddSlot("Empty");
             empty.AttachComponent<RectTransform>();
             BrowserParts.Size(empty, 300f, 32f);
-            _parts.Label(empty, "No users in this world.", DashTheme.FontBody, DashTheme.TextDim, BrowserParts.Weight.Regular);
+            _parts.Label(empty, Nobody.Resolve(), DashTheme.FontBody, DashTheme.TextDim, BrowserParts.Weight.Regular);
+        }
+    }
+
+    private static LocaleText MoreNames(int count) => "Worlds.Detail.PeopleMore".AsLocale("and {0} more", count);
+
+    private static LocaleText Heading(int count) => "Worlds.Detail.People".AsLocale("People here · {0}", count);
+
+    private static readonly LocaleText Nobody = "Worlds.Detail.People.Empty".AsLocale("No users in this world.");
+
+    private static LocaleText StatusLine(string role, string device, string capture, string away)
+        => "Worlds.Detail.People.Status".AsLocale(
+            "{0, select, youhost {You · Host} you {You} host {Host} other {Guest}} · {1, select, vr {VR} other {Desktop}}{2, select, live { · Live} recording { · Recording} other {}}{3, select, away { · Away} other {}}",
+            role, device, capture, away);
+
+    public void ApplyListed(IReadOnlyList<string> names, int total)
+    {
+        bool show = names.Count > 0;
+        BrowserParts.SetActive(Root, show);
+        if (!show)
+        {
+            _signature = string.Empty;
+            return;
+        }
+        int count = System.Math.Max(total, names.Count);
+        BrowserParts.SetText(_heading, Heading(count).Resolve());
+        string key = "listed|" + count + "|" + string.Join("\n", names);
+        if (key == _signature && _rows.Children.Count > 0)
+            return;
+        _signature = key;
+        _rows.DestroyChildren();
+        foreach (var name in names)
+        {
+            var row = _rows.AddSlot("Name");
+            row.AttachComponent<RectTransform>();
+            BrowserParts.Size(row, 168f, 34f);
+            BrowserParts.Panel(row, DashTheme.Surface, DashTheme.RadiusControl);
+            _parts.Label(row, name, DashTheme.FontSmall, DashTheme.Text, BrowserParts.Weight.Semibold, TextHorizontalAlignment.Left, 12f, 12f);
+        }
+        if (count > names.Count)
+        {
+            var more = _rows.AddSlot("More");
+            more.AttachComponent<RectTransform>();
+            BrowserParts.Size(more, 168f, 34f);
+            _parts.Label(more, MoreNames(count - names.Count).Resolve(), DashTheme.FontSmall, DashTheme.TextDim, BrowserParts.Weight.Regular,
+                TextHorizontalAlignment.Left, 12f, 12f);
         }
     }
 
@@ -86,17 +132,16 @@ internal sealed class WorldDetailPeople
     {
         var permissions = world.DataModelPermissions;
         bool host = permissions != null && ReferenceEquals(permissions.GetRole(user), permissions.HostRole);
-        string role = ReferenceEquals(user, world.LocalUser) ? host ? "You · Host" : "You" : host ? "Host" : "Guest";
-        string device = user.VRActive.Value ? "VR" : "Desktop";
-        return role + " · " + device + Capture(user) + (user.PresentInWorld.Value ? string.Empty : " · Away");
+        string role = ReferenceEquals(user, world.LocalUser) ? host ? "youhost" : "you" : host ? "host" : "guest";
+        string device = user.VRActive.Value ? "vr" : "desktop";
+        return StatusLine(role, device, Capture(user), user.PresentInWorld.Value ? "here" : "away").Resolve();
     }
 
-    // The same strongest-first reading as the mark over their name.
     private static string Capture(User user) => user.Capture.Value switch
     {
-        _ when user.IsLive.Value => " · Live",
-        Lumora.Core.Photos.CaptureState.Streaming => " · Live",
-        Lumora.Core.Photos.CaptureState.Recording => " · Recording",
-        _ => string.Empty,
+        _ when user.IsLive.Value => "live",
+        Lumora.Core.Photos.CaptureState.Streaming => "live",
+        Lumora.Core.Photos.CaptureState.Recording => "recording",
+        _ => "none",
     };
 }

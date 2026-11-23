@@ -3,25 +3,23 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using Helio.UI;
 using Helio.UI.Listing;
 using Lumora.Core.Assets;
+using Lumora.Core.Files;
+using Lumora.Core.Input;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// The account's own way through: making one, the optional second lock, and confirming the email, as one window that
-// walks from page to page; plus the card's row for an email still to confirm or a lock still to set, and the one
-// notice a sign in owes an account whose email holds things back. The window hangs off the dashboard slot beside the
-// sign-in dialog and takes the keys the same way, so the desktop keyboard and the VR keyboard both type into it.
-// Every page is built fresh when it opens: nothing typed lives longer than the page that asked for it, the passwords
-// least of all. -xlinka
 public sealed partial class AccountWidgetPreset
 {
     private const float CreateLinkWidth = 190f;
@@ -39,7 +37,7 @@ public sealed partial class AccountWidgetPreset
 
     private static readonly Regex NamePattern = new(@"^[a-zA-Z0-9\s_-]+$", RegexOptions.Compiled);
 
-    private enum FlowPage { None, Register, TwoFactorOffer, TwoFactorSetup, RecoveryCodes, VerifyEmail, Verified }
+    private enum FlowPage { None, Register, TwoFactorOffer, TwoFactorAgain, TwoFactorSetup, RecoveryCodes, VerifyEmail, Verified }
 
     private Pill? _createPill;
     private Slot? _accountRow;
@@ -68,16 +66,26 @@ public sealed partial class AccountWidgetPreset
     private string _newPassword = string.Empty;
     private string _newConfirm = string.Empty;
     private string _totp = string.Empty;
+    private string _currentPassword = string.Empty;
+    private string _replaceCode = string.Empty;
+    // recovery codes left on the account, -1 = unknown
+    private int _codesLeft = -1;
+    private const int CodesLowAt = 2;
+    // signed in with a recovery code, so the server allows a new setup with no further code
+    private bool _recoveredSignIn;
+    private bool _replacing;
+    private bool _startedWithNoCode;
     private readonly Dictionary<Focus, string> _flowErrors = new();
     private readonly Dictionary<Focus, (Field Field, Text Hint, LocaleText HintText)> _flowFields = new();
     private TwoFactorSetup? _setup;
     private Pill? _flowSend;
     private Text? _waitingDots;
+    private Text? _codesHint;
     private int _dots;
 
     public bool FlowOpen => _flowOpen;
 
-    // Any card's window being up, so no other copy of the card puts the notice over it.
+    // open flow windows across all card copies, so no other copy puts the notice over one
     private static int _flowsShowing;
 
     // CARD ROW
@@ -90,7 +98,7 @@ public sealed partial class AccountWidgetPreset
         _checkPill = AttachPill(SettingsUI.Child(_accountRow, "Check", new float2(0.36f, 0f), new float2(0.68f, 1f), new float2(3f, 0f), new float2(-3f, 0f)),
             AccountEmailLocale.Check.Resolve(), 13f, CheckFromCard);
         _lockPill = AttachPill(SettingsUI.Child(_accountRow, "TwoFactor", new float2(0.68f, 0f), float2.One, new float2(3f, 0f), float2.Zero),
-            AccountFlowLocale.TwoFactorPill.Resolve(), 13f, () => OpenFlow(FlowPage.TwoFactorOffer));
+            AccountFlowLocale.TwoFactorPill.Resolve(), 13f, () => OpenFlow(_twoFactorOn ? FlowPage.TwoFactorAgain : FlowPage.TwoFactorOffer));
         SetActive(_accountRow, false);
     }
 
@@ -98,7 +106,7 @@ public sealed partial class AccountWidgetPreset
     {
         if (_accountRow == null || _accountRow.IsDestroyed)
             return;
-        float top = AccountRowTop + (HasGroupStorage ? GroupRowsHeight : 0f);
+        float top = AccountRowTop + GiftShift + (HasGroupStorage ? GroupRowsHeight : 0f);
         SettingsUI.SetOffsets(SettingsUI.Rect(_accountRow), new float2(Pad, -(top + 32f)), new float2(-Pad, -top));
     }
 
@@ -113,7 +121,6 @@ public sealed partial class AccountWidgetPreset
             RefreshFlowSend();
     });
 
-    // The state line, the badge and the row, from whatever is known of the account now.
     private void ApplyEmailState()
     {
         bool signedIn = SignedIn;
@@ -121,20 +128,20 @@ public sealed partial class AccountWidgetPreset
         bool verified = EmailVerifiedNow;
         if (_accountState != null && !_accountState.IsDestroyed)
         {
-            ListingStyle.SetText(_accountState, !known ? "Signed in"
+            ListingStyle.SetText(_accountState, !known ? AccountCardLocale.SignedIn.Resolve()
                 : verified ? AccountEmailLocale.Verified.Resolve() : AccountEmailLocale.NotVerified.Resolve());
             ListingStyle.SetTextColor(_accountState, known && !verified ? DashTheme.Warning : DashTheme.TextDim);
         }
         SetActive(_verified, known && verified);
 
         bool needsEmail = known && !verified;
-        bool needsLock = known && !_twoFactorOn && ProfileName.Length > 0;
+        bool needsLock = known && ProfileName.Length > 0;
         SetActive(_sendPill?.Slot, needsEmail);
         SetActive(_checkPill?.Slot, needsEmail);
         SetActive(_lockPill?.Slot, needsLock);
         if (_lockPill != null && !_lockPill.Slot.IsDestroyed)
         {
-            // Alone on the row it takes the row's left end rather than its last third.
+            // alone on the row it takes the left end, not the last third
             SettingsUI.SetAnchors(SettingsUI.Rect(_lockPill.Slot), needsEmail ? new float2(0.68f, 0f) : float2.Zero,
                 needsEmail ? float2.One : new float2(0.36f, 1f));
             SettingsUI.SetOffsets(SettingsUI.Rect(_lockPill.Slot), needsEmail ? new float2(3f, 0f) : float2.Zero,
@@ -171,7 +178,7 @@ public sealed partial class AccountWidgetPreset
             TickCooldown();
     }
 
-    // The wait on a resend counts down on the buttons, a second at a time, while there is one.
+    // resend cooldown counts down on the buttons once a second
     private void TickCooldown()
     {
         if (_cooldownTicking || World == null)
@@ -223,10 +230,7 @@ public sealed partial class AccountWidgetPreset
     }
 
     // NOTICE
-    //
-    // Once per account a run, right after a sign in finds something held: the dashboard's own modal, with the way to
-    // the mail. Dismissed, it is gone for the run. The account window making an account says the same thing on its own
-    // page, so a notice due then is taken and dropped. -xlinka
+    // a notice due during account creation is consumed, that page shows the same thing -xlinka
     private void PollEmailNotice()
     {
         if (!OnDashboard || !AccountEmail.TakeNotice())
@@ -266,8 +270,7 @@ public sealed partial class AccountWidgetPreset
         back.OffsetMax.Value = float2.Zero;
         _flowBackdrop.OrderOffset.Value = 9000L;
         _flowBackdrop.AttachComponent<GraphicChunkRoot>().OverlayLevel = 1;
-        // A click outside the window does nothing here: half a sign-up lost to a stray click is worse than one more
-        // press on Later or Not now.
+        // outside click does nothing, losing half a sign-up to a stray click is worse
         _flowBackdrop.AttachComponent<Button>();
         _flowBackdrop.AttachComponent<Image>().Tint.Value = ScrimFill;
         _flowBackdrop.ActiveSelf.Value = false;
@@ -301,7 +304,7 @@ public sealed partial class AccountWidgetPreset
         if (page != FlowPage.Register && !SignedIn)
             return;
         CloseSignInDialog();
-        // The window's keys come through the Home screen, and only the screen in front gets keys.
+        // keys reach the window through the Home screen, and only the front screen gets keys
         HomeHost?.MakeRoomForAccount();
         if (!_flowOpen)
             _flowsShowing++;
@@ -336,6 +339,8 @@ public sealed partial class AccountWidgetPreset
         _newPassword = string.Empty;
         _newConfirm = string.Empty;
         _totp = string.Empty;
+        _currentPassword = string.Empty;
+        _replaceCode = string.Empty;
         _flowErrors.Clear();
     }
 
@@ -347,15 +352,23 @@ public sealed partial class AccountWidgetPreset
         _page = page;
         _flowBusy = false;
         _flowFields.Clear();
+        // asked for on these two pages and gone the moment they are left
+        if (page is not (FlowPage.TwoFactorOffer or FlowPage.TwoFactorAgain))
+        {
+            _currentPassword = string.Empty;
+            _replaceCode = string.Empty;
+        }
         _flowStatus = null;
         _flowSend = null;
         _waitingDots = null;
+        _codesHint = null;
         _flowContent?.Destroy();
         _flowContent = SettingsUI.Fill(_flowPanel, "Page");
         float height = page switch
         {
             FlowPage.Register => BuildRegisterPage(_flowContent),
             FlowPage.TwoFactorOffer => BuildOfferPage(_flowContent),
+            FlowPage.TwoFactorAgain => BuildAgainPage(_flowContent),
             FlowPage.TwoFactorSetup => BuildSetupPage(_flowContent),
             FlowPage.RecoveryCodes => BuildCodesPage(_flowContent),
             FlowPage.VerifyEmail => BuildVerifyPage(_flowContent),
@@ -366,6 +379,7 @@ public sealed partial class AccountWidgetPreset
         _focus = page switch
         {
             FlowPage.Register => Focus.NewName,
+            FlowPage.TwoFactorOffer or FlowPage.TwoFactorAgain => _currentPassword.Length == 0 ? Focus.CurrentPassword : Focus.None,
             FlowPage.TwoFactorSetup => Focus.Totp,
             _ => Focus.None,
         };
@@ -373,7 +387,7 @@ public sealed partial class AccountWidgetPreset
         Repaint();
     }
 
-    // The next page once the account exists: the lock while it is off, then the email while it waits, then done.
+    // page after the account exists, 2fa while its off, then email while unverified, then done
     private void ShowAfter(FlowPage done)
     {
         if (done is FlowPage.Register && !_twoFactorOn)
@@ -473,6 +487,8 @@ public sealed partial class AccountWidgetPreset
                 Focus.NewPassword => new string('•', _newPassword.Length),
                 Focus.NewConfirm => new string('•', _newConfirm.Length),
                 Focus.Totp => Spaced(_totp),
+                Focus.CurrentPassword => new string('•', _currentPassword.Length),
+                Focus.ReplaceCode => _replaceCode,
                 _ => string.Empty,
             };
             Paint(parts.Field, focus, value, string.Empty);
@@ -502,6 +518,25 @@ public sealed partial class AccountWidgetPreset
         _ => null,
     };
 
+    private KeyboardField FlowKeyboardField
+    {
+        get
+        {
+            var slot = _flowFields.TryGetValue(_focus, out var parts) ? parts.Field.Slot : null;
+            return _focus switch
+            {
+                Focus.NewName => new KeyboardField((int)_focus, KeyboardFieldKind.Email, slot, _newName.Length, NameMax),
+                Focus.NewEmail => new KeyboardField((int)_focus, KeyboardFieldKind.Email, slot, _newEmail.Length, EmailMax),
+                Focus.NewPassword => new KeyboardField((int)_focus, KeyboardFieldKind.Password, slot, _newPassword.Length, PasswordMax),
+                Focus.NewConfirm => new KeyboardField((int)_focus, KeyboardFieldKind.Password, slot, _newConfirm.Length, PasswordMax),
+                Focus.Totp => new KeyboardField((int)_focus, KeyboardFieldKind.Digits, slot, _totp.Length, TotpLength),
+                Focus.CurrentPassword => new KeyboardField((int)_focus, KeyboardFieldKind.Password, slot, _currentPassword.Length, PasswordEntryMax),
+                Focus.ReplaceCode => new KeyboardField((int)_focus, KeyboardFieldKind.Password, slot, _replaceCode.Length, CodeMax),
+                _ => default,
+            };
+        }
+    }
+
     private bool FlowChar(char c)
     {
         if (_focus == Focus.None || char.IsControl(c) || _flowBusy)
@@ -511,7 +546,7 @@ public sealed partial class AccountWidgetPreset
             case Focus.NewName when _newName.Length < NameMax:
                 _newName += c;
                 break;
-            case Focus.NewEmail when _newEmail.Length < 254 && !char.IsWhiteSpace(c):
+            case Focus.NewEmail when _newEmail.Length < EmailMax && !char.IsWhiteSpace(c):
                 _newEmail += c;
                 break;
             case Focus.NewPassword when _newPassword.Length < PasswordMax:
@@ -520,8 +555,14 @@ public sealed partial class AccountWidgetPreset
             case Focus.NewConfirm when _newConfirm.Length < PasswordMax:
                 _newConfirm += c;
                 break;
-            case Focus.Totp when _totp.Length < 6 && c >= '0' && c <= '9':
+            case Focus.Totp when _totp.Length < TotpLength && c >= '0' && c <= '9':
                 _totp += c;
+                break;
+            case Focus.CurrentPassword when _currentPassword.Length < PasswordEntryMax:
+                _currentPassword += c;
+                break;
+            case Focus.ReplaceCode when _replaceCode.Length < CodeMax:
+                _replaceCode += c;
                 break;
         }
         _flowErrors.Remove(_focus);
@@ -551,13 +592,19 @@ public sealed partial class AccountWidgetPreset
             case Focus.Totp:
                 _totp = Chop(_totp);
                 break;
+            case Focus.CurrentPassword:
+                _currentPassword = Chop(_currentPassword);
+                break;
+            case Focus.ReplaceCode:
+                _replaceCode = Chop(_replaceCode);
+                break;
         }
         UpdateFlowFields();
         Repaint();
         return true;
     }
 
-    // Enter walks down the form and sends it from the last field.
+    // Enter moves down the form, submits from the last field
     private bool FlowEnter()
     {
         switch (_page)
@@ -567,6 +614,15 @@ public sealed partial class AccountWidgetPreset
                     SetFocus(_focus + 1);
                 else
                     SubmitRegister();
+                break;
+            case FlowPage.TwoFactorOffer:
+                StartTwoFactor();
+                break;
+            case FlowPage.TwoFactorAgain:
+                if (_focus == Focus.CurrentPassword)
+                    SetFocus(Focus.ReplaceCode);
+                else
+                    SubmitAgain();
                 break;
             case FlowPage.TwoFactorSetup:
                 ConfirmTwoFactor();
@@ -596,7 +652,7 @@ public sealed partial class AccountWidgetPreset
         return buttons + ActionHeight + 60f;
     }
 
-    // The same rules the account service holds a new account to, checked here first so a typo costs no round trip.
+    // same rules the account service checks, done here first so a typo costs no round trip
     private bool CheckRegister()
     {
         _flowErrors.Clear();
@@ -698,12 +754,13 @@ public sealed partial class AccountWidgetPreset
                 return;
             }
             ProfileName = name;
+            // the next page needs the password, cleared once that page is left
+            _currentPassword = password;
             ShowPage(FlowPage.TwoFactorOffer);
         });
     }
 
-    // The service's own words, put on the field they are about: a bad field from its form check comes keyed by name,
-    // anything else as one message that names the field it means.
+    // form check errors come keyed by field name, anything else is one message naming the field
     private void ShowRegisterRefusal(ApiResponse refusal)
     {
         _flowErrors.Clear();
@@ -790,23 +847,33 @@ public sealed partial class AccountWidgetPreset
         Label(page, "Lead", AccountFlowLocale.OfferLead.Resolve(), 18f, DashTheme.Text, TextHorizontalAlignment.Left,
             new float2(0f, 1f), new float2(1f, 1f), new float2(DialogPad + 78f, -106f), new float2(-DialogPad, -82f), SemiboldFont);
         FlowText(page, "Text", AccountFlowLocale.OfferText.Resolve(), 110f, 76f, 14f, DashTheme.TextDim, left: 78f);
-        FlowButton(page, "SetUp", AccountFlowLocale.SetUp.Resolve(), 0f, 202f, 230f, true, StartTwoFactor);
-        FlowButton(page, "Skip", AccountFlowLocale.NotNow.Resolve(), 230f + DashTheme.Gap + 4f, 202f, 150f, false,
+        FlowField(page, Focus.CurrentPassword, AccountFlowLocale.FieldCurrentPassword, AccountFlowLocale.FieldCurrentPasswordHint, 190f);
+        float buttons = 190f + FlowFieldBlock + 4f;
+        FlowButton(page, "SetUp", AccountFlowLocale.SetUp.Resolve(), 0f, buttons, 230f, true, StartTwoFactor);
+        FlowButton(page, "Skip", AccountFlowLocale.NotNow.Resolve(), 230f + DashTheme.Gap + 4f, buttons, 150f, false,
             () => ShowAfter(FlowPage.TwoFactorOffer));
-        FlowStatusAt(page, 256f);
-        return 306f;
+        FlowStatusAt(page, buttons + ActionHeight + 10f);
+        return buttons + ActionHeight + 60f;
     }
 
     private async void StartTwoFactor()
     {
         var client = Client;
-        if (_flowBusy || client == null)
+        if (_flowBusy || client == null || _page != FlowPage.TwoFactorOffer)
             return;
+        if (_currentPassword.Length == 0)
+        {
+            ShowFieldError(Focus.CurrentPassword, AccountFlowLocale.EnterPassword);
+            return;
+        }
         var world = World;
         int serial = _flowSerial;
+        string password = _currentPassword;
         _flowBusy = true;
+        _replacing = false;
+        _startedWithNoCode = false;
         SetFlowStatus(AccountFlowLocale.Starting, DashTheme.TextDim);
-        var setup = await client.Enable2FA();
+        var setup = await client.Enable2FA(password);
         OnUi(world, () =>
         {
             if (serial != _flowSerial)
@@ -821,15 +888,129 @@ public sealed partial class AccountWidgetPreset
             bool already = setup.Message?.Contains("already enabled", StringComparison.OrdinalIgnoreCase) == true;
             if (already)
                 _twoFactorOn = true;
-            SetFlowStatus(already ? AccountFlowLocale.TwoFactorAlreadyOn : AccountFlowLocale.TwoFactorFailed, DashTheme.Warning);
+            if (setup.Error == "wrong_password")
+            {
+                _currentPassword = string.Empty;
+                SetFlowStatus(LocaleText.Plain(string.Empty), DashTheme.TextDim);
+                ShowFieldError(Focus.CurrentPassword, AccountFlowLocale.WrongPassword);
+                return;
+            }
+            SetFlowStatus(already ? AccountFlowLocale.TwoFactorAlreadyOn
+                : setup.Status == HttpStatusCode.TooManyRequests ? AccountFlowLocale.TooManyTries : AccountFlowLocale.TwoFactorFailed, DashTheme.Warning);
         });
+    }
+
+    private void ShowFieldError(Focus focus, LocaleText error)
+    {
+        _flowErrors[focus] = error.Resolve();
+        _focus = focus;
+        UpdateFlowFields();
+        Repaint();
+    }
+
+    // setting up 2fa again needs the password plus a code the current setup accepts, then the same two pages as the first setup
+    private float BuildAgainPage(Slot page)
+    {
+        FlowTitle(page, AccountFlowLocale.AgainTitle.Resolve(), 24f);
+        FlowText(page, "Text", AccountFlowLocale.AgainText.Resolve(), 58f, 44f, 14f, DashTheme.TextDim);
+        if (_codesLeft >= 0)
+            FlowText(page, "CodesLeft", AccountFlowLocale.CodesLeft(_codesLeft).Resolve(), 104f, 20f, 14f, _codesLeft <= CodesLowAt ? DashTheme.Warning : DashTheme.TextDim);
+        FlowField(page, Focus.CurrentPassword, AccountFlowLocale.FieldCurrentPassword, AccountFlowLocale.FieldCurrentPasswordHint, 132f);
+        FlowField(page, Focus.ReplaceCode, AccountFlowLocale.FieldReplaceCode,
+            _recoveredSignIn ? AccountFlowLocale.FieldReplaceCodeEmptyOk : AccountFlowLocale.FieldReplaceCodeHint, 132f + FlowFieldBlock);
+        float buttons = 132f + FlowFieldBlock * 2f + 4f;
+        FlowButton(page, "Continue", AccountFlowLocale.Continue.Resolve(), 0f, buttons, 230f, true, SubmitAgain);
+        FlowButton(page, "Skip", AccountFlowLocale.NotNow.Resolve(), 230f + DashTheme.Gap + 4f, buttons, 150f, false, CloseFlow);
+        FlowStatusAt(page, buttons + ActionHeight + 10f);
+        return buttons + ActionHeight + 60f;
+    }
+
+    private async void SubmitAgain()
+    {
+        var client = Client;
+        if (_flowBusy || client == null || _page != FlowPage.TwoFactorAgain)
+            return;
+        if (_currentPassword.Length == 0)
+        {
+            ShowFieldError(Focus.CurrentPassword, AccountFlowLocale.EnterPassword);
+            return;
+        }
+        string code = _replaceCode.Trim();
+        if (code.Length == 0 && !_recoveredSignIn)
+        {
+            ShowFieldError(Focus.ReplaceCode, AccountFlowLocale.CodeNeeded);
+            return;
+        }
+        var world = World;
+        int serial = _flowSerial;
+        string password = _currentPassword;
+        _flowBusy = true;
+        _focus = Focus.None;
+        UpdateFlowFields();
+        SetFlowStatus(AccountFlowLocale.Starting, DashTheme.TextDim);
+        var setup = await client.Replace2FA(password, code.Length == 0 ? null : code);
+        OnUi(world, () =>
+        {
+            if (serial != _flowSerial)
+                return;
+            _flowBusy = false;
+            if (setup.Success && setup.Data != null && !string.IsNullOrEmpty(setup.Data.QrCode))
+            {
+                _setup = setup.Data;
+                _replacing = true;
+                _startedWithNoCode = code.Length == 0;
+                ShowPage(FlowPage.TwoFactorSetup);
+                return;
+            }
+            SetFlowStatus(LocaleText.Plain(string.Empty), DashTheme.TextDim);
+            switch (setup.Error)
+            {
+                case "wrong_password":
+                    _currentPassword = string.Empty;
+                    ShowFieldError(Focus.CurrentPassword, AccountFlowLocale.WrongPassword);
+                    return;
+                case "wrong_code":
+                    _replaceCode = string.Empty;
+                    ShowFieldError(Focus.ReplaceCode, AccountFlowLocale.WrongCodeAgain);
+                    return;
+                case "code_needed":
+                    _recoveredSignIn = false;
+                    ShowFieldError(Focus.ReplaceCode, AccountFlowLocale.CodeNeeded);
+                    return;
+                case "too_many_wrong_codes" when setup.RetryAfterSeconds > 0:
+                    SetFlowStatus(AccountFlowLocale.TooManyWrongCodes(setup.RetryAfterSeconds), DashTheme.Negative);
+                    return;
+                case "two_factor_unavailable":
+                    SetFlowStatus(AccountFlowLocale.UseRecoveryCode, DashTheme.Warning);
+                    return;
+            }
+            SetFlowStatus(setup.Status == HttpStatusCode.TooManyRequests ? AccountFlowLocale.TooManyTries : AccountFlowLocale.TwoFactorFailed, DashTheme.Warning);
+        });
+    }
+
+    private void AfterRecoverySignIn(int left)
+    {
+        _codesLeft = left;
+        _recoveredSignIn = true;
+        if (left <= 1)
+            OpenFlow(FlowPage.TwoFactorAgain);
+        else
+            ShowCodesLow();
+    }
+
+    private void ShowCodesLow()
+    {
+        if (_twoFactorOn && _codesLeft >= 0 && _codesLeft <= CodesLowAt)
+            SetStatus(AccountFlowLocale.CodesLow(_codesLeft).Resolve(), DashTheme.Warning);
+        else
+            SetStatus(string.Empty, DashTheme.TextMuted);
     }
 
     private float BuildSetupPage(Slot page)
     {
         var setup = _setup;
         FlowTitle(page, AccountFlowLocale.ScanTitle.Resolve(), 24f, size: 20f);
-        // White card behind the code: phone cameras read black on white, whatever the dash's own colours are.
+        // white card behind the QR, phone cameras want black on white whatever the theme colours are
         var card = SettingsUI.Child(page, "Qr", new float2(0f, 1f), new float2(0f, 1f), new float2(DialogPad, -(70f + QrSize)), new float2(DialogPad + QrSize, -70f));
         SettingsUI.Panel(card, color.White, color.Transparent, 10f);
         var code = SettingsUI.Child(card, "Code", float2.Zero, float2.One, new float2(6f, 6f), new float2(-6f, -6f));
@@ -837,7 +1018,7 @@ public sealed partial class AccountWidgetPreset
         var image = code.AttachComponent<Image>();
         image.Texture.Target = texture;
         image.Tint.Value = color.White;
-        // A frame later, once the image is listening for the texture.
+        // wait a frame so the image is listening for the texture
         if (setup != null)
             World?.RunInUpdates(1, () =>
             {
@@ -865,13 +1046,14 @@ public sealed partial class AccountWidgetPreset
         var key = FlowText(page, "Key", Grouped(setup?.Secret ?? string.Empty), 94f, 60f, 17f, DashTheme.Text, left: left);
         key.Font.Target = MonoFont!;
         FlowField(page, Focus.Totp, AccountFlowLocale.CodeLabel, LocaleText.Plain(string.Empty), 160f, left: left);
-        FlowButton(page, "TurnOn", AccountFlowLocale.TurnOn.Resolve(), left, 254f, FlowWidth - DialogPad * 2f - left, true, ConfirmTwoFactor);
+        FlowButton(page, "TurnOn", (_replacing ? AccountFlowLocale.SwitchToNew : AccountFlowLocale.TurnOn).Resolve(), left, 254f, FlowWidth - DialogPad * 2f - left, true, ConfirmTwoFactor);
         FlowStatusAt(page, 70f + QrSize + 14f, 36f);
+        if (_replacing)
+            SetFlowStatus(_startedWithNoCode ? AccountFlowLocale.StayOnPage : AccountFlowLocale.OldStillWorks, _startedWithNoCode ? DashTheme.Warning : DashTheme.TextDim);
         FlowButton(page, "Skip", AccountFlowLocale.NotNow.Resolve(), 0f, 70f + QrSize + 56f, 150f, false, () => ShowAfter(FlowPage.TwoFactorSetup));
         return 70f + QrSize + 56f + ActionHeight + DialogPad;
     }
 
-    // "JBSW Y3DP EHPK ...": four at a time is how a key gets typed in without losing the place.
     private static string Grouped(string secret)
     {
         var grouped = new StringBuilder(secret.Length + secret.Length / 4);
@@ -911,13 +1093,25 @@ public sealed partial class AccountWidgetPreset
             {
                 _twoFactorOn = true;
                 _totp = string.Empty;
+                _codesLeft = _setup?.RecoveryCodes?.Count ?? -1;
+                _replacing = false;
+                _startedWithNoCode = false;
+                _recoveredSignIn = false;
                 ShowPage(FlowPage.RecoveryCodes);
                 ApplyEmailState();
+                ShowCodesLow();
                 return;
             }
             _totp = string.Empty;
+            if (answer.Error == "setup_gone")
+            {
+                ShowPage(_replacing ? FlowPage.TwoFactorAgain : FlowPage.TwoFactorOffer);
+                SetFlowStatus(AccountFlowLocale.SetupGone, DashTheme.Warning);
+                return;
+            }
             _focus = Focus.Totp;
-            _flowErrors[Focus.Totp] = (answer.Status == HttpStatusCode.BadRequest ? AccountFlowLocale.WrongCode : AccountFlowLocale.TwoFactorFailed).Resolve();
+            _flowErrors[Focus.Totp] = (answer.Status == HttpStatusCode.BadRequest ? AccountFlowLocale.WrongCode
+                : answer.Status == HttpStatusCode.TooManyRequests ? AccountFlowLocale.TooManyTries : AccountFlowLocale.TwoFactorFailed).Resolve();
             SetFlowStatus(LocaleText.Plain(string.Empty), DashTheme.TextDim);
             UpdateFlowFields();
             Repaint();
@@ -943,8 +1137,114 @@ public sealed partial class AccountWidgetPreset
             var text = SettingsUI.FillLabel(cell, "Text", MonoFont, 18f, DashTheme.Text, TextHorizontalAlignment.Left);
             text.Content.Value = codes[i];
         }
-        FlowButton(page, "Saved", AccountFlowLocale.SavedThem.Resolve(), 0f, 296f, 200f, true, () => ShowAfter(FlowPage.RecoveryCodes));
-        return 296f + ActionHeight + DialogPad;
+        const float row = 296f;
+        float half = (FlowWidth - DialogPad * 2f - DashTheme.Gap - 4f) * 0.5f;
+        FlowButton(page, "CopyCodes", AccountFlowLocale.CopyCodes.Resolve(), 0f, row, half, false, CopyCodes);
+        if (CodesFileDialogs != null)
+            FlowButton(page, "SaveCodes", AccountFlowLocale.SaveCodes.Resolve(), half + DashTheme.Gap + 4f, row, half, false, SaveCodesFile);
+        float done = row + ActionHeight + 12f;
+        FlowButton(page, "Saved", AccountFlowLocale.SavedThem.Resolve(), 0f, done, 200f, true, () => ShowAfter(FlowPage.RecoveryCodes));
+        float note = done + ActionHeight + 10f;
+        FlowStatusAt(page, note, 20f);
+        _codesHint = FlowText(page, "Hint", string.Empty, note + 20f, 52f, DashTheme.FontSmall, DashTheme.TextMuted);
+        return note + 88f;
+    }
+
+    // clipboard never gets wiped after, clearing someones clipboard while theyre halfway through pasting into a
+    // password manager is worse than leaving it -xlinka
+    private void CopyCodes()
+    {
+        var codes = _setup?.RecoveryCodes;
+        if (_page != FlowPage.RecoveryCodes || codes == null || codes.Count == 0)
+            return;
+        var clipboard = Engine.Current?.InputInterface?.ClipboardText;
+        if (clipboard == null)
+        {
+            ShowCodesNote(AccountFlowLocale.CodesCopyFailed, DashTheme.Warning, LocaleText.Plain(string.Empty));
+            return;
+        }
+        clipboard.SetText(string.Join("\n", codes));
+        ShowCodesNote(AccountFlowLocale.CodesCopied, DashTheme.Positive, AccountFlowLocale.CodesCopiedHint);
+    }
+
+    private void ShowCodesNote(LocaleText status, in color tint, LocaleText hint)
+    {
+        SetFlowStatus(status, tint);
+        if (_codesHint != null && !_codesHint.IsDestroyed)
+            ListingStyle.SetText(_codesHint, hint.Resolve());
+        Repaint();
+    }
+
+    // the system save window opens on the monitor so in a headset its bloody useless, no button beats one that opens
+    // something you cant see -xlinka
+    private static IFileDialogs? CodesFileDialogs
+    {
+        get
+        {
+            var input = Engine.Current?.InputInterface;
+            return input == null || input.IsVRActive ? null : input.FileDialogs;
+        }
+    }
+
+    private const string CodesFileExtension = ".txt";
+
+    private void SaveCodesFile()
+    {
+        var codes = _setup?.RecoveryCodes;
+        var dialogs = CodesFileDialogs;
+        if (_page != FlowPage.RecoveryCodes || codes == null || codes.Count == 0 || dialogs == null)
+            return;
+        var world = World;
+        int serial = _flowSerial;
+        string text = CodesFileText(codes);
+        bool opened = dialogs.PickSave(AccountFlowLocale.CodesSaveTitle.Resolve(), StoredFiles.DefaultFolder,
+            AccountFlowLocale.CodesFileName.Resolve() + CodesFileExtension, "*" + CodesFileExtension + ";" + AccountFlowLocale.CodesFileKind.Resolve(),
+            picked =>
+            {
+                if (string.IsNullOrEmpty(picked))
+                    return;
+                string target = Path.HasExtension(picked) ? picked : picked + CodesFileExtension;
+                // off the update thread, the picked folder can be a usb stick or a share that takes its sweet time -xlinka
+                _ = Task.Run(() =>
+                {
+                    string? problem = WriteCodesFile(target, text);
+                    OnUi(world, () =>
+                    {
+                        if (serial != _flowSerial)
+                            return;
+                        if (problem == null)
+                            ShowCodesNote(AccountFlowLocale.CodesSaved, DashTheme.Positive, AccountFlowLocale.CodesSavedHint(target));
+                        else
+                            ShowCodesNote(AccountFlowLocale.CodesSaveFailed, DashTheme.Warning, LocaleText.Plain(problem));
+                    });
+                });
+            });
+        if (!opened)
+            ShowCodesNote(AccountFlowLocale.CodesNoDialog, DashTheme.Warning, LocaleText.Plain(string.Empty));
+    }
+
+    private string CodesFileText(List<string> codes)
+    {
+        var text = new StringBuilder();
+        text.Append((ProfileName.Length > 0 ? AccountFlowLocale.CodesFileHeader(ProfileName) : AccountFlowLocale.CodesFileHeaderNoName).Resolve());
+        text.Append(Environment.NewLine).Append(Environment.NewLine);
+        foreach (var code in codes)
+            text.Append(code).Append(Environment.NewLine);
+        return text.ToString();
+    }
+
+    private static string? WriteCodesFile(string path, string text)
+    {
+        try
+        {
+            File.WriteAllText(path, text);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException
+            or System.Security.SecurityException)
+        {
+            return ex.Message;
+        }
     }
 
     // EMAIL
@@ -967,8 +1267,8 @@ public sealed partial class AccountWidgetPreset
         return 230f + ActionHeight + DialogPad + 8f;
     }
 
-    // While the page is up the account is read every few seconds, so the click on the link in the mail shows here on
-    // its own. The dots under the address are the sign that it is still looking.
+    // polls the account every few seconds while the page is up, so the mail link click shows here. the dots under the
+    // address mean it's still polling
     private void PollVerify(int serial)
     {
         World?.RunInSeconds(VerifyPollSeconds, () =>
@@ -1044,7 +1344,6 @@ public sealed partial class AccountWidgetPreset
         });
     }
 
-    // The click that lands: a green seal that grows into place, the words, and what it opened up.
     private float BuildVerifiedPage(Slot page)
     {
         const float badge = 112f;

@@ -12,8 +12,6 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// The rows of the report form: cards like the profile editor's, the question on top and the answer under it.
-
 internal static class ReportMetrics
 {
     public const float StripTop = PeopleFormRow.LabelTop + PeopleFormRow.LabelHeight + 6f;
@@ -53,7 +51,7 @@ internal sealed class ReportCategoriesItem : ListingItem
     public float Height => ReportMetrics.StripTop + Lines * PeopleMetrics.ActionHeight + System.Math.Max(0, Lines - 1) * SettingsMetrics.SegmentGap
         + 8f + ReportMetrics.HintHeight + 8f;
 
-    // As many to a line as fit the width, each wide enough for the longest of the words.
+    // as many per line as fit, each wide enough for the longest word
     public static int ColumnsFor(float width)
         => System.Math.Clamp((int)((width - 2f * SettingsMetrics.RowInset + SettingsMetrics.SegmentGap)
             / (ReportMetrics.ChipMinWidth + SettingsMetrics.SegmentGap)), 1, ReportMetrics.MaxColumns);
@@ -98,7 +96,6 @@ internal sealed class ReportThanksItem : ListingItem
     }
 }
 
-// What happened, as one press among the nine, and a line under them on what the pressed one covers.
 internal sealed class ReportCategoriesTemplate : ListingRowTemplate
 {
     private readonly SettingsFonts _fonts;
@@ -171,7 +168,6 @@ internal sealed class ReportCategoriesTemplate : ListingRowTemplate
     }
 }
 
-// The picture: what goes with the report, small, whole and uncropped, and the ways to change it.
 internal sealed class ReportPictureTemplate : ListingRowTemplate
 {
     private readonly SettingsFonts _fonts;
@@ -259,7 +255,6 @@ internal sealed class ReportPictureTemplate : ListingRowTemplate
     }
 }
 
-// Send and Cancel, or how far the sending is, with the reason it did not go above them when it did not.
 internal sealed class ReportSendTemplate : ListingRowTemplate
 {
     private readonly SettingsFonts _fonts;
@@ -343,7 +338,6 @@ internal sealed class ReportSendTemplate : ListingRowTemplate
     }
 }
 
-// The report went in: a tick, the thanks, the way back.
 internal sealed class ReportThanksTemplate : ListingRowTemplate
 {
     private readonly SettingsFonts _fonts;

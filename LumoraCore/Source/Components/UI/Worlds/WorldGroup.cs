@@ -7,14 +7,6 @@ using Lumora.Core.Components.Network;
 
 namespace Lumora.Core.Components.UI.Worlds;
 
-// Several people hosting the same place used to be several rows that looked unrelated. They are one
-// card now, and the sessions behind it are the strip inside its detail view.
-//
-// There is NO world id anywhere in the session announcement: a session's Name is just the host's
-// World.Name copied at start, so the ONLY thing two hosts of one place have in common is that name.
-// The group key is therefore the normalized name (trimmed, whitespace collapsed, case folded) and
-// nothing else. Two unrelated worlds that happen to share a name will collapse together; that is the
-// honest consequence of the data we have, and inventing an id would not make it less wrong. -xlinka
 internal sealed class WorldGroup
 {
     public readonly string Key;
@@ -37,11 +29,6 @@ internal sealed class WorldGroup
         }
     }
 
-    // The session a group's primary button acts on when the user has not picked one in the strip:
-    // the FULLEST one that still has room. Joining people is the point of the button, and an empty
-    // session with a full one beside it is almost never the one you meant. Falls back to the first
-    // entry when every session is full, so the button is still wired to something real (it will
-    // refuse the join for the same reason the card says Full). -xlinka
     public SessionListEntry? Preferred
     {
         get
@@ -58,6 +45,9 @@ internal sealed class WorldGroup
             return best ?? (Sessions.Count > 0 ? Sessions[0] : null);
         }
     }
+
+    public static string KeyOf(SessionListEntry entry)
+        => string.IsNullOrEmpty(entry.WorldId) ? NormalizeName(entry.Name) : "id:" + entry.WorldId;
 
     public static string NormalizeName(string? name)
     {
@@ -84,10 +74,8 @@ internal sealed class WorldGroup
         return buffer.Length == 0 ? "(unnamed)" : buffer.ToString();
     }
 
-    // WorldModePermissions.ParseMode answers Builder when there is no tag at all, which would put a
-    // Builder chip on every session whose host never announced a mode. Sessions from the directory
-    // carry whatever tags the host published and nothing is guaranteed, so ask the question that can
-    // come back "don't know" and leave the chip off when it does. -xlinka
+    // ParseMode returns Builder with no tag which would chip every session without an announced mode
+    // directory tags guarantee fuck all so use the read that can return unknown, no chip then -xlinka
     public static bool TryReadMode(IEnumerable<string>? tags, out WorldMode mode)
     {
         mode = WorldMode.Builder;

@@ -10,35 +10,26 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Shared plumbing for the widgets on the Home grid. They are placed by HomeScreen, but a widget can be
-// dragged off the grid onto its own world panel, and there nobody hands it a font or a corner sprite -
-// so everything it needs is resolved from the local dashboard instead of being passed in. A Text with a
-// null font renders nothing at all, which is what a popped-out widget used to look like. -xlinka
 [UserspaceOnly]
 public abstract class HomeWidgetPreset : WidgetPreset
 {
     protected const float Pad = 14f;
     protected const float IconTile = 34f;
 
-    // Gap between the icon tile and the title that follows it.
     protected const float IconTitleGap = 10f;
 
-    // Left edge of the title on a card that carries a tile, so every card lines its words up.
+    // title left edge on cards with a tile, so every card lines up
     protected const float IconTitleLeft = Pad - 6f + IconTile + IconTitleGap;
 
-    // The glyph of a widget shown as an icon alone.
     protected const float IconOnlyGlyph = 18f;
 
     private float _pollTimer;
 
-    // Set before it builds by a host that shows this widget as an icon alone (the dash's top bar): the title
-    // and the hint go, the tile stands in the middle, and the name moves to the tip.
+    // set before Build for icon-only layout - xlinka
     public bool IconOnly { get; set; }
 
-    // What the tip says over this widget while it is an icon.
     public virtual string Tip => string.Empty;
 
-    // The glyph an icon-only widget is drawn as.
     public Image? IconGlyph { get; private set; }
 
     protected HomeWidgetPreset()
@@ -46,17 +37,15 @@ public abstract class HomeWidgetPreset : WidgetPreset
         Background.Value = DashTheme.GlassCard;
         BorderColor.Value = DashTheme.Outline;
         CornerRadius.Value = DashTheme.RadiusCard;
-        // Two cells is what the built-in header pills get, and a widget dropped back onto the top bar is
-        // rebuilt from defaults, so one cell would dock it as a square stub.
+        // 2 cells like the built-in header pills. a widget dropped back on the top bar rebuilds from defaults, one
+        // cell would dock it as a square stub
         GridWidth.Value = 2;
         MinSize.Value = new float2(160f, 36f);
         PreferredSize.Value = new float2(260f, 44f);
         MaxSize.Value = new float2(960f, 480f);
     }
 
-    // The dash in THIS world. A popped-out panel and the dash both live in userspace, so the local
-    // instance is the one to ask; the world check is there because a cross-world asset target is
-    // rejected and would leave every label unfonted rather than fail loudly.
+    // world check, a cross-world asset target gets rejected quietly and leaves every label unfonted, cheers
     protected Dashboard? Dash
     {
         get
@@ -70,14 +59,12 @@ public abstract class HomeWidgetPreset : WidgetPreset
     protected IAssetProvider<FontSet>? SemiboldFont => Dash?.FontSemibold.Target ?? BodyFont;
     protected IAssetProvider<FontSet>? BoldFont => Dash?.FontBold.Target ?? BodyFont;
 
-    // True while this widget sits on a dashboard grid rather than on its own world panel. Keyboard
-    // routing only exists on the dash, so the account form asks this before offering input.
     protected bool OnDashboard => Slot.GetComponentInParents<Dashboard>() != null;
 
     protected override void OnPreBuild()
     {
-        // Only the dash can cut a nine-slice sprite for a given radius, and a popped-out widget was
-        // never handed one, so it would come up as a hard-cornered box next to rounded siblings.
+        // only the dash can cut a nine-slice for a radius. a popped-out widget never got one and would be a
+        // hard-cornered box next to rounded siblings
         if (BackgroundSprite.Target != null)
             return;
         var dash = Dash;
@@ -85,8 +72,7 @@ public abstract class HomeWidgetPreset : WidgetPreset
             BackgroundSprite.Target = dash.RoundedSpriteFor(CornerRadius.Value);
     }
 
-    // A coloured square with a glyph in it, at the left edge of a card. The glyph is one of the bundled
-    // line icons; the tile takes the card's own hue.
+    // glyph is a bundled line icon, the tile takes the card's hue
     protected Slot IconTileAt(Slot root, string icon, in color tint, float left, float size)
     {
         var tile = root.AddSlot("IconTile");
@@ -112,8 +98,6 @@ public abstract class HomeWidgetPreset : WidgetPreset
         return tile;
     }
 
-    // An icon-only widget is a line glyph in the text colour, centred on the card: no tile and no hue of its
-    // own, so a row of them reads as one calm strip.
     protected Image IconOnlyGlyphAt(Slot root, string icon)
     {
         var slot = SettingsUI.Child(root, "Glyph", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
@@ -130,8 +114,7 @@ public abstract class HomeWidgetPreset : WidgetPreset
         return image;
     }
 
-    // Clear at rest and glass under the pointer; on, a faint accent under an accent glyph; unable to run, a
-    // faded glyph that does not light.
+    // rest = clear, hover = glass. on = faint accent under an accent glyph. unavailable = faded glyph that doesnt light
     protected void PaintIcon(ColorDriver? driver, bool on, bool available)
     {
         if (!available)
@@ -145,9 +128,8 @@ public abstract class HomeWidgetPreset : WidgetPreset
             IconGlyph.Tint.Value = ink;
     }
 
-    // A card whose height follows what it shows: the rows that height takes on the grid it stands on, written
-    // with its bottom edge kept where it is, so it grows and shrinks from the top. Nothing is written while the
-    // grid has no size to count rows from, or on a grid too short to hold it. -xlinka
+    // sets the card's grid rows from height, bottom edge fixed so it grows and shrinks from the top. writes nothing
+    // while the grid has no size yet or is too short for it -xlinka
     protected void FitRows(float height)
     {
         var widget = Slot.GetComponent<Widget>();
@@ -192,14 +174,12 @@ public abstract class HomeWidgetPreset : WidgetPreset
         }
     }
 
-    // The local home world is the one the manager itself falls back to, matched on the same name it
-    // uses. It is the "you are already there" case for both Go Home and Leave World.
     protected static bool IsLocalHome(World? world)
         => world != null && !world.IsDestroyed && world.WorldName?.Value == "LocalHome";
 
-    // Click target for the whole card, on the WIDGET slot rather than the content child. Edit mode
-    // switches it off (GateForEdit), and with nothing live inside the card the grid underneath gets the
-    // pointer, which is how a grab on the card becomes a pick-up instead of a click.
+    // whole-card click target, on the WIDGET slot not the content child. edit mode turns it off via GateForEdit so
+    // the
+    // grid under it gets the pointer and a grab becomes a pick-up
     protected Button AddCardButton(Action onClick)
     {
         var button = Slot.AttachComponent<Button>();
@@ -207,11 +187,8 @@ public abstract class HomeWidgetPreset : WidgetPreset
         return button;
     }
 
-    // Hover/press ramp on the card's own background. All four states are written: AddColorDriver derives
-    // its ramp from the base color, which lands somewhere arbitrary for near-black fills. DisabledColor
-    // is deliberately the normal color - a widget builds while its screen slot is still inactive, so the
-    // first Apply paints the disabled entry and nothing repaints it until you hover the card. Widgets
-    // that have an unavailable state repaint the whole ramp instead. -xlinka
+    // all four written, AddColorDriver's ramp lands any old where on near-black fills
+    // disabled = normal, a widget builds on an inactive slot so the first Apply paints disabled until hover -xlinka
     protected ColorDriver? DriveCard(Button button, in color normal, in color hover, in color pressed)
     {
         var background = CardBackground;
@@ -233,16 +210,10 @@ public abstract class HomeWidgetPreset : WidgetPreset
         driver.Apply();
     }
 
-    // Everything you can click inside a widget goes dead while the grid is in edit mode. Child slots are
-    // hit-tested after their parent, so a field button would otherwise steal the drag that is meant to
-    // pick the widget up. -xlinka
+    // dead in edit mode, child slots hit-test after the parent so a field button would nick the pickup drag -xlinka
     protected static void GateForEdit(InteractionElement? element)
         => ListingStyle.SetInteractable(element, !WidgetPanel.EditMode);
 
-    // Widgets read live state (which world has focus, whether the directory answers) rather than being
-    // pushed at. That is a poll, and a poll on a UI card belongs on its own slow clock: at frame rate the
-    // world lookups alone were handing the collector a delegate every frame for a label that changes once
-    // a session. -xlinka
     protected virtual float PollInterval => 0.25f;
 
     protected virtual void Poll()
@@ -271,8 +242,7 @@ public abstract class HomeWidgetPreset : WidgetPreset
         return text;
     }
 
-    // A band of fixed height measured DOWN from the top edge, which is how every widget body here is
-    // laid out: the width follows the card, the rows do not move when it resizes.
+    // fixed-height band measured DOWN from the top edge. width follows the card, rows stay put on resize
     protected static Slot Row(Slot parent, string name, float top, float height, float left, float right)
         => SettingsUI.Child(parent, name, new float2(0f, 1f), new float2(1f, 1f),
             new float2(left, -(top + height)), new float2(-right, -top));

@@ -9,10 +9,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Who is in the world you are in right now, the host first, each with the role the session gives them.
-// The same people the Session window lists, at a glance from the workspace; pressing the card opens that
-// window, pressing a name opens that person's profile. Rows are made once and filled from the session on a slow clock, as many as the card is tall.
-// -xlinka
 [ComponentCategory("Hidden")]
 public sealed class PeopleHereWidgetPreset : HomeWidgetPreset
 {
@@ -52,8 +48,9 @@ public sealed class PeopleHereWidgetPreset : HomeWidgetPreset
 
     protected override void Build(Widget widget, Slot root)
     {
-        _title = Label(root, "Title", "PEOPLE HERE", DashTheme.FontLabel, DashTheme.TextMuted, TextHorizontalAlignment.Left,
+        _title = Label(root, "Title", string.Empty, DashTheme.FontLabel, DashTheme.TextMuted, TextHorizontalAlignment.Left,
             new float2(0f, 1f), new float2(1f, 1f), new float2(Pad, -HeaderHeight), new float2(-Pad, -6f), SemiboldFont);
+        LocaleTextRegistry.Bind(_title, WidgetLocale.PeopleHere);
         _more = Label(root, "More", string.Empty, DashTheme.FontLabel, DashTheme.TextMuted, TextHorizontalAlignment.Right,
             new float2(0f, 1f), new float2(1f, 1f), new float2(Pad, -HeaderHeight), new float2(-Pad, -6f), SemiboldFont);
 
@@ -90,8 +87,6 @@ public sealed class PeopleHereWidgetPreset : HomeWidgetPreset
         _users.Clear();
         world?.GetAllUsers(_users);
         _users.RemoveAll(u => u == null || u.IsDestroyed);
-        // Host first, then the order the session has them in. A sort would shuffle everyone else on every
-        // poll, so the host is moved up and nobody else moves.
         int host = _users.FindIndex(u => u.IsHost);
         if (host > 0)
         {
@@ -113,14 +108,17 @@ public sealed class PeopleHereWidgetPreset : HomeWidgetPreset
             if (!on)
                 continue;
             var user = _users[i];
-            string name = user.UserName?.Value ?? "Someone";
+            string name = user.UserName?.Value ?? WidgetLocale.Someone.Resolve();
             if (ReferenceEquals(user, world?.LocalUser))
-                name += " (you)";
+                name = WidgetLocale.You(name).Resolve();
             ListingStyle.SetText(row.Name, name);
             row.Link.Bind(user, !WidgetPanel.EditMode);
-            string role = user.IsHost ? RoleLabels.Host.Resolve() : RoleLabels.Of(world?.DataModelPermissions?.GetRole(user));
+            string role = user.IsHost ? RoleLabels.Host.Resolve()
+                : ReferenceEquals(user, world?.LocalUser) || Networking.Session.SessionModeration.SeesRoles(world, world?.LocalUser)
+                    ? RoleLabels.Of(world?.DataModelPermissions?.GetRole(user))
+                    : string.Empty;
             if (user.IsBot)
-                role = PeopleLocale.ChipBot.Resolve() + " · " + role;
+                role = role.Length > 0 ? PeopleLocale.ChipBot.Resolve() + " · " + role : PeopleLocale.ChipBot.Resolve();
             ListingStyle.SetText(row.Role, role);
             SettingsUI.SetFill(row.Dot, Hues[Hue(user)]);
         }
@@ -133,7 +131,7 @@ public sealed class PeopleHereWidgetPreset : HomeWidgetPreset
         _users.Clear();
     }
 
-    // The same hue the status island gives the same person.
+    // same hue the status island gives this user
     private static int Hue(User user)
     {
         var id = user.UserID?.Value ?? user.UserName?.Value ?? string.Empty;

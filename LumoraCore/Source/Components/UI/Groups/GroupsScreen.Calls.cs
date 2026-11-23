@@ -11,15 +11,13 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// THE CALLS: what the window asks the service for and what each control sends.
+// THE CALLS
 public sealed partial class GroupsScreen
 {
-    // The slider moves in whole 64 MB steps: a byte-exact drag is not a thing anybody wants.
     private const long SliceStep = 64L * 1024L * 1024L;
     private const float LiveScanSeconds = 1f;
 
-    // Highest first. The service refuses anything a caller has no rank for, so this is only what the page
-    // is willing to OFFER; it is never the enforcement.
+    // highest first. only what the page offers, the service enforces rank
     private static readonly string[] RoleLadder = { "Owner", "Admin", "Moderator", "Builder", "Member" };
 
     private LoadState _groupLoad = LoadState.Idle;
@@ -59,17 +57,14 @@ public sealed partial class GroupsScreen
 
     private readonly Dictionary<string, long> _pendingSlice = new(StringComparer.Ordinal);
 
-    // The owner's whole group storage pool, read only when the caller owns the group on show.
+    // owner's whole storage pool, only read when the local user owns the shown group
     private GroupStorageInfo? _ownerPool;
     private long? _pendingShare;
     private long _shareMin;
     private long _shareMax;
 
     // LIVE EVENTS
-    // Which of this group's events currently have a session up, and which session that is. Read off the
-    // browser's own cache on the tick this screen already runs - no polling of our own, and no request:
-    // the browser is discovering sessions anyway for as long as the Worlds tab has been opened once.
-    // -xlinka
+    // read off the browsers cache, no polling. discovery only runs once the Worlds tab has been opened -xlinka
     private readonly Dictionary<string, SessionListEntry> _liveEvents = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SessionListEntry> _liveByName = new(StringComparer.Ordinal);
     private float _liveScanCountdown;
@@ -95,7 +90,7 @@ public sealed partial class GroupsScreen
         string? query = _query.Length > 0 ? _query : null;
         try
         {
-            // The invites ride along with either list, so the ones waiting on you are on top whichever is open.
+            // invites load with either list so pending ones sit on top whichever list is open
             var invitesTask = client.GetMyGroupInvites();
             var listTask = browse ? client.GetGroups(query, 0, 50) : client.GetMyGroups();
             var result = await listTask;
@@ -158,8 +153,8 @@ public sealed partial class GroupsScreen
             bool member = group.Success && group.Data != null && !string.IsNullOrEmpty(group.Data.MyRole);
             bool owner = member && group.Data!.MyRole == "Owner";
 
-            // Members, events and announcements are all member-only routes, so a stranger's page is just the
-            // header and the join pill rather than three refusals in a row. -xlinka
+            // members, events and announcements are member-only routes, so a non-member gets the header and join
+            // pill, not three refusals -xlinka
             ApiResponse<List<GroupMemberInfo>>? members = null;
             ApiResponse<List<GroupEventInfo>>? events = null;
             ApiResponse<List<GroupAnnouncementInfo>>? news = null;
@@ -274,8 +269,7 @@ public sealed partial class GroupsScreen
 
     // ACTIONS
 
-    // fromList: pressed on the list itself, so a refusal is said over the list rather than in a pane that
-    // may be showing some other group.
+    // fromList = show a refusal over the list, the pane might be showing another group
     internal void Dispatch(GroupAction action, string groupId, string subject, bool fromList = false)
     {
         if (IsDestroyed)
@@ -391,7 +385,6 @@ public sealed partial class GroupsScreen
         }
     }
 
-    // Anything that ends something asks first, in words, with the name in the question.
     private void Ask(LocaleText title, LocaleText message, LocaleText confirm, Action confirmed)
         => ModalHost.Confirm(Slot, title, message, confirm, () =>
         {
@@ -400,10 +393,6 @@ public sealed partial class GroupsScreen
         });
 
     // THE TWO WORLD CONTROLS ON AN EVENT ROW
-    //
-    // Both hand off to the Worlds screen rather than doing the work here, so there is exactly one create
-    // form and exactly one join path in the dash. This page decides WHICH group and WHICH session; what
-    // happens next is the Worlds screen's, unchanged.
     private void HostEventWorld(string eventId)
     {
         var group = Loaded();
@@ -431,8 +420,6 @@ public sealed partial class GroupsScreen
             if (screen is not WorldsScreen worlds)
                 continue;
             dash.SwitchTo(worlds);
-            // On the tier the group keeps for its worlds, members only unless its admins opened them up, until
-            // whoever is running it says otherwise on the form in front of them. -xlinka
             worlds.OpenCreateForGroup(
                 new GroupHosting(group.Id, group.Tag, HostForGroups.MembersOnlyByDefault(group.DefaultJoinLevel)),
                 group.Name, found.Title, WorldMode.Event);
@@ -467,8 +454,8 @@ public sealed partial class GroupsScreen
         RunAction(c => c.SetGroupRole(groupId, userId, role), ReloadAdmin);
     }
 
-    // Join, request and accept-an-invite are all the same call; the answer says which happened, so the
-    // page reloads the list and the group rather than guessing off the group's visibility. -xlinka
+    // join, request and accept invite are one call and the response gives the outcome
+    // so reload list and group, dont guess from visibility -xlinka
     private async void JoinGroup(string groupId, bool fromList)
     {
         var client = Client;
@@ -511,8 +498,7 @@ public sealed partial class GroupsScreen
         });
     }
 
-    // Only the fields that actually moved go in the patch. Re-posting the whole group would stamp over an
-    // edit another admin made to a field nobody here touched.
+    // patch changed fields only, re-posting the whole group would stomp on another admins edit
     private void SaveEdits(string groupId)
     {
         var group = Loaded();
@@ -529,7 +515,7 @@ public sealed partial class GroupsScreen
             DefaultJoinLevel = _editWorldAccess != HostForGroups.GroupDefault(group.DefaultJoinLevel)
                 ? _editWorldAccess.ToString()
                 : null,
-            // An empty hash takes the picture off.
+            // empty hash removes the picture
             IconHash = (_editIcon ?? string.Empty) != (group.IconHash ?? string.Empty) ? _editIcon ?? string.Empty : null,
             BannerHash = (_editBanner ?? string.Empty) != (group.BannerHash ?? string.Empty) ? _editBanner ?? string.Empty : null,
         };
@@ -604,8 +590,7 @@ public sealed partial class GroupsScreen
         });
     }
 
-    // Typed as local wall time, sent as UTC: the service stores an instant and every reader turns it back
-    // into their own clock.
+    // typed as local wall time, sent as UTC since the service stores an instant
     private bool TryReadStart(out DateTime starts)
     {
         starts = default;
@@ -621,8 +606,7 @@ public sealed partial class GroupsScreen
         return true;
     }
 
-    // Run a cloud call, then reload on success or put the service's own message on the page. Stays off the
-    // update thread until the answer is back, then marshals the reload onto it. -xlinka
+    // off the update thread until the response returns, then marshals the reload onto it -xlinka
     private async void RunAction(Func<LumoraClient, Task<ApiResponse>> action, Action onSuccess, bool fromList = false)
     {
         var client = Client;
@@ -696,8 +680,7 @@ public sealed partial class GroupsScreen
         return 0L;
     }
 
-    // Drag only moves the number under the handle. The call waits for the release, so dragging across the
-    // whole track is one request rather than one per sample.
+    // drag only moves the number, the call waits for release so a full drag is one request
     internal void PreviewStorage(string userId, float bytes)
     {
         if (userId.Length == 0)
@@ -736,7 +719,7 @@ public sealed partial class GroupsScreen
     }
 
     // THE OWNER'S SHARE
-    // Same rhythm as a slice: the drag moves the number, the release sends one request, 64 MB steps.
+    // same as a slice, drag moves the number, release sends one request, 64 MB steps
 
     private static GroupPoolShare? FindShare(GroupStorageInfo? pool, string groupId)
     {
@@ -801,7 +784,6 @@ public sealed partial class GroupsScreen
         ApplyPaneVisibility();
     }
 
-    // Back to the group that was open before, if there was one; on a narrow window, back to the list.
     private void CancelCreate()
     {
         if (_pane != PaneView.Create)
@@ -847,8 +829,6 @@ public sealed partial class GroupsScreen
                     LoadList();
                     return;
                 }
-                // The service refuses creation with a message saying why (no allowance, name taken), and
-                // that is more use on the form than "that did not go through".
                 _createError = string.IsNullOrWhiteSpace(result.Message)
                     ? GroupsLocale.ActionFailed.Resolve()
                     : result.Message;
@@ -885,13 +865,11 @@ public sealed partial class GroupsScreen
     }
 
     // THE PICTURE PICKER
-    // The People window's picker over the same inventory: photos first, folders to walk, and the picture of
-    // whatever is chosen becomes the draft. Nothing is sent until Save.
 
     private InventoryPicker? _picker;
     private GroupPick _pick;
 
-    private InventoryPicker Picker => _picker ??= new InventoryPicker(() => InventorySource, () => World,
+    private InventoryPicker Picker => _picker ??= new InventoryPicker(() => _inventory, () => World,
         () => _pane == PaneView.Pick, () =>
         {
             _paneDirty = true;
@@ -983,8 +961,7 @@ public sealed partial class GroupsScreen
 
     // LIVE EVENTS
 
-    // Sessions are re-reported about once a second, so asking more often than that buys nothing. A rebuild
-    // only happens when the answer actually moves; a room that stays up costs one dictionary walk a second.
+    // sessions re-report about once a second so polling faster buys nothing. rebuilds only on change
     private void ScanLiveEvents()
     {
         if (IsDestroyed || _pane != PaneView.Group || _groupId.Length == 0 || _events.Count == 0)
@@ -1039,8 +1016,8 @@ public sealed partial class GroupsScreen
             _paneDirty = true;
     }
 
-    // The browser lives on the userspace root, one per client. Read only: the Worlds screen is what
-    // creates it and starts discovery, and this page will not start scanning on its own.
+    // one browser per client on the userspace root. read only, the Worlds screen creates it and starts discovery,
+    // this page never starts scanning
     private static SessionBrowser? FindBrowser()
     {
         var root = Engine.Current?.WorldManager?.UserspaceWorld?.RootSlot;
@@ -1054,7 +1031,7 @@ public sealed partial class GroupsScreen
     private static string DisplayName(string username, string userId)
         => string.IsNullOrEmpty(username) ? GroupsFormat.ShortId(userId) : username;
 
-    // A member's name off the member list the page already holds, for a host, an author or a question.
+    // name from the already loaded member list, hosts, authors, questions
     private string MemberName(string userId)
     {
         for (int i = 0; i < _members.Count; i++)
@@ -1086,8 +1063,6 @@ public sealed partial class GroupsScreen
         return int.MaxValue;
     }
 
-    // What this caller may hand out: everything strictly below their own rung. The service enforces the
-    // same rule and refuses anything else, so this is only about not offering a pill that cannot fire.
     private static string[] AssignableRoles(string? myRole)
     {
         int rank = RankOf(myRole);

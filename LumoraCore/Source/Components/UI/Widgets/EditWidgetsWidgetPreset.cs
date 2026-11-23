@@ -9,11 +9,10 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Show the grid lines and make every widget draggable, here and on the popped-out panels.
 [ComponentCategory("Hidden")]
 public sealed class EditWidgetsWidgetPreset : ToggleWidgetPreset
 {
-    protected override string Title => "Edit Widgets";
+    protected override string Title => WidgetLocale.EditWidgets.Resolve();
     protected override string? Icon => "edit-widgets";
     protected override color IconTint => DashTheme.Accent;
 

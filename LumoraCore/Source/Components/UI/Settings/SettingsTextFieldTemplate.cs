@@ -15,7 +15,7 @@ internal sealed class SettingsTextFieldTemplate : SettingsRowTemplate
         var shell = BuildShell(row, clickable: false);
         var host = SettingsUI.Band(shell.Control, "Field", SettingsMetrics.ControlBand, 0f, 0f);
         var input = DashTextField.Attach(host, Fonts.Body, DashTheme.FontBody, string.Empty, 0);
-        // A click away keeps what was typed, the way Enter does; Escape still drops it.
+        // blur commits like Enter, Escape still drops it
         input.SubmitOnBlur.Value = true;
         var listingRow = new TextFieldRow { Shell = shell, Input = input };
         input.EditingStarted += _ => listingRow.EditingKey = listingRow.Item?.Key;
@@ -28,8 +28,7 @@ internal sealed class SettingsTextFieldTemplate : SettingsRowTemplate
     {
         public required SettingsRowShell Shell;
         public required TextInput Input;
-        // The row is pooled: an edit belongs to the item it started on, never to whatever the row shows by
-        // the time it ends.
+        // rows are pooled, an edit belongs to the item it started on, not whatever the row shows when it ends
         public string? EditingKey;
 
         public void Commit(string text)
@@ -43,8 +42,8 @@ internal sealed class SettingsTextFieldTemplate : SettingsRowTemplate
 
         public void EndEdit()
         {
-            // FocusLost runs before EditingFinished; Escape and a blur that typed nothing only get this one,
-            // and the field goes back to the value it really holds on the next bind.
+            // FocusLost runs before EditingFinished. Escape and a blur with nothing typed only get this one, the next
+            // bind puts back the held value
             if (Item != null && !Input.IsFocused)
                 Bind(Item);
         }
@@ -59,7 +58,7 @@ internal sealed class SettingsTextFieldTemplate : SettingsRowTemplate
                 Input.Placeholder.Value = field.Placeholder;
             if (Input.MaxLength.Value != field.MaxLength)
                 Input.MaxLength.Value = field.MaxLength;
-            // Never under the caret: the view rebinds on a timer, and a rebind mid-edit would undo the typing.
+            // skip while focused, the view rebinds on a timer and a rebind mid-edit would undo the typing
             if (Input.IsFocused)
                 return;
             string value = field.Read() ?? string.Empty;

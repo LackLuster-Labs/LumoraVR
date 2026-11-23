@@ -11,10 +11,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// What the inventory shows of favourites: a Favourite button per kind the selected item can stand in for,
-// which a second press takes back, and a pink star badge on the picture of every card that is a favourite,
-// naming what of. An avatar or a world says what it is in the listing; any other item is read once to see
-// what it holds, and its buttons come up when that is known. -xlinka
 internal sealed class InventoryFavourites : IDisposable
 {
     private const string BadgeName = "FavouriteBadge";
@@ -35,7 +31,7 @@ internal sealed class InventoryFavourites : IDisposable
     private readonly Dictionary<Slot, (Text label, RoundedPanel panel)> _badges = new();
     private int _queued;
 
-    // onUi runs an action on the screen's world; redraw repaints the cards and rebuilds the bar.
+    // onUi runs an action on the screen's world, redraw repaints cards and rebuilds the bar
     public InventoryFavourites(BrowserParts parts, Action<Action> onUi, Action redraw)
     {
         _parts = parts;
@@ -46,7 +42,7 @@ internal sealed class InventoryFavourites : IDisposable
 
     public void Dispose() => Favourites.Changed -= OnChanged;
 
-    // An account change raises every kind at once; one redraw covers them.
+    // an account change raises every kind at once, one redraw covers them
     private void OnChanged(FavouriteKind kind) => Redraw();
 
     private void Redraw()
@@ -75,14 +71,14 @@ internal sealed class InventoryFavourites : IDisposable
         foreach (var kind in kinds)
         {
             bool on = Favourites.IsFavourite(kind, entry);
-            string label = (on ? "Unfavourite " : "Favourite ") + kind.Noun();
+            string label = (on ? InventoryScreenLocale.FavouriteRemove(kind) : InventoryScreenLocale.FavouriteAdd(kind)).Resolve();
             var picked = entry;
             addButton(tools, label, on ? Pink : DashTheme.Surface, ButtonPad + label.Length * ButtonChar,
                 () => Toggle(kind, picked, status));
         }
     }
 
-    // Once per file while the screen is up: a read that failed is not tried again on every redraw.
+    // once per hash while the screen is up, a failed read isn't retried every redraw
     private void Ask(InventoryEntry entry)
     {
         if (string.IsNullOrEmpty(entry.Hash) || !_asking.Add(entry.Hash))
@@ -95,33 +91,32 @@ internal sealed class InventoryFavourites : IDisposable
         if (Favourites.IsFavourite(kind, entry))
         {
             Favourites.Clear(kind);
-            status(kind switch
+            status((kind switch
             {
-                FavouriteKind.Avatar => $"\"{entry.Name}\" is no longer your favourite avatar. You arrive in the default one.",
-                FavouriteKind.Home => $"\"{entry.Name}\" is no longer your favourite home. Signing in keeps you in your home space.",
-                _ => $"\"{entry.Name}\" is no longer your favourite {kind.Noun()}. The built-in one is back.",
-            }, DashTheme.TextDim);
+                FavouriteKind.Avatar => InventoryScreenLocale.ClearedAvatar(entry.Name),
+                FavouriteKind.Home => InventoryScreenLocale.ClearedHome(entry.Name),
+                _ => InventoryScreenLocale.ClearedOther(entry.Name, kind),
+            }).Resolve(), DashTheme.TextDim);
             return;
         }
         if (!Favourites.Set(kind, entry))
         {
-            status("Sign in to keep favourites.", DashTheme.Warning);
+            status(InventoryScreenLocale.FavouriteSignIn.Resolve(), DashTheme.Warning);
             return;
         }
-        status(kind switch
+        status((kind switch
         {
-            FavouriteKind.Avatar => $"\"{entry.Name}\" is your favourite avatar. You wear it when you arrive in a world.",
-            FavouriteKind.Home => $"\"{entry.Name}\" is your favourite home. It opens when you sign in.",
-            FavouriteKind.Inspector => FavouriteLocale.InspectorPicked(entry.Name).Resolve(),
-            FavouriteKind.Keyboard => FavouriteLocale.KeyboardPicked(entry.Name).Resolve(),
-            _ => $"\"{entry.Name}\" is your favourite {kind.Noun()}. Making a {kind.Noun()} makes this one.",
-        }, DashTheme.TextDim);
+            FavouriteKind.Avatar => InventoryScreenLocale.SetAvatar(entry.Name),
+            FavouriteKind.Home => InventoryScreenLocale.SetHome(entry.Name),
+            FavouriteKind.Inspector => FavouriteLocale.InspectorPicked(entry.Name),
+            FavouriteKind.Keyboard => FavouriteLocale.KeyboardPicked(entry.Name),
+            _ => InventoryScreenLocale.SetOther(entry.Name, kind),
+        }).Resolve(), DashTheme.TextDim);
     }
 
     // BADGE
 
-    // The badge sits on the bottom left of the card's picture, clear of the kind chip at the top right. A share
-    // or a link wears it when what it leads to is the favourite.
+    // bottom left of the picture, clear of the kind chip top right. shares and links get it when their target is the favourite
     public void Badge(Slot card, InventoryEntry? entry)
     {
         if (card == null || card.IsDestroyed)
@@ -150,13 +145,7 @@ internal sealed class InventoryFavourites : IDisposable
         BrowserParts.SetActive(badge, true);
     }
 
-    private static string Short(FavouriteKind kind) => kind switch
-    {
-        FavouriteKind.VideoPlayer => "Video",
-        FavouriteKind.AudioPlayer => "Audio",
-        FavouriteKind.WorldOrb => "Orb",
-        _ => kind.Title(),
-    };
+    private static string Short(FavouriteKind kind) => InventoryScreenLocale.FavouriteBadge(kind).Resolve();
 
     private (Slot, (Text, RoundedPanel)) BuildBadge(Slot card)
     {

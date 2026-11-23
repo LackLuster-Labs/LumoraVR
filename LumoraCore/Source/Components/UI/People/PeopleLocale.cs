@@ -5,8 +5,6 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Core.Components.UI;
 
-// Every string the People window can put on screen, so a locale sweep can walk it by reflection and prove
-// nothing ships a key with no English behind it.
 public static class PeopleLocale
 {
     public static readonly LocaleText Title = "People.Title".AsLocale("Friends");
@@ -34,6 +32,10 @@ public static class PeopleLocale
     public static readonly LocaleText SectionOnline = "People.Section.Online".AsLocale("Online");
     public static readonly LocaleText SectionOffline = "People.Section.Offline".AsLocale("Offline");
     public static readonly LocaleText SectionBots = "People.Section.Bots".AsLocale("Bots");
+    public static LocaleText SectionCount(LocaleText title, int count) => "People.Section.Count".AsLocale("{0}  {1}", title, count);
+    public static LocaleText StatusPair(string first, string second) => "People.Status.Pair".AsLocale("{0}  ·  {1}", first, second);
+    public static LocaleText StatusTriple(string first, string second, string third)
+        => "People.Status.Triple".AsLocale("{0}  ·  {1}  ·  {2}", first, second, third);
 
     public static readonly LocaleText You = "People.You".AsLocale("You");
     public static readonly LocaleText YourProfile = "People.YourProfile".AsLocale("Your profile");
@@ -98,6 +100,7 @@ public static class PeopleLocale
     public static readonly LocaleText ChipStaff = "People.Chip.Staff".AsLocale("Staff");
     public static readonly LocaleText ChipModerator = "People.Chip.Moderator".AsLocale("Moderator");
     public static readonly LocaleText ChipBot = "People.Chip.Bot".AsLocale("Bot");
+    public static readonly LocaleText ChipAdult = "People.Chip.Adult".AsLocale("18+");
     public static LocaleText TheirTime(string time) => "People.TheirTime".AsLocale("{0} their time", time);
     public static readonly LocaleText NoteHint = "People.Note.Hint".AsLocale("Add a private note, only you see it");
 
@@ -109,6 +112,9 @@ public static class PeopleLocale
     public static readonly LocaleText SectionWhereSelf = "People.Section.WhereSelf".AsLocale("Where you are");
     public static readonly LocaleText SectionAbout = "People.Section.About".AsLocale("About");
     public static readonly LocaleText SectionBadges = "People.Section.Badges".AsLocale("Badges");
+    public static readonly LocaleText SectionAge = "People.Section.Age".AsLocale("Age");
+    public static readonly LocaleText AgeOn = "People.Age.On".AsLocale("Your account is marked 18+.");
+    public static readonly LocaleText AgeUnavailable = "People.Age.Unavailable".AsLocale("Age verification isn't available yet.");
     public static readonly LocaleText SectionGroups = "People.Section.Groups".AsLocale("Groups");
     public static readonly LocaleText SectionDetails = "People.Section.Details".AsLocale("Details");
     public static readonly LocaleText NoBio = "People.NoBio".AsLocale("Nothing written yet.");
@@ -124,9 +130,8 @@ public static class PeopleLocale
     public static readonly LocaleText RequestsIncoming = "People.Requests.Incoming".AsLocale("Asking you");
     public static readonly LocaleText RequestsOutgoing = "People.Requests.Outgoing".AsLocale("Sent by you");
     public static readonly LocaleText RequestsEmpty = "People.Requests.Empty".AsLocale("No requests waiting.");
-    public static LocaleText RequestsWaiting(int count) => count == 1
-        ? "People.Requests.One".AsLocale("1 waiting")
-        : "People.Requests.Many".AsLocale("{0} waiting", count);
+    public static LocaleText RequestsWaiting(int count)
+        => "People.Requests.Waiting".AsLocale("{0, plural, one {# waiting} other {# waiting}}", count);
     public static LocaleText AskedAgo(string when) => "People.Requests.Asked".AsLocale("Asked {0}", when);
     public static LocaleText SentAgo(string when) => "People.Requests.Sent".AsLocale("Sent {0}", when);
 
@@ -144,6 +149,7 @@ public static class PeopleLocale
     public static readonly LocaleText ChatSending = "People.Chat.Sending".AsLocale("Sending…");
     public static readonly LocaleText ChatSent = "People.Chat.Sent".AsLocale("Sent");
     public static readonly LocaleText ChatNotSent = "People.Chat.NotSent".AsLocale("Not sent");
+    public static readonly LocaleText ChatNotSentRetry = "People.Chat.NotSentRetry".AsLocale("Not sent  ·  Retry");
     public static readonly LocaleText ChatRetry = "People.Chat.Retry".AsLocale("Retry");
     public static readonly LocaleText ChatTyping = "People.Chat.Typing".AsLocale("Typing…");
     public static readonly LocaleText ChatMore = "People.Chat.More".AsLocale("Delete…");
@@ -184,6 +190,22 @@ public static class PeopleLocale
     public static LocaleText SpawnFailed(string name) => "People.Spawn.Failed".AsLocale("Couldn't load \"{0}\".", name);
     public static readonly LocaleText NotUploaded = "People.Item.NotUp".AsLocale(
         "That is still going up to your inventory. Send it once it has synced.");
+
+    public static readonly LocaleText VoiceHold = "People.Voice.Hold".AsLocale("Hold to record a voice message");
+    public static LocaleText VoiceRecording(string length) => "People.Voice.Recording".AsLocale("Recording {0}  ·  let go to send", length);
+    public static readonly LocaleText VoiceNoMic = "People.Voice.NoMic".AsLocale(
+        "There is no microphone to record from. Plug one in and pick it in Settings, Audio.");
+    public static readonly LocaleText VoiceNothing = "People.Voice.Nothing".AsLocale("Nothing was heard, so nothing was sent.");
+    public static readonly LocaleText VoiceVerify = "People.Voice.Verify".AsLocale(
+        "Verify your email to send voice messages. Your account card on the dash sends the link again.");
+    public static LocaleText VoiceFailed(string why) => "People.Voice.Failed".AsLocale("The voice message could not be made: {0}", why);
+    public static LocaleText VoiceLimit(int minutes) => "People.Voice.Limit".AsLocale(
+        "Voice messages run {0} minutes at most, so it went at that.", minutes);
+    public static readonly LocaleText VoiceLabel = "People.Voice.Label".AsLocale("Voice message");
+    public static LocaleText VoiceQuote(string length) => "People.Voice.Quote".AsLocale("Voice message ({0})", length);
+    public static readonly LocaleText VoicePlay = "People.Voice.Play".AsLocale("Play or stop");
+    public static readonly LocaleText VoiceGone = "People.Voice.Gone".AsLocale("This recording can't be played any more.");
+    public static LocaleText VoiceGoneWhy(string why) => "People.Voice.GoneWhy".AsLocale("This recording can't be played any more. {0}", why);
 
     public static readonly LocaleText EditSectionPicture = "People.Edit.Picture".AsLocale("Picture");
     public static readonly LocaleText EditSectionBanner = "People.Edit.Banner".AsLocale("Banner");

@@ -12,7 +12,7 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// THE GROUP PANE: the header that says which group, the things to do with it, and the page under it.
+// THE GROUP PANE
 public sealed partial class GroupsScreen
 {
     private const int TagCount = 4;
@@ -37,7 +37,7 @@ public sealed partial class GroupsScreen
     private DashScrollbar? _bodyBar;
     private readonly ListingItemSource _bodyItems = new();
     private float _headerHeight;
-    // The banner's width when its picture was last cropped to it.
+    // banner width when its picture was last cropped
 
     private PeopleBanner? _banner;
     private Slot? _backPlate;
@@ -73,8 +73,6 @@ public sealed partial class GroupsScreen
         BuildEmptyPane(pane);
     }
 
-    // The header as fixed parts placed once; BindHeader moves and fills them. The mark, the back button and
-    // the action row sit on their own chunks so they always draw over the wash.
     private void BuildGroupHeader(Slot pane)
     {
         var header = SettingsUI.Fill(pane, "GroupHeader");
@@ -169,12 +167,9 @@ public sealed partial class GroupsScreen
 
     // WHICH GROUP IS ON SHOW
 
-    // The group as the service last answered for it.
     private GroupInfo? Loaded()
         => _group != null && string.Equals(_group.Id, _groupId, StringComparison.Ordinal) ? _group : null;
 
-    // The answer when it has come back, otherwise what the list knew, so a press shows a name, a mark and a
-    // colour at once and fills in the rest when the answer lands.
     private GroupInfo? Shown()
     {
         if (_groupId.Length == 0)
@@ -210,8 +205,10 @@ public sealed partial class GroupsScreen
 
     private static bool IsMember(GroupInfo? group) => group != null && !string.IsNullOrEmpty(group.MyRole);
 
-    // The pages this viewer may see: About for anyone, Members and Posts behind member-only routes, Admin
-    // behind routes the service answers 403 for below Admin.
+    // the games own library, staff roles decide who is in it so its page joins leaves and moves nobody
+    private static bool IsLibrary(GroupInfo? group) => group != null && group.Id == LumoraClient.InventoryLibrary;
+
+    // About = open. Members and Posts = member-only routes. Admin = routes return 403 below Admin
     private void CollectTabs(GroupInfo? group)
     {
         _tabsShown.Clear();
@@ -226,7 +223,6 @@ public sealed partial class GroupsScreen
 
     // OPENING THINGS
 
-    // A group row on somebody's profile in the People window.
     internal void ShowGroup(string groupId) => OpenGroup(groupId);
 
     private void OpenGroup(string groupId)
@@ -400,7 +396,7 @@ public sealed partial class GroupsScreen
             float height = GroupMetrics.TagHeight;
             if (shown.Tag.Length > 0)
                 x += _tags[tag++].Place(shown.Tag, tint, x, top, height) + 6f;
-            if (shown.Visibility.Length > 0)
+            if (shown.Visibility.Length > 0 && !IsLibrary(shown))
                 x += _tags[tag++].Place(GroupsFormat.Visibility(shown.Visibility), DashTheme.TextDim, x, top, height) + 6f;
             if (!string.IsNullOrEmpty(shown.MyRole))
                 x += _tags[tag++].Place(shown.MyRole!, GroupsFormat.RoleTint(shown.MyRole), x, top, height) + 6f;
@@ -417,7 +413,7 @@ public sealed partial class GroupsScreen
         float paneWidth = SettingsUI.Rect(_groupPane!).LocalComputeRect.width;
         bool showSwitch = _tabsShown.Count > 1;
         float switchWidth = _tabsShown.Count * GroupMetrics.Segment + 4f;
-        // The switch rides the end of the action row when the row has room for it, else gets a row of its own.
+        // switch goes at the end of the action row when it fits, else on its own row
         float room = paneWidth - GroupMetrics.MarkLeft - 14f;
         bool inline = showSwitch && _actionsWidth + switchWidth + GroupMetrics.MoreWidth + 2f * GroupMetrics.PillGap <= room;
         SettingsUI.SetOffsets(SettingsUI.Rect(_actions!), new float2(GroupMetrics.MarkLeft, -(y + GroupMetrics.ActionHeight)), new float2(-14f, -y));
@@ -475,8 +471,8 @@ public sealed partial class GroupsScreen
         }
     }
 
-    // The things to do with this group, rebuilt only when where you stand with it changes. Built with
-    // closures: the header is never pooled, so a pill belongs to exactly one meaning for its whole life.
+    // rebuilt only when the local users standing with the group changes
+    // closures are fine here, the header is never pooled and a pill keeps one meaning for life
     private void RebuildActions(GroupInfo? loaded)
     {
         var strip = _actions;
@@ -516,7 +512,6 @@ public sealed partial class GroupsScreen
                 }
                 else if (loaded.Visibility == "Hidden")
                 {
-                    // No route lets a stranger into a hidden group; the press still asks, and the service says why not.
                     Pill("Join", GroupsLocale.VisibilityInvite, false, false, () => Dispatch(GroupAction.Join, id, string.Empty));
                 }
                 else
@@ -529,7 +524,7 @@ public sealed partial class GroupsScreen
             {
                 Pill("Represent", represented ? GroupsLocale.Represented : GroupsLocale.Represent, represented, false,
                     () => Dispatch(represented ? GroupAction.Unrepresent : GroupAction.Represent, id, string.Empty));
-                if (loaded.MyRole != "Owner")
+                if (loaded.MyRole != "Owner" && !IsLibrary(loaded))
                     Pill("Leave", GroupsLocale.Leave, false, true, () => Dispatch(GroupAction.Leave, id, string.Empty));
             }
         }
@@ -637,18 +632,24 @@ public sealed partial class GroupsScreen
         });
 
         _bodyItems.AddRoot(new ListingHeader("h.details", GroupsLocale.SectionDetails));
+        bool library = IsLibrary(group);
+        if (library)
+            AddNote("library.staff", GroupsLocale.LibraryStaffMembers, wrap: true);
         if (group.Tag.Length > 0)
             AddFact("fact.tag", GroupsLocale.FieldTag, group.Tag);
         AddFact("fact.members", GroupsLocale.SectionMembers, GroupsLocale.Members(group.MemberCount).Resolve());
-        AddFact("fact.door", GroupsLocale.FieldVisibility, GroupsFormat.Visibility(group.Visibility));
+        if (!library)
+            AddFact("fact.door", GroupsLocale.FieldVisibility, GroupsFormat.Visibility(group.Visibility));
         if (IsMember(group))
             AddFact("fact.role", GroupsLocale.FactRole, group.MyRole!);
         if (group.CreatedAt > DateTime.MinValue.AddDays(1))
             AddFact("fact.started", GroupsLocale.FactStarted, PeopleFormat.MonthYear(group.CreatedAt));
 
-        // The pool is the members' business, and its allocated figure is a sum over a member list a
-        // stranger is never sent.
-        if (IsMember(group))
+        // the library's pool is fixed and its usage never reaches the accounts service, so only its size is shown
+        if (library && IsMember(group))
+            AddFact("fact.storage", GroupsLocale.Storage, GroupsFormat.Bytes(group.StorageQuotaBytes));
+        // members only, the allocated figure sums a member list non-members are never sent
+        else if (IsMember(group))
             BuildStorage(group);
     }
 
@@ -676,10 +677,6 @@ public sealed partial class GroupsScreen
             BuildShare(group);
     }
 
-    // The owner's tier gives one group storage pool for every group they own, and this is where they say how
-    // much of it this one gets. The slider stops at what members already hold and at what the owner's other
-    // groups need, the same lines the service refuses to cross, so it never offers a value that bounces.
-    // -xlinka
     private void BuildShare(GroupInfo group)
     {
         var pool = _ownerPool;
@@ -720,8 +717,8 @@ public sealed partial class GroupsScreen
             mostSliced = System.Math.Max(mostSliced, other.SlicedBytes);
         }
 
-        // The unpinned groups split whatever this one leaves, so each of them still has to cover its own
-        // members. Keeping what it has now is always on offer, even when a lapsed tier left the pins over.
+        // unpinned groups split what this leaves and each still has to cover its members
+        // keeping the current size stays on offer even when a lapsed tier left the pins over
         long ceiling = pool.TotalBytes - pinnedElsewhere - evenOthers * mostSliced;
         _shareMin = System.Math.Max(0L, row.SlicedBytes);
         _shareMax = System.Math.Max(_shareMin,
@@ -747,13 +744,17 @@ public sealed partial class GroupsScreen
     private void BuildMembers(GroupInfo group)
     {
         _bodyItems.AddRoot(new ListingHeader("h.members", Counted(GroupsLocale.SectionMembers, _members.Count)));
+        bool library = IsLibrary(group);
+        if (library)
+            AddNote("members.library", GroupsLocale.LibraryStaffMembers, wrap: true);
         if (_members.Count == 0)
         {
             AddNote("members.empty", GroupsLocale.MembersEmpty);
             return;
         }
 
-        bool manage = RankOf(group.MyRole) <= RankOf("Admin");
+        // no roles slices kicks bans or handing over in the library, its rows only show who and as what
+        bool manage = RankOf(group.MyRole) <= RankOf("Admin") && !library;
         bool owner = group.MyRole == "Owner";
         long allocated = 0;
         for (int i = 0; i < _members.Count; i++)
@@ -763,7 +764,7 @@ public sealed partial class GroupsScreen
         var assignable = AssignableRoles(group.MyRole);
         string me = MyId;
 
-        // The service already sends Owner first, then by rank, then by join date.
+        // service sends Owner first, then by rank, then join date
         for (int i = 0; i < _members.Count; i++)
         {
             var entry = _members[i];
@@ -781,8 +782,7 @@ public sealed partial class GroupsScreen
             };
             if (manage)
             {
-                // The slider tops out at what is free plus this row's own slice, so lowering somebody is always
-                // possible even when the pool is fully handed out. -xlinka
+                // slider max = free + this row's slice, so lowering a member stays possible with a fully allocated pool -xlinka
                 item.Roles = below && !self ? assignable : Array.Empty<string>();
                 item.ShowStorage = group.StorageQuotaBytes > 0;
                 item.Allocated = entry.AllocatedBytes;
@@ -840,8 +840,8 @@ public sealed partial class GroupsScreen
                 Day = local.Day.ToString(CultureInfo.InvariantCulture),
                 Tint = tint,
                 CanDelete = entry.HostUserId == MyId || RankOf(group.MyRole) <= RankOf("Moderator"),
-                // Builder and above, the same rung that may announce the event in the first place. It opens
-                // the create form filled in; nothing is hosted until Create is pressed.
+                // Builder and up, same rank that can post the event. opens the create form prefilled, nothing is
+                // hosted until Create
                 CanHost = CanPost(group),
                 IsLive = _liveEvents.ContainsKey(entry.Id),
             });
@@ -891,8 +891,6 @@ public sealed partial class GroupsScreen
     {
         if (RankOf(group.MyRole) > RankOf("Admin"))
         {
-            // The service answers 403 for anyone below Admin, so the page does not draw controls it knows
-            // will be refused.
             AddNote("admin.denied", GroupsLocale.LoadFailed, DashTheme.Negative);
             return;
         }
@@ -932,9 +930,17 @@ public sealed partial class GroupsScreen
             .Add(GroupsLocale.FieldColor, GroupsLocale.FieldColorHint, 7, () => _editColor, t => _editColor = t, 1f));
         _bodyItems.AddRoot(new GroupFormItem("edit.bio") { Multiline = true }
             .Add(GroupsLocale.FieldBio, GroupsLocale.FieldBioHint, 1000, () => _editBio, t => _editBio = t));
-        _bodyItems.AddRoot(VisibilityChoice("edit.visibility", () => _editVisibility, v => _editVisibility = v));
+        // the library stays hidden, and nobody asks, is invited, is banned or deletes it, so its settings stop at the save
+        bool library = IsLibrary(group);
+        if (!library)
+            _bodyItems.AddRoot(VisibilityChoice("edit.visibility", () => _editVisibility, v => _editVisibility = v));
         _bodyItems.AddRoot(WorldAccessChoice());
         _bodyItems.AddRoot(new GroupActionsItem("edit.save").Add(GroupsLocale.Save.Resolve(), GroupAction.Save, danger: false, lit: true));
+        if (library)
+        {
+            AddNote("admin.library", GroupsLocale.LibraryStaffMembers, wrap: true);
+            return;
+        }
 
         _bodyItems.AddRoot(new ListingHeader("h.requests", Counted(GroupsLocale.SectionRequests, _requests.Count)));
         if (_requests.Count == 0)
@@ -1026,7 +1032,6 @@ public sealed partial class GroupsScreen
         };
     }
 
-    // The tier a world hosted for this group starts on. Whoever hosts one can still change it on the form.
     private GroupSegmentItem WorldAccessChoice()
     {
         var levels = SettingsCatalog.GroupJoinLevel.Options;

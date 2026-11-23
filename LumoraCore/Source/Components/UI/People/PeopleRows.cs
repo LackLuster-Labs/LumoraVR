@@ -7,9 +7,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// The rows of the people list and of a profile. All of them are pooled: Bind paints what the item says and
-// every write is equality-gated, so a rebind of an unchanged row costs nothing.
-
 internal sealed class PeopleNoteTemplate : ListingRowTemplate
 {
     private readonly SettingsFonts _fonts;
@@ -49,9 +46,6 @@ internal sealed class PeopleNoteTemplate : ListingRowTemplate
 }
 
 // ONE PERSON IN THE LIST
-//
-// The face with its status dot, the name in the account's own colour, one line of where they are, and on
-// the right whatever is waiting: unread messages, or for a search hit where you stand with them.
 internal sealed class PeoplePersonTemplate : ListingRowTemplate
 {
     private const float FaceLeft = 10f;
@@ -190,7 +184,6 @@ internal sealed class PeoplePersonTemplate : ListingRowTemplate
     }
 }
 
-// A row that opens a view in the pane: the requests, the blocked list.
 internal sealed class PeopleLinkTemplate : ListingRowTemplate
 {
     private readonly SettingsFonts _fonts;
@@ -249,9 +242,6 @@ internal sealed class PeopleLinkTemplate : ListingRowTemplate
 }
 
 // WHERE THEY ARE
-//
-// A world card when they are somewhere a friend may see, with Join when that session would let you in; a
-// plain line when the world is private, hidden, or they are not on.
 internal sealed class PeopleWhereTemplate : ListingRowTemplate
 {
     private const float Tile = 52f;
@@ -341,7 +331,7 @@ internal sealed class PeopleWhereTemplate : ListingRowTemplate
     }
 }
 
-// A block of wrapped text: the bio. Its height is worked out when the item is made, from the pane's width.
+// height is computed when the item is made, from the pane width
 internal sealed class PeopleProseTemplate : ListingRowTemplate
 {
     private readonly SettingsFonts _fonts;
@@ -382,8 +372,6 @@ internal sealed class PeopleProseTemplate : ListingRowTemplate
     }
 }
 
-// The addresses a bio links to, a pill each, wrapped onto as many lines as the body's width needs. A pill
-// opens nothing itself: the screen asks first, with the whole address in front of the person.
 internal sealed class PeopleLinksTemplate : ListingRowTemplate
 {
     private const int LabelMax = 34;
@@ -418,7 +406,7 @@ internal sealed class PeopleLinksTemplate : ListingRowTemplate
         return listingRow;
     }
 
-    // The address as a pill reads it: no scheme, cut short. The prompt shows it whole.
+    // no scheme, truncated. the prompt shows the full address
     public static string Label(System.Uri uri)
     {
         string shown = Lumora.Core.Social.BioMarkdown.Display(uri);
@@ -480,7 +468,6 @@ internal sealed class PeopleLinksTemplate : ListingRowTemplate
     }
 }
 
-// A badge the platform gave them: its picture or its colour, its name, what it is for.
 internal sealed class PeopleBadgeTemplate : ListingRowTemplate
 {
     private const float Icon = 34f;
@@ -535,7 +522,6 @@ internal sealed class PeopleBadgeTemplate : ListingRowTemplate
     }
 }
 
-// A group they are in. The one they represent comes first and says so.
 internal sealed class PeopleGroupTemplate : ListingRowTemplate
 {
     private const float Icon = 34f;
@@ -631,7 +617,6 @@ internal sealed class PeopleFactTemplate : ListingRowTemplate
     }
 }
 
-// SOMEBODY WITH ANSWERS: a request either way, a block. The name opens their profile.
 internal sealed class PeopleAnswerTemplate : ListingRowTemplate
 {
     private const float FaceLeft = 10f;

@@ -10,8 +10,6 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// What a pressed control in the People window means. Rows carry one per pill, so the relay stays a lookup
-// and every decision lives on the screen.
 internal enum PeopleAction
 {
     None,
@@ -36,7 +34,6 @@ internal static class PeopleMetrics
 {
     public const float Pad = 12f;
     public const float SplitGap = 12f;
-    // Below this a window stacks the list and the person instead of putting them side by side.
     public const float SplitMinWidth = 760f;
     public const float ListMinWidth = 270f;
     public const float ListMaxWidth = 340f;
@@ -111,16 +108,15 @@ internal sealed class PeopleNoteItem : ListingItem
     }
 }
 
-// A person as a list row: a friend, yourself, a search hit.
 internal sealed class PeoplePersonItem : ListingItem
 {
     public string UserId = string.Empty;
     public string Name = string.Empty;
     public color NameTint = DashTheme.Text;
     public string? AvatarHash;
-    // the face plays when it is animated (PublicUserInfo.AnimatedPictures)
+    // the face plays when its animated, PublicUserInfo.AnimatedPictures
     public bool Animated;
-    // null: nothing to say about presence, so no dot
+    // null = no presence dot
     public string? Mode;
     public string Line = string.Empty;
     public int Unread;
@@ -135,7 +131,6 @@ internal sealed class PeoplePersonItem : ListingItem
     }
 }
 
-// A row that opens a view: the requests, the blocked accounts.
 internal sealed class PeopleLinkItem : ListingItem
 {
     public string Count = string.Empty;
@@ -169,7 +164,7 @@ internal sealed class PeopleProseItem : ListingItem
     public string Text = string.Empty;
     public float Height = 40f;
     public bool Muted;
-    // Text is rich text already escaped (a rendered bio); otherwise it shows as written.
+    // true = Text is rich text already escaped like the rendered bio, false shows it as written
     public bool Rich;
 
     public PeopleProseItem(string key) : base(key)
@@ -222,7 +217,6 @@ internal sealed class PeopleFactItem : ListingItem
     }
 }
 
-// Somebody with up to two answers beside their name: a request, a block.
 internal sealed class PeopleAnswerItem : ListingItem
 {
     public string UserId = string.Empty;
@@ -237,7 +231,7 @@ internal sealed class PeopleAnswerItem : ListingItem
     public bool PrimaryLit;
     public string SecondaryLabel = string.Empty;
     public PeopleAction Secondary;
-    // a tag ahead of the meta line: Bot on a request from a bot
+    // a tag ahead of the meta line, Bot on a request from a bot
     public string Badge = string.Empty;
 
     public PeopleAnswerItem(string key) : base(key)
@@ -264,7 +258,7 @@ internal sealed class PeopleMessageItem : ListingItem
     public string Meta = string.Empty;
     public float Height = 40f;
     public float BubbleWidth = 120f;
-    // ours, still on its way to the service / turned back by it (pressing the bubble sends it again)
+    // ours, still on its way to the service / turned back by it. pressing the bubble sends it again
     public bool Sending;
     public bool Failed;
 
@@ -294,13 +288,12 @@ internal sealed class PeopleItemMessageItem : ListingItem
 
 internal enum InviteCardState
 {
-    // nothing heard yet about whether the session runs; shown as live until told otherwise
+    // also covers no status yet, shown as live
     Live,
     Ended,
     Expired,
 }
 
-// An invite to a session: its world's picture, who hosts it, how full it is, and Join while it stands.
 internal sealed class PeopleInviteMessageItem : ListingItem
 {
     public ChatMessageInfo Message = new();
@@ -308,7 +301,6 @@ internal sealed class PeopleInviteMessageItem : ListingItem
     public string FromName = string.Empty;
     public string Meta = string.Empty;
     public InviteCardState State;
-    // how full it is now, when the service said; otherwise as it was when the invite went
     public int Users;
     public int MaxUsers;
     // already open on this machine, so Join goes there instead
@@ -320,7 +312,6 @@ internal sealed class PeopleInviteMessageItem : ListingItem
     }
 }
 
-// Their dots at the foot of the chat while they are typing.
 internal sealed class PeopleTypingItem : ListingItem
 {
     public PeopleTypingItem(string key) : base(key)
@@ -365,7 +356,7 @@ internal sealed class PeopleActionsItem : ListingItem
     }
 }
 
-// A typed value on the edit page. The row is pooled, so it writes through the item, never to itself.
+// row is pooled, so it writes through the item, never to itself
 internal sealed class PeopleFieldItem : ListingItem
 {
     public string Placeholder = string.Empty;
@@ -404,7 +395,6 @@ internal sealed class PeoplePictureItem : ListingItem
     public string Status = string.Empty;
     // the preview plays an animated picture
     public bool Animate;
-    // said instead of Status once the picture turns out animated, empty for nothing to say
     public string AnimatedStatus = string.Empty;
 
     public PeoplePictureItem(string key, LocaleText label) : base(key)
@@ -426,7 +416,6 @@ internal sealed class PeopleLanguagesItem : ListingItem
     }
 }
 
-// The addresses a bio links to, one pill each, laid out over Width (the body's, when the page was built).
 internal sealed class PeopleLinksItem : ListingItem
 {
     public readonly List<Uri> Links = new();
@@ -438,7 +427,6 @@ internal sealed class PeopleLinksItem : ListingItem
     }
 }
 
-// The bio on the edit page: the markdown as typed, and how it reads.
 internal sealed class PeopleBioEditItem : ListingItem
 {
     public Func<string>? Read;
@@ -451,7 +439,6 @@ internal sealed class PeopleBioEditItem : ListingItem
     }
 }
 
-// Pronouns on the edit page: typed, or picked from the common sets with the pill.
 internal sealed class PeoplePronounsItem : ListingItem
 {
     public Func<string>? Read;

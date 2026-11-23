@@ -7,9 +7,8 @@ using Helio.UI.Listing;
 
 namespace Lumora.Core.Components.UI;
 
-// Owns every button on a pooled Groups row. A button's press action is a SyncDelegate, which a closure
-// cannot be named as, so the press lands on a method here; rows are rebound as lists scroll, so what is
-// registered is the ROW and a control index, and the item is read off the row when it fires. -xlinka
+// press actions are SyncDelegates and cant name a closure, so presses land on methods here
+// rows rebind on scroll so register the ROW + control index and read the item off the row at fire time -xlinka
 [ComponentCategory("Hidden")]
 public sealed class GroupsRelay : Component
 {

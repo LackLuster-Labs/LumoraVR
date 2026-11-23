@@ -6,19 +6,15 @@ using System.Collections.Generic;
 using Helio.UI;
 using Helio.UI.Layout;
 using Lumora.Core.Components.Network;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI.Worlds;
 
-// The sideways run of sessions under a world's detail view: one card per host of that world, arrows at
-// the ends, a slim bar under it, and the wheel mapped onto x so a mouse over the strip moves it.
-//
-// The cards are keyed by session id and pooled, because this is looking at exactly the data that
-// re-announces itself once a second. A session that goes away takes its card with it, and if it was
-// the selected one the selection moves to whatever is still there rather than pointing at nothing.
-// -xlinka
 internal sealed class SessionStrip
 {
+    private static readonly LocaleText NoSessions = "Worlds.Sessions.Empty".AsLocale("No sessions right now.");
+
     public Func<SessionListEntry, Lumora.Core.Assets.IAssetProvider<Lumora.Core.Assets.TextureAsset>?>? ThumbnailFor;
     public Action<string>? ForgetThumbnail;
     public const float CardWidth = 300f;
@@ -29,8 +25,7 @@ internal sealed class SessionStrip
     private const float BarGap = 8f;
     private const float MinHandleWidth = 36f;
 
-    // Same "a fresh rect is 100x100 until the canvas lays it out" floor the other scrollers use: sizing
-    // the handle against that default computes a bogus range.
+    // same floor as other scrollers, a fresh rect is 100x100 until layout which gives the handle a bollocks range
     private const float UnlaidViewportFloor = 100f;
 
     public readonly Slot Root;
@@ -88,18 +83,17 @@ internal sealed class SessionStrip
         BrowserParts.Flex(viewport, 1f, 1f);
         viewport.AttachComponent<Mask>().ShowMaskGraphic.Value = false;
         _scroll = viewport.AttachComponent<ScrollRect>();
-        // Each card carries a Join.
+        // each card carries a Join, so rows act on release
         _scroll.RowsActOnRelease.Value = true;
-        // The strip only travels sideways, so give the wheel somewhere to go: four notches of the
-        // vertical step per notch puts a card and a bit under each click of the wheel.
+        // the strip only scrolls sideways, so the wheel goes horizontal. 4x the vertical step is about a card per wheel click
         _scroll.WheelScrollsHorizontal.Value = true;
         _scroll.ScrollSensitivity.Value = new float2(1f, 4f);
         _scroll.ScrollChanged += (_, _) => UpdateBar();
 
         _contentSlot = viewport.AddSlot("Content");
         _contentRect = _contentSlot.AttachComponent<RectTransform>();
-        // Left-anchored full-height strip whose WIDTH is written by SizeContent from the card count.
-        // Nothing else may touch this rect: ScrollRect owns the position through the chunk offset.
+        // left-anchored full height, WIDTH set by SizeContent from the card count. nothing else touches this rect,
+        // ScrollRect owns the position via the chunk offset
         _contentRect.AnchorMin.Value = new float2(0f, 0f);
         _contentRect.AnchorMax.Value = new float2(0f, 1f);
         _contentRect.OffsetMin.Value = float2.Zero;
@@ -112,8 +106,8 @@ internal sealed class SessionStrip
 
         _emptySlot = viewport.AddSlot("Empty");
         BrowserParts.Fill(_emptySlot.AttachComponent<RectTransform>());
-        _parts.Label(_emptySlot, "No sessions right now.", DashTheme.FontBody, DashTheme.TextMuted,
-            BrowserParts.Weight.Regular, TextHorizontalAlignment.Center);
+        LocaleTextRegistry.Bind(_parts.Label(_emptySlot, string.Empty, DashTheme.FontBody, DashTheme.TextMuted,
+            BrowserParts.Weight.Regular, TextHorizontalAlignment.Center), NoSessions);
         _emptySlot.ActiveSelf.Value = false;
 
         _right = _parts.AddButton(row, "›", ArrowWidth, CardHeight, DashTheme.Surface,
@@ -144,9 +138,8 @@ internal sealed class SessionStrip
 
     public SessionCard? Selected => SelectedId != null && _cards.TryGetValue(SelectedId, out var card) ? card : null;
 
-    // Walk the group's sessions into the pool: reuse what is already there, append what is new, and
-    // drop what has gone. Insertion order is deliberately kept - re-sorting on a live update is what
-    // makes cards swap places under the cursor mid-click. -xlinka
+    // reuse existing cards, append new ones, drop gone ones. insertion order is kept on purpose, re-sorting on a live
+    // update swaps cards under the cursor mid-click -xlinka
     public void Apply(IReadOnlyList<SessionListEntry> sessions)
     {
         for (int i = 0; i < _order.Count; i++)
@@ -194,8 +187,8 @@ internal sealed class SessionStrip
             card.ApplyArt(ThumbnailFor?.Invoke(entry));
         }
 
-        // The selection has to survive a session vanishing: fall through to the first card that is
-        // still standing rather than leaving the primary button pointed at nothing.
+        // selection has to survive a session vanishing, fall back to the first remaining card so the primary button
+        // never points at nothing
         if (SelectedId == null || !_cards.ContainsKey(SelectedId))
             Select(_order.Count > 0 ? _order[0] : null, notify: false);
         else
@@ -277,8 +270,8 @@ internal sealed class SessionStrip
         float travel = viewportWidth - handleWidth;
         float fraction = System.Math.Clamp(_scroll.AbsolutePosition.x / excess, 0f, 1f);
         float offset = fraction * travel;
-        // The bar spans the whole strip row, arrows included, but the travel it reports is the
-        // viewport's - line the handle up with the viewport by shifting it past the left arrow.
+        // the bar spans the whole row including arrows but travel is the viewport's, so shift the handle past the
+        // left arrow to line it up
         float barLead = ArrowWidth + DashTheme.Gap;
         var min = _handleRect.OffsetMin.Value;
         var max = _handleRect.OffsetMax.Value;
@@ -319,7 +312,7 @@ internal sealed class SessionStrip
         _scroll.AbsolutePosition = new float2(System.Math.Clamp(shown, 0f, excess), 0f);
     }
 
-    // Let go, the strip lands where the last drag frame put the handle, not where the release jolted it.
+    // on release the strip stays where the last drag frame put the handle, not where the release jolted it
     private void OnHandleRelease(UIInteractionContext context)
     {
         if (!_handleDragging)
@@ -330,9 +323,13 @@ internal sealed class SessionStrip
     }
 }
 
-// One host of the world in the detail view's strip. Host, occupancy, how it was found, and a Join.
 internal sealed class SessionCard
 {
+    private static readonly LocaleText UnnamedHost = "Worlds.Session.UnnamedHost".AsLocale("(unnamed host)");
+
+    private static LocaleText VisibilityWord(string visibility)
+        => "Worlds.Session.Visibility".AsLocale("{0, select, Private {Private} LAN {LAN} Contacts {Friends} other {Public}}", visibility);
+
     public readonly Slot Root;
     public SessionListEntry? Entry;
     public Action? Activate;
@@ -387,7 +384,7 @@ internal sealed class SessionCard
         BrowserParts.PinBottomCorner(_visibilityChip.Root.GetComponent<RectTransform>()!, 14f, 78f,
             DashTheme.ChipHeight, fromRight: false, xOffset: 74f);
 
-        _join = parts.AddButton(Root, "Join", 84f, DashTheme.ControlHeight, DashTheme.Accent,
+        _join = parts.AddButton(Root, WorldsLocale.Join.Resolve(), 84f, DashTheme.ControlHeight, DashTheme.Accent,
             DashTheme.AccentHover, DashTheme.AccentPressed, DashTheme.OnAccent,
             BrowserParts.Weight.Semibold, () => Join?.Invoke());
         BrowserParts.PinBottomCorner(_join.Root.GetComponent<RectTransform>()!, 12f, 84f,
@@ -404,15 +401,15 @@ internal sealed class SessionCard
     {
         Entry = entry;
         _art.SetPlaceholder(WorldGroup.TryReadMode(entry.Tags, out var mode) ? mode : null, entry.Name);
-        string host = string.IsNullOrEmpty(entry.HostUsername) ? "(unnamed host)" : entry.HostUsername;
+        string host = string.IsNullOrEmpty(entry.HostUsername) ? UnnamedHost.Resolve() : entry.HostUsername;
         BrowserParts.SetText(_host, BrowserParts.Truncate(host, 28));
         _hostLink.Bind(entry.HostUserId, DashTheme.Text);
-        BrowserParts.SetText(_users, $"{entry.ActiveUsers}/{entry.MaxUsers} users");
-        _sourceChip.Set(entry.Source == SessionSource.Internet ? "Internet" : "Local",
+        BrowserParts.SetText(_users, WorldsLocale.SessionUsers(entry.ActiveUsers, entry.MaxUsers).Resolve());
+        _sourceChip.Set((entry.Source == SessionSource.Internet ? WorldsLocale.Internet : WorldsLocale.Local).Resolve(),
             DashTheme.Field, DashTheme.TextDim);
-        _visibilityChip.Set(entry.Visibility.ToString(), DashTheme.Field, DashTheme.TextDim);
+        _visibilityChip.Set(VisibilityWord(entry.Visibility.ToString()).Resolve(), DashTheme.Field, DashTheme.TextDim);
         _join.SetEnabled(entry.HasSpace);
-        _join.SetLabel(entry.HasSpace ? "Join" : "Full");
+        _join.SetLabel((entry.HasSpace ? WorldsLocale.Join : WorldsLocale.Full).Resolve());
     }
 
     public void SetSelected(bool selected)

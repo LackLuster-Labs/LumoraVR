@@ -7,18 +7,9 @@ using LumoraEngine = Lumora.Core.Engine;
 
 namespace Lumora.Source.Godot.UI;
 
-// One line, bottom of the screen, while a world is still assembling itself.
-//
-// Opening a saved world or joining one returns immediately and holds the focus change until the world
-// is actually somewhere you can stand. That is the right behaviour and it used to be completely
-// silent: you pressed Open, nothing happened, and a few seconds later you were somewhere else. This
-// says what is going on for those few seconds, and gets out of the way the instant it lands.
-//
-// It is a CanvasLayer, not world geometry, on purpose: the world it is describing is by definition not
-// ready to hold anything, and the world you are standing in is not the one loading. -xlinka
 public partial class WorldLoadOverlay : CanvasLayer
 {
-    // Under the dash composite (100) and the cursor (101), over the 3D view.
+    // under the dash composite 100 and cursor 101, over the 3D view
     private const int OverlayLayer = 99;
 
     private PanelContainer _pill = null!;
@@ -104,8 +95,7 @@ public partial class WorldLoadOverlay : CanvasLayer
         string text = "WorldLoad.Overlay".AsLocale("Loading {0}", name).Resolve()
             + "  -  " + world.LoadStateDescription.Resolve();
 
-        // The state line changes as the backlog drains; the label write is the only cost here and it is
-        // gated on the text actually differing.
+        // the state line changes as the backlog drains, the label write is the only cost and it's gated on the text changing
         if (text != _appliedText)
         {
             _appliedText = text;

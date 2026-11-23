@@ -8,18 +8,14 @@ using LumoraEngine = Lumora.Core.Engine;
 
 namespace Lumora.Source.Godot.UI;
 
-// The chat box's capture laid over the window in the bottom left corner, the same way the dash's capture is
-// laid over all of it: a canvas item composites after the 3D frame with no camera in the path, so the box
-// cannot trail or swim against the view. It is sized off the window height, so it reads the same at any
-// resolution, and hides outright in VR. -xlinka
 public partial class ChatBoxOverlay : CanvasLayer
 {
-    // Under the world-loading line (99), the dash composite (100) and the cursor (101).
+    // under the world-loading line 99, dash composite 100 and cursor 101
     private const int OverlayLayer = 98;
     private const string CompositeShader = "res://Shaders/ChatBoxScreen.gdshader";
     private const float DesignHeight = 1080f;
-    // A Deck's 7-inch screen holds 800 lines: the box goes on at its design size there, so its smallest text
-    // is 13 pixels tall rather than 9.
+    // a Decks 7-inch screen is 800 lines so the box goes on at its design size there and the smallest text is 13 px
+    // tall, not 9
     private const float HandheldDesignHeight = 800f;
     private const float Margin = 18f;
 
@@ -45,14 +41,14 @@ public partial class ChatBoxOverlay : CanvasLayer
         AddChild(_view);
     }
 
-    // Called once per frame from the runner, next to the dash overlay's tick.
+    // once a frame from the runner, next to the dash overlay tick
     public void Tick(LumoraEngine? engine)
     {
         var box = DesktopChatBox.LocalInstance;
         var texture = ResolveTexture(engine, box);
         bool show = texture != null;
 
-        // Re-read every tick, as the dash overlay does: a rebuilt viewport hands back a new texture.
+        // re-read every tick like the dash overlay, a rebuilt viewport returns a new texture
         if (!ReferenceEquals(_boundTexture, texture))
         {
             _boundTexture = texture;
@@ -95,19 +91,20 @@ public partial class ChatBoxOverlay : CanvasLayer
         if (viewport == null)
             return;
 
-        // The visible rect is in canvas units, which the window's stretch already scales to its pixels, so a
-        // share of its height is the same share of the window's at any size.
+        // visible rect is in canvas units the window stretch already scales, so a share of its height is the same
+        // share of the window at any size
         var window = viewport.GetVisibleRect().Size;
         float design = Lumora.Core.SteamDeckPlatform.IsSteamDeck ? HandheldDesignHeight : DesignHeight;
         float scale = Mathf.Clamp(window.Y / design, 0.3f, 3f);
         var canvas = box.CanvasSize;
         var size = new Vector2(canvas.x * scale, canvas.y * scale);
-        var position = new Vector2(Margin * scale, window.Y - Margin * scale - size.Y);
+        // raised over a phone keyboard, the reported rect below moves with it so the pointer follows
+        var position = new Vector2(Margin * scale, window.Y - Margin * scale - size.Y - Lumora.Core.Input.KeyboardLift.Share * window.Y);
         if (_view.Size != size)
             _view.Size = size;
         if (_view.Position != position)
             _view.Position = position;
-        // The cursor's ray finds the box by where it is on the window (ChatBoxPortal).
+        // the cursor ray finds the box by its window position, see ChatBoxPortal
         if (window.X > 0f && window.Y > 0f)
             box.SetScreenRect(position.X / window.X, position.Y / window.Y, size.X / window.X, size.Y / window.Y);
     }
