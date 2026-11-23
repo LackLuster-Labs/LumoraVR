@@ -3,14 +3,10 @@
 
 using System;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Touch;
 
-// Buzzes the hand of the person at this machine while it is inside this slot's colliders: a curtain brushed
-// aside, water stirred. Intensity is the strength. With UseSpeed the strength follows how fast the hand moves
-// through instead, from StartIntensity at StartSpeed to EndIntensity at EndSpeed in metres a second, shaped by
-// Power, the speed eased toward the hand's at SpeedResponse a second. Local VR hands only, a short pulse at a
-// time while inside; nothing runs without VR. -xlinka
 [ComponentCategory("Interaction/Touch")]
 [SingleInstancePerSlot]
 public sealed class HapticZone : Component
@@ -19,7 +15,9 @@ public sealed class HapticZone : Component
 
     public readonly Sync<float> Intensity;
     public readonly Sync<bool> UseSpeed;
+    [Quantity(typeof(SpeedKind))]
     public readonly Sync<float> StartSpeed;
+    [Quantity(typeof(SpeedKind))]
     public readonly Sync<float> EndSpeed;
     public readonly Sync<float> StartIntensity;
     public readonly Sync<float> EndIntensity;

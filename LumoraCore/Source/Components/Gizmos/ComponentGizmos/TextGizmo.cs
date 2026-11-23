@@ -9,19 +9,11 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// The rectangle a text renderer's glyphs actually occupy, which is the thing alignment and line
-// spacing move around and which is invisible until something is laid out against it.
-//
-// Measured from the generated mesh rather than recomputed from the font: the renderer already built
-// the glyph quads, and re-deriving the box from metrics would be a second implementation of the
-// layout that can disagree with the first. No drag pads - text extent is a RESULT, and a pad that appeared
-// to drag it would be editing nothing. The one pad it has is the pencil at the top corner, which types into
-// the text in place (TextEditSession). -xlinka
 [ComponentCategory("Utility/Gizmos")]
 [GizmoForComponent(typeof(TextRenderer))]
 public class TextGizmo : ComponentGizmo
 {
-    // Soft magenta, so text chrome is not mistaken for a collider or a camera.
+    // soft magenta so text chrome isn't mistaken for a collider or camera
     protected override color BaseTint => EditTint;
 
     public static readonly color EditTint = new(0.95f, 0.5f, 0.95f, 0.85f);
@@ -49,15 +41,14 @@ public class TextGizmo : ComponentGizmo
         var size = bounds.Size;
         var center = bounds.Center;
 
-        // Flat text gets a rectangle; anything with real depth (an extruded or outlined build) gets the
-        // full box, because a rectangle would hide half of it.
+        // flat text gets a rectangle, anything with real depth like an extruded or outlined build gets the full box,
+        // a rectangle would hide half of it
         if (size.z <= FlatThreshold)
             wire.Rect(new float3(center.x, center.y, center.z), size.x, size.y);
         else
             wire.Box(bounds);
 
-        // Baseline origin tick: where the renderer's own zero sits inside the block, which is what
-        // alignment is actually moving.
+        // baseline origin tick, where the renderers own zero sits in the block which is what alignment moves
         wire.Cross(float3.Zero, OriginMarkerSize);
     }
 
@@ -107,8 +98,8 @@ public class TextGizmo : ComponentGizmo
         Render(icon, quad, ink);
     }
 
-    // Top corner on the reading side, a little out from the glyphs, as big as a line of the text within limits
-    // so it is neither lost beside a headline nor bigger than a footnote.
+    // top corner on the reading side a little out from the glyphs, sized like a text line within limits so its not
+    // lost by a headline or bigger than a footnote
     protected override void LayoutHandles()
     {
         var pad = _pad;
@@ -127,8 +118,8 @@ public class TextGizmo : ComponentGizmo
         pad.ActiveSelf.Value = IsVisible;
     }
 
-    // The glyph mesh is built after the text field changes, so the box can grow a frame or more after the write
-    // that changed it. Typing in place would otherwise leave the wire and the pencil on the old size.
+    // the glyph mesh builds after the text field changes so the box can grow a frame or more after the write
+    // without this typing in place leaves the wire and the pencil stuck at the old size
     public override void OnUpdate(float delta)
     {
         base.OnUpdate(delta);

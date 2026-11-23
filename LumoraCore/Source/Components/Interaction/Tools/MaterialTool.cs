@@ -10,26 +10,15 @@ using Lumora.Core.Components.UI;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Sync;
 using Lumora.Core.Physics;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Paints with the material orb loaded in its cartridge.
-//
-// The material lives in an orb, not in a field on the tool: a sphere drawn in that material, seated in a
-// glass socket a hand's width down the tool where anyone can see what it carries, and an object of its
-// own that can be pulled out, handed over, copied or dropped into another tool. Secondary with the
-// cartridge empty makes an orb of the material under the laser and seats it. Primary paints: the ray
-// paints the surface it hits, area paints everything inside the sphere at the tip and keeps painting
-// while held, object swaps the hit material across the object it belongs to, scene across the world.
-// Pointed at nothing a sky material goes on the world's sky, and secondary picks the sky up as an orb.
-//
-// Materials are read and written through the renderer's Materials list BY INDEX. MeshRenderer.Material
-// is an accessor that ADDS an empty slot-zero entry when the list is empty, so going through it would
-// edit the thing it was only supposed to look at. -xlinka
+// read and write Materials BY INDEX, MeshRenderer.Material ADDS an empty slot-zero entry on an empty list ffs -xlinka
 [ComponentCategory("Interaction/Tools")]
 public sealed class MaterialTool : EquippableTool
 {
-    // Along the tool from the hand: the cartridge, the cone, the tip.
+    // distances along the tool from the hand, cartridge cone tip
     private const float SocketDistance = 0.10f;
     private const float ConeDistance = 0.20f;
     private const float TipDistance = 0.225f;
@@ -40,9 +29,10 @@ public sealed class MaterialTool : EquippableTool
     private const int MaxParentWalk = 16;
 
     public readonly Sync<MaterialToolMode> Mode = new();
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> AreaRadius = new();
 
-    // A tool saved before the cartridge kept its material here. It is loaded as an orb on start.
+    // saves from before the cartridge keep the material here, loaded as an orb on start
     public readonly AssetRef<MaterialAsset> StoredMaterial = new();
 
     private readonly SyncRef<MagnetSocket> _cartridge = new();
@@ -84,15 +74,11 @@ public sealed class MaterialTool : EquippableTool
         RefreshAreaIndicator();
     }
 
-    // The tool's shape is written by the machines whose writes it is theirs to make: whoever made it,
-    // whoever holds it, the authority while nobody does. Everyone else receives it.
     private bool MayShape()
         => World != null && Slot != null && (IsMintedHere || Slot.IsUnderLocalUser || (World.IsAuthority && Slot.ActiveUserRoot == null));
 
     // VISUAL
 
-    // A glass socket where the orb sits, a cone beyond it pointing at what gets painted, and the tip at
-    // the cone's point.
     protected override void EnsureVisual()
     {
         if (!MayShape())
@@ -100,10 +86,9 @@ public sealed class MaterialTool : EquippableTool
 
         var cone = Slot.FindChild("Visual", recursive: false) ?? Slot.AddSlot("Visual");
         cone.LocalPosition.Value = float3.Backward * ConeDistance;
-        // The cone's apex runs along +Y, so it is turned to point down the tip direction (Backward).
+        // cone apex is +Y, turned down the tip direction (Backward)
         cone.LocalRotation.Value = floatQ.AxisAngleRad(float3.Right, -MathF.PI * 0.5f);
         cone.LocalScale.Value = float3.One;
-        // What this tool used to wear: the generic tinted cone and the bead that stood in for the material.
         cone.FindChild("Bead", recursive: false)?.Destroy();
         cone.GetComponent<UnlitMaterial>()?.Destroy();
 
@@ -124,8 +109,8 @@ public sealed class MaterialTool : EquippableTool
         socketSlot.LocalPosition.Value = float3.Backward * SocketDistance;
         var socket = socketSlot.GetComponent<MagnetSocket>() ?? socketSlot.AttachComponent<MagnetSocket>();
         socket.MaxDistance.Value = SnapReach;
-        // An orb seats at its own size whatever it was scaled to outside: a video player's 360 orb is the
-        // screen's height beside it and a plain 5 cm orb in the cartridge.
+        // orbs seat at their own size whatever they were scaled to, a video players 360 orb is screen height outside
+        // and a plain 5 cm orb in the cartridge
         socket.ResetItemScale.Value = true;
         bool tagged = false;
         foreach (var tag in socket.TagWhitelist)
@@ -158,7 +143,7 @@ public sealed class MaterialTool : EquippableTool
             renderer.Materials.GetElement(0).Target = material;
     }
 
-    // The sphere area mode paints inside, standing just past the tip and shown only in that mode.
+    // area mode sphere, just past the tip, only shown in that mode
     private void EnsureAreaIndicator()
     {
         var slot = _areaIndicator.Target;
@@ -208,7 +193,7 @@ public sealed class MaterialTool : EquippableTool
         _strokePainted.Clear();
         if (Mode.Value == MaterialToolMode.Area)
         {
-            // An area stroke keeps painting while held, and the whole stroke is one step back.
+            // area stroke paints while held, the whole stroke is one undo step
             _stroke = BeginUndoBatch(UndoLocale.ApplyMaterial);
             _stroking = true;
             PaintArea(material);
@@ -258,8 +243,7 @@ public sealed class MaterialTool : EquippableTool
         if (hitSlot != null && FindRelay(hitSlot) is { } relay)
             return PaintRelay(relay, hitSlot, material);
         var renderer = hitSlot != null ? FindRenderer(hitSlot) : null;
-        // Nothing paintable under the beam, the open sky or something with no surface of its own: a sky
-        // material goes on the world's sky.
+        // nothing paintable under the beam (sky, or no surface of its own) so a sky material goes on the world sky
         if (renderer == null)
             return material is ISkyboxMaterial sky && PaintSky(sky);
         if (Mode.Value == MaterialToolMode.Ray && !MaterialPaintPolicy.Allows(renderer.Slot))
@@ -271,7 +255,6 @@ public sealed class MaterialTool : EquippableTool
             var scope = Mode.Value == MaterialToolMode.Scene ? World?.RootSlot : ObjectOf(hitSlot!);
             if (scope == null)
                 return false;
-            // A hit that cannot tell which surface it landed on swaps every material the renderer wears.
             int recorded = 0;
             foreach (var replaced in MaterialsOf(renderer, surface))
             {
@@ -284,7 +267,7 @@ public sealed class MaterialTool : EquippableTool
         return Apply(renderer, surface, material) > 0;
     }
 
-    // Everything inside the sphere at the tip, every surface of it, once per stroke. Never the painter.
+    // everything in the tip sphere, every surface, once per stroke. never the painter
     private void PaintArea(IAssetProvider<MaterialAsset> material)
     {
         var physics = World?.Physics;
@@ -293,8 +276,7 @@ public sealed class MaterialTool : EquippableTool
         float radius = MathF.Max(0.005f, AreaRadius.Value);
         var center = Slot.LocalPointToGlobal(float3.Backward * (TipDistance + radius));
         _areaHits.Clear();
-        // Sensors are asked for too: a grabbable prop's collider is one. A bare trigger is a zone or a
-        // volume, not a surface, and is passed over.
+        // include sensors, a grabbable props collider is one. bare triggers are zones or volumes, skip those
         physics.OverlapSphere(center, Slot.LocalScaleToGlobal(radius), _areaHits, hitTriggers: true);
         var own = Slot.ActiveUserRoot;
         foreach (var hit in _areaHits)
@@ -313,8 +295,6 @@ public sealed class MaterialTool : EquippableTool
         }
     }
 
-    // Through a relay: the surfaces it stands for, or in object and scene mode the material on its first one,
-    // swapped everywhere it shows. A paint policy is asked for the surfaces painted directly, not for a swap.
     private bool PaintRelay(MeshRendererMaterialRelay relay, Slot hitSlot, IAssetProvider<MaterialAsset> material)
     {
         if (Mode.Value is MaterialToolMode.Object or MaterialToolMode.Scene)
@@ -349,7 +329,7 @@ public sealed class MaterialTool : EquippableTool
         return recorded;
     }
 
-    // Puts the material on one surface, or on every surface for -1. Returns the undo steps it recorded.
+    // surface -1 = every surface. returns the number of undo steps recorded
     private int Apply(Component renderer, int surface, IAssetProvider<MaterialAsset> material)
     {
         int recorded = 0;
@@ -361,8 +341,8 @@ public sealed class MaterialTool : EquippableTool
         return recorded;
     }
 
-    // Every material reference under scope holding the old material gets the new one: renderers, particles,
-    // UI, a sky, a switch, whatever wears one. One refusal skips that reference, not the rest.
+    // swaps every material reference under scope holding the old one, renderers particles UI sky switches
+    // a refusal skips that reference only
     private int ReplaceEverywhere(Slot scope, IAssetProvider<MaterialAsset> replaced, IAssetProvider<MaterialAsset> material)
     {
         var references = new List<AssetRef<MaterialAsset>>();
@@ -382,12 +362,10 @@ public sealed class MaterialTool : EquippableTool
         return recorded;
     }
 
-    // What a swap must not reach is MaterialSurfaces'; this tool is one of them.
     private void CollectMaterialReferences(Slot scope, List<AssetRef<MaterialAsset>> into)
         => MaterialSurfaces.CollectReferences(scope, Slot, into);
 
-    // The materials a hit on a renderer means: the one surface, or every one it wears when the surface is
-    // unknown.
+    // the hit surface's material, or all of them when the surface is unknown
     private static List<IAssetProvider<MaterialAsset>> MaterialsOf(Component renderer, int surface)
     {
         var found = new List<IAssetProvider<MaterialAsset>>();
@@ -416,7 +394,6 @@ public sealed class MaterialTool : EquippableTool
         return found;
     }
 
-    // A zone or a volume: only trigger colliders, and nothing to grab them by.
     private static bool IsBareTrigger(Slot slot)
     {
         bool trigger = false;
@@ -433,7 +410,6 @@ public sealed class MaterialTool : EquippableTool
 
     // SKY
 
-    // The Skybox showing in this world, if one is.
     private Skybox? ActiveSkybox()
     {
         if (World?.RootSlot is not { } root)
@@ -446,8 +422,8 @@ public sealed class MaterialTool : EquippableTool
         return null;
     }
 
-    // Onto the Skybox showing, else the first one, made the one showing, else a new one. A world on a
-    // gradient sky has no Skybox; the new one outranks the gradient, and undo takes it away again.
+    // onto the active Skybox, else the first one made active, else a new one
+    // a gradient-sky world has no Skybox, the new one outranks the gradient and undo removes it
     private bool PaintSky(ISkyboxMaterial material)
     {
         var root = World?.RootSlot;
@@ -505,8 +481,8 @@ public sealed class MaterialTool : EquippableTool
         return recorded > 0;
     }
 
-    // Nothing under the beam: an orb of the sky. A Skybox showing hands over its sky material; a gradient
-    // sky has none, so the orb carries a new material that looks the same.
+    // nothing under the beam = orb of the sky. an active Skybox gives its material, a gradient sky has none so the
+    // orb gets a new lookalike material
     private bool LoadSky()
     {
         var root = World?.RootSlot;
@@ -534,9 +510,9 @@ public sealed class MaterialTool : EquippableTool
 
     // SAMPLING
 
-    // Secondary loads the cartridge: an orb of the material under the laser, or of a material whose
-    // reference card the same hand holds, made and seated in one go. Holding an object's card instead
-    // pulls out every material under it as orbs. A loaded cartridge is left alone; Eject empties it.
+    // secondary loads the cartridge with an orb of the material under the laser, or of the material whose card the
+    // same hand holds
+    // holding an object's card pulls every material under it out as orbs. a loaded cartridge is left alone, Eject empties it
     public override bool OnSecondaryPress()
     {
         var heldObject = HeldReference<Slot>();
@@ -546,7 +522,6 @@ public sealed class MaterialTool : EquippableTool
             return false;
 
         var material = HeldReference<IAssetProvider<MaterialAsset>>();
-        // Where the material is taken from: a sealed object gives its materials to nobody but its owner.
         Slot? source = (material as Component)?.Slot;
         if (material == null)
         {
@@ -569,22 +544,7 @@ public sealed class MaterialTool : EquippableTool
         return material != null && Load(material) != null;
     }
 
-    // What the hand holding this tool also holds a reference card to, if anything.
-    private T? HeldReference<T>() where T : class
-    {
-        var grabbed = ActiveTool?.Grabber?.GrabbedObjects;
-        if (grabbed == null)
-            return null;
-        foreach (var held in grabbed)
-        {
-            if (held is Component component && component.Slot?.GetComponent<ReferenceProxy>()?.Target.Target is T target)
-                return target;
-        }
-        return null;
-    }
-
-    // An orb for every material under the object, laid out in a grid at the tip. The orbs carry the
-    // materials themselves, not copies, so editing one edits what the object wears.
+    // orbs carry the materials themselves not copies, editing one edits what the object wears
     private int ExtractAllMaterials(Slot scope)
     {
         var root = World?.RootSlot;
@@ -603,7 +563,6 @@ public sealed class MaterialTool : EquippableTool
         return made.Count;
     }
 
-    // Every material worn under scope, each once, in the order they are met. Orbs are not counted.
     private List<IAssetProvider<MaterialAsset>> MaterialsUnder(Slot scope)
     {
         var found = new List<IAssetProvider<MaterialAsset>>();
@@ -613,14 +572,14 @@ public sealed class MaterialTool : EquippableTool
             if (material != null && seen.Add(material))
                 found.Add(material);
         }
-        foreach (var mesh in scope.GetComponentsInChildren<MeshRenderer>())
+        foreach (var mesh in OwnParts.Components<MeshRenderer>(scope))
         {
             if (!Paintable(mesh.Slot))
                 continue;
             for (int i = 0; i < mesh.Materials.Count; i++)
                 Take(mesh.Materials.GetElement(i).Target);
         }
-        foreach (var skinned in scope.GetComponentsInChildren<SkinnedMeshRenderer>())
+        foreach (var skinned in OwnParts.Components<SkinnedMeshRenderer>(scope))
         {
             if (!Paintable(skinned.Slot))
                 continue;
@@ -631,7 +590,7 @@ public sealed class MaterialTool : EquippableTool
         return found;
     }
 
-    // A grid facing the user, centred on the tip, an orb's width and a bit apart.
+    // grid facing the user, centred on the tip, a bit over an orb's width apart
     private void ArrangeAtTip(List<Slot> slots)
     {
         if (slots.Count == 0)
@@ -655,11 +614,6 @@ public sealed class MaterialTool : EquippableTool
 
     // CONVERTING
 
-    // Turns materials into another kind. Create New opens on the material kinds; the one picked is made,
-    // takes the old material's look, and replaces the old one wherever it was used. With an orb loaded
-    // that is its material across the whole world, and the new orb is the converted one; with an object
-    // held by its reference card it is every material under that object, each into an orb of its own laid
-    // out at the tip.
     private void Convert(Slot? scope)
     {
         if (IsDestroyed || World == null || SpawnBlocked || Security.ItemSeals.RefusesHere(scope, Security.SealRule.Inspect))
@@ -714,11 +668,10 @@ public sealed class MaterialTool : EquippableTool
         }
     }
 
-    // An orb of this material, seated in the cartridge.
     private MaterialOrb? Load(IAssetProvider<MaterialAsset> material)
         => Load((material as Component)?.Slot?.SlotName.Value ?? "Material", _ => material);
 
-    // An orb of the material make gives it, made on the orb's own slot or found elsewhere.
+    // make gets the orb's slot, it can build the material there or return one from elsewhere
     private MaterialOrb? Load(string name, Func<Slot, IAssetProvider<MaterialAsset>> make)
     {
         var socket = Cartridge;
@@ -753,7 +706,7 @@ public sealed class MaterialTool : EquippableTool
             Guarded(() => StoredMaterial.Target = null!);
     }
 
-    // Out of the cartridge and left where it was, as an object of its own.
+    // out of the cartridge, left where it is as its own object
     private void Eject()
     {
         var socket = Cartridge;
@@ -771,8 +724,7 @@ public sealed class MaterialTool : EquippableTool
 
     // TARGETS
 
-    // A relay at or above the hit stands for surfaces kept somewhere else, and is asked before any renderer:
-    // a collider tree beside a mesh rather than under it has no renderer above it at all.
+    // relay at or above the hit goes first, a collider tree beside a mesh has no renderer above it
     private MeshRendererMaterialRelay? FindRelay(Slot? hitSlot)
     {
         var current = hitSlot;
@@ -789,8 +741,7 @@ public sealed class MaterialTool : EquippableTool
 
     private Component? FindRenderer(Slot? hitSlot) => MaterialSurfaces.FindRenderer(hitSlot, Paintable);
 
-    // Not an orb (the whole point of one is to keep its material; a shader graph orb is one too), not a
-    // tool, this one or any other, not a protected subtree.
+    // not an orb (they keep their material, shader graph orbs too), not any tool including this one, not a protected subtree
     private bool Paintable(Slot slot)
         => MaterialSurfaces.Paintable(slot) && (Slot == null || !(ReferenceEquals(slot, Slot) || slot.IsDescendantOf(Slot)));
 
@@ -807,13 +758,13 @@ public sealed class MaterialTool : EquippableTool
         bool global = Mode.Value is MaterialToolMode.Object or MaterialToolMode.Scene;
         page.AddItem(new ContextMenuItem
         {
-            Label = Mode.Value switch
+            Label = (Mode.Value switch
             {
-                MaterialToolMode.Area => "Mode: Area",
-                MaterialToolMode.Object => "Mode: Object",
-                MaterialToolMode.Scene => "Mode: Scene",
-                _ => "Mode: Ray",
-            },
+                MaterialToolMode.Area => ToolMenuLocale.ModeArea,
+                MaterialToolMode.Object => ToolMenuLocale.ModeObject,
+                MaterialToolMode.Scene => ToolMenuLocale.ModeScene,
+                _ => ToolMenuLocale.ModeRay,
+            }).Resolve(),
             FillColor = global ? ClearFill : ActiveFill,
             OnPressed = _ =>
             {
@@ -826,7 +777,7 @@ public sealed class MaterialTool : EquippableTool
         {
             page.AddItem(new ContextMenuItem
             {
-                Label = $"Size {AreaRadius.Value * 100f:0} cm",
+                Label = ToolMenuLocale.SizeCm(AreaRadius.Value * 100f).Resolve(),
                 FillColor = ItemFill,
                 OnPressed = _ =>
                 {
@@ -845,23 +796,22 @@ public sealed class MaterialTool : EquippableTool
 
         if (HasOrb)
         {
-            // What can be done with the loaded material, together under its own name.
-            var loaded = new ContextMenuPage("Material");
-            loaded.AddItem(new ContextMenuItem { Label = "Edit", FillColor = ItemFill, OnPressed = _ => EditMaterial() });
-            loaded.AddItem(new ContextMenuItem { Label = "Copy", FillColor = ItemFill, OnPressed = _ => CopyMaterial() });
-            loaded.AddItem(new ContextMenuItem { Label = "Convert", FillColor = ArmFill, OnPressed = _ => Convert(null) });
-            loaded.AddItem(new ContextMenuItem { Label = "Eject", FillColor = ClearFill, OnPressed = _ => { if (!IsDestroyed) Eject(); } });
-            page.AddItem(new ContextMenuItem { Label = "Material", FillColor = ActiveFill, SubPage = loaded });
+            var loaded = new ContextMenuPage(ToolMenuLocale.Material.Resolve());
+            loaded.AddItem(new ContextMenuItem { Label = ToolMenuLocale.Edit.Resolve(), FillColor = ItemFill, OnPressed = _ => EditMaterial() });
+            loaded.AddItem(new ContextMenuItem { Label = ToolMenuLocale.Copy.Resolve(), FillColor = ItemFill, OnPressed = _ => CopyMaterial() });
+            loaded.AddItem(new ContextMenuItem { Label = ToolMenuLocale.Convert.Resolve(), FillColor = ArmFill, OnPressed = _ => Convert(null) });
+            loaded.AddItem(new ContextMenuItem { Label = ToolMenuLocale.Eject.Resolve(), FillColor = ClearFill, OnPressed = _ => { if (!IsDestroyed) Eject(); } });
+            page.AddItem(new ContextMenuItem { Label = ToolMenuLocale.Material.Resolve(), FillColor = ActiveFill, SubPage = loaded });
         }
 
         if (HeldReference<Slot>() is { } heldObject)
         {
-            page.AddItem(new ContextMenuItem { Label = "Convert All", FillColor = ArmFill, OnPressed = _ => Convert(heldObject) });
+            page.AddItem(new ContextMenuItem { Label = ToolMenuLocale.ConvertAll.Resolve(), FillColor = ArmFill, OnPressed = _ => Convert(heldObject) });
         }
 
         page.AddItem(new ContextMenuItem
         {
-            Label = "New",
+            Label = ToolMenuLocale.New.Resolve(),
             FillColor = ItemFill,
             OnPressed = _ =>
             {
@@ -878,11 +828,9 @@ public sealed class MaterialTool : EquippableTool
     {
         if (IsDestroyed || World == null || LoadedMaterial is not MaterialProvider material)
             return;
-        InFrontOfUser(out var position, out var rotation);
-        MaterialInspectorPanel.Spawn(World, material, position, rotation);
+        MaterialInspectorPanel.Spawn(World, material);
     }
 
-    // A copy of the loaded material in an orb of its own, in front of the user.
     private void CopyMaterial()
     {
         var root = World?.RootSlot;
@@ -902,7 +850,7 @@ public sealed class MaterialTool : EquippableTool
         });
     }
 
-    // Half a metre out along the head's flattened forward, a little below the eyes, turned to face back.
+    // 0.5 m along the head's flattened forward, a bit below the eyes, facing back
     private void InFrontOfUser(out float3 position, out floatQ rotation)
     {
         var head = World?.LocalUser?.Root?.HeadSlot;

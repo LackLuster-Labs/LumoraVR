@@ -3,10 +3,6 @@
 
 namespace Lumora.Core.Components.Interaction;
 
-// Keeps the held-object menu's Destroy away from the object it sits on and everything under it: a game piece
-// or a fixture people pick up and are meant to put back. Like GrabSaveBlock it stops the ordinary route, not
-// a tool or a script that removes things on purpose; who may destroy what at all is the permission gate's
-// call. -xlinka
 [ComponentCategory("Interaction/Grabbables")]
 [SingleInstancePerSlot]
 public sealed class DestroyBlock : Component

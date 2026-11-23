@@ -8,31 +8,10 @@ using Lumora.Core.Components.Meshes;
 using Lumora.Core.Components.UI;
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Interaction;
 
-public enum ToolShape
-{
-    Box,
-    Sphere,
-    Cylinder,
-    Cone,
-    Capsule,
-    Hull
-}
-
-// Places a primitive where you point, standing on the surface you pointed at.
-//
-// The shape's +Y goes up the surface normal and the body is pushed out by half its own height, so a
-// cylinder placed on a wall sticks out of the wall rather than being buried halfway into it. Flat
-// ground and a sloped roof therefore behave the same way, which is the whole reason the normal is
-// worth a second raycast. -xlinka
-//
-// Hull is drawn rather than placed: hold primary and sweep, and a convex hull grows around everything the
-// tip passed through. In a headset the tip is the tool's own; on a desktop it rides the pointer at the depth
-// of whatever was under it when the stroke began. Only the points still on the hull are kept, so a long
-// stroke stays a few hundred points at most, and they reach the shared list a few times a second instead
-// of every frame. -xlinka
 [ComponentCategory("Interaction/Tools")]
 public sealed class ShapeTool : EquippableTool
 {
@@ -45,11 +24,14 @@ public sealed class ShapeTool : EquippableTool
     private const double HullRefreshSeconds = 0.06;
 
     public readonly Sync<ToolShape> Shape = new();
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> ShapeSize = new();
     public readonly Sync<colorHDR> ShapeTint = new();
     // how far the six points of each sample sit from the tip
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> HullPointSize = new(0.025f);
     // points closer than this are taken as one
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> HullMergeDistance = new(0.01f);
     public readonly Sync<bool> HullFlatShading = new(true);
 
@@ -105,9 +87,6 @@ public sealed class ShapeTool : EquippableTool
         bool built = Guarded(() =>
         {
             slot.GlobalRotation = AlignUpTo(aim.Normal);
-            // Half the body's height along the normal: the shape stands ON the surface instead of
-            // straddling it. Every primitive here is centred on its own origin, so it is the same
-            // number for all of them.
             slot.GlobalPosition = aim.Point + aim.Normal * (size * 0.5f);
 
             var renderer = AttachSurface(slot);
@@ -172,8 +151,7 @@ public sealed class ShapeTool : EquippableTool
         base.OnDestroy();
     }
 
-    // Secondary steps the shape, same as the submenu entries - reaching for the radial menu to turn a
-    // box into a sphere is more ceremony than the change deserves.
+    // secondary cycles the shape like the submenu, opening the radial to turn a box into a sphere is too much ceremony
     public override bool OnSecondaryPress()
     {
         if (EditingBlocked || _hullSlot != null)
@@ -200,19 +178,19 @@ public sealed class ShapeTool : EquippableTool
         {
             page.AddItem(new ContextMenuItem
             {
-                Label = $"Point {HullPointSize.Value * 100f:0.#} cm",
+                Label = ToolMenuLocale.HullPoint(HullPointSize.Value * 100f).Resolve(),
                 FillColor = ItemFill,
                 OnPressed = _ => { if (!IsDestroyed) HullPointSize.Value = NextPreset(HullPointPresets, HullPointSize.Value); },
             });
             page.AddItem(new ContextMenuItem
             {
-                Label = $"Merge {HullMergeDistance.Value * 100f:0.#} cm",
+                Label = ToolMenuLocale.HullMerge(HullMergeDistance.Value * 100f).Resolve(),
                 FillColor = ItemFill,
                 OnPressed = _ => { if (!IsDestroyed) HullMergeDistance.Value = NextPreset(HullMergePresets, HullMergeDistance.Value); },
             });
             page.AddItem(new ContextMenuItem
             {
-                Label = "Flat",
+                Label = ToolMenuLocale.Flat.Resolve(),
                 FillColor = HullFlatShading.Value ? ActiveFill : ItemFill,
                 IsToggle = true,
                 IsToggled = HullFlatShading.Value,
@@ -226,7 +204,7 @@ public sealed class ShapeTool : EquippableTool
             float pick = preset;
             page.AddItem(new ContextMenuItem
             {
-                Label = $"Size {preset:0.##} m",
+                Label = ToolMenuLocale.SizeMetres(preset).Resolve(),
                 FillColor = MathF.Abs(ShapeSize.Value - preset) < 1e-4f ? ActiveFill : ItemFill,
                 OnPressed = _ => { if (!IsDestroyed) ShapeSize.Value = pick; },
             });
@@ -298,9 +276,9 @@ public sealed class ShapeTool : EquippableTool
 
     private float MergeDistance => MathF.Max(HullMergeDistance.Value, 0.001f);
 
-    // A headset sweeps the tip itself. A desktop hand barely moves while the pointer crosses the screen, so
-    // there the point rides the pointer at a fixed depth, taken from what it was on when the stroke began and
-    // pulled back by a point's reach so the first sample is not half buried in it.
+    // VR samples the tip. a desktop hand barely moves while the pointer crosses the screen, so the point rides the
+    // pointer at a fixed depth
+    // depth comes from what it was on at stroke start, pulled back by a point's reach so the first sample isn't half buried
     private bool SampleHullPoint(bool starting, out float3 point, out floatQ frame)
     {
         frame = Slot.GlobalRotation;
@@ -348,8 +326,7 @@ public sealed class ShapeTool : EquippableTool
         _hasSample = true;
     }
 
-    // A point inside the hull can never come back out of it, since the hull only grows, so only the current
-    // hull and the new samples go into each solve.
+    // the hull only grows so an inside point never comes back out, each solve takes just the current hull and new samples
     private void RefreshHull()
     {
         _lastRefresh = World?.TotalTime ?? 0;
@@ -377,8 +354,6 @@ public sealed class ShapeTool : EquippableTool
         Guarded(() => WritePoints(mesh.Points, _hullPoints));
     }
 
-    // The shared list moves to the new hull by changing only what changed: points that left the hull give
-    // their places to the ones that joined it.
     internal static void WritePoints(SyncFieldList<float3> list, List<float3> points)
     {
         var wanted = new HashSet<float3>(points);
@@ -408,8 +383,6 @@ public sealed class ShapeTool : EquippableTool
             list.RemoveAt(free[i]);
     }
 
-    // Finished hulls are centred on their own bounds, so they turn about their middle when grabbed, then get
-    // the collider and grab every other shape gets.
     private void FinishHull()
     {
         var slot = _hullSlot;

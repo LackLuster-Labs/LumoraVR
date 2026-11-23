@@ -10,19 +10,13 @@ using Logger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components.Touch;
 
-// One per world: every contact in it is worked out here in one pass a frame, run by the first receiver to update.
-//
-// The pass freezes every live sender into a flat array of shapes (each user's body included), drops them into a
-// hash grid of half metre cells, and asks each receiver only about the senders in the cells its own bounds cover.
-// A room of avatars covered in receivers and senders is then a few dozen sphere tests a receiver, not every receiver
-// against every sender in the room. Tags are checked by mask before anything is measured. -xlinka
 public sealed class ContactManager
 {
     private static readonly ConditionalWeakTable<World, ContactManager> Managers = new();
 
     private const float CellSize = 0.5f;
     private const int BucketCount = 1024;
-    // A shape covering more cells than this goes on the list every receiver checks.
+    // shapes covering more cells than this go on the list every receiver checks
     private const int MaxCells = 27;
 
     private readonly World _world;
@@ -57,7 +51,7 @@ public sealed class ContactManager
     public int SenderCount => _senders.Count;
     public int ReceiverCount => _receivers.Count;
 
-    // Last frame: shapes placed, sender-receiver pairs measured, and the wall time of the pass.
+    // last frame = shapes placed, sender-receiver pairs measured, pass wall time in ms
     public int LastShapes { get; private set; }
     public int LastPairs { get; private set; }
     public double LastMilliseconds { get; private set; }
@@ -243,7 +237,7 @@ public sealed class ContactManager
             if (distance >= radius + shape.Radius)
                 return;
             touching = true;
-            // How far in the sender's surface reaches: to the receiver's core is all the way.
+            // depth 0..1, 1 = the sender's surface reaches the receiver's core
             depth = MathF.Max(depth, System.Math.Clamp(1f - MathF.Max(distance - shape.Radius, 0f) / MathF.Max(radius, 1e-6f), 0f, 1f));
             speed = MathF.Max(speed, (shape.Velocity - receiverVelocity).Length);
         }

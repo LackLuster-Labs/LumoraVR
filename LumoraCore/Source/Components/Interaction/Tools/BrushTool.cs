@@ -8,21 +8,10 @@ using Lumora.Core.Components.Meshes;
 using Lumora.Core.Components.UI;
 using Lumora.Core.Input;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Draws strokes in the air. Hold primary and move; let go and the stroke is a thing of its own you can grab,
-// save, undo or rub out. The tip decides what a stroke becomes, and the ring changes it.
-//
-// In a headset the stroke comes off the brush's own tip, the trigger's pull is the pressure and the beam stays
-// off so it never clicks a panel across the room mid-stroke. On a desktop the stroke rides the pointer: pressed
-// on something it follows that surface, lifted half a stroke off it, and pressed on nothing it is drawn on a
-// pane facing you at arm's length, the way you would draw on glass.
-//
-// Points are laid by distance, never per frame, after the hand is smoothed: a slow careful line and a fast
-// flick come out with the same density, and a shaky hand does not leave a point every millimetre of jitter.
-// They go out to everyone else in batches a few times a second, appended to the shared stroke, so a long
-// stroke costs the network its new points and not its whole length on every tick. -xlinka
 [ComponentCategory("Interaction/Tools")]
 public sealed class BrushTool : EquippableTool
 {
@@ -44,9 +33,11 @@ public sealed class BrushTool : EquippableTool
     public readonly Sync<BrushTip> Kind = new();
     public readonly Sync<colorHDR> Color = new();
     // at a full pull, in metres at the user's own size
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Width = new();
-    // 0 draws the hand as it is; 1 irons out a lot of shake for a little lag
+    // 0 = raw hand, 1 irons out a lot of shake for a little lag
     public readonly Sync<float> Smoothing = new();
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> EraserSize = new();
 
     private static readonly colorHDR EraserTint = new(1f, 0.46f, 0.64f, 1f);
@@ -64,7 +55,7 @@ public sealed class BrushTool : EquippableTool
         new(1.00f, 0.45f, 0.78f, 1f),
     };
 
-    // The stroke being drawn and everything about it, on the drawing machine only.
+    // current stroke state, drawing machine only
     private Slot? _stroke;
     private StrokeMesh? _mesh;
     private BrushTip _strokeTip;
@@ -121,8 +112,6 @@ public sealed class BrushTool : EquippableTool
         EraserSize.Value = DefaultEraser;
     }
 
-    // The family as it is handed out: one brush per tip, each in a colour that shows the tip off. Any of them
-    // changes tip from its ring; the name is only what it is called on the shelf.
     public static string PresetName(BrushTip tip) => tip == BrushTip.Eraser ? "Eraser" : tip + " Brush";
 
     public void UsePreset(BrushTip tip)
@@ -177,15 +166,12 @@ public sealed class BrushTool : EquippableTool
             EndErase();
     }
 
-    // The machines whose writes the brush's own look is theirs to make: whoever made it, whoever holds it, and
-    // the authority while nobody does.
     private bool MayShape()
         => World != null && Slot != null && (IsMintedHere || Slot.IsUnderLocalUser || (World.IsAuthority && Slot.ActiveUserRoot == null));
 
     // VISUAL
 
-    // A bead on the tip in the brush's colour and as wide as the stroke it will make; for the eraser, a
-    // see-through ball as big as what it rubs out.
+    // tip bead in the brush colour at stroke width, eraser gets a see-through ball at erase size
     protected override void BuildVisualExtras(Slot visual)
     {
         var nib = EnsureBead(visual, "Nib", float3.Up * 0.0255f, 1f, VisualTint);
@@ -258,7 +244,7 @@ public sealed class BrushTool : EquippableTool
         return true;
     }
 
-    // Secondary rubs out the stroke the brush is on, whatever the tip.
+    // secondary erases the stroke under the brush, any tip
     public override bool OnSecondaryPress()
     {
         if (_stroke != null || _erasing || EditingBlocked)
@@ -275,7 +261,7 @@ public sealed class BrushTool : EquippableTool
         return true;
     }
 
-    // A click on a panel, a button or a touch target is that thing's click, not the start of a stroke on it.
+    // clicks on panels, buttons and touch targets go to them, not a new stroke
     private bool PointerOnPanel()
     {
         var laser = ActiveTool?.Laser;
@@ -355,7 +341,7 @@ public sealed class BrushTool : EquippableTool
         {
             if (_strokeTip == BrushTip.Confetti)
             {
-                // A flick still scatters evenly: the gap is filled in at the spacing, not jumped.
+                // a flick fills the gap at the spacing, not jumped, max 64 steps
                 var direction = (_smoothed - _lastPoint) / distance;
                 var from = _lastPoint;
                 int steps = System.Math.Min((int)(distance / spacing), 64);
@@ -384,7 +370,7 @@ public sealed class BrushTool : EquippableTool
             return;
         }
 
-        // The end goes where the brush let go, not a smoothing lag behind it.
+        // stroke end goes where the brush let go, not a smoothing lag behind
         if (_strokeTip != BrushTip.Confetti && SampleBrush(starting: false, out var end, out var facing)
             && float3.Distance(end, _lastPoint) > Spacing() * UserScale * 0.25f)
             AddPoint(end, facing);
@@ -415,7 +401,6 @@ public sealed class BrushTool : EquippableTool
                 mesh.Finished.Value = true;
                 var collider = slot.AttachComponent<MeshCollider>();
                 collider.Mesh.Target = mesh;
-                // Something to grab and stand things on, never a wall in anyone's way.
                 collider.CharacterCollider.Value = false;
                 slot.AttachComponent<Grabbable>();
             });
@@ -466,8 +451,8 @@ public sealed class BrushTool : EquippableTool
         _pendingFacing.Clear();
     }
 
-    // What this machine shows past the shared points: the ones not sent yet and the brush itself, so the
-    // stroke stays on the tip. Confetti leaves the brush out, or its chips would swim along behind it.
+    // local tail past the shared points, unsent points plus the brush so the stroke stays on the tip
+    // confetti leaves the brush out or its chips swim along behind it
     private void ShowTail()
     {
         var mesh = _mesh;
@@ -490,8 +475,7 @@ public sealed class BrushTool : EquippableTool
         mesh.RefreshNow();
     }
 
-    // How far apart points go, in the user's metres. Wide strokes need fewer; the spline lays them far apart
-    // on purpose and lets the curve through them do the rest.
+    // in the user's metres
     private float Spacing() => _strokeTip switch
     {
         BrushTip.Spline => MathF.Max(0.025f, Width.Value * 3f),
@@ -506,19 +490,16 @@ public sealed class BrushTool : EquippableTool
         return _strokeTip is BrushTip.Spline or BrushTip.Fill ? width : width * _pressure;
     }
 
-    // How hard the trigger is pulled, past the point that starts a stroke. A mouse button is all or nothing.
+    // use strength past the stroke start point, the trigger unless rebound. mouse button is all or nothing
     private float ReadPressure()
     {
         if (!InHeadset)
             return 1f;
-        var input = Engine.Current?.InputInterface;
         var side = (ActiveTool as HandTool)?.Side.Value ?? Chirality.Right;
-        var controller = side == Chirality.Left ? input?.LeftController : input?.RightController;
-        float trigger = controller?.TriggerValue ?? 1f;
+        float trigger = Engine.Current?.InputInterface?.Actions?.Interaction(side).PressStrength ?? 1f;
         return System.Math.Clamp((trigger - 0.3f) / 0.7f, 0.12f, 1f);
     }
 
-    // Where the stroke is now and which way its face looks, in world space.
     private bool SampleBrush(bool starting, out float3 point, out float3 facing)
     {
         if (InHeadset || !TryPointerRay(out var origin, out var direction))
@@ -539,8 +520,8 @@ public sealed class BrushTool : EquippableTool
 
         if (starting)
         {
-            // Only a surface within reach is drawn on. The floor twenty metres off is under the pointer whenever
-            // you look a little down, and a stroke started there runs off to the horizon.
+            // only draw on a surface within SurfaceStartReach. the floor 20 m off is under the pointer whenever you
+            // look slightly down, a stroke started there runs to the horizon
             if (TryGetAim(out var aim) && aim.HitSlot != null && float3.Distance(origin, aim.Point) <= SurfaceStartReach * scale)
             {
                 _onSurface = true;
@@ -557,8 +538,8 @@ public sealed class BrushTool : EquippableTool
             }
         }
 
-        // Following a surface only looks as far as a little past where the stroke already is, so sliding off a
-        // table's edge carries on over its plane instead of dropping to the floor beyond it.
+        // surface follow only looks a bit past the stroke's depth, so sliding off a table edge carries on over its
+        // plane, not down to the floor
         float follow = _depth * 1.5f + 0.25f * scale;
         bool landed = false;
         if (_onSurface && !starting && World?.Physics.Raycast(origin, direction, Exclude(), follow) is { } hit
@@ -569,8 +550,8 @@ public sealed class BrushTool : EquippableTool
             landed = true;
         }
 
-        // The pane or the surface's plane, where the pointer crosses it. Where it does not cross it usefully
-        // (behind you, edge on, or far beyond where the stroke is), the stroke stays at the depth it was at.
+        // pointer crossing on the pane or surface plane. if it doesn't cross usefully (behind, edge on, far past the
+        // stroke) keep the current depth
         float denominator = float3.Dot(direction, _planeNormal);
         float t = MathF.Abs(denominator) > 0.05f ? float3.Dot(_planePoint - origin, _planeNormal) / denominator : -1f;
         bool crosses = landed || (t > 0.1f * scale && t < follow);
@@ -584,7 +565,7 @@ public sealed class BrushTool : EquippableTool
         return true;
     }
 
-    // Half the stroke off the surface, so a tube sits on it and a ribbon lies on it without sinking in.
+    // lift by half the stroke so tubes and ribbons sit on the surface without sinking in
     private float StrokeLift()
     {
         var tip = _stroke != null ? _strokeTip : Kind.Value;
@@ -615,8 +596,7 @@ public sealed class BrushTool : EquippableTool
         return true;
     }
 
-    // Strokes are put out of sight as the eraser passes and only taken away when it lets go, so one sweep is
-    // one step to undo however many it went through.
+    // strokes are hidden as the eraser passes and only destroyed on release, so one sweep is one undo step
     private void EraseSweep()
     {
         if (World == null)
@@ -667,7 +647,7 @@ public sealed class BrushTool : EquippableTool
         {
             if (slot.IsDestroyed)
                 continue;
-            // Back on before the park, which remembers whether each one was showing.
+            // reactivate before the park, it records whether each one was active
             Guarded(() => slot.ActiveSelf.Value = true);
             taken.Add(slot);
         }
@@ -685,15 +665,8 @@ public sealed class BrushTool : EquippableTool
         }
     }
 
-    // The pointer's ray on a desktop: the laser's, or the aim a test hands every tool.
     private bool TryPointerRay(out float3 origin, out float3 direction)
     {
-        if (AimOverride is { } aim)
-        {
-            origin = aim.Origin;
-            direction = aim.Direction;
-            return true;
-        }
         var laser = ActiveTool?.Laser;
         origin = laser?.RayOrigin ?? float3.Zero;
         direction = laser?.RayDirection ?? float3.Zero;
@@ -702,12 +675,6 @@ public sealed class BrushTool : EquippableTool
 
     private bool TryPointerHit(out Slot? slot, out float3 point)
     {
-        if (AimOverride is { } aim)
-        {
-            slot = aim.HitSlot;
-            point = aim.Point;
-            return slot != null;
-        }
         var laser = ActiveTool?.Laser;
         slot = laser?.CurrentHitSlot;
         point = laser?.CurrentHitPoint ?? float3.Zero;
@@ -729,7 +696,7 @@ public sealed class BrushTool : EquippableTool
         return TryPointerHit(out _, out centre);
     }
 
-    // The stroke the beam is on, or in a headset the nearest one the tip is touching.
+    // stroke under the beam, in VR the nearest one the tip touches
     private StrokeMesh? StrokeUnderBrush()
     {
         if (!InHeadset)
@@ -759,7 +726,7 @@ public sealed class BrushTool : EquippableTool
         return best;
     }
 
-    // Your own strokes only, and only where the world lets you take things away at all.
+    // own strokes only, and only where the world allows destroying
     private static bool MayErase(Slot slot) => !slot.IsDestroyed && slot.IsMintedHere && slot.MayDestroy();
 
     // MENU
@@ -843,7 +810,7 @@ public sealed class BrushTool : EquippableTool
         }
     }
 
-    // A size turned on a dial runs on a log scale: a millimetre matters at the thin end and not at the thick.
+    // dial sizes are log scale, a mm matters at the thin end, not the thick
     private ContextMenuItem DialItem(Sync<float> field, float min, float max, float initial, Localization.LocaleText text)
     {
         string Label() => text.WithArgs(Centimetres(field.Value)).Resolve();
@@ -892,10 +859,6 @@ public sealed class BrushTool : EquippableTool
         var world = World;
         if (IsDestroyed || world == null)
             return;
-        var head = world.LocalUser?.Root?.HeadSlot;
-        var position = head != null
-            ? head.GlobalPosition + head.GlobalRotation * float3.Backward * (0.6f * UserScale) - float3.Up * (0.12f * UserScale)
-            : Slot.GlobalPosition;
-        ColorPickerPanel.Spawn(world, Color, "", position);
+        ColorPickerPanel.Spawn(world, Color, "");
     }
 }

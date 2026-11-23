@@ -6,9 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Interaction;
 
-// The surface each tip's stroke wears. Every stroke gets materials of its own on its own slot: changing the
-// brush's colour never reaches back into what is already drawn, and a stroke saved on its own takes its look
-// with it.
+// Material ownership stays with each stroke so later brush edits and standalone saves preserve its appearance.
 public static class StrokeLook
 {
     public static void Apply(Slot slot, MeshRenderer renderer, BrushTip tip, colorHDR colour)
@@ -28,7 +26,7 @@ public static class StrokeLook
             }
             case BrushTip.Confetti:
             {
-                // the chips carry their own colours; the albedo stays white so they come through as they are
+                // chips carry their own vertex colours, albedo stays white so they come through as is
                 var material = slot.AttachComponent<PBS_TwoSided>();
                 material.AlbedoColor.Value = new colorHDR(1f, 1f, 1f, 1f);
                 material.VertexColors.Value = VertexColorTarget.Albedo;
@@ -39,9 +37,9 @@ public static class StrokeLook
             }
             case BrushTip.Neon:
             {
-                // A white-hot thread inside a soft glow of the colour. The core is pushed past 1 so the bloom
-                // picks it up; the glow is brightest face on and gone at the edges, so it reads as light
-                // around a line and not as a fat translucent tube.
+                // white-hot core inside a soft glow of the colour. core goes past 1 so bloom picks it up
+                // glow is brightest face on and gone at the edges so it reads as light round a line, not a fat
+                // translucent tube
                 var core = slot.AttachComponent<UnlitMaterial>();
                 var hot = new colorHDR(
                     (colour.r * 0.65f + 0.35f) * 2.4f,

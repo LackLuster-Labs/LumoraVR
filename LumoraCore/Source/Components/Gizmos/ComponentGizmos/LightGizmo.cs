@@ -7,19 +7,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// What a light actually reaches: a sphere at Range for a point light, a cone from Range and SpotAngle
-// for a spot, an arrow for a directional. One shape at a time, because the light is one type at a
-// time.
-//
-// The cone and the arrow open along the slot's local -Z, which is the direction a light emits: the
-// platform's light node points down its own -Z and our transforms go across unmirrored, so facing
-// here is float3.Backward, not Forward. Getting that wrong puts the cone behind the light and everyone
-// spends ten minutes wondering why the spot is lighting the wall it is bolted to.
-//
-// The spot-angle pad drags a DEGREE value through a rim radius, and that relationship is a tangent,
-// so its units-per-degree is re-linearised on every layout - which is every frame the value is
-// moving, because the write dirties the shape. A single fixed factor made the pad crawl near zero and
-// bolt near ninety. -xlinka
+// cone and arrow open along local -Z, the light nodes emit direction, so float3.Backward here not bloody Forward
+// spot-angle pad, degrees through a rim radius is a tangent so units-per-degree re-linearises every layout -xlinka
 [ComponentCategory("Utility/Gizmos")]
 [GizmoForComponent(typeof(Light))]
 public class LightGizmo : ComponentGizmo
@@ -27,7 +16,7 @@ public class LightGizmo : ComponentGizmo
     private ExtentHandle? _range;
     private ExtentHandle? _spotAngle;
 
-    // Warm yellow, so a light reads apart from the green colliders around it.
+    // warm yellow, reads apart from the green colliders
     protected override color BaseTint => new(1f, 0.92f, 0.35f, 0.85f);
 
     protected override void CollectShapeFields(List<IChangeable> fields)
@@ -40,7 +29,7 @@ public class LightGizmo : ComponentGizmo
         fields.Add(light.RotationOffset);
     }
 
-    // The light's own turn from its slot (see Light.RotationOffset); the shapes and pads follow it.
+    // the lights own turn from its slot, see Light.RotationOffset. shapes and pads follow it
     private static floatQ Turn(Light light)
     {
         var q = light.RotationOffset.Value;
@@ -67,8 +56,8 @@ public class LightGizmo : ComponentGizmo
             }
 
             default:
-                // A directional light has no reach to draw, only a direction. Fixed length: it is a
-                // pointer, and scaling it by anything would imply a falloff that does not exist.
+                // directional light has no reach just a direction. fixed length cos its a pointer, scaling it would
+                // imply a falloff that doesnt exist
                 wire.Arrow(float3.Zero, Turn(light) * float3.Backward, DirectionalLength, DirectionalLength * 0.2f);
                 break;
         }
@@ -96,7 +85,7 @@ public class LightGizmo : ComponentGizmo
         switch (light.Type.Value)
         {
             case LightType.Point:
-                // Sideways, so the pad is not swallowed by whatever the light is mounted on.
+                // sideways so the pad isn't swallowed by whatever the light is mounted on
                 _range!.LocalAxis.Value = float3.Right;
                 _range.DistancePerUnit.Value = 1f;
                 PlaceHandle(_range, new float3(range, 0f, 0f));
@@ -114,8 +103,8 @@ public class LightGizmo : ComponentGizmo
                 float radians = angle * DegreesToRadians;
                 float radius = range * MathF.Tan(radians);
 
-                // d(radius)/d(degrees) at the current angle. Recomputed every layout because the
-                // tangent's slope is nothing like constant across the range.
+                // d(radius)/d(degrees) at the current angle. recomputed every layout cos the tangents slope is
+                // nowhere near constant across the range
                 float cos = MathF.Cos(radians);
                 float perDegree = range * DegreesToRadians / MathF.Max(cos * cos, 1e-4f);
                 _spotAngle!.LocalAxis.Value = turn * float3.Right;
@@ -137,8 +126,7 @@ public class LightGizmo : ComponentGizmo
     private const float DirectionalLength = 0.5f;
     private const float MinimumRange = 0.01f;
 
-    // A zero-width cone draws nothing and a ninety-degree one is a plane; the platform's spot light
-    // refuses both anyway.
+    // zero cone draws nothing and ninety is a plane, the spot light refuses both
     private const float MinimumAngle = 0.5f;
     private const float MaximumAngle = 89.5f;
 }

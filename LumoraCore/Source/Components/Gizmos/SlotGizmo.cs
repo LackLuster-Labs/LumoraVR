@@ -20,8 +20,8 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
 
     public readonly SyncRef<Slot> TargetSlotRef = null!;
 
-    // synced so every peer can tell whose selection it is and the authority can clear it when that user
-    // leaves; never persisted - editor chrome, and the owning user doesn't survive the session either
+    // synced so the authority can clear it when that user leaves
+    // never persisted, the owning user doesnt survive the session
     [NonPersistent]
     public readonly SyncRef<User> Owner = null!;
 
@@ -34,8 +34,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
     // 0=translate, 1=rotate, 2=scale
     public readonly Sync<int> ActiveMode = null!;
 
-    // The owner's preference chooses the shared handle layout. Other users do not overwrite it
-    // with their own preference when observing or interacting with this selection.
+    // owners preference sets the shared layout, other users preferences never overwrite it
     [NonPersistent]
     public readonly Sync<EngineSettings.GizmoControlStyle> ControlStyle = null!;
 
@@ -48,6 +47,14 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
     public event Action OnOpenParentRequested = null!;
 
     public Slot TargetSlot => (TargetSlotRef?.Target) ?? null!;
+
+    // a rig is one users. its type, fold, target and pose are written from their machine alone, everyone else
+    // only looks at it, or the last one to touch it wins for everyone
+    public bool IsMine => Owner?.Target is { } owner && ReferenceEquals(owner, World?.LocalUser);
+
+    // the owner moves it, unless an older build made it in a byte the owner cant write. then nobody moves it and
+    // their clear all still takes it
+    private bool WritesRig => IsMine && World is { LocalUser: { } local } world && WorldGizmos.MadeBy(Slot, world, local);
 
     bool IGizmo.IsActive
     {
@@ -62,6 +69,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
     public override void OnAwake()
     {
         base.OnAwake();
+        WorldGizmos.For(World)?.Enrol(this);
         TargetSlotRef.OnTargetChange += _ => HandleTargetChanged();
         Owner.OnTargetChange += _ => WorldGizmos.For(World)?.ReindexOwner(this);
         Active.OnChanged += OnActiveChanged;
@@ -92,22 +100,36 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
 
     private void OnLocalSpaceChanged(bool newValue)
     {
+        if (IsMine)
+            WorldGizmos.For(World)?.PickSpace(World?.LocalUser, newValue);
         FollowTarget();
         OnSpaceChanged?.Invoke(newValue);
     }
 
     private void OnActiveModeChanged(int newMode)
     {
+        if (IsMine)
+            WorldGizmos.For(World)?.PickMode(World?.LocalUser, newMode);
         ApplyChromeVisibility();
         OnModeChanged?.Invoke(newMode);
     }
 
-    // The slot whose events we're wired to (kept separately so a re-target can unwire cleanly).
+    // a rig the local user opens starts in the type they last picked, theirs alone
+    private void StartInPickedType()
+    {
+        if (!IsMine)
+            return;
+        var (mode, local) = WorldGizmos.For(World)?.PickedType(World?.LocalUser) ?? (0, true);
+        ActiveMode.Value = mode;
+        IsLocalSpace.Value = local;
+    }
+
+    // slot whose events were wired to, kept separately so a re-target unwires cleanly
     private Slot? _watchedTarget;
 
-    // Only the peer that spawned or re-targeted this gizmo builds its content. Everywhere else the
-    // rig arrives over the wire, and a second peer adding its own "Bounds" slot would just duplicate
-    // it, so remote peers resolve the chrome by name and wait if it has not landed yet. -xlinka
+    // only the peer that spawned or re-targeted this gizmo builds its content. elsewhere the rig arrives over the
+    // wire and a second peers own "Bounds" slot would duplicate it
+    // so remote peers resolve the chrome by name and wait if it hasnt landed -xlinka
     private bool _buildsChrome;
 
     public void Setup(Slot targetSlot) => Setup(targetSlot, World?.LocalUser);
@@ -120,6 +142,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         _buildsChrome = true;
         Owner.Target = owner!;
         UpdateControlPreference();
+        StartInPickedType();
         BuildHandles(targetSlot);
         TargetSlotRef.Target = targetSlot;
         HandleTargetChanged();
@@ -146,6 +169,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
             DropCompanions(deferred: false);
             if (previous != null)
                 OnTargetGone(TargetSlotRef?.RawTarget == null);
+            RefreshHeadFlags(null);
             NotifyChanged();
             return;
         }
@@ -154,6 +178,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
             _boundsAnimated = false;
             _parkedTarget = target;
             OnTargetGone(refCleared: false);
+            RefreshHeadFlags(null);
             NotifyChanged();
             return;
         }
@@ -169,11 +194,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         NotifyChanged();
     }
 
-    // COMPANIONS
-    //
-    // A selected text brings its own gizmo up with this one, pencil and all, so changing what a sign says
-    // needs no inspector. Only the owner's machine does it, and only the rigs raised here are taken down
-    // again: one somebody opened from an inspector header stays until they close it. -xlinka
+    // COMPANIONS -xlinka
     private readonly List<ComponentGizmo> _companions = new();
 
     private void RaiseCompanions(Slot target)
@@ -181,7 +202,6 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         DropCompanions(deferred: false);
         if (!_buildsChrome || World?.LocalUser is not { } local || !ReferenceEquals(Owner?.Target, local))
             return;
-        // Another person's text is theirs to write: looking at it brings no pencil.
         if (GizmoHelper.InAnotherPerson(target))
             return;
         foreach (var text in target.GetComponents<TextRenderer>())
@@ -193,8 +213,6 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         }
     }
 
-    // Deferred from a destroy: this rig is on its way out inside somebody's update, and the companion is a
-    // slot of its own that goes cleanly on the next one.
     private void DropCompanions(bool deferred)
     {
         if (_companions.Count == 0)
@@ -212,19 +230,9 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         _companions.Clear();
     }
 
-    // MANIPULATION HANDLES: a combined rig of three translate arrows, three rotation rings and a
-    // center uniform-scale cube, all driving the TARGET's transform fields through the laser + grab
-    // system (grip a handle, drag, release = one undo step). Built as plain engine content (procedural
-    // meshes + overlay materials) under the gizmo slot, so it inherits the gizmo's follow/rotation and
-    // needs no hook work. Sizes are authored for ~1m viewing and the root is distance-scaled so the
-    // gizmo stays usable far away.
-    //
-    // Nothing here carries a collision shape. Every handle sits inside or on top of the thing it edits,
-    // so a physics ray can only ever come back with the object, and a shape that can never be the first
-    // hit is a broadphase entry paying for nothing. Each handle answers the beam itself instead - a box
-    // in its own local space, a ring for the rotation handles - and asks the laser to prefer it over
-    // whatever is in front. Eleven trigger boxes per gizmo, rebuilt on every selection change, gone.
-    // -xlinka
+    // MANIPULATION HANDLES
+    // no collision shapes, a handle sits in or on its target and a physics ray only returns the target
+    // each handle hit-tests the beam itself, local box or ring for rotation, laser prefers it over anything in front -xlinka
     private Slot? _handlesRoot;
     private Slot? _translateGroup;
     private Slot? _rotateGroup;
@@ -232,26 +240,21 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
     private readonly List<TransformHandle> _handles = new();
     private GizmoModeToolbar? _modeToolbar;
 
-    // Sized to read comfortably at 1m: 0.15 total arrow, 0.25 ring, 0.05 cube. Shafts and tips are kept
-    // slim; the pick boxes are what the beam aims at, and they stay fat.
     private const float ArrowShaftRadius = 0.0055f;
     private const float ArrowTipRadius = 0.017f;
     private const float ArrowShaftLength = 0.12f;
     private const float ArrowTipLength = 0.03f;
     private const float RingRadius = 0.25f;
 
-    // counter the handles bump on begin/end rather than a scan of the rig, so "is this gizmo busy" is a
-    // field read from any caller
     private int _draggingHandles;
 
-    // chrome (the name label) hides while true, so it doesn't sit in the way
+    // chrome ie the name label hides while true so it doesnt sit in the way
     public bool IsInteracting => _draggingHandles > 0;
 
     public void NotifyHandleDrag(bool dragging)
     {
         int previous = _draggingHandles;
         _draggingHandles = System.Math.Max(0, dragging ? previous + 1 : previous - 1);
-        // Only the 0 <-> 1 crossing changes what is drawn, so that is the only time the hook hears.
         if ((previous > 0) != (_draggingHandles > 0))
         {
             UpdateModeToolbarVisibility();
@@ -260,11 +263,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         }
     }
 
-    // DRAG FOCUS: while a handle is held the rest of the rig gets out of the way of what is being placed.
-    // The other handles hide, the held one goes thin and see-through, and the hook drops the box to a faint
-    // outline. Only on the screen of whoever is dragging: hidden slots and per-renderer instance values are
-    // this machine's, so nothing is written to the rig, nobody else's view changes, and someone dragging a
-    // handle on another user's gizmo needs no right to edit it. -xlinka
+    // hidden slots and per-renderer values are local so dragging on another users gizmo needs no edit right -xlinka
     private const float HeldAlpha = 0.55f;
     private readonly List<Slot> _focusHidden = new();
     private readonly List<MeshRenderer> _focusThinned = new();
@@ -323,8 +322,6 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         _focusThinned.Clear();
     }
 
-    // Shafts and connectors are authored along +Y and keep their length; a ring keeps its radius and loses
-    // depth; cubes and pads shrink about their own centre.
     private static float4 HeldLook(MeshRenderer renderer) => renderer.Mesh.Target switch
     {
         Meshes.ArrowMesh or Meshes.CylinderMesh => new float4(0.4f, 1f, 0.4f, HeldAlpha),
@@ -332,7 +329,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         _ => new float4(0.6f, 0.6f, 0.6f, HeldAlpha),
     };
 
-    // A peer that only received this rig never built the list, and can still drag its handles.
+    // a peer that only received this rig never built the list and can still drag its handles
     private List<TransformHandle> RigHandles()
     {
         if (_handles.Count > 0)
@@ -358,20 +355,20 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         var zMat = chrome?.GetMaterial(World, GizmoMaterialKind.AxisZ);
         var centerMat = chrome?.GetMaterial(World, GizmoMaterialKind.Center);
 
-        // Separate groups let the normal modes show one operation and All Gizmo show all three.
+        // separate groups so normal modes show one operation and All Gizmo shows all three
         _translateGroup = root.AddSlot("Translate");
         _rotateGroup = root.AddSlot("Rotate");
         _scaleGroup = root.AddSlot("Scale");
 
-        // Orientation maps the handle's local +Y (all geometry is authored along +Y) onto each axis.
+        // maps the handles local +Y onto each axis, all the geometry is authored along +Y
         var xAxis = new float3(1f, 0f, 0f);
         var yAxis = new float3(0f, 1f, 0f);
         var zAxis = new float3(0f, 0f, 1f);
         var yToX = floatQ.AxisAngleRad(zAxis, -MathF.PI / 2f);
         var yToZ = floatQ.AxisAngleRad(xAxis, MathF.PI / 2f);
 
-        // TRANSLATE: three axis arrows, three plane pads (slide in the plane between two arrows), and
-        // a free-drag cube at the center (view-plane translation).
+        // TRANSLATE: three axis arrows, three plane pads that slide in the plane between two arrows, free-drag cube
+        // in the center for view-plane moves
         BuildArrow(_translateGroup, target, "X", xAxis, yToX, xMat);
         BuildArrow(_translateGroup, target, "Y", yAxis, floatQ.Identity, yMat);
         BuildArrow(_translateGroup, target, "Z", zAxis, yToZ, zMat);
@@ -380,12 +377,12 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         BuildPlanePad(_translateGroup, target, "XY", zAxis, yToZ, chrome?.GetMaterial(World, GizmoMaterialKind.PlaneXY));
         BuildFreeCube(_translateGroup, target, chrome?.GetMaterial(World, GizmoMaterialKind.FreeMove));
 
-        // ROTATE: three torus rings.
+        // ROTATE: three torus rings
         BuildRing(_rotateGroup, target, "X", xAxis, yToX, xMat);
         BuildRing(_rotateGroup, target, "Y", yAxis, floatQ.Identity, yMat);
         BuildRing(_rotateGroup, target, "Z", zAxis, yToZ, zMat);
 
-        // SCALE: center uniform cube plus per-axis cubes on thin connectors.
+        // SCALE: uniform cube at center plus per-axis cubes on thin connectors
         BuildScaleCube(_scaleGroup, target, centerMat);
         BuildAxisScaleCube(_scaleGroup, target, "X", 0, xAxis, yToX, xMat);
         BuildAxisScaleCube(_scaleGroup, target, "Y", 1, yAxis, floatQ.Identity, yMat);
@@ -414,13 +411,12 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         component.LocalAxis.Value = axis;
         _handles.Add(component);
 
-        // Pick box is a hair fatter than the shaft so a thin arrow is still catchable, and it spans
-        // shaft plus tip from where the mesh starts.
+        // pick box a hair fatter than the shaft so a thin arrow is catchable, spans shaft plus tip from where the mesh starts
         component.SetPickBox(
             new float3(0f, 0.02f + (ArrowShaftLength + ArrowTipLength) * 0.5f, 0f),
             new float3(0.045f, ArrowShaftLength + ArrowTipLength, 0.045f));
 
-        // Single arrow mesh (shaft + tip in one), authored along +Y from its origin.
+        // one arrow mesh shaft + tip, authored along +Y from its origin
         var meshSlot = handle.AddSlot("Arrow");
         meshSlot.LocalPosition.Value = new float3(0f, 0.02f, 0f);
         var arrow = meshSlot.AttachComponent<Meshes.ArrowMesh>();
@@ -432,12 +428,12 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         AttachVisual(meshSlot, arrow, material);
     }
 
-    // Small square between two arrows: drags the target in that plane (axis = the plane's NORMAL).
+    // small square between two arrows, drags the target in that plane. axis = the planes NORMAL
     private void BuildPlanePad(Slot parent, Slot target, string name, float3 normal, floatQ orientation,
         Lumora.Core.Assets.OverlayUnlitMaterial? material)
     {
         var handle = parent.AddSlot($"Plane{name}");
-        handle.LocalRotation.Value = orientation; // local +Y = plane normal; the pad lies in local XZ
+        handle.LocalRotation.Value = orientation; // local +Y = plane normal, pad lies in local XZ
 
         var component = handle.AttachComponent<PlaneTranslateHandle>();
         component.TargetSlot.Target = target;
@@ -451,7 +447,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         mesh.Size.Value = new float3(0.025f, 0.004f, 0.025f);
         AttachVisual(padSlot, mesh, material);
 
-        // The pad rides a child slot, so its offset folds into the handle-local pick box.
+        // pad rides a child slot so its offset folds into the handle-local pick box
         component.SetPickBox(padSlot.LocalPosition.Value, new float3(0.03f, 0.012f, 0.03f));
     }
 
@@ -484,9 +480,8 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         component.Radius.Value = RingRadius;
         _handles.Add(component);
 
-        // One torus for the visual (rings lie in the mesh's local XZ plane around +Y, matching the
-        // ring slot's orientation). No pick box: a circle is not a box, so RotateHandle overrides the
-        // base test with ray-vs-ring off its own Radius.
+        // one torus for the visual, rings lie in the meshs local XZ round +Y same as the ring slot
+        // a circle isnt a box so no pick box, RotateHandle overrides the base test with ray-vs-ring off its own Radius
         var torus = ring.AttachComponent<Meshes.TorusMesh>();
         torus.MajorRadius.Value = RingRadius;
         torus.MinorRadius.Value = 0.004f;
@@ -495,8 +490,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         AttachVisual(ring, torus, material);
     }
 
-    // Axis-scale cube: a small cube out along the axis on a thin connector; dragging it stretches
-    // that ONE local-scale component.
+    // axis-scale cube out along the axis on a thin connector, dragging it stretches that ONE local-scale component
     private void BuildAxisScaleCube(Slot parent, Slot target, string name, int axisIndex, float3 axis,
         floatQ orientation, Lumora.Core.Assets.OverlayUnlitMaterial? material)
     {
@@ -524,7 +518,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         cube.Size.Value = float3.One * 0.025f;
         AttachVisual(cubeSlot, cube, material);
 
-        // Only the cube is grabbable; the connector is a line to look at, not to aim for.
+        // only the cube is grabbable, the connector is just a line to look at not aim for
         component.SetPickBox(cubeSlot.LocalPosition.Value, float3.One * 0.04f);
     }
 
@@ -544,15 +538,13 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         component.SetPickBox(float3.Zero, float3.One * 0.07f);
     }
 
-    // CHROME VISIBILITY: which mode's handles are showing. Driven by the fields that decide it
-    // (Active / IsFolded / ActiveMode), never polled - a same-value write to a Sync fires nothing, so
-    // the mode switch calls this directly instead of waiting for a change event that may not come.
+    // CHROME VISIBILITY: never polled. a same-value Sync write fires fuck all so the mode switch has to call this directly
     private bool _chromeVisible;
 
     private void ApplyChromeVisibility()
     {
-        // Read the flag first: a peer that only RECEIVED this gizmo has no handles root of its own, and
-        // it still needs to know whether there is a box on screen (the bounds clock asks).
+        // read the flag first, a peer that only RECEIVED this gizmo has no handles root and the bounds clock still
+        // needs box visibility
         bool visible = Active.Value && !IsFolded.Value;
         _chromeVisible = visible;
         UpdateModeToolbarVisibility();
@@ -564,7 +556,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         if (root.ActiveSelf.Value != visible)
             root.ActiveSelf.Value = visible;
 
-        // All Gizmo selects the operation by grabbing its handle, with no mode switch.
+        // All Gizmo picks the operation by which handle is grabbed, no mode switch
         int mode = ActiveMode.Value;
         bool all = ControlStyle.Value == EngineSettings.GizmoControlStyle.AllGizmo;
         SetGroupActive(_translateGroup, visible && (all || mode == 0));
@@ -578,9 +570,11 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
             group.ActiveSelf.Value = active;
     }
 
+    // the mode buttons are the owners controls, anyone elses press on them would switch the owners rig
     private void UpdateModeToolbarVisibility()
     {
-        if (ControlStyle.Value == EngineSettings.GizmoControlStyle.Cubes && _modeToolbar == null)
+        bool mine = IsMine;
+        if (ControlStyle.Value == EngineSettings.GizmoControlStyle.Cubes && _modeToolbar == null && mine)
         {
             var toolbar = Slot.AddLocalSlot("Mode controls");
             toolbar.Persistent.Value = false;
@@ -589,7 +583,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         }
         if (_modeToolbar is { IsDestroyed: false })
             SetGroupActive(_modeToolbar.Slot, ControlStyle.Value == EngineSettings.GizmoControlStyle.Cubes
-                && Active.Value && !IsFolded.Value && !IsInteracting);
+                && mine && Active.Value && !IsFolded.Value && !IsInteracting);
     }
 
     private void UpdateControlPreference()
@@ -601,9 +595,9 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
 
     private void ApplyControlStyle()
     {
-        // In the combined layout the axis cubes sit beyond the arrows and rotation rings.
-        // The uniform-scale cube has its own corner, leaving the centre free for translation.
-        // Change the geometry and its pick box together, including when returning to a single mode.
+        // combined layout, axis cubes sit past the arrows and rings, uniform-scale cube gets its own corner, centre
+        // stays free for translation
+        // change geometry and pick box together, going back to a single mode too
         bool all = ControlStyle.Value == EngineSettings.GizmoControlStyle.AllGizmo;
         foreach (var handle in _handles)
         {
@@ -630,13 +624,9 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         ApplyChromeVisibility();
     }
 
-    // CONSTANT APPARENT SIZE: scale = max(user scale, viewer distance), so editor chrome stays usable
-    // whether the thing is at arm's length or across the room. The size is each viewer's own: every peer
-    // sizes the rig for its own head through a drive held on this machine only, so the write never goes
-    // on the wire and a size another peer sends for the rig is ignored. A plain write would hand every
-    // peer the writer's size. A write still costs a transform push, so it only lands when the viewer has
-    // closed or opened the distance by a couple of percent. Below that the difference is under a
-    // pixel. -xlinka
+    // CONSTANT APPARENT SIZE: scale = max(user scale, viewer distance)
+    // each peer sizes for its own head with a local drive, a plain write hands every peer the writers size
+    // deadband cos a write costs a transform push and under a couple of percent its less than a pixel anyway -xlinka
     private const float ScaleDeadband = 0.02f;
     private float _chromeDistance = -1f;
     private float _chromeUserScale = -1f;
@@ -644,7 +634,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
     private Slot? _sizedRoot;
     private FieldDrive<float3>? _sizeDrive;
 
-    // A peer that only received the rig finds its handles root by name once it has landed.
+    // a peer that only received the rig finds its handles root by name once it lands
     private FieldDrive<float3>? SizeDrive()
     {
         if (_sizedRoot is { IsRemoved: false })
@@ -689,8 +679,8 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         float distance = MathF.Sqrt(delta.LengthSquared);
         float userScale = userRoot.Slot?.GlobalScale.x ?? 1f;
 
-        // A full state for the rig lands on a driven field too, so the deadband only holds while the
-        // field still carries this machine's size.
+        // a full state for the rig lands on a driven field too so the deadband only holds while the field still has
+        // the local size
         if (_chromeDistance > 0f
             && MathF.Abs(distance - _chromeDistance) <= _chromeDistance * ScaleDeadband
             && MathF.Abs(userScale - _chromeUserScale) <= _chromeUserScale * ScaleDeadband
@@ -702,23 +692,8 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         drive.SetValue(float3.One * MathF.Max(userScale, distance));
     }
 
-    // BOUNDS: measured ONCE in the target's own local space and cached. Local space is the whole
-    // point - a box expressed there does not change when the target moves, so dragging something
-    // around re-measures nothing and the wireframe keeps up by riding a child slot whose transform
-    // mirrors the target's. Walking a subtree of renderers per frame is what makes selection chrome
-    // expensive on big objects, and none of it buys anything until the geometry actually changes.
-    //
-    // What DOES change it: a slot or component added or removed anywhere under the target
-    // (SubtreeStructureChanged), or one of the components the measurement read reporting a change of
-    // its own (a mesh swapped, an asset finishing its load, a procedural mesh resized). Recompute is
-    // deferred to the next update and rate limited, so a burst of edits measures once. -xlinka
-    // ANIMATED TARGETS: the events above catch every change that goes through the datamodel, and miss
-    // the ones that do not. An animator moving child slots, a soft body rewriting vertices in place, a
-    // skinned mesh on live bones - none of those add or remove anything, and none of them fire a
-    // component change, so the cached box quietly goes stale while the object visibly moves out of it.
-    // The only honest answer for those is a clock, and the measurement is a subtree walk, so it runs
-    // slow (2 Hz) and only while the gizmo is actually on screen. Anything static keeps costing
-    // nothing at all: the flag comes back false and the clock never arms. -xlinka
+    // BOUNDS: cached in target local space, re-measured on subtree or component change, deferred, rate limited
+    // ANIMATED TARGETS: animators, soft bodies and live bones fire no change, cheers, so a 2 Hz clock while on screen -xlinka
     private const float BoundsRecomputeInterval = 0.1f;
     private const float AnimatedBoundsInterval = 0.5f;
     private static readonly BoundingBox FallbackBounds = new(new float3(-0.1f, -0.1f, -0.1f), new float3(0.1f, 0.1f, 0.1f));
@@ -737,13 +712,13 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
     private float3 _boundsLocalScale = float3.One;
     private float3 _labelLocalPosition = float3.Zero;
 
-    // cached; never computed per frame
+    // cached, never computed per frame
     public BoundingBox LocalBounds => _localBounds;
 
-    // bumped only when LocalBounds actually changed, so the visual can skip redrawing geometry that didn't move
+    // only bumped when LocalBounds actually changed so the visual can skip redrawing geometry that didnt move
     public int BoundsVersion => _boundsVersion;
 
-    // the bounds wireframe hangs off this, so following the target costs nothing beyond the gizmo's own follow
+    // the bounds wireframe hangs off this so following the target costs nothing past the gizmos own follow
     public Slot? BoundsRoot => _boundsRoot != null && !_boundsRoot.IsRemoved ? _boundsRoot : null;
 
     // unrotated and unscaled, for the name label
@@ -806,7 +781,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
 
     private void OnBoundsSourceChanged(IChangeable changed) => _boundsDirty = true;
 
-    // creates them only on the peer that owns the build (_buildsChrome)
+    // only creates them on the peer that owns the build, _buildsChrome
     private bool EnsureChromeSlots()
     {
         var gizmoSlot = Slot;
@@ -825,8 +800,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         if (_boundsRoot == null || _labelRoot == null)
             return false;
 
-        // Force the first write through: what the slots carry right now is whatever they were left
-        // with, not what this target needs.
+        // force the first write through
         _boundsLocalPosition = new float3(float.NaN, 0f, 0f);
         _labelLocalPosition = new float3(float.NaN, 0f, 0f);
         _boundsLocalRotation = new floatQ(float.NaN, 0f, 0f, 1f);
@@ -834,15 +808,14 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         return true;
     }
 
-    // every write is guarded: in local space mode the offsets are constant, so moving or spinning the
-    // target writes nothing here at all
+    // every write is guarded, in local space mode the offsets are constant so moving or spinning the target writes nothing here
     private void SyncBoundsTransform()
     {
         var target = TargetSlotRef?.Target;
         var gizmoSlot = Slot;
         if (target == null || target.IsDestroyed || gizmoSlot == null || _targetGone)
             return;
-        if (!EnsureChromeSlots())
+        if (!EnsureChromeSlots() || !WritesRig)
             return;
         var boundsRoot = _boundsRoot!;
 
@@ -867,9 +840,16 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         }
 
         var labelRoot = _labelRoot!;
-        var center = _localBounds.Center;
-        var top = new float3(center.x, _localBounds.Max.y, center.z);
-        var labelPosition = gizmoSlot.GlobalPointToLocal(target.LocalPointToGlobal(top));
+        float3 labelPosition;
+        // standing off, the name goes with the handles since over the head is where its owner never looks
+        if (_standsOff && Owner?.Target?.Root is { } ownerRoot)
+            labelPosition = gizmoSlot.GlobalPointToLocal(gizmoSlot.GlobalPosition + UpOf(ownerRoot) * (StandOffLabelLift * ScaleOf(ownerRoot)));
+        else
+        {
+            var center = _localBounds.Center;
+            var top = new float3(center.x, _localBounds.Max.y, center.z);
+            labelPosition = gizmoSlot.GlobalPointToLocal(target.LocalPointToGlobal(top));
+        }
         if (!Approximately(labelPosition, _labelLocalPosition))
         {
             _labelLocalPosition = labelPosition;
@@ -881,11 +861,8 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         => MathF.Abs(a.x - b.x) < 1e-5f && MathF.Abs(a.y - b.y) < 1e-5f
         && MathF.Abs(a.z - b.z) < 1e-5f && MathF.Abs(a.w - b.w) < 1e-5f;
 
-    // LIVE TRACKING: the gizmo is event-driven, not polled. WorldTransformChanged fires AFTER all
-    // component updates (coalesced once per frame, covers own moves + ancestor moves + scale), so the
-    // follow never lags a frame behind whatever moved the target. A move does NOT re-render the
-    // visual: the wireframe is drawn in the bounds slot's own space and rides the hierarchy. Only a
-    // rename (label text) and a shape change (box geometry) reach the hook. -xlinka
+    // LIVE TRACKING: WorldTransformChanged fires after all component updates, coalesced once per frame
+    // a move never re-renders, the wireframe rides the hierarchy. only a rename or shape change reaches the hook -xlinka
     private void SubscribeTarget(Slot target)
     {
         UnsubscribeTarget();
@@ -919,21 +896,17 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
 
     private void OnTargetDestroyed(Slot slot) => LoseTarget();
 
-    // Parking moves the target, or a slot above it, under the switched-off graveyard, and the target hears
-    // it as an active change. An inactive target under a parked ancestor hears nothing; OnUpdate catches it.
+    // parking moves the target or an ancestor under the switched-off graveyard, fires as an active change
+    // an inactive target under a parked ancestor gets no event, OnUpdate catches it
     private void OnTargetMoved(Slot slot)
     {
         if (UndoGraveyard.Holds(slot))
             LoseTarget();
     }
 
-    // TARGET GONE: a delete mostly parks the object in the undo graveyard, alive, instead of destroying
-    // it, so a rig that watched for a destroy alone stayed up on every screen. Gone is destroyed, parked or
-    // the ref cleared. Only the owner takes the rig down, with a plain destroy run after whatever reported
-    // the loss: inside a peer's destroy this machine acts as the system, and a guest's removal of someone
-    // else's rig from there is refused by the host and scored against that guest. Every other peer hides
-    // it here, writes nothing and waits for the owner's removal; with the owner gone the authority takes
-    // it down. -xlinka
+    // TARGET GONE: destroyed, parked in the undo graveyard or ref cleared. a delete mostly parks, alive
+    // owner removes the rig after the loss report, a guests removal inside a peers destroy is refused and scored
+    // other peers hide it and write nothing, with the owner gone the authority removes it -xlinka
     private bool _targetGone;
     private bool _removalQueued;
     private bool _parking;
@@ -951,7 +924,6 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         OnTargetGone(refCleared: false);
     }
 
-    // A cleared ref on a rig nobody owns is a parked rig on its way to the pool, not a loss.
     private void OnTargetGone(bool refCleared)
     {
         if (_parking || IsDestroyed || (refCleared && Owner?.RawTarget == null))
@@ -987,8 +959,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
             _removalQueued = false;
             if (IsDestroyed || !_targetGone || !MayTakeDown())
                 return;
-            // the owner's own removal is an ordinary destroy; clearing up after one who left is engine
-            // work, the way a leaver's body goes
+            // the owners own removal is a normal destroy. cleaning up after a user who left is engine work, same as a leavers body
             using (Owner?.Target == null ? World?.DataModelPermissions?.EnterSystemBypass() : null)
                 DestroySelf();
         });
@@ -1003,23 +974,137 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         return true;
     }
 
-    // the gizmo slot is the single transform writer; the hook only lays out local-space children under
-    // it (two writers on the same node fought - rotation lost every round)
+    private const float PanelRigMargin = 40f;
+
+    // offset own-head handles ahead of the chest so their geometry cannot cover the view
+    // use synced pose so all peers agree while leaving the target box in place - xlinka
+    private const float OwnHeadReach = 0.15f;
+    private const float StandOffAhead = 0.45f;
+    private const float StandOffBelow = 0.25f;
+    // off to one side too, from straight above and behind the forward arrow otherwise lies under the up arrow
+    private const float StandOffAside = 0.2f;
+    private const float StandOffLabelLift = 0.24f;
+
+    private bool _standsOff;
+    private bool _inViewersHead;
+
+    public bool StandsOff => _standsOff;
+
+    // target is in the local users own head as their eyes see it, worked out per machine
+    public bool InViewersHead => _inViewersHead;
+
+    // hidden from that users own view or so near their eyes a rig on it would sit on them
+    private static bool InHeadOf(Slot target, UserRoot? root)
+    {
+        if (root is not { IsDestroyed: false } || root.Slot is not { } body || !ReferenceEquals(target.ActiveUserRoot, root)
+            || root.HeadSlot is not { IsDestroyed: false } head)
+            return false;
+        for (var walk = target; walk != null && !ReferenceEquals(walk, body); walk = walk.Parent)
+        {
+            var components = walk.Components;
+            for (int i = 0; i < components.Count; i++)
+            {
+                if (components[i] is Avatar.LocalViewOverride { Enabled.Value: true, HidesFromOwnView: true })
+                    return true;
+            }
+        }
+        float reach = OwnHeadReach * ScaleOf(root);
+        return (target.GlobalPosition - head.GlobalPosition).LengthSquared < reach * reach;
+    }
+
+    private static float ScaleOf(UserRoot root)
+    {
+        var scale = root.Slot?.GlobalScale ?? float3.One;
+        float s = (MathF.Abs(scale.x) + MathF.Abs(scale.y) + MathF.Abs(scale.z)) / 3f;
+        return s > 1e-4f ? s : 1f;
+    }
+
+    private static float3 UpOf(UserRoot root) => ((root.Slot?.GlobalRotation ?? floatQ.Identity) * float3.Up).Normalized;
+
+    // ahead of the chest and to the right at the owners own level, turns with their head. below the view, never in the face
+    private static float3 StandOffPoint(UserRoot root, Slot head)
+    {
+        float s = ScaleOf(root);
+        var up = UpOf(root);
+        var look = head.GlobalRotation * float3.Backward;
+        var ahead = look - up * float3.Dot(look, up);
+        if (ahead.LengthSquared < 1e-4f)
+        {
+            // straight up or down the crown of the head points the way the face would
+            var crown = head.GlobalRotation * float3.Up;
+            ahead = (crown - up * float3.Dot(crown, up)) * (float3.Dot(look, up) < 0f ? 1f : -1f);
+        }
+        ahead = ahead.LengthSquared > 1e-8f ? ahead.Normalized : float3.Backward;
+        var right = float3.Cross(ahead, up);
+        return head.GlobalPosition + ahead * (StandOffAhead * s) + right * (StandOffAside * s) - up * (StandOffBelow * s);
+    }
+
+    // true when either flag changed
+    private bool RefreshHeadFlags(Slot? target)
+    {
+        bool standsOff = false, viewers = false;
+        if (target is { IsDestroyed: false } && !_targetGone)
+        {
+            var ownerRoot = Owner?.Target?.Root;
+            standsOff = InHeadOf(target, ownerRoot);
+            var localRoot = World?.LocalUser?.Root;
+            viewers = (ReferenceEquals(localRoot, ownerRoot) ? standsOff : InHeadOf(target, localRoot))
+                && !Avatar.LocalViewOverride.ExternalViewShowsHead;
+        }
+        if (standsOff == _standsOff && viewers == _inViewersHead)
+            return false;
+        _standsOff = standsOff;
+        _inViewersHead = viewers;
+        ApplyEyeLayers();
+        NotifyChanged();
+        return true;
+    }
+
+    // another users rig on the local users head sits on their eyes so the eyes skip its handles and mirrors keep them
+    private void ApplyEyeLayers()
+    {
+        if (Slot?.FindChild("Handles", recursive: false) is not { IsRemoved: false } handles)
+            return;
+        int layers = _inViewersHead && !_standsOff ? RenderLayerOverride.LocalHeadLayer : 0;
+        foreach (var renderer in handles.GetComponentsInChildren<MeshRenderer>())
+            renderer.SetViewLayers(layers);
+    }
+
+    // a panels rig stands off its corner, handles in its middle take the beam from its rows
+    private float3 RigPosition(Slot target)
+    {
+        RefreshHeadFlags(target);
+        if (_standsOff && Owner?.Target?.Root is { } ownerRoot && ownerRoot.HeadSlot is { IsDestroyed: false } head)
+            return StandOffPoint(ownerRoot, head);
+        if (target.GetComponent<Lumora.Core.Components.UI.PanelShell>() is not { } panel)
+            return target.GlobalPosition;
+        var half = panel.Size.Value * 0.5f;
+        return target.LocalPointToGlobal(new float3(half.x + PanelRigMargin, -half.y - PanelRigMargin, 0f));
+    }
+
+    // the gizmo slot is the only transform writer, the hook just lays out local-space children under it
+    // two writers on one node fight like shit, rotation lost every round
     private void FollowTarget()
     {
-        // A rig destroyed this frame keeps its watches until its OnDestroy, later in the same update.
+        // a rig destroyed this frame keeps its watches until its OnDestroy later in the same update
         var target = TargetSlotRef.Target;
         if (target == null || target.IsDestroyed || Slot == null || Slot.IsRemoved || IsDestroyed || _targetGone)
             return;
-        Slot.GlobalPosition = target.GlobalPosition;
+        // other machines take the rigs pose from the owner, a second writer means the last one to write wins for everyone
+        if (!WritesRig)
+        {
+            RefreshHeadFlags(target);
+            return;
+        }
+        Slot.GlobalPosition = RigPosition(target);
         Slot.GlobalRotation = IsLocalSpace.Value ? target.GlobalRotation : floatQ.Identity;
         SyncBoundsTransform();
         _modeToolbar?.UpdatePlacement();
     }
 
-    // Re-selecting the ALREADY-ACTIVE mode within this window resets that transform (tap Translate
-    // twice = zero the position). Implemented here, not in OnActiveModeChanged - a same-value write
-    // never fires the Sync change event.
+    // re-selecting the ALREADY-ACTIVE mode within this window resets that transform, tap Translate twice = zero
+    // position
+    // done here not in OnActiveModeChanged, a same-value write never fires the Sync change event, of course
     private const float ModeDoubleTapSeconds = 0.4f;
     private float _lastModeSwitchTime = -10f;
     private int _lastSwitchedMode = -1;
@@ -1035,20 +1120,22 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
 
     private void SwitchMode(int mode)
     {
+        if (!IsMine)
+            return;
         float now = (float)(World?.Time?.TotalTime ?? 0.0);
         bool doubleTap = mode == _lastSwitchedMode && now - _lastModeSwitchTime < ModeDoubleTapSeconds;
         _lastSwitchedMode = mode;
         _lastModeSwitchTime = now;
 
         ActiveMode.Value = mode;
-        ApplyChromeVisibility(); // same-value writes don't fire OnChanged; make the switch visible now
+        ApplyChromeVisibility(); // same-value writes don't fire OnChanged, show the switch now
 
         if (!doubleTap)
             return;
         var target = TargetSlotRef.Target;
         if (target == null || target.IsDestroyed)
             return;
-        // Undoable reset: the Reset* methods are plain writes, so wrap the pose ourselves.
+        // undoable reset, the Reset* methods are plain writes so the pose gets wrapped here
         var undo = SlotTransformUndoBatch.Begin(target, mode switch
         {
             0 => UndoLocale.ResetPosition,
@@ -1066,25 +1153,27 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
 
     public void ToggleSpace()
     {
-        IsLocalSpace.Value = !IsLocalSpace.Value;
+        if (IsMine)
+            IsLocalSpace.Value = !IsLocalSpace.Value;
     }
 
     public void ToggleFolded()
     {
-        IsFolded.Value = !IsFolded.Value;
+        if (IsMine)
+            IsFolded.Value = !IsFolded.Value;
     }
 
+    // a step up on another users rig would build a second set of handles inside it in this machines byte, and those
+    // outlive the owners delete at the world root
     public void OpenParent()
     {
         var parent = TargetSlotRef.Target?.Parent;
-        if (parent == null || parent.IsRootSlot)
+        if (parent == null || parent.IsRootSlot || !IsMine)
             return;
 
         OnOpenParentRequested?.Invoke();
 
         var inspector = LinkedInspector.Target;
-        // Re-point this rig instead of tearing it down and building another one for the slot one
-        // level up; the handles and their materials are identical either way.
         Retarget(parent, Owner.Target);
         if (inspector != null)
             LinkedInspector.Target = inspector;
@@ -1114,10 +1203,8 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         }
     }
 
-    // POOLING: building the rig is the expensive half of a selection change, so a gizmo that is
-    // dismissed parks itself instead of dying, and the next selection points the same slots at a new
-    // target. Everything that names the old target has to be cleared on the way out or a parked rig
-    // keeps a dead slot alive and its handles stay armed. -xlinka
+    // POOLING: a dismissed gizmo parks. clear everything naming the old target or a parked rig keeps a dead slot
+    // alive with handles armed, piss easy to miss -xlinka
 
     // ready for Retarget afterward
     internal void Park()
@@ -1165,6 +1252,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
 
         Owner.Target = owner!;
         UpdateControlPreference();
+        StartInPickedType();
         Active.Value = true;
         IsFolded.Value = false;
         LinkedInspector.Target = null!;
@@ -1195,8 +1283,8 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         base.OnStart();
         UpdateControlPreference();
         UpdateModeToolbarVisibility();
-        // A gizmo that arrived over the wire never ran Setup: its target ref may already be resolved,
-        // and its chrome slots may still be in flight.
+        // a gizmo that came over the wire never ran Setup, its target ref might already be resolved and its chrome
+        // slots might still be in flight
         HandleTargetChanged();
         if (Slot != null)
             Slot.SubtreeStructureChanged += OnOwnStructureChanged;
@@ -1204,6 +1292,9 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
 
     private void OnOwnStructureChanged(Slot slot)
     {
+        // a received rig's handles can land after the flags were worked out
+        if (_inViewersHead && !_standsOff)
+            ApplyEyeLayers();
         if (_boundsRoot is { IsRemoved: false } && _labelRoot is { IsRemoved: false })
             return;
         if (!EnsureChromeSlots())
@@ -1214,14 +1305,15 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
 
     public override void OnUserLeft(User user)
     {
-        // Only the authority prunes: every peer sees the departure, and a peer that tried would just
-        // have the delete refused. RawTarget because the leaving user's ref already reads null. A rig the
-        // leaver parked for reuse names nobody, so it goes by the byte it was minted in.
+        // authority prunes, other peers would have the delete refused. RawTarget cos the leavers ref already reads
+        // null
+        // a rig of theirs naming nobody, parked or half built, is matched by its mint byte
         if (World is not { IsAuthority: true } world || user == null || Slot is not { IsDestroyed: false } slot)
             return;
-        bool parkedRig = Owner?.RawTarget == null && TargetSlotRef?.RawTarget == null;
+        var named = Owner?.RawTarget;
         byte minted = slot.ReferenceID.GetUserByte();
-        if (ReferenceEquals(user, Owner?.RawTarget) || (parkedRig && RefIDConstants.IsValidUserByte(minted) && user.HoldsByte(minted)))
+        if (ReferenceEquals(user, named)
+            || ((named == null || named.IsDestroyed) && RefIDConstants.IsValidUserByte(minted) && user.HoldsByte(minted)))
         {
             using (world.DataModelPermissions?.EnterSystemBypass())
                 DestroySelf();
@@ -1233,10 +1325,6 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         base.OnUpdate(delta);
         UpdateControlPreference();
 
-        // The gizmo goes with its target. OnPrepareDestroy covers a destroy; this catches a slot pulled
-        // out from under us without one, and a delete that parked it, which only moves the hierarchy. A
-        // null watch is a parked rig, a ref that has not resolved yet or a lost target, and costs nothing
-        // until something moves; a lost target that undo puts back is watched again.
         var target = _watchedTarget;
         if (target == null)
         {
@@ -1256,22 +1344,25 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         }
 
         double now = World?.Time?.TotalTime ?? 0.0;
-        // A target that deforms without telling anyone gets re-measured on the slow clock, but only
-        // while there is a box on screen to be wrong.
         if (_boundsAnimated && _chromeVisible && now - _lastBoundsTime >= AnimatedBoundsInterval)
             _boundsDirty = true;
         if (_boundsDirty && now - _lastBoundsTime >= BoundsRecomputeInterval)
             RecomputeBounds();
 
-        // A folded or hidden gizmo has nothing on screen to size, so it costs nothing per frame.
+        // folded or hidden gizmo has nothing on screen to size, costs nothing per frame
         if (_chromeVisible)
+        {
+            // a head turning on its own or the view going out to third person and back moves no target
+            if (RefreshHeadFlags(target) || _standsOff)
+                FollowTarget();
             UpdateChromeScale();
+        }
     }
 
     public override void OnChanges()
     {
         base.OnChanges();
-        // Space-mode toggles change which rotation the gizmo mirrors; re-follow on any field change.
+        // space-mode toggles change which rotation the gizmo mirrors, re-follow on any field change
         FollowTarget();
     }
 
@@ -1287,6 +1378,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         var registry = WorldGizmos.For(World);
         registry?.Untrack(TargetSlotRef?.RawTarget, this);
         registry?.Unpark(this);
+        registry?.Forget(this);
         base.OnDestroy();
     }
 }

@@ -22,55 +22,47 @@ public enum GizmoMaterialKind
     FreeMove,
 }
 
-// Live selection gizmos of one world, indexed both ways: which gizmo is on a target, and which
-// gizmos a user owns. Also owns the chrome every gizmo shares - the container slot they live under,
-// the handle materials, and the park pool that lets a re-selection re-target an existing rig instead
-// of building a new one.
-//
-// Keyed by World, not process-global. A gizmo table that outlives its world hands the next world
-// entries pointing at dead slots, and with several worlds open at once (session plus the userspace
-// overlay) a single flat table cannot answer "everything in THIS world" at all, which is exactly
-// what deselect-all needs. Closing a world drops its entry with the world itself.
-//
-// Both indexes are dictionaries because both directions are hot: the inspector asks "does this slot
-// have a gizmo" on every tree selection, and the deselect actions ask "what does this user own".
-// -xlinka
+// keyed by World, a process-global table that outlives its world hands out dead slots -xlinka
 public sealed class WorldGizmos
 {
     private static readonly ConditionalWeakTable<World, WorldGizmos> Registries = new();
 
-    private readonly Dictionary<Slot, SlotGizmo> _byTarget = new();
+    // a rig per selecting user, several people on one thing each get their own. keyed by target alone the last one
+    // indexed wins and everyone elses goes missing from every lookup, so a press toggles another users rig and leaves
+    // your own up for good -xlinka
+    private readonly Dictionary<Slot, List<SlotGizmo>> _byTarget = new();
     private readonly Dictionary<User, List<SlotGizmo>> _byOwner = new();
     private readonly List<SlotGizmo> _pool = new();
     private readonly Dictionary<GizmoMaterialKind, OverlayUnlitMaterial> _materials = new();
 
-    // Per-component gizmos get their own pair of indexes rather than sharing the slot ones: they are
-    // keyed by component, several can sit on the same slot at once, and there is no pool because each
-    // one is a different TYPE - a light gizmo cannot be re-pointed at a collider. -xlinka
-    private readonly Dictionary<Component, ComponentGizmo> _byComponent = new();
+    // no pool, each is a different type and a light gizmo cant be re-pointed at a collider -xlinka
+    private readonly Dictionary<Component, List<ComponentGizmo>> _byComponent = new();
     private readonly Dictionary<User, List<ComponentGizmo>> _byComponentOwner = new();
+
+    // every rig component on this machine whatever state its in, half built, parked, ownerless, target gone or
+    // shadowed. the indexes above only hold rigs with a live target and clearing has to reach the rest too
+    private readonly HashSet<Component> _every = new();
+
+    // the move/rotate/scale and axes each user last picked, so their next rig starts that way. session only
+    private readonly Dictionary<User, (int Mode, bool Local)> _picked = new();
 
     private Slot? _root;
     private Slot? _chrome;
     private Slot? _abandoned;
 
-    // One parked rig per user is enough for the single-selection flow (click a row, click the next
-    // row): the outgoing gizmo parks and the incoming one rents it back the same frame. Multi-select
-    // still builds extras, and those just get destroyed. -xlinka
+    // one parked rig per user covers single selection, click a row then the next. the outgoing gizmo parks and the
+    // incoming one rents it back the same frame
+    // multi-select still builds extras and those get destroyed -xlinka
     private const int PoolLimit = 4;
 
     private WorldGizmos() { }
 
-    // created on first use; null world yields null
+    // created on first use, null world gives null
     public static WorldGizmos? For(World? world)
         => world == null ? null : Registries.GetValue(world, static _ => new WorldGizmos());
 
     // CONTAINER
 
-    // A shared, identity-transform container rather than a sibling of each target. Sibling parenting
-    // made the handle rig inherit whatever scale the target's parent happened to carry, so handles on
-    // anything inside a scaled hierarchy came out the wrong size, and it left the gizmo's lifetime
-    // tangled with a branch the user is actively editing. -xlinka
     public Slot? Root(World? world)
     {
         Verify();
@@ -81,8 +73,7 @@ public sealed class WorldGizmos
         if (worldRoot == null)
             return null;
 
-        // Find before add: the host's container replicates to everyone, and a joining peer that made
-        // its own would leave a second one sitting next to it for the rest of the session.
+        // find before add, the hosts container replicates and a joiner adding one leaves a duplicate for the session
         var found = worldRoot.FindChild("Gizmos", recursive: false);
         _root = ReferenceEquals(found, _abandoned) ? null : found;
         if (_root == null)
@@ -93,12 +84,8 @@ public sealed class WorldGizmos
         return _root;
     }
 
-    // The container and the shared chrome in it count only while they sit where they were put. Deleting
-    // one from the inspector parks it in the undo pen rather than destroying it, alive and switched off,
-    // and every gizmo built after that went inside it and drew nothing, for good. So a container that
-    // has left the world root, or lost its chrome, is given up: everything built in it went with it, the
-    // indexes and the pool start over, and the old one is destroyed for real, since undoing the delete
-    // would only bring back rigs nothing tracks any more. The next selection builds a fresh one. -xlinka
+    // inspector delete parks the container in the undo pen alive and off, gizmos built inside draw nothing
+    // left the world root or lost its chrome, give up, restart indexes and pool and destroy it for real -xlinka
     private void Verify()
     {
         if (_root == null || Intact())
@@ -143,11 +130,11 @@ public sealed class WorldGizmos
 
     // SHARED MATERIALS
 
-    // every gizmo in the world points at the same eight providers instead of attaching its own set, so
-    // a selection change stops allocating material components and the renderers batch
+    // every gizmo in the world shares the same eight providers, so a selection change allocates no material
+    // components and the renderers batch
     public OverlayUnlitMaterial? GetMaterial(World? world, GizmoMaterialKind kind)
     {
-        // Through the container first: one that was parked or moved takes its materials with it.
+        // through the container first, a parked or moved one takes its materials with it
         var root = Root(world);
         if (root == null)
             return null;
@@ -161,8 +148,8 @@ public sealed class WorldGizmos
             _chrome.Persistent.Value = false;
         }
 
-        // One slot per tint so the lookup survives a peer that already received the host's set: an
-        // unnamed pile of eight providers on one slot cannot be matched back to the tint it carries.
+        // one slot per tint so the lookup survives a peer that already got the hosts set. eight unnamed providers on
+        // one slot cant be matched back to their tint
         string name = kind.ToString();
         var host = _chrome.FindChild(name, recursive: false) ?? _chrome.AddSlot(name);
         var material = host.GetComponent<OverlayUnlitMaterial>();
@@ -170,22 +157,18 @@ public sealed class WorldGizmos
         {
             var tint = TintFor(kind);
             material = host.AttachComponent<OverlayUnlitMaterial>();
-            // Blended, never added: a handle is a colour drawn over the scene, not light. Added, its front and
-            // back faces stacked onto whatever lay behind and ran past white, and the glow pass bloomed it
-            // across the room, green worst of all.
+            // alpha blended never additive, a handle is a colour over the scene not light
+            // additive stacks front and back faces onto whats behind, blows past white and the glow pass blooms it
+            // across the room, green worst of all
             material.BlendMode.Value = BlendMode.Alpha;
-            // Never quite solid: the edge or corner being lined up still reads through a handle lying over it.
+            // never quite solid so the edge or corner being lined up still reads through a handle over it
             material.FrontTintColor.Value = new colorHDR(tint.r, tint.g, tint.b, tint.a);
-            // Dimmed ghost when occluded, so handles stay findable behind the object they annotate.
             material.BehindTintColor.Value = new colorHDR(tint.r, tint.g, tint.b, tint.a * 0.3f);
         }
         _materials[kind] = material;
         return material;
     }
 
-    // Saturated axis RGB for the handles (the pastel inspector axis colors read washed-out in-world). The
-    // pads and centre pieces sit right on the pivot, over the very spot being placed, so they are the
-    // lightest.
     private static color TintFor(GizmoMaterialKind kind) => kind switch
     {
         GizmoMaterialKind.AxisX => new color(0.9f, 0.1f, 0.1f, 0.85f),
@@ -204,72 +187,123 @@ public sealed class WorldGizmos
     {
         if (target == null || gizmo == null)
             return;
-        _byTarget[target] = gizmo;
+        if (!_byTarget.TryGetValue(target, out var list))
+            _byTarget[target] = list = new List<SlotGizmo>(1);
+        if (!list.Contains(gizmo))
+            list.Add(gizmo);
         IndexOwner(gizmo);
     }
 
-    public void Untrack(Slot? target)
-    {
-        if (target == null)
-            return;
-        if (_byTarget.TryGetValue(target, out var gizmo))
-            DropOwner(gizmo);
-        _byTarget.Remove(target);
-    }
-
-    // A gizmo letting go of its own entry: another rig put up on the same target since keeps its.
+    // a gizmo dropping its own entry, everyone elses rig on the same target keeps theirs
     public void Untrack(Slot? target, SlotGizmo gizmo)
     {
         DropOwner(gizmo);
-        if (target != null && _byTarget.TryGetValue(target, out var tracked) && ReferenceEquals(tracked, gizmo))
+        if (target != null && _byTarget.TryGetValue(target, out var list) && list.Remove(gizmo) && list.Count == 0)
             _byTarget.Remove(target);
     }
 
-    public SlotGizmo? Get(Slot? target)
+    public SlotGizmo? Get(Slot? target, User? owner)
     {
         Verify();
-        if (target == null || !_byTarget.TryGetValue(target, out var gizmo))
+        if (target == null || owner == null || !_byTarget.TryGetValue(target, out var list))
             return null;
-        if (IsLive(gizmo))
-            return gizmo;
-        Untrack(target);
-        return null;
-    }
-
-    public bool Has(Slot? target) => Get(target) != null;
-
-    // dead entries pruned on the way
-    public SlotGizmo? Any()
-    {
-        List<Slot>? dead = null;
         SlotGizmo? found = null;
-        foreach (var entry in _byTarget)
+        for (int i = list.Count - 1; i >= 0; i--)
         {
-            if (!IsLive(entry.Value))
+            var gizmo = list[i];
+            if (!IsLive(gizmo))
             {
-                (dead ??= new List<Slot>()).Add(entry.Key);
+                list.RemoveAt(i);
+                DropOwner(gizmo);
                 continue;
             }
-            found ??= entry.Value;
+            if (found == null && ReferenceEquals(gizmo.Owner.Target, owner))
+                found = gizmo;
         }
-        PruneTargets(dead);
+        if (list.Count == 0)
+            _byTarget.Remove(target);
         return found;
     }
 
-    // safe to destroy while iterating
-    public List<SlotGizmo> All()
+    public bool Has(Slot? target, User? owner) => Get(target, owner) != null;
+
+    // EVERY RIG
+
+    internal void Enrol(Component gizmo)
     {
-        var result = new List<SlotGizmo>(_byTarget.Count);
-        List<Slot>? dead = null;
-        foreach (var entry in _byTarget)
+        if (gizmo is SlotGizmo or ComponentGizmo)
+            _every.Add(gizmo);
+    }
+
+    internal void Forget(Component gizmo) => _every.Remove(gizmo);
+
+    // every rig of the users on this machine, parked and broken ones included
+    internal List<Component> EveryRigOf(World world, User user)
+    {
+        var result = new List<Component>();
+        foreach (var gizmo in _every)
         {
-            if (IsLive(entry.Value))
-                result.Add(entry.Value);
-            else
-                (dead ??= new List<Slot>()).Add(entry.Key);
+            if (gizmo is { IsDestroyed: false, Slot: { IsDestroyed: false } } && IsUsers(gizmo, world, user))
+                result.Add(gizmo);
         }
-        PruneTargets(dead);
         return result;
+    }
+
+    internal bool HasAnyRigOf(World world, User user)
+    {
+        foreach (var gizmo in _every)
+        {
+            if (gizmo is { IsDestroyed: false, Slot: { IsDestroyed: false } } && IsUsers(gizmo, world, user))
+                return true;
+        }
+        return false;
+    }
+
+    // named for the user is theirs whatever byte it came from. named for nobody who is still here it goes by the
+    // byte it was made in, a parked rig, one from before a rejoin. the authority also takes what nobody holds anymore
+    internal static bool IsUsers(Component gizmo, World world, User user)
+    {
+        var named = gizmo switch
+        {
+            SlotGizmo slot => slot.Owner,
+            ComponentGizmo component => component.Owner,
+            _ => null,
+        };
+        if (named == null)
+            return false;
+        if (named.Target is { } owner)
+            return ReferenceEquals(owner, user);
+        return MadeBy(gizmo.Slot, world, user);
+    }
+
+    internal static bool MadeBy(Slot? slot, World world, User user)
+    {
+        if (slot == null || slot.IsLocalElement)
+            return false;
+        var id = slot.ReferenceID;
+        if (id.IsAuthorityID)
+            return world.IsAuthority;
+        byte made = id.GetUserByte();
+        if (user.HoldsByte(made))
+            return true;
+        return world.IsAuthority && RefIDConstants.IsValidUserByte(made) && world.UserHoldingByte(made) == null;
+    }
+
+    // TYPE PICKED
+
+    public (int Mode, bool Local) PickedType(User? user)
+        => user != null && _picked.TryGetValue(user, out var picked) ? picked : (0, true);
+
+    public void PickMode(User? user, int mode)
+    {
+        if (user != null && mode is >= 0 and <= 2)
+            _picked[user] = (mode, PickedType(user).Local);
+    }
+
+    public void PickSpace(User? user, bool local)
+    {
+        if (user != null)
+            _picked[user] = (PickedType(user).Mode, local);
     }
 
     // OWNER INDEX
@@ -323,8 +357,8 @@ public sealed class WorldGizmos
 
     private void DropOwner(SlotGizmo gizmo)
     {
-        // Scan rather than looking the owner up: by the time a gizmo is dropped its owner ref can
-        // already read null (the user is being torn down), and the entry would be orphaned.
+        // scan dont look the owner up. by the time a gizmo drops its owner ref can already read null while the user
+        // is torn down and the entry would orphan
         List<User>? empty = null;
         foreach (var entry in _byOwner)
         {
@@ -339,8 +373,8 @@ public sealed class WorldGizmos
 
     // PARK POOL
 
-    // null when the pool is empty; building the handle rig is the expensive part of a selection
-    // change, so the outgoing gizmo keeps its slots
+    // null when the pool is empty. building the handle rig is the expensive bit of a selection change so the outgoing
+    // gizmo keeps its slots
     public SlotGizmo? Rent()
     {
         Verify();
@@ -354,7 +388,7 @@ public sealed class WorldGizmos
         return null;
     }
 
-    // false when the pool is full; the caller should destroy it then
+    // false when the pool is full, caller destroys it then
     public bool Park(SlotGizmo gizmo)
     {
         if (!IsLive(gizmo) || _pool.Count >= PoolLimit || _pool.Contains(gizmo))
@@ -366,15 +400,7 @@ public sealed class WorldGizmos
     // for when it's being destroyed outright
     public void Unpark(SlotGizmo gizmo) => _pool.Remove(gizmo);
 
-    private void PruneTargets(List<Slot>? dead)
-    {
-        if (dead == null)
-            return;
-        foreach (var target in dead)
-            Untrack(target);
-    }
-
-    // A rig parked by an undoable delete is still alive, just out of the world.
+    // a rig parked by an undoable delete is still alive, just out of the world
     private static bool IsLive(SlotGizmo? gizmo)
         => gizmo != null && !gizmo.IsDestroyed && gizmo.Slot is { IsDestroyed: false, IsRemoved: false } slot && !UndoGraveyard.Holds(slot);
 
@@ -384,58 +410,44 @@ public sealed class WorldGizmos
     {
         if (target == null || gizmo == null)
             return;
-        _byComponent[target] = gizmo;
+        if (!_byComponent.TryGetValue(target, out var list))
+            _byComponent[target] = list = new List<ComponentGizmo>(1);
+        if (!list.Contains(gizmo))
+            list.Add(gizmo);
         IndexComponentOwner(gizmo);
-    }
-
-    public void UntrackComponent(Component? target)
-    {
-        if (target == null)
-            return;
-        if (_byComponent.TryGetValue(target, out var gizmo))
-            DropComponentOwner(gizmo);
-        _byComponent.Remove(target);
     }
 
     public void UntrackComponent(Component? target, ComponentGizmo gizmo)
     {
         DropComponentOwner(gizmo);
-        if (target != null && _byComponent.TryGetValue(target, out var tracked) && ReferenceEquals(tracked, gizmo))
+        if (target != null && _byComponent.TryGetValue(target, out var list) && list.Remove(gizmo) && list.Count == 0)
             _byComponent.Remove(target);
     }
 
-    public ComponentGizmo? GetComponentGizmo(Component? target)
+    public ComponentGizmo? GetComponentGizmo(Component? target, User? owner)
     {
         Verify();
-        if (target == null || !_byComponent.TryGetValue(target, out var gizmo))
+        if (target == null || owner == null || !_byComponent.TryGetValue(target, out var list))
             return null;
-        if (IsLive(gizmo))
-            return gizmo;
-        UntrackComponent(target);
-        return null;
+        ComponentGizmo? found = null;
+        for (int i = list.Count - 1; i >= 0; i--)
+        {
+            var gizmo = list[i];
+            if (!IsLive(gizmo))
+            {
+                list.RemoveAt(i);
+                DropComponentOwner(gizmo);
+                continue;
+            }
+            if (found == null && ReferenceEquals(gizmo.Owner.Target, owner))
+                found = gizmo;
+        }
+        if (list.Count == 0)
+            _byComponent.Remove(target);
+        return found;
     }
 
-    public bool HasComponentGizmo(Component? target) => GetComponentGizmo(target) != null;
-
-    // safe to destroy while iterating
-    public List<ComponentGizmo> AllComponentGizmos()
-    {
-        var result = new List<ComponentGizmo>(_byComponent.Count);
-        List<Component>? dead = null;
-        foreach (var entry in _byComponent)
-        {
-            if (IsLive(entry.Value))
-                result.Add(entry.Value);
-            else
-                (dead ??= new List<Component>()).Add(entry.Key);
-        }
-        if (dead != null)
-        {
-            foreach (var target in dead)
-                UntrackComponent(target);
-        }
-        return result;
-    }
+    public bool HasComponentGizmo(Component? target, User? owner) => GetComponentGizmo(target, owner) != null;
 
     public List<ComponentGizmo> ComponentGizmosOwnedBy(User? owner)
     {
@@ -486,8 +498,8 @@ public sealed class WorldGizmos
 
     private void DropComponentOwner(ComponentGizmo gizmo)
     {
-        // Scan rather than looking the owner up: by the time a gizmo is dropped its owner ref can
-        // already read null (the user is being torn down), and the entry would be orphaned.
+        // scan dont look the owner up. by the time a gizmo drops its owner ref can already read null while the user
+        // is torn down and the entry would orphan
         List<User>? empty = null;
         foreach (var entry in _byComponentOwner)
         {

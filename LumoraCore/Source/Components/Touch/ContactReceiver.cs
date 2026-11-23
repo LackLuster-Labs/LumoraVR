@@ -2,15 +2,10 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Touch;
 
-// A shape that feels contact senders carrying any of its tags, and reports it in Value: whether one touches it, the
-// frame one arrives, or how deep the nearest one reaches. Senders on the same avatar count only with AllowSelf,
-// everyone else's only with AllowOthers.
-//
-// Value and Touching are worked out on every peer each frame and written locally, never sent; drive things from
-// them like any field. -xlinka
 [ComponentCategory("Interaction/Touch")]
 [DefaultUpdateOrder(2100)]
 public class ContactReceiver : ContactVolume
@@ -19,14 +14,14 @@ public class ContactReceiver : ContactVolume
     public readonly Sync<bool> AllowSelf;
     public readonly Sync<bool> AllowOthers;
 
-    // Which senders count by where they are: on avatars, and on anything else in the world.
     public readonly Sync<bool> FromAvatars;
     public readonly Sync<bool> FromWorld;
 
-    // Enter only: metres a second the sender must arrive at.
+    // Enter only, minimum arrival speed in m/s
+    [Quantity(typeof(SpeedKind))]
     public readonly Sync<float> MinVelocity;
 
-    // Another receiver this one also reports into: that one's Value becomes the larger of the two.
+    // also reports into that receiver, its Value becomes the larger of the two
     public readonly SyncRef<ContactReceiver> ReportTo;
 
     [NonPersistent]
@@ -68,7 +63,7 @@ public class ContactReceiver : ContactVolume
         base.OnDestroy();
     }
 
-    // The first receiver to update in a frame runs the whole world's contacts.
+    // first receiver to update each frame runs the whole world's contact pass
     public override void OnUpdate(float delta)
     {
         base.OnUpdate(delta);
@@ -78,7 +73,7 @@ public class ContactReceiver : ContactVolume
         _manager?.Tick();
     }
 
-    // Switched off, it reads nothing at once, whether or not any other receiver is left to run the pass.
+    // disabled reads nothing immediately, whether or not another receiver is left to run the pass
     public override void OnDisabled()
     {
         base.OnDisabled();

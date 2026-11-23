@@ -3,14 +3,6 @@
 
 namespace Lumora.Core.Components.Touch;
 
-// A momentary button. Down while touched, up when released, and it fires the same kind of bound
-// action a Helio screen button fires - so one handler can serve both a panel row and a physical
-// switch on the wall without knowing which one pressed it.
-//
-// State is written by the TOUCHING user's client and replicates from there. Nobody arbitrates
-// presses: if the toucher lacks permission to write the flag, the write is refused by the normal
-// datamodel gate and the button simply does not go down for them. That is the correct outcome and
-// it needs no special-casing here. -xlinka
 [ComponentCategory("Interaction/Touch")]
 public class TouchSwitch : TouchControl
 {
@@ -18,16 +10,14 @@ public class TouchSwitch : TouchControl
 
     public readonly Sync<bool> IsHovering;
 
-    // Text field driven as this switch's caption. Also names it on the pointer.
+    // driven as the caption, also used as the pointer label
     public readonly SyncRef<IField<string>> Label;
 
-    // Runs once when the switch goes down.
     public readonly SyncDelegate<TouchAction> Pressed;
 
-    // Runs every frame the switch is held.
+    // every frame while held
     public readonly SyncDelegate<TouchAction> Pressing;
 
-    // Runs once when the switch comes back up.
     public readonly SyncDelegate<TouchAction> Released;
 
     private TouchAction? _localPressed;
@@ -56,7 +46,7 @@ public class TouchSwitch : TouchControl
 
     protected override string? PointerLabel => LabelText ?? base.PointerLabel;
 
-    // A component method replicates; a closure stays local.
+    // a component method replicates, a closure stays local
     public void SetPressedAction(TouchAction? action) => Bind(Pressed, ref _localPressed, action);
 
     public void SetPressingAction(TouchAction? action) => Bind(Pressing, ref _localPressing, action);
@@ -92,9 +82,7 @@ public class TouchSwitch : TouchControl
                 break;
 
             case TouchPhase.Stay:
-                // A probe can be handed to us mid-contact when a hand sweeps in from an adjacent
-                // control, so treat a Stay we never saw begin as the press itself rather than
-                // dropping it on the floor. -xlinka
+                // a hand sweeping in from the next control arrives mid-contact, so a Stay with no Begin counts as the press -xlinka
                 if (!IsPressed.Value)
                 {
                     IsPressed.Value = true;

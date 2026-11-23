@@ -3,29 +3,15 @@
 
 using System;
 using System.Collections.Generic;
+using Lumora.Core.Components.Scripting;
 using Lumora.Core.Math;
 using Lumora.Core.Physics;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Interaction;
 
-// A surface things are set down on. Let go of something receivable near it and it comes to rest there, lying
-// flat: looked for along Direction (this slot's own down unless set), then along each of ExtraDirections,
-// from the middle of the thing's bounds pulled back by CheckOffset, against this surface's own colliders
-// only. It turns so whichever face of its bounds already faces the surface most lies flat on it, and that
-// face comes to rest on the hit, Lift above it. Reach is how far the surface may be from that middle, in
-// this slot's scale; past it the thing still lands if the far corner of its bounds (the maximum on every
-// one of its own axes) reaches the surface within Reach. With ParentDropped it goes under this slot as
-// well, or under ParentUnder when set, so it rides along when the surface moves. TagWhitelist, when it
-// lists anything, takes only things whose slot carries one of those tags; TagBlacklist refuses its tags.
-//
-// It eases into place over GlideTime. The glide is local to the machine of whoever let go and only the
-// resting pose replicates, written when the glide ends: that hand is gone by then, so the surface claims
-// the placing on the grabbable during the release (Grabbable.BeginPlacing) and gives it up once the thing
-// is down. A thing taken off and let go of anywhere else does not come back under it (IReleaseReturnBlock,
-// this slot and its children).
-//
-// The surface needs a collider, on its own slot or a child: a release finds drop targets by overlapping a
-// sphere around the hand. Received tells anything listening on that machine. -xlinka
+// hand is gone when the glide ends, hence Grabbable.BeginPlacing, only the resting pose replicates
+// needs a collider on this slot or a child, release finds drop targets with a sphere overlap around the hand -xlinka
 [ComponentCategory("Interaction/Grabbables")]
 public sealed class DropSurface : Component, IGrabbableReceiver, IReleaseReturnBlock
 {
@@ -33,20 +19,24 @@ public sealed class DropSurface : Component, IGrabbableReceiver, IReleaseReturnB
     private const float StepPast = 0.001f;
     private const float FarCast = 10000f;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Reach;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Lift;
     public readonly Sync<bool> ParentDropped;
 
-    // In this slot's space. Zero means down.
+    // slot space, zero = down
     public readonly Sync<float3> Direction;
 
-    // Tried after Direction, in order, each from where the one before left it.
+    // tried after Direction in order, each starting where the previous one left it
     public readonly SyncFieldList<float3> ExtraDirections;
 
-    // In this slot's scale.
+    // in this slot's scale
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> CheckOffset;
 
-    // Seconds. Zero, the default, puts it down at once.
+    // seconds, 0 (default) puts it down at once
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> GlideTime;
 
     public readonly SyncRef<Slot> ParentUnder;
@@ -90,7 +80,7 @@ public sealed class DropSurface : Component, IGrabbableReceiver, IReleaseReturnB
 
     int IReleaseReturnBlock.ReturnBlockDepth => 1;
 
-    // How far the thing would move to rest here: the least over every direction that takes it.
+    // distance to rest here, minimum over every direction that takes it
     public float? GetReceiveDistance(IGrabbable grabbable, Grabber grabber)
     {
         if (grabbable is not Component { Slot: { IsDestroyed: false } slot } || !CanTake(slot))
@@ -127,12 +117,12 @@ public sealed class DropSurface : Component, IGrabbableReceiver, IReleaseReturnB
         if (!placed)
             return;
 
-        // Inside the hand's release, which offers everything it let go of in turn: a refused write ends
-        // here instead of taking the rest of that release with it.
+        // runs inside the hand's release loop, a refused write has to stop here or it takes the rest of that release
+        // down with it
         try
         {
             var parent = ParentUnder.Target is { IsDestroyed: false } under ? under : Slot;
-            if (ParentDropped.Value && !ReferenceEquals(slot.Parent, parent) && !ReferenceEquals(slot, parent) && !parent.IsDescendantOf(slot))
+            if (ParentDropped.Value && !InMaterialGraph(slot) && !ReferenceEquals(slot.Parent, parent) && !ReferenceEquals(slot, parent) && !parent.IsDescendantOf(slot))
                 slot.SetParent(parent, preserveGlobalTransform: true);
 
             if (GlideTime.Value > 0f)
@@ -168,8 +158,11 @@ public sealed class DropSurface : Component, IGrabbableReceiver, IReleaseReturnB
         => World?.Physics != null && !IsDestroyed && Enabled.Value && Slot.IsActive
            && !ReferenceEquals(dropped, Slot) && !Slot.IsDescendantOf(dropped) && Takes(dropped);
 
-    // Where the thing comes to rest along one direction, from the given world pose. Pure: nothing is
-    // written, so asking costs a few casts and moves nothing.
+    // a node lands like anything else. one of a materials graph is that graphs because it sits right under it, so its
+    // laid down but never parented out or it leaves the material -xlinka
+    private static bool InMaterialGraph(Slot dropped)
+        => dropped.GetComponentInParents<ScriptGraphSpace>() != null;
+
     private bool TryPlace(Slot dropped, float3 localDirection, float3 position, floatQ rotation, out float3 placedPosition, out floatQ placedRotation)
     {
         placedPosition = position;
@@ -177,7 +170,8 @@ public sealed class DropSurface : Component, IGrabbableReceiver, IReleaseReturnB
         var world = World;
         if (world?.Physics == null)
             return false;
-        if (!SlotBoundsHelper.TryComputeLocalBounds(dropped, out var bounds) || bounds.IsEmpty)
+        // shown bounds, a panel built per machine (a stream panel, a carried file) is local slots and nothing else
+        if (!SlotBoundsHelper.TryComputeShownLocalBounds(dropped, out var bounds) || bounds.IsEmpty)
             return false;
 
         var down = Slot.GlobalRotation * localDirection;
@@ -214,7 +208,7 @@ public sealed class DropSurface : Component, IGrabbableReceiver, IReleaseReturnB
         normal = normal.Normalized;
         var into = -normal;
 
-        // The face of the bounds already turned most toward the surface is the one that lies on it.
+        // the bounds face already turned most toward the surface is the one that lands on it
         int face = 0;
         float bestDot = float.MinValue;
         for (int i = 0; i < 6; i++)
@@ -228,7 +222,7 @@ public sealed class DropSurface : Component, IGrabbableReceiver, IReleaseReturnB
         }
         var turned = FromTo(rotation * FaceDirection(face), into) * rotation;
 
-        // Turned about its middle, then carried along the normal until that face rests Lift above the hit.
+        // rotate about the middle, then move along the normal until that face sits Lift above the hit
         var shifted = middle - turned * (localCenter * scale);
         var half = (bounds.Max - bounds.Min) * 0.5f;
         float halfAlong = MathF.Abs(Axis(half * scale, face % 3));
@@ -238,7 +232,7 @@ public sealed class DropSurface : Component, IGrabbableReceiver, IReleaseReturnB
         return Finite(placedPosition);
     }
 
-    // This surface's colliders only: anything else in the way is stepped past.
+    // this surface's colliders only, anything else in the way is stepped past
     private bool CastToSurface(float3 origin, float3 direction, float distance, out PhysicsRaycastHit hit)
     {
         hit = default;
@@ -279,9 +273,8 @@ public sealed class DropSurface : Component, IGrabbableReceiver, IReleaseReturnB
     }
 
     // GLIDE
-    // Every frame of it goes in through the silent setters, which move the thing for this machine without
-    // queueing a delta; the resting pose is the one write that replicates, at the end. Other machines see
-    // the drop pose for the glide's length and then the resting pose.
+    // silent setters every frame, the resting pose is the only write that replicates
+    // other machines see the drop pose for the glides length then the resting pose
     private void StartGlide(Slot slot, Grabbable? grabbable, float3 fromPosition, floatQ fromRotation, float3 toPosition, floatQ toRotation)
     {
         var parent = slot.Parent;
@@ -320,7 +313,6 @@ public sealed class DropSurface : Component, IGrabbableReceiver, IReleaseReturnB
             var slot = glide.Slot;
             if (slot == null || slot.IsDestroyed || !ReferenceEquals(slot.Parent, glide.Parent) || glide.Claim is { IsGrabbed: true })
             {
-                // Taken, moved or gone mid-glide: where it is now is someone else's business.
                 Finish(glide, write: false);
                 _glides.RemoveAt(i);
                 continue;
@@ -352,7 +344,7 @@ public sealed class DropSurface : Component, IGrabbableReceiver, IReleaseReturnB
         base.OnDestroy();
     }
 
-    // Stopping early still posts where each thing was headed, or the other machines keep the drop pose.
+    // stopping early still writes each target pose or other machines keep the drop pose
     private void FinishAll()
     {
         for (int i = 0; i < _glides.Count; i++)
@@ -399,7 +391,7 @@ public sealed class DropSurface : Component, IGrabbableReceiver, IReleaseReturnB
 
     private static bool Finite(in float3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
 
-    // The shortest turn carrying one unit direction onto another.
+    // shortest rotation between two unit directions
     private static floatQ FromTo(float3 from, float3 to)
     {
         float dot = float3.Dot(from, to);

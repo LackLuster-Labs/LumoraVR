@@ -6,39 +6,29 @@ using System.Collections.Generic;
 using Lumora.Core.Components.Avatar;
 using Lumora.Core.Input;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Touch;
 
-// A physical touching tip riding on a hand. Rides an avatar's fingertip bone when there is one and
-// falls back to a fixed offset off its own slot when there is not, so touch works with a full
-// tracked hand, with a stubby default hand, and with a bare controller.
-//
-// The probe casts from BEHIND its own tip so the same ray answers both questions at once: how far
-// short of the surface the tip still is (hover), and how far past it the tip has gone (contact).
-// Sampling the tip position alone can only ever tell you which side of the surface you ended up on,
-// which is how you get buttons that only fire if you happen to stop your hand inside them. -xlinka
-//
-// Runs after the hand tool (order 0), so a beam probe reads the pose and press state the tool pushed
-// into the laser THIS frame instead of last frame's. -xlinka
+// casts from behind the tip so one ray gives both hover distance and contact depth
+// runs after the hand tool at order 0 so a beam probe reads this frames pose and press state -xlinka
 [DefaultUpdateOrder(100)]
 [ComponentCategory("Interaction/Touch")]
 public class FingertipProbe : TouchProbe
 {
-    // Only used to find the matching rig bone.
     public readonly Sync<FingerType> Finger;
 
-    // Follow the equipped avatar's fingertip bone when one exists. Off pins the tip to TipOffset off
-    // this slot, which is what a bare controller wants.
     public readonly Sync<bool> TrackRigFingertip;
 
-    // Overrides the rig lookup when set.
+    // overrides the rig lookup when set
     public readonly SyncRef<Slot> TipSlot;
 
-    // Tip position in the tip slot's local space.
+    // tip position in TipSlot space
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> TipOffset;
 
-    // Direction the tip pushes along, in the tip slot's local space. -Z: a bare controller aims down its
-    // -Z like the beam does, and +Z here had the fallback tip pushing back at the wrist. -xlinka
+    // push direction in TipSlot space. -Z as a bare controller aims down -Z like the beam, +Z pushes the fallback tip
+    // back at the wrist -xlinka
     public readonly Sync<float3> TipAxis;
 
     private Slot? _boneCache;
@@ -46,8 +36,7 @@ public class FingertipProbe : TouchProbe
     private double _nextBoneSearch;
     private readonly List<ControllerHandVisual> _visualBuffer = new(2);
 
-    // A rig search walks the whole avatar hierarchy. Cheap once, wasteful every frame while an avatar
-    // has no rig at all, which is the common case for the default hands. -xlinka
+    // a rig search walks the whole avatar, fine once, wasteful every frame on a rigless avatar like the default hands -xlinka
     private const double BoneSearchInterval = 0.5;
 
     public FingertipProbe()
@@ -78,9 +67,9 @@ public class FingertipProbe : TouchProbe
             if (anchor == null)
                 return float3.Backward;
 
-            // A fingertip bone has no meaningful authored forward axis - importers disagree, and the
-            // hand visual's joints are bare spheres with no rotation at all - so take the direction
-            // the last SEGMENT actually runs in, from the joint behind the tip to the tip. -xlinka
+            // fingertip bones have no reliable forward axis, importers fucking disagree, and hand visual joints are
+            // unrotated spheres
+            // so use the last SEGMENT's direction, joint behind the tip to the tip -xlinka
             var behind = _behindCache != null && !_behindCache.IsDestroyed ? _behindCache : null;
             if (behind != null && !ReferenceEquals(behind, anchor))
             {
@@ -116,9 +105,9 @@ public class FingertipProbe : TouchProbe
         float3 tip = TipPosition;
         float3 direction = TipDirection;
 
-        // Start the ray one full penetration allowance behind the tip and run it one hover margin
-        // past. The hit distance then reads directly as signed depth: anything closer than the
-        // back-off is surface the tip has already passed. -xlinka
+        // ray starts maxPenetration behind the tip and runs hoverMargin past it, so hit distance reads as signed
+        // depth
+        // anything closer than the back-off is surface the tip already passed -xlinka
         float3 origin = tip - direction * maxPenetration;
         float length = maxPenetration + hoverMargin;
 
@@ -149,10 +138,6 @@ public class FingertipProbe : TouchProbe
         return Slot;
     }
 
-    // Two sources, in order of how much they know about the hand: a real avatar's rigged fingertip
-    // bone, then the drawn hand skeleton the controller visual maintains. The second one matters more
-    // than it looks - it is what everyone is using before they equip an avatar, and it is already
-    // tracking real finger poses on headsets that report them. -xlinka
     private Slot? ResolveRigBone()
     {
         if (_boneCache != null && !_boneCache.IsDestroyed)
@@ -172,7 +157,7 @@ public class FingertipProbe : TouchProbe
         var behindNode = Finger.Value.ComposeFinger(FingerSegmentType.Distal, side);
         var rootSlot = Owner.Target?.Root?.Slot ?? Slot?.ActiveUserRoot?.Slot;
 
-        var rig = rootSlot?.GetComponentInChildren<HumanoidRig>();
+        var rig = OwnParts.Component<HumanoidRig>(rootSlot);
         if (rig != null && !rig.IsDestroyed)
         {
             var bone = rig.TryGetBone(tipNode);
@@ -199,9 +184,9 @@ public class FingertipProbe : TouchProbe
         return null;
     }
 
-    // The hand visual is an EQUIPPED piece hanging off the hand socket, so it is a sibling subtree of
-    // this probe, never an ancestor. Look under the probe's own controller node first (which can only
-    // hold this hand's visual), then fall back to a side-filtered sweep of the user root. -xlinka
+    // hand visual is EQUIPPED off the hand socket, a sibling subtree of this probe never an ancestor
+    // check this probes controller node first since only this hands visual can be there, then a side filtered sweep
+    // of the user root -xlinka
     private ControllerHandVisual? FindHandVisual(Slot? rootSlot)
     {
         var side = ResolveSide();
@@ -214,7 +199,7 @@ public class FingertipProbe : TouchProbe
             return null;
 
         _visualBuffer.Clear();
-        rootSlot.GetComponentsInChildren(_visualBuffer);
+        OwnParts.Components(rootSlot, _visualBuffer);
         for (int i = 0; i < _visualBuffer.Count; i++)
         {
             var candidate = _visualBuffer[i];

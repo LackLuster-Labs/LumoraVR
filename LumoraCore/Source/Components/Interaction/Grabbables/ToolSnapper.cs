@@ -5,45 +5,33 @@ using System;
 using Helio.UI;
 using Lumora.Core.Components.Magnets;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Interaction;
 
-// A holster for one tool. Let a tool go near it and the tool drops into it; take it back out and,
-// with EquipOnGrab set, it goes straight into that hand as the equipped tool instead of being
-// carried around.
-//
-// Put it on a belt loop, a wall hook or a workbench slot. It holds one tool at a time and only the
-// kinds named in AcceptTags. For a holster that also lines the tool up nicely and pulls it in from a
-// distance, put a MagnetSocket on the same slot and let that do the snapping - this only cares about
-// which tools belong here and what happens when one is taken.
-//
-// The holster needs a collider, on its own slot or a child. A release looks for drop targets by
-// overlapping a sphere around the hand, so a holster with nothing physical about it is never found.
-//
-// The equip is deferred by one beat rather than run out of the grab event. That event fires from
-// inside the grab itself, BEFORE the hand has finished recording what it picked up, so equipping
-// there means letting go of something the hand is about to add to its hold list - and it ends up
-// holding a tool that is simultaneously docked in its tool holder. One beat later the grab has
-// settled and the equip can take it off the hand cleanly. -xlinka
+// needs a collider on its slot or a child, a release finds drop targets by a sphere overlap around the hand
+// equip deferred one beat, the grab event fires before the hand records its pickup and equipping there leaves a tool
+// held and docked at once -xlinka
 [ComponentCategory("Interaction/Grabbables")]
 public class ToolSnapper : Component, IGrabbableReceiver, IReparentBlock, ICustomInspectorUI
 {
-    // Empty uses this slot.
+    // empty uses this slot
     public readonly SyncRef<Slot> SnapPoint;
 
-    // In this slot's own scale.
+    // in this slots own scale
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> SnapRadius;
 
-    // Empty takes any tool.
+    // empty takes any tool
     public readonly SyncFieldList<string> AcceptTags;
 
-    // Taking the tool out equips it into that hand rather than putting it in the hand.
+    // taking the tool out equips it into that hand, not held
     public readonly Sync<bool> EquipOnGrab;
 
-    // Sit the tool exactly on the snap point instead of leaving it where it landed.
+    // snap the tool exactly onto the snap point, not where it landed
     public readonly Sync<bool> SnapPose;
 
-    // Read CurrentTool for the live answer.
+    // read CurrentTool for the live value
     public readonly SyncRef<ToolItem> Holstered;
 
     private Grabbable? _watched;
@@ -68,11 +56,10 @@ public class ToolSnapper : Component, IGrabbableReceiver, IReparentBlock, ICusto
         }
     }
 
-    // SnapRadius in world units.
+    // SnapRadius in world units
     public float WorldRadius => Rest?.LocalScaleToGlobal(System.Math.Max(0f, SnapRadius.Value)) ?? 0f;
 
-    // The stored reference only counts while the tool is still parked here - anything can pull it
-    // out, and nothing tells us when it does.
+    // only valid while the tool is parked here, removal raises no event
     public ToolItem? CurrentTool
     {
         get
@@ -88,9 +75,7 @@ public class ToolSnapper : Component, IGrabbableReceiver, IReparentBlock, ICusto
 
     public override void OnUpdate(float delta)
     {
-        // Re-checked every frame rather than hooked once, because a tool can leave the holster
-        // without anything raising an event we can hear: destroyed, reparented by a tool, or pulled
-        // out by another peer whose grab arrives as a plain hierarchy change.
+        // polled, a tool can leave with no event (destroyed, reparented, a peers grab arrives as a hierarchy change)
         var tool = CurrentTool;
         var grabbable = tool?.Slot?.GetComponent<Grabbable>();
         if (ReferenceEquals(grabbable, _watched))
@@ -126,7 +111,7 @@ public class ToolSnapper : Component, IGrabbableReceiver, IReparentBlock, ICusto
         if (tool == null || !Accepts(tool))
             return null;
 
-        // Occupied by something else. One tool per holster, and the one already in it keeps the spot.
+        // one tool per holster, the one already in keeps the spot
         var current = CurrentTool;
         if (current != null && !ReferenceEquals(current, tool))
             return null;
@@ -150,16 +135,11 @@ public class ToolSnapper : Component, IGrabbableReceiver, IReparentBlock, ICusto
         if (ReferenceEquals(toolSlot, rest) || rest.IsDescendantOf(toolSlot))
             return;
 
-        // This runs inside the hand's release, which drops everything it was holding in one pass and
-        // offers each item to a drop target in turn. A throw here would take the rest of that release
-        // with it, and a holster in content this user cannot write is a perfectly ordinary reason to
-        // be refused, so the refusal ends here rather than travelling. Occupancy is resolved from the
-        // children as well as the stored reference, so a failed write leaves the holster correct
-        // about what is in it either way.
+        // inside the hands release, a throw here takes the rest of that release with it. refused writes are ordinary
+        // occupancy also reads the children so a failed write leaves the holster correct
         try
         {
-            // The holster owns the tool's parentage from here, so this reparent does not run through
-            // the guard - it IS the system the guard protects the tool for.
+            // holster owns the tool's parentage now, this reparent skips the guard because it IS what the guard protects
             if (!ReferenceEquals(toolSlot.Parent, rest))
                 toolSlot.SetParent(rest, preserveGlobalTransform: !SnapPose.Value);
 
@@ -193,8 +173,7 @@ public class ToolSnapper : Component, IGrabbableReceiver, IReparentBlock, ICusto
         if (hand == null || hand.IsDestroyed)
             return;
 
-        // Only the hand that took it, on the machine that took it. Equipping is a change to that
-        // user's own rig and no other peer gets to make it for them.
+        // only on the taking hands machine, equip changes that users own rig and no other peer may do it
         var owner = hand.Slot?.ActiveUser;
         if (owner == null || !ReferenceEquals(owner, World?.LocalUser))
             return;
@@ -208,8 +187,8 @@ public class ToolSnapper : Component, IGrabbableReceiver, IReparentBlock, ICusto
     }
 
     // BLOCKING
-    // An occupied holster owns its tool's parentage, the same bargain a socket makes: only a grab or
-    // an equip takes it out, never a drop target or a tree drag.
+    // an occupied holster owns its tools parent like a socket, only a grab or an equip takes it out, never a drop
+    // target or a tree drag
     public bool AllowsReparent(Slot target, Slot newParent)
     {
         var current = CurrentTool;
@@ -247,9 +226,8 @@ public class ToolSnapper : Component, IGrabbableReceiver, IReparentBlock, ICusto
         return slot.GetComponent<ToolItem>() ?? slot.GetComponentInChildren<ToolItem>(includeSelf: false);
     }
 
-    // Tags are read off a Magnet on the tool when it has one, so a holster and a magnet socket
-    // filter on the same vocabulary instead of each inventing its own. A tool with no magnet falls
-    // back to its equip name, which is the only other label it carries.
+    // tags come off the tools Magnet when it has one so holsters and magnet sockets share the same tags
+    // no magnet, fall back to the equip name, the only other label it has
     private bool Accepts(ToolItem tool)
     {
         if (AcceptTags.Count == 0)
@@ -276,9 +254,9 @@ public class ToolSnapper : Component, IGrabbableReceiver, IReparentBlock, ICusto
     public void BuildInspectorBody(UIBuilder ui)
     {
         var tool = CurrentTool;
-        InspectorStats.AddRow(ui, "Holding", tool?.Slot?.SlotName.Value ?? "empty");
-        InspectorStats.AddRow(ui, "Reach", $"{WorldRadius:0.###} m world");
-        InspectorStats.AddRow(ui, "Accepts", AcceptTags.Count == 0 ? "any tool" : $"{AcceptTags.Count} tag(s)");
-        InspectorStats.AddRow(ui, "On grab", EquipOnGrab.Value ? "equips to hand" : "carried");
+        InspectorStats.AddRow(ui, GrabLocale.Holding, tool?.Slot?.SlotName.Value is { } holding ? holding : GrabLocale.Empty);
+        InspectorStats.AddRow(ui, GrabLocale.Reach, GrabLocale.WorldMetres(WorldRadius));
+        InspectorStats.AddRow(ui, GrabLocale.Accepts, AcceptTags.Count == 0 ? GrabLocale.AnyTool : GrabLocale.Tags(AcceptTags.Count));
+        InspectorStats.AddRow(ui, GrabLocale.OnGrab, EquipOnGrab.Value ? GrabLocale.EquipsToHand : GrabLocale.Carried);
     }
 }

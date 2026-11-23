@@ -3,9 +3,8 @@
 
 namespace Lumora.Core.Components.Interaction;
 
-// Whether the material tool may paint this slot and everything under it. The nearest enabled one above a
-// surface decides, so one with AllowPaint on inside a refused branch opens that part again. A tooling rule,
-// like GrabBlock: it stops a person with the tool, never code writing a material. -xlinka
+// nearest enabled one above a surface wins so AllowPaint inside a refused branch reopens it
+// tooling rule, stops the tool, never code writing a material -xlinka
 [ComponentCategory("Interaction/Tools")]
 [SingleInstancePerSlot]
 public sealed class MaterialPaintPolicy : Component
@@ -17,7 +16,6 @@ public sealed class MaterialPaintPolicy : Component
         AllowPaint = new Sync<bool>(this, false);
     }
 
-    // False when the nearest enabled policy at or above the slot refuses paint.
     public static bool Allows(Slot? slot)
     {
         var policy = slot?.GetComponentInParents<MaterialPaintPolicy>(p => p.Enabled.Value);

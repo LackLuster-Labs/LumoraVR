@@ -8,6 +8,7 @@ using Lumora.Core.Assets;
 using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.Import;
 using Lumora.Core.Components.Scripting;
+using Lumora.Core.Components.Touch;
 using Lumora.Core.Components.UI;
 using Lumora.Core.Math;
 using Lumora.Core.Scripting;
@@ -16,54 +17,6 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Builds scripts in the world.
-//
-// The node browser has every node by folder and by search. Picking one readies it on the tool, and a
-// double press on empty space puts it at the tool's tip (VR) or half a metre out along the pointer
-// (desktop), in a group of its own that nothing shows of but its nodes. The browser stays open for the
-// next one.
-//
-// On a card: press a port and drag onto another to wire them, or off into space to let go of an input's
-// wire; press the header and drag to move the node. Wiring nodes of two groups puts the groups together,
-// whichever tool placed them. Secondary while dragging a wire makes the node that wire wants where it
-// ends, wired in: a Constant, a Display, a Call or a Pulse. Grab a node's body to carry it; let go, it stays
-// where it was let go, in its graph. Secondary on empty space opens the browser on desktop, and in VR opens the
-// menu, which has the browser on its ring. A hand holding something leaves secondary to the menu.
-//
-// Secondary held on a node for half a second selects every node wired to it in its graph, or deselects them
-// all when that node was selected; let go sooner, it readies the node's type. A selection adds up across sets
-// and graphs, and every machine sees it. A hand grabbing a selected node takes the whole selection along in
-// one piece. The menu clears it, deletes it, or packs the scripts it is in where they stand; with a slot card
-// in the hand, every group of it standing on its own packs into that slot.
-//
-// In VR a dragged wire's end is pulled onto the nearest port it fits within a few centimetres, through
-// ScriptPortSnap, in its own graph or any other it could join. Two ports whose types differ offer the
-// conversion nodes that fit between them. Pressing on a graph away from any card and swiping across wires
-// cuts every wire the swipe crossed, in every graph it went over, when it lets go.
-//
-// The beam finds a script's wires along their curves, and the wire it is on is drawn brighter. A press there
-// puts a relay on the wire at that point, the wire running through it, and the press carries on as a press on
-// the relay's middle: it moves with the pointer until let go, and the relay and where it went are one undo
-// step. Wires drag from the relay like any port, so one value can branch off to more inputs.
-//
-// A field card in the menu's hand, gripped off an inspector row, offers a node for it put down by the tool,
-// already pointed at it: a Drive that holds it, a Write that sets it on a pulse, a Read, or the field itself as
-// a Reference to wire anywhere. The row's "..." menu offers the same while the tool is equipped.
-//
-// Writers show where they write: a line from the port naming the target to it, in the target's own colour,
-// for the node the pointer is on and the nodes selected, or for every writer of every open script with "Show
-// writes" on.
-//
-// Shader graphs are built the same way from shader nodes. The browser switches between the two lists; a
-// material orb's graph opens from its menu; a shader node placed on empty space starts a loose group that
-// joins a material's graph when it is wired into it.
-//
-// A slot card in the menu's hand, gripped off an inspector row, stands for that slot. The menu unpacks
-// every script under it at once, or packs them all back; the nodes standing on their own worked on last
-// pack into it as its script; a slot with no graph under it takes a new script.
-//
-// What the tool changes is the shared graph, gated like any other edit. When an edit is refused or two
-// ports do not join, the reason floats by the laser for a moment. -xlinka
 [ComponentCategory("Interaction/Tools")]
 public sealed class ScriptNodeTool : EquippableTool
 {
@@ -72,22 +25,25 @@ public sealed class ScriptNodeTool : EquippableTool
     private const float TipReach = 0.075f;
     private const float GraphReach = 2.5f;
 
-    // How far out along the pointer a node is put on desktop, in metres at the user's own size.
+    // desktop node placement distance along the pointer, metres at the user's size
     private const float PlaceDistance = 0.5f;
 
-    // How close a wire end has to come to a port it fits before it is pulled on, in metres.
+    // how close a wire end has to come to a fitting port before it's pulled on, metres at the user's own size
     public const float SnapReach = 0.035f;
 
-    // How far a press on the graph has to move before it is a swipe that cuts, in metres.
+    // press travel before it becomes a cutting swipe, metres at the user's size
     public const float CutStartDistance = 0.02f;
 
-    // How far outside its cards a graph still takes a swipe, in metres.
+    // how close a hand cut must pass a wire to cut it, metres at the user's size
+    public const float CutReach = 0.015f;
+
+    // swipe margin outside a graph's cards, metres
     private const float GraphMargin = 0.15f;
 
-    // How long secondary is held on a node before it selects or deselects the node's set, in seconds.
+    // secondary hold on a node before it toggles the node's set, seconds
     public const double SelectHoldSeconds = 0.5;
 
-    // What this tool has selected, a wired set at a time. Synced, so every machine tints the cards.
+    // selected nodes, a wired set at a time. synced so every machine tints the cards
     public readonly SyncRefList<ScriptGraphNode> Selected = new();
 
     private ScriptGraphNode? _holding;
@@ -102,7 +58,7 @@ public sealed class ScriptNodeTool : EquippableTool
     private float3 _moveStart;
     private float3 _moveNormal;
     private float3 _grabOffset;
-    private ScriptGraphSpace? _lastSpace;
+    private NodeBoard? _lastSpace;
     private string? _readyType;
     private string? _readySignature;
     private GraphKind _readyKind;
@@ -116,16 +72,22 @@ public sealed class ScriptNodeTool : EquippableTool
     private Slot? _readySlot;
     private TextRenderer? _readyLabel;
 
-    private ScriptGraphSpace? _cutSpace;
+    // swipe in world space. by hand a line from press start to the tip, start held in the users space so walking
+    // doesnt drag it
+    // by pointer it stays in the plane it began in, facing the eye
     private float3 _cutFrom;
     private float3 _cutTo;
+    private float3 _cutFacing;
+    private bool _cutByHand;
+    private Slot? _cutSpace;
+    private float3 _cutFromLocal;
+    private (NodeBoard Space, ScriptWireHit Hit)? _cutOnWire;
     private bool _cutArmed;
     private bool _cutting;
-    private readonly Dictionary<ScriptGraphSpace, float3> _cutStarts = new();
     private readonly List<ScriptWireKey> _cutWires = new();
     private readonly List<ScriptWireKey> _crossing = new();
-    private readonly List<ScriptGraphSpace> _spaces = new();
-    private readonly HashSet<ScriptGraphSpace> _marked = new();
+    private readonly List<NodeBoard> _spaces = new();
+    private readonly HashSet<NodeBoard> _marked = new();
     private Slot? _cutSlot;
     private ScriptWireMesh? _cutLine;
 
@@ -133,40 +95,64 @@ public sealed class ScriptNodeTool : EquippableTool
     private Slot? _snapMarkSlot;
     private ScriptPulseMesh? _snapMark;
 
-    // A relay the press still held made: its step is written when the press lets go, where the relay landed.
-    private ScriptGraphNode? _newRelay;
-    private List<IUndoBatch>? _newRelayWires;
-
     private bool _showWrites;
     private ScriptWriteMarks? _writeMarks;
     private readonly List<ScriptGraphNode> _writeFocus = new();
 
-    // How near the graph worked on last a node made from a field has to be put down to go into it, in metres.
+    // how near a graph's cards a placed node has to be to join them, metres at the user's own size
     private const float FieldNodeReach = 0.75f;
 
     public static readonly Localization.LocaleText ShowWritesLabel = Localization.LocaleText.Keyed("Loom.Tool.ShowWrites", "Show writes");
+    public static readonly Localization.LocaleText OverviewLabel = Localization.LocaleText.Keyed("Loom.Tool.Overview", "Overview");
+    public static readonly Localization.LocaleText NoDriveMade = Localization.LocaleText.Keyed("Loom.Tool.NoDrive", "no drive was made");
+    public static readonly Localization.LocaleText PackInPlaceLabel = Localization.LocaleText.Keyed("Loom.Tool.PackInPlace", "Pack in place");
+    public static readonly Localization.LocaleText PackIntoHint = Localization.LocaleText.Keyed("Loom.Tool.PackIntoHint", "Pack into...");
+    public static readonly Localization.LocaleText TextLabel = Localization.LocaleText.Keyed("Loom.Tool.Text", "Text");
+    private static readonly Localization.LocaleText NoText = Localization.LocaleText.Keyed("Loom.Tool.NoText", "those nodes are gone");
+    public static readonly Localization.LocaleText SelectFirst =
+        Localization.LocaleText.Keyed("Loom.Tool.SelectFirst", "select nodes first (hold secondary on one), then open this menu with the card in hand");
+    public static readonly Localization.LocaleText HoldCardFirst =
+        Localization.LocaleText.Keyed("Loom.Tool.HoldCardFirst", "hold the object's card first (grab its row in the inspector), then open this menu");
     public static readonly Localization.LocaleText DrivenAlready =
         Localization.LocaleText.Keyed("Loom.Tool.DrivenAlready", "another drive holds that field: this one takes it when that one lets go");
     public static readonly Localization.LocaleText WriteDriven =
         Localization.LocaleText.Keyed("Loom.Tool.WriteDriven", "a drive holds that field: writes to it are refused until it lets go");
+    private static readonly Localization.LocaleText NotConverted = Localization.LocaleText.Keyed("Loom.Tool.NotConverted", "the conversion was not made");
+    private static readonly Localization.LocaleText NoJoin = Localization.LocaleText.Keyed("Loom.Tool.NoJoin", "those do not join");
+    private static readonly Localization.LocaleText ConvertToJoin = Localization.LocaleText.Keyed("Loom.Tool.ConvertToJoin", "Convert to join");
+    private static readonly Localization.LocaleText CancelLabel = Localization.LocaleText.Keyed("Loom.Tool.Cancel", "Cancel");
+    private static readonly Localization.LocaleText NothingMade = Localization.LocaleText.Keyed("Loom.Tool.NothingMade", "nothing was made");
+    private static readonly Localization.LocaleText CloseBrowser = Localization.LocaleText.Keyed("Loom.Tool.CloseBrowser", "Close node browser");
+    private static readonly Localization.LocaleText OpenBrowser = Localization.LocaleText.Keyed("Loom.Tool.OpenBrowser", "Node browser");
+    private static readonly Localization.LocaleText StopPlacing = Localization.LocaleText.Keyed("Loom.Tool.StopPlacing", "Stop placing {0}");
+    private static readonly Localization.LocaleText CloseShader = Localization.LocaleText.Keyed("Loom.Tool.CloseShader", "Close shader graph");
+    private static readonly Localization.LocaleText MayNotClose = Localization.LocaleText.Keyed("Loom.Tool.MayNotClose", "you may not close that graph");
+    private static readonly Localization.LocaleText DeleteNode = Localization.LocaleText.Keyed("Loom.Tool.DeleteNode", "Delete node");
+    private static readonly Localization.LocaleText NotDeleted = Localization.LocaleText.Keyed("Loom.Tool.NotDeleted", "not deleted");
+    private static readonly Localization.LocaleText EditShader = Localization.LocaleText.Keyed("Loom.Tool.EditShader", "Edit shader graph");
+    private static readonly Localization.LocaleText MayNotOpen = Localization.LocaleText.Keyed("Loom.Tool.MayNotOpen", "you may not open that graph");
+    private static readonly Localization.LocaleText NoBuilding = Localization.LocaleText.Keyed("Loom.Tool.NoBuilding", "building is not allowed here");
+    private static readonly Localization.LocaleText NotAdded = Localization.LocaleText.Keyed("Loom.Tool.NotAdded", "that node could not be added");
+    private static readonly Localization.LocaleText ClearSelectionLabel = Localization.LocaleText.Keyed("Loom.Tool.ClearSelection", "Clear selection");
+    private static readonly Localization.LocaleText DeleteSelected = Localization.LocaleText.Keyed("Loom.Tool.DeleteSelected", "Delete selected");
+    private static readonly Localization.LocaleText MayNotChange = Localization.LocaleText.Keyed("Loom.Tool.MayNotChange", "you may not change that graph");
+    private static readonly Localization.LocaleText NoRelay = Localization.LocaleText.Keyed("Loom.Tool.NoRelay", "no relay was made");
 
-    // Every node tool of a world, so a wire can ask whether a node tool drives a beam.
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<World, List<ScriptNodeTool>> InWorld = new();
 
     protected override colorHDR VisualTint => new(0.86f, 0.52f, 0.25f, 1f);
 
     public string? ReadyType => _readyType;
 
-    // Whether the readied node is a script node or a shader node: the two lists share names.
+    // script or shader node, the two lists share names
     public GraphKind ReadyKind => _readyKind;
 
-    // The graph worked on last, while it is out: one joined into another is parked.
-    public ScriptGraphSpace? CurrentSpace => _lastSpace is { IsDestroyed: false, IsShown: true } space ? space : null;
+    // last graph worked on while it's shown, one joined into another is parked
+    public NodeBoard? CurrentSpace => _lastSpace is { IsDestroyed: false, IsShown: true } space ? space : null;
 
-    // The port a dragged wire's end is pulled onto right now, if any.
     public (ScriptGraphNode Node, ScriptCardHandleKind Kind, string Port)? SnappedPort => _snap?.Snapped;
 
-    // While a swipe is cutting: the wires it crosses so far.
+    // wires the current cut has crossed so far
     public IReadOnlyList<ScriptWireKey> CutWires => _cutWires;
 
     public bool IsCutting => _cutting;
@@ -189,7 +175,6 @@ public sealed class ScriptNodeTool : EquippableTool
         }
     }
 
-    // Whether a beam is an equipped node tool's: a script's wires answer that beam and no other.
     public static bool Drives(InteractionLaser? laser)
     {
         if (laser?.World is not { } world || !InWorld.TryGetValue(world, out var tools))
@@ -205,7 +190,6 @@ public sealed class ScriptNodeTool : EquippableTool
         return false;
     }
 
-    // A shared browser always arms the tool held by the person using it.
     public static ScriptNodeTool? ForLocalUser(World world)
     {
         if (!InWorld.TryGetValue(world, out var tools)) return null;
@@ -229,7 +213,7 @@ public sealed class ScriptNodeTool : EquippableTool
         var handle = HandleUnderLaser();
         if (handle?.Node is { IsDestroyed: false } node)
         {
-            _lastSpace = node.Space ?? _lastSpace;
+            _lastSpace = node.Board ?? _lastSpace;
             if (handle.Kind == ScriptCardHandleKind.Material)
             {
                 _pointFrom = handle;
@@ -246,36 +230,90 @@ public sealed class ScriptNodeTool : EquippableTool
             return true;
         }
 
-        if (WireUnderLaser() is { } wire)
-        {
-            AddRelay(wire.Space, wire.Hit);
-            return true;
-        }
+        if (Engine.Current?.InputInterface?.IsVRActive == true)
+            return PressByHand();
+        return PressByPointer();
+    }
 
-        // A node's body is for the hand to grab, and a panel's presses are the panel's; neither is empty
-        // space.
-        if (NodeUnderLaser() != null || ActiveTool?.Laser?.CurrentPointerTarget != null)
+    // a pointer press anywhere but on something to press or grab starts a cut in the plane it began in, facing the
+    // eye
+    // let go without moving and on a wire it branches that wire, on nothing its a tap
+    private bool PressByPointer()
+    {
+        var laser = ActiveTool?.Laser;
+        var wire = WireUnderLaser();
+        // a node's body is for the hand to grab, and a panel's presses are the panel's
+        if (laser == null || (wire == null && (NodeUnderLaser() != null || SomethingToPress(laser))))
         {
             _lastEmptyPress = double.NegativeInfinity;
             return false;
         }
-
-        // On a graph away from its cards: a swipe from here cuts, a press let go where it began is a tap.
-        if (SpaceUnderRay(out var cutSpace, out var cutFrom) && ActiveTool?.Laser is { } laser)
-        {
-            _cutSpace = cutSpace;
-            _cutFrom = _cutTo = cutFrom;
-            BeginCut(cutSpace, cutFrom, laser);
-            _cutArmed = true;
-            _cutting = false;
-            return true;
-        }
-
-        return _readyType != null && TapEmpty();
+        float3 start;
+        if (wire is { Space.Frame: { } frame } on)
+            start = frame.LocalPointToGlobal(on.Hit.Point);
+        else if (!CardsUnderRay(out start))
+            start = laser.RayOrigin + laser.RayDirection * (PlaceDistance * UserSize);
+        _cutByHand = false;
+        _cutFrom = _cutTo = start;
+        _cutFacing = (start - Eye(laser)).Normalized;
+        _cutOnWire = wire;
+        _cutArmed = true;
+        _cutting = false;
+        return true;
     }
 
-    // The wire the beam is on and where, as the wire took the beam's last look.
-    private (ScriptGraphSpace Space, ScriptWireHit Hit)? WireUnderLaser()
+    // by hand the press belongs to the tip wherever the beam lands, anywhere but on something to press it starts a
+    // cut
+    // released without moving on a wire under the beam, it branches that wire instead
+    private bool PressByHand()
+    {
+        var laser = ActiveTool?.Laser;
+        var wire = WireUnderLaser();
+        if (laser == null || ActiveTool is HandTool { IsHoldingObjects: true } || (wire == null && SomethingToPress(laser)))
+        {
+            _lastEmptyPress = double.NegativeInfinity;
+            return false;
+        }
+        if (_readyType != null && TapEmpty())
+            return true;
+        var space = UserSpace;
+        if (space == null)
+            return false;
+        _cutByHand = true;
+        _cutSpace = space;
+        _cutFromLocal = space.GlobalPointToLocal(Tip);
+        _cutFrom = _cutTo = Tip;
+        _cutOnWire = wire;
+        _cutArmed = true;
+        _cutting = false;
+        return true;
+    }
+
+    // panels and buttons keep their presses. a card's bare face or anything grab-only counts as air
+    private static bool SomethingToPress(InteractionLaser laser)
+    {
+        if (laser.CurrentRayTarget != null || laser.CurrentTarget is TouchControl)
+            return true;
+        if (laser.CurrentTarget is not Canvas canvas)
+            return laser.CurrentPointerTarget != null;
+        if (canvas.Slot.GetComponentInParents<ScriptGraphNode>() == null)
+            return true;
+        return canvas.TryHitTest(laser.RayOrigin, laser.RayDirection, out var hit) && hit.Interactable != null;
+    }
+
+    private Slot? UserSpace => World?.LocalUser?.Root?.Slot?.Parent ?? World?.RootSlot;
+
+    private float UserSize
+    {
+        get
+        {
+            float size = World?.LocalUser?.Root?.GlobalScale ?? 1f;
+            return size > 1e-3f && float.IsFinite(size) ? size : 1f;
+        }
+    }
+
+    // wire under the beam and the hit point, from the wire's last hit test
+    private (NodeBoard Space, ScriptWireHit Hit)? WireUnderLaser()
     {
         var laser = ActiveTool?.Laser;
         return laser?.CurrentPointerTarget is ScriptWireTarget { Space: { IsDestroyed: false } space } wires
@@ -284,44 +322,7 @@ public sealed class ScriptNodeTool : EquippableTool
             : null;
     }
 
-    // The press that makes a relay goes on as a press on its middle, so the relay rides the pointer until it lets go.
-    private void AddRelay(ScriptGraphSpace space, ScriptWireHit hit)
-    {
-        SettleRelay();
-        ScriptGraphNode? relay = null;
-        List<IUndoBatch>? wires = null;
-        string? error = null;
-        if (!Guarded(() => relay = ScriptGraphEditing.MakeRelay(hit.Key, hit.Point, out error, out wires)))
-        {
-            Notice("you may not change that graph");
-            return;
-        }
-        if (relay == null || wires == null)
-        {
-            Notice(error ?? "no relay was made");
-            return;
-        }
-        _lastSpace = space;
-        _newRelay = relay;
-        _newRelayWires = wires;
-        _moving = relay;
-        BeginMove(relay);
-    }
-
-    // The relay made by the last press, into the history where it stands.
-    private void SettleRelay()
-    {
-        var relay = _newRelay;
-        var wires = _newRelayWires;
-        _newRelay = null;
-        _newRelayWires = null;
-        if (ReferenceEquals(_moving, relay))
-            _moving = null;
-        if (relay != null && wires != null)
-            ScriptGraphEditing.RecordRelay(relay, wires);
-    }
-
-    // The double press on empty space that puts the readied node there.
+    // double press on empty space places the readied node
     private bool TapEmpty()
     {
         double now = World?.Time.TotalTime ?? 0.0;
@@ -344,7 +345,7 @@ public sealed class ScriptNodeTool : EquippableTool
         }
         if (_moving is { IsDestroyed: false } moving)
         {
-            if (RayOnPlane(moving.Space, _moveStart, _moveNormal, out var local))
+            if (RayOnPlane(moving.Slot.Parent, _moveStart, _moveNormal, out var local))
             {
                 var target = local - _grabOffset;
                 if (moving.Slot.LocalPosition.Value != target)
@@ -379,11 +380,6 @@ public sealed class ScriptNodeTool : EquippableTool
         {
             var moving = _moving;
             _moving = null;
-            if (ReferenceEquals(moving, _newRelay))
-            {
-                SettleRelay();
-                return true;
-            }
             if (!moving.IsDestroyed && moving.Slot.LocalPosition.Value != _moveStart)
                 RecordUndo(new FieldEditUndoBatch(moving.Slot.LocalPosition, _moveStart, moving.Slot.LocalPosition.Value, ScriptGraphEditing.ValueStep));
             return true;
@@ -400,37 +396,82 @@ public sealed class ScriptNodeTool : EquippableTool
         if (from == null)
             return false;
 
-        var to = snapped ?? HandleUnderLaser();
-        // A Write Value's or a call's pointer takes the node it is dropped on by its header as well as by a port.
+        // a pointer lands where it's put so the port under it wins, a hand's pull wins over whatever its shaky beam is
+        // on
+        var under = HandleUnderLaser();
+        if (DropOnShaderProperty(from, under?.Node ?? NodeUnderLaser() ?? CardUnderRay()))
+            return true;
+        bool takesUnder = under != null && (under.IsPort || from.Kind == ScriptCardHandleKind.Variable) && !ReferenceEquals(under, from);
+        var to = Engine.Current?.InputInterface?.IsVRActive != true && takesUnder ? under : snapped ?? under;
+        // a Write Value's or call's pointer also takes a node when dropped on its header, not only a port
         if (to != null && (to.IsPort || from.Kind == ScriptCardHandleKind.Variable) && !ReferenceEquals(to, from))
             Join(from, to);
-        else if (to == null)
+        else if (to == null && InOpenAir())
             ScriptGraphEditing.Unwire(from);
         return true;
     }
 
-    // Two ports joined as they are, or with the input's node changed to the overload that takes the output.
-    // Only when neither works are the conversions that fit between them offered on the menu.
+    // a script output let go anywhere on a property's card becomes a Drive Field beside the script card holding that
+    // property. one let go on any other shader input goes through Connect, which makes the property first
+    private bool DropOnShaderProperty(ScriptCardHandle from, ScriptGraphNode? onto)
+    {
+        if (from.Kind != ScriptCardHandleKind.DataOutput || from.Node is not { IsDestroyed: false, ShaderSpace: null } producer
+            || onto is not { IsDestroyed: false, ShaderSpace: not null } property || !ShaderPropertyLinks.TakesLoom(property))
+            return false;
+        ScriptGraphNode? made = null;
+        string? error = null;
+        if (!Guarded(() => made = ShaderPropertyLinks.DriveFrom(producer, from.Port, property, out error)) || made == null)
+            Notice(error ?? NoDriveMade.Resolve());
+        else if (made.Board is { } joined)
+            _lastSpace = joined;
+        return true;
+    }
+
+    // a drop that missed a port keeps the wire, only one pulled right off into open air clear of every card and
+    // anything the beam is on lets go of it -xlinka
+    private bool InOpenAir()
+    {
+        if (ActiveTool?.Laser is not { } laser || CardsUnderRay(out _))
+            return false;
+        // a hand's press keeps the card it began on as its target, and a panel is its whole face (labels and gaps
+        // between rows too, not only where something presses) so every panel along the beam gets hit-tested by the
+        // laser's rule
+        if (laser.CurrentTarget is Canvas canvas)
+            return !canvas.TryHitTest(laser.RayOrigin, laser.RayDirection, out _) && laser.NearestPanelOnBeam() == null;
+        return laser.CurrentPointerTarget == null;
+    }
+
     private void Join(ScriptCardHandle from, ScriptCardHandle to)
     {
         var conversions = ScriptGraphEditing.ConversionsFor(from, to);
+        // nothing lost and no prompt needed, the To node goes in by itself
+        if (ScriptGraphEditing.WideningFor(from, to, conversions) is { } widening)
+        {
+            ScriptGraphNode? made = null;
+            string? refused = null;
+            if (!Guarded(() => made = ScriptGraphEditing.ConnectThrough(from, to, widening, out refused)) || made == null || refused != null)
+                Notice(refused ?? NotConverted.Resolve());
+            else if (made.Board is { } widened)
+                _lastSpace = widened;
+            return;
+        }
         if (conversions.Count > 0 && OfferConversions(from, to, conversions))
             return;
         var node = from.Node;
         if (!ScriptGraphEditing.Connect(from, to, out var error))
-            Notice(error ?? "those do not join");
-        else if (node?.Space is { } joined)
+            Notice(error ?? NoJoin.Resolve());
+        else if (node?.Board is { } joined)
             _lastSpace = joined;
     }
 
     private bool OfferConversions(ScriptCardHandle from, ScriptCardHandle to, List<ScriptConversion> conversions)
     {
         var world = World;
-        var menu = world?.LocalUser?.Root?.Slot?.GetComponentInChildren<ContextMenuSystem>();
+        var menu = OwnParts.Component<ContextMenuSystem>(world?.LocalUser?.Root?.Slot);
         if (menu == null || menu.IsShown)
             return false;
 
-        // The ends as they are now: the cards may be rebuilt before anything is picked.
+        // re-read the ends, cards can rebuild before a pick
         var output = from.Kind == ScriptCardHandleKind.DataOutput ? from : to;
         var input = ReferenceEquals(output, from) ? to : from;
         var producer = output.Node!;
@@ -438,7 +479,7 @@ public sealed class ScriptNodeTool : EquippableTool
         string outputPort = output.Port;
         string inputPort = input.Port;
 
-        var page = new ContextMenuPage("Convert to join");
+        var page = new ContextMenuPage(ConvertToJoin.Resolve());
         foreach (var conversion in conversions)
         {
             var picked = conversion;
@@ -453,15 +494,15 @@ public sealed class ScriptNodeTool : EquippableTool
                     string? error = null;
                     if (!Guarded(() => made = ScriptGraphEditing.ConnectThrough(producer, outputPort, consumer, inputPort, picked, out error))
                         || made == null || error != null)
-                        Notice(error ?? "the conversion was not made");
-                    else if (made.Space is { } joined)
+                        Notice(error ?? NotConverted.Resolve());
+                    else if (made.Board is { } joined)
                         _lastSpace = joined;
                 },
             });
         }
         page.AddItem(new ContextMenuItem
         {
-            Label = "Cancel",
+            Label = CancelLabel.Resolve(),
             FillColor = ItemFill,
             OnPressed = _ => menu.Close(),
         });
@@ -472,29 +513,24 @@ public sealed class ScriptNodeTool : EquippableTool
 
     public override bool OnSecondaryPress()
     {
-        // A hand holding something leaves secondary to the menu, which has what can be done with what it holds.
+        // held-object actions belong to the radial menu - xlinka
         if (ActiveTool is HandTool { IsHoldingObjects: true })
             return false;
 
-        // Secondary with a wire in hand makes the node that wire wants where the wire ends, wired in.
         if (_wireFrom is { Node: { IsDestroyed: false } dragged } from)
         {
             _wireFrom = null;
             EndSnap();
             HidePreview();
-            if (dragged.Space is { } space)
-            {
-                var local = space.Slot.GlobalPointToLocal(PlacementPoint());
-                ScriptGraphNode? made = null;
-                string? error = null;
-                if (!Guarded(() => made = ScriptGraphEditing.AddHelper(from, local, out error)) || made == null)
-                    Notice(error ?? "nothing was made");
-            }
+            var at = DroppedEndPoint();
+            ScriptGraphNode? made = null;
+            string? error = null;
+            if (!Guarded(() => made = ScriptGraphEditing.AddHelper(from, at, out error)) || made == null)
+                Notice(error ?? NothingMade.Resolve());
             return true;
         }
 
-        // On a node the press is a hold: long enough, it selects or deselects the node's set; let go sooner, it
-        // readies the node's type.
+        // on a node the press is a hold, held long enough it toggles the nodes set and released sooner it readies the nodes type
         var node = HandleUnderLaser()?.Node ?? NodeUnderLaser();
         if (node is { IsDestroyed: false })
         {
@@ -511,7 +547,7 @@ public sealed class ScriptNodeTool : EquippableTool
     {
         if (_holding == null)
             return false;
-        // Something taken into the hand meanwhile ends the hold; nothing comes of it.
+        // grabbing something meanwhile cancels the hold
         if (_holding.IsDestroyed || ActiveTool is HandTool { IsHoldingObjects: true })
         {
             EndHold();
@@ -539,21 +575,21 @@ public sealed class ScriptNodeTool : EquippableTool
         if (node == null)
             return false;
         bool done = _holdDone;
-        // A hold the frames never caught up with still counts by the clock.
+        // checked by the clock too, in case no frame caught the hold finishing
         if (!done && !node.IsDestroyed && (World?.Time.TotalTime ?? 0.0) - _holdStart >= SelectHoldSeconds)
         {
             ToggleSet(node);
             done = true;
         }
         EndHold();
-        if (!done && !node.IsDestroyed)
-            Ready(node.NodeType.Value ?? string.Empty, node.Signature.Value, node.Space?.Kind.Value ?? GraphKind.Script);
+        // a retired node's card still works but its type isnt picked up for new ones -xlinka
+        if (!done && !node.IsDestroyed && node.Overload?.Definition.Hidden != true)
+            Ready(node.NodeType.Value ?? string.Empty, node.Signature.Value, node.ShaderSpace != null ? GraphKind.Shader : GraphKind.Script);
         return true;
     }
 
     public override void OnDequipped()
     {
-        SettleRelay();
         _wireFrom = null;
         _pointFrom = null;
         _moving = null;
@@ -578,8 +614,6 @@ public sealed class ScriptNodeTool : EquippableTool
         UpdateWriteMarks();
     }
 
-    // The writers whose targets show on this machine: every one with Show writes on, else the node the pointer
-    // is on and the nodes selected. Only for whoever holds the tool.
     private void UpdateWriteMarks()
     {
         var world = World;
@@ -615,7 +649,6 @@ public sealed class ScriptNodeTool : EquippableTool
 
     public override void OnDestroy()
     {
-        SettleRelay();
         if (_writeMarks is { IsDestroyed: false } marks)
             marks.Slot.Destroy();
         EndSnap();
@@ -625,14 +658,13 @@ public sealed class ScriptNodeTool : EquippableTool
             lock (tools)
                 tools.Remove(this);
         }
-        // The list goes with the tool, and its nodes stop wearing the tint everywhere.
+        // selection goes with the tool, its nodes lose the tint everywhere
         ScriptNodeSelection.Of(World)?.Forget(Selected);
         foreach (var slot in new[] { _previewSlot, _noticeSlot, _readySlot, _cutSlot, _snapMarkSlot })
         {
             if (slot is { IsDestroyed: false })
                 slot.Destroy();
         }
-        // Somebody else may be holding the browser by now; then it stays theirs to put away.
         if (_browser is { IsDestroyed: false } browser)
             Guarded(() => browser.Slot.Destroy());
         base.OnDestroy();
@@ -641,26 +673,20 @@ public sealed class ScriptNodeTool : EquippableTool
     public override void PopulateToolActions(ContextMenuPage page, ContextMenuContext context)
     {
         PruneSelection();
-        // A field card in the hand is what the menu was opened for: its nodes come first.
-        if (HeldMember(context) is { } member)
+        // field, list or method card in hand, its nodes go first in the menu
+        if (HeldCall(context) is { } call)
+            PopulateCallActions(page, call.Component, call.Method);
+        else if (HeldMember(context) is { } member)
             PopulateFieldActions(page, member);
+        else if (HeldList(context) is { } list)
+            PopulateListActions(page, list);
         page.AddItem(new ContextMenuItem
         {
-            Label = _browser is { IsDestroyed: false } ? "Close node browser" : "Node browser",
+            Label = (_browser is { IsDestroyed: false } ? CloseBrowser : OpenBrowser).Resolve(),
             FillColor = ActiveFill,
             OnPressed = _ => ToggleBrowser(),
         });
-        page.AddItem(new ContextMenuItem
-        {
-            Label = World != null && LoomDiagnostic.Find(World) != null ? "Close diagnostic" : "Diagnostic",
-            FillColor = ItemFill,
-            OnPressed = _ =>
-            {
-                if (World != null)
-                    LoomDiagnostic.Toggle(World);
-            },
-        });
-        // Stays up, so the lines can be looked at with it on and off.
+        // menu stays open so the lines can be compared on and off
         page.AddItem(new ContextMenuItem
         {
             Label = ShowWritesLabel.Resolve(),
@@ -678,38 +704,60 @@ public sealed class ScriptNodeTool : EquippableTool
                 return true;
             },
         });
+        // big titles only for reading a large graph from a distance, a per-person choice kept with the account
+        page.AddItem(new ContextMenuItem
+        {
+            Label = OverviewLabel.Resolve(),
+            FillColor = ScriptCardOverview.On ? ActiveFill : ItemFill,
+            IsToggle = true,
+            IsToggled = ScriptCardOverview.On,
+            KeepsOpen = true,
+            OnPressed = _ => ScriptCardOverview.On = !ScriptCardOverview.On,
+            Refresh = item =>
+            {
+                bool on = ScriptCardOverview.On;
+                if (item.IsToggled == on)
+                    return false;
+                item.IsToggled = on;
+                item.FillColor = on ? ActiveFill : ItemFill;
+                return true;
+            },
+        });
         if (_readyType != null)
         {
             page.AddItem(new ContextMenuItem
             {
-                Label = "Stop placing " + _readyType,
+                Label = StopPlacing.WithArgs(_readyType).Resolve(),
                 FillColor = ItemFill,
                 OnPressed = _ => Ready(null, null),
             });
         }
 
         var under = HandleUnderLaser()?.Node ?? NodeUnderLaser();
-        var space = under?.Space ?? CurrentSpace;
+        var space = under?.Board ?? CurrentSpace;
+        // PACKING has two ways in. slot card in the hand, the selection packs into that slot or with nothing selected
+        // what it holds comes out. nothing in the hand, the group of the node pointed at packs where it stands -xlinka
+        var held = HeldSlot(context);
+        if (held != null)
+            PopulateSlotCardActions(page, held);
+        else if (under is { IsDestroyed: false, Group: not null } pointed)
+        {
+            AddPackInPlace(page, pointed);
+            AddText(page, pointed);
+        }
         if (Selected.Count > 0)
-            PopulateSelectionActions(page);
-        if (HeldSlot(context) is { } held)
-            PopulateSlotCardActions(page, held, space);
-        // Pointing at a selected node, the selection is what packs.
-        bool onSelection = under != null && Selected.Contains(under);
-        bool packOffered = !onSelection && space is { IsDestroyed: false, IsShown: true } && space.Kind.Value == GraphKind.Script;
-        if (packOffered)
-            AddPack(page, space!);
-        // A material's graph closes back onto its orb; the material keeps what it made.
-        if (space is { IsDestroyed: false } && space.ShaderSource.Target is { IsDestroyed: false } material)
+            PopulateSelectionActions(page, held != null);
+        // a material's graph closes back onto its orb, the material keeps what it built
+        if (space is { IsDestroyed: false } && space.ShaderSource is { IsDestroyed: false } material)
         {
             page.AddItem(new ContextMenuItem
             {
-                Label = "Close shader graph",
+                Label = CloseShader.Resolve(),
                 FillColor = ItemFill,
                 OnPressed = _ =>
                 {
                     if (!ShaderGraphMaterials.SetOpen(material, false))
-                        Notice("you may not close that graph");
+                        Notice(MayNotClose.Resolve());
                 },
             });
         }
@@ -717,71 +765,90 @@ public sealed class ScriptNodeTool : EquippableTool
         {
             page.AddItem(new ContextMenuItem
             {
-                Label = "Delete node",
+                Label = DeleteNode.Resolve(),
                 FillColor = ClearFill,
                 OnPressed = _ =>
                 {
                     if (!ScriptGraphEditing.DeleteNode(node, out var error))
-                        Notice(error ?? "not deleted");
+                        Notice(error ?? NotDeleted.Resolve());
                 },
             });
         }
-        else if (ResolveObjectRoot(ActiveTool?.Laser?.CurrentHitSlot) is { } target && !IsOffLimits(target))
+        else if (ResolveObjectRoot(ActiveTool?.Laser?.CurrentHitSlot) is { } target && !IsOutOfBounds(target)
+                 && ShaderGraphMaterials.FindOn(target) is { IsGraphOpen: false } shader)
         {
-            if (ShaderGraphMaterials.FindOn(target) is { } shader && !shader.IsGraphOpen)
+            page.AddItem(new ContextMenuItem
             {
-                page.AddItem(new ContextMenuItem
+                Label = EditShader.Resolve(),
+                FillColor = ArmFill,
+                OnPressed = _ =>
                 {
-                    Label = "Edit shader graph",
-                    FillColor = ArmFill,
-                    OnPressed = _ =>
-                    {
-                        if (ShaderGraphMaterials.SetOpen(shader, true))
-                            _lastSpace = shader.Graph.Target;
-                        else
-                            Notice("you may not open that graph");
-                    },
-                });
-            }
-            // An object's script packs when its graph is open, and unpacks when it is not.
-            var host = target.GetComponent<ScriptHost>();
-            if (host != null && ScriptGraphEditing.FindSpace(host) is { IsShown: true } open)
-            {
-                if (!packOffered || !ReferenceEquals(open, space))
-                    AddPack(page, open);
-            }
-            else
-            {
-                page.AddItem(new ContextMenuItem
-                {
-                    Label = host != null ? "Unpack script" : "New script here",
-                    FillColor = ArmFill,
-                    OnPressed = _ =>
-                    {
-                        var opened = ScriptGraphEditing.EditScriptOn(target, out var error);
-                        if (opened != null)
-                            _lastSpace = opened;
-                        else
-                            Notice(error ?? "no script");
-                    },
-                });
-            }
+                    if (ShaderGraphMaterials.SetOpen(shader, true))
+                        _lastSpace = shader.Graph.Target?.Board;
+                    else
+                        Notice(MayNotOpen.Resolve());
+                },
+            });
         }
     }
 
-    // Named for the object it packs into, so a menu opened away from the graph says which one it means.
-    private void AddPack(ContextMenuPage page, ScriptGraphSpace space)
+    // on a selected node every selected group packs in place, else only the pointed node's group
+    private void AddPackInPlace(ContextMenuPage page, ScriptGraphNode pointed)
     {
-        var owner = space.Host.Target?.Slot;
         page.AddItem(new ContextMenuItem
         {
-            Label = owner == null || ScriptGraphEditing.IsImplicit(space) ? "Pack script" : "Pack " + CardName(owner),
+            Label = PackInPlaceLabel.Resolve(),
             FillColor = ItemFill,
-            OnPressed = _ => Pack(space),
+            OnPressed = _ =>
+            {
+                List<ScriptGraphNode> going;
+                if (Selected.Contains(pointed))
+                {
+                    going = SelectedGroups();
+                    ClearSelection();
+                }
+                else
+                {
+                    going = pointed.Group is { } group ? new List<ScriptGraphNode>(group.Members) : new List<ScriptGraphNode>();
+                }
+                Report(ScriptGraphEditing.PackInPlace(going));
+            },
         });
     }
 
-    // Readies a node type to place, or clears it with a null type.
+    // the pointed nodes group as LoomSharp text, on a panel only this machine has
+    private void AddText(ContextMenuPage page, ScriptGraphNode pointed)
+    {
+        page.AddItem(new ContextMenuItem
+        {
+            Label = TextLabel.Resolve(),
+            FillColor = ItemFill,
+            OnPressed = _ =>
+            {
+                if (ScriptTextPanel.Open(pointed) == null)
+                    Notice(NoText.Resolve());
+            },
+        });
+    }
+
+    private void AddUnpack(ContextMenuPage page, Slot root)
+    {
+        page.AddItem(new ContextMenuItem
+        {
+            Label = Localization.LocaleText.Keyed("Loom.Tool.Unpack", "Unpack {0}", CardName(root)).Resolve(),
+            FillColor = ArmFill,
+            OnPressed = _ =>
+            {
+                var opened = ScriptGraphEditing.UnpackAll(root, out var error);
+                if (opened.Count > 0)
+                    _lastSpace = opened[0].Board;
+                if (error != null)
+                    Notice(error);
+            },
+        });
+    }
+
+    // null type clears it
     public void Ready(string? type, string? signature, GraphKind kind = GraphKind.Script)
     {
         _readyType = string.IsNullOrEmpty(type) ? null : type;
@@ -791,23 +858,20 @@ public sealed class ScriptNodeTool : EquippableTool
         ShowReady(_readyType != null);
     }
 
-    // The browser opens on the list for the graph worked on last, else for the node readied.
+    // browser opens on the last graph's list, else the readied node's
     public void ToggleBrowser()
     {
         if (_browser is { IsDestroyed: false } open)
         {
-            // In somebody else's hand it is not this tool's to close; a new one opens instead.
             Guarded(() => open.Slot.Destroy());
             _browser = null;
             if (open.Slot.IsDestroyed)
                 return;
         }
         if (World != null)
-            _browser = ScriptNodeBrowser.Open(World, this, CurrentSpace?.Kind.Value ?? _readyKind);
+            _browser = ScriptNodeBrowser.Open(World, this, CurrentSpace?.Kind ?? _readyKind);
     }
 
-    // Puts the readied node at a point, in a group of its own there facing whoever placed it. Wiring it to a
-    // node of any other group puts the two groups together.
     public ScriptGraphNode? PlaceReady(float3 point)
     {
         var world = World;
@@ -815,49 +879,71 @@ public sealed class ScriptNodeTool : EquippableTool
             return null;
         if (EditingBlocked || SpawnBlocked)
         {
-            Notice("building is not allowed here");
+            Notice(NoBuilding.Resolve());
             return null;
         }
 
-        var facing = world.LocalUser?.Root?.HeadPosition ?? point + float3.Backward;
+        var facing = Viewer(world, point);
+        var near = _readyKind == GraphKind.Script ? SpaceNear(point) : null;
         ScriptGraphNode? node = null;
         string? error = null;
-        if (!Guarded(() => node = ScriptGraphEditing.PlaceNode(world, _readyType, _readySignature, point, facing, out error, _readyKind))
+        if (!Guarded(() => node = ScriptGraphEditing.PlaceNode(world, _readyType, _readySignature, point, facing, out error, _readyKind, near, UserSize,
+                turn: PlacementTurn(world, point)))
             || node == null)
         {
-            Notice(error ?? "that node could not be added");
+            Notice(error ?? NotAdded.Resolve());
             return null;
         }
-        _lastSpace = node.Space;
+        _lastSpace = node.Board;
         return node;
     }
 
-    // The tip in VR; on desktop half a metre out along the pointer, at the user's own size, whatever the
-    // pointer is on. A node put where the beam lands ends up on the floor or in a wall metres away, and has
-    // to be fished back out. -xlinka
+    // place at the hand in VR and third person rather than the distant camera or beam hit - xlinka
     private float3 PlacementPoint()
     {
+        if (Engine.Current?.InputInterface?.IsVRActive == true || (World is { } behind && InspectorSpawnPose.ThirdPerson(behind)))
+            return Tip;
+        if (World is { } world && InspectorSpawnPose.TryScreenPoint(world, out var point, out _))
+            return point;
+        return DroppedEndPoint();
+    }
+
+    // a new cards turn. on a monitor the cameras own, pitch and all, so it sits square to the screen. in a headset it
+    // looks back up the tool at whoever holds it, tilting with where the tool points -xlinka
+    private floatQ PlacementTurn(World world, float3 point)
+    {
+        var fallback = InspectorSpawnPose.Facing(world, point, floatQ.Identity);
+        if (Engine.Current?.InputInterface?.IsVRActive != true)
+            return InspectorSpawnPose.TryDesktopRay(world, out _, out _, out var view) ? view : fallback;
+        var up = (UserSpace?.GlobalRotation ?? floatQ.Identity) * float3.Up;
+        return InspectorSpawnPose.FacingAlong(point, -TipForward, up, fallback);
+    }
+
+    // where a dragged wire end hangs when it is let go in the air, the helper made there stays on it -xlinka
+    private float3 DroppedEndPoint()
+    {
         if (Engine.Current?.InputInterface?.IsVRActive == true)
-            return Tip + TipForward * TipReach;
+            return Tip + TipForward * (TipReach * UserSize);
         var laser = ActiveTool?.Laser;
         if (laser == null)
             return Tip;
-        float scale = World?.LocalUser?.Root?.GlobalScale ?? 1f;
-        return laser.RayOrigin + laser.RayDirection * (PlaceDistance * (scale > 0f ? scale : 1f));
+        return laser.RayOrigin + laser.RayDirection * (PlaceDistance * UserSize);
     }
 
-    private void Pack(ScriptGraphSpace space) => Report(ScriptGraphEditing.PackAsync(space));
+    // what a new node turns to, the eyes in a headset and the camera on a monitor -xlinka
+    private static float3 Viewer(World world, float3 point)
+        => InspectorSpawnPose.TryDesktopRay(world, out var eye, out _, out _) ? eye
+            : world.LocalUser?.Root?.HeadPosition ?? point + float3.Backward;
 
-    private void Report(System.Threading.Tasks.Task<string?> task)
+    private void Report(string? refused)
     {
-        task.ContinueWith(done =>
-        {
-            if (done.Result is string error)
-                World?.RunSynchronously(() => Notice(error));
-        }, System.Threading.Tasks.TaskScheduler.Default);
+        if (refused != null)
+            Notice(refused);
     }
 
-    // The slot a card in the summoning hand stands for: a slot picked up from the inspector by its row.
+    // slot a card in the summoning hand refers to (a slot grabbed off its inspector row)
+    // another users things count like any here, the gate lets the owner or a user with their consent through and
+    // refusals come back as a notice -xlinka
     private Slot? HeldSlot(ContextMenuContext? context)
     {
         if (context?.Grabber is not { IsDestroyed: false } grabber)
@@ -866,94 +952,63 @@ public sealed class ScriptNodeTool : EquippableTool
         {
             var slot = (grabbed as Component)?.Slot;
             var card = slot?.GetComponent<ReferenceProxy>() ?? slot?.GetComponentInChildren<ReferenceProxy>();
-            if (card is { IsDestroyed: false } && card.Target.Target is Slot { IsDestroyed: false } target && !IsOffLimits(target))
+            if (card is { IsDestroyed: false } && card.Target.Target is Slot { IsDestroyed: false } target && !IsOutOfBounds(target))
                 return target;
         }
         return null;
     }
 
-    // What a slot card offers: every script under the slot unpacked or packed back at once, the nodes
-    // standing on their own worked on last packed into it, or a new script on it when it has none.
-    private void PopulateSlotCardActions(ContextMenuPage page, Slot held, ScriptGraphSpace? space)
+    // one item only, with nodes selected their groups pack into the slot else its contents come out
+    // an empty slots card still gets the item, its label and press explain what its for
+    private void PopulateSlotCardActions(ContextMenuPage page, Slot held)
     {
-        var graphs = ScriptGraphEditing.GraphsUnder(held);
         string name = CardName(held);
-        if (graphs.AnyPacked)
+        if (SelectedGroups() is { Count: > 0 } going)
         {
             page.AddItem(new ContextMenuItem
             {
-                Label = "Unpack " + name,
-                FillColor = ArmFill,
-                OnPressed = _ =>
-                {
-                    var opened = ScriptGraphEditing.UnpackAll(held, out var error);
-                    foreach (var graph in opened)
-                    {
-                        if (graph.Kind.Value == GraphKind.Script)
-                        {
-                            _lastSpace = graph;
-                            break;
-                        }
-                    }
-                    if (error != null)
-                        Notice(error);
-                },
-            });
-        }
-        if (graphs.AnyOpen)
-        {
-            page.AddItem(new ContextMenuItem
-            {
-                Label = "Pack " + name,
-                FillColor = ItemFill,
-                OnPressed = _ => Report(ScriptGraphEditing.PackAllAsync(held)),
-            });
-        }
-        // With nodes selected, every group of them standing on its own packs into the slot at once.
-        var selected = SelectedLooseGroups(held);
-        if (selected.Count > 0)
-        {
-            page.AddItem(new ContextMenuItem
-            {
-                Label = "Pack into " + name,
+                Label = PackIntoLabel(name),
                 FillColor = ArmFill,
                 OnPressed = _ =>
                 {
                     ClearSelection();
-                    Report(ScriptGraphEditing.PackIntoAsync(selected, held));
+                    Report(ScriptGraphEditing.PackInto(going, held));
                 },
             });
         }
-        else if (space is { IsDestroyed: false } loose && loose.Kind.Value == GraphKind.Script && ScriptGraphEditing.IsImplicit(loose)
-            && loose.Slot?.Parent is { } group && !ReferenceEquals(held, group) && !held.IsDescendantOf(group))
+        else if (ScriptGraphEditing.GraphsUnder(held).AnyPacked)
         {
-            page.AddItem(new ContextMenuItem
-            {
-                Label = "Pack into " + name,
-                FillColor = ArmFill,
-                OnPressed = _ => Report(ScriptGraphEditing.PackIntoAsync(loose, held)),
-            });
+            AddUnpack(page, held);
         }
-        else if (!graphs.Any)
+        else
         {
             page.AddItem(new ContextMenuItem
             {
-                Label = "New script on " + name,
-                FillColor = ArmFill,
-                OnPressed = _ =>
-                {
-                    var opened = ScriptGraphEditing.EditScriptOn(held, out var error);
-                    if (opened != null)
-                        _lastSpace = opened;
-                    else
-                        Notice(error ?? "no script");
-                },
+                Label = PackIntoLabel(name),
+                FillColor = ItemFill,
+                OnPressed = _ => Notice(SelectFirst.Resolve()),
             });
         }
     }
 
-    // FIELDS. The field a card in the summoning hand stands for: a value or reference field gripped off its
-    // inspector row.
+    // every node in every group that has a selected node, a group packs whole
+    private List<ScriptGraphNode> SelectedGroups()
+    {
+        var going = new List<ScriptGraphNode>();
+        var groups = new HashSet<ScriptNodeGroup>();
+        foreach (var node in SelectedNodes())
+        {
+            if (node.Group is { } group && groups.Add(group))
+                going.AddRange(group.Members);
+        }
+        return going;
+    }
+
+    private static string PackIntoLabel(string name) => Localization.LocaleText.Keyed("Loom.Tool.PackInto", "Pack into {0}", name).Resolve();
+
+    // FIELDS
+    // what a card in the summoning hand stands for, a value or reference field gripped off its inspector row or a
+    // slot or component which gets a Reference
     private static IWorldElement? HeldMember(ContextMenuContext? context)
     {
         if (context?.Grabber is not { IsDestroyed: false } grabber)
@@ -962,13 +1017,83 @@ public sealed class ScriptNodeTool : EquippableTool
         {
             var slot = (grabbed as Component)?.Slot;
             var card = slot?.GetComponent<ReferenceProxy>() ?? slot?.GetComponentInChildren<ReferenceProxy>();
-            if (card is { IsDestroyed: false } && card.Target.Target is { IsDestroyed: false } target && ScriptFieldNodes.Offers(target).Count > 0)
+            if (card is { IsDestroyed: false } && string.IsNullOrEmpty(card.Method.Value) && card.Target.Target is { IsDestroyed: false } target
+                && ScriptFieldNodes.Offers(target).Count > 0)
                 return target;
         }
         return null;
     }
 
-    // Drive, Write, Read and Reference for a field, each making its node by the tool, pointed at the field.
+    // a card pulled off a method row, the component and the method it presses
+    private static (Component Component, string Method)? HeldCall(ContextMenuContext? context)
+    {
+        if (context?.Grabber is not { IsDestroyed: false } grabber)
+            return null;
+        foreach (var grabbed in grabber.GrabbedObjects)
+        {
+            var slot = (grabbed as Component)?.Slot;
+            var card = slot?.GetComponent<ReferenceProxy>() ?? slot?.GetComponentInChildren<ReferenceProxy>();
+            if (ScriptFieldNodes.CallOf(card) is { } call)
+                return call;
+        }
+        return null;
+    }
+
+    // a card pulled off a list rows dot, the whole list
+    private static Networking.Sync.ISyncList? HeldList(ContextMenuContext? context)
+    {
+        if (context?.Grabber is not { IsDestroyed: false } grabber)
+            return null;
+        foreach (var grabbed in grabber.GrabbedObjects)
+        {
+            var slot = (grabbed as Component)?.Slot;
+            var card = slot?.GetComponent<ReferenceProxy>() ?? slot?.GetComponentInChildren<ReferenceProxy>();
+            if (card is { IsDestroyed: false } && string.IsNullOrEmpty(card.Method.Value) && card.Target.Target is Networking.Sync.ISyncList list
+                && ScriptFieldNodes.ListOffers(card.Target.Target).Count > 0)
+                return list;
+        }
+        return null;
+    }
+
+    public void PopulateCallActions(ContextMenuPage page, Component component, string method, Action? picked = null)
+    {
+        page.AddItem(new ContextMenuItem
+        {
+            Label = ScriptFieldNodes.CallLabel(method),
+            FillColor = ActiveFill,
+            OnPressed = _ =>
+            {
+                picked?.Invoke();
+                SpawnCallNode(component, method);
+            },
+        });
+    }
+
+    // a Call Method where menu picks go, joining the last graph when it lands there like a field node -xlinka
+    public ScriptGraphNode? SpawnCallNode(Component component, string method)
+    {
+        var world = World;
+        if (world == null)
+            return null;
+        if (EditingBlocked || SpawnBlocked)
+        {
+            Notice(NoBuilding.Resolve());
+            return null;
+        }
+        var point = PlacementPoint();
+        var facing = Viewer(world, point);
+        var near = SpaceNear(point);
+        ScriptGraphNode? node = null;
+        string? error = null;
+        if (!Guarded(() => node = ScriptFieldNodes.SpawnCall(world, component, method, point, facing, near, out error, UserSize, PlacementTurn(world, point))) || node == null)
+        {
+            Notice(error ?? NotAdded.Resolve());
+            return null;
+        }
+        _lastSpace = node.Board;
+        return node;
+    }
+
     public void PopulateFieldActions(ContextMenuPage page, IWorldElement member, Action? picked = null)
     {
         foreach (var kind in ScriptFieldNodes.Offers(member))
@@ -987,8 +1112,8 @@ public sealed class ScriptNodeTool : EquippableTool
         }
     }
 
-    // A node for a field put down where the tool puts nodes, into the graph worked on last when that is where it
-    // lands, else into a group of its own that joins a graph once wired into it.
+    // field node where menu picks go, into the last graph if it lands there, else its own group that joins a
+    // graph once wired in -xlinka
     public ScriptGraphNode? SpawnFieldNode(IWorldElement member, ScriptFieldNodeKind kind)
     {
         var world = World;
@@ -996,23 +1121,24 @@ public sealed class ScriptNodeTool : EquippableTool
             return null;
         if (EditingBlocked || SpawnBlocked)
         {
-            Notice("building is not allowed here");
+            Notice(NoBuilding.Resolve());
             return null;
         }
         var point = PlacementPoint();
-        var facing = world.LocalUser?.Root?.HeadPosition ?? point + float3.Backward;
-        var into = SpaceNear(point);
+        var facing = Viewer(world, point);
+        var near = SpaceNear(point);
         ScriptGraphNode? node = null;
         string? error = null;
-        if (!Guarded(() => node = ScriptFieldNodes.Spawn(world, member, kind, point, facing, into, out error)) || node == null)
+        if (!Guarded(() => node = ScriptFieldNodes.Spawn(world, member, kind, point, facing, near, out error, UserSize, PlacementTurn(world, point))) || node == null)
         {
-            Notice(error ?? "that node could not be added");
+            Notice(error ?? NotAdded.Resolve());
             return null;
         }
-        _lastSpace = node.Space;
-        if (member is ILinkable { IsDriven: true })
+        _lastSpace = node.Board;
+        if (member is ILinkable { IsDriven: true } driven)
         {
-            if (kind == ScriptFieldNodeKind.Drive)
+            // a face part's claim showing in the field steps aside for the new drive
+            if (kind == ScriptFieldNodeKind.Drive && driven.ActiveLink is not IYieldingLink)
                 Notice(DrivenAlready.Resolve());
             else if (kind == ScriptFieldNodeKind.Write)
                 Notice(WriteDriven.Resolve());
@@ -1020,16 +1146,87 @@ public sealed class ScriptNodeTool : EquippableTool
         return node;
     }
 
-    // The script worked on last, when a point is close enough to its cards to be working on it.
-    private ScriptGraphSpace? SpaceNear(float3 point)
+    // Write List and Read List on the ring, the entry nodes on two topic pages so the ring stays readable
+    public void PopulateListActions(ContextMenuPage page, Networking.Sync.ISyncList list, Action? picked = null)
     {
-        if (CurrentSpace is not { Kind.Value: GraphKind.Script } space)
+        ContextMenuPage? change = null, lookUp = null;
+        foreach (var kind in ScriptFieldNodes.ListOffers(list as IWorldElement))
+        {
+            var chosen = kind;
+            var item = new ContextMenuItem
+            {
+                Label = ScriptFieldNodes.ListLabel(chosen),
+                FillColor = ActiveFill,
+                OnPressed = _ =>
+                {
+                    picked?.Invoke();
+                    SpawnListNode(list, chosen);
+                },
+            };
+            if (ScriptFieldNodes.ListChanges(chosen))
+                (change ??= new ContextMenuPage(ScriptFieldNodes.ListChangeLabel)).AddItem(item);
+            else if (ScriptFieldNodes.ListLooksUp(chosen))
+                (lookUp ??= new ContextMenuPage(ScriptFieldNodes.ListLookUpLabel)).AddItem(item);
+            else
+                page.AddItem(item);
+        }
+        if (change != null)
+            page.AddItem(new ContextMenuItem { Label = ScriptFieldNodes.ListChangeLabel, FillColor = ItemFill, SubPage = change });
+        if (lookUp != null)
+            page.AddItem(new ContextMenuItem { Label = ScriptFieldNodes.ListLookUpLabel, FillColor = ItemFill, SubPage = lookUp });
+    }
+
+    public ScriptGraphNode? SpawnListNode(Networking.Sync.ISyncList list, ScriptListNodeKind kind)
+    {
+        var world = World;
+        if (world == null)
             return null;
-        var local = space.Slot.GlobalPointToLocal(point);
-        local.z = 0f;
-        if ((space.Slot.LocalPointToGlobal(local) - point).Length > FieldNodeReach)
+        if (EditingBlocked || SpawnBlocked)
+        {
+            Notice(NoBuilding.Resolve());
             return null;
-        return NearCards(space, local, FieldNodeReach) ? space : null;
+        }
+        var point = PlacementPoint();
+        var facing = Viewer(world, point);
+        var near = SpaceNear(point);
+        ScriptGraphNode? node = null;
+        string? error = null;
+        if (!Guarded(() => node = ScriptFieldNodes.SpawnList(world, list, kind, point, facing, near, out error, UserSize, PlacementTurn(world, point))) || node == null)
+        {
+            Notice(error ?? NotAdded.Resolve());
+            return null;
+        }
+        _lastSpace = node.Board;
+        return node;
+    }
+
+    private NodeBoard? SpaceNear(float3 point)
+    {
+        float reach = FieldNodeReach * UserSize;
+        if (CurrentSpace is { Kind: GraphKind.Script } current && NearCards(current, point, reach))
+            return current;
+        if (World == null)
+            return null;
+        ScriptNodeGroups.AllBoards(World, _spaces);
+        NodeBoard? best = null;
+        float nearest = float.MaxValue;
+        foreach (var space in _spaces)
+        {
+            if (space.IsDestroyed || !space.IsShown || space.Kind != GraphKind.Script)
+                continue;
+            foreach (var node in space.NodeList)
+            {
+                if (!OnCardOf(space, node, point, reach))
+                    continue;
+                float distance = float3.DistanceSquared(node.Slot.GlobalPosition, point);
+                if (distance < nearest)
+                {
+                    nearest = distance;
+                    best = space;
+                }
+            }
+        }
+        return best;
     }
 
     private static string CardName(Slot slot)
@@ -1040,19 +1237,19 @@ public sealed class ScriptNodeTool : EquippableTool
         return name.Length > 22 ? name[..21] + "..." : name;
     }
 
-    // SELECTION. What the menu offers for it: letting go of it, deleting it, and packing the scripts it is in
-    // where they stand. Each of those lets go of it too.
-    private void PopulateSelectionActions(ContextMenuPage page)
+    // SELECTION
+    // with nothing in hand Pack into is only here to explain how it works
+    private void PopulateSelectionActions(ContextMenuPage page, bool holdingCard)
     {
         page.AddItem(new ContextMenuItem
         {
-            Label = "Clear selection",
+            Label = ClearSelectionLabel.Resolve(),
             FillColor = ItemFill,
             OnPressed = _ => ClearSelection(),
         });
         page.AddItem(new ContextMenuItem
         {
-            Label = "Delete selected",
+            Label = DeleteSelected.Resolve(),
             FillColor = ClearFill,
             OnPressed = _ =>
             {
@@ -1063,38 +1260,16 @@ public sealed class ScriptNodeTool : EquippableTool
                     Notice(error);
             },
         });
-        bool scripts = false;
-        foreach (var node in SelectedNodes())
-            scripts |= node.Space?.Kind.Value == GraphKind.Script;
-        if (!scripts)
+        if (holdingCard || SelectedGroups().Count == 0)
             return;
         page.AddItem(new ContextMenuItem
         {
-            Label = "Pack selected",
+            Label = PackIntoHint.Resolve(),
             FillColor = ItemFill,
-            OnPressed = _ =>
-            {
-                var nodes = SelectedNodes();
-                ClearSelection();
-                Report(ScriptGraphEditing.PackGraphsOf(nodes));
-            },
+            OnPressed = _ => Notice(HoldCardFirst.Resolve()),
         });
     }
 
-    // The groups standing on their own that selected nodes are in, but for one the slot is part of.
-    private List<ScriptGraphSpace> SelectedLooseGroups(Slot held)
-    {
-        var groups = new List<ScriptGraphSpace>();
-        foreach (var node in SelectedNodes())
-        {
-            if (node.Space is { Kind.Value: GraphKind.Script } space && !groups.Contains(space) && ScriptGraphEditing.IsImplicit(space)
-                && space.Slot?.Parent is { } group && !ReferenceEquals(held, group) && !held.IsDescendantOf(group))
-                groups.Add(space);
-        }
-        return groups;
-    }
-
-    // The selection as it stands, once what is gone has been let go of.
     private List<ScriptGraphNode> SelectedNodes()
     {
         PruneSelection();
@@ -1107,12 +1282,12 @@ public sealed class ScriptNodeTool : EquippableTool
         return nodes;
     }
 
-    // Lets go of selected nodes that are gone: deleted, parked, or in a graph packed away or closed.
+    // drops selected nodes that are gone, deleted, parked or in a graph packed away or closed
     private void PruneSelection()
     {
         for (int i = Selected.Count - 1; i >= 0; i--)
         {
-            if (Selected[i] is { IsDestroyed: false } node && node.Space is { IsShown: true })
+            if (Selected[i] is { IsDestroyed: false, IsShown: true })
                 continue;
             int at = i;
             Guarded(() => Selected.RemoveAt(at));
@@ -1125,7 +1300,7 @@ public sealed class ScriptNodeTool : EquippableTool
             Guarded(() => Selected.Clear());
     }
 
-    // A node's whole wired set into the selection, or out of it when that node was in already.
+    // adds the node's whole wired set, or removes it if the node was already selected
     private void ToggleSet(ScriptGraphNode node)
     {
         PruneSelection();
@@ -1171,15 +1346,13 @@ public sealed class ScriptNodeTool : EquippableTool
         ShowHold(null, 0f);
     }
 
-    // The cards of a held set ramping toward what the hold will make them, on this machine.
     private void ShowHold(HashSet<ScriptGraphNode>? set, float progress)
     {
         if (World != null)
             ScriptNodeSelection.Of(World)?.SetHold(this, set, _holdSelects, progress);
     }
 
-    // A hand grabbing a selected node takes every other selected node too, each where it is, so the selection
-    // moves as one piece.
+    // grabbing a selected node takes every other selected node too, in place, so the selection moves as one
     public override IEnumerable<IGrabbable>? GrabCompanions(Grabber grabber, IGrabbable grabbed)
     {
         if ((grabbed as Component)?.Slot?.GetComponent<ScriptGraphNode>() is not { } node || !Selected.Contains(node))
@@ -1199,7 +1372,7 @@ public sealed class ScriptNodeTool : EquippableTool
         var laser = ActiveTool?.Laser;
         if (laser?.CurrentTarget is not Canvas canvas)
             return null;
-        // The element the beam presses, not the topmost rect: a port's label sits over its hit area.
+        // the element the beam presses, not the topmost rect, a port's label sits over its hit area
         return canvas.TryHitTest(laser.RayOrigin, laser.RayDirection, out var hit) && hit.Interactable is Component pressed
             ? ScriptCardHandle.Find(pressed.Slot)
             : null;
@@ -1215,35 +1388,47 @@ public sealed class ScriptNodeTool : EquippableTool
         return null;
     }
 
-    // A header drag slides the node in the plane of its own card, through where it stands, so a node put in front
-    // of its graph or turned keeps its depth and its turn.
+    // header drag slides the node in its own card plane, so a node in front of its graph or turned keeps its depth and rotation
     private void BeginMove(ScriptGraphNode node)
     {
         var slot = node.Slot;
         _moveStart = slot.LocalPosition.Value;
         _moveNormal = slot.LocalRotation.Value * float3.Forward;
-        _grabOffset = RayOnPlane(node.Space, _moveStart, _moveNormal, out var local) ? local - _moveStart : float3.Zero;
+        _grabOffset = RayOnPlane(slot.Parent, _moveStart, _moveNormal, out var local) ? local - _moveStart : float3.Zero;
     }
 
-    // Where the laser crosses a node's card plane, in the graph's own space. A node held in a hand has no plane
-    // in its graph, and the graph's own stands in.
-    private bool RayOnCard(ScriptGraphSpace? space, ScriptGraphNode node, out float3 local)
+    // laser crossing on the node's card plane, world space
+    private bool RayOnCard(ScriptGraphNode node, out float3 point)
     {
-        var slot = node.Slot;
-        if (space?.Slot != null && slot != null && ReferenceEquals(slot.Parent, space.Slot))
-            return RayOnPlane(space, slot.LocalPosition.Value, slot.LocalRotation.Value * float3.Forward, out local);
-        return RayOnGraph(space, out local);
+        point = default;
+        var laser = ActiveTool?.Laser;
+        if (laser == null || node.Slot is not { } slot)
+            return false;
+        return RayMeets(laser, slot.GlobalPosition, slot.GlobalRotation * float3.Forward, out point);
     }
 
-    // Where the laser crosses the plane through point facing normal, both in the graph's own space.
-    private bool RayOnPlane(ScriptGraphSpace? space, float3 point, float3 normal, out float3 local)
+    private static bool RayMeets(InteractionLaser laser, in float3 point, in float3 normal, out float3 hit)
+    {
+        hit = default;
+        float across = float3.Dot(laser.RayDirection, normal);
+        if (MathF.Abs(across) < 1e-5f)
+            return false;
+        float t = float3.Dot(point - laser.RayOrigin, normal) / across;
+        if (t < 0f)
+            return false;
+        hit = laser.RayOrigin + laser.RayDirection * t;
+        return true;
+    }
+
+    // laser crossing on the plane (point, normal), both in the slot's space
+    private bool RayOnPlane(Slot? space, float3 point, float3 normal, out float3 local)
     {
         local = default;
         var laser = ActiveTool?.Laser;
-        if (laser == null || space?.Slot == null)
+        if (laser == null || space == null)
             return false;
-        var origin = space.Slot.GlobalPointToLocal(laser.RayOrigin);
-        var direction = space.Slot.GlobalDirectionToLocal(laser.RayDirection);
+        var origin = space.GlobalPointToLocal(laser.RayOrigin);
+        var direction = space.GlobalDirectionToLocal(laser.RayDirection);
         float across = float3.Dot(direction, normal);
         if (MathF.Abs(across) < 1e-5f)
             return false;
@@ -1254,73 +1439,63 @@ public sealed class ScriptNodeTool : EquippableTool
         return true;
     }
 
-    // Where the laser crosses a graph's plane, in the graph's own space.
-    private bool RayOnGraph(ScriptGraphSpace? space, out float3 local)
-    {
-        local = default;
-        var laser = ActiveTool?.Laser;
-        return laser != null && OnPlane(space, laser.RayOrigin, laser.RayDirection, out local);
-    }
-
-    private static bool OnPlane(ScriptGraphSpace? space, float3 rayOrigin, float3 rayDirection, out float3 local)
-    {
-        local = default;
-        if (space?.Slot == null)
-            return false;
-        var origin = space.Slot.GlobalPointToLocal(rayOrigin);
-        var direction = space.Slot.GlobalDirectionToLocal(rayDirection);
-        if (MathF.Abs(direction.z) < 1e-5f)
-            return false;
-        float t = -origin.z / direction.z;
-        if (t < 0f)
-            return false;
-        local = origin + direction * t;
-        local.z = 0f;
-        return true;
-    }
-
     private void ShowPreview()
     {
         var from = _wireFrom;
-        var space = from?.Node?.Space;
+        var space = from?.Node?.Board;
         var view = space?.View;
         if (from?.Node == null || space == null || view == null || !view.TryPortPoint(from.Node, from.Kind, from.Port, out var portPoint))
             return;
-        // Pulled onto a port in reach, else onto the port the pointer is on, which may be in another group
-        // and off this graph's plane, else where the pointer meets the plane of the card it leaves.
-        bool onGraph = RayOnCard(space, from.Node, out var end);
-        if (onGraph && Snap(space, end) is { } pulled)
-            end = pulled;
-        else if (PortUnderLaser(from) is { } port)
-            end = space.Slot.GlobalPointToLocal(port);
-        else if (!onGraph)
+        // pulled onto a port in reach, else the port the pointer is on, else the pointer's crossing on the source
+        // card's plane
+        // a pointer on a port takes it, otherwise it's pulled by how near its ray passes a port, so depth and
+        // rotation don't change the pull
+        bool onCard = RayOnCard(from.Node, out var end);
+        bool byHand = Engine.Current?.InputInterface?.IsVRActive == true;
+        float3? pulled = byHand ? (onCard ? Snap(space, end) : null) : SnapAlong(space);
+        var port = PortUnderLaser(from);
+        if (port != null && !byHand)
+        {
+            ShowSnapMark(space, null);
+            end = port.Value;
+        }
+        else if (pulled is { } snapped)
+            end = snapped;
+        else if (port is { } under)
+            end = under;
+        else if (!onCard)
             return;
 
-        if (_previewSlot == null || _previewSlot.IsDestroyed || !ReferenceEquals(_previewSlot.Parent, space.Slot))
+        var frame = space.Frame!;
+        if (_previewSlot == null || _previewSlot.IsDestroyed || !ReferenceEquals(_previewSlot.Parent, frame))
         {
             if (_previewSlot is { IsDestroyed: false })
                 _previewSlot.Destroy();
-            _previewSlot = space.Slot.AddLocalSlot("Wire preview");
+            _previewSlot = frame.AddLocalSlot("Wire preview");
             _preview = _previewSlot.AttachComponent<ScriptWireMesh>();
             ScriptGraphView.DrawPipe(_previewSlot, _preview);
         }
         _previewSlot.ActiveSelf.Value = true;
 
-        var start = space.Slot.GlobalPointToLocal(portPoint);
+        var start = frame.GlobalPointToLocal(portPoint);
+        var finish = frame.GlobalPointToLocal(end);
+        var way = frame.GlobalDirectionToLocal(from.Node.Slot.GlobalRotation * float3.Right);
         var tint = from.Kind is ScriptCardHandleKind.FlowInput or ScriptCardHandleKind.FlowOutput
             ? ScriptEditorStyle.Flow
             : from.Kind == ScriptCardHandleKind.Variable ? DashTheme.Warning : ScriptEditorStyle.Type(PortType(from));
         bool leavesRight = from.Kind is ScriptCardHandleKind.DataOutput or ScriptCardHandleKind.FlowOutput;
-        _preview!.SetWires(new[] { leavesRight ? new ScriptWireCurve(start, end, tint, tint) : new ScriptWireCurve(end, start, tint, tint) });
+        float width = MathF.Abs(from.Node.Slot.GlobalScale.x) / MathF.Max(1e-6f, MathF.Abs(frame.GlobalScale.x));
+        _preview!.SetWires(new[] { leavesRight
+            ? new ScriptWireCurve(start, finish, tint, tint, Width: width, Size: width, FromWay: way, ToWay: way)
+            : new ScriptWireCurve(finish, start, tint, tint, Width: width, Size: width, FromWay: way, ToWay: way) });
     }
 
-    // A drag from a Material Output's well: a line from the well to where the beam lands, and what it lands on
-    // wears the graph's material when the press lets go, the surface under the beam as the material tool's ray
-    // paints it.
+    // drag from a Material Output well = line from the well to the beam end, on release the surface under the beam
+    // gets the graphs material same as the material tools Ray mode
     private void ShowPoint()
     {
         var from = _pointFrom;
-        var space = from?.Node?.Space;
+        var space = from?.Node?.ShaderSpace;
         var view = space?.View;
         if (from?.Node == null || space == null || view == null || !view.TryPortPoint(from.Node, from.Kind, from.Port, out var wellPoint))
             return;
@@ -1348,7 +1523,6 @@ public sealed class ScriptNodeTool : EquippableTool
     {
         if (from.Node is not { IsDestroyed: false } node || !TryGetAim(out var aim) || aim.HitSlot is not { IsDestroyed: false } hit)
             return;
-        // Let go back on a graph: no paint, nothing to say.
         if (hit.GetComponentInParents<ScriptGraphNode>() != null || hit.GetComponentInParents<ScriptGraphSpace>() != null)
             return;
         int painted = 0;
@@ -1364,35 +1538,44 @@ public sealed class ScriptNodeTool : EquippableTool
             _previewSlot.ActiveSelf.Value = false;
     }
 
-    // Where the port the pointer is on meets its wires, when it is a port of another node.
+    // wire attach point of the port under the pointer, only on another node
     private float3? PortUnderLaser(ScriptCardHandle from)
     {
         if (HandleUnderLaser() is not { IsPort: true, Node: { IsDestroyed: false } node } handle || ReferenceEquals(node, from.Node))
             return null;
-        return node.Space?.View is { } view && view.TryPortPoint(node, handle.Kind, handle.Port, out var point) ? point : null;
+        return node.Board?.View is { } view && view.TryPortPoint(node, handle.Kind, handle.Port, out var point) ? point : null;
     }
 
-    // SNAPPING, in VR only: small ports are hard to land on with a hand at arm's length, and a desktop
-    // pointer lands where it is put.
+    // SNAPPING
+    // small ports are a bastard to land on by hand at arms length or with a pointer at a distance. a pointer right on
+    // a port still takes that one
     private void BeginSnap(ScriptCardHandle from)
     {
         EndSnap();
-        if (Engine.Current?.InputInterface?.IsVRActive == true)
-            _snap = ScriptPortSnap.Begin(from, SnapReach);
+        _snap = ScriptPortSnap.Begin(from, SnapReach * UserSize);
     }
 
-    // The point in the graph a loose end at end is pulled onto, or null when no port it fits is in reach. A
-    // port of another group may sit off this graph's plane, and the end goes to it there.
-    private float3? Snap(ScriptGraphSpace space, float3 end)
+    // point a loose end gets pulled to, null when no fitting port is in reach. world space
+    private float3? Snap(NodeBoard space, float3 end)
     {
-        if (_snap?.Pull(space.Slot.LocalPointToGlobal(end)) is not { } port)
+        if (_snap?.Pull(end) is not { } port)
         {
             ShowSnapMark(space, null);
             return null;
         }
-        var pulled = space.Slot.GlobalPointToLocal(port);
-        ShowSnapMark(space, pulled);
-        return pulled;
+        ShowSnapMark(space, space.Frame!.GlobalPointToLocal(port));
+        return port;
+    }
+
+    private float3? SnapAlong(NodeBoard space)
+    {
+        if (ActiveTool?.Laser is not { } laser || _snap?.PullAlong(laser.RayOrigin, laser.RayDirection.Normalized) is not { } port)
+        {
+            ShowSnapMark(space, null);
+            return null;
+        }
+        ShowSnapMark(space, space.Frame!.GlobalPointToLocal(port));
+        return port;
     }
 
     private void EndSnap()
@@ -1403,8 +1586,7 @@ public sealed class ScriptNodeTool : EquippableTool
             mark.ActiveSelf.Value = false;
     }
 
-    // A bright bead on the port the end is pulled onto.
-    private void ShowSnapMark(ScriptGraphSpace space, float3? at)
+    private void ShowSnapMark(NodeBoard space, float3? at)
     {
         if (at == null)
         {
@@ -1412,11 +1594,11 @@ public sealed class ScriptNodeTool : EquippableTool
                 hidden.ActiveSelf.Value = false;
             return;
         }
-        if (_snapMarkSlot == null || _snapMarkSlot.IsDestroyed || !ReferenceEquals(_snapMarkSlot.Parent, space.Slot))
+        if (_snapMarkSlot == null || _snapMarkSlot.IsDestroyed || !ReferenceEquals(_snapMarkSlot.Parent, space.Frame))
         {
             if (_snapMarkSlot is { IsDestroyed: false } old)
                 old.Destroy();
-            _snapMarkSlot = space.Slot.AddLocalSlot("Snap mark");
+            _snapMarkSlot = space.Frame!.AddLocalSlot("Snap mark");
             _snapMark = _snapMarkSlot.AttachComponent<ScriptPulseMesh>();
             ScriptGraphView.Draw(_snapMarkSlot, _snapMark);
         }
@@ -1424,59 +1606,64 @@ public sealed class ScriptNodeTool : EquippableTool
         _snapMark!.SetBeads(new[] { (at.Value, ScriptWireMesh.Radius * 3.5f, ScriptEditorStyle.Snap) });
     }
 
-    // CUTTING. A press on a graph away from its cards arms a cut; once the pointer has moved a little it is
-    // a swipe, drawn as a red line, and every wire it crosses goes red with it, in that graph and in any
-    // other the swipe goes over. Letting go cuts them all as one undo step; letting go before it moved is a
-    // tap.
+    // CUTTING
+    private float3 Eye(InteractionLaser laser) => World?.LocalUser?.Root?.HeadPosition ?? laser.RayOrigin;
+
     private void UpdateCut()
     {
-        var space = _cutSpace;
-        if (space == null || space.IsDestroyed || !RayOnGraph(space, out var local))
-            return;
-        _cutTo = local;
+        if (_cutByHand)
+        {
+            // user space changed mid-cut, nothing to measure from
+            if (!ReferenceEquals(UserSpace, _cutSpace) || _cutSpace is not { IsDestroyed: false } space)
+            {
+                CancelCut();
+                return;
+            }
+            _cutFrom = space.LocalPointToGlobal(_cutFromLocal);
+            _cutTo = Tip;
+        }
+        else
+        {
+            var laser = ActiveTool?.Laser;
+            if (laser == null || !RayMeets(laser, _cutFrom, _cutFacing, out var point))
+                return;
+            _cutTo = point;
+        }
         if (!_cutting)
         {
-            float moved = (space.Slot.LocalPointToGlobal(local) - space.Slot.LocalPointToGlobal(_cutFrom)).Length;
-            if (moved < CutStartDistance)
+            if ((_cutTo - _cutFrom).Length / UserSize < CutStartDistance)
                 return;
             _cutting = true;
             _lastEmptyPress = double.NegativeInfinity;
         }
         FindCut();
-        ShowCutLine(space);
+        ShowCutLine();
     }
 
-    // Where the swipe began on every graph whose plane the press met within reach, in each graph's own space,
-    // so each can judge the swipe on its own plane.
-    private void BeginCut(ScriptGraphSpace space, float3 from, InteractionLaser laser)
-    {
-        _cutStarts.Clear();
-        ScriptGraphSpace.GetAll(World, _spaces);
-        foreach (var other in _spaces)
-        {
-            if (other.IsShown && RayOnGraph(other, out var start)
-                && (other.Slot.LocalPointToGlobal(start) - laser.RayOrigin).Length <= GraphReach)
-                _cutStarts[other] = start;
-        }
-        _cutStarts[space] = from;
-    }
-
-    // Every wire the swipe crosses so far, in every graph it began over: from where it began on that graph's
-    // plane to where the pointer meets the plane now.
+    // every wire the swipe crosses from the eye's view, on every board in reach
     private void FindCut()
     {
         _cutWires.Clear();
         var laser = ActiveTool?.Laser;
         if (laser == null)
             return;
-        foreach (var (space, from) in _cutStarts)
+        var eye = Eye(laser);
+        ScriptNodeGroups.AllBoards(World, _spaces);
+        foreach (var space in _spaces)
         {
             if (space.IsDestroyed || space.View is not { } view)
                 continue;
             _crossing.Clear();
-            if (space.IsShown && RayOnGraph(space, out var to)
-                && (space.Slot.LocalPointToGlobal(to) - laser.RayOrigin).Length <= GraphReach)
-                view.WiresCrossing(from, to, _crossing);
+            if (space.IsShown)
+            {
+                if (_cutByHand)
+                    view.WiresTouching(_cutFrom, _cutTo, CutReach * UserSize, _crossing);
+                else
+                    view.WiresCrossing(eye, _cutFrom, _cutTo, GraphReach, _crossing);
+                // a pointer's swipe begun on a wire starts on it, which no crossing sees
+                if (!_cutByHand && _cutOnWire is { } on && ReferenceEquals(on.Space, space) && !_crossing.Contains(on.Hit.Key))
+                    _crossing.Add(on.Hit.Key);
+            }
             if (_crossing.Count > 0)
             {
                 _cutWires.AddRange(_crossing);
@@ -1492,27 +1679,48 @@ public sealed class ScriptNodeTool : EquippableTool
 
     private bool FinishCut()
     {
-        var space = _cutSpace;
         bool cutting = _cutting;
-        if (cutting && space is { IsDestroyed: false })
+        bool byHand = _cutByHand;
+        var onWire = _cutOnWire;
+        if (cutting)
             FindCut();
         var wires = new List<ScriptWireKey>(_cutWires);
         CancelCut();
         _cutWires.Clear();
         if (!cutting)
         {
-            if (_readyType != null)
+            if (onWire is { } clicked)
+                Branch(clicked.Space, clicked.Hit);
+            else if (!byHand && _readyType != null)
                 TapEmpty();
             return true;
         }
-        if (space != null && !space.IsDestroyed && wires.Count > 0)
+        if (World is { } world && wires.Count > 0)
         {
             string? error = null;
-            Guarded(() => ScriptGraphEditing.CutWires(space, wires, out error));
+            Guarded(() => ScriptGraphEditing.CutWires(world, wires, out error));
             if (error != null)
                 Notice(error);
         }
         return true;
+    }
+
+    // a wire clicked by hand gets a relay at the beam point, left there to be picked up
+    private void Branch(NodeBoard space, ScriptWireHit hit)
+    {
+        if (space.IsDestroyed || space.Frame is not { } frame)
+            return;
+        string? error = null;
+        ScriptGraphNode? relay = null;
+        if (!Guarded(() => relay = ScriptGraphEditing.InsertRelay(hit.Key, frame.LocalPointToGlobal(hit.Point), out error)))
+        {
+            Notice(MayNotChange.Resolve());
+            return;
+        }
+        if (relay == null)
+            Notice(error ?? NoRelay.Resolve());
+        else
+            _lastSpace = relay.Board;
     }
 
     private void CancelCut()
@@ -1523,80 +1731,107 @@ public sealed class ScriptNodeTool : EquippableTool
                 marked.View?.SetCutMarks(null);
         }
         _marked.Clear();
-        _cutStarts.Clear();
         _cutArmed = false;
         _cutting = false;
+        _cutByHand = false;
         _cutSpace = null;
+        _cutOnWire = null;
         if (_cutSlot is { IsDestroyed: false } slot && slot.ActiveSelf.Value)
             slot.ActiveSelf.Value = false;
     }
 
-    private void ShowCutLine(ScriptGraphSpace space)
+    private void ShowCutLine()
     {
-        if (_cutSlot == null || _cutSlot.IsDestroyed || !ReferenceEquals(_cutSlot.Parent, space.Slot))
+        if (World?.Scripts.Groups.Frame is not { } frame)
+            return;
+        if (_cutSlot == null || _cutSlot.IsDestroyed)
         {
-            if (_cutSlot is { IsDestroyed: false } old)
-                old.Destroy();
-            _cutSlot = space.Slot.AddLocalSlot("Cut line");
+            _cutSlot = frame.AddLocalSlot("Cut line");
             _cutLine = _cutSlot.AttachComponent<ScriptWireMesh>();
             ScriptGraphView.Draw(_cutSlot, _cutLine);
         }
         _cutSlot.ActiveSelf.Value = true;
-        _cutLine!.SetWires(new[] { new ScriptWireCurve(_cutFrom, _cutTo, ScriptEditorStyle.Cut, ScriptEditorStyle.Cut, Straight: true) });
+        _cutLine!.SetWires(new[] { new ScriptWireCurve(_cutFrom, _cutTo, ScriptEditorStyle.Cut, ScriptEditorStyle.Cut, Straight: true, Width: UserSize) });
     }
 
-    // The graph the laser meets away from any card, near enough to its cards to be working on it, and
-    // where, in that graph's own space: any graph in the world, the one worked on last asked first.
-    private bool SpaceUnderRay(out ScriptGraphSpace space, out float3 local)
+    // beam point near a card with nothing pressable under it, nearest first, within reach
+    private bool CardsUnderRay(out float3 point)
     {
-        space = null!;
-        local = default;
+        point = default;
         var laser = ActiveTool?.Laser;
-        var world = World;
-        if (laser == null || world == null)
+        if (laser == null || World == null)
             return false;
         float best = GraphReach;
-        var current = CurrentSpace;
-        if (current != null)
-            Consider(current, laser, ref space, ref local, ref best);
-        ScriptGraphSpace.GetAll(world, _spaces);
-        foreach (var candidate in _spaces)
+        bool found = false;
+        ScriptNodeGroups.AllBoards(World, _spaces);
+        foreach (var space in _spaces)
         {
-            if (!ReferenceEquals(candidate, current))
-                Consider(candidate, laser, ref space, ref local, ref best);
-        }
-        return space != null;
-    }
-
-    private void Consider(ScriptGraphSpace candidate, InteractionLaser laser, ref ScriptGraphSpace space, ref float3 local, ref float best)
-    {
-        if (candidate.IsDestroyed || !candidate.IsShown || !RayOnGraph(candidate, out var point))
-            return;
-        float distance = (candidate.Slot.LocalPointToGlobal(point) - laser.RayOrigin).Length;
-        if (distance > best || !NearCards(candidate, point))
-            return;
-        best = distance;
-        space = candidate;
-        local = point;
-    }
-
-    // Within the margin around the graph's cards, in the graph's own space.
-    private static bool NearCards(ScriptGraphSpace space, float3 point, float reach = GraphMargin)
-    {
-        float margin = space.Slot.GlobalScaleToLocal(reach);
-        foreach (var node in space.Nodes)
-        {
-            // One in a hand has its place in the hand.
-            if (!ReferenceEquals(node.Slot.Parent, space.Slot))
+            if (space.IsDestroyed || !space.IsShown)
                 continue;
-            var at = node.Slot.LocalPosition.Value;
-            var layout = space.View?.CardOf(node)?.Layout ?? ScriptCardLayout.For(node, 0);
-            float width = layout.Width * ScriptEditorStyle.CardScale;
-            float height = layout.Height * ScriptEditorStyle.CardScale;
-            if (point.x >= at.x - margin && point.x <= at.x + width + margin && point.y <= at.y + margin && point.y >= at.y - height - margin)
+            foreach (var node in space.NodeList)
+            {
+                if (!RayOnCard(node, out var hit))
+                    continue;
+                float distance = (hit - laser.RayOrigin).Length;
+                if (distance > best || !OnCardOf(space, node, hit, GraphMargin))
+                    continue;
+                best = distance;
+                point = hit;
+                found = true;
+            }
+        }
+        return found;
+    }
+
+    private ScriptGraphNode? CardUnderRay()
+    {
+        var laser = ActiveTool?.Laser;
+        if (laser == null || World == null)
+            return null;
+        float best = GraphReach;
+        ScriptGraphNode? found = null;
+        ScriptNodeGroups.AllBoards(World, _spaces);
+        foreach (var space in _spaces)
+        {
+            if (space.IsDestroyed || !space.IsShown)
+                continue;
+            foreach (var node in space.NodeList)
+            {
+                if (!RayOnCard(node, out var hit))
+                    continue;
+                float distance = (hit - laser.RayOrigin).Length;
+                if (distance < best && OnCardOf(space, node, hit, 0f))
+                {
+                    best = distance;
+                    found = node;
+                }
+            }
+        }
+        return found;
+    }
+
+    private static bool NearCards(NodeBoard space, float3 point, float reach)
+    {
+        foreach (var node in space.NodeList)
+        {
+            if (OnCardOf(space, node, point, reach))
                 return true;
         }
         return false;
+    }
+
+    // within reach metres of the card, any card orientation
+    private static bool OnCardOf(NodeBoard space, ScriptGraphNode node, float3 point, float reach)
+    {
+        var slot = node.Slot;
+        if (node.IsDestroyed || slot == null)
+            return false;
+        float margin = slot.GlobalScaleToLocal(reach);
+        var at = slot.GlobalPointToLocal(point);
+        var layout = space.View?.CardOf(node)?.Layout ?? ScriptCardLayout.For(node, 0);
+        float width = layout.Width * ScriptEditorStyle.CardScale;
+        float height = layout.Height * ScriptEditorStyle.CardScale;
+        return MathF.Abs(at.z) <= margin && at.x >= -margin && at.x <= width + margin && at.y <= margin && at.y >= -height - margin;
     }
 
     private static ScriptType? PortType(ScriptCardHandle handle)
@@ -1613,7 +1848,6 @@ public sealed class ScriptNodeTool : EquippableTool
         return output >= 0 ? overload.Outputs[output].Type : null;
     }
 
-    // The readied node's name, floating just above the tip.
     private void ShowReady(bool show)
     {
         var world = World;

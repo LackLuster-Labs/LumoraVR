@@ -10,39 +10,12 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Where a tool is pointing, resolved once per press.
-//
-// The laser knows WHAT it hit and WHERE, but not which way the surface faces - it never asked for a
-// normal because nothing before these tools needed one. So the normal comes from a second cast along
-// the same ray, and when nothing answers (headless, no physics hook, a hit on something with no
-// collider) it falls back to the ray coming back at you, which is the only orientation that is never
-// wrong-looking. -xlinka
-public struct ToolAim
-{
-    public Slot? HitSlot;
-    public float3 Point;
-    public float3 Normal;
-    public float3 Origin;
-    public float3 Direction;
-}
-
-// Shared floor for the equippable tools: aim resolution, the permission posture, undo plumbing, the
-// procedural visual and the radial-menu hook. Everything here is additive on ToolItem - the equip
-// flow, the touch-to-equip confirm and the hand's press routing are untouched.
-//
-// Permissions are FAIL CLOSED in two layers. The soft layer is AllowsWorldEditing, which is the UX
-// gate: in a Social/Event world the tools simply do nothing rather than placing objects that the
-// floor is about to refuse. The hard layer is the datamodel gate itself, which throws on a denied
-// write - so every mutation goes through Guarded, which swallows the refusal and logs it. A denied
-// press does nothing and takes nobody down with it. -xlinka
+// gate throws on a denied write so every mutation goes through Guarded which swallows and logs the refusal -xlinka
 [ComponentCategory("Interaction/Tools")]
 public abstract class EquippableTool : ToolItem
 {
-    // Test seam: a headless test has no laser and no physics hook, so there is nothing to aim
-    // with. Null in every session.
-    public static ToolAim? AimOverride;
-
     private const float AimRange = 30f;
+    private const float DrawnAimRange = 512f;
 
     private Slot? _visualSlot;
     private UnlitMaterial? _visualMaterial;
@@ -51,30 +24,22 @@ public abstract class EquippableTool : ToolItem
 
     protected override float3 DefaultLocalTip => float3.Backward * 0.075f;
 
-    // The UX half of the permission posture, reading BOTH sides of the floor: the world mode, and the
-    // gate's own lock flag (which is what the mode sets, and what a host can have set for other
-    // reasons). Asking the gate as well is not belt and braces - Slot.AddSlot attaches the new slot to
-    // its parent BEFORE registering it, so a registration the gate refuses leaves an orphan child
-    // behind that the caller never gets a handle on. Not trying at all is the only way to be sure
-    // nothing is left over. TryAddSlot sweeps up after the cases this cannot see coming. -xlinka
+    // checks the gate too, Slot.AddSlot parents before registering so a refused registration leaves an orphan child
+    // TryAddSlot sweeps up what this cant foresee -xlinka
     protected bool EditingBlocked
         => World == null || !World.AllowsWorldEditing || World.DataModelPermissions?.SocialLock == true
            || !ToolUseAllowed;
 
-    // The ToolUse domain, asked of the local user. This is the role's answer rather than the world's,
-    // so a Builder world that hands tools to some roles and not others lands here and not in
-    // AllowsWorldEditing. Equip asks it too (see AllowsEquip): the tool refuses to be picked up at all
-    // rather than sitting in a hand doing nothing when pressed. -xlinka
     protected bool ToolUseAllowed
         => World?.DataModelPermissions?.AllowsDomain(World.LocalUser, DataModelPermissionDomain.ToolUse) != false;
 
-    // The Spawn domain, for the tools that put NEW content into the world. Separate from ToolUse: a
-    // role may be trusted to measure and re-material things without being trusted to fill the place up.
+    // Spawn domain, for tools that add NEW content. separate from ToolUse so a role can measure and re-material
+    // without spawning
     protected bool SpawnBlocked
         => World?.DataModelPermissions?.AllowsDomain(World.LocalUser, DataModelPermissionDomain.Spawn) == false;
 
     public override bool AllowsEquip(User? user)
-        => World?.DataModelPermissions?.AllowsDomain(user, DataModelPermissionDomain.ToolUse) != false;
+        => World?.DataModelPermissions?.AllowsDomain(user, DataModelPermissionDomain.ToolUse) != false && OnRoleList(user);
 
     protected Slot? VisualSlot => _visualSlot;
 
@@ -87,9 +52,9 @@ public abstract class EquippableTool : ToolItem
         base.OnStart();
         EnsureVisual();
 
-        // Rides the same collector the gizmo mode items use: it only scans the user hierarchy, so an
-        // unequipped tool lying on the floor contributes nothing and equip state gates the menu for
-        // free. Built by the machine that made the tool, like the visual; the others receive it.
+        // same collector as the gizmo mode items, it only scans the user hierarchy so a tool on the floor adds
+        // nothing and equip state gates the menu
+        // built by the machine that made the tool, like the visual, the rest receive it
         if (Slot != null && IsMintedHere)
         {
             var source = Slot.GetComponent<ToolActionsMenuSource>() ?? Slot.AttachComponent<ToolActionsMenuSource>();
@@ -98,9 +63,8 @@ public abstract class EquippableTool : ToolItem
         }
     }
 
-    // Contribute this tool's entries to the root ring of the hand holding it. Called on the local client
-    // each time the menu opens, so plain delegates are the right shape here - nothing about the page
-    // is stored or replicated.
+    // root ring entries for the holding hand. local client, every menu open, nothing stored or replicated so plain
+    // delegates are fine
     public virtual void PopulateToolActions(ContextMenuPage page, ContextMenuContext context)
     {
     }
@@ -112,16 +76,6 @@ public abstract class EquippableTool : ToolItem
 
     protected bool TryGetAim(out ToolAim aim)
     {
-        if (AimOverride.HasValue)
-        {
-            aim = AimOverride.Value;
-            if (aim.Normal.LengthSquared <= 1e-8f)
-                aim.Normal = float3.Up;
-            else
-                aim.Normal = aim.Normal.Normalized;
-            return true;
-        }
-
         aim = default;
         var laser = ActiveTool?.Laser;
         if (laser == null)
@@ -133,9 +87,9 @@ public abstract class EquippableTool : ToolItem
             return false;
         direction = direction.Normalized;
 
-        // The laser's own collider hit stands in when what is under the beam is not something to interact
-        // with: a floor, a wall, a world mesh, at any distance the beam reaches. The cast below is for the
-        // normal, and for a laser that has hit nothing at all.
+        // no interaction target under the beam, use the lasers collider hit (floor, wall, world mesh) at any beam
+        // distance
+        // the cast below is for the normal and for a laser that hit nothing
         var hitSlot = laser.CurrentHitSlot;
         var hitPoint = laser.CurrentHitPoint;
         if (hitSlot == null && laser.CurrentColliderHitSlot is { IsDestroyed: false } surface)
@@ -149,8 +103,7 @@ public abstract class EquippableTool : ToolItem
         aim.Point = hitSlot != null ? hitPoint : origin + direction * AimRange;
         aim.Normal = -direction;
 
-        // Second cast purely for the surface normal. Skipping our own user root keeps a tool held
-        // close to the body from measuring the body.
+        // second cast only for the normal, skips our user root so a tool held close doesn't measure the body
         var exclude = Slot?.ActiveUserRoot?.Slot;
         var excludeList = exclude != null ? new[] { exclude } : null;
         if (World?.Physics.Raycast(origin, direction, excludeList, AimRange) is { } physicsHit
@@ -167,9 +120,39 @@ public abstract class EquippableTool : ToolItem
         return hitSlot != null || aim.HitSlot != null;
     }
 
-    // The rotation that stands a shape's +Y on a surface. Not LookRotation at any price: it hands
-    // back the INVERSE, and a placed shape built on it lies flat against the wall it was meant to sit
-    // on. -xlinka
+    // first drawn thing on the beam, collider or not. the laser only stops at colliders, and world-building tools get
+    // pointed at pieces that don't have one yet
+    protected Component? DrawnUnderBeam(bool skinned)
+    {
+        var laser = ActiveTool?.Laser;
+        if (laser == null || laser.IsDestroyed || laser.YieldedToOtherSpace)
+            return null;
+        float range = System.MathF.Max(laser.MaxDistance.Value, 0.01f);
+        return World == null ? null : DevToolPick.DrawnUnder(World, laser.CastOrigin, laser.CastDirection, range, skinned);
+    }
+
+    // target of a reference card held in the same hand, if any
+    protected T? HeldReference<T>() where T : class => HeldReference<T>(out _);
+
+    protected T? HeldReference<T>(out Slot? card) where T : class
+    {
+        card = null;
+        var grabbed = ActiveTool?.Grabber?.GrabbedObjects;
+        if (grabbed == null)
+            return null;
+        foreach (var held in grabbed)
+        {
+            if (held is Component component && component.Slot?.GetComponent<ReferenceProxy>()?.Target.Target is T target)
+            {
+                card = component.Slot;
+                return target;
+            }
+        }
+        return null;
+    }
+
+    // stands a shape's +Y on a surface. NOT LookRotation, that fucker returns the INVERSE and the shape ends up lying
+    // flat against the wall it should sit on -xlinka
     protected static floatQ AlignUpTo(float3 normal)
     {
         if (normal.LengthSquared <= 1e-8f)
@@ -188,24 +171,26 @@ public abstract class EquippableTool : ToolItem
         return floatQ.AxisAngleRad(axis.Normalized, MathF.Acos(System.Math.Clamp(dot, -1f, 1f)));
     }
 
-    // What a click on a piece of a rig actually means: the grabbable the piece belongs to, or the hit
-    // slot itself when nothing up the chain is grabbable. A tool that reparented or duplicated the bare
-    // mesh child of a prop would tear the prop in half.
+    // a click on a piece resolves to the grabbable it belongs to, or the hit slot when nothing up the chain is
+    // grabbable
+    // reparenting or duplicating the bare mesh child of a prop would tear the prop in half
     protected static Slot? ResolveObjectRoot(Slot? hitSlot)
     {
         if (hitSlot == null || hitSlot.IsDestroyed)
             return null;
-        // Checked on the HIT, not just on the root the walk lands on: a grabbable can sit above the
-        // marker, and resolving through it would hand the tool a root that reads as editable.
+        // checked on the HIT not just the resolved root, a grabbable can sit above the marker and the root it
+        // resolves to reads as editable
         if (ImmutableComponent.IsProtected(hitSlot))
             return null;
-        var grabbable = hitSlot.GetComponentInParents<Grabbable>();
+        var grabbable = OwnParts.Above<Grabbable>(hitSlot);
         var root = grabbable?.Slot ?? hitSlot;
         return root.IsRootSlot ? null : root;
     }
 
-    // Never act on the rig doing the acting, on somebody's body, or on a protected subtree.
-    protected bool IsOffLimits(Slot? slot)
+    protected bool IsOffLimits(Slot? slot) => IsOutOfBounds(slot) || slot!.ActiveUserRoot != null;
+
+    // null, the world root, a protected slot or this tool's own chain, any owner
+    protected bool IsOutOfBounds(Slot? slot)
     {
         if (slot == null || slot.IsDestroyed || slot.IsRootSlot)
             return true;
@@ -214,13 +199,11 @@ public abstract class EquippableTool : ToolItem
         if (Slot != null && (ReferenceEquals(slot, Slot) || Slot.IsDescendantOf(slot) || slot.IsDescendantOf(Slot)))
             return true;
         var toolSlot = ActiveTool?.Slot;
-        if (toolSlot != null && (ReferenceEquals(slot, toolSlot) || slot.IsDescendantOf(toolSlot)))
-            return true;
-        return slot.ActiveUserRoot != null;
+        return toolSlot != null && (ReferenceEquals(slot, toolSlot) || slot.IsDescendantOf(toolSlot));
     }
 
     protected UndoManager? UndoManager
-        => World?.LocalUser?.Root?.Slot?.GetComponentInChildren<UndoManager>();
+        => OwnParts.Component<UndoManager>(World?.LocalUser?.Root?.Slot);
 
     protected void RecordUndo(IUndoBatch? batch)
     {
@@ -228,16 +211,15 @@ public abstract class EquippableTool : ToolItem
             UndoManager?.Record(batch);
     }
 
-    // A tool action that mutates several things is still one press to the user, so it is one history
-    // entry. Without a manager the scope is inert.
+    // one press = one history entry even when it changes several things. no-op without an undo manager
     protected UndoBatchScope BeginUndoBatch(Localization.LocaleText description)
     {
         var manager = UndoManager;
         return manager != null ? manager.BeginBatch(description) : default;
     }
 
-    // Every world mutation a tool makes runs through here. The gate throws on a refusal and the throw
-    // would otherwise escape the press handler and take the hand's whole input pass with it.
+    // every tool world write goes through here. the gate throws on refusal and that would escape the press handler
+    // and kill the hand's whole input pass
     protected bool Guarded(Action action)
     {
         try
@@ -258,9 +240,8 @@ public abstract class EquippableTool : ToolItem
     protected Slot? TryDuplicate(Slot source, Slot parent)
         => TryAddChild(parent, () => source.Duplicate(parent, preserveGlobalTransform: true));
 
-    // A refused create can still leave a child attached: Slot.AddSlot sets the parent link BEFORE the
-    // registry add that gets denied, and the caller never sees that slot because the call threw. Sweep
-    // any newcomer back out rather than leaving an empty ghost in somebody's world. -xlinka
+    // refused create can leave a child attached, Slot.AddSlot links the parent BEFORE the denied registry add and the
+    // throw hides the slot from the caller ffs. sweep newcomers out, no empty ghost -xlinka
     private Slot? TryAddChild(Slot parent, Func<Slot?> create)
     {
         int before = parent.ChildCount;
@@ -279,8 +260,6 @@ public abstract class EquippableTool : ToolItem
         return null;
     }
 
-    // A tool has to be findable in a hand at arm's length, so the visuals are all the same size and
-    // the same shape family, and the tint is what tells them apart.
     protected virtual void EnsureVisual()
     {
         if (_visualSlot != null && !_visualSlot.IsRemoved)
@@ -291,8 +270,6 @@ public abstract class EquippableTool : ToolItem
         if (Slot == null)
             return;
 
-        // The machine that made the tool builds its look and the rest receive it, whoever is holding it by the
-        // time it gets to them. Here only what is already there is found, for the state tints.
         if (!IsMintedHere)
         {
             _visualSlot = Slot.FindChild("Visual", recursive: false);
@@ -302,8 +279,8 @@ public abstract class EquippableTool : ToolItem
 
         _visualSlot = Slot.FindChild("Visual", recursive: false) ?? Slot.AddSlot("Visual");
         _visualSlot.LocalPosition.Value = float3.Backward * 0.05f;
-        // The cone's apex runs along +Y, so turn it to point down the tip direction (Backward).
-        // AxisAngle takes DEGREES; this one is radians on purpose.
+        // cone apex is +Y, turn it down the tip direction (Backward)
+        // AxisAngle takes DEGREES, this is AxisAngleRad on purpose
         _visualSlot.LocalRotation.Value = floatQ.AxisAngleRad(float3.Right, -MathF.PI * 0.5f);
         _visualSlot.LocalScale.Value = float3.One;
 
@@ -326,7 +303,6 @@ public abstract class EquippableTool : ToolItem
         BuildVisualExtras(_visualSlot);
     }
 
-    // The one shape per tool that says which tool it is at a glance - a bead, a ring, a pair of cubes.
     protected virtual void BuildVisualExtras(Slot visual)
     {
     }
@@ -337,8 +313,7 @@ public abstract class EquippableTool : ToolItem
             _visualMaterial.TintColor.Value = tint;
     }
 
-    // A small unlit bead on the tip, which is what the tools use to show state (armed, holding a pick,
-    // holding a material) without needing a second material family.
+    // unlit tip bead, tools show state with it (armed, holding a pick, holding a material) without a second material family
     protected Slot? EnsureBead(Slot visual, string name, float3 localPosition, float radius, colorHDR tint)
     {
         var slot = visual.FindChild(name, recursive: false) ?? visual.AddSlot(name);

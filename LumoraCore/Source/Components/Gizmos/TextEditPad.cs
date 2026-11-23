@@ -9,13 +9,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// The pencil beside a text's gizmo. Pointing and pressing it starts typing into the text, pressing it again
-// keeps what was typed. It answers any laser, dev tool or not: the person pressing is the one asked whether
-// they may edit, on their own machine, and the card that opens is theirs alone.
-//
-// A press that lands on the pad while that text is being edited only ends the edit. That press already took
-// the keys off the field on its way down, and acting again on the release would open a fresh edit straight
-// after the old one closed. -xlinka
+// press during an edit only ends it. press-down already took the keys and acting on release would just reopen an edit -xlinka
 [ComponentCategory("Utility/Gizmos")]
 public sealed class TextEditPad : Component, ILaserPointerTarget, ILaserPreferredTarget
 {
@@ -71,7 +65,7 @@ public sealed class TextEditPad : Component, ILaserPointerTarget, ILaserPreferre
             ClearLaserPointer(laser, pointerId);
             return;
         }
-        // Entering with the trigger already held does not press it.
+        // entering with the trigger already held doesn't press it
         bool existed = _pointers.TryGetValue(pointerId, out var previous);
         bool pressedNow = existed && !previous.Pressed && isPressed;
         bool armed = previous.Armed || pressedNow;
@@ -95,7 +89,7 @@ public sealed class TextEditPad : Component, ILaserPointerTarget, ILaserPreferre
         RefreshLook();
     }
 
-    // Opens the edit, or finishes the one already open on this text.
+    // opens the edit, or finishes the one already open on this text
     public void Activate()
     {
         var text = Target;
@@ -123,8 +117,7 @@ public sealed class TextEditPad : Component, ILaserPointerTarget, ILaserPreferre
         var material = Face.Target;
         if (material == null || material.IsDestroyed)
             return;
-        // The plate belongs to whoever put the gizmo up. Anyone else writing its colour would be refused by
-        // the session, and every refusal counts against them.
+        // plate belongs to the gizmo creator. anyone elses writes get refused by the session and count against the writer
         if (Slot.GetComponentInParents<TextGizmo>() is not { } gizmo || !ReferenceEquals(gizmo.Owner.Target, World?.LocalUser))
             return;
         _painted = true;

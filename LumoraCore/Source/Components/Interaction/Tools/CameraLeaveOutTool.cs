@@ -14,19 +14,13 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Points out what your camera should not film. Primary on something leaves it out of the view and the
-// photos of your camera in the world you are in, and it flashes so you see what went; secondary on it, or
-// on any piece of it, puts it back. A press on a person leaves them out whole, body, plate and laser, and
-// one on something they hold takes just that; anything else goes as the object the piece belongs to. The
-// list is the camera's and every machine holds it, but the flash and the notes are drawn on the eyes-only
-// band, so no camera ever films the tool at work. -xlinka
 [ComponentCategory("Interaction/Tools")]
 public sealed class CameraLeaveOutTool : EquippableTool
 {
     private const double FlashSeconds = 0.6;
     private const double NoticeSeconds = 2.5;
     private const float NoticeReach = 0.6f;
-    // A flash is feedback, not a render of the whole thing; a huge object flashes its first parts.
+    // flash is feedback, not a full render, huge objects only flash their first parts
     private const int FlashPartLimit = 128;
 
     private static readonly colorHDR FlashTint = new(0.2f, 0.95f, 1f, 1f);
@@ -58,13 +52,13 @@ public sealed class CameraLeaveOutTool : EquippableTool
 
     public override bool OnPrimaryPress()
     {
-        // A panel's presses are the panel's.
+        // presses on a panel go to the panel
         if (ActiveTool?.Laser?.CurrentPointerTarget != null)
             return false;
         var camera = PhotoCamera.MineIn(World);
         if (camera == null)
         {
-            Notice("you have no camera in this world");
+            Notice(ToolMenuLocale.NoCamera.Resolve());
             return true;
         }
         if (!TryGetAim(out var aim) || Pick(aim.HitSlot, camera) is not { } target)
@@ -75,7 +69,7 @@ public sealed class CameraLeaveOutTool : EquippableTool
         return true;
     }
 
-    // With nothing to put back the press falls through, so the menu still opens on it in VR.
+    // nothing to put back, press falls through so the menu still opens in VR
     public override bool OnSecondaryPress()
     {
         if (ActiveTool?.Laser?.CurrentPointerTarget != null)
@@ -119,8 +113,7 @@ public sealed class CameraLeaveOutTool : EquippableTool
         base.OnDestroy();
     }
 
-    // What a press means. The list is shared, so it walks up past anything only this machine has, and it
-    // never takes the world root or the camera itself.
+    // list is shared, so walk up past local-only slots. never the world root or the camera itself
     private static Slot? Pick(Slot? hit, PhotoCamera camera)
     {
         if (hit == null || hit.IsDestroyed || ReferenceEquals(hit, camera.Slot) || hit.IsDescendantOf(camera.Slot))
@@ -130,7 +123,6 @@ public sealed class CameraLeaveOutTool : EquippableTool
         {
             var grab = current.GetComponent<Grabbable>();
             bool marked = current.GetComponent<ObjectRoot>() != null || grab != null;
-            // On a person only what they hold is a thing of its own; the rest of them is them.
             if (marked && (person == null || grab is { IsGrabbed: true }))
                 return Shared(current);
         }
@@ -145,8 +137,7 @@ public sealed class CameraLeaveOutTool : EquippableTool
     }
 
     // EYES-ONLY MARKS
-    //
-    // One local slot for everything this tool draws: never sent, never saved, never filmed.
+    // one local slot for everything this tool draws, never sent, never saved, never filmed
 
     private Slot? Marks()
     {
@@ -160,8 +151,8 @@ public sealed class CameraLeaveOutTool : EquippableTool
         return _marks;
     }
 
-    // Every mesh under it drawn over in the flash colour, or a box round it when there is no mesh to copy (a
-    // skinned body, a bare collider), following it while it moves and fading out.
+    // every mesh under it redrawn in the flash colour, a box when there's no mesh to copy (skinned body, bare
+    // collider), follows it and fades
     private void Flash(Slot target)
     {
         EndFlash();
@@ -226,7 +217,7 @@ public sealed class CameraLeaveOutTool : EquippableTool
             float behind = strength * 0.4f;
             material.BehindTintColor.Value = new colorHDR(FlashTint.r * behind, FlashTint.g * behind, FlashTint.b * behind, behind);
         }
-        // The marks slot sits at the world origin, so a copy's local pose is its source's world pose.
+        // marks slot sits at the world origin, so a copy's local pose = its source's world pose
         foreach (var (source, copy) in _flash)
         {
             if (source.IsDestroyed || copy.IsDestroyed)
@@ -247,7 +238,7 @@ public sealed class CameraLeaveOutTool : EquippableTool
         _flash.Clear();
     }
 
-    // A short note by the pointer, for this user only.
+    // local-only note by the pointer
     private void Notice(string text)
     {
         LumoraLogger.Log($"Camera Leave-Out Tool: {text}");
@@ -272,7 +263,7 @@ public sealed class CameraLeaveOutTool : EquippableTool
             ? Tip
             : laser.RayOrigin + laser.RayDirection * MathF.Min(laser.CurrentHitSlot != null ? laser.CurrentHitDistance : NoticeReach, NoticeReach);
         _noticeSlot.LocalPosition.Value = at + float3.Up * 0.04f;
-        // It reads along its own +Z, so it turns about up toward the viewer.
+        // text reads along its +Z, so turn it about up toward the viewer
         if (World?.LocalUser?.Root?.HeadPosition is { } eye)
         {
             var toViewer = eye - at;

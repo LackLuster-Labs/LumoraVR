@@ -11,17 +11,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Click two points, read the distance between them.
-//
-// The readout is a LOCAL slot and everything under it is local with it - the measuring is yours, not
-// the room's, and a tape measure that left synced geometry lying around the world would be a
-// vandalism tool with a number on it. Local also means it survives the Social/Event floor: a local
-// element is minted in your own byte, so it is yours to write even where the authored world is
-// frozen. That is the whole reason this tool works in a world where none of the others do. -xlinka
-//
-// The first point is transient aim state on this hand and is deliberately NOT a sync member. The
-// second pair replaces the first: one readout at a time, so the world does not slowly fill with
-// measurements you forgot you made.
+// readout is a local slot minted in the local users byte so its writable under the Social/Event floor
 [ComponentCategory("Interaction/Tools")]
 public sealed class MeterTool : EquippableTool
 {
@@ -54,7 +44,7 @@ public sealed class MeterTool : EquippableTool
         _bead = EnsureBead(visual, "Bead", float3.Up * 0.05f, 0.011f, VisualTint);
     }
 
-    // No EditingBlocked gate: nothing this tool writes is world content.
+    // no EditingBlocked gate, nothing this tool writes is world content
     public override bool OnPrimaryPress()
     {
         if (!TryGetAim(out var aim))
@@ -114,9 +104,8 @@ public sealed class MeterTool : EquippableTool
             _readout.Destroy();
         _readout = null;
 
-        // AddLocalSlot, not AddSlot: this must never be replicated, saved or duplicated. Everything
-        // built under it inherits that - a child of a local slot is allocated local, and so is a
-        // component attached to one.
+        // AddLocalSlot not AddSlot, never replicated, saved or duplicated. children and components of a local slot
+        // are local too
         var readout = root.AddLocalSlot(ReadoutName);
         readout.Persistent.Value = false;
         _readout = readout;
@@ -171,9 +160,8 @@ public sealed class MeterTool : EquippableTool
         slot.GlobalPosition = midpoint + float3.Up * 0.06f;
         FaceViewer(slot);
 
-        // Text with no font renders NOTHING, so the label has to bring its own provider. The dashboard
-        // registers a URL at startup; a headless run or a template that spawns this itself has none,
-        // hence the fallback.
+        // Text with no font renders fuck all so the label brings its own provider
+        // the dash registers a font URL at startup, anything without it (no dash, a template spawning this) uses the fallback
         var font = slot.AttachComponent<FontProvider>();
         font.URL.Value = ImportDialog.ResolveFontUrl(World) ?? new Uri(FallbackFontPath);
 
@@ -188,10 +176,8 @@ public sealed class MeterTool : EquippableTool
         text.OutlineThickness.Value = 1.05f;
     }
 
-    // A TextRenderer's readable face points down its own +Z, so the yaw that turns one toward the
-    // viewer is the angle of the flattened viewer-ward vector: atan2(x, z), because yaw here is
-    // measured off +Z. Not LookRotation - it hands back the INVERSE and the label goes edge-on the
-    // moment the reader is off-axis.
+    // readable face is +Z, yaw = atan2(x, z) of the flattened viewer-ward vector
+    // not LookRotation, that shit returns the INVERSE, label goes edge-on off-axis
     private void FaceViewer(Slot slot)
     {
         var eye = World?.LocalUser?.Root?.HeadPosition;
@@ -211,7 +197,7 @@ public sealed class MeterTool : EquippableTool
 
         page.AddItem(new ContextMenuItem
         {
-            Label = "Clear Measurement",
+            Label = ToolMenuLocale.ClearMeasurement.Resolve(),
             FillColor = ClearFill,
             OnPressed = _ => { if (!IsDestroyed) ClearReadout(); },
         });

@@ -9,32 +9,20 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Touch;
 
-// A pointer beam standing in for a fingertip. Its "tip" is wherever the laser is landing, and it
-// counts as pressing while the laser's primary is held.
-//
-// Keeps touch controls from being a VR-only feature: a desktop user has no fingertip to
-// put through a button, so every touch control that accepts remote touch is reachable with the same
-// laser they use for everything else, with real hold semantics rather than a one-shot click.
-//
-// It deliberately reads the laser's OWN resolved hit rather than casting again. The laser already
-// decides what the pointer may touch this frame - the dash swallows the pointer while it is open,
-// a carried object suppresses presses, a dormant laser touches nothing - and re-casting here would
-// hand the user a second pointer that ignores every one of those rules. -xlinka
-//
-// Runs after the hand tool (order 0), so a beam probe reads the pose and press state the tool pushed
-// into the laser THIS frame instead of last frame's. -xlinka
+// uses the lasers resolved hit, no re-cast since a re-cast ignores the dash, carried object and dormant laser rules
+// runs after the hand tool at order 0 to read this frames pose and press state -xlinka
 [DefaultUpdateOrder(100)]
 [ComponentCategory("Interaction/Touch")]
 public class RemoteProbe : TouchProbe
 {
-    // Found on this slot or above it when left empty.
+    // searched on this slot and up when empty
     public readonly SyncRef<InteractionLaser> Laser;
 
     private InteractionLaser? _laserCache;
     private double _nextLaserSearch;
     private readonly List<InteractionLaser> _laserBuffer = new(2);
 
-    // The hand tool builds its beam lazily, so a probe that starts first has to keep looking.
+    // hand tool builds its beam lazily, a probe that starts first has to keep looking
     private const double LaserSearchInterval = 0.25;
 
     public RemoteProbe()
@@ -48,7 +36,6 @@ public class RemoteProbe : TouchProbe
 
     public override float3 TipDirection => ResolveLaser()?.RayDirection ?? float3.Forward;
 
-    // Resolved through the explicit ref or the hierarchy.
     public InteractionLaser? ActiveLaser => ResolveLaser();
 
     public override void OnStart()
@@ -73,9 +60,8 @@ public class RemoteProbe : TouchProbe
         if (target == null)
             return false;
 
-        // A beam has no depth to give, so it reports its press as a bare on/off: exactly at the
-        // surface while held, exactly one hover margin short while not. Depth-driven controls turn
-        // that into a full stroke themselves rather than trying to read travel out of a ray. -xlinka
+        // beams have no depth, press is at the surface while held, one hover margin short while not
+        // depth driven controls make the full stroke themselves -xlinka
         float penetration = laser.ToolPrimaryPressed ? 0f : -MathF.Max(HoverMargin.Value, 0.001f);
         float3 point = laser.CurrentHitPoint;
         float3 normal = -laser.RayDirection;
@@ -84,10 +70,6 @@ public class RemoteProbe : TouchProbe
         return true;
     }
 
-    // The beam lives under the hand tool's own rig, which is a SIBLING of this probe under the same
-    // controller node, so neither a parent walk nor a self lookup finds it. Sweep the controller
-    // subtree and take the beam on this hand's side. Throttled, because the hand tool builds its rig
-    // lazily and this would otherwise sweep every frame for the first second of the session. -xlinka
     private InteractionLaser? ResolveLaser()
     {
         var explicitLaser = Laser.Target;

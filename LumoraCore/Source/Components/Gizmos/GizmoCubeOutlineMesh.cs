@@ -7,7 +7,6 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// All twelve edges in one surface, shared by the toolbar's cubes.
 [ComponentCategory("Utility/Gizmos")]
 public sealed class GizmoCubeOutlineMesh : ProceduralMesh
 {

@@ -11,23 +11,16 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Where a material goes on what it is put on, for the material tool and anything else that puts one on: which
-// slots are never painted, which renderer a hit means, which surface a point on it is, and each surface's
-// reference set as one undo record. Materials are read and written through a renderer's Materials list BY INDEX:
-// MeshRenderer.Material adds an empty slot-zero entry when the list is empty, so going through it would edit the
-// thing it was only supposed to look at. -xlinka
+// go through Materials BY INDEX, MeshRenderer.Material adds an empty slot-zero entry on an empty list ffs -xlinka
 public static class MaterialSurfaces
 {
     public const int MaxParentWalk = 16;
 
-    // Not an orb (the whole point of one is to keep its material; a shader graph's object is one too), not a tool,
-    // not a protected subtree.
+    // not an orb (they keep their material, shader graph objects count), not a tool, not a protected subtree
     public static bool Paintable(Slot slot)
         => slot.GetComponent<MaterialOrb>() == null && slot.GetComponent<ShaderGraphSource>() == null
             && !ImmutableComponent.IsProtected(slot) && slot.GetComponentInParents<ToolItem>() == null;
 
-    // Up from the hit for the renderer that owns the surface. A hit lands on the child slot a mesh happens to live
-    // on far more often than on the slot somebody authored the renderer on.
     public static Component? FindRenderer(Slot? hitSlot, Func<Slot, bool> paintable)
     {
         var current = hitSlot;
@@ -45,7 +38,7 @@ public static class MaterialSurfaces
         return null;
     }
 
-    // Every renderer at and under an object a material could go on, by the rules a swap keeps to.
+    // every paintable renderer at and under scope, same rules as a swap
     public static List<Component> RenderersUnder(Slot scope, Func<Slot, bool> paintable)
     {
         var found = new List<Component>();
@@ -71,8 +64,7 @@ public static class MaterialSurfaces
         }
     }
 
-    // The before and after are RefIDs, because a reference IS a RefID field, which is exactly what the shared
-    // field record restores.
+    // before/after are RefIDs, a reference IS a RefID field which the shared field record restores
     public static IUndoBatch? AssignAt(AssetRef<MaterialAsset> element, IAssetProvider<MaterialAsset> material)
     {
         if (element == null || element.IsDestroyed)
@@ -86,7 +78,7 @@ public static class MaterialSurfaces
         return new FieldEditUndoBatch(field, before, after, UndoLocale.ApplyMaterial);
     }
 
-    // Puts the material on one surface, or on every surface for -1, handing each change to record.
+    // surface -1 = every surface, each change goes to record
     public static void Apply(Component renderer, int surface, IAssetProvider<MaterialAsset> material, Action<IUndoBatch> record)
     {
         void Add(IUndoBatch? batch)
@@ -100,8 +92,8 @@ public static class MaterialSurfaces
             case MeshRenderer mesh:
                 if (mesh.Materials.Count == 0)
                 {
-                    // A renderer with no surface entries draws nothing at all. Painting it gives it its first one,
-                    // which is a list change, so undo takes the entry back out.
+                    // renderer with no material entries draws nothing. painting adds the first entry, a list change,
+                    // so undo removes it again
                     Add(ListElementUndoBatch.Add(mesh.Materials, out var added));
                     if (added is AssetRef<MaterialAsset> first)
                         Add(AssignAt(first, material));
@@ -115,7 +107,7 @@ public static class MaterialSurfaces
                 break;
 
             case SkinnedMeshRenderer skinned:
-                // A skinned renderer has its single material and the per-surface list over it.
+                // skinned renderer has a single Material plus the per-surface list over it
                 if (surface < 0 || (surface == 0 && skinned.Materials.Count == 0))
                     Add(AssignAt(skinned.Material, material));
                 for (int i = 0; i < skinned.Materials.Count; i++)
@@ -141,10 +133,6 @@ public static class MaterialSurfaces
         _ => null,
     };
 
-    // Which surface a point is on. A laser reports a collider and a point, never a triangle, so on a mesh collider it
-    // is the submesh holding the triangle nearest the point. A renderer with one surface has that one, and anything
-    // else gets every surface: a box or a sphere collider says nothing about where on a multi-material mesh it was
-    // hit.
     public static int SurfaceUnder(Component renderer, Slot hitSlot, float3 point)
     {
         int count = SurfaceCount(renderer);
@@ -184,7 +172,7 @@ public static class MaterialSurfaces
         return best;
     }
 
-    // The closest point on a triangle by its Voronoi regions, squared distance to it.
+    // squared distance to the closest point on a triangle, by Voronoi regions
     private static float DistanceSquaredToTriangle(float3 p, float3 a, float3 b, float3 c)
     {
         var ab = b - a;
@@ -220,9 +208,7 @@ public static class MaterialSurfaces
         return (p - (a + ab * (vb * denominator) + ac * (vc * denominator))).LengthSquared;
     }
 
-    // The object a hit belongs to: the nearest slot marked as an object root, else the top-level slot it sits under.
-    // Slot.ObjectRoot answers the world root when nothing is marked, which would quietly turn one object into the
-    // whole scene.
+    // Slot.ObjectRoot returns the world root when nothing is marked, turns one object into the whole bloody scene
     public static Slot? ObjectOf(Slot hit)
     {
         for (var current = hit; current != null && !current.IsRootSlot; current = current.Parent)
@@ -236,10 +222,6 @@ public static class MaterialSurfaces
         return top.IsRootSlot ? null : top;
     }
 
-    // Every material reference under scope a swap may change: renderers, particles, UI, a sky, a switch, whatever
-    // wears one. Skips orbs, shader graph objects, tools, protected subtrees, people, slots a paint policy closes,
-    // local slots (a change there would stay on one machine) and the given slot. The scope's own ancestry is asked
-    // once; below it each slot only looks at itself, so a scene swap stays one pass over the world.
     public static void CollectReferences(Slot scope, Slot? skip, List<AssetRef<MaterialAsset>> into)
     {
         if (!Paintable(scope) || (skip != null && (ReferenceEquals(scope, skip) || scope.IsDescendantOf(skip))))

@@ -6,12 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// The probe's influence box with a pad on each face, plus a tick at the capture point.
-//
-// Two separate things, drawn separately because they are separate: the box is centred on the slot and
-// is what box projection reprojects against, while OriginOffset only moves where the cubemap is
-// captured FROM. Drawing the box around the offset - which is the obvious mistake - would make every
-// probe with an offset look like its influence had moved when it had not. -xlinka
+// box centred on the slot, box projection reprojects against it. OriginOffset only moves the capture point -xlinka
 [ComponentCategory("Utility/Gizmos")]
 [GizmoForComponent(typeof(ReflectionProbe))]
 public class ReflectionProbeGizmo : ComponentGizmo
@@ -23,7 +18,7 @@ public class ReflectionProbeGizmo : ComponentGizmo
     private ExtentHandle? _zPositive;
     private ExtentHandle? _zNegative;
 
-    // Pale cyan, close to a mirror.
+    // pale cyan, close to a mirror
     protected override color BaseTint => new(0.6f, 0.95f, 0.95f, 0.8f);
 
     protected override void CollectShapeFields(List<IChangeable> fields)

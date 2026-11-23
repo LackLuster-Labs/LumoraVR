@@ -7,22 +7,14 @@ using Lumora.Core.Components.Avatar;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// Marker for the pose a seated user is put into: the seat plane, the up axis, and the direction the
-// occupant ends up facing.
-//
-// A seat has no extent to draw - it is a pose, and getting the pose wrong is the entire failure mode
-// (backwards, sideways, sunk into the mesh). So this draws exactly the pose and nothing else: a small
-// plane at the anchor, an up line, and a forward arrow along -Z, which is where a seated body faces.
-// No pads, because there is no number here - the seat is edited by moving its slot, which the slot
-// gizmo already does. -xlinka
 [ComponentCategory("Utility/Gizmos")]
 [GizmoForComponent(typeof(Seat))]
 public class SeatGizmo : ComponentGizmo
 {
-    // Teal, to read apart from the amber interaction chrome.
+    // teal, apart from the amber interaction chrome
     protected override color BaseTint => new(0.4f, 0.9f, 0.8f, 0.85f);
 
-    // A seat's marker is a fixed size in the seat's own space, so nothing here changes it.
+    // seat marker is a fixed size in the seat's own space, no shape fields
     protected override void CollectShapeFields(List<IChangeable> fields)
     {
     }
@@ -32,7 +24,7 @@ public class SeatGizmo : ComponentGizmo
         if (TargetAs<Seat>() == null)
             return;
 
-        // The plane the occupant's hips land on, in the seat's own XZ.
+        // plane the occupant's hips land on, seat's own XZ
         var a = new float3(-PanHalf, 0f, -PanHalf);
         var b = new float3(PanHalf, 0f, -PanHalf);
         var c = new float3(PanHalf, 0f, PanHalf);
@@ -40,7 +32,6 @@ public class SeatGizmo : ComponentGizmo
         wire.Line(a, b); wire.Line(b, c); wire.Line(c, d); wire.Line(d, a);
         wire.Line(a, c); wire.Line(b, d);
 
-        // Up axis and facing, which is what tells a backwards seat from a right one at a glance.
         wire.Line(float3.Zero, float3.Up * UpLength);
         wire.Arrow(float3.Zero, float3.Backward, FacingLength, FacingLength * 0.25f);
     }

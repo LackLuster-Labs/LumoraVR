@@ -6,13 +6,6 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Components.Touch;
 
-// Contact tags as small numbers. A sender and a receiver meet when they share one; the comparison runs per pair per
-// frame, so each name is turned into an id once and every list of them carries a 64 bit mask for the quick no.
-// Names match exactly, case included.
-//
-// The body's own tags are fixed: a head, a torso, both hands, both feet and four fingers a side, each sending its
-// general name, its side's and, for fingers, which finger. A receiver listening for "Finger" feels any fingertip;
-// one listening for "FingerIndexL" feels only that one. -xlinka
 public static class ContactTags
 {
     private static readonly Dictionary<string, int> Known = new(StringComparer.Ordinal);
@@ -68,7 +61,7 @@ public static class ContactTags
     public static readonly string[] FootLeft = { "Foot", "FootL" };
     public static readonly string[] FootRight = { "Foot", "FootR" };
 
-    // Index, middle, ring, little.
+    // index, middle, ring, little
     public static readonly string[][] FingersLeft = Fingers("L");
     public static readonly string[][] FingersRight = Fingers("R");
 

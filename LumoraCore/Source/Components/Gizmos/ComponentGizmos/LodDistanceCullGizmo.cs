@@ -7,8 +7,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// Single cull ring for a distance cull, drawn the same way the LOD group's are so the two read as the
-// same kind of thing.
 [ComponentCategory("Utility/Gizmos")]
 [GizmoForComponent(typeof(LodDistanceCull))]
 public class LodDistanceCullGizmo : ComponentGizmo
@@ -33,8 +31,8 @@ public class LodDistanceCullGizmo : ComponentGizmo
         if (TargetAs<LodDistanceCull>() is not { } cull)
             return;
 
-        // The component already exposes the scaled numbers, bias included. Re-deriving that rule here
-        // would be a second copy of it that drifts the first time either one is touched.
+        // the component already exposes the scaled numbers, bias included. re-deriving the rule here is a second copy
+        // that drifts the first bloody time either is touched
         float distance = cull.ScaledDistance;
         if (distance <= 0f)
             return;
@@ -42,7 +40,7 @@ public class LodDistanceCullGizmo : ComponentGizmo
         wire.Circle(float3.Zero, float3.Up, distance, RingSegments);
         wire.Line(new float3(distance, 0f, 0f), new float3(distance, RiserHeight, 0f));
 
-        // The fade band, dimmer, so where things START disappearing is visible too.
+        // fade band, dimmer, so where things START disappearing shows too
         float fade = cull.ScaledFade;
         if (fade <= 0f)
             return;
@@ -65,8 +63,7 @@ public class LodDistanceCullGizmo : ComponentGizmo
         if (TargetAs<LodDistanceCull>() is not { } cull)
             return;
 
-        // Ratio between the authored number and the drawn one, read back off the component so the pad
-        // moves at the same rate the ring does whatever the scale rule turns out to be.
+        // authored-to-drawn ratio read back off the component so the pad moves at the ring's rate whatever the scale rule is
         float authored = MathF.Max(0f, cull.MaxDistance.Value);
         float scale = authored > 1e-4f ? cull.ScaledDistance / authored : 1f;
         _distance!.DistancePerUnit.Value = MathF.Max(scale, 1e-4f);

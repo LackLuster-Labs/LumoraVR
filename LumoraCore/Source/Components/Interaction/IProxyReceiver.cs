@@ -5,8 +5,7 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Components.Interaction;
 
-// A UI element that can consume a held reference card: releasing the grip over a reference field
-// offers everything in the hand, and the field assigns the first compatible reference.
+// Releasing grip offers held objects in order; the first compatible reference is accepted.
 public interface IProxyReceiver
 {
     // true when one was consumed

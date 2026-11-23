@@ -8,8 +8,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// A mode button consumes clicks rather than starting a transform drag. Its pick box shares the
-// visual's transform, so distance scaling and rotated selections cannot separate the two.
+// Clicks change mode without starting a drag. Pick bounds share the visual transform.
 [ComponentCategory("Utility/Gizmos")]
 public sealed class GizmoModeButton : Component, ILaserPointerTarget, ILaserPreferredTarget
 {
@@ -25,7 +24,7 @@ public sealed class GizmoModeButton : Component, ILaserPointerTarget, ILaserPref
     public bool IsSelected => Gizmo.Target is { IsDestroyed: false } gizmo
         && (Mode.Value == 3 ? gizmo.IsLocalSpace.Value : gizmo.ActiveMode.Value == Mode.Value);
     public bool IsHovered => _pointers.Count != 0;
-    private bool CanUse => Enabled.Value && Slot.IsActive && Gizmo.Target is { IsDestroyed: false } gizmo
+    private bool CanUse => Enabled.Value && Slot.IsActive && Gizmo.Target is { IsDestroyed: false, IsMine: true } gizmo
         && gizmo.Active.Value && !gizmo.IsFolded.Value && !gizmo.IsInteracting
         && gizmo.TargetSlot is { IsDestroyed: false };
 
@@ -66,7 +65,7 @@ public sealed class GizmoModeButton : Component, ILaserPointerTarget, ILaserPref
             ClearLaserPointer(laser, pointerId);
             return;
         }
-        // Entering while a trigger is already held must not click a row of buttons.
+        // entering with a trigger already held must not click a row of buttons
         bool existed = _pointers.TryGetValue(pointerId, out var previous);
         bool armed = previous.Armed || (existed && !previous.Pressed && isPressed);
         if (previous.Pressed && !isPressed && armed)
@@ -92,7 +91,7 @@ public sealed class GizmoModeButton : Component, ILaserPointerTarget, ILaserPref
         if (Mode.Value == 3)
             gizmo.ToggleSpace();
         else if (Mode.Value is >= 0 and <= 2)
-            // Re-clicking a selected mode is harmless; the legacy double-tap reset is not a button action.
+            // re-clicking a selected mode is harmless, the double-tap reset isnt a button action
             gizmo.ActiveMode.Value = Mode.Value;
     }
 

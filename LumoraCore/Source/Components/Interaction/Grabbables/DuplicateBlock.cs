@@ -3,9 +3,7 @@
 
 namespace Lumora.Core.Components.Interaction;
 
-// Keeps the held-object menu's Duplicate away from the object it sits on and everything under it, for the one
-// of a kind: a key, a cartridge a machine plays, a piece a game counts. The ordinary route only, as with
-// DestroyBlock. -xlinka
+// Blocks ordinary held-menu duplication in this subtree, not other edit paths.
 [ComponentCategory("Interaction/Grabbables")]
 [SingleInstancePerSlot]
 public sealed class DuplicateBlock : Component

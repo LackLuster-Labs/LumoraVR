@@ -5,22 +5,15 @@ using Lumora.Core.Components.Avatar;
 
 namespace Lumora.Core.Components.Touch;
 
-// Slap the seat to sit in it. Slap it again to get up.
-//
-// A touch control that happens to drive a seat, so it inherits the whole probe path: a fingertip works
-// it in VR, the beam works it on desktop, and the same accept flags and user filter apply. The seating
-// itself is not reimplemented here - the press forwards straight to the seat, which stays the one and
-// only place the transform bookkeeping lives. -xlinka
 [ComponentCategory("Interaction/Touch")]
 public class SeatTouchTrigger : TouchControl, ISeatTrigger
 {
-    // Falls back to a seat on this slot.
+    // falls back to a seat on this slot
     public readonly SyncRef<Seat> TargetSeat;
 
-    // Allow a touch to seat the toucher.
     public readonly Sync<bool> AllowSit;
 
-    // Allow a touch to stand the toucher back up.
+    // touch stands a seated user back up
     public readonly Sync<bool> AllowRelease;
 
     public readonly Sync<bool> IsHovering;
@@ -32,7 +25,7 @@ public class SeatTouchTrigger : TouchControl, ISeatTrigger
         AllowRelease = new Sync<bool>(this, true);
         IsHovering = new Sync<bool>(this, false);
 
-        // Sitting is a heavier commitment than pressing a button, so it gets the heavier pulse.
+        // sitting gets the heavier pulse, bigger commitment than a button press
         ContactHaptics.Value = TouchHaptics.Strong;
     }
 
@@ -48,9 +41,8 @@ public class SeatTouchTrigger : TouchControl, ISeatTrigger
         }
     }
 
-    // Seating moves the TOUCHER's own rig and Seat.TrySit refuses any user but the caller's own, so
-    // this one reaction has to stay on the peer that touched. Nothing it writes belongs to the world -
-    // the rig it reparents is the toucher's - so there is nothing here for the authority to arbitrate.
+    // Seat.TrySit refuses any user but the caller's, so this runs on the toucher's peer
+    // only writes the toucher's rig, nothing for the authority to arbitrate
     public override bool RunsOnToucher => true;
 
     protected override string? PointerLabel
@@ -60,7 +52,7 @@ public class SeatTouchTrigger : TouchControl, ISeatTrigger
             var seat = Seat;
             if (seat == null)
                 return base.PointerLabel;
-            return seat.IsLocalUserSeated ? "Stand up" : "Sit";
+            return (seat.IsLocalUserSeated ? TouchLocale.StandUp : AvatarLocale.Sit).Resolve();
         }
     }
 
@@ -76,8 +68,7 @@ public class SeatTouchTrigger : TouchControl, ISeatTrigger
             IsHovering.Value = false;
         }
 
-        // Only the leading edge. A hand resting against the seat back would otherwise sit and stand
-        // once per frame for as long as it stays there. -xlinka
+        // leading edge only, a hand resting on the seat back would sit and stand every frame -xlinka
         if (contact.Contact != TouchPhase.Begin)
             return;
 
@@ -93,7 +84,6 @@ public class SeatTouchTrigger : TouchControl, ISeatTrigger
             return;
         }
 
-        // Somebody else is in it. Touching does nothing rather than turfing them out.
         if (seat.IsOccupied)
             return;
 

@@ -1,0 +1,397 @@
+﻿// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+
+using Lumora.Core.Assets;
+using Lumora.Core.Components.Gizmos;
+using Lumora.Core.Components.Meshes;
+using Lumora.Core.Math;
+using LumoraLogger = Lumora.Core.Logging.Logger;
+
+namespace Lumora.Core.Components.Interaction;
+
+[ComponentCategory("Interaction/Tools")]
+public sealed class DevToolItem : ToolItem, ILaserHitClassifier
+{
+    public enum SelectionMode
+    {
+        Single,
+        Multi
+    }
+
+    // marks developer content, the tag doesn't grant priority through other objects
+    private const string DeveloperTag = "Developer";
+
+    public readonly Sync<SelectionMode> Selection = new();
+    public readonly SyncRef<Slot> SelectedSlot = new();
+    public readonly SyncRef<Slot> CurrentGizmoSlot = new();
+
+    private TransformHandle? _activeHandle;
+    internal bool IsDraggingGizmo => _activeHandle is { IsDestroyed: false, IsDragging: true };
+    private Slot? _visualSlot;
+    private OverlayFresnelMaterial? _visualMaterial;
+
+    public override Slot? HeldVisual => _visualSlot;
+
+    public override bool UsesLaser => true;
+
+    public override bool UsesSecondary => Engine.Current?.InputInterface?.IsVRActive != true;
+
+    protected override float3 DefaultLocalTip => float3.Backward * 0.075f;
+
+    public override void OnInit()
+    {
+        base.OnInit();
+        Selection.Value = SelectionMode.Single;
+        EquipName.Value = "Dev Tool";
+    }
+
+    public override void OnStart()
+    {
+        base.OnStart();
+        // only the creator builds the visual and menu source. a peer can start this before those children arrive
+        // and building them there adds another replicated source per participant
+        if (!IsMintedHere)
+            return;
+        // Developer tag so it's identifiable and kept out of social spaces
+        if (Slot != null && string.IsNullOrEmpty(Slot.Tag.Value))
+            Slot.Tag.Value = DeveloperTag;
+        EnsureVisual();
+
+        // the menu source checks equip state and the summoning hand
+        // held and cached tools also live under the user hierarchy and must not add their own menu entries
+        if (Slot != null)
+        {
+            var menuSource = Slot.GetComponent<GizmoModeMenuSource>() ?? Slot.AttachComponent<GizmoModeMenuSource>();
+            menuSource.Tool.Target = this;
+            if (menuSource.Priority.Value != GizmoModeMenuSource.RingPriority)
+                menuSource.Priority.Value = GizmoModeMenuSource.RingPriority;
+        }
+    }
+
+    // editing is off in Social/Event worlds. UX gate only so no dead gizmos, the host-side permission floor denies
+    // the edits anyway
+    private bool EditingDisabled => World != null && !World.AllowsWorldEditing;
+
+    // same ToolUse gate as the build tools, no right means no equip and no press once in hand
+    public override bool AllowsEquip(User? user)
+        => World?.DataModelPermissions?.AllowsDomain(user, DataModelPermissionDomain.ToolUse) != false && OnRoleList(user);
+
+    internal bool IsEquippedInHand(HandTool hand)
+        => !IsDestroyed && Enabled.Value && Slot.IsActive && !EditingDisabled
+           && hand is { IsDestroyed: false, IsUnderLocalUser: true }
+           && ReferenceEquals(ActiveTool, hand) && ReferenceEquals(hand.ActiveToolItem.Target, this)
+           && AllowsEquip(World?.LocalUser);
+
+    internal static bool CanManipulateGizmos(InteractionLaser? laser)
+    {
+        if (laser == null || laser.IsDestroyed)
+            return false;
+        var hand = laser.Slot.GetComponentInParent<HandTool>(includeSelf: true);
+        return hand != null && ReferenceEquals(hand.Laser, laser)
+            && hand.ActiveToolItem.Target is DevToolItem tool && tool.IsEquippedInHand(hand);
+    }
+
+    // only gizmo controls take priority through geometry, the Developer tag also covers tools and panels
+    // which must obey occlusion or tools behind an inspector steal its fucking clicks
+    public LaserHitClass ClassifyLaserHit(InteractionLaser laser, Slot hitSlot, IInteractionTarget target)
+    {
+        if (!CanManipulateGizmos(laser) || hitSlot == null || hitSlot.IsDestroyed)
+            return LaserHitClass.Allow;
+        Slot? annotated;
+        if (target is TransformHandle handle)
+            annotated = handle.TargetSlot.Target;
+        else if (hitSlot.GetComponentInParents<SlotGizmo>() is { } slotGizmo)
+            annotated = slotGizmo.TargetSlot;
+        else if (hitSlot.GetComponentInParents<ComponentGizmo>() is { } componentGizmo)
+            annotated = componentGizmo.TargetComponent?.Slot;
+        else
+            return LaserHitClass.Allow;
+        // a rig on another user is view only, it doesn't reach through what's in front of it
+        return GizmoHelper.InAnotherPerson(annotated) ? LaserHitClass.Allow : LaserHitClass.Prefer;
+    }
+
+    public override bool OnPrimaryPress()
+    {
+        if (EditingDisabled)
+        {
+            return false;
+        }
+
+        var laser = ActiveTool?.Laser;
+        var hitSlot = laser?.CurrentHitSlot;
+        if (laser == null || hitSlot == null)
+        {
+            return false;
+        }
+
+        // handles, arrows/rings/cubes, take the tools primary. press starts a ray-driven drag on the handle which
+        // updates itself from the laser every frame -xlinka
+        var handle = hitSlot.GetComponentInParents<TransformHandle>();
+        if (handle != null)
+        {
+            if (handle.BeginToolDrag(laser))
+            {
+                _activeHandle = handle;
+                return true;
+            }
+            LumoraLogger.Debug($"DevToolItem: handle '{handle.Slot?.SlotName.Value}' refused the drag (dragging={handle.IsDragging}, target={(handle.TargetSlot.Target == null ? "null" : handle.TargetSlot.Target.IsDestroyed ? "destroyed" : "ok")})");
+        }
+
+        return false;
+    }
+
+    public override bool OnPrimaryHold()
+    {
+        if (_activeHandle != null)
+        {
+            // the handle reads its laser in OnUpdate, holding only keeps the claim alive
+            if (_activeHandle.IsDragging && !_activeHandle.IsDestroyed)
+            {
+                return true;
+            }
+            _activeHandle = null;
+        }
+
+        return false;
+    }
+
+    public override bool OnPrimaryRelease()
+    {
+        if (_activeHandle != null)
+        {
+            _activeHandle.EndToolDrag();
+            _activeHandle = null;
+            return true;
+        }
+
+        return false;
+    }
+
+    public override bool OnSecondaryPress() => SelectTarget();
+
+    public bool SelectTarget()
+    {
+        if (ActiveTool is not HandTool hand || !IsEquippedInHand(hand))
+        {
+            return false;
+        }
+
+        DropStaleSelection();
+
+        var laser = ActiveTool?.Laser;
+        var target = ResolveSelectableSlot(DevToolPick.Pick(laser, Engine.Current?.InputInterface?.IsVRActive == true));
+        if (target == null)
+        {
+            return false;
+        }
+
+        if (Selection.Value == SelectionMode.Single && SelectedSlot.Target != null && !ReferenceEquals(SelectedSlot.Target, target))
+        {
+            GizmoHelper.DestroyGizmo(SelectedSlot.Target);
+        }
+
+        var gizmo = GizmoHelper.ToggleGizmo(target);
+        SelectedSlot.Target = gizmo == null ? null! : target!;
+        CurrentGizmoSlot.Target = (gizmo as Component)?.Slot!;
+        if (gizmo != null && GizmoHelper.InAnotherPerson(target)
+            && Networking.Session.SessionEditConsent.PersonOf(target, World?.LocalUser) is { } person)
+            Lumora.Core.Components.UI.EditConsentNotices.Refused(World, person);
+        return true;
+    }
+
+    // called whenever the gizmo behind it went away, so the tool never holds a selection with nothing
+    // on screen to back it
+    public void ClearSelection()
+    {
+        SelectedSlot.Target = null!;
+        CurrentGizmoSlot.Target = null!;
+    }
+
+    public void DeselectAll()
+    {
+        GizmoHelper.DeselectAll(World);
+        ClearSelection();
+    }
+
+    public static bool CanSelectParent(SlotGizmo? gizmo)
+        => gizmo is { IsDestroyed: false } && gizmo.TargetSlot?.Parent is { IsDestroyed: false } parent
+           && !RefusesParent(parent);
+
+    public bool SelectParent(SlotGizmo? gizmo)
+    {
+        if (!CanSelectParent(gizmo))
+        {
+            return false;
+        }
+
+        var child = gizmo!.TargetSlot;
+        var parent = child.Parent;
+        bool ours = ReferenceEquals(SelectedSlot.Target, child);
+        gizmo.OpenParent();
+        if (!ReferenceEquals(gizmo.TargetSlot, parent))
+        {
+            return false;
+        }
+
+        if (ours)
+        {
+            SelectedSlot.Target = parent;
+            CurrentGizmoSlot.Target = gizmo.Slot;
+        }
+        return true;
+    }
+
+    // RefusesSelection without the notice, for deciding whether to offer the step at all
+    private static bool RefusesParent(Slot parent)
+        => parent.IsRootSlot || parent.IsLocalElement || ImmutableComponent.IsProtected(parent)
+           || Security.ItemSeals.JudgeInside(parent, Security.ItemSeals.ActingAccount(parent.World), Security.SealRule.Inspect,
+               out _, out _) != Security.SealVerdict.Allowed;
+
+    // CurrentGizmoSlot isnt the test, a dismissed rig keeps its slot so the next selection can reuse it
+    private void DropStaleSelection()
+    {
+        var selected = SelectedSlot.Target;
+        if (selected == null)
+            return;
+        if (selected.IsDestroyed || !GizmoHelper.HasGizmo(selected))
+            ClearSelection();
+    }
+
+    public override void OnDequipped()
+    {
+        _activeHandle?.EndToolDrag();
+        _activeHandle = null;
+    }
+
+    private Slot? ResolveSelectableSlot(Slot? hitSlot)
+    {
+        if (hitSlot == null || hitSlot.IsRootSlot)
+        {
+            return null;
+        }
+
+        var slotGizmo = hitSlot.GetComponentInParents<SlotGizmo>();
+        if (slotGizmo?.TargetSlot != null)
+        {
+            return slotGizmo.TargetSlot;
+        }
+
+        // component gizmo chrome maps to the object it annotates, selecting a colliders wireframe picks the colliders
+        // slot not the gizmos
+        var componentGizmo = hitSlot.GetComponentInParents<ComponentGizmo>();
+        if (componentGizmo?.TargetComponent?.Slot is { IsDestroyed: false } annotated)
+        {
+            return annotated;
+        }
+
+        if (IsInActiveToolHierarchy(hitSlot))
+        {
+            return null;
+        }
+
+        if (ImmutableComponent.IsProtected(hitSlot))
+        {
+            return null;
+        }
+
+        if (ObjectBoundary.IsBodyHitbox(hitSlot) && hitSlot.Parent is { IsRootSlot: false } bone)
+        {
+            hitSlot = bone;
+        }
+
+        // a card, cursor or any other local visual maps to the replicated object it belongs to
+        var target = GizmoHelper.ReplicatedOwner(hitSlot);
+        // a panel selects whole, dragging its canvas alone slides it off the backing
+        target = target?.GetComponentInParents<Lumora.Core.Components.UI.PanelShell>()?.Slot ?? target;
+        return target == null || RefusesSelection(target) ? null : target;
+    }
+
+    private static bool RefusesSelection(Slot target)
+        => target.IsRootSlot || target.IsLocalElement || ImmutableComponent.IsProtected(target)
+           || Security.ItemSeals.RefusesHere(target, Security.SealRule.Inspect, inside: true);
+
+    // the tool's selection while its gizmo exists. a user root never counts, body parts go through the same gate as any edit
+    public Slot? DestroyableSelection
+    {
+        get
+        {
+            DropStaleSelection();
+            var selected = SelectedSlot.Target;
+            return selected is { IsDestroyed: false } && !RefusesSelection(selected) && selected.GetComponent<UserRoot>() == null
+                ? selected
+                : null;
+        }
+    }
+
+    // the slot it was asked for, never whatever is selected by the time the confirm is pressed. assets other things
+    // still use stay, one undo brings it back -xlinka
+    public bool DestroySelected(Slot? slot)
+    {
+        if (slot == null || slot.IsDestroyed || RefusesSelection(slot) || slot.GetComponent<UserRoot>() != null || EditingDisabled)
+            return false;
+        bool ours = ReferenceEquals(SelectedSlot.Target, slot);
+        GizmoHelper.DestroyGizmo(slot);
+        bool held = ObjectAssetHolders.HolderAround(slot) != null;
+        var manager = UndoManager.ForLocalUser(World);
+        var batch = manager != null ? PreserveAssetsUndoBatch.Perform(slot) : null;
+        if (batch != null)
+            manager!.Record(batch);
+        else
+            slot.DestroyPreservingAssets();
+        if (held)
+            ObjectAssetHolders.SayStillUsed(slot);
+        if (ours)
+            ClearSelection();
+        return true;
+    }
+
+    private bool IsInActiveToolHierarchy(Slot slot)
+    {
+        var toolSlot = ActiveTool?.Slot;
+        var current = slot;
+        while (current != null)
+        {
+            if (ReferenceEquals(current, toolSlot) || ReferenceEquals(current, Slot))
+            {
+                return true;
+            }
+
+            current = current.Parent;
+        }
+
+        return false;
+    }
+
+    private void EnsureVisual()
+    {
+        if (_visualSlot != null && !_visualSlot.IsRemoved)
+        {
+            return;
+        }
+
+        _visualSlot = Slot.FindChild("Visual", recursive: false) ?? Slot.AddSlot("Visual");
+        _visualSlot.LocalPosition.Value = float3.Backward * 0.05f;
+        // cone apex points +Y, rotate it down the tools tip direction which is Backward. AxisAngle is RADIANS
+        _visualSlot.LocalRotation.Value = floatQ.AxisAngle(float3.Right, -System.MathF.PI * 0.5f);
+        _visualSlot.LocalScale.Value = float3.One;
+
+        // overlay fresnel cos a plain unlit alpha cone gets covered by the hand -xlinka
+        var cone = _visualSlot.GetComponent<ConeMesh>() ?? _visualSlot.AttachComponent<ConeMesh>();
+        cone.RadiusBase.Value = 0.015f;
+        cone.RadiusTop.Value = 0.0025f;
+        cone.Height.Value = 0.05f;
+        cone.Segments.Value = 16;
+
+        _visualMaterial = _visualSlot.GetComponent<OverlayFresnelMaterial>() ?? _visualSlot.AttachComponent<OverlayFresnelMaterial>();
+        _visualMaterial.Exponent.Value = 1f;
+        _visualMaterial.FrontNearColor.Value = new colorHDR(0f, 0f, 0f, 1f);
+        _visualMaterial.FrontFarColor.Value = new colorHDR(1f, 0f, 0f, 1f);
+        _visualMaterial.BehindNearColor.Value = new colorHDR(0f, 0f, 0f, 0.25f);
+        _visualMaterial.BehindFarColor.Value = new colorHDR(0.8f, 0f, 0f, 0.25f);
+
+        var renderer = _visualSlot.GetComponent<MeshRenderer>() ?? _visualSlot.AttachComponent<MeshRenderer>();
+        renderer.Mesh.Target = cone;
+        renderer.Material.Target = _visualMaterial;
+        renderer.ShadowCastMode.Value = ShadowCastMode.Off;
+    }
+}

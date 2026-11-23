@@ -8,8 +8,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// Viewer-facing editing controls. Built in a local slot on each peer: hover and viewer-distance
-// sizing are local, while the selected mode remains the gizmo's existing shared field.
+// Local to the rig owner; selected mode lives on the owner-controlled rig.
 [ComponentCategory("Utility/Gizmos")]
 public sealed class GizmoModeToolbar : Component
 {

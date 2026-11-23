@@ -8,27 +8,17 @@ using Lumora.Core.Components.Touch;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// The button's travel: a line from the rest position along the press axis, ticked at the two
-// thresholds, with a pad on the bottomed-out end that drags Depth.
-//
-// Both PressAxis and RestOffset are authored in the MOVING slot's parent space, not the button's own,
-// so this gizmo follows that parent instead of the component's slot. Drawing it in the button's space
-// would come out rotated by whatever local rotation the button carries, which for a button on a
-// curved panel is most of them.
-//
-// The two thresholds are drawn because they are the part nobody can see: a button that fires early or
-// refuses to release is almost always a threshold pair sitting too close together, and there is no
-// other way to look at that. -xlinka
+// PressAxis and RestOffset are in the moving slots parent space not the buttons, so follow that parent -xlinka
 [ComponentCategory("Utility/Gizmos")]
 [GizmoForComponent(typeof(PlungerButton))]
 public class PlungerButtonGizmo : ComponentGizmo
 {
     private ExtentHandle? _depth;
 
-    // Amber, the same family as the other interaction chrome.
+    // amber, same family as the other interaction chrome
     protected override color BaseTint => new(1f, 0.75f, 0.3f, 0.85f);
 
-    // Travel is authored against the moving slot's parent.
+    // travel is authored against the moving slot's parent
     protected override Slot? FollowSlot
     {
         get
@@ -39,7 +29,7 @@ public class PlungerButtonGizmo : ComponentGizmo
         }
     }
 
-    // The moving slot can be repointed, which moves the whole drawing into a different parent.
+    // the moving slot can be repointed, which moves the whole drawing to a different parent
     protected override bool ShapeFieldsVary => true;
 
     protected override void CollectShapeFields(List<IChangeable> fields)
@@ -68,7 +58,7 @@ public class PlungerButtonGizmo : ComponentGizmo
         wire.Cross(rest, MarkerSize);
         wire.Cross(bottom, MarkerSize);
 
-        // Threshold ticks across the travel, so the gap between press and release is a visible width.
+        // threshold ticks across the travel so the press/release gap shows as a width
         wire.Tint = new color(0.4f, 1f, 0.5f, 0.8f);
         Tick(wire, rest + axis * (depth * Fraction(button.PressThreshold.Value)), axis);
         wire.Tint = new color(1f, 0.45f, 0.4f, 0.8f);
@@ -94,7 +84,7 @@ public class PlungerButtonGizmo : ComponentGizmo
         PlaceHandle(_depth, button.RestOffset.Value + axis * MathF.Max(0f, button.Depth.Value));
     }
 
-    // A zero axis would make the travel a point; the button itself falls back the same way.
+    // zero axis would make the travel a point, the button falls back the same way
     private static float3 Axis(PlungerButton button)
     {
         var axis = button.PressAxis.Value;
@@ -105,7 +95,7 @@ public class PlungerButtonGizmo : ComponentGizmo
 
     private static void Tick(GizmoWireBuilder wire, in float3 point, in float3 axis)
     {
-        // Two short bars across the travel line, in whichever pair of directions is not the axis.
+        // two short bars across the travel line, in the two directions that aren't the axis
         var helper = MathF.Abs(axis.y) < 0.9f ? float3.Up : float3.Right;
         var u = float3.Cross(helper, axis).Normalized * TickSize;
         var v = float3.Cross(axis, u.Normalized) * TickSize;

@@ -6,23 +6,12 @@ using Lumora.Core.Components.Touch;
 using Lumora.Core.Input;
 using Lumora.Core.Math;
 using Lumora.Warden;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Something that turns in place when grabbed: a door on its hinge, a crank, a dial. The hand never takes it;
-// the slot turns about Axis (in its parent's space) to follow the hand, by where the hand is around the axis,
-// or by how the hand itself turns when it grabbed close to the axis. MaxTwist and MaxSwing hold the turn
-// within that many degrees of the slot's rest, the parent's own frame; a MaxSwing of zero is a pure hinge.
-//
-// SnapStep rounds each of the turn's three angles to whole steps, and SnapRotations pull it onto a pose
-// within that pose's reach (SnapRanges, else SnapRange); a later pose in reach wins over an earlier one.
-// With SnapOnRelease that happens only on letting go, over SnapTime seconds, which is how a tap springs back.
-//
-// The turning runs on the machine of whoever holds it and the rotation replicates, as a carried object's
-// pose does; the gate lets the holder write this slot's rotation and nothing else of it. The spring back
-// after letting go runs on every machine at once from the same released rotation, so everyone sees it
-// glide, and the authority writes where it lands: the hand is gone by then, and with it the holder's right
-// to write. Nothing runs while nobody holds it and nothing is settling. -xlinka
+// turn runs on the holders machine and replicates, the gate lets the holder write this slots rotation only
+// spring back runs on every machine from the released rotation, authority writes the landing, no holder left -xlinka
 [ComponentCategory("Interaction/Grabbables")]
 [SingleInstancePerSlot]
 public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHolderSurface
@@ -33,30 +22,42 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     public readonly Sync<int> GrabPriority;
     public readonly Sync<bool> DropOnDisable;
 
-    // Only grabbable in a world that allows editing.
     public readonly Sync<bool> EditModeOnly;
     public readonly Sync<GrabUserFilter> UserFilter;
 
     public readonly Sync<float3> Axis;
     public readonly Sync<float3> TwistReference;
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> MaxTwist;
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> MaxSwing;
 
-    // Degrees off the axis beyond which the hand's place around the axis turns it, rather than the hand's turn.
+    // degrees off the axis past which the hand's position around the axis turns it, not the hand's rotation
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> FollowPointAngle;
 
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> SnapStep;
     public readonly SyncFieldList<floatQ> SnapRotations;
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> SnapRange;
 
-    // Per pose in SnapRotations, in degrees; a pose past the end of this list uses SnapRange.
+    // per pose in SnapRotations, degrees. poses past the end of this list use SnapRange
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly SyncFieldList<float> SnapRanges;
     public readonly Sync<bool> SnapOnRelease;
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> SnapTime;
 
-    // A tick on the holding hand every HapticStep degrees of turn.
+    // haptic tick on the holding hand every HapticStep degrees
     public readonly Sync<TouchHaptics> TurnHaptics;
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> HapticStep;
+
+    // 0 at -MaxTwist to 1 at +MaxTwist so a knob can be read. the holder writes it as it turns, the host whenever it
+    // gets turned some other way
+    [Range(0f, 1f, "0.00")]
+    public readonly Sync<float> Value;
 
     public readonly SyncRef<Grabber> GrabberRef;
 
@@ -95,6 +96,7 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         SnapTime = new Sync<float>(this, 0f);
         TurnHaptics = new Sync<TouchHaptics>(this, TouchHaptics.None);
         HapticStep = new Sync<float>(this, 1f);
+        Value = new Sync<float>(this, 0.5f);
         GrabberRef = new SyncRef<Grabber>(this);
     }
 
@@ -107,7 +109,7 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     public bool CanBeStolen => AllowSteal.Value;
     public int InteractionTargetPriority => 0;
 
-    // True while the spring back is playing on this machine.
+    // true while the spring back plays on this machine
     public bool IsSettling => _settling;
 
     public event Action<IGrabbable>? OnLocalGrabbed;
@@ -121,9 +123,11 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     RefID IGrabHolderSurface.GrabHolderRefId => GrabberRef.ReferenceID;
 
     GrabWriteKind IPermissionGrabSurface.ClassifyGrabWrite(IPermissionTarget? member)
-        => ReferenceEquals(member, GrabberRef) ? GrabWriteKind.HolderRef : GrabWriteKind.None;
+        => ReferenceEquals(member, GrabberRef) ? GrabWriteKind.HolderRef
+            : ReferenceEquals(member, Value) ? GrabWriteKind.GrabState
+            : GrabWriteKind.None;
 
-    // Turning moves the rotation alone. Its place and parent stay the owner's.
+    // turning writes rotation only, position and parent stay the owner's
     bool ISlotGrabSurface.MovesSlotMember(Slot slot, IPermissionTarget member)
         => ReferenceEquals(slot, Slot) && ReferenceEquals(member, slot.LocalRotation);
 
@@ -152,7 +156,7 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
             return false;
         if (!PassesUserGates(grabber.OwningUser ?? World?.LocalUser))
             return false;
-        // The host's own turn is judged here in a Social or Event world, as Grabbable judges its grab.
+        // Social or Event world, the hosts own turn gets checked here same as Grabbable checks its grab
         if (World is { IsAuthority: true } world && world.DataModelPermissions?.SocialLock == true
             && grabber.OwningUser is { } owner && ReferenceEquals(owner, world.LocalUser) && !GrabberRef.IsWriteAllowed())
             return false;
@@ -187,10 +191,13 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     {
         if (!ReferenceEquals(GrabberRef.Target, grabber))
             return;
-        // Landing at once is the holder's last write, in the same batch as letting go. A timed landing
-        // happens after the hand is gone, so OnHolderChanged starts it everywhere instead.
+        // instant landing is the holder's last write, same batch as the release
+        // a timed landing runs after the hand is gone, so OnHolderChanged starts it on every machine
         if (_hold is { IsDestroyed: false } hold && SettlesOnRelease && SnapTime.Value <= 0f && Slot != null)
+        {
             Slot.LocalRotation.Value = Snapped(Turned(hold));
+            SayValue(Slot.LocalRotation.Value);
+        }
         using (World?.DataModelPermissions?.EnterSystemBypass())
             GrabberRef.Target = null!;
         _lastKnownHolder = null;
@@ -217,9 +224,8 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
 
     private bool SettlesOnRelease => SnapOnRelease.Value && (SnapStep.Value > 0f || SnapRotations.Count > 0);
 
-    // Every machine hears the hand let go. One update later the last rotation the holder wrote has landed
-    // beside the release, and the spring back starts from it. A hand that took it again meanwhile, here or
-    // anywhere, wins.
+    // release fires on every machine. one update later the holder's last rotation has landed, spring back starts
+    // from it. a re-grab in between, on any machine, wins
     private void OnHolderChanged(SyncRef<Grabber> reference)
     {
         if (reference.IsInInitPhase)
@@ -258,21 +264,38 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
             StepSettle(slot, delta);
             return;
         }
-        // Only the holder's own machine has the hand to follow.
+        // only the holder's machine has the hand to follow
         if (_hold is not { IsDestroyed: false } hold || GrabberRef.Target == null || slot.LocalRotation.IsDriven)
+        {
+            // nobody turns it here, the host keeps Value on the turn when something else turned it
+            if (World?.IsAuthority == true && !IsGrabbed && !_settling && slot.Parent != null && !slot.LocalRotation.Value.Equals(_said))
+                SayValue(slot.LocalRotation.Value);
             return;
+        }
         var rotation = Turned(hold);
         if (!SnapOnRelease.Value)
             rotation = Snapped(rotation);
         if (!rotation.Equals(slot.LocalRotation.Value))
         {
             slot.LocalRotation.Value = rotation;
+            SayValue(rotation);
             Tick(rotation);
         }
     }
 
-    // Eases out: quick off the mark, slowing into the pose. The frames in between are local to each
-    // machine and only the authority's landing replicates, so nobody floods the session with a glide.
+    private floatQ _said = new(float.NaN, float.NaN, float.NaN, float.NaN);
+
+    private void SayValue(in floatQ rotation)
+    {
+        _said = rotation;
+        if (Value.IsDriven)
+            return;
+        float range = System.Math.Clamp(MaxTwist.Value, 0f, 180f) * (MathF.PI / 180f);
+        float value = range > 1e-5f ? System.Math.Clamp((TwistAngle(rotation, AxisNormal()) + range) / (2f * range), 0f, 1f) : 0.5f;
+        if (MathF.Abs(value - Value.Value) > 1e-5f)
+            Value.Value = value;
+    }
+
     private void StepSettle(Slot slot, float delta)
     {
         if (IsGrabbed || slot.LocalRotation.IsDriven)
@@ -289,7 +312,10 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         }
         _settling = false;
         if (World?.IsAuthority == true)
+        {
             slot.LocalRotation.Value = _settleTo;
+            SayValue(_settleTo);
+        }
         else
             slot.LocalRotation.SetValueSilently(_settleTo, change: true);
     }
@@ -310,7 +336,7 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
 
     private bool PassesUserGates(User? user)
     {
-        if (EditModeOnly.Value && World?.AllowsWorldEditing != true)
+        if (EditModeOnly.Value && !UserEditMode.IsOn(user))
             return false;
         return UserFilter.Value.Allows(Slot, user);
     }
@@ -336,7 +362,6 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         _startAngle = AngleAround(toHand, axis);
     }
 
-    // Where the held slot turns to now, held within its limits.
     private floatQ Turned(Slot hold)
     {
         var slot = Slot!;
@@ -371,8 +396,7 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         return swing * floatQ.AxisAngleRad(axis, twist);
     }
 
-    // Whole steps on each of the three angles, then the poses in reach in order, each compared with what
-    // the one before left, so the last one in reach is where it lands.
+    // apply snap poses in order so the last pose within reach wins - xlinka
     private floatQ Snapped(floatQ rotation)
     {
         var axis = AxisNormal();
@@ -396,7 +420,7 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     private static float AngleDegrees(in floatQ a, in floatQ b)
         => 2f * MathF.Acos(System.Math.Clamp(MathF.Abs(floatQ.Dot(a, b)), 0f, 1f)) * (180f / MathF.PI);
 
-    // The signed turn of a rotation about an axis, in radians, within half a turn either way.
+    // signed twist about the axis, radians, within half a turn either way
     private static float TwistAngle(floatQ rotation, float3 axis)
     {
         float along = rotation.x * axis.x + rotation.y * axis.y + rotation.z * axis.z;
@@ -408,7 +432,7 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         return angle;
     }
 
-    // Where a direction points around an axis, in radians, from TwistReference.
+    // angle of a direction around the axis from TwistReference, radians
     private float AngleAround(float3 direction, float3 axis)
     {
         var reference = TwistReference.Value - axis * float3.Dot(TwistReference.Value, axis);

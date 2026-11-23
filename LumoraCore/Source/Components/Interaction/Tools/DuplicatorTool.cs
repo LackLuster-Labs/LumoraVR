@@ -7,18 +7,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Copies what you point at and stands the copy beside it.
-//
-// The copy comes off Slot.Duplicate, which is the three-phase clone: every reference that pointed
-// inside the source tree is rebound to the clone, so drives and colour drivers follow the copy
-// instead of both objects sharing one. That is what makes the copy independent rather than a second
-// view of the original.
-//
-// Permissions: duplication is a CREATE, not a destroy, so the held-object destroy rule is not what
-// governs it - but it is still gated. The world-editing floor stops it outright in Social/Event
-// worlds; the datamodel gate refuses the write when the actor's role cannot create under the chosen
-// parent, and that refusal is caught rather than thrown through the hand's input pass. Users and
-// their avatars are off limits entirely: nobody gets to mint copies of somebody else's body. -xlinka
 [ComponentCategory("Interaction/Tools")]
 public sealed class DuplicatorTool : EquippableTool
 {
@@ -26,8 +14,6 @@ public sealed class DuplicatorTool : EquippableTool
     private const float MaxOffset = 5f;
     private const float DefaultOffset = 0.25f;
 
-    // Off puts the copy exactly on the original, which is what you want when the next thing you do is
-    // drag it with a gizmo anyway.
     public readonly Sync<bool> OffsetCopy = new();
 
     protected override colorHDR VisualTint => new(0.55f, 1f, 0.75f, 1f);
@@ -39,7 +25,6 @@ public sealed class DuplicatorTool : EquippableTool
         OffsetCopy.Value = true;
     }
 
-    // Two beads, because "this makes a second one" is the only thing the shape has to say.
     protected override void BuildVisualExtras(Slot visual)
     {
         EnsureBead(visual, "Bead A", new float3(-0.012f, 0.05f, 0f), 0.009f, VisualTint);
@@ -54,6 +39,12 @@ public sealed class DuplicatorTool : EquippableTool
         var source = ResolveObjectRoot(aim.HitSlot);
         if (source == null || IsOffLimits(source) || Security.ItemSeals.RefusesHere(source, Security.SealRule.SaveCopy))
             return false;
+        // the copy is its maker's own, and an own object saves freely
+        if (PublishedWorldCopies.RefusesObject(source, World?.LocalUser, out var copyRefusal))
+        {
+            ToolNotice.Say(World, PublishedWorldCopies.RefusedShort.Resolve(), copyRefusal ?? string.Empty);
+            return false;
+        }
 
         var parent = source.Parent ?? World?.RootSlot;
         if (parent == null)
@@ -65,8 +56,7 @@ public sealed class DuplicatorTool : EquippableTool
 
         if (OffsetCopy.Value)
         {
-            // Step the copy off the original along the surface normal by the source's own size, so a
-            // duplicated crate lands next to the crate rather than inside it.
+            // offset the copy along the surface normal by the source's size so it lands next to the original, not inside it
             float offset = OffsetFor(source, aim.Normal);
             var placed = copy;
             Guarded(() => placed.GlobalPosition += aim.Normal * offset);
@@ -90,7 +80,7 @@ public sealed class DuplicatorTool : EquippableTool
     {
         page.AddItem(new ContextMenuItem
         {
-            Label = OffsetCopy.Value ? "Place: Beside" : "Place: In Place",
+            Label = (OffsetCopy.Value ? ToolMenuLocale.PlaceBeside : ToolMenuLocale.PlaceInPlace).Resolve(),
             FillColor = OffsetCopy.Value ? ActiveFill : ItemFill,
             OnPressed = _ => { if (!IsDestroyed) OffsetCopy.Value = !OffsetCopy.Value; },
         });

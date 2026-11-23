@@ -7,19 +7,16 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// The developer tool's Gizmo item on the root ring: the selection's gizmo modes and clearing the
-// selection, behind one wedge. Create New and Inspector come from their own sources and go before it; the
-// lighting and probe setups live in Create New's Editor folder.
 [ComponentCategory("Utility/Gizmos")]
 public class GizmoModeMenuSource : ContextMenuItemSource
 {
     public readonly SyncRef<Interaction.DevToolItem> Tool;
 
-    // After the Create New and Inspector sources, which are the tool's first two items.
+    // after the Create New and Inspector sources, the tool's first two items
     public const int RingPriority = -10;
 
-    // Older sessions can already contain several sources for the same tool. Collapse those while
-    // keeping the two hands separate, so an ineligible source cannot hide the other hand's entry.
+    // old sessions can hold several sources for one tool, ugh. collapse them but keep the two hands separate so an
+    // ineligible source cant hide the other hands entry
     public override string? SingleItemKey => Tool.Target is { } tool ? $"Gizmo/{tool.ReferenceID}" : null;
     public override bool KeepFirstSingleItem => true;
 
@@ -29,6 +26,20 @@ public class GizmoModeMenuSource : ContextMenuItemSource
     private static readonly float[] AskFill = { 0.13f, 0.24f, 0.30f, 0.92f };
 
     private static readonly Localization.LocaleText SelectParentLabel = Localization.LocaleText.Keyed("Gizmo.SelectParent", "Select Parent");
+    private static readonly Localization.LocaleText SingleLabel = Localization.LocaleText.Keyed("Tools.Dev.SelectionSingle", "Select: One");
+    private static readonly Localization.LocaleText MultiLabel = Localization.LocaleText.Keyed("Tools.Dev.SelectionMulti", "Select: Many");
+    private static readonly Localization.LocaleText DestroyLabel = Localization.LocaleText.Keyed("Tools.Dev.DestroySelected", "Destroy Selected");
+    private static readonly Localization.LocaleText DestroyConfirmLabel = Localization.LocaleText.Keyed("Tools.Dev.DestroyConfirm", "Destroy {0}");
+    private static readonly Localization.LocaleText CancelLabel = Localization.LocaleText.Keyed("Tools.Dev.Cancel", "Cancel");
+    private static readonly Localization.LocaleText GizmoLabel = Localization.LocaleText.Keyed("Gizmo.Menu.Title", "Gizmo");
+    private static readonly Localization.LocaleText TranslateLabel = Localization.LocaleText.Keyed("Gizmo.Menu.Translate", "Translate");
+    private static readonly Localization.LocaleText RotateLabel = Localization.LocaleText.Keyed("Gizmo.Menu.Rotate", "Rotate");
+    private static readonly Localization.LocaleText ScaleLabel = Localization.LocaleText.Keyed("Gizmo.Menu.Scale", "Scale");
+    private static readonly Localization.LocaleText SpaceLocalLabel = Localization.LocaleText.Keyed("Gizmo.Menu.SpaceLocal", "Space: Local");
+    private static readonly Localization.LocaleText SpaceGlobalLabel = Localization.LocaleText.Keyed("Gizmo.Menu.SpaceGlobal", "Space: Global");
+    private static readonly Localization.LocaleText DeselectAllLabel = Localization.LocaleText.Keyed("Gizmo.Menu.DeselectAll", "Deselect All");
+    private static readonly float[] DangerFill = { 0.48f, 0.15f, 0.18f, 0.92f };
+    private static readonly float[] CancelFill = { 0.30f, 0.30f, 0.32f, 0.92f };
 
     public GizmoModeMenuSource()
     {
@@ -39,7 +50,7 @@ public class GizmoModeMenuSource : ContextMenuItemSource
     {
         if (Tool.Target is not { ActiveTool: Interaction.HandTool hand } tool || !tool.IsEquippedInHand(hand))
             return;
-        // A carried spare or another user's DevTip must not contribute to this hand's ring.
+        // a carried spare or another users DevTip mustnt add to this hands ring
         if (context?.Side != null && hand.Side.Value != context.Side)
             return;
         if (context?.Pointer is { } pointer && !ReferenceEquals(pointer, hand.Laser?.Slot))
@@ -51,11 +62,13 @@ public class GizmoModeMenuSource : ContextMenuItemSource
         {
             page.AddItem(new ContextMenuItem
             {
-                Label = "Gizmo",
+                Label = GizmoLabel.Resolve(),
                 FillColor = GizmoFill,
                 SubPage = gizmos,
             });
         }
+
+        page.AddItem(SelectionItem(tool));
 
         if (AskItem(tool) is { } ask)
             page.AddItem(ask);
@@ -64,16 +77,66 @@ public class GizmoModeMenuSource : ContextMenuItemSource
             page.Items[i].Group = ContextMenuGroup.Tool;
     }
 
-    // The selection is part of somebody who has not said yes to this hand's user: asking them sits on the root ring,
-    // next to the gizmo it would make live. Grey while an ask is open or a no or a wait stands; gone with a yes. Never
-    // for their root itself, which stays theirs either way. -xlinka
+    // in Multi a second select press on a selected slot lets just that one go
+    private static ContextMenuItem SelectionItem(Interaction.DevToolItem tool)
+    {
+        static string Label(Interaction.DevToolItem t)
+            => (t.Selection.Value == Interaction.DevToolItem.SelectionMode.Multi ? MultiLabel : SingleLabel).Resolve();
+        return new ContextMenuItem
+        {
+            Label = Label(tool),
+            FillColor = ItemFill,
+            KeepsOpen = true,
+            OnPressed = _ =>
+            {
+                if (!tool.IsDestroyed)
+                    tool.Selection.Value = tool.Selection.Value == Interaction.DevToolItem.SelectionMode.Multi
+                        ? Interaction.DevToolItem.SelectionMode.Single
+                        : Interaction.DevToolItem.SelectionMode.Multi;
+            },
+            Refresh = item =>
+            {
+                if (tool.IsDestroyed)
+                    return false;
+                var label = Label(tool);
+                if (item.Label == label)
+                    return false;
+                item.Label = label;
+                return true;
+            },
+        };
+    }
+
+    // confirms on a page first, and the slot is the one selected when the ring opened, not whatever is selected by the
+    // time of the press
+    private static ContextMenuItem? DestroyItem(Interaction.DevToolItem tool)
+    {
+        if (tool.DestroyableSelection is not { } slot)
+            return null;
+        var confirm = new ContextMenuPage(DestroyLabel.Resolve());
+        confirm.AddItem(new ContextMenuItem
+        {
+            Label = DestroyConfirmLabel.WithArgs(slot.Name.Value ?? "").Resolve(),
+            FillColor = DangerFill,
+            OnPressed = _ => { if (!tool.IsDestroyed) tool.DestroySelected(slot); },
+        });
+        confirm.AddItem(new ContextMenuItem { Label = CancelLabel.Resolve(), FillColor = CancelFill });
+        return new ContextMenuItem
+        {
+            Label = DestroyLabel.Resolve(),
+            Detail = slot.Name.Value,
+            FillColor = ClearFill,
+            SubPage = confirm,
+        };
+    }
+
     private ContextMenuItem? AskItem(Interaction.DevToolItem tool)
     {
         var world = World;
         var me = world?.LocalUser;
         var selected = tool.SelectedSlot.Target;
         var person = SessionEditConsent.PersonOf(selected, me);
-        if (world == null || me == null || person == null || ReferenceEquals(selected, person.Root?.Slot))
+        if (world == null || me == null || person == null)
             return null;
         var state = SessionEditConsent.StateOf(me, person);
         if (state == EditAskState.Granted)
@@ -99,27 +162,27 @@ public class GizmoModeMenuSource : ContextMenuItemSource
         _ => EditConsentLocale.WaitItem,
     }).Resolve();
 
-    // The selection's gizmo: its modes, its space, a step up to its parent, and clearing the selection. Empty
-    // while nothing is selected anywhere in the world.
+    // gizmo page = modes, space, step up to parent, clear selection. empty while this user has no rig of their own,
+    // everyone elses rigs are theirs to switch and clear
     private ContextMenuPage GizmoPage()
     {
-        var modes = new ContextMenuPage("Gizmo");
+        var modes = new ContextMenuPage(GizmoLabel.Resolve());
         var gizmo = ResolveGizmo();
-        if (gizmo == null && !GizmoHelper.HasLocalGizmos(World) && GizmoHelper.AnyGizmo(World) == null)
+        if (gizmo == null && !GizmoHelper.HasLocalGizmos(World))
             return modes;
 
         if (gizmo != null && EngineSettings.GizmoControls == EngineSettings.GizmoControlStyle.ContextMenu)
         {
-            modes.AddItem(ModeItem(gizmo, "Translate", 0, g => g.SwitchToTranslation()));
-            modes.AddItem(ModeItem(gizmo, "Rotate", 1, g => g.SwitchToRotation()));
-            modes.AddItem(ModeItem(gizmo, "Scale", 2, g => g.SwitchToScale()));
+            modes.AddItem(ModeItem(gizmo, TranslateLabel.Resolve(), 0, g => g.SwitchToTranslation()));
+            modes.AddItem(ModeItem(gizmo, RotateLabel.Resolve(), 1, g => g.SwitchToRotation()));
+            modes.AddItem(ModeItem(gizmo, ScaleLabel.Resolve(), 2, g => g.SwitchToScale()));
         }
-        // Cubes include their own axes button. The combined gizmo still needs a local/world switch.
+        // Cubes have their own axes button, the combined gizmo still needs a local/world switch
         if (gizmo != null && EngineSettings.GizmoControls != EngineSettings.GizmoControlStyle.Cubes)
         {
             modes.AddItem(new ContextMenuItem
             {
-                Label = gizmo.IsLocalSpace.Value ? "Space: Local" : "Space: Global",
+                Label = (gizmo.IsLocalSpace.Value ? SpaceLocalLabel : SpaceGlobalLabel).Resolve(),
                 FillColor = ItemFill,
                 OnPressed = _ => { if (!gizmo.IsDestroyed) gizmo.ToggleSpace(); },
             });
@@ -127,8 +190,9 @@ public class GizmoModeMenuSource : ContextMenuItemSource
 
         var tool = Tool.Target;
 
-        // One level up, for a part picked by pointing at it. The ring stays up so a climb of several levels is
-        // several presses, and the item goes grey at the top: the world root is never a step.
+        // one level up, for a part picked by pointing. the ring stays up so climbing several levels is several
+        // presses
+        // greys out at the top, the world root is never a step
         if (gizmo != null && tool != null && Interaction.DevToolItem.CanSelectParent(gizmo))
         {
             modes.AddItem(new ContextMenuItem
@@ -151,25 +215,12 @@ public class GizmoModeMenuSource : ContextMenuItemSource
             });
         }
 
-        // Deselect Mine only when there is something of YOURS to clear; without that check the item sits
-        // there doing nothing while somebody else's selection is the only one in the room.
-        if (GizmoHelper.HasLocalGizmos(World))
-        {
-            modes.AddItem(new ContextMenuItem
-            {
-                Label = "Deselect Mine",
-                FillColor = ClearFill,
-                OnPressed = _ =>
-                {
-                    GizmoHelper.DeselectLocal(World);
-                    if (tool is { IsDestroyed: false })
-                        tool.ClearSelection();
-                },
-            });
-        }
+        if (tool != null && DestroyItem(tool) is { } destroy)
+            modes.AddItem(destroy);
+
         modes.AddItem(new ContextMenuItem
         {
-            Label = "Deselect All",
+            Label = DeselectAllLabel.Resolve(),
             FillColor = ClearFill,
             OnPressed = _ =>
             {
@@ -181,8 +232,8 @@ public class GizmoModeMenuSource : ContextMenuItemSource
         return modes;
     }
 
-    // One of the gizmo's modes, lit while it is the one in use. The ring stays up, so a switch shows on the
-    // plates straight away and another needs no reopen.
+    // one gizmo mode, lit while in use. the ring stays up so a switch shows on the plates straight away and another
+    // needs no reopen
     private static ContextMenuItem ModeItem(SlotGizmo gizmo, string label, int mode, System.Action<SlotGizmo> switchTo)
     {
         return new ContextMenuItem
@@ -204,8 +255,8 @@ public class GizmoModeMenuSource : ContextMenuItemSource
         };
     }
 
-    // The tool's own selection wins; otherwise use a local selection from the inspector. Another
-    // user's selection must not silently become the target of this hand's mode controls.
+    // the tools own selection wins, else a local selection from the inspector. another users selection must never
+    // silently become this hands target
     private SlotGizmo? ResolveGizmo()
     {
         var selected = Tool.Target?.SelectedSlot.Target;

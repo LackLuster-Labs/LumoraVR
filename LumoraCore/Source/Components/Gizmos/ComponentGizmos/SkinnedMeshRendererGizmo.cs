@@ -6,10 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// Bounds of a skinned renderer. These are the BIND POSE bounds the asset carries: live deformation is
-// not baked back into it, so a heavily posed avatar will sit outside its own box. Drawing the bind
-// pose is still worth more than drawing nothing, and re-deriving it per frame from live bones is what
-// the slot gizmo's animated-bounds clock exists to avoid. -xlinka
 [ComponentCategory("Utility/Gizmos")]
 [GizmoForComponent(typeof(SkinnedMeshRenderer))]
 public class SkinnedMeshRendererGizmo : RendererBoundsGizmo

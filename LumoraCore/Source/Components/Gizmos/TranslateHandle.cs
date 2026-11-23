@@ -6,8 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// dragging slides the target along the handle's axis by how far the closest point of the laser ray
-// moved along that axis - the object tracks the beam without ever leaving the line
 [ComponentCategory("Hidden")]
 public class TranslateHandle : TransformHandle
 {
@@ -24,7 +22,7 @@ public class TranslateHandle : TransformHandle
     protected override void BeginDrag(Slot target, float3 rayOrigin, float3 rayDirection)
     {
         _axis = AxisWorld;
-        _lineOrigin = CenterWorld; // frozen at grab: the axis line must not chase the object it moves
+        _lineOrigin = CenterWorld; // frozen at grab so the axis line doesnt chase the object it moves
         _startPosition = target.GlobalPosition;
         _startParam = ClosestLineParam(_lineOrigin, _axis, rayOrigin, rayDirection);
         _valid = !float.IsNaN(_startParam);
@@ -36,7 +34,7 @@ public class TranslateHandle : TransformHandle
             return;
         float param = ClosestLineParam(_lineOrigin, _axis, rayOrigin, rayDirection);
         if (float.IsNaN(param))
-            return; // beam swung parallel to the axis this frame - hold position
+            return; // beam swung parallel to the axis this frame, hold position
         MoveTarget(target, _startPosition + _axis * (param - _startParam));
     }
 }

@@ -5,24 +5,23 @@ using System;
 using Lumora.Core.Components.Avatar;
 using Lumora.Core.Input;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Touch;
 
-// A user's body as contact senders: head, torso, both hands, four fingers a hand and both feet, carrying the body's
-// standard tags, so any receiver in the room (on someone's avatar, on the user's own, in the world) feels them.
-// Auto-added to the avatar scaffold.
-//
-// Shapes come from the worn avatar's skeleton where it has the bones, else from the tracked head and hands. An avatar
-// that carries its own body senders (marked Body, sized by its author) replaces all of this. Every peer builds these
-// from poses it already has, like the bone chains' player colliders: nothing here is sent. -xlinka
 [ComponentCategory("Users/Avatar")]
 public class UserContactSenders : UserRootComponent
 {
-    // Radii in metres at 1:1 user scale; the user's scale multiplies them.
+    // radii in metres at 1:1 user scale, multiplied by user scale
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> HeadRadius;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> TorsoRadius;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> HandRadius;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> FingerRadius;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> FootRadius;
 
     private const int PartCount = 14;
@@ -157,7 +156,7 @@ public class UserContactSenders : UserRootComponent
                 }
                 else
                 {
-                    // No tip bone: the last segment again past the last joint.
+                    // no tip bone, extend the last segment past the last joint
                     var middle = Bone(rig, finger.ComposeFinger(FingerSegmentType.Intermediate, side)) ?? start;
                     end = last.GlobalPosition + (last.GlobalPosition - middle.GlobalPosition) * 0.8f;
                 }
@@ -166,7 +165,7 @@ public class UserContactSenders : UserRootComponent
             return;
         }
 
-        // Tracked hand alone: the palm forward of the wrist and a pointing finger past it.
+        // tracked hand only, palm forward of the wrist and a pointing finger past it
         var tracked = side == Chirality.Left ? root.LeftHandSlot : root.RightHandSlot;
         if (tracked == null || tracked.IsDestroyed)
             return;
@@ -203,8 +202,8 @@ public class UserContactSenders : UserRootComponent
         return bone != null && !bone.IsDestroyed ? bone : null;
     }
 
-    // The worn avatar's skeleton, and whether the avatar brings its own body senders. Looked up again once a second,
-    // and at once when the user root changes or the rig goes away.
+    // worn avatar skeleton and whether it brings its own body senders
+    // re-resolved once a second, and right away when the user root changes or the rig goes
     private void Resolve(UserRoot root)
     {
         double now = World?.Time.TotalTime ?? 0d;
@@ -213,12 +212,12 @@ public class UserContactSenders : UserRootComponent
             return;
         _nextResolve = now + 1.0;
         _cachedRoot = root;
-        var worn = root.Slot.GetComponentInChildren<AvatarEquipManager>()?.Slot;
-        _rig = worn?.GetComponentInChildren<HumanoidRig>() ?? root.Slot.GetComponentInChildren<HumanoidRig>();
+        var worn = OwnParts.Component<AvatarEquipManager>(root.Slot)?.Slot;
+        _rig = OwnParts.Component<HumanoidRig>(worn) ?? OwnParts.Component<HumanoidRig>(root.Slot);
         _avatarBringsBody = false;
         if (_rig != null)
         {
-            foreach (var sender in _rig.Slot.GetComponentsInChildren<ContactSender>())
+            foreach (var sender in OwnParts.Components<ContactSender>(_rig.Slot))
             {
                 if (sender.Body.Value && sender.Enabled.Value)
                 {

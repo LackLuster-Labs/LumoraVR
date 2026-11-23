@@ -5,8 +5,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Interaction;
 
-// returned by IInteractionTarget to describe what an interaction does, how the cursor
-// should look, and whether to force-click on hit. - xlinka
 public struct InteractionDescription
 {
     public LaserCursor? Cursor;

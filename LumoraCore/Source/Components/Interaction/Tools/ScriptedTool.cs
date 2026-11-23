@@ -5,16 +5,6 @@ using System;
 
 namespace Lumora.Core.Components.Interaction;
 
-// A tool that does whatever a script makes of it. It is picked up and equipped like any other tool, and
-// its buttons do nothing themselves: each press and release of primary and secondary is told to whatever
-// listens, which is how a script's On Tool Pressed and On Tool Released hear it. While primary is down it
-// is in use.
-//
-// UsesBeam keeps the hand's beam up while it is equipped, so the person can see where it points.
-// ClaimsSecondary gives it the secondary button; without it that button stays the hand's own, which in
-// VR is the menu. UsableWhileHolding lets it take presses while the other hand's grabber holds something.
-//
-// Presses happen on the machine of whoever holds it, and are told there. -xlinka
 [ComponentCategory("Interaction/Tools")]
 public sealed class ScriptedTool : ToolItem
 {
@@ -22,7 +12,7 @@ public sealed class ScriptedTool : ToolItem
     public readonly Sync<bool> ClaimsSecondary;
     public readonly Sync<bool> UsableWhileHolding;
 
-    // The tool, whether it was secondary, and whether the button went down rather than up.
+    // args: tool, secondary, down
     public event Action<ScriptedTool, bool, bool>? Pressed;
 
     public ScriptedTool()
@@ -46,7 +36,7 @@ public sealed class ScriptedTool : ToolItem
 
     public override bool OnSecondaryRelease() => Tell(secondary: true, down: false);
 
-    // Claiming the press is what keeps the hand from also acting on whatever the beam is over.
+    // claiming the press stops the hand also acting on what the beam is over
     private bool Tell(bool secondary, bool down)
     {
         if (IsDestroyed || !Enabled.Value)

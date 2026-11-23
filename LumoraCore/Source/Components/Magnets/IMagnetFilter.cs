@@ -3,14 +3,10 @@
 
 namespace Lumora.Core.Components.Magnets;
 
-// A veto a socket consults before it accepts an item. Attach a component implementing this
-// anywhere and reference it from MagnetSocket.Filters; every referenced filter has to say yes.
-//
-// A component, not a delegate list: a filter that has to run on every peer must be reconstructable
-// from the save, and a component with its own fields is. Filters run inside candidate scoring, so
-// keep Accept cheap and side-effect free. -xlinka
+// component not a delegate, filters have to be rebuildable from the save on every peer
+// runs inside candidate scoring so keep Accept cheap and side-effect free -xlinka
 public interface IMagnetFilter : IWorldElement
 {
-    // False rejects the item for this socket.
+    // false rejects the item for this socket
     bool Accept(Magnet magnet);
 }

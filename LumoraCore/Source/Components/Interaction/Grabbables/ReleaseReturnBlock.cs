@@ -3,9 +3,7 @@
 
 namespace Lumora.Core.Components.Interaction;
 
-// Nothing taken out from under this slot goes back under it when let go: it lands at the world root instead.
-// Depth is how many levels below this slot that holds for, 0 for the slot alone. A panel built of grabbable
-// parts uses it so a part carried off does not snap back into the panel. -xlinka
+// Depth counts descendant levels, 0 covers this slot only. Released objects move to world root.
 [ComponentCategory("Interaction/Grabbables")]
 [SingleInstancePerSlot]
 public sealed class ReleaseReturnBlock : Component, IReleaseReturnBlock

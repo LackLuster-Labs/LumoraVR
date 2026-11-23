@@ -6,8 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// Cylinder cage along the local Y axis: two rims and four uprights, with a radius pad on the top rim
-// and height pads on both caps.
 [ComponentCategory("Utility/Gizmos")]
 [GizmoForComponent(typeof(CylinderCollider))]
 public class CylinderColliderGizmo : ColliderGizmo<CylinderCollider>

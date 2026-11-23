@@ -6,8 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// dragging moves the target in the plane FACING the grabbing beam (frozen at grab), so it follows the
-// cursor in all three dimensions without ever jumping toward or away from the viewer
+// Drag plane faces the beam and stays fixed from grab time.
 [ComponentCategory("Hidden")]
 public class FreeTranslateHandle : TransformHandle
 {
@@ -23,7 +22,7 @@ public class FreeTranslateHandle : TransformHandle
 
     protected override void BeginDrag(Slot target, float3 rayOrigin, float3 rayDirection)
     {
-        // View-facing plane through the gizmo center, frozen for the whole drag.
+        // view-facing plane through the gizmo center, frozen for the whole drag
         _planeNormal = (rayDirection * -1f).Normalized;
         _planeOrigin = CenterWorld;
         _startPosition = target.GlobalPosition;

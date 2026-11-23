@@ -2,32 +2,27 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Core.Components.UI;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Click A, then click B, and A ends up parented under B without moving.
-//
-// The pick is a real sync member rather than a private field: half of gluing is a two-step gesture
-// that somebody else in the room can see you are halfway through, and a pick that survives a
-// disconnect blip is better than one that silently forgets which object you had chosen. The tint on
-// the bead is the local half of the same signal.
-//
-// Group mode is the other half of what people actually mean by "glue these together": rather than
-// making one a child of the other, both go under a fresh slot at their midpoint, so neither one
-// inherits the other's pivot. -xlinka
 [ComponentCategory("Interaction/Tools")]
-public sealed class GlueTool : EquippableTool
+public sealed partial class GlueTool : EquippableTool
 {
     private static readonly colorHDR IdleTint = new(0.55f, 0.9f, 0.6f, 1f);
     private static readonly colorHDR ArmedTint = new(1f, 0.85f, 0.25f, 1f);
+    private static readonly colorHDR BakeTint = new(1f, 0.45f, 0.1f, 1f);
 
     public readonly SyncRef<Slot> PendingChild = new();
-    public readonly Sync<bool> GroupMode = new();
+    public readonly Sync<GlueToolMode> Mode = new();
 
     private Slot? _bead;
 
     protected override colorHDR VisualTint => new(0.45f, 0.9f, 0.55f, 1f);
+
+    // secondary bakes the slot reference held in this hand
+    public override bool CanUseWhenHolding => Mode.Value == GlueToolMode.BakeMeshes;
 
     public override void OnInit()
     {
@@ -43,6 +38,8 @@ public sealed class GlueTool : EquippableTool
 
     public override bool OnPrimaryPress()
     {
+        if (Mode.Value == GlueToolMode.BakeMeshes)
+            return BakeUnderBeam();
         if (EditingBlocked || !TryGetAim(out var aim))
             return false;
 
@@ -63,16 +60,17 @@ public sealed class GlueTool : EquippableTool
 
         if (ReferenceEquals(pending, target))
             return false;
-        // A parent cannot become a child of its own descendant, and asking for it is how you lose a
-        // whole subtree.
+        // a parent as a child of its own descendant loses the whole subtree
         if (target.IsDescendantOf(pending))
             return false;
 
-        return GroupMode.Value ? Group(pending, target) : Attach(pending, target);
+        return Mode.Value == GlueToolMode.GroupUnderNew ? Group(pending, target) : Attach(pending, target);
     }
 
     public override bool OnSecondaryPress()
     {
+        if (Mode.Value == GlueToolMode.BakeMeshes && HeldReference<Slot>(out var card) is { } held)
+            return StartBake(held, alwaysGrabbable: false, card);
         if (PendingChild.Target == null)
             return false;
         Guarded(() => PendingChild.Target = null!);
@@ -87,7 +85,7 @@ public sealed class GlueTool : EquippableTool
         RefreshBead();
     }
 
-    // preserveGlobalTransform is the entire point: gluing must not move anything.
+    // preserveGlobalTransform is the whole point, gluing must not move anything
     private bool Attach(Slot child, Slot parent)
     {
         var record = SlotTransformUndoBatch.Begin(child, UndoLocale.Glue);
@@ -123,8 +121,8 @@ public sealed class GlueTool : EquippableTool
             return false;
         }
 
-        // Order matters on the way back: the transforms have to be restored (which pulls both objects
-        // out of the group) BEFORE the group is parked, or they ride it into the graveyard.
+        // restore transforms first, pulls both objects out of the group, BEFORE parking the group
+        // or both objects ride it into the graveyard
         using (BeginUndoBatch(UndoLocale.GlueGroup))
         {
             RecordUndo(SlotExistenceUndoBatch.Created(World, new[] { group }, UndoLocale.GlueGroup));
@@ -138,16 +136,16 @@ public sealed class GlueTool : EquippableTool
     {
         page.AddItem(new ContextMenuItem
         {
-            Label = GroupMode.Value ? "Mode: Group Under New" : "Mode: Parent Under",
-            FillColor = GroupMode.Value ? ActiveFill : ItemFill,
-            OnPressed = _ => { if (!IsDestroyed) GroupMode.Value = !GroupMode.Value; },
+            Label = ModeLabel(Mode.Value).Resolve(),
+            FillColor = Mode.Value != GlueToolMode.ParentUnder ? ActiveFill : ItemFill,
+            OnPressed = _ => NextMode(),
         });
 
         if (PendingChild.Target != null)
         {
             page.AddItem(new ContextMenuItem
             {
-                Label = "Clear Pick",
+                Label = LocaleText.Keyed("Tools.Glue.ClearPick", "Clear Pick").Resolve(),
                 FillColor = ClearFill,
                 OnPressed = _ =>
                 {
@@ -160,9 +158,30 @@ public sealed class GlueTool : EquippableTool
         }
     }
 
+    private static LocaleText ModeLabel(GlueToolMode mode) => mode switch
+    {
+        GlueToolMode.GroupUnderNew => LocaleText.Keyed("Tools.Glue.Mode.Group", "Mode: Group Under New"),
+        GlueToolMode.BakeMeshes => LocaleText.Keyed("Tools.Glue.Mode.Bake", "Mode: Bake Meshes"),
+        _ => LocaleText.Keyed("Tools.Glue.Mode.Parent", "Mode: Parent Under"),
+    };
+
+    private void NextMode()
+    {
+        if (IsDestroyed)
+            return;
+        Mode.Value = Mode.Value switch
+        {
+            GlueToolMode.ParentUnder => GlueToolMode.GroupUnderNew,
+            GlueToolMode.GroupUnderNew => GlueToolMode.BakeMeshes,
+            _ => GlueToolMode.ParentUnder,
+        };
+        Guarded(() => PendingChild.Target = null!);
+        RefreshBead();
+    }
+
     private void RefreshBead()
     {
         bool armed = PendingChild.Target != null && !PendingChild.Target.IsDestroyed;
-        SetBeadTint(_bead, armed ? ArmedTint : IdleTint);
+        SetBeadTint(_bead, armed ? ArmedTint : Mode.Value == GlueToolMode.BakeMeshes ? BakeTint : IdleTint);
     }
 }

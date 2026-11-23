@@ -5,71 +5,64 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Touch;
 
-// Transition of one touch channel (hover or contact) for a single frame.
 public enum TouchPhase
 {
-    // Not engaged and was not engaged last frame.
+    // not engaged this frame or last
     None,
 
-    // First frame the channel is engaged.
+    // first engaged frame
     Begin,
 
-    // Already engaged and still is.
+    // engaged last frame and this one
     Stay,
 
-    // Engaged last frame; released after this event.
+    // engaged last frame, released after this event
     End,
 }
 
-// What kind of probe produced a contact. Targets opt in per kind, so a control can be
-// fingertip-only (a physical panel switch), remote-only (a sign you click from across the room),
-// or both.
 public enum TouchProbeKind
 {
-    // A physical tip driven by a hand: it has to reach the surface.
+    // physical hand tip, has to reach the surface
     Fingertip,
 
-    // A pointer beam standing in for a fingertip, so desktop users reach every control.
+    // pointer beam in place of a fingertip, lets desktop users reach every control
     Remote,
 }
 
-// One frame of touch state delivered to an ITouchTarget. Both channels are reported in the same
-// event: Hover tracks whether the probe is aimed at the target at all, Contact whether it is
-// actually pressing. A target can act on either.
+// one frame of touch state for an ITouchTarget, both channels in one event
+// Hover = probe aimed at the target, Contact = actually pressing
 public readonly struct TouchContact
 {
     public readonly TouchPhase Hover;
 
     public readonly TouchPhase Contact;
 
-    // World-space point on the target surface.
+    // world space, on the target surface
     public readonly float3 Point;
 
-    // World-space surface normal at Point.
+    // world space
     public readonly float3 Normal;
 
-    // World-space position of the probe tip itself, which may be past the surface.
+    // world space tip position, can be past the surface
     public readonly float3 Tip;
 
-    // World-space direction the probe is pointing.
+    // world space
     public readonly float3 Direction;
 
-    // Metres the tip has travelled past the surface along Direction. Zero while the tip is still
-    // short of contact. A depressible control turns this into travel; a plain switch ignores it.
+    // metres past the surface along Direction, 0 while short of contact
+    // depressible controls turn it into travel, plain switches ignore it
     public readonly float Penetration;
 
-    // Null on a contact the authority rebuilt from a relayed touch: the probe is a component on the
-    // toucher's own machine and does not exist here. Kind and Hand are carried as values for exactly
-    // that reason.
+    // null on a contact the authority rebuilt from a relayed touch, the probe only exists on the toucher's machine
+    // that's why Kind and Hand are carried as values
     public readonly TouchProbe? Probe;
 
-    // For targets that accept one kind and refuse the other.
     public readonly TouchProbeKind Kind;
 
-    // For haptics and per-hand filtering.
+    // for haptics and per-hand filtering
     public readonly Input.Chirality Hand;
 
-    // Null only if the probe outlived its owner.
+    // null only if the probe outlived its owner
     public readonly User? User;
 
     public TouchContact(
@@ -96,9 +89,7 @@ public readonly struct TouchContact
         User = user;
     }
 
-    // The authority's rebuild of a touch relayed from another peer. The surface normal and the push
-    // direction deliberately do not cross the seam: nothing in the control family reads them, and only
-    // the toucher's own geometry can produce them, so they would double the record for nothing. -xlinka
+    // authority rebuild of a relayed touch. surface normal and push direction arent relayed since no control reads those -xlinka
     public TouchContact(
         TouchPhase hover,
         TouchPhase contact,

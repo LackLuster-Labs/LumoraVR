@@ -2,15 +2,10 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Touch;
 
-// The plainest touchable surface: two synced flags and the events that go with them. No press
-// semantics, no latch, no travel - just "is a hand on this right now".
-//
-// It exists so a world author can wire touch into anything without writing a component: drive a
-// colour off Touching, gate an emitter off Hovering, count contacts. Everything with actual button
-// behaviour builds on top of the same probe events, not on top of this. -xlinka
 [ComponentCategory("Interaction/Touch")]
 public class TouchPad : TouchControl
 {
@@ -18,16 +13,15 @@ public class TouchPad : TouchControl
 
     public readonly Sync<bool> Touching;
 
-    // Metres the touching tip is currently past the surface. Zero when nothing is touching.
+    // metres the tip is past the surface, 0 when nothing touches
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> ContactDepth;
 
-    // Runs once the frame contact starts.
     public readonly SyncDelegate<TouchAction> Touched;
 
-    // Runs every frame contact continues.
+    // every frame while contact continues
     public readonly SyncDelegate<TouchAction> Held;
 
-    // Runs once the frame contact ends.
     public readonly SyncDelegate<TouchAction> Released;
 
     private TouchAction? _localTouched;
@@ -44,24 +38,18 @@ public class TouchPad : TouchControl
         Released = new SyncDelegate<TouchAction>(this);
     }
 
-    // Fired on the toucher's client when a probe arrives.
     public event Action<TouchPad, TouchContact>? HoverEntered;
 
-    // Fired on the toucher's client when the probe leaves.
     public event Action<TouchPad, TouchContact>? HoverExited;
 
-    // Fired on the toucher's client the frame contact starts.
     public event Action<TouchPad, TouchContact>? TouchBegan;
 
-    // Fired on the toucher's client every frame contact continues.
     public event Action<TouchPad, TouchContact>? TouchStayed;
 
-    // Fired on the toucher's client the frame contact ends.
     public event Action<TouchPad, TouchContact>? TouchEnded;
 
-    // The events above are C# handlers on the touching peer and die with the session. The bound
-    // actions are the duplicable, savable half, so a pad copied into someone's inventory still does
-    // something when it comes back out. A component method replicates; a closure stays local.
+    // events above are C# handlers on the touching peer, die with the session. bound actions survive duplicate and
+    // save, so a pad from an inventory still works. a component method replicates, a closure stays local
     public void SetTouchedAction(TouchAction? action) => Bind(Touched, ref _localTouched, action);
 
     public void SetHeldAction(TouchAction? action) => Bind(Held, ref _localHeld, action);

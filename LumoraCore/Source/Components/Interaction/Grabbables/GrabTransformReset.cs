@@ -5,28 +5,19 @@ using System;
 using Helio.UI;
 using Lumora.Core.Components.Magnets;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Springs the object back to where it started when it is let go: back under its original parent,
-// back to the pose it was captured at, gliding rather than snapping.
-//
-// The origin is taken when the component starts and can be re-taken at any time with Capture, so a
-// build can move the object, capture, and have that be the new home. A magnet that socketed the
-// object on the way down keeps it - the socket is a deliberate placement and outranks going home.
-//
-// The glide is a local courtesy and only the final pose replicates. Every intermediate frame goes
-// in through the silent setters, which mark the transform dirty for rendering without queueing a
-// delta, and the real write lands on the last frame. Writing the destination up front instead would
-// not work: a delta carries the field's value at flush time, so the rewind that starts the glide is
-// what would ship. Remote peers therefore see the drop pose for the length of the glide and then the
-// home pose, which is the same deal the magnets already make. -xlinka
+// magnet socket outranks going home. glide frames use silent setters, only the final pose replicates
+// no destination write up front, a delta carries the value at flush time so the bloody rewind would ship -xlinka
 [ComponentCategory("Interaction/Grabbables")]
 public class GrabTransformReset : GrabEventBehaviour, ICustomInspectorUI
 {
-    // Empty leaves the parent alone.
+    // empty leaves the parent alone
     public readonly SyncRef<Slot> OriginParent;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> OriginPosition;
 
     public readonly Sync<floatQ> OriginRotation;
@@ -34,6 +25,7 @@ public class GrabTransformReset : GrabEventBehaviour, ICustomInspectorUI
     public readonly Sync<float3> OriginScale;
 
     // 0 snaps.
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> SmoothTime;
 
     public readonly Sync<bool> ResetPosition;
@@ -67,7 +59,7 @@ public class GrabTransformReset : GrabEventBehaviour, ICustomInspectorUI
 
     public Slot? MovedSlot => Carrier?.Slot ?? Slot;
 
-    // True while the glide is playing on this machine.
+    // true while the glide plays on this machine
     public bool IsGliding => _gliding;
 
     public override void OnStart()
@@ -96,8 +88,7 @@ public class GrabTransformReset : GrabEventBehaviour, ICustomInspectorUI
         if (slot == null || slot.IsDestroyed)
             return;
 
-        // Capturing mid-carry would record the hand's holder slot as home, which is a place that
-        // stops existing the moment the user lets go.
+        // capturing mid-carry records the holder slot as home, and that slot is gone the moment the user lets go
         if (Carrier?.IsGrabbed == true)
             return;
 
@@ -110,8 +101,8 @@ public class GrabTransformReset : GrabEventBehaviour, ICustomInspectorUI
 
     protected override void OnReleased(Grabbable carrier)
     {
-        // Same two-beat wait as the rest of the release handlers: a receiver claims immediately, a
-        // socket claims a beat later, and going home is what happens when neither did.
+        // two-update wait like the other release handlers, receiver claims at once, socket one update later, going
+        // home only if neither did
         RunInUpdates(2, ResolveReset);
     }
 
@@ -169,8 +160,6 @@ public class GrabTransformReset : GrabEventBehaviour, ICustomInspectorUI
         if (slot == null || slot.IsDestroyed || !ReferenceEquals(slot.Parent, _glideParent)
             || Carrier?.IsGrabbed == true)
         {
-            // Something else owns the pose now (picked back up, or moved out from under us). Its
-            // business, not ours.
             _gliding = false;
             return;
         }
@@ -194,8 +183,7 @@ public class GrabTransformReset : GrabEventBehaviour, ICustomInspectorUI
             slot.LocalScale.SetValueSilently(float3.Lerp(_startScale, OriginScale.Value, eased), change: true);
     }
 
-    // A glide that stops early still has to post the answer on its way out, or every other peer is
-    // left looking at the drop pose forever - the settled write is the only one that replicates.
+    // early stop must still write the settled pose, its the only write that replicates or peers stay on the drop pose
     private void FinishInterruptedGlide()
     {
         if (!_gliding)
@@ -221,10 +209,10 @@ public class GrabTransformReset : GrabEventBehaviour, ICustomInspectorUI
 
     public void BuildInspectorBody(UIBuilder ui)
     {
-        InspectorStats.AddRow(ui, "Home", OriginParent.Target?.SlotName.Value ?? "same parent");
-        InspectorStats.AddRow(ui, "Captured", _captured ? "yes" : "not yet");
-        InspectorStats.AddRow(ui, "State", _gliding ? "gliding home" : "idle");
+        InspectorStats.AddRow(ui, GrabLocale.Home, OriginParent.Target?.SlotName.Value is { } home ? home : GrabLocale.SameParent);
+        InspectorStats.AddRow(ui, GrabLocale.Captured, _captured ? GrabLocale.Yes : GrabLocale.NotYet);
+        InspectorStats.AddRow(ui, GrabLocale.State, _gliding ? GrabLocale.GlidingHome : GrabLocale.Idle);
         var position = OriginPosition.Value;
-        InspectorStats.AddRow(ui, "Origin", $"{position.x:0.##}, {position.y:0.##}, {position.z:0.##}");
+        InspectorStats.AddRow(ui, GrabLocale.Origin, $"{position.x:0.##}, {position.y:0.##}, {position.z:0.##}");
     }
 }

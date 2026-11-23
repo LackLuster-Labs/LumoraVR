@@ -5,16 +5,13 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Touch;
 
-// A shape that contact receivers feel: on an avatar a fingertip, a foot, a nose, a marker some other part of the same
-// avatar listens for; in a world anything that should set off a receiver. It carries tags and nothing else.
 [ComponentCategory("Interaction/Touch")]
 public class ContactSender : ContactVolume, IPlayerColliderSource
 {
-    // Stands for part of the wearer's body (head, torso, a hand, a foot, a finger). An avatar carrying any of these
-    // brings its own body; the generic one every user has otherwise stays out.
+    // marks a body part, head torso hand foot finger. an avatar with any of these uses its own
+    // and the generic body every user has stays out
     public readonly Sync<bool> Body;
 
-    // Also pushes other people's bone chains, the way a hand does.
     public readonly Sync<bool> PushesBones;
 
     private ContactManager? _manager;

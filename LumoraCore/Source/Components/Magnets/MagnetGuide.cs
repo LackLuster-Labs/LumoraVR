@@ -2,29 +2,25 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Magnets;
 
-// A shape a released item is pulled onto: a point, a grid, a rail, a surface. Unlike a socket a
-// guide does not take ownership of the item, it only corrects where the item came to rest.
-//
-// Sockets and guides answer two different questions. A socket asks "does this belong to me", so it
-// reparents and books the item as its occupant. A guide asks "where along me is the nearest legal
-// spot", so it moves the item and walks away. Keeping them apart means a shelf of sockets and a
-// build grid can cover the same volume without arguing over the same object. Sockets win when both
-// apply: a receptacle the builder placed on purpose beats an ambient grid. -xlinka
+// no reparent, no occupant. sockets win when both apply -xlinka
 public abstract class MagnetGuide : Component
 {
-    // Also take the guide's orientation, not just its position.
+    // take the guide's rotation too, not just position
     public readonly Sync<bool> AlignRotation;
 
-    // How far from the guide a released item still gets captured, in the guide's local scale.
+    // capture distance for a released item, guide's local scale
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Range;
 
-    // Seconds the item takes to glide onto the constrained pose. 0 places it instantly.
+    // glide seconds, 0 places instantly
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> SettleTime;
 
-    // Empty leaves parentage alone.
+    // empty leaves parentage alone
     public readonly SyncRef<Slot> AttachUnder;
 
     private MagnetRegistry? _registry;
@@ -37,14 +33,12 @@ public abstract class MagnetGuide : Component
         AttachUnder = new SyncRef<Slot>(this);
     }
 
-    // Range in world units.
+    // Range in world units
     public float WorldRange => Slot != null ? Slot.LocalScaleToGlobal(System.Math.Max(0f, Range.Value)) : 0f;
 
-    // True when this guide is live and worth asking.
     public bool IsUsable => !IsDestroyed && Enabled.Value && Slot != null && !Slot.IsDestroyed && Slot.IsActive;
 
-    // False when the shape is degenerate (a zero-length rail, a point dead on a ring's axis) and has
-    // no answer to give.
+    // false when the shape is degenerate, zero-length rail or point dead on a rings axis
     public abstract bool Constrain(in float3 worldPosition, in floatQ worldRotation, out float3 position, out floatQ rotation);
 
     public override void OnStart()

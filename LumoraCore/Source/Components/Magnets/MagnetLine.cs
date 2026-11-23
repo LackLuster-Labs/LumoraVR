@@ -6,17 +6,16 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Magnets;
 
-// Rail between two local points. The item slides to the closest spot along it.
 [ComponentCategory("Interaction/Magnets")]
 public class MagnetLine : MagnetGuide
 {
-    // In local space.
+    // in local space
     public readonly Sync<float3> Start;
 
-    // In local space.
+    // in local space
     public readonly Sync<float3> End;
 
-    // Keep the result between the two points instead of running off along the infinite line.
+    // clamp between the two points, not the infinite line
     public readonly Sync<bool> ClampToSegment;
 
     public MagnetLine()

@@ -6,15 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Magnets;
 
-// One undo step covering a whole carry: where the item sat before it was picked up, where it
-// ended up after the snap resolved, and which socket claimed it.
-//
-// SlotTransformUndoBatch captures the "before" pose the instant it is begun, and by the time a
-// grabbable raises its grabbed event the item is ALREADY reparented under the hand with its world
-// pose preserved. Capturing there would record "under the holder slot", and undo would shove the
-// object back into a hand that has since moved. So this batch takes the before-pose as explicit
-// values, which the magnet reconstructs from the grabbable's recorded pre-grab parent, and the
-// whole drag plus the snap collapses into a single step. -xlinka
+// before-pose from the grabbables pre-grab parent, by the grabbed event the item is already under the hand -xlinka
 public sealed class MagnetPlacementUndo : IUndoBatch, IUndoTargetQuery
 {
     private struct Pose
@@ -45,7 +37,7 @@ public sealed class MagnetPlacementUndo : IUndoBatch, IUndoTargetQuery
         LocalizedDescription = description;
     }
 
-    // Null when there is nothing to track.
+    // null when theres nothing to track
     public static MagnetPlacementUndo? Begin(
         Magnet magnet,
         Slot? parent,
@@ -63,9 +55,8 @@ public sealed class MagnetPlacementUndo : IUndoBatch, IUndoTargetQuery
         return new MagnetPlacementUndo(slot, magnet, in pose, socketBefore, description);
     }
 
-    // The end pose is passed in rather than read off the slot because the settle glide is still
-    // running and the live values are mid-flight. Returns null when nothing actually moved, so an
-    // aborted carry never lands in the history.
+    // end pose is passed in, the settle glide is still running so the live values are mid-flight
+    // null when nothing moved so an aborted carry never lands in history
     public MagnetPlacementUndo? Commit(
         MagnetSocket? socketAfter,
         Slot? parent,
@@ -111,17 +102,15 @@ public sealed class MagnetPlacementUndo : IUndoBatch, IUndoTargetQuery
     {
         if (_slot.IsDestroyed || _magnet.IsDestroyed)
             return false;
-        // The recorded parent going away takes the whole step with it: writing the local pose under
-        // whatever parent the item has NOW would throw it somewhere nobody asked for.
+        // recorded parent gone, drop the whole step. writing the local pose under the current parent misplaces the item
         if (!UndoTargets.CanRestoreUnder(pose.Parent))
             return false;
 
-        // Free the socket the item is leaving before anything reparents, or the socket it moves to
-        // would see two occupants for an instant and refuse the claim.
+        // free the old socket before reparenting or the new one sees two occupants for an instant and refuses the claim
         if (vacate != null && !vacate.IsDestroyed)
             vacate.ReleaseItem(_magnet);
 
-        // Local values mean nothing under the wrong parent, so parentage first.
+        // parent first, local values mean nothing under the wrong parent
         if (pose.Parent != null && !ReferenceEquals(_slot.Parent, pose.Parent))
             _slot.SetParent(pose.Parent);
 

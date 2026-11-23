@@ -4,27 +4,21 @@
 using System;
 using System.Collections.Generic;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Something eaten or drunk by holding it to your mouth. It comes in Bites, each taking BiteSeconds of being
-// within Reach of someone's mouth (in this slot's scale), and the last bite finishes it. MustBeHeld leaves
-// it alone unless a hand holds it; FeedOthers lets someone other than the holder eat it. PauseBetweenBites
-// makes the mouth move away before the next bite starts, and KeepProgress keeps a bite half taken when it
-// does. DestroyWhenEaten removes the whole object once it is finished.
-//
-// The host decides who is eating it, from where everyone's head is, and keeps count, so every machine
-// agrees and nobody else writes it. Every machine tells what it sees happen: a bite coming along, a bite
-// taken, the last one. -xlinka
+// Reach is in slot scale. host picks the eater from head positions, keeps count, no other machine writes it -xlinka
 [ComponentCategory("Interaction")]
 public sealed class Edible : Component
 {
-    // In front of and a little below the eyes, at the person's scale.
     private const float MouthAhead = 0.07f;
     private const float MouthBelow = 0.06f;
 
     public readonly Sync<int> Bites;
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> BiteSeconds;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Reach;
     public readonly Sync<bool> MustBeHeld;
     public readonly Sync<bool> FeedOthers;
@@ -32,20 +26,19 @@ public sealed class Edible : Component
     public readonly Sync<bool> KeepProgress;
     public readonly Sync<bool> DestroyWhenEaten;
 
-    // Kept by the host.
+    // host-written
     public readonly Sync<int> BitesTaken;
     [NonPersistent]
     public readonly Sync<float> Progress;
     [NonPersistent]
     public readonly SyncRef<User> Eater;
 
-    // Who is eating it, the bite under way counting from zero, and how far into it, 0 to 1.
+    // eater, current bite index from zero, progress into it 0..1
     public event Action<Edible, User?, int, float>? Eating;
 
-    // Who took it and which bite, counting from zero.
+    // eater and bite index from zero
     public event Action<Edible, User?, int>? BiteTaken;
 
-    // Who took the last bite.
     public event Action<Edible, User?>? Eaten;
 
     private readonly List<User> _users = new();
@@ -127,7 +120,6 @@ public sealed class Edible : Component
             });
     }
 
-    // Whoever may eat it with a mouth in reach, the nearest of them.
     private User? Nearest(World world)
     {
         var slot = Slot;
@@ -163,7 +155,6 @@ public sealed class Edible : Component
         return best;
     }
 
-    // Told from what changed, so every machine tells the same things once their changes arrive.
     public override void OnChanges()
     {
         base.OnChanges();

@@ -6,10 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// Wire box at the collider's offset, with a pad on each of the six faces. Opposite faces drive the
-// same size component, each along its own outward axis, so pulling either one widens the box in both
-// directions about the offset - which is what the collider actually does, and pretending otherwise
-// would make one of the two pads lie.
 [ComponentCategory("Utility/Gizmos")]
 [GizmoForComponent(typeof(BoxCollider))]
 public class BoxColliderGizmo : ColliderGizmo<BoxCollider>
@@ -38,7 +34,7 @@ public class BoxColliderGizmo : ColliderGizmo<BoxCollider>
         if (collider == null)
             return;
 
-        // Half-extent per unit of Size: the face sits at Size/2 from the centre.
+        // half-extent per unit of Size, the face sits at Size/2 from the centre
         _xPositive = AddHandle("SizeX+", float3.Right, collider.Size, 0, 0.5f, GizmoMaterialKind.AxisX, MinimumSize);
         _xNegative = AddHandle("SizeX-", float3.Left, collider.Size, 0, 0.5f, GizmoMaterialKind.AxisX, MinimumSize);
         _yPositive = AddHandle("SizeY+", float3.Up, collider.Size, 1, 0.5f, GizmoMaterialKind.AxisY, MinimumSize);
@@ -66,6 +62,6 @@ public class BoxColliderGizmo : ColliderGizmo<BoxCollider>
         PlaceHandle(_zNegative, center - new float3(0f, 0f, half.z));
     }
 
-    // A zero-thickness box is a shape the physics side has to guess about, so the pads stop short.
+    // zero-thickness box makes physics guess, so the pads stop short
     private const float MinimumSize = 0.001f;
 }

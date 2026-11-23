@@ -6,8 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// dragging slides the target in the plane PERPENDICULAR to the handle's axis (the small corner squares
-// between two arrows); the plane is frozen at grab so it doesn't chase the object it moves
+// Drag plane is perpendicular to the handle axis and stays fixed from grab time.
 [ComponentCategory("Hidden")]
 public class PlaneTranslateHandle : TransformHandle
 {
@@ -34,7 +33,7 @@ public class PlaneTranslateHandle : TransformHandle
         if (!_valid)
             return;
         if (!RayPlane(rayOrigin, rayDirection, _planeOrigin, _planeNormal, out var hit))
-            return; // beam swung parallel to the plane this frame - hold position
+            return; // beam swung parallel to the plane this frame, hold position
         MoveTarget(target, _startPosition + (hit - _startHit));
     }
 }

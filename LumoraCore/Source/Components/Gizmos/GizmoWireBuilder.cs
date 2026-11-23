@@ -7,18 +7,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// Collects the line segments a component gizmo wants drawn, in the gizmo slot's local space. Output
-// is a flat vertex list read two at a time (a, b, a, b, ...) plus a parallel per-vertex color list.
-//
-// Line topology, not a mesh. The procedural mesh pipeline is triangles all the way down, so every
-// wire shape built there is a tube - a wire box becomes twelve capped cylinders, a wire sphere three
-// tori - and a collider gizmo would end up carrying more geometry than the collider it annotates.
-// Emitting segments and letting the hook push them into one line-primitive surface costs one draw
-// call and no mesh assets, which is also what the slot gizmo's bounds outline already does.
-//
-// Every emitter writes in the gizmo's own local space, so the shapes ride the slot transform and a
-// moving target re-emits nothing. Rebuilds happen when a field the shape reads changes, and only
-// then. -xlinka
 public sealed class GizmoWireBuilder
 {
     private readonly List<float3> _vertices = new();
@@ -74,7 +62,7 @@ public sealed class GizmoWireBuilder
         Arc(center, u, v, radius, 0f, MathF.PI * 2f, segments);
     }
 
-    // radians; angle zero points along u
+    // radians, angle zero points along u
     public void Arc(in float3 center, in float3 u, in float3 v, float radius, float startAngle, float sweep,
         int segments = 32)
     {
@@ -114,8 +102,8 @@ public sealed class GizmoWireBuilder
         }
     }
 
-    // along +Y; height is the total tip-to-tip length matching the collider field, so the straight
-    // section is what's left after the two hemisphere caps
+    // along +Y. height is the total tip-to-tip length like the collider field, the straight section is whats left
+    // after the two caps
     public void Capsule(in float3 center, float radius, float height, int segments = 24)
     {
         float straight = MathF.Max(0f, height - radius * 2f) * 0.5f;
@@ -156,7 +144,7 @@ public sealed class GizmoWireBuilder
         }
     }
 
-    // XY plane, where flat content (text, quads) lives
+    // XY plane, where flat content like text and quads lives
     public void Rect(in float3 center, float width, float height)
     {
         float hw = width * 0.5f;
@@ -238,10 +226,7 @@ public sealed class GizmoWireBuilder
         corners[3] = center - right * halfWidth + up * halfHeight;
     }
 
-    // Any orthonormal pair spanning the plane perpendicular to axis. The helper
-    // vector is picked to be the one furthest from the axis, so the cross product never collapses.
-    // LookRotation is deliberately not used near this: it returns the inverse rotation, and a circle
-    // built on it goes edge-on at oblique angles. -xlinka
+    // LookRotation deliberately not used, it bloody returns the inverse, a circle on it goes edge-on at oblique angles -xlinka
     private static void Basis(in float3 axis, out float3 u, out float3 v)
     {
         var n = axis.LengthSquared < 1e-10f ? float3.Up : axis.Normalized;
