@@ -3,38 +3,31 @@
 
 using System;
 using System.Collections.Generic;
+using Lumora.Core.Components.Utility;
 using Lumora.Core.Input;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Avatar.IK;
 
-// A skinned leg beside the mapped one that ends on the same foot.
-//
-// Some rigs map the humanoid onto a plain proxy skeleton and skin the body to a second set of leg bones with
-// their own proportions: the thigh starts lower, the knee sits elsewhere, and only the ankle and the toes land
-// where the proxy's do. Whatever posed those bones in the rig's own tooling does not come with it, so left
-// alone they hang at rest while the proxy walks. The solver poses them as a leg of their own: thigh and shin
-// from where the skinned thigh hangs to the proxy foot's target, the same knee hinge, and the foot turned as
-// the proxy foot is turned. -xlinka
 public sealed class SideLeg
 {
     public Slot Thigh { get; private set; } = null!;
     public Slot Knee { get; private set; } = null!;
     public Slot Foot { get; private set; } = null!;
     public Slot? Toe { get; private set; }
-    // The toe is posed only when nothing else holds it: a roll or curl the rig drives from the mapped foot stays.
+    // toe is posed only when nothing else holds it, a roll or curl the rig drives off the mapped foot stays
     public bool OwnsToe { get; private set; }
     public List<Slot> OwnBones { get; } = new();
 
-    // The skinned foot's rest rotation against the mapped foot's, and the toe's against the skinned foot.
+    // rest rotations
     public floatQ FootInMapped = floatQ.Identity;
     public floatQ ToeInFoot = floatQ.Identity;
 
-    // Measured each solve at the live scale.
+    // measured each solve at live scale
     public float ThighLength, ShinLength;
 
-    // How far the skin around the foot bone reaches below it at rest, against the rig's scale: a fold that lays
-    // the foot bone down keeps it this far off the floor.
+    // skin depth below the foot bone at rest, against the rig scale. a fold that lays the foot bone down keeps it
+    // this far off the floor
     public float HeelPerScale;
 
     public string Describe()
@@ -45,8 +38,8 @@ public sealed class SideLeg
     private const float HipReach = 0.5f;
     private const float MinSegment = 0.25f;
 
-    // restPosition and restRotation give a bone's world pose with everything below the solver's reset bones at
-    // rest; bones lists every skinned bone; isHeld says whether something else drives a bone's rotation.
+    // restPosition, restRotation = world pose with everything below the solvers reset bones at rest
+    // isHeld = a bones rotation is driven elsewhere
     public static SideLeg? Detect(HumanoidRig rig, Chirality side, IEnumerable<Slot> bones,
         Func<Slot, float3> restPosition, Func<Slot, floatQ> restRotation, Func<Slot, bool> isBone,
         Func<Slot, bool> isHeld, float3 up, float3 forward)
@@ -83,6 +76,9 @@ public sealed class SideLeg
             var thigh = shin != null ? SkinnedParent(shin, isBone) : null;
             if (shin == null || thigh == null || mapped.Contains(shin) || mapped.Contains(thigh))
                 continue;
+            // rig constraints already turn it with the mapped leg
+            if (FollowsMapped(shin, mapped) && FollowsMapped(thigh, mapped))
+                continue;
             float3 sk = restPosition(shin), sh = restPosition(thigh);
             if (float3.Distance(sh, h) > HipReach * leg)
                 continue;
@@ -117,6 +113,26 @@ public sealed class SideLeg
             return found;
         }
         return null;
+    }
+
+    private static bool FollowsMapped(Slot slot, HashSet<Slot> mapped)
+    {
+        foreach (var component in slot.Components)
+        {
+            if (component is CopyGlobalTransform { Enabled.Value: true } copier && copier.CopyRotation.Value
+                && copier.Source.Target is { } copied && mapped.Contains(copied))
+                return true;
+            if (component is not TransformConstraint { Enabled.Value: true } constraint
+                || constraint.Kind.Value is not (ConstraintKind.Parent or ConstraintKind.Rotation))
+                continue;
+            for (int i = 0; i < constraint.Sources.Count; i++)
+            {
+                var entry = constraint.Sources[i];
+                if (entry?.Source.Target is { } source && entry.Weight.Value > 0f && mapped.Contains(source))
+                    return true;
+            }
+        }
+        return false;
     }
 
     private static Slot? SkinnedParent(Slot slot, Func<Slot, bool> isBone)

@@ -6,43 +6,28 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Avatar;
 
-// What the status dot on a nameplate is allowed to say.
-//
-// Three states, because three are all we can prove. There is no Muted and no Disconnected here on
-// purpose: nothing in the engine consumes User.IsMuted or User.IsSilenced (there is no voice path yet),
-// and User.Ping / User.LastSyncMessage are declared but never written, so a mute dot or a connection dot
-// would be a light with no wire behind it. Add them the day the signal is real. -xlinka
 public enum NameplatePresence
 {
-    // Here and moving.
+    // here and moving
     Present,
 
-    // Still here, but nothing has moved for a while.
+    // here, nothing moved for a while
     Idle,
 
-    // The user's client has this world in the background - dashboard, another world, alt-tabbed. This is
-    // the replicated User.IsPresent flag, not a guess.
+    // client has this world in the background, dash or another world or alt-tab. replicated User.IsPresent flag, not a guess
     Away,
 }
 
-// Derives presence for ONE user, on the peer that is looking at them.
-//
-// Everything it reads is already on the wire: the body-node tracking streams and User.IsPresent. It adds
-// no sync member and sends nothing - each peer reaches its own answer from the same replicated motion,
-// which is also why two peers can briefly disagree by a sample interval and neither is wrong.
-//
-// Sampled at 4Hz rather than per frame. Idleness is a minute-scale question and a per-frame transform
-// read per user per peer is a cost with no answer attached to it. -xlinka
 public sealed class NameplateActivityWatcher
 {
     private const float SampleInterval = 0.25f;
 
-    // Metres. Below this the head has not moved, it has jittered - a seated desktop user's head is exactly
-    // still, a tracked headset's never is, and the threshold is what keeps VR from reading as permanently
-    // active while still letting a genuinely motionless tracker go idle.
+    // metres. below this its jitter not movement. a seated desktop head is exactly still and a tracked headset
+    // never is
+    // this stops VR reading as always active while a truly motionless tracker can still go idle
     private const float MoveEpsilonSquared = 0.004f * 0.004f;
 
-    // 1 - |dot| for two quaternions, about 1.6 degrees of turn.
+    // 1 - |dot| of two quaternions, ~1.6 degrees of turn
     private const float TurnEpsilon = 1e-4f;
 
     private float _sampleCountdown;
@@ -68,15 +53,13 @@ public sealed class NameplateActivityWatcher
         State = NameplatePresence.Present;
     }
 
-    // Returns true when the state changed, so the caller only retints on a transition.
+    // true when the state changed, caller only retints on a transition
     public bool Tick(UserRoot? root, User? user, float delta)
     {
         var previous = State;
 
         if (user != null && !user.IsDestroyed && !user.IsPresent.Value)
         {
-            // Backgrounded beats idle: they are not looking at this world at all, so how long their avatar
-            // has been still says nothing useful.
             _stillSeconds = 0f;
             _primed = false;
             State = NameplatePresence.Away;
@@ -91,7 +74,7 @@ public sealed class NameplateActivityWatcher
         var head = root?.HeadSlot;
         if (root == null || root.IsDestroyed || head == null || head.IsDestroyed)
         {
-            // No body to read yet. Do not accrue idle time against a user whose avatar has not arrived.
+            // no body yet, don't accrue idle time before the avatar arrives
             _primed = false;
             _stillSeconds = 0f;
             State = NameplatePresence.Present;
@@ -133,8 +116,6 @@ public sealed class NameplateActivityWatcher
     }
 }
 
-// Dash tokens, so the dot says the same thing in the same colour the session screen does. Colour only:
-// which state the dot is in is the watcher's answer above and nothing here touches it. -xlinka
 public static class NameplatePresenceColors
 {
     public static readonly color Present = DashTheme.Positive;

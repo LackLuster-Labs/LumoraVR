@@ -9,10 +9,8 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
-// After everything that poses bones (the IK at 1000, hair and tails at 2000): it asks for its hook when a bone
-// moved since the hook last read them, and the hook clears that when it reads. Updating first, it asked on
-// the frame after the bones moved, the hook read and cleared that frame's moves along with them, and the next
-// frame's moves landed after the ask: a body moving every frame was drawn on every other one. -xlinka
+// after everything that poses bones, IK 1000, hair and tails 2000, the hook clears the request when it reads
+// updating first draws a body moving every frame on every other frame, ffs -xlinka
 [DefaultUpdateOrder(5000)]
 [ComponentCategory("Animation")]
 public class SkeletonBuilder : ImplementableComponent
@@ -23,13 +21,12 @@ public class SkeletonBuilder : ImplementableComponent
     public readonly SyncRef<Slot> RootBone = null!;
 
     // order must match what mesh bone weights expect
-    // The bone lists are ordinary sync members: readonly fields are what member discovery sees, so they get
-    // initialized before OnAwake, replicate to every peer, and save. A property with a setter never did. -xlinka
+    // readonly fields cos only those are found by member discovery, so init before OnAwake, replicate, save -xlinka
     public readonly SyncFieldList<string> BoneNames = new();
 
     public readonly SyncRefList<Slot> BoneSlots = new();
 
-    // local space relative to parent bone; used to build inverse bind pose matrices
+    // local space relative to parent bone, used to build inverse bind pose matrices
     public readonly SyncFieldList<float4x4> RestPoseTransforms = new();
 
     public readonly Sync<bool> IsBuilt = new();
@@ -38,10 +35,7 @@ public class SkeletonBuilder : ImplementableComponent
 
     public bool BoneHierarchyChanged { get; set; }
 
-    // The hook used to re-read and compare every bone every frame, moving or not: a hundred-odd bones a frame
-    // on every avatar in the room, most of them standing still. Now the bones, and every slot between a bone
-    // and the one it hangs from, say when they move, and the hook runs only on a frame one did. It clears
-    // this before it reads, so a move that lands mid-push is pushed on the next frame. -xlinka
+    // hook clears this before reading so a move landing mid-push goes out on the next frame -xlinka
     public bool PosesDirty
     {
         get => _posesDirty;
@@ -53,14 +47,17 @@ public class SkeletonBuilder : ImplementableComponent
     private readonly List<(Slot Slot, Action<IChangeable> Moved)> _watched = new();
     private readonly HashSet<Slot> _bones = new();
 
-    // Which bones moved, so the hook reads those and not the whole rig: a moving avatar turns a few dozen of
-    // its hundred-odd bones a frame. Every watched slot knows the bones whose pose it is part of. -xlinka
+    // the bone above each bone when the skeleton was last built, what the hook parents it to. null = posed against
+    // this slot
+    private Slot?[] _builtParents = Array.Empty<Slot?>();
+
     private readonly object _movedLock = new();
     private readonly HashSet<int> _movedBones = new();
     private bool _allBonesMoved = true;
 
-    // The bone indices (BoneSlots order) moved since the last call, or false when every bone has to be read
-    // (a rebuild or a re-watch). Hands over what it has and starts again.
+    // bone indices in BoneSlots order moved since the last call, false when every bone needs reading on a rebuild or
+    // re-watch
+    // clears the set after handing it over
     public bool TakeMovedBones(List<int> into)
     {
         lock (_movedLock)
@@ -97,10 +94,8 @@ public class SkeletonBuilder : ImplementableComponent
     private readonly List<Slot> _structureSources = new();
     private volatile bool _useStale = true;
 
-    // Raised by the rendering hook once the platform skeleton actually exists. A skinned mesh cannot
-    // build until then, and the ref being ASSIGNED is not the same event as the skeleton being READY -
-    // the builder's own hook may not have run yet. Without this a renderer that binds too early simply
-    // never builds, and polling for it instead costs a full mesh rebuild every frame. -xlinka
+    // ref assigned isnt skeleton ready, the builders hook might not have run yet
+    // a renderer binding too early never builds and polling costs a full mesh rebuild every frame -xlinka
     public event System.Action? SkeletonReady;
 
     public void NotifySkeletonReady() => SkeletonReady?.Invoke();
@@ -111,7 +106,6 @@ public class SkeletonBuilder : ImplementableComponent
     {
         base.OnAwake();
 
-        // IsBuilt = false (C# default, no OnInit needed)
 
         RootBone.OnChanged += (field) => BonesChanged();
         BoneNames.OnChanged += (list) => BonesChanged();
@@ -132,8 +126,8 @@ public class SkeletonBuilder : ImplementableComponent
     {
         base.OnUpdate(delta);
 
-        // The hook consumes BoneHierarchyChanged when it actually rebuilds. Hook work is budgeted
-        // and may run in a later frame; clearing here loses late-arriving bones/rest poses.
+        // the hook clears BoneHierarchyChanged when it rebuilds. hook work is budgeted and can land a frame later
+        // clearing here loses late bones and rest poses
         if (IsBuilt.Value && BoneCount > 0)
         {
             if (_watchStale)
@@ -147,18 +141,10 @@ public class SkeletonBuilder : ImplementableComponent
         }
     }
 
-    // A PICTURE OF SOMEBODY FAR OFF IS POSED LESS OFTEN.
-    //
-    // Sending a moved skeleton to the renderer is a call per bone, and a crowd's avatars all move every frame.
-    // Somebody else's avatar is posed on its pose frames (AvatarViewLod): every other frame between 10 and 25
-    // metres, every third further, every fourth behind the viewer. The skeleton takes the pose on those frames,
-    // when the IK, the hair and the animation have all just run, and in view the hook glides to it over the
-    // frames up to the next one instead of jumping, so a body posed every other frame still moves every frame.
-    // One drawn as a picture is only posed for the next picture. -xlinka
     private Slot? _lodRoot;
     private ulong _lodRootAt = ulong.MaxValue;
 
-    // Frames the hook spreads the pose it is handed over: 1 is at once.
+    // frames the hook blends a new pose over, 1 = instant
     public int PoseBlendFrames { get; private set; } = 1;
 
     private bool PoseWaits()
@@ -171,16 +157,17 @@ public class SkeletonBuilder : ImplementableComponent
         }
         var view = Avatar.AvatarViewLod.Look(_lodRoot);
         bool takes = view.Level == Avatar.AvatarViewLod.Level.StandIn ? view.Capturing : view.PoseFrame(frame);
+        // a body behind the head can still be in a mirror or a camera shot, posed every 4th frame it glides between
+        // poses instead of stepping at a quarter of the frame rate -xlinka
         if (takes)
-            PoseBlendFrames = view.Level is Avatar.AvatarViewLod.Level.Reduced or Avatar.AvatarViewLod.Level.Distant
+            PoseBlendFrames = view.Level is Avatar.AvatarViewLod.Level.Reduced or Avatar.AvatarViewLod.Level.Distant or Avatar.AvatarViewLod.Level.Hidden
                 ? Avatar.AvatarViewLod.PoseInterval(view.Level) : 1;
         return !takes;
     }
 
-    // The hook is still gliding to the last pose it took, so it runs again next frame whether or not a bone moved.
+    // hook still gliding to the last pose, runs again next frame even if no bone moved
     public bool PoseGliding { get; set; }
 
-    // A pose frame came with bones moved: the hook takes them on its next run. Between pose frames it only glides.
     public bool PoseDue { get; set; }
 
     public override void OnDestroy()
@@ -203,9 +190,8 @@ public class SkeletonBuilder : ImplementableComponent
         AllBonesMoved();
     }
 
-    // Each bone, and every slot above it up to the bone it hangs from, or up to this builder's slot for a root
-    // bone: everything a bone's pose and the skeleton's own offset are read from. The avatar walking about
-    // moves this slot and what is above it, which changes no pose, so none of that is watched.
+    // watch both transform paths to the common ancestor when bones detach
+    // watching only the skeleton side leaves detached parts following the old body - xlinka
     private void WatchBones()
     {
         _watchStale = false;
@@ -218,7 +204,7 @@ public class SkeletonBuilder : ImplementableComponent
                 bones.Add(bone);
         }
 
-        // Anything added, removed or moved under the skeleton can hang a renderer or a collider off a bone.
+        // anything added, removed or moved under the skeleton can put a renderer or collider on a bone
         foreach (var source in new[] { owner, RootBone.Target })
         {
             if (source != null && !source.IsDestroyed && !_structureSources.Contains(source))
@@ -229,21 +215,41 @@ public class SkeletonBuilder : ImplementableComponent
         }
         _useStale = true;
 
-        // Every list is finished before anything subscribes, so a move landing on another thread never reads
-        // one half built.
+        if (BoneHierarchyChanged || _builtParents.Length != BoneSlots.Count)
+        {
+            _builtParents = new Slot?[BoneSlots.Count];
+            for (int i = 0; i < BoneSlots.Count; i++)
+                _builtParents[i] = BoneSlots[i] is { IsDestroyed: false } built ? BoneAbove(built, bones) : null;
+        }
+
+        // every list is built before anything subscribes so a move on another thread never reads a half built one
         var reaches = new Dictionary<Slot, List<int>>();
+        void Reach(Slot s, int i)
+        {
+            if (!reaches.TryGetValue(s, out var reach))
+                reaches[s] = reach = new List<int>();
+            if (reach.Count == 0 || reach[^1] != i)
+                reach.Add(i);
+        }
         for (int i = 0; i < BoneSlots.Count; i++)
         {
             if (BoneSlots[i] is not { IsDestroyed: false } bone)
                 continue;
-            for (var s = bone; s != null && !s.IsDestroyed && !ReferenceEquals(s, owner); s = s.Parent)
+            var frame = _builtParents[i] is { IsDestroyed: false } parent ? parent : owner;
+            Slot? meet = null;
+            for (var s = bone; s != null && !s.IsDestroyed; s = s.Parent)
             {
-                if (!ReferenceEquals(s, bone) && bones.Contains(s))
+                if (frame != null && (ReferenceEquals(s, frame) || frame.IsDescendantOf(s)))
+                {
+                    meet = s;
                     break;
-                if (!reaches.TryGetValue(s, out var reach))
-                    reaches[s] = reach = new List<int>();
-                reach.Add(i);
+                }
+                Reach(s, i);
             }
+            if (frame == null || meet == null || ReferenceEquals(meet, frame))
+                continue;
+            for (var f = frame; f != null && !f.IsDestroyed && !ReferenceEquals(f, meet); f = f.Parent)
+                Reach(f, i);
         }
         foreach (var (s, reach) in reaches)
         {
@@ -270,14 +276,24 @@ public class SkeletonBuilder : ImplementableComponent
         foreach (var source in _structureSources)
             source.SubtreeStructureChanged -= OnStructureChanged;
         _structureSources.Clear();
-        // A bone this skeleton no longer looks after writes its pose like any other slot.
         foreach (var bone in _bones)
             bone.NodePoseUnused = false;
         _bones.Clear();
     }
 
-    // Marking the bones above the change as used at once is always safe, and means a thing put on a hand is
-    // never placed against a node that stopped following the hand; the next update works out the rest. -xlinka
+    // the nearest bone above, as the skeleton parents its bones
+    private static Slot? BoneAbove(Slot bone, HashSet<Slot> bones)
+    {
+        for (var s = bone.Parent; s != null; s = s.Parent)
+        {
+            if (bones.Contains(s))
+                return s;
+        }
+        return null;
+    }
+
+    // marking the bones above the change as used right away is always safe
+    // something put on a hand never gets placed against a node that stopped following it, the next update sorts the rest -xlinka
     private void OnStructureChanged(Slot changed)
     {
         for (var s = changed; s != null && !ReferenceEquals(s, Slot); s = s.Parent)
@@ -288,9 +304,9 @@ public class SkeletonBuilder : ImplementableComponent
         _useStale = true;
     }
 
-    // A bone's node is read when something with a platform side (a renderer, a collider, a light) sits on the
-    // bone or anywhere under it, its own children's local helpers included; anything else is carried by the
-    // skeleton alone.
+    // a bones node is read when something with a platform side like a renderer, collider or light sits on or under
+    // it, local helper children included
+    // otherwise the skeleton carries it
     private void MarkNodeUse()
     {
         _useStale = false;
@@ -309,8 +325,8 @@ public class SkeletonBuilder : ImplementableComponent
         read = false;
         foreach (var component in slot.Components)
         {
-            // A collider's body hangs under the world and is placed from the slot's own transform, never its node,
-            // so a bone carrying nothing but colliders still leaves its node alone. -xlinka
+            // collider bodies hang under the world and place from the slot transform, never the node
+            // so a bone with only colliders on it doesn't need its node read -xlinka
             if (component is IImplementable && component is not Collider)
             {
                 read = true;

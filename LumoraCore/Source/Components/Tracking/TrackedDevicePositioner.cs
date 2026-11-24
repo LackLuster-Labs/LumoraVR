@@ -10,7 +10,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Users")]
-[DefaultUpdateOrder(-1000000)] // Runs very early - before IK and other components
+[DefaultUpdateOrder(-1000000)] 
 public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
 {
     public readonly Sync<int> DeviceIndex = null!;
@@ -34,14 +34,13 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
 
     public readonly Sync<bool> CreateAvatarObjectSlot = null!;
 
-    // Internal state
     private UserRoot _userRoot = null!;
     private bool _isRegistered;
     private TransformStreamDriver _streamDriver = null!;
     private bool _streamDriverChecked;
 
-    // pure read, never writes synced fields, so a property access (including remote/inspector reads) has
-    // no replication side effects; DeviceIndex/CorrespondingBodyNode are written only from the update path
+    // pure read, never writes synced fields so property reads, remote or inspector, have no replication side effects
+    // DeviceIndex/CorrespondingBodyNode are only written from the update path
     public ITrackedDevice TrackedDevice
     {
         get
@@ -53,7 +52,6 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
             if (input == null)
                 return null!;
 
-            // If AutoBodyNode is set, use that to find the device
             if (AutoBodyNode.Value.HasValue)
             {
                 var device = input.GetBodyNode(AutoBodyNode.Value.Value);
@@ -63,7 +61,6 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
                 return null!;
             }
 
-            // Otherwise use DeviceIndex
             if (DeviceIndex.Value >= 0 && DeviceIndex.Value < input.InputDeviceCount)
             {
                 return (input.GetDevice(DeviceIndex.Value) as ITrackedDevice) ?? null!;
@@ -120,17 +117,14 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
     {
         base.OnUpdate(delta);
 
-        // If not registered yet, keep trying (SyncRef may resolve later on client)
+        // SyncRef may resolve later on a client, keep trying
         if (!_isRegistered)
         {
             FindUserRoot();
             TryRegisterWithInput();
         }
 
-        // The body's own socket goes up as soon as the body is this machine's, focused or not. Input frames skip a
-        // world in the background, and a joined world settles there first: an avatar put on meanwhile found no
-        // head socket, so its IK never ran and the host dressed the socket in the default head once it came.
-        // -xlinka
+        // no waiting on focus, input frames skip background worlds and an avatar put on with no socket gets no IK -xlinka
         if (BodyNodeRoot.Target == null && CreateAvatarObjectSlot.Value && AutoBodyNode.Value.HasValue && IsUnderLocalUser
             && World.IsLocalAllocationReady)
         {
@@ -158,7 +152,6 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
 
     public override void OnDestroy()
     {
-        // Unregister from InputInterface
         if (_isRegistered)
         {
             var input = Engine.Current?.InputInterface;
@@ -197,11 +190,9 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
         {
             BodyNodeRoot.Target = Slot.AddSlot("BodyNode");
 
-            // Attach AvatarSocket
             var objectSlot = BodyNodeRoot.Target.AttachComponent<AvatarSocket>();
             ObjectSlot.Target = objectSlot;
 
-            // Drive IsTracking and IsActive from this component
         }
 
         if (AutoBodyNode.Value.HasValue && ObjectSlot.Target != null)
@@ -220,11 +211,9 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
 
         if (device != null && BodyNodeRoot.Target != null)
         {
-            // The parent Slot is the tracked/default body transform. BodyNodeRoot is only the
-            // equipment/body-node offset child. When tracking is absent the offset must be
-            // identity; otherwise a stale desktop write can stack another head height under
-            // Head and pull the avatar head/nameplate away from the camera. A body tracker keeps
-            // its calibrated offset instead, so an occluded puck does not flap synced writes.
+            // no tracking, offset must be identity or stale desktop writes stack another bloody head height under
+            // Head
+            // a body tracker keeps its calibrated offset so an occluded puck doesnt flap synced writes
             if (device.IsTracking)
             {
                 SetIfChanged(BodyNodeRoot.Target.LocalPosition, device.BodyNodePositionOffset);
@@ -242,10 +231,8 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
                 var node = device.CorrespondingBodyNode;
                 if (socket.Node.Value != node)
                 {
-                    // A full socket turns the re-offer away and the old part's pose driver stays on this
-                    // device, so it is emptied first. The driver it gave up goes to an empty socket already
-                    // waiting for that part: when two pucks swap joints, the first one relabelled is that
-                    // socket. -xlinka
+                    // full socket refuses the re-offer and the outgoing parts pose driver stays, so empty it first
+                    // freed driver goes to an empty socket waiting for that part, like two pucks swapping joints -xlinka
                     var freed = socket.Equipped.Target?.Node ?? BodyNode.NONE;
                     if (socket.HasEquipped)
                         socket.Dequip(new System.Collections.Generic.HashSet<Avatar.IAvatarEquippable>());
@@ -259,8 +246,7 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
         }
     }
 
-    // A plain write marks the field for sync even when the value is the same, and these run every input
-    // frame for every tracked device.
+    // a plain write marks the field for sync even when unchanged, and this runs every input frame per tracked device
     private static void SetIfChanged<T>(Sync<T> field, T value)
     {
         if (!System.Collections.Generic.EqualityComparer<T>.Default.Equals(field.Value, value))
@@ -278,12 +264,12 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
             waiting[0].OfferToWearer();
     }
 
-    // Convert tracked poses into this node's parent frame before publishing its transform stream.
+    // tracked poses go into the parent frame before the transform stream publishes
     public void BeforeInputUpdate()
     {
-        // Device tracking space belongs to the focused user. Applying it in another world
-        // teleports that world's head/controllers toward the focused world's avatar.
-        // Overlay rigs still need tracking for the dashboard and detached panels.
+        // tracking space belongs to the focused user. applied in another world it teleports that world's
+        // head/controllers toward the focused avatar
+        // overlay rigs still need tracking for the dash and detached panels
         if (World == null || World.Focus == World.WorldFocus.Background || !IsUnderLocalUser)
             return;
 
@@ -304,8 +290,8 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
             {
                 pos = device.RawPosition;
                 rot = device.RawRotation;
-                // Body-node slots and extra trackers can have different parents. Resolve both
-                // through the same avatar tracking space before writing their local transforms.
+                // body-node slots and extra trackers can have different parents, resolve both through the avatar
+                // tracking space before writing local transforms
                 if (device.TrackingSpace != null && Slot.Parent is { } parent)
                 {
                     pos = parent.GlobalPointToLocal(device.Position);
@@ -314,11 +300,11 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
             }
             else
             {
-                // Keep authored/default pose when not tracking (important for desktop height)
+                // not tracking so keep the authored pose, desktop height depends on it
                 pos = Slot.LocalPosition.Value;
                 rot = Slot.LocalRotation.Value;
 
-                // If head/body defaults were zeroed, restore sane desktop height for head
+                // zeroed head default, restore a sane desktop head height
                 if (node == BodyNode.Head && pos.LengthSquared < 0.0001f)
                 {
                     var input = Engine.Current?.InputInterface;
@@ -330,29 +316,23 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
             node = device.CorrespondingBodyNode;
             SetIfChanged(CorrespondingBodyNode, node);
 
-            // Mirror the resolved device index into the synced field here, in the update path,
-            // so the TrackedDevice getter stays read-only. Only meaningful when AutoBodyNode
-            // drove the lookup; otherwise DeviceIndex is the authored input.
+            // resolved index goes into the synced field here so the TrackedDevice getter stays read-only
+            // only with AutoBodyNode, otherwise DeviceIndex is the authored input
             if (AutoBodyNode.Value.HasValue)
                 SetIfChanged(DeviceIndex, device is InputDevice inputDev ? inputDev.DeviceIndex : -1);
         }
         else
         {
-            // Keep current position when no device (don't reset to zero)
+            // no device so keep the current pose, dont reset to zero
             pos = Slot.LocalPosition.Value;
             rot = Slot.LocalRotation.Value;
         }
 
-        // Clamp and filter invalid values
         pos = ClampPosition(pos);
         rot = FilterRotation(rot);
 
-        // Skip only a truly still frame. The rotation gate was 0.0001 on 1-|dot|, which is about 1.6 degrees:
-        // a hand turning slowly left its controller (and the laser on it) frozen until the turn piled up past
-        // that, then jumped the whole 1.6 degrees at once, 3 cm at a metre. It is measured on the components
-        // now, because 1-|dot| in float cannot see a turn much under 0.05 degrees at all and stepped a slow
-        // hand whatever the threshold. The poses travel on their transform streams (or stay in the local
-        // userspace world), so writing every frame costs nothing on the wire. -xlinka
+        // rotation gate on components since 1-|dot| in float cant see a turn under 0.05 degrees and steps a slow hand
+        // poses travel on transform streams so writing every frame costs nothing on the wire -xlinka
         const float POS_THRESHOLD_SQ = 0.0001f * 0.0001f; // 0.1mm squared
         const float ROT_THRESHOLD_SQ = 2e-9f; // about 0.005 degrees
 
@@ -367,10 +347,8 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
         float qw = rot.w - side * currentRot.w;
         float rotDeltaSq = qx * qx + qy * qy + qz * qz + qw * qw;
 
-        // When a TransformStreamDriver shares this slot, the stream is the
-        // transport - writing the fields with sync generation would send every
-        // pose twice. Silent writes keep change events (Godot hook, stream
-        // sampling) while skipping the duplicate field sync.
+        // TransformStreamDriver on this slot is the transport, synced writes send each pose twice
+        // silent writes keep change events, Godot hook, stream sampling
         if (!_streamDriverChecked)
         {
             _streamDriver = Slot.GetComponent<TransformStreamDriver>()!;

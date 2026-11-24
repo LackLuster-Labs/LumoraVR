@@ -6,22 +6,10 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Avatar.IK;
 
-// Pure IK math. No engine/Component dependencies so it stays testable and
-// platform agnostic. Three solvers:
-//   - FabrikChain: general N-joint forward-and-backward reaching, used for
-//     the spine where joint count varies.
-//   - TwoBoneIK: analytic law-of-cosines solve for a 3-joint limb (arm/leg)
-//     with a pole vector controlling the elbow/knee bend direction. Cleaner
-//     and more stable than FABRIK for limbs.
-//   - SolveHingeChain (+ SeedPlanarFold): planar N-joint chain with a signed
-//     hinge range per joint, for multi-bend quadruped legs. Additive; the two
-//     above are untouched by it.
-// - xlinka
 public static class FabrikSolver
 {
     private const float Epsilon = 1e-5f;
-    // Never let a two-bone limb fully straighten - a hair of bend avoids the pop/lock and the
-    // unstable bend axis you get exactly at full extension.
+    // never fully straighten a two-bone limb, a hair of bend avoids the pop/lock and the unstable bend axis at full extension
     private const float MaxReachFraction = 0.999f;
 
     public static floatQ ViewRotationDelta(float3 restForward, floatQ viewRotation)
@@ -33,10 +21,6 @@ public static class FabrikSolver
         return (viewRotation * restView.Inverse).Normalized;
     }
 
-    // Solve an N-joint chain. joints[0] is the anchored root, joints[^1] is
-    // the end effector pulled toward target. lengths[i] is the rest distance
-    // between joints[i] and joints[i+1] (length == joints.Length - 1).
-    // joints is modified in place.
     public static void SolveChain(
         float3[] joints,
         float[] lengths,
@@ -45,18 +29,8 @@ public static class FabrikSolver
         float tolerance = 0.001f)
         => SolveChain(joints, lengths, target, 0f, iterations, tolerance);
 
-    // maxBendRadians > 0 constrains each joint to a CONE around the previous bone's direction.
-    //
-    // Plain FABRIK has no idea a spine is a spine. It satisfies segment lengths and nothing else, so a
-    // head target close to the hips is met by folding the chain into whatever hairpin reaches it - the
-    // literature's own comparison of constrained against unconstrained on a humanoid is exactly this,
-    // and a hunched crouch is where it shows worst. A per-joint cone is the cheapest constraint that
-    // fixes it: it costs one dot product and one rotation per joint per iteration, and it cannot make
-    // the chain unsolvable because the clamp only ever rotates a bone, never changes its length.
-    //
-    // Applied in the FORWARD pass alone. That pass walks root to end, so at joint i the previous bone
-    // is already final and is a real reference to measure against; doing it in the backward pass too
-    // would fight the target and stall the solve short. -xlinka
+    // maxBendRadians > 0 = per-joint cone around the previous bones direction, FORWARD pass only
+    // the previous bone is final there, in the backward pass it fights the target and stalls the solve short -xlinka
     public static void SolveChain(
         float3[] joints,
         float[] lengths,
@@ -77,7 +51,7 @@ public static class FabrikSolver
 
         float rootToTarget = float3.Distance(root, target);
 
-        // Target unreachable: stretch the chain straight toward it.
+        // unreachable, stretch the chain straight at it
         if (rootToTarget > totalLength)
         {
             for (int i = 0; i < n - 1; i++)
@@ -92,7 +66,7 @@ public static class FabrikSolver
 
         for (int iter = 0; iter < iterations; iter++)
         {
-            // Backward: end to target, walk toward root.
+            // backward, end to target, walk toward root
             joints[n - 1] = target;
             for (int i = n - 2; i >= 0; i--)
             {
@@ -102,7 +76,7 @@ public static class FabrikSolver
                 joints[i] = joints[i + 1] * (1f - lambda) + joints[i] * lambda;
             }
 
-            // Forward: root back to anchor, walk toward end.
+            // forward, root back to anchor, walk toward end
             joints[0] = root;
             for (int i = 0; i < n - 1; i++)
             {
@@ -127,27 +101,14 @@ public static class FabrikSolver
         }
     }
 
-    // A joint's allowed range, as the published FABRIK constraint model rather than the single symmetric
-    // cone we had.
-    //
-    // A circular cone is the wrong shape for every joint on a body. A spine flexes forward far further
-    // than it extends backward; a shoulder's reach is wider than it is tall. One angle for all four
-    // directions has to be set to the SMALLEST of them or the pose goes somewhere anatomy does not, so
-    // every other direction ends up over-restricted.
-    //
-    // Four half-angles give an irregular cone whose cross-section is an ellipse per quadrant, which is
-    // the shape the paper uses and the shape joints actually have. Twist is a separate limit because it
-    // is a different degree of freedom: swing is where the bone POINTS, twist is how it is ROLLED about
-    // its own axis, and a cone constrains only the first. An unconstrained twist is what lets a spine
-    // corkscrew while every bone direction stays perfectly legal. -xlinka
     public readonly struct JointLimit
     {
-        // Swing half-angles in radians, measured from the parent bone's direction.
+        // swing half-angles, radians, from the parent bones direction
         public readonly float Forward;
         public readonly float Back;
         public readonly float Side;
 
-        // Twist about the bone's own axis, radians, signed. Equal values disable the limit.
+        // twist about the bones own axis, signed radians. equal values disable the limit
         public readonly float TwistMin;
         public readonly float TwistMax;
 
@@ -163,21 +124,14 @@ public static class FabrikSolver
         public bool HasSwing => Forward > 0f || Back > 0f || Side > 0f;
         public bool HasTwist => TwistMax > TwistMin;
 
-        // Symmetric cone, i.e. exactly what the old single-angle parameter meant. Kept so the uniform
-        // case stays one call and nothing has to special-case it.
+        // symmetric cone, keeps the uniform case one call
         public static JointLimit Cone(float halfAngle) => new(halfAngle, halfAngle, halfAngle);
     }
 
-    // Tan blows up at a right angle, and a limit at or past 90 degrees means "unrestricted that way"
-    // anyway, so the angle is held just under it. Anything wider stops being a cone and the paper treats
-    // it as an inverted region, which no joint on a humanoid needs.
+    // tan blows the fuck up at 90 degrees and a limit at or past it means unrestricted, so hold just under
+    // wider is an inverted region, no humanoid joint needs it
     private const float MaxLimitAngle = 1.5533f;
 
-    // Clamp `dir` into an irregular cone around `axis`.
-    //
-    // `reference` orients the cone: its component perpendicular to the axis becomes the FORWARD
-    // direction, so Forward/Back/Side mean what they say on a body rather than being arbitrary. The
-    // bone's length is preserved; only its direction moves, which is what keeps the chain solvable.
     public static float3 ClampToJointLimit(float3 axis, float3 reference, float3 dir, in JointLimit limit)
     {
         float length = dir.Length;
@@ -187,7 +141,7 @@ public static class FabrikSolver
         float3 a = axis.Normalized;
         float3 u = dir / length;
 
-        // Cone frame: v is forward, uAxis is lateral.
+        // cone frame, v forward, uAxis lateral
         float3 v = reference - a * float3.Dot(reference, a);
         if (v.LengthSquared < Epsilon)
         {
@@ -204,9 +158,8 @@ public static class FabrikSolver
         float x = float3.Dot(u, uAxis);
         float y = float3.Dot(u, v);
 
-        // Folded past a right angle: outside every cone a humanoid joint has, and tan cannot express it.
-        // Pull back to the widest limit in the plane it is already in, so the correction stays in the
-        // bend plane instead of snapping the bone somewhere unrelated.
+        // folded past a right angle, outside every humanoid cone and tan cant express it
+        // pull back to the widest limit in its current plane so the correction stays in the bend plane
         if (along <= Epsilon)
         {
             float widest = MathF.Min(MaxLimitAngle, MathF.Max(limit.Forward, MathF.Max(limit.Back, limit.Side)));
@@ -218,7 +171,7 @@ public static class FabrikSolver
         if (forwardLimit <= 0f || sideLimit <= 0f)
             return ClampToCone(a, dir, MathF.Max(0f, MathF.Min(forwardLimit, sideLimit)));
 
-        // Ellipse semi-axes on the plane at `along` up the axis.
+        // ellipse semi-axes on the plane `along` up the axis
         float semiSide = along * MathF.Tan(sideLimit);
         float semiForward = along * MathF.Tan(forwardLimit);
         if (semiSide < Epsilon || semiForward < Epsilon)
@@ -230,17 +183,15 @@ public static class FabrikSolver
         if (radial <= 1f)
             return dir;
 
-        // Radial pull back onto the ellipse. Not the true nearest point (that needs its own iterative
-        // solve) but it is stable, cheap, and moves along the direction the joint was already bending,
-        // which is what keeps the correction from being visible.
+        // radial pull back onto the ellipse. not the true nearest point, that needs an iterative solve
+        // but stable, cheap, and moves along the existing bend so the correction doesnt show
         float scale = 1f / MathF.Sqrt(radial);
         float3 clamped = (a * along + uAxis * (x * scale) + v * (y * scale)).Normalized;
         return clamped * length;
     }
 
-    // Split a rotation into a twist about `axis` and the swing that remains: project the quaternion's
-    // vector part onto the axis and renormalise. Used for twist limits and for anything that needs to
-    // redistribute roll along a chain. -xlinka
+    // twist about axis = quaternion vector part projected onto the axis, renormalised, swing is whats left
+    // for twist limits and redistributing roll along a chain -xlinka
     public static void DecomposeSwingTwist(floatQ rotation, float3 axis, out floatQ swing, out floatQ twist)
     {
         float3 a = axis.Normalized;
@@ -252,8 +203,7 @@ public static class FabrikSolver
                   + candidate.z * candidate.z + candidate.w * candidate.w;
         if (mag < Epsilon)
         {
-            // A half turn perpendicular to the axis: the twist is genuinely undefined, so report none
-            // rather than inventing one.
+            // half turn perpendicular to the axis, twist is undefined so report none
             twist = floatQ.Identity;
             swing = rotation;
             return;
@@ -263,7 +213,7 @@ public static class FabrikSolver
         swing = rotation * twist.Inverse;
     }
 
-    // Clamp the roll of `rotation` about `axis` into [minRadians, maxRadians], leaving the swing alone.
+    // clamps roll only, swing untouched
     public static floatQ ClampTwist(floatQ rotation, float3 axis, float minRadians, float maxRadians)
     {
         if (maxRadians <= minRadians)
@@ -272,8 +222,8 @@ public static class FabrikSolver
         float3 a = axis.Normalized;
         DecomposeSwingTwist(rotation, a, out var swing, out var twist);
 
-        // Signed roll. The quaternion's vector part points along +axis for a positive roll and against
-        // it for a negative one, so the sign has to come from that rather than from w alone.
+        // signed roll, the vector part points along +axis for positive roll and against it for negative
+        // so the sign comes from that not w alone
         var twistVec = new float3(twist.x, twist.y, twist.z);
         float sinHalf = twistVec.Length;
         float w = MathF.Max(-1f, MathF.Min(1f, twist.w));
@@ -290,13 +240,8 @@ public static class FabrikSolver
         return swing * floatQ.AxisAngleRad(a, clamped);
     }
 
-    // Per-joint constrained solve. `limits[i]` applies to the bone leaving joint i, so entry 0 is unused
-    // (the root bone has no parent to measure against) and the array is indexed the same way as `joints`.
-    // `reference` is the body-forward direction that orients every cone.
-    //
-    // Same placement as the uniform version: the FORWARD pass only. That pass walks root to end, so at
-    // joint i the previous bone is already final and is a real reference to measure against; constraining
-    // in the backward pass too would fight the target and stall the solve short of it. -xlinka
+    // limits[i] applies to the bone leaving joint i, entry 0 unused. reference, the body forward, orients every cone
+    // FORWARD pass only, same as the uniform version -xlinka
     public static void SolveChain(
         float3[] joints,
         float[] lengths,
@@ -369,9 +314,8 @@ public static class FabrikSolver
         }
     }
 
-    // Swing `dir` back onto the cone of half-angle `maxAngle` around `axis`, keeping its length. The
-    // rotation is about the axis perpendicular to both, so a clamped bone stays in the plane it was
-    // already bending in and the chain does not twist sideways to obey the limit. -xlinka
+    // keeps the length of dir, rotates about the axis perpendicular to both
+    // so a clamped bone stays in its bend plane and the chain doesnt twist sideways to obey the limit -xlinka
     private static float3 ClampToCone(float3 axis, float3 dir, float maxAngle)
     {
         float length = dir.Length;
@@ -388,7 +332,7 @@ public static class FabrikSolver
         float3 perp = float3.Cross(axis, unit);
         if (perp.LengthSquared < Epsilon)
         {
-            // Exactly opposed: any perpendicular will do, and the bone is folded straight back anyway.
+            // exactly opposed, any perpendicular works, the bone is folded straight back anyway
             perp = float3.Cross(axis, float3.Up);
             if (perp.LengthSquared < Epsilon)
                 perp = float3.Cross(axis, float3.Right);
@@ -399,11 +343,6 @@ public static class FabrikSolver
         return floatQ.AxisAngle(perp.Normalized, maxAngle) * axis * length;
     }
 
-    // Reconcile a chain whose BOTH ends are pinned (e.g. hips exact + head exact): alternate a
-    // backward pass from the pinned end and a forward pass from the pinned root so the interior
-    // joints satisfy segment lengths without moving either end. Hard-pinning the end after a
-    // one-ended solve stretches the last segment instead - the neck visibly lengthened on crouch.
-    // The final end re-pin leaves any residual in the last segment, where the neck absorbs it. -xlinka
     public static void ReconcilePinnedEnds(
         float3[] joints,
         float[] lengths,
@@ -439,49 +378,25 @@ public static class FabrikSolver
         joints[n - 1] = end;
     }
 
-    // HINGE-CONSTRAINED CHAIN SOLVE. Additive: nothing above this line changed, so SolveTwoBone, the
-    // JointLimit SolveChain and ReconcilePinnedEnds - the three entry points the biped uses - behave
-    // exactly as they did. This one exists for the quadruped limbs and anything else that is a planar
-    // zigzag with a known fold side per joint.
-    //
-    // Why a hinge and not the cone above. A cone is measured from STRAIGHT and is the same size in every
-    // direction, so a cone wide enough for a deep crouch (2*acos(0.35) = 139 degrees) also lets a hock
-    // hyperextend 139 degrees the WRONG way; nothing but the seed's locality stopped an inversion, and a
-    // stalled solve happily walked through it. A hinge is measured from the AUTHORED rest deflection with
-    // a different allowance on each side: a little extension (anti-lock) and however much flexion the
-    // crouch floor needs. The sign comes from the zigzag the artist built, so no pole is ever needed.
-    //
-    // Two things the plain solve above does not do, both from the same line of work the cone came from:
-    //  1. The hinge PLANE is enforced in BOTH passes (subtract the normal component, one dot product per
-    //     joint) but the angular RANGE only in the root-to-end pass. The backward pass is where the end
-    //     reaches for the target; clamping angles there fights the target and deadlocks the chain, which
-    //     is exactly the failure the model-constraints paper documents.
-    //  2. The BEST iterate by end error is kept, not the last one. Constrained FABRIK is not monotone: a
-    //     clamp in iteration k can leave the end further off than iteration k-1 did, and a fixed-count
-    //     loop that returns whatever it ended on was leaving the paw at the residual. Exit early once the
-    //     error stops moving; when it stalls short of the target, nudge every hinged joint a few degrees
-    //     toward its flex side (the paper's escape from a deadlocked configuration) rather than widening
-    //     the range, and keep iterating from there.
-    // A final end-pin pass puts the end exactly on the target and leaves the residual in the ROOT
-    // segment, which is where ReconcilePinnedEnds puts it for the spine too. -xlinka
+    // hinge plane in both passes but only clamp angles root-to-end or the bloody chain can lock up
+    // keep the best error cos constrained FABRIK can get worse on the next iteration
+    // nudge stalled hinges toward flex without widening limits and leave end-pin error in the root segment - xlinka
     public struct HingeLimit
     {
-        // All radians, signed about the chain's plane normal (right-hand rule), measured from the
-        // parent bone direction to this bone's direction.
+        // all radians, signed about the chains plane normal by the right-hand rule, from the parent bone direction to this bones
         public float Rest;
         public float Min;
         public float Max;
-        // +1 or -1: which side the joint folds toward. Rest carries the same sign unless the joint is
-        // authored nearly straight, in which case the caller decided.
+        // +1 or -1, the side the joint folds toward
+        // Rest has the same sign unless the joint is authored nearly straight, then the caller picks
         public float FlexSign;
         public bool Active;
 
         public float FlexLimit => FlexSign >= 0f ? Max : Min;
         public float ExtendLimit => FlexSign >= 0f ? Min : Max;
 
-        // `extensionLimit` and `flexLimit` are in FOLD-SIDE coordinates: positive is more fold, so the
-        // extension limit is the smaller number. Converted to the signed frame here so a caller reasons
-        // about one joint the same way whichever way its zigzag points.
+        // extensionLimit and flexLimit are FOLD-SIDE, positive = more fold so extension is the smaller number
+        // converted to the signed frame here so callers treat every joint the same whichever way its zigzag points
         public static HingeLimit Create(float rest, float flexSign, float extensionLimit, float flexLimit)
         {
             var h = new HingeLimit { Rest = rest, FlexSign = flexSign >= 0f ? 1f : -1f, Active = true };
@@ -509,27 +424,19 @@ public static class FabrikSolver
         public bool Stalled;
         public bool Converged;
         public bool EndPinned;
-        // End error of the best iterate BEFORE the end-pin pass; this is the honest convergence number.
+        // end error of the best iterate BEFORE the end-pin pass, the honest convergence number
         public float EndError;
     }
 
-    // Signed angle from `from` to `to` about `axis`, both taken in the plane perpendicular to it. Rotating
-    // `from` by the result about `axis` (right-hand rule, which is what floatQ.AxisAngle does) lands on `to`.
+    // both in the plane perpendicular to `axis`
+    // rotating `from` by the result about `axis`, right-hand rule same as floatQ.AxisAngle, lands on `to`
     public static float SignedAngle(float3 from, float3 to, float3 axis)
         => MathF.Atan2(float3.Dot(float3.Cross(from, to), axis), float3.Dot(from, to));
 
-    // Rotate a unit vector lying in the plane perpendicular to `normal` (unit) by `angle` about it. Rodrigues
-    // with the axis term dropped, which is exact for a vector already in the plane.
+    // Rodrigues with the axis term dropped, exact only for a unit vector already in the plane perpendicular to `normal`
     public static float3 RotateInPlane(float3 unitInPlane, float3 normal, float angle)
         => unitInPlane * MathF.Cos(angle) + float3.Cross(normal, unitInPlane) * MathF.Sin(angle);
 
-    // Clamp a WRAPPED angle into [min, max] by the nearer limit ON THE CIRCLE, not on the number line.
-    //
-    // A hock whose cannon has been dragged past 180 degrees on its fold side reads as -157, which a
-    // linear clamp against [10, 139] sends to 10: the extension limit, 167 degrees away through
-    // straight, when the flex limit is 64 degrees away the other way. That snap put a folding leg back
-    // to nearly straight every iteration and the solve deadlocked on the spot. Measured on the circle
-    // the nearer limit is the fold one, which is also the physically right answer. -xlinka
     public static float ClampAngleWrapped(float angle, float min, float max)
     {
         if (angle >= min && angle <= max)
@@ -546,10 +453,10 @@ public static class FabrikSolver
         return angle;
     }
 
-    // `limits[i]` applies to the bone LEAVING joint i, measured against the bone arriving at it. Entry 0
-    // has nothing to measure against unless `hasRootReference`, in which case it is measured against
-    // `rootReference` (the girdle bone that carries the chain root). `best` is caller-owned scratch of at
-    // least joints.Length so this allocates nothing per call. Returns the best end error seen.
+    // limits[i] applies to the bone LEAVING joint i, measured against the bone arriving at it
+    // entry 0 is only measured with hasRootReference, against rootReference which is the girdle bone carrying the
+    // chain root
+    // best is caller-owned scratch, at least joints.Length, so no per-call allocs. returns the best end error seen
     public static float SolveHingeChain(
         float3[] joints,
         float[] lengths,
@@ -575,9 +482,8 @@ public static class FabrikSolver
         bool planar = planeNormal.LengthSquared > Epsilon;
         float3 normal = planar ? planeNormal.Normalized : float3.Zero;
 
-        // The target is in-plane by construction on every caller so far; projecting it anyway costs one
-        // dot product and means a slightly off-plane bend hint cannot make the solve chase a point the
-        // constrained chain can never touch.
+        // callers pass an in-plane target, project it anyway
+        // one dot product and an off-plane bend hint cant make the solve chase an unreachable point
         if (planar)
         {
             float3 offset = target - root;
@@ -603,7 +509,7 @@ public static class FabrikSolver
         int iter = 0;
         for (; iter < iterations; iter++)
         {
-            // Backward: end to target, walk toward root. Plane only; no angular clamp here.
+            // backward, end to target, walk toward root. plane only, no angular clamp here
             joints[n - 1] = target;
             for (int i = n - 2; i >= 0; i--)
             {
@@ -616,7 +522,7 @@ public static class FabrikSolver
                 joints[i] = joints[i + 1] + d * (lengths[i] / r);
             }
 
-            // Forward: root fixed, walk toward end. Plane AND signed hinge range.
+            // forward, root fixed, walk toward end. plane AND signed hinge range
             joints[0] = root;
             ForwardHingePass(joints, lengths, limits, normal, planar, useRootRef, rootRef);
 
@@ -635,8 +541,8 @@ public static class FabrikSolver
                 break;
             }
 
-            // Stalled: no improvement worth an iteration, absolute OR relative. A chain creeping toward
-            // a limit it cannot pass loses a hair per pass for ever; that is a stall, not progress.
+            // stalled = no improvement worth an iteration, absolute OR relative
+            // a chain creeping at a limit it cant pass gains a hair per pass forever, thats a stall
             if (prevErr - err < MathF.Max(stallEpsilon, err * 0.02f))
             {
                 if (stats.Nudges < maxNudges && stallNudgeRadians > 0f)
@@ -658,8 +564,8 @@ public static class FabrikSolver
         if (bestErr < float.MaxValue)
             Array.Copy(best, joints, n);
 
-        // Unequal links can need one hinge to unfold while another folds. A uniform flex
-        // nudge cannot escape that stall; refine each hinge independently within its range.
+        // unequal links can need one hinge to unfold while another folds, a uniform flex nudge cant escape that
+        // refine each hinge independently within its range
         if (planar && bestErr > tolerance && bestErr < float.MaxValue)
         {
             if (stats.Stalled)
@@ -748,17 +654,8 @@ public static class FabrikSolver
             stats.Stalled = !stats.Converged;
         }
 
-        // End-pin: the end goes exactly to the target, lengths are re-satisfied walking back toward the
-        // root, and the root is NOT moved. Whatever cannot be absorbed by rotation sits in the root
-        // segment's length. The caller writes rotations from these directions, so a length error there
-        // shows only as a small shift along the root bone, never as the paw sitting off its target.
-        //
-        // A POLISH, so gated on the residual being small. This pass has no angular clamp, and on a
-        // solve that stalled a long way from the target it is nothing but an unconstrained backward
-        // pass: it happily folded a hock through itself to reach a point the constraints had refused,
-        // which is the exact inversion the hinges exist to prevent. Under the gate every joint moves by
-        // at most the residual, so a range is overrun by no more than residual over segment length,
-        // a fraction of a degree at the tolerances in use. -xlinka
+        // end-pin, root NOT moved, whatever rotation cant absorb sits in the root segments length
+        // gated on a small residual, no angular clamp here so a stalled solve would fold a hock straight through itself -xlinka
         if (endPinMaxError < 0f)
         {
             float total = 0f;
@@ -786,19 +683,7 @@ public static class FabrikSolver
         return bestErr;
     }
 
-    // Seed a planar hinged chain at the SPAN the target needs before the iterative solve ever runs.
-    //
-    // Constrained FABRIK deadlocks on a crouch, and it does so from a good-looking seed. The rest pose
-    // swung onto the goal direction has the REST span; a crouch target is far shorter. The backward
-    // pass moves each joint only a little per iteration, the forward pass clamps whichever joint took
-    // the fold first, and the solve sits there with one joint saturated and the others at rest; a few
-    // degrees of nudge do not cross a sixty-degree gap. The fix is not more iterations. Every joint has a
-    // known fold side and range, so add ONE extra fold angle to all of them on their own sides, clamped
-    // to their ranges, and bisect that angle until the chain's end-to-end span equals the distance to
-    // the target. That is a dozen cheap rebuilds of a four-joint chain, it spreads a crouch across the
-    // stifle and the hock the way the ranges say, and the same scalar run negative straightens the leg
-    // for a long stride until the anti-lock margins stop it. The solve then only has to polish. Joints
-    // with no range are left at their seeded angle. Returns the fold angle used. -xlinka
+    // seed the span first, constrained FABRIK fucking deadlocks on a crouch from the rest span -xlinka
     public static float SeedPlanarFold(
         float3[] joints,
         float[] lengths,
@@ -853,8 +738,8 @@ public static class FabrikSolver
             float fHi = BuildFolded(joints, lengths, limits, root, d0, normal, rootRef, hi) - dist;
             if (fLo * fHi > 0f)
             {
-                // No crossing inside the ranges: the chain cannot reach that span. Take the end that
-                // gets nearest and let the solve report the residual.
+                // no crossing inside the ranges, the chain cant reach that span
+                // take the nearest end and let the solve report the residual
                 delta = MathF.Abs(fLo) <= MathF.Abs(fHi) ? lo : hi;
             }
             else
@@ -890,9 +775,6 @@ public static class FabrikSolver
         return delta;
     }
 
-    // Rebuild the chain from the root with every hinged joint at rest + FlexSign * extraFold, clamped
-    // to its range; unhinged joints keep a straight continuation of the previous segment. Returns the
-    // root-to-end span.
     private static float BuildFolded(
         float3[] joints, float[] lengths, HingeLimit[] limits,
         float3 root, float3 d0, float3 normal, float3 rootRef, float extraFold)
@@ -963,10 +845,6 @@ public static class FabrikSolver
         }
     }
 
-    // Deadlock escape: turn every hinged joint a few degrees toward its flex side, carrying the distal
-    // chain with it (relative angles preserved), so the next backward pass starts from a configuration
-    // the clamps were not pinning. A few degrees is enough to leave the fixed point and small enough not
-    // to be visible when the next iterations pull the end back to the target.
     private static void NudgeTowardFlex(
         float3[] joints, float[] lengths, HingeLimit[] limits,
         float3 normal, bool planar, bool useRootRef, float3 rootRef, float nudge)
@@ -1003,8 +881,7 @@ public static class FabrikSolver
         }
     }
 
-    // Analytic 3-joint solve. root is fixed, end goes to target (clamped to
-    // reach), mid (elbow/knee) bends toward pole. Returns solved mid + end.
+    // analytic 3-joint solve. root fixed, end to target clamped to reach, mid ie elbow/knee bends toward pole
     public static void SolveTwoBone(
         float3 root,
         float3 pole,
@@ -1019,22 +896,22 @@ public static class FabrikSolver
         float maxReach = reach * MaxReachFraction;
         float dist = toTarget.Length;
 
-        // Clamp so the law of cosines stays valid and the limb keeps a slight bend (no lock).
+        // clamp keeps the law of cosines valid and a slight bend in the limb so it doesnt lock
         float clampedDist = MathF.Max(Epsilon, MathF.Min(dist, maxReach));
         float3 dir = dist > Epsilon ? toTarget / dist : float3.Backward;
 
-        // Angle at the root between the upper bone and the root->target line.
+        // angle at the root between the upper bone and root->target
         float cosRoot = (upperLength * upperLength + clampedDist * clampedDist - lowerLength * lowerLength)
                         / (2f * upperLength * clampedDist);
         cosRoot = MathF.Max(-1f, MathF.Min(1f, cosRoot));
         float angleRoot = MathF.Acos(cosRoot);
 
-        // Bend axis: perpendicular to dir, in the plane that contains the pole.
+        // bend axis is perpendicular to dir, in the plane containing the pole
         float3 poleDir = pole - root;
         float3 bendAxis = float3.Cross(dir, poleDir);
         if (bendAxis.LengthSquared < Epsilon)
         {
-            // Pole degenerate/colinear: pick a stable perpendicular.
+            // pole degenerate or colinear, pick a stable perpendicular
             bendAxis = float3.Cross(dir, float3.Up);
             if (bendAxis.LengthSquared < Epsilon)
                 bendAxis = float3.Cross(dir, float3.Right);
@@ -1044,24 +921,16 @@ public static class FabrikSolver
         float3 upperDir = floatQ.AxisAngle(bendAxis, angleRoot) * dir;
         mid = root + upperDir * upperLength;
 
-        // End sits at clamped reach along root->target so the limb never
-        // over-extends past the target (and keeps a hair of bend).
+        // end at clamped reach along root->target so the limb never over-extends, keeps a hair of bend
         end = root + dir * MathF.Min(dist, maxReach);
 
-        // Re-anchor the lower bone exactly: keep mid, push end to lowerLength
-        // from mid along (target - mid).
+        // re-anchor the lower bone, keep mid, end at lowerLength from mid along (target - mid)
         float3 midToEnd = end - mid;
         float midEndLen = midToEnd.Length;
         if (midEndLen > Epsilon)
             end = mid + midToEnd / midEndLen * lowerLength;
     }
 
-    // Analytic two-bone solve with the bend given as a DIRECTION (bendIsPoint false) or a POINT (true). The
-    // mid joint sits by the law of cosines on the root->target axis, offset perpendicular to it toward the bend
-    // rejected against the axis. Out of reach, or folded past what the two lengths allow, the mid joint lies
-    // along the axis (behind the root when the target sits inside the length difference and the upper bone is
-    // the shorter) and the end goes as far toward the target as the lower length reaches. fallbackBend is only
-    // read when the bend lies along the axis. -xlinka
     public static void SolveTwoBoneBend(
         float3 root,
         float3 target,
@@ -1119,9 +988,7 @@ public static class FabrikSolver
         end = root + endRel;
     }
 
-    // Rotation that turns `from` onto `to`. Both should be non-zero; they get
-    // normalized internally. Used to swing a bone's rest direction onto the
-    // solved direction. - xlinka
+    // both non-zero, normalized internally -xlinka
     public static floatQ FromToRotation(float3 from, float3 to)
     {
         float3 f = from.Normalized;
@@ -1133,7 +1000,7 @@ public static class FabrikSolver
 
         if (d <= -1f + Epsilon)
         {
-            // Opposite: rotate 180 around any perpendicular axis.
+            // opposite, 180 about any perpendicular axis
             float3 axis = float3.Cross(float3.Up, f);
             if (axis.LengthSquared < Epsilon)
                 axis = float3.Cross(float3.Right, f);
@@ -1147,10 +1014,6 @@ public static class FabrikSolver
         return floatQ.AxisAngle(c.Normalized, angle);
     }
 
-    // FromToRotation with an explicit fallback axis for the antiparallel (180-degree) case. Behaves IDENTICALLY to
-    // the 2-arg version except when `from` and `to` are near-opposite, where the plain version would pick an
-    // arbitrary perpendicular and flip the result discontinuously. Passing a stable per-limb bend axis here keeps a
-    // knee/elbow from snapping to the wrong side when the reach direction reverses (hyperextend / reach behind). - xlinka
     public static floatQ FromToRotation(float3 from, float3 to, float3 fallbackAxis)
     {
         float3 f = from.Normalized;

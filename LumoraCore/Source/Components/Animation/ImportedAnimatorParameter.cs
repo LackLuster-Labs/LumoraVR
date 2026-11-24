@@ -6,15 +6,6 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components;
 
-// An inspectable input. Menu controls and contact pads feed it; Value is the fallback and also lets
-// authors test a controller parameter without wearing the avatar. Source is a turned value feeding it, a
-// menu slider or something that measures (a bone chain, a contact), read when no switch is on.
-//
-// Synced says whether the wearer's value is everyone's: a parameter that is not keeps its own value on each
-// machine, so the menu switches feeding it only count for the wearer. Contacts and Source are read
-// everywhere, since every machine measures them itself. A driver on the wearer's machine writes back
-// through Write, which is how its result reaches everyone. Saved says whether the value survives the
-// avatar being put away; one that is not starts from Default every time. -xlinka
 [ComponentCategory("Animation")]
 public sealed class ImportedAnimatorParameter : Component
 {
@@ -42,13 +33,12 @@ public sealed class ImportedAnimatorParameter : Component
             Value.Value = Default.Value;
     }
 
-    // Anything feeding it other than its own Value.
     public bool IsFed => Contacts.Count > 0 || Switches.Count > 0 || Source.Target != null;
 
     public float Read() => Read(true);
 
-    // Menu false leaves the avatar's menu switches out: what a machine that is not the wearer's reads for a
-    // parameter that does not sync. Switches something else measures still count.
+    // menu false skips the avatar's menu switches, what non-wearer machines read for an unsynced parameter
+    // switches fed by other measurements still count
     public float Read(bool menu)
     {
         if (Contacts.Count > 0)
@@ -62,7 +52,7 @@ public sealed class ImportedAnimatorParameter : Component
         for (int i = 0; i < Switches.Count && i < SwitchValues.Count; i++)
         {
             var field = Switches[i];
-            if (field?.Value != true || !menu && field is SyncElement { Parent: Avatar.AvatarToggle })
+            if (field?.Value != true || !menu && field is SyncElement { Parent: Avatar.AvatarToggle or Avatar.AvatarSlider or Avatar.AvatarPad })
                 continue;
             return SwitchValues[i];
         }
@@ -70,7 +60,7 @@ public sealed class ImportedAnimatorParameter : Component
         return Value.Value;
     }
 
-    // A value set from inside the animator: onto the switch that means it, else the slider, else Value.
+    // value set from inside the animator goes to the matching switch, else the slider, else Value
     public void Write(float value)
     {
         bool matched = false;

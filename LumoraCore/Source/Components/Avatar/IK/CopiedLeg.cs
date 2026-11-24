@@ -8,15 +8,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Avatar.IK;
 
-// A skinned leg that copies the mapped leg's rotations.
-//
-// Digitigrade avatars are often built on a humanoid proxy leg the IK can pose, with the skinned thigh, shin, hock
-// and foot each copying the global rotation of a proxy bone and keeping their own lengths: thigh and hock take the
-// proxy thigh's rotation, the shin the proxy shin's, the foot the proxy foot's. The skin's foot is then a two-bone
-// function of the proxy's thigh and shin: an upper limb made of every link that turns with the thigh, a lower limb
-// of every link that turns with the shin. Solved as that, the foot the wearer sees lands where the gait put it and
-// the hock keeps its fold; solved as the proxy, a straightened proxy knee swung the hock through to the front.
-// -xlinka
 public sealed class CopiedLeg
 {
     private readonly struct Link
@@ -24,32 +15,64 @@ public sealed class CopiedLeg
         public readonly Slot Bone;
         public readonly Slot Child;
         public readonly bool WithThigh;
+        // bone's turn relative to the rotation it copies
+        public readonly floatQ Offset;
 
-        public Link(Slot bone, Slot child, bool withThigh)
+        public Link(Slot bone, Slot child, bool withThigh, floatQ offset)
         {
             Bone = bone;
             Child = child;
             WithThigh = withThigh;
+            Offset = offset;
         }
     }
 
     private readonly List<Link> _links = new();
-    private readonly List<CopyGlobalTransform> _copiers = new();
+    private readonly List<Component> _copiers = new();
 
     public Slot Root { get; private set; } = null!;
     public Slot Foot { get; private set; } = null!;
     public Slot? Ball { get; private set; }
 
-    // The two limbs in the copied bone's own axes at the live scale, refreshed by Measure.
+    // both limbs in the copied bones own axes at live scale, refreshed by Measure
     public float3 UpperLocal { get; private set; }
     public float3 LowerLocal { get; private set; }
     public float UpperLength => UpperLocal.Length;
     public float LowerLength => LowerLocal.Length;
-    // How far the foot reaches from the root with the leg still folded by half its fold at bind.
+    // foot reach from the root with the leg folded to half its bind fold
     public float Reach { get; private set; }
     private const float FoldKept = 0.5f;
 
     public string Describe() => $"Copied: {Root.SlotName.Value} .. {Foot.SlotName.Value} ({_links.Count} links)";
+
+    // where the leg reads its bones, the slots or the pose an off-slot solve runs on, ie the solvers own readers
+    private Func<Slot, float3> _position = static s => s.GlobalPosition;
+    private Func<Slot, float3> _scale = static s => s.GlobalScale;
+    private Func<Slot, float3> _localPosition = static s => s.LocalPosition.Value;
+
+    internal void ReadThrough(Func<Slot, float3> position, Func<Slot, float3> scale, Func<Slot, float3> localPosition)
+    {
+        _position = position;
+        _scale = scale;
+        _localPosition = localPosition;
+    }
+
+    // every slot the leg reads or its copiers write
+    internal IEnumerable<Slot> Bones
+    {
+        get
+        {
+            yield return Root;
+            yield return Foot;
+            if (Ball != null)
+                yield return Ball;
+            foreach (var link in _links)
+            {
+                yield return link.Bone;
+                yield return link.Child;
+            }
+        }
+    }
 
     public bool Alive
     {
@@ -62,47 +85,57 @@ public sealed class CopiedLeg
         }
     }
 
-    // A rotation-only copier of the mapped foot, under a parent chain of rotation-only copiers of the mapped thigh and
-    // shin that starts with the thigh. A copier that also copies position is a different rig and is left alone.
+    // matches a rotation-only copier of the mapped foot under a parent chain of rotation-only copiers of thigh and
+    // shin, thigh first
+    // a copier that also copies position is a different rig, left alone
     public static CopiedLeg? Detect(Slot? avatar, Slot? thigh, Slot? shin, Slot? foot)
     {
         if (avatar == null || thigh == null || shin == null || foot == null)
             return null;
-        var copiers = new Dictionary<Slot, CopyGlobalTransform>();
-        CopyGlobalTransform? footCopier = null;
-        foreach (var copier in avatar.GetComponentsInChildren<CopyGlobalTransform>())
+        var copiers = new Dictionary<Slot, (Component Copier, Slot Source, floatQ Offset)>();
+        (Component Copier, Slot Bone)? footCopier = null;
+        void Consider(Component copier, Slot source, floatQ offset)
+        {
+            if (ReferenceEquals(source, foot))
+                footCopier ??= (copier, copier.Slot);
+            else if (ReferenceEquals(source, thigh) || ReferenceEquals(source, shin))
+                copiers.TryAdd(copier.Slot, (copier, source, offset));
+        }
+        foreach (var copier in OwnParts.Components<CopyGlobalTransform>(avatar))
         {
             if (!copier.Enabled.Value || !copier.CopyRotation.Value || copier.CopyPosition.Value || copier.Slot == null)
                 continue;
-            var source = copier.Source.Target;
-            if (ReferenceEquals(source, foot))
-                footCopier ??= copier;
-            else if (ReferenceEquals(source, thigh) || ReferenceEquals(source, shin))
-                copiers.TryAdd(copier.Slot, copier);
+            if (copier.Source.Target is { } source)
+                Consider(copier, source, floatQ.Identity);
         }
-        if (footCopier == null)
+        foreach (var constraint in OwnParts.Components<TransformConstraint>(avatar))
+        {
+            if (constraint.Slot != null && RotationSource(constraint) is { } source)
+                Consider(constraint, source, constraint.RotationOffset.Value);
+        }
+        if (footCopier is not { } footLink)
             return null;
 
-        var chain = new List<(Slot Bone, CopyGlobalTransform Copier)>();
-        for (var cursor = footCopier.Slot.Parent; cursor != null && copiers.TryGetValue(cursor, out var c); cursor = cursor.Parent)
-            chain.Insert(0, (cursor, c));
-        if (chain.Count < 2 || !ReferenceEquals(chain[0].Copier.Source.Target, thigh))
+        var chain = new List<(Slot Bone, Component Copier, Slot Source, floatQ Offset)>();
+        for (var cursor = footLink.Bone.Parent; cursor != null && copiers.TryGetValue(cursor, out var c); cursor = cursor.Parent)
+            chain.Insert(0, (cursor, c.Copier, c.Source, c.Offset));
+        if (chain.Count < 2 || !ReferenceEquals(chain[0].Source, thigh))
             return null;
         bool turnsWithShin = false;
         foreach (var entry in chain)
-            turnsWithShin |= ReferenceEquals(entry.Copier.Source.Target, shin);
+            turnsWithShin |= ReferenceEquals(entry.Source, shin);
         if (!turnsWithShin)
             return null;
 
-        var leg = new CopiedLeg { Root = chain[0].Bone, Foot = footCopier.Slot };
+        var leg = new CopiedLeg { Root = chain[0].Bone, Foot = footLink.Bone };
         for (int i = 0; i < chain.Count; i++)
         {
-            var child = i + 1 < chain.Count ? chain[i + 1].Bone : footCopier.Slot;
-            leg._links.Add(new Link(chain[i].Bone, child, ReferenceEquals(chain[i].Copier.Source.Target, thigh)));
+            var child = i + 1 < chain.Count ? chain[i + 1].Bone : footLink.Bone;
+            leg._links.Add(new Link(chain[i].Bone, child, ReferenceEquals(chain[i].Source, thigh), chain[i].Offset));
             leg._copiers.Add(chain[i].Copier);
         }
-        leg._copiers.Add(footCopier);
-        foreach (var child in footCopier.Slot.Children)
+        leg._copiers.Add(footLink.Copier);
+        foreach (var child in footLink.Bone.Children)
         {
             leg.Ball = child;
             break;
@@ -110,8 +143,28 @@ public sealed class CopiedLeg
         return leg;
     }
 
-    // Each link's offset to its child in the link's own axes, scaled as the bone is drawn. A copier never touches
-    // positions here, so these hold whatever pose the rotations are in.
+    // source of a constraint that copies only one other bones world rotation
+    private static Slot? RotationSource(TransformConstraint constraint)
+    {
+        if (!constraint.Enabled.Value || constraint.Kind.Value != ConstraintKind.Rotation || constraint.LocalSpace.Value || constraint.FreezeToWorld.Value
+            || constraint.Weight.Value < 0.999f
+            || !constraint.AffectRotationX.Value || !constraint.AffectRotationY.Value || !constraint.AffectRotationZ.Value)
+            return null;
+        Slot? source = null;
+        for (int i = 0; i < constraint.Sources.Count; i++)
+        {
+            var entry = constraint.Sources[i];
+            if (entry?.Source.Target is not { IsDestroyed: false } live || entry.Weight.Value <= 0f)
+                continue;
+            if (source != null)
+                return null;
+            source = live;
+        }
+        return source;
+    }
+
+    // each link's offset to its child in the link's own axes, scaled as drawn
+    // copiers never touch positions here so these hold in any rotation pose
     public void Measure()
     {
         MeasureLinks();
@@ -123,7 +176,7 @@ public sealed class CopiedLeg
 
     private float _bindFold;
 
-    // The fold the leg stands in at bind, from the mapped thigh's and shin's bind rotations.
+    // bind fold from the mapped thigh and shin bind rotations
     public void Bind(floatQ thighRotation, floatQ shinRotation)
     {
         var upper = thighRotation * UpperLocal;
@@ -138,9 +191,9 @@ public sealed class CopiedLeg
         float3 upper = float3.Zero, lower = float3.Zero;
         foreach (var link in _links)
         {
-            var s = link.Bone.GlobalScale;
-            var p = link.Child.LocalPosition.Value;
-            var offset = new float3(p.x * s.x, p.y * s.y, p.z * s.z);
+            var s = _scale(link.Bone);
+            var p = _localPosition(link.Child);
+            var offset = link.Offset * new float3(p.x * s.x, p.y * s.y, p.z * s.z);
             if (link.WithThigh)
                 upper += offset;
             else
@@ -150,22 +203,20 @@ public sealed class CopiedLeg
         LowerLocal = lower;
     }
 
-    // The first bone under the copied foot, where its toes start, for a foot in this pose.
+    // toe start, the first bone under the copied foot, for a foot in this pose
     public float3 BallAt(float3 foot, floatQ footRotation)
     {
         if (Ball == null || Ball.IsDestroyed)
             return foot;
-        var s = Foot.GlobalScale;
-        var p = Ball.LocalPosition.Value;
+        var s = _scale(Foot);
+        var p = _localPosition(Ball);
         return foot + footRotation * new float3(p.x * s.x, p.y * s.y, p.z * s.z);
     }
 
-    // Where the copied foot sits with the thigh and shin in these global rotations.
     public float3 FootAt(floatQ thighRotation, floatQ shinRotation)
-        => Root.GlobalPosition + thighRotation * UpperLocal + shinRotation * LowerLocal;
+        => _position(Root) + thighRotation * UpperLocal + shinRotation * LowerLocal;
 
-    // Pose the copied bones from the mapped ones now, root first, rather than on the copiers' own turn next frame:
-    // left to them the skin trails the solve by a frame, and a planted foot slips by a frame of body travel.
+    // root first, here and not on the copiers turn, else skin trails the solve and a planted foot slips a frame
     public void Copy()
     {
         foreach (var copier in _copiers)

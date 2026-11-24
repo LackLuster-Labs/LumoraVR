@@ -3,8 +3,8 @@
 
 namespace Lumora.Core.Components;
 
-// What a swinging chain root with more than one child turns toward. Hold: nothing, it keeps the pose the skeleton
-// gives it. First: its first child. Average: the middle of all its children.
+// what a swinging root with several children aims at
+// Hold = nothing, keeps the skeletons pose. First = first child. Average = middle of all children
 public enum DynamicBoneFork
 {
     Hold,

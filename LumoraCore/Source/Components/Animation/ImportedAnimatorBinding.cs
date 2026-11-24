@@ -10,14 +10,9 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components;
 
-// Number, Boolean: one value. Position, Rotation, Scale: an object's transform. BlendShape: a mesh shape
-// by name. Color and Vector: a material property, Property naming it without its channel ("material._Color")
-// and each of its four channels read from its own curve. Material: a renderer's material slot, swapped to
-// the material whose package key the animation names.
 public enum ImportedAnimatorChannel { Number, Boolean, Position, Rotation, Scale, BlendShape, Color, Vector, Material }
 
-// Source key and destination are saved independently: a reloaded clip cannot silently bind to a
-// different object merely because tracks or the model's child slots were reordered.
+// source key and destination saved separately so a reloaded clip can't bind a different object when tracks or child slots reorder
 public sealed class ImportedAnimatorBinding : SyncElement
 {
     public override SyncMemberType MemberType => SyncMemberType.Object;

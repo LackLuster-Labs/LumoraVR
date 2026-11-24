@@ -6,15 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// A collider frozen into world space for one frame of particle tests.
-//
-// WHY THIS EXISTS. The obvious way to write the collision pass is "for each particle, ask each
-// collider to push it out", and that is what it used to do - which meant every particle re-read the
-// collider slot's world matrix and global scale. A twenty bone chain against five body colliders paid
-// a hundred slot transform resolutions a frame to learn five answers that could not have changed
-// mid-solve. Snapshotting once per frame turns the inner loop into arithmetic on a flat struct array,
-// and the world AABB that comes with the snapshot is what lets a chain skip a collider it cannot
-// possibly reach without touching the collider at all. -xlinka
 public struct DynamicBoneColliderShape
 {
     public enum ShapeKind : byte
@@ -27,43 +18,42 @@ public struct DynamicBoneColliderShape
 
     public ShapeKind Kind;
 
-    // Sphere: centre. Capsule: first end. Plane: a point on it. Box: unused.
+    // Sphere = centre, Capsule = first end, Plane = a point on it, Box = unused
     public float3 A;
 
-    // Capsule: second end. Plane: unit normal, the side particles stay on.
+    // Capsule = second end, Plane = unit normal, the side particles stay on
     public float3 B;
 
-    // Sphere/capsule radius, already scaled by the collider's global scale.
+    // sphere/capsule radius, already scaled by the collider's global scale
     public float Radius;
 
-    // Box only.
+    // box only
     public float4x4 WorldToLocal;
     public float4x4 LocalToWorld;
     public float3 Offset;
     public float3 HalfSize;
 
-    // Box only: 1 / |global scale| per axis, so a particle radius in metres becomes local units.
+    // box only, 1 / |global scale| per axis, turns a particle radius in metres into local units
     public float3 InvScale;
 
-    // World AABB of the shape itself. Callers grow it by their own reach before testing.
+    // callers grow it by reach before testing
     public float3 BoundsMin;
     public float3 BoundsMax;
 
-    // The user this shape belongs to, for the player-collider own-body filter. Null for static shapes.
+    // for the player-collider own-body filter, null for static shapes
     public User? Owner;
 
-    // Player body capsule: soft bodies push against it, bone chains never see it.
+    // player body capsule, soft bodies push against it, bone chains never see it
     public bool SoftBodyOnly;
 
-    // A player's head. The wearer's own chains never feel it: it is a generic sphere, and the avatar's own
-    // colliders know the real skull.
+    // wearers own chains skip it, its a generic sphere and the avatars own colliders fit the real skull
     public bool Head;
 
-    // Sphere and capsule: particles are kept INSIDE rather than pushed out, so hair or fluff stays within it.
+    // sphere and capsule, keep particles INSIDE not out, for hair or fluff
     public bool Inside;
 
-    // Sphere and capsule: the whole bone from its parent particle is kept out, not only the particle, so a
-    // long bone cannot pass through a small collider between its two ends.
+    // sphere and capsule, keep the whole bone from its parent particle out so a long bone cant pass a small
+    // collider between its ends
     public bool Segments;
 
     public static DynamicBoneColliderShape FromSphere(in float3 centre, float radius, User? owner = null)
@@ -103,8 +93,8 @@ public struct DynamicBoneColliderShape
         return shape;
     }
 
-    // Bounds are finite around the point: broadphase tests still pass for anything near it, and callers
-    // that watch BoundsMin for movement see the plane move.
+    // finite bounds around the point, broadphase still passes for anything near it and callers watching BoundsMin see
+    // the plane move
     public static DynamicBoneColliderShape FromPlane(in float3 point, in float3 normal)
     {
         const float reach = 10000f;
@@ -132,7 +122,7 @@ public struct DynamicBoneColliderShape
             InvScale = invScale,
         };
 
-        // Eight corners through the world matrix: an oriented box's AABB is not its local extents.
+        // all eight corners through the world matrix, an oriented boxs AABB isnt its local extents
         var min = new float3(float.MaxValue, float.MaxValue, float.MaxValue);
         var max = new float3(float.MinValue, float.MinValue, float.MinValue);
         for (int c = 0; c < 8; c++)
@@ -150,7 +140,6 @@ public struct DynamicBoneColliderShape
         return shape;
     }
 
-    // True when this shape's world AABB, grown by `margin`, touches the given box.
     public bool BoundsOverlap(in float3 min, in float3 max, float margin)
     {
         return BoundsMax.x + margin >= min.x && BoundsMin.x - margin <= max.x
@@ -158,8 +147,7 @@ public struct DynamicBoneColliderShape
             && BoundsMax.z + margin >= min.z && BoundsMin.z - margin <= max.z;
     }
 
-    // Push the particle out of this shape. True when a correction was applied. Same maths the
-    // collider components ran per particle before the snapshot existed.
+    // true when a correction was applied
     public bool Resolve(ref float3 position, float particleRadius)
     {
         if (Inside && Kind is ShapeKind.Sphere or ShapeKind.Capsule)
@@ -177,9 +165,6 @@ public struct DynamicBoneColliderShape
         }
     }
 
-    // Resolve for a particle hanging from `anchor`: the particle first, then the bone between them, turned about
-    // the anchor just far enough that it clears the shape. A bone whose anchor is already inside is left alone;
-    // the anchor's own test deals with that.
     public bool Resolve(ref float3 position, in float3 anchor, float particleRadius)
     {
         bool moved = Resolve(ref position, particleRadius);
@@ -188,9 +173,10 @@ public struct DynamicBoneColliderShape
         return ResolveSegment(ref position, in anchor, particleRadius) | moved;
     }
 
-    // For a shape that keeps bones inside: puts a particle that ended up outside back in without stretching its bone,
-    // on the circle where the sphere of points one bone length from the anchor meets the inside of the shape, at the
-    // place on it nearest where the particle was. Run after the bone's length is fixed, or that would push it out again.
+    // Inside shapes, puts an escaped particle back in without stretching its bone
+    // target is the circle where the bone-length sphere around the anchor meets the shapes inside, nearest point to
+    // where the particle was
+    // run after the length fix or that shoves it straight back out
     public bool KeepInside(ref float3 position, in float3 anchor, float length, float particleRadius)
     {
         if (!Inside || Kind is not (ShapeKind.Sphere or ShapeKind.Capsule))
@@ -215,7 +201,7 @@ public struct DynamicBoneColliderShape
         float h2 = length * length - along * along;
         if (h2 < 0f)
         {
-            // The bone cannot reach the inside at its length: point it at the middle.
+            // bone can't reach the inside at its length, point it at the middle
             position = anchor + u * length;
             return true;
         }
@@ -259,7 +245,7 @@ public struct DynamicBoneColliderShape
             return false;
         float3 dir = bone / length;
 
-        // The shape's centre nearest the bone: a sphere's own, a capsule's point on its core closest to the bone.
+        // nearest shape centre, a spheres own or the capsule core point closest to the bone
         float3 centre = A;
         if (Kind == ShapeKind.Capsule)
             centre = ClosestOnSegment(A, B, anchor, position);
@@ -270,14 +256,14 @@ public struct DynamicBoneColliderShape
         if (reach <= minimum || reach < 1e-6f)
             return false;
         float along = float3.Dot(toCentre, dir);
-        // Past either end the nearest point of the bone is an end, which the particle tests cover.
+        // past either end the nearest point is an end, the particle tests cover that
         if (along <= 0f || along >= length)
             return false;
         float3 side = toCentre - dir * along;
         if (side.LengthSquared >= minimum * minimum)
             return false;
 
-        // Turn the bone in the plane it shares with the centre until it passes the shape at the minimum distance.
+        // turn the bone in its plane with the centre until it clears the shape by the minimum distance
         float3 axisToCentre = toCentre / reach;
         float clear = MathF.Asin(System.Math.Clamp(minimum / reach, 0f, 1f));
         float3 away = dir - axisToCentre * float3.Dot(dir, axisToCentre);
@@ -292,7 +278,7 @@ public struct DynamicBoneColliderShape
         return true;
     }
 
-    // The point of segment ab nearest to segment pq.
+    // point on ab nearest to segment pq
     private static float3 ClosestOnSegment(in float3 a, in float3 b, in float3 p, in float3 q)
     {
         float3 d1 = b - a;

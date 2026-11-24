@@ -7,11 +7,12 @@ using Lumora.Core.Assets;
 using Lumora.Core.Components.Meshes;
 using Lumora.Core.Input;
 using Lumora.Core.Math;
+using Lumora.Script;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
-// attach to the same slot as a TrackedDevicePositioner; set HandSide before the component reaches OnStart
+// attach to the same slot as a TrackedDevicePositioner and set HandSide before the component reaches OnStart
 [ComponentCategory("Users")]
 public sealed class ControllerHandVisual : Component
 {
@@ -20,9 +21,11 @@ public sealed class ControllerHandVisual : Component
     public readonly Sync<Chirality> HandSide = null!;
 
     // metres
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> JointRadius = null!;
 
     // metres
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> BoneRadius = null!;
 
     // scales both the controller-relative rest pose and the mesh thickness
@@ -53,18 +56,18 @@ public sealed class ControllerHandVisual : Component
     private List<BoneEntry>  _bones = null!;
     private Dictionary<BodyNode, float3> _restPoseLocalPositions = null!;
 
-    // Scratch pose handed to the mesh each frame, in the skeleton root's local space. Sized once.
+    // per-frame pose for the mesh, skeleton root local space, sized once
     private float3[] _poseJoints = Array.Empty<float3>();
     private float[] _poseRadii = Array.Empty<float>();
     private (int a, int b)[] _poseBones = Array.Empty<(int, int)>();
     private Dictionary<BodyNode, int> _jointIndex = null!;
-    // Per joint: whether it was placed this frame. Per bone: its two joints.
+    // per joint = placed this frame, per bone = its two joints
     private bool[] _placed = Array.Empty<bool>();
     private (int a, int b)[] _boneJoints = Array.Empty<(int, int)>();
 
     // FINGER TOPOLOGY
 
-    // Thumb has no Intermediate segment; all other fingers have five segments.
+    // thumb has no Intermediate segment, the other fingers have five
     private static readonly FingerType[] AllFingers = new[]
     {
         FingerType.Thumb,
@@ -109,13 +112,6 @@ public sealed class ControllerHandVisual : Component
         _bones  = new List<BoneEntry>();
         _jointIndex = new Dictionary<BodyNode, int>(32);
         _restPoseLocalPositions = BuildRestPoseLocalPositions(HandSide.Value, HandScale.Value);
-        // The skeleton is a per-viewer visual: RefreshVisuals drives every joint/bone each frame from THIS
-        // machine's InputInterface (tracked node poses) or a controller-relative rest pose, so the geometry
-        // can't be coherently networked anyway - every peer would just overwrite it from its own local input.
-        // Building it under a local root (see BuildHandSkeleton) means each viewer mints its own copy hanging
-        // off the replicated controller slot, so remote users still see your hands (the controller slot is the
-        // networked, avatar-posed part). Local slots are never permission-gated, so no bypass is needed and a
-        // non-owner peer never tries to write under a slot it doesn't own. -xlinka
         BuildHandSkeleton();
         RefreshVisuals();
         LumoraLogger.Debug($"ControllerHandVisual: Initialized for {HandSide.Value} hand on '{Slot.SlotName.Value}'");
@@ -124,13 +120,12 @@ public sealed class ControllerHandVisual : Component
     public override void OnUpdate(float delta)
     {
         base.OnUpdate(delta);
+        // own hand behind another world holds where it was, the devices are in the world in front -xlinka
+        if (Slot.IsUnderLocalUser && World is { TakesLiveTracking: false })
+            return;
         RefreshVisuals();
     }
 
-    // These slots are already positioned in world space from whatever the best available source is
-    // that frame - tracked hand skeleton, or the rest pose off the controller. Anything that needs to
-    // sit ON a finger (a touch probe, say) rides this rather than re-deriving an offset off the
-    // controller and drifting away from the hand the user can actually see. -xlinka
     public Slot? TryGetJointSlot(BodyNode node)
     {
         var joints = _joints;
@@ -149,7 +144,7 @@ public sealed class ControllerHandVisual : Component
 
     public override void OnDestroy()
     {
-        // Child slots are destroyed with the parent slot; just release list references.
+        // child slots die with the parent, only drop the list refs
         _joints = null!;
         _bones  = null!;
         _jointIndex = null!;
@@ -162,13 +157,9 @@ public sealed class ControllerHandVisual : Component
 
     private void BuildHandSkeleton()
     {
-        // LOCAL root: mints a LOCAL_BYTE RefID the world never replicates. Every child AddSlot/AttachComponent
-        // below inherits local placement (a child of a local element is local), so the whole skeleton subtree
-        // stays on this machine - no permission gate, no duplicate networked slots when each peer builds its own.
-        // RefreshVisuals positions it from the replicated controller slot, so remote hands still render. -xlinka
         _handSkeletonRoot = Slot.AddLocalSlot("HandSkeleton");
 
-        // One shared material for all joint spheres and bone cylinders.
+        // one material shared by every joint sphere and bone cylinder
         var matSlot = _handSkeletonRoot.AddSlot("HandSkeletonMaterial");
         _handMaterial = matSlot.AttachComponent<PBS_Metallic>();
         _handMaterial.AlbedoColor.Value   = new colorHDR(0.82f, 0.82f, 0.86f, 1f);
@@ -177,9 +168,6 @@ public sealed class ControllerHandVisual : Component
         _handMaterial.Smoothness.Value    = 0.55f;
         _handMaterial.RenderQueue.Value   = 60;
 
-        // ONE mesh for the whole hand. Joints keep a slot each (a touch probe sits on a fingertip
-        // slot), but nothing renders per joint or per bone any more: the mesh below is rewritten in
-        // place from the pose every frame and drawn once. -xlinka
         _skeletonMesh = _handSkeletonRoot.AttachComponent<HandSkeletonMesh>();
         var renderer = _handSkeletonRoot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target     = _skeletonMesh;
@@ -193,21 +181,17 @@ public sealed class ControllerHandVisual : Component
 
         BodyNode palmNode = side == Chirality.Left ? BodyNode.LeftPalm : BodyNode.RightPalm;
 
-        // Palm joint sphere.
         CreateJointVisual(palmNode, jRadius);
 
         foreach (var finger in AllFingers)
         {
             BodyNode[] nodes = GetFingerNodes(finger, side);
 
-            // Joint sphere at every segment node.
             foreach (var node in nodes)
                 CreateJointVisual(node, jRadius);
 
-            // Bone connecting palm to this finger's metacarpal.
             CreateBoneVisual(palmNode, nodes[0], bRadius);
 
-            // Bones connecting each adjacent pair of segments within the finger.
             for (int i = 0; i < nodes.Length - 1; i++)
                 CreateBoneVisual(nodes[i], nodes[i + 1], bRadius);
         }
@@ -244,25 +228,19 @@ public sealed class ControllerHandVisual : Component
 
     private void RefreshVisuals()
     {
-        // Only the wearer's own hands follow this machine's tracked fingers. Every machine draws everyone's
-        // default hands, and all of them used to be posed from the local hand devices, so in VR each hand in
-        // the room was drawn over the viewer's own and jumped back to its owner's controller whenever a joint
-        // dropped tracking. Anyone else's hands rest on their own controller here. -xlinka
-        var input = Slot.IsUnderLocalUser ? Engine.Current?.InputInterface : null;
+        // built behind another world it starts on the rest pose, the devices are placed in the world in front
+        var input = Slot.IsUnderLocalUser && World is { TakesLiveTracking: true } ? Engine.Current?.InputInterface : null;
         var root = _handSkeletonRoot;
         bool rooted = root != null && !root.IsDestroyed && _poseJoints.Length == _joints.Count && _placed.Length == _joints.Count;
 
-        // A joint on the rest pose sits at a fixed place under the root however the controller moves. Worked
-        // out there directly it holds the same lanes frame to frame, so its slot and the mesh are left alone;
-        // through world space it picked up new rounding with every move, and both were written every frame.
-        // That place is the rest offset over the controller's scale, while the root sits on the controller
-        // and the scale is even; otherwise the joint goes through world space as before. -xlinka
+        // rest pose joints compute under the root, through world space the rounding rewrites slot and mesh every
+        // frame like shit
+        // place = rest offset / controller scale, only while the root sits on the controller and the scale is even -xlinka
         float3 scale = Slot.GlobalScale;
         bool atRest = rooted && root!.LocalPosition.Value == float3.Zero && root.LocalRotation.Value == floatQ.Identity
             && root.LocalScale.Value == float3.One && scale.x == scale.y && scale.y == scale.z;
 
-        // Prefer tracked node poses, but fall back to a controller-relative hand rest pose when tracking is
-        // unavailable.
+        // tracked node poses first, controller-relative rest pose when tracking is missing
         for (int i = 0; i < _joints.Count; i++)
         {
             var joint = _joints[i];
@@ -299,9 +277,8 @@ public sealed class ControllerHandVisual : Component
                 _placed[i] = true;
         }
 
-        // Hand the whole pose to the one mesh. The default hand gets disposed when a real avatar is
-        // equipped over the hands while this refresh can still run for a frame; a disposed mesh is
-        // skipped rather than written. -xlinka
+        // whole pose goes to the one mesh. the default hand gets disposed when an avatar is equipped over the hands
+        // this can still bloody run for a frame after that so skip a disposed mesh -xlinka
         var mesh = _skeletonMesh;
         if (mesh == null || mesh.IsDestroyed || !rooted)
             return;
@@ -314,8 +291,8 @@ public sealed class ControllerHandVisual : Component
 
         for (int i = 0; i < _boneJoints.Length; i++)
         {
-            // A bone without both ends collapses to a point inside the mesh instead of vanishing from
-            // the index buffer, so the topology never has to be rebuilt for a lost joint.
+            // a bone missing an end collapses to a point and stays in the index buffer, so a lost joint never forces
+            // a topology rebuild
             var (a, b) = _boneJoints[i];
             bool ok = a >= 0 && b >= 0 && _placed[a] && _placed[b];
             _poseBones[i] = ok ? (a, b) : (-1, -1);
@@ -415,7 +392,7 @@ public sealed class ControllerHandVisual : Component
 
     // STATIC HELPERS
 
-    // thumb uses a four-node sequence (no Intermediate); other fingers use five
+    // thumb is four nodes with no Intermediate, other fingers five
     private static BodyNode[] GetFingerNodes(FingerType finger, Chirality chirality)
     {
         FingerSegmentType[] segments = finger == FingerType.Thumb ? ThumbSegments : FingerSegments;

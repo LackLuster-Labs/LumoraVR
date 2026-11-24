@@ -11,20 +11,10 @@ using Lumora.Core.Components.Avatar;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Sync;
 using Lumora.Core.Input;
+using Lumora.Core.Localization;
 
 namespace Lumora.Core.Components;
 
-// An imported avatar's animator, played live. Every machine runs its own copy of the graph from the
-// parameters that reach it: menu switches and sliders replicate as the controls they are, a driver on the
-// wearer's machine writes its result back into those controls, and what each machine measures for itself
-// (contacts, bone chains, voice, gestures, motion) it reads itself. So a parameter the avatar keeps to its
-// wearer (IsLocal, one that does not sync) reads differently on the wearer's machine than on everyone
-// else's, as it should.
-//
-// Built-in parameters come from the wearer: their voice, whether this is their own machine, away, muted,
-// scale and eye height, gestures, the dominant viseme, and how they move (sent by the wearer at a few
-// updates a second). Tracking control hands the eyes or the mouth to the animation by holding the face
-// drivers off. Play Audio cues the imported audio players. -xlinka
 [ComponentCategory("Animation")]
 [DefaultUpdateOrder(-150)]
 public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IInspectorActionContextHandler
@@ -32,13 +22,13 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
     public void BuildInspectorBody(Helio.UI.UIBuilder ui)
     {
         InspectorUI.FixedRow(ui.Root, "Curves", InspectorUI.RowHeight, out var row, ui.Root);
-        InspectorUI.RelayButton(row, this, "curves", "View curves", 0f);
+        InspectorUI.RelayButton(row, this, "curves", "Inspector.Animator.ViewCurves".AsLocale("View curves"), 0f);
     }
 
     public void HandleInspectorAction(string argument, Helio.UI.UIInteractionContext context)
     {
         if (argument == "curves")
-            CurveStudioPanel.Open(this, "", context.WorldPoint);
+            CurveStudioPanel.Open(this, "");
     }
 
     public readonly AssetRef<ImportedAnimatorAsset> Controller = new();
@@ -49,16 +39,15 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
     public readonly SyncList<ImportedAnimatorBinding> Bindings = new();
     public readonly SyncRefList<ImportedAnimatorParameter> Parameters = new();
     public readonly SyncFieldList<float> MotionInputs = new();
-    // The audio players Play Audio names, by the object path it names them with, and every clip it may cue.
     public readonly SyncRefList<AudioCuePlayer> AudioPlayers = new();
     public readonly SyncFieldList<string> AudioPaths = new();
     public readonly SyncAssetList<AudioClip> AudioClips = new();
     public readonly SyncFieldList<string> AudioClipKeys = new();
 
     private static readonly string[] MotionNames = { "VelocityX", "VelocityY", "VelocityZ", "AngularY", "Grounded", "Upright", "VRMode", "TrackingType", "Seated", "InStation" };
-    private const int UprightIndex = 5;
+    private const int UprightIndex = 5, SeatedIndex = 8;
     private const float UprightDeadband = 0.02f;
-    // A real crouch or stand goes out at once; anything less waits for the next tenth of a second.
+    // a real crouch or stand sends at once, smaller changes wait for the next 0.1 s
     private const float UprightJump = 0.15f;
 
     private UnityAnimatorProgram? _importProgram, _program;
@@ -88,14 +77,29 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
     private Slot? _view;
     private readonly Dictionary<int, (int Last, int Next)> _audioPicks = new();
     private readonly Random _random = new();
-    // The avatar this animator plays on, for AvatarViewLod, found again when it is put on, taken off or moved.
+    // avatar root for AvatarViewLod, re-found when it's worn, removed or moved
     private Slot? _lodRoot;
     private UserRoot? _lodWearer;
     private bool _lodStale = true;
     private float _lodDelta;
+    // the wearers walk a states locomotion control holds off, and the tracking space moved to an animated head
+    // both on the wearers machine only, both let go when the animator stops -xlinka
+    private bool _walkHeld;
+    private UserInputState? _heldInput;
+    private readonly List<PoseSpaceWait> _poseSpaceWaits = new();
+    private bool _inPoseSpace;
+    // a state holds its pose space, kept on every machine from the same events, the move itself is the wearers -xlinka
+    private bool _poseHeld;
+    private UserRoot? _poseSpaceRoot;
+    private float3 _poseSpaceBase, _poseSpaceShift;
+    // the avatar's own flight, when its controller has one, switches the wearer to the fly locomotion -xlinka
+    private UnityFlightStates? _flightStates;
+    private bool _flightRead;
+    private readonly AvatarFlightSwitch _flight = new();
 
-    // One binding as the output reads it: its property (or four, for a material colour or vector), where it
-    // writes, its rest, and what it last wrote.
+    private readonly record struct PoseSpaceWait(UnityAnimatorController.PoseSpace Space, int Layer, int State, double Since);
+
+    // A material color or vector uses four outputs; other properties use one.
     private sealed class Output
     {
         public ImportedAnimatorBinding Binding = null!;
@@ -130,8 +134,8 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
     public UnityAnimatorRuntime? Runtime => _runtime;
     public bool IsOwner { get; private set; }
 
-    // How the tracking control of the states left a body part: 0 untouched, 1 tracked, 2 animated. Parts in
-    // order: head, hands, hip, feet, fingers, eyes, mouth.
+    // per body part tracking control from the states, 0 untouched 1 tracked 2 animated
+    // part order = head, hands, hip, feet, fingers, eyes, mouth
     public int TrackingMode(int part) => part >= 0 && part < _tracking.Length ? _tracking[part] : 0;
 
     public override void OnInit() { base.OnInit(); UnitScale.Value = 1f; }
@@ -159,10 +163,6 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         Step(step);
     }
 
-    // Somebody else's avatar, or one standing in the world, runs every few frames once it is behind the viewer
-    // or far off (AvatarViewLod), each run carrying the time of the frames it sat out. A menu control that
-    // changed runs it at once, so a toggle shows on the frame it arrives; what it measures for itself (voice,
-    // gestures, contacts) waits for its turn. The wearer's own is never held back. -xlinka
     private bool Waits()
     {
         if (_runtime == null || _dirty.Count > 0 || _boundCount != Bindings.Count || !Enabled.Value || !Slot.IsActive)
@@ -171,10 +171,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         var wearer = _wearer.Current;
         if (wearer != null && wearer.IsLocalUserRoot)
             return false;
-        // An avatar nobody wears has its drivers decided here when this machine is the host, and what they set
-        // goes out to everyone: held back here it would reach every other machine late. It still rests on its
-        // idle frames, which change nothing to send. -xlinka
-        if (wearer == null && World.IsAuthority && _runtime.Graph.HasDrivers)
+        if (wearer == null && OwnsUnworn() && _runtime.Graph.HasDrivers)
             return false;
         if (_lodStale || !ReferenceEquals(wearer, _lodWearer) || _lodRoot is { IsDestroyed: true })
         {
@@ -182,24 +179,26 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
             _lodWearer = wearer;
             _lodStale = false;
         }
-        // On the avatar's own pose frames, so the skeleton takes the animation with the IK it rides on.
+        // runs on the avatar's own pose frames so the animation lands with the IK it rides on
         return !AvatarViewLod.Look(_lodRoot).RunsThisFrame(World.Time.UpdateIndex);
     }
 
     private void OnLodMoved(Slot slot) => _lodStale = true;
 
-    // Also usable by headless validation with an explicit step.
-    public void Step(float delta)
+    private void Step(float delta)
     {
         if (!Enabled.Value || !Slot.IsActive) { Stop(); return; }
         if (Controller.Asset?.Program != null) _importProgram = null;
         var program = Controller.Asset?.Program ?? _importProgram;
         if (program == null) { Stop(); return; }
+        long setup = !ReferenceEquals(program, _program) || _inputCount != Parameters.Count || _boundCount != Bindings.Count
+            ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         if (!ReferenceEquals(program, _program))
         {
             Stop();
             _program = program;
             _runtime = new UnityAnimatorRuntime(program.Graph);
+            _flightRead = false;
             _builtins = Find(_runtime);
             _boundCount = _inputCount = -1;
             Array.Clear(_tracking);
@@ -207,11 +206,11 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         }
         var runtime = _runtime!;
         _wearer.Update(Root.Target ?? Slot);
-        bool owner = _wearer.Current is { } wearer ? wearer.IsLocalUserRoot : World.IsAuthority;
+        bool owner = _wearer.Current is { } wearer ? wearer.IsLocalUserRoot : OwnsUnworn();
         IsOwner = owner;
         runtime.Owner = owner;
-        // Inputs gain feeds after import (contacts, bone chains), so their kinds are looked at again now and then,
-        // and laid out afresh only when one has changed: a rebuild resubscribes every input and allocates.
+        // contacts and bone chains add feeds after import so re-check kinds and rebuild only on change
+        // a rebuild resubscribes every input and allocates
         if (_inputCount != Parameters.Count)
             MapInputs(runtime);
         else if (++_inputAge > 600)
@@ -223,11 +222,12 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
                 MapInputs(runtime);
         }
         if (_boundCount != Bindings.Count) MapBindings(runtime);
+        long mapped = setup != 0 ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
         ReadInputs(runtime, owner);
         ReadBuiltins(runtime, owner, delta);
-        // Nothing read this frame differs from what the last full frame started from and nothing playing moves
-        // by itself, so the frame comes out as that one did: only the clocks run on. -xlinka
+        // inputs unchanged since the last full frame and nothing playing self-animates, so output matches it and only
+        // the clocks advance -xlinka
         if (!runtime.Rest(delta))
         {
             runtime.Advance(delta);
@@ -238,9 +238,41 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
                 Handle(runtime, e);
             runtime.Evaluate();
         }
+        RunPoseSpaces(runtime, owner);
+        HoldWalk(owner);
+        HoldFlight(runtime, owner);
+        if (_restsMoved)
+            ReadRests();
+        if (_targetsMoved)
+        {
+            _targetsMoved = false;
+            _applyAll = true;
+        }
         Apply(runtime);
         Hold();
+        if (setup != 0)
+            NoteSlowSetup(runtime, setup, mapped);
     }
+
+    private const double SlowSetupMs = 20;
+
+    private void NoteSlowSetup(UnityAnimatorRuntime runtime, long started, long mapped)
+    {
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        double toMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        double ms = (now - started) * toMs;
+        if (ms < SlowSetupMs)
+            return;
+        var graph = runtime.Graph;
+        Logging.Logger.Log($"ImportedAvatarAnimator: setup took {ms:F0} ms on '{(Root.Target ?? Slot).SlotName.Value}' "
+            + $"(mapping {(mapped - started) * toMs:F0} ms, first frame {(now - mapped) * toMs:F0} ms; {graph.Layers.Count} layers, "
+            + $"{graph.States.Count} states, {graph.Bindings.Count} animated, {Bindings.Count} bound, {Parameters.Count} inputs, "
+            + $"owner {IsOwner})");
+    }
+
+    // not worn yet, the user whose root its under, else the host
+    // without the root check the host drives a joiners avatar before the wearer turns up and every write gets refused -xlinka
+    private bool OwnsUnworn() => Slot.ActiveUserRoot != null ? Slot.IsUnderLocalUser : World.IsAuthority;
 
     private static Builtins Find(UnityAnimatorRuntime runtime)
     {
@@ -280,8 +312,17 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
                 Trigger = index >= 0 && runtime.Graph.ParameterTypes[index] == UnityAnimatorController.ParameterType.Trigger,
                 Last = i < _inputs.Length && _inputs[i].Source == p ? _inputs[i].Last : float.NaN,
             };
-            if (p == null || index < 0 || inputs[i].Trigger)
+            if (p == null || index < 0)
                 continue;
+            if (inputs[i].Trigger)
+            {
+                // a trigger fires each time its value moves, only the value is watched
+                int fires = i;
+                Action<IChangeable> moved = _ => Dirty(fires);
+                p.Value.Changed += moved;
+                _watched.Add((p.Value, moved));
+                continue;
+            }
             if (Measured(p))
             {
                 polled.Add(i);
@@ -312,8 +353,6 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         _readAll = true;
     }
 
-    // Whether the inputs still read as MapInputs laid them out: the same parameters, feeds and watched fields,
-    // walked in the order it watched them.
     private bool Mapped(UnityAnimatorRuntime runtime)
     {
         int k = 0;
@@ -325,8 +364,14 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
             if (!ReferenceEquals(input.Source, index >= 0 ? p : null) || input.Parameter != index
                 || input.Fed != (p?.IsFed == true || p?.OverrideInput.Value == true))
                 return false;
-            if (p == null || index < 0 || input.Trigger)
+            if (p == null || index < 0)
                 continue;
+            if (input.Trigger)
+            {
+                if (!Watched(ref k, p.Value))
+                    return false;
+                continue;
+            }
             if (input.Polled != Measured(p))
                 return false;
             if (input.Polled)
@@ -344,8 +389,6 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
 
     private bool Watched(ref int k, IChangeable field) => k < _watched.Count && ReferenceEquals(_watched[k++].Field, field);
 
-    // Contacts and bone chains are measured on every machine every frame; menu controls and plain values only
-    // change now and then, and say so.
     private static bool Measured(ImportedAnimatorParameter p)
     {
         if (p.Contacts.Count > 0)
@@ -353,7 +396,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         if (p.Source.Target is { } source && source is not SyncElement { Parent: AvatarSlider })
             return true;
         for (int s = 0; s < p.Switches.Count; s++)
-            if (p.Switches[s] is { } field && field is not SyncElement { Parent: AvatarToggle })
+            if (p.Switches[s] is { } field && field is not SyncElement { Parent: AvatarToggle or AvatarSlider })
                 return true;
         return false;
     }
@@ -374,8 +417,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         _watched.Clear();
     }
 
-    // Inputs fed by something measured are read every frame; the rest when one of their fields changed. A plain
-    // Value is applied only when it changes, so the animation's own writes to the parameter are not undone by it.
+    // plain Value applied only on change, so the animation's own writes to the parameter survive
     private void ReadInputs(UnityAnimatorRuntime runtime, bool owner)
     {
         if (owner != _readOwner)
@@ -405,8 +447,17 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
     {
         ref var input = ref _inputs[i];
         var p = input.Source;
-        if (p == null || input.Trigger || p.IsDestroyed || !p.Enabled.Value)
+        if (p == null || p.IsDestroyed || !p.Enabled.Value)
             return;
+        if (input.Trigger)
+        {
+            // the first read only notes where it stands, a later move sets the trigger for a transition to take
+            float now = p.Value.Value;
+            if (!float.IsNaN(input.Last) && now != input.Last && (owner || p.Synced.Value))
+                runtime.Values[input.Parameter] = 1f;
+            input.Last = now;
+            return;
+        }
         bool mine = owner || p.Synced.Value;
         if (!input.Fed)
         {
@@ -451,7 +502,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
             Set(b.GestureLeft, (int)gestures.Left); Set(b.GestureRight, (int)gestures.Right);
             Set(b.GestureLeftWeight, gestures.LeftFist); Set(b.GestureRightWeight, gestures.RightFist);
         }
-        if (Voice.Target?.Source.Target is { IsDestroyed: false } voice)
+        if (Voice.Target?.VoiceSource is { } voice)
         {
             Set(b.Voice, voice.Level);
             Set(b.Viseme, voice.Dominant);
@@ -463,7 +514,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         if (root != null && !root.IsDestroyed)
         {
             float scale = root.GlobalScale;
-            // The scale the avatar is meant to be worn at changes rarely and takes a walk to find.
+            // intended wear scale rarely changes and needs a walk to find, so read it at most once a second
             double now = World.Time.TotalTime;
             if (now - _restScaleRead > 1.0 && (b.ScaleFactor >= 0 || b.ScaleFactorInverse >= 0 || b.ScaleModified >= 0))
             {
@@ -481,7 +532,8 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
                 Set(b.EyeHeightPercent, System.Math.Clamp((eye - 0.2f) / 4.8f, 0f, 1f));
             }
         }
-        bool wantsMotion = false;
+        // a sitting layer of the avatar's own needs the seat on every machine, read or not -xlinka
+        bool wantsMotion = runtime.Graph.Sits;
         foreach (int index in b.Motion) wantsMotion |= index >= 0;
         if (!wantsMotion && b.VelocityMagnitude < 0)
             return;
@@ -490,14 +542,18 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         else if (owner)
             _hadMotion = false;
         if (root == null)
+        {
+            runtime.Sit(false);
             return;
+        }
         for (int i = 0; i < MotionNames.Length && i < MotionInputs.Count; i++)
             Set(b.Motion[i], MotionInputs[i]);
         if (MotionInputs.Count >= 3)
             Set(b.VelocityMagnitude, new float3(MotionInputs[0], MotionInputs[1], MotionInputs[2]).Length);
+        runtime.Sit(MotionInputs.Count > SeatedIndex && MotionInputs[SeatedIndex] > 0.5f);
     }
 
-    // The viewpoint's height above the avatar's feet, in metres as the world sees it.
+    // viewpoint height above the avatar's feet, world metres
     private float EyeHeight(UserRoot root)
     {
         var model = Root.Target ?? Slot;
@@ -508,7 +564,6 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         return MathF.Max(0f, root.HeadPosition.y - root.FeetPosition.y);
     }
 
-    // The wearer measures how they move and sends it a few times a second, or at once when it changes a lot.
     private void SendMotion(UserRoot root)
     {
         while (MotionInputs.Count < MotionNames.Length) MotionInputs.Add(0);
@@ -518,21 +573,28 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         var input = Engine.Current?.InputInterface;
         bool vr = input?.IsVRActive == true;
         bool seated = root.Slot.GetComponent<LocomotionController>()?.SeatHoldsCharacter == true;
-        float upright = System.Math.Clamp(root.Slot.GlobalPointToLocal(root.HeadPosition).y / MathF.Max(input?.UserHeight ?? 1.7f, .1f), 0f, 1f);
-        // A headset never holds still, so Upright moved every frame and went out every frame, and an avatar
-        // whose controller reads it never rested on any machine. Two percent of standing height is no
-        // crouch anybody means. -xlinka
+        // the real head, not one a pose space moved down to the animated head, over the standing eye height, 1 standing
+        float headUp = root.Slot.GlobalPointToLocal(root.HeadPosition).y - (_inPoseSpace ? _poseSpaceShift.y : 0f);
+        float standing = MathF.Max((input?.UserHeight ?? InputInterface.DEFAULT_USER_HEIGHT) - InputInterface.EYE_HEAD_OFFSET, .1f);
+        float upright = System.Math.Clamp(headUp / standing, 0f, 1f);
+        // headset never holds still so without a deadband Upright replicates every bloody frame and no avatar reading
+        // it rests
+        // two percent of standing height isnt an intentional crouch -xlinka
         if (MathF.Abs(upright - MotionInputs[UprightIndex]) < UprightDeadband)
             upright = MotionInputs[UprightIndex];
         var facing = root.Slot.GlobalRotation;
         double delta = now - _lastMotionSend;
-        var forward = _lastFacing.Inverse * (facing * float3.Forward);
-        float angular = _hadMotion && delta > 0 && delta < .5 ? MathF.Atan2(-forward.x, -forward.z) * (180f / MathF.PI) / (float)delta : 0;
+        // degrees a second about up, turning right counts up. a positive turn about +Y goes left so it counts down,
+        // of course -xlinka
+        var turned = _lastFacing.Inverse * (facing * float3.Forward);
+        float angular = _hadMotion && delta > 0 && delta < .5 ? -MathF.Atan2(turned.x, turned.z) * (180f / MathF.PI) / (float)delta : 0;
         Span<float> next = stackalloc float[MotionNames.Length];
         next[0] = velocity.x; next[1] = velocity.y; next[2] = -velocity.z; next[3] = angular;
         next[4] = controller?.IsGrounded() != false ? 1 : 0; next[5] = upright; next[6] = vr ? 1 : 0;
-        next[7] = !vr ? 1 : input?.GetBodyNode(BodyNode.Hips)?.IsTracking == true
-            && input.GetBodyNode(BodyNode.LeftFoot)?.IsTracking == true && input.GetBodyNode(BodyNode.RightFoot)?.IsTracking == true ? 6 : 3;
+        // 3 head and hands, a screen when VRMode is 0, 4 with a hip tracker, 6 with a hip and both feet
+        bool hip = vr && input?.GetBodyNode(BodyNode.Hips)?.IsTracking == true;
+        bool feet = vr && input?.GetBodyNode(BodyNode.LeftFoot)?.IsTracking == true && input.GetBodyNode(BodyNode.RightFoot)?.IsTracking == true;
+        next[7] = hip && feet ? 6 : hip ? 4 : 3;
         next[8] = seated ? 1 : 0; next[9] = seated ? 1 : 0;
         bool jump = false;
         for (int i = 0; i < next.Length; i++)
@@ -566,8 +628,127 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
             case UnityAnimatorGraph.PlayAudio audio:
                 PlayAudio(runtime, e.Behaviour, audio, e.Kind == UnityAnimatorRuntime.EventKind.AudioEnter);
                 break;
+            case UnityAnimatorController.LocomotionControl locomotion:
+                _walkHeld = locomotion.Disable;
+                break;
+            case UnityAnimatorController.PoseSpace space:
+                _poseSpaceWaits.Add(new PoseSpaceWait(space, e.Layer, runtime.Layers[e.Layer].Current, World.Time.TotalTime));
+                break;
         }
     }
+
+    // a pose space goes in once its delay has run, as long as its state still plays -xlinka
+    private void RunPoseSpaces(UnityAnimatorRuntime runtime, bool owner)
+    {
+        if (_inPoseSpace && (!owner || !ReferenceEquals(_wearer.Current, _poseSpaceRoot)))
+            LeavePoseSpace();
+        if (_poseSpaceWaits.Count == 0)
+            return;
+        double now = World.Time.TotalTime;
+        for (int i = 0; i < _poseSpaceWaits.Count; i++)
+        {
+            var wait = _poseSpaceWaits[i];
+            var layer = runtime.Layers[wait.Layer];
+            bool gone = layer.Current != wait.State;
+            bool due = wait.Space.FixedDelay ? now - wait.Since >= wait.Space.Delay : layer.Time >= wait.Space.Delay;
+            if (!gone && !due)
+                continue;
+            _poseSpaceWaits.RemoveAt(i--);
+            if (gone)
+                continue;
+            _poseHeld = wait.Space.Enter;
+            if (owner)
+                MovePoseSpace(wait.Space.Enter);
+        }
+    }
+
+    // the tracking space shifts so the head target lands on the head as the animation holds it, every entry measuring
+    // again from where the last one left it. leaving puts back what was there -xlinka
+    private void MovePoseSpace(bool enter)
+    {
+        if (!enter)
+        {
+            LeavePoseSpace();
+            return;
+        }
+        var root = _wearer.Current;
+        var ik = (Root.Target ?? Slot).GetComponent<AvatarIK>();
+        if (root == null || root.IsDestroyed || ik?.AnimatedHeadOffset is not { } offset)
+            return;
+        var space = root.TrackingSpaceSlot;
+        if (ReferenceEquals(space, root.Slot) || space.Parent == null)
+            return;
+        if (!_inPoseSpace || !ReferenceEquals(_poseSpaceRoot, root))
+        {
+            LeavePoseSpace();
+            _poseSpaceRoot = root;
+            _poseSpaceBase = space.LocalPosition.Value - float3.Up * root.SeatedLift.Value;
+            _poseSpaceShift = float3.Zero;
+            _inPoseSpace = true;
+        }
+        _poseSpaceShift += space.Parent.GlobalVectorToLocal(offset);
+        root.SetAvatarTrackingOffset(_poseSpaceBase + _poseSpaceShift);
+    }
+
+    private void LeavePoseSpace()
+    {
+        if (!_inPoseSpace)
+            return;
+        _inPoseSpace = false;
+        if (_poseSpaceRoot is { IsDestroyed: false } root)
+            root.SetAvatarTrackingOffset(_poseSpaceBase);
+        _poseSpaceRoot = null;
+        _poseSpaceShift = float3.Zero;
+    }
+
+    private void HoldWalk(bool owner)
+    {
+        var input = owner && _walkHeld && _wearer.Current is { IsDestroyed: false } root
+            ? root.Slot.GetComponent<LocomotionController>()?.InputState : null;
+        if (ReferenceEquals(input, _heldInput))
+            return;
+        _heldInput?.SetMovementSuppressed(this, false);
+        _heldInput = input;
+        input?.SetMovementSuppressed(this, true);
+    }
+
+    // flight lasts while the controller's own flight states play on the wearer's machine, and not while they are away
+    // or held by a seat -xlinka
+    private void HoldFlight(UnityAnimatorRuntime runtime, bool owner)
+    {
+        var root = owner ? _wearer.Current : null;
+        // nobody else flies the wearer so nobody else looks, and the look is the graphs own, made once off the world
+        // thread when the asset loads -xlinka
+        if (!_flightRead && root != null)
+        {
+            _flightRead = true;
+            _flightStates = UnityFlightStates.Of(runtime.Graph);
+        }
+        bool flying = root is { IsDestroyed: false } && _flightStates?.Flying(runtime) == true
+            && root.ActiveUser is { IsDestroyed: false } user && user.IsPresent.Value
+            && root.Slot.GetComponent<LocomotionController>()?.SeatHoldsCharacter != true;
+        _flight.Hold(flying, root);
+    }
+
+    public bool HoldsFlight => _flight.Holding;
+
+    public bool HoldsWalk => _heldInput != null;
+    public bool InPoseSpace => _inPoseSpace;
+
+    // a pose space held, or one a playing state is about to enter
+    public bool HoldsPose
+    {
+        get
+        {
+            if (_poseHeld)
+                return true;
+            foreach (var wait in _poseSpaceWaits)
+                if (wait.Space.Enter)
+                    return true;
+            return false;
+        }
+    }
+    public float3 PoseSpaceShift => _poseSpaceShift;
 
     private void PlayAudio(UnityAnimatorRuntime runtime, int behaviour, UnityAnimatorGraph.PlayAudio audio, bool enter)
     {
@@ -607,7 +788,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
 
     private float Between(float2 range) => range.x + (float)_random.NextDouble() * (range.y - range.x);
 
-    // Random, random without the last one, round in order, or the one a parameter names.
+    // random, random minus the last, in order, or the one a parameter picks
     private IAssetProvider<AudioClip>? Pick(UnityAnimatorRuntime runtime, int behaviour, UnityAnimatorGraph.PlayAudio audio)
     {
         var clips = audio.Source.Clips;
@@ -628,7 +809,6 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         return null;
     }
 
-    // Eyes or mouth handed to the animation hold the face drivers off them.
     private void Hold()
     {
         bool eyes = _tracking[8] == 2, mouth = _tracking[9] == 2;
@@ -646,6 +826,51 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
     }
 
     // ---- Output ----
+
+    private bool _restsMoved;
+    private bool _targetsMoved;
+
+    // stopped or switched off it stops writing, held values are left for users to change
+    private bool IsIdle() => !Enabled.Value || Slot == null || !Slot.IsActive;
+
+    private void OnRestMoved(float4 _) => _restsMoved = true;
+
+    // a target turning up or granted after the bindings were mapped, the pose goes on it then -xlinka
+    private void OnTargetMoved(SyncRef<IField> _) => _targetsMoved = true;
+
+    private void OnTargetGranted(IChangeable _) => _targetsMoved = true;
+
+    // user edits to a clip-driven value go in the binding so every machine has them
+    // shows at once and stays until the animation next moves the value, like a toggle flipping
+    // or a layer parked on one clip takes every edit straight back. with no clip on it the edit is permanent -xlinka
+    private static void TakeEdit(ImportedAnimatorBinding binding, object? value)
+    {
+        float4? rest = value switch
+        {
+            bool b => new float4(b ? 1f : 0f, 0f, 0f, 0f),
+            float f => new float4(f, 0f, 0f, 0f),
+            float3 v => new float4(v.x, v.y, v.z, 0f),
+            floatQ q => new float4(q.x, q.y, q.z, q.w),
+            colorHDR c => new float4(c.r, c.g, c.b, c.a),
+            float4 v => v,
+            _ => null,
+        };
+        if (rest is { } taken)
+            binding.Rest.Value = taken;
+    }
+
+    private void ReadRests()
+    {
+        _restsMoved = false;
+        foreach (var output in _outputs)
+        {
+            if (output?.Binding is not { IsDestroyed: false } binding || binding.Rest.Value == output.Rest)
+                continue;
+            output.Rest = binding.Rest.Value;
+            if (binding.Target.Field is { } field)
+                Put(field, output.Channel, output.Rest);
+        }
+    }
 
     private void MapBindings(UnityAnimatorRuntime runtime)
     {
@@ -670,6 +895,15 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
             var key = binding.Key;
             output.Channel = binding.Channel.Value;
             output.Rest = binding.Rest.Value;
+            binding.Rest.OnChanged -= OnRestMoved;
+            binding.Rest.OnChanged += OnRestMoved;
+            binding.Target.OnTargetChange -= OnTargetMoved;
+            binding.Target.OnTargetChange += OnTargetMoved;
+            binding.Target.Changed -= OnTargetGranted;
+            binding.Target.Changed += OnTargetGranted;
+            binding.Target.Idle ??= IsIdle;
+            if (output.Channel is not (ImportedAnimatorChannel.BlendShape or ImportedAnimatorChannel.Material))
+                binding.Target.TakesEdit ??= value => TakeEdit(binding, value);
             switch (output.Channel)
             {
                 case ImportedAnimatorChannel.Color:
@@ -714,8 +948,6 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         _applyAll = true;
     }
 
-    // Only what the animation moved this frame is written, along with shapes the animation holds partly over
-    // whatever else drives them, which move when that does.
     private void Apply(UnityAnimatorRuntime runtime)
     {
         float unit = MathF.Max(1e-6f, MathF.Abs(UnitScale.Value));
@@ -734,7 +966,6 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         ApplyLive(runtime, unit);
     }
 
-    // A frame held back by distance still mixes the partly held shapes over what moved underneath them.
     private void ApplyLive()
     {
         if (_shapesLive.Count == 0 || _runtime == null || _applyAll)
@@ -750,7 +981,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
             int i = _shapesLive[k];
             if (_appliedFrame[i] == _applyFrame)
                 continue;
-            // Held partly and unmoved here: only a change underneath moves it.
+            // Held partly and unmoved here, only a change underneath moves it
             var output = _outputs[i];
             if (output.Claimed && output.Renderer is { IsDestroyed: false } renderer && output.ShapeIndex >= 0
                 && renderer.GetBlendShapeWeight(output.ShapeIndex) == output.Basis)
@@ -810,11 +1041,17 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         }
         if (value == output.Applied)
             return;
-        output.Applied = value;
-        var field = binding.Target.Field;
-        if (field == null)
+        // applied once the target lands, one still on its way took nothing. a value is only rewritten when it moves
+        // a driven value never syncs, without this a bone on another machine keeps the empty pose it arrived with -xlinka
+        if (binding.Target.Field is not { } field)
             return;
-        switch (output.Channel)
+        output.Applied = value;
+        Put(field, output.Channel, value);
+    }
+
+    private static void Put(IField field, ImportedAnimatorChannel channel, in float4 value)
+    {
+        switch (channel)
         {
             case ImportedAnimatorChannel.Boolean: Write(field, value.x > 0.5f); break;
             case ImportedAnimatorChannel.Number: Write(field, value.x); break;
@@ -826,8 +1063,6 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         }
     }
 
-    // A shape the animation holds is claimed over the face and menu drivers; one held only partly mixes with
-    // what they put underneath, so it is written every frame. One whose mesh is still loading is tried again.
     private void Shape(UnityAnimatorRuntime runtime, Output output, int i, int b)
     {
         var renderer = output.Renderer;
@@ -857,8 +1092,9 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
                 live = amount < 1f || extra;
                 float basis = renderer.GetBlendShapeWeight(index);
                 output.Basis = basis;
+                // not held to 0..1, a clip that overdrives a shape keeps doing it
                 float weight = runtime.Value(b, new float4(basis * 100f, 0, 0, 0)).x / 100f;
-                renderer.DriveBlendShapeWeight(index, System.Math.Clamp(weight, 0f, 1f));
+                renderer.DriveBlendShapeWeight(index, weight);
             }
         }
         int at = _shapesLive.IndexOf(i);
@@ -909,6 +1145,12 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
 
     private void Stop()
     {
+        _walkHeld = false;
+        HoldWalk(false);
+        _flight.LetGo();
+        _poseSpaceWaits.Clear();
+        _poseHeld = false;
+        LeavePoseSpace();
         if (_boundCount < 0 && !_holding)
             return;
         ReleaseShapes();
@@ -922,7 +1164,17 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
     }
 
     private void OnSlotActiveChanged(Slot slot) { if (!slot.IsActive) Stop(); }
-    public override void OnChanges() { base.OnChanges(); if (!Enabled.Value) Stop(); }
+    public override void OnChanges()
+    {
+        base.OnChanges();
+        if (!Enabled.Value)
+            Stop();
+        for (int i = 0; i < Bindings.Count; i++)
+        {
+            if (Bindings[i] is { } binding)
+                binding.Target.Idle ??= IsIdle;
+        }
+    }
 
     public override void OnDestroy()
     {

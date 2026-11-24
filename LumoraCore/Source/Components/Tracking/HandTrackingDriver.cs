@@ -3,16 +3,18 @@
 
 using Lumora.Core.Input;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// A hand socket is a wrist pose, not the controller's aim pose. Run after its parent controller's
-// positioner and publish the resulting local transform through the hand's normal tracking streams.
+// hand socket is a wrist pose, not the controller aim pose
+// runs after the parent controller's positioner, publishes the local transform through the hand's normal tracking streams
 [ComponentCategory("Users")]
 [DefaultUpdateOrder(-900000)]
 public sealed class HandTrackingDriver : UserRootComponent, IInputUpdateReceiver
 {
     public readonly Sync<Chirality> Side = new();
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> PositionOffset = new();
     public readonly Sync<floatQ> RotationOffset = new();
     private InputInterface? _registeredInput;
@@ -70,11 +72,7 @@ public sealed class HandTrackingDriver : UserRootComponent, IInputUpdateReceiver
             localRotation = (parent.GlobalRotationToLocal(worldRotation) * RotationOffset.Value).Normalized;
         }
 
-        // A hand that loses tracking in VR keeps the wrist pose it had: the controller slot above holds
-        // its last transform, and resetting this one to the bare offset would jump the wrist by its
-        // skeleton offset the instant the cameras lose the controller, then back on reacquire. The
-        // arm holds through the gap (AvatarIK keeps it weighted), so the wrist holds with it. Off VR
-        // the reset stands, so the desktop hand sits at its authored offset. -xlinka
+        // VR tracking loss holds the wrist, resetting to the bare offset jumps by the skeleton offset. off VR it resets -xlinka
         bool vr = _registeredInput?.IsVRActive == true;
         if (tracking)
             _heldTrackedPose = vr;

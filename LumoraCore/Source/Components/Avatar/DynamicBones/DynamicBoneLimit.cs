@@ -3,8 +3,8 @@
 
 namespace Lumora.Core.Components;
 
-// How far a chain bone may turn from its rest direction under its parent. Cone: any way, up to the angle.
-// Hinge: only about the bone's own X axis. Polar: about X up to the angle and about Z up to the side angle.
+// Cone = any direction up to the angle. Hinge = only about the bones own X. Polar = about X up to the angle, about Z
+// up to the side angle
 public enum DynamicBoneLimit
 {
     None,

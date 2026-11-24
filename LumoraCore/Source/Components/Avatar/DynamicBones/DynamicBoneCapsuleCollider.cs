@@ -3,23 +3,25 @@
 
 using Lumora.Core;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// Capsule dynamic-bone collider along the slot's local Y (Height = total end to end). One capsule
-// covers a limb or torso where a row of spheres would be needed otherwise.
+// along the slot's local Y, Height = total end to end
 [ComponentCategory("Physics/Dynamic Bones")]
 public class DynamicBoneCapsuleCollider : Component, IDynamicBoneCollider
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Height;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Offset;
 
-    // Keeps particles inside instead of out: hair or fluff that has to stay within this shape.
+    // keeps particles inside, for hair or fluff that must stay within the shape
     public readonly Sync<bool> Inside;
 
-    // Tests each whole bone between two particles, not only the particles, so a long bone cannot slip through
-    // between its ends. Off tests the particles alone, the cheaper and older way.
+    // tests whole bone segments so a long bone cant slip through between its ends. off = particles only, cheaper
     public readonly Sync<bool> Segments;
 
     public DynamicBoneCapsuleCollider()

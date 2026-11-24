@@ -3,16 +3,17 @@
 
 using Lumora.Core;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// Oriented box a soft body / dynamic bone collides against. Unlike a movement raycast this handles
-// RESTING and already-penetrating particles (it pushes a point out of the box's nearest face), so
-// cloth drapes over a box and rests on top without sinking through it.
+// Resolves resting and penetrating particles through the nearest box face.
 [ComponentCategory("Physics/Dynamic Bones")]
 public class DynamicBoneBoxCollider : Component, IDynamicBoneCollider
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Size;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Offset;
 
     public DynamicBoneBoxCollider()

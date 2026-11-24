@@ -7,12 +7,7 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components;
 
-// One channel of a clip wired to one field.
-//
-// The track is named by INDEX rather than by position in the list. Binding positionally would mean a
-// clip that gains, loses or reorders a channel silently re-points every binding after it - a foot
-// track driving a jaw. An explicit index also lets unbindable channels simply have no entry, so
-// "bound" and "unbound" are countable instead of guessed. -xlinka
+// Track indices are stable keys; list positions change when channels are reordered. Unbindable channels have no entry.
 public sealed class AnimationBinding : SyncElement
 {
     public override SyncMemberType MemberType => SyncMemberType.Object;
@@ -22,8 +17,8 @@ public sealed class AnimationBinding : SyncElement
     // replicates and persists like any other link
     public readonly AnyFieldDrive Target = new();
 
-    // The field's own value from before the clip first drove it, for an animator that hands its fields back
-    // while it is switched off. Runtime only: every peer reads it off the same replicated field.
+    // field value from before the clip first drove it, put back while the animator is switched off
+    // runtime only, every peer reads it off the same replicated field
     internal object? Rest;
 
     public override void Initialize(World world, IWorldElement? parent)
@@ -34,7 +29,6 @@ public sealed class AnimationBinding : SyncElement
 
     protected override void InternalEncodeFull(BinaryWriter writer, BinaryMessageBatch outboundMessage)
     {
-        // Members sync as their own SyncElements; the container carries no payload.
     }
 
     protected override void InternalDecodeFull(BinaryReader reader, BinaryMessageBatch inboundMessage)

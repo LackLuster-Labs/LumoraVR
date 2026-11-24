@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using Helio.UI;
 using Lumora.Core.Assets;
 using Lumora.Core.Assets.Animation;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Media;
 using Lumora.Core.Persistence;
@@ -13,18 +14,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
-// Plays one animation clip, writing every bound channel through a drive each update.
-//
-// SYNC MODEL - derived, not streamed, and none of it lives here any more: Playback is a SyncPlayback,
-// which owns the anchor, the speed, the loop mode and the playing flag as one member and answers the
-// position from the session clock. That member's header has the reasoning. What this component adds
-// is the LENGTH - the clip's duration, which is not state because the clip itself replicates and
-// every peer's copy of this component reads the same number off it.
-//
-// It used to be five loose Sync fields (Playing, Speed, WrapMode, AnchorPosition, AnchorTicks). They
-// still load: see Load below. -xlinka
-// Version 1 is the consolidated Playback member. A file that stamps nothing is the loose-member shape,
-// and TypeMigrations rewrites it on the way in.
+// version 1 = Playback member. a file stamping nothing is the loose-member shape and TypeMigrations rewrites it
 [SaveTypeVersion(1)]
 [ComponentCategory("Animation")]
 public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActionContextHandler
@@ -36,27 +26,20 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
     // one entry per bound channel
     public readonly SyncList<AnimationBinding> Bindings;
 
-    // With any set, the clip plays only while one of them is on, and while all are off every bound field
-    // sits at the value it had before the clip first moved it: a tail that wags while its switch is on and
-    // comes back to rest when it is not. -xlinka
     public readonly SyncRefList<IField<bool>> Switches;
 
-    // Typed writers, rebuilt whenever the clip or the binding list changes. Never persisted: they are
-    // derived from the clip plus the bindings, both of which replicate.
     private readonly List<ITrackBinder> _binders = new();
     private bool _bindersValid;
     private int _boundCount;
     private int _unboundCount;
 
-    // The clip instance the current binder table was built against. The asset behind Clip can be
-    // replaced without the REF ever changing (the provider's URL moves, or the asset reloads), so a
-    // ref-change event alone would leave binders pointing into a discarded clip's tracks.
+    // clip instance the binder table was built against
+    // the asset behind Clip can be swapped without the REF changing on URL moves or asset reloads, a ref-change event
+    // alone leaves binders on a dead clips tracks. sneaky shit
     private AnimationClip? _boundClip;
 
-    // Frames until the next retry while something is still unresolved. A joining peer receives the
-    // binding elements before their target refs finish resolving, so the first rebuild legitimately
-    // finds nothing to drive and has to be retried - but retrying every frame would rebuild the whole
-    // table (and allocate a binder per bound track) forever whenever a target is permanently gone. -xlinka
+    // joining peer gets binding elements before target refs resolve so rebuild retries
+    // not every frame though, a permanently gone target would rebuild the table and allocate forever -xlinka
     private int _retryCountdown;
     private const int RetryFrames = 30;
 
@@ -70,7 +53,7 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
 
     public AnimationClip? CurrentClip => Clip.Asset?.Clip;
 
-    // seconds; 0 with no clip
+    // seconds, 0 with no clip
     public float Duration => CurrentClip?.Duration ?? 0f;
 
     public int BoundTrackCount => _boundCount;
@@ -85,7 +68,6 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
         set => Playback.Seek(value);
     }
 
-    // unwrapped; used to tell whether a non-looping clip has run out
     public float RawPosition => Playback.RawPosition;
 
     public bool IsFinished => Playback.IsFinished;
@@ -104,11 +86,7 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
     }
 
     // TRANSPORT SEAM
-    //
-    // The same buttons, seekers and drivers that run a video run this. Where the two vocabularies
-    // disagree the interface wins EXPLICITLY rather than the public method changing meaning under the
-    // inspector: Play here has always meant "carry on" and the interface's Play means "from the top",
-    // which is Restart. A clip is never a stream, so ClipLength is always a real number. -xlinka
+    // explicit interface wins, public Play resumes and interface Play starts from the top like Restart -xlinka
     double IPlayable.ClipLength => Duration;
 
     bool IPlayable.IsStreaming => false;
@@ -132,34 +110,41 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
     void IPlayable.Resume() => Playback.Resume();
 
     [SyncMethod]
-    [ScriptMethod]
     public void Play() => Playback.Resume();
 
     [SyncMethod]
-    [ScriptMethod]
     public void Pause() => Playback.Pause();
 
     [SyncMethod]
-    [ScriptMethod]
     public void Stop() => Playback.Stop();
 
     [SyncMethod]
-    [ScriptMethod]
     public void Restart() => Playback.Play();
 
     [SyncMethod]
-    [ScriptMethod]
     public void TogglePlayback() => Playback.TogglePlayback();
 
     public override void OnAwake()
     {
         base.OnAwake();
 
-        // Both inputs to the binder table replicate, so every peer rebuilds independently and lands on
-        // the same table without any of it being sent.
+        // both binder table inputs replicate, every peer rebuilds the same table without sending it
         Clip.OnValueChange += _ => _bindersValid = false;
         Bindings.ElementsAdded += (_, _, _) => _bindersValid = false;
         Bindings.ElementsRemoved += (_, _, _) => _bindersValid = false;
+    }
+
+    // switched off it stops writing, held values are left for users to change
+    private bool IsIdle() => !Enabled.Value || Slot == null || !Slot.IsActive;
+
+    public override void OnChanges()
+    {
+        base.OnChanges();
+        for (int i = 0; i < Bindings.Count; i++)
+        {
+            if (Bindings[i] is { } binding)
+                binding.Target.Idle ??= IsIdle;
+        }
     }
 
     public override void OnUpdate(float delta)
@@ -173,12 +158,12 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
             return;
         }
 
-        // Pushed every frame rather than off a clip-changed event: the asset behind Clip can be
-        // rebuilt in place (an importer finishing, a reload) without the ref ever moving, and a stale
-        // length silently wraps every sample to the wrong frame.
+        // pushed every frame not on a clip-changed event, the asset can rebuild in place when an import finishes or
+        // reloads without the ref moving
+        // a stale length silently wraps every sample to the wrong frame, fun
         Playback.Length = clip.Duration;
 
-        // A different clip instance invalidates the table even when the ref never moved.
+        // new clip instance invalidates the table even if the ref didn't move
         if (!ReferenceEquals(clip, _boundClip))
         {
             _bindersValid = false;
@@ -222,13 +207,8 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
     }
 
     // LEGACY SAVES
-    // Playback used to be five loose members. A save written then still names them, and Worker.Load
-    // walks members that EXIST, so those keys would be dropped on the floor without this.
-    //
-    // The old anchor is not carried across even though its timeline is the same shape: it names an
-    // instant on a clock that has moved on by however long the file sat on disk, so honouring it would
-    // fast-forward the clip by that much. The saved position is what the file actually meant, and
-    // re-anchoring it to now is what SyncPlayback's own load does with its own format. -xlinka
+    // saves may name five loose playback members and Worker.Load only walks existing members so read them here
+    // the saved anchor isnt carried, its clock moved on while on disk and the clip would fast-forward -xlinka
     public override void Load(DataTreeNode node, LoadControl control)
     {
         base.Load(node, control);
@@ -252,6 +232,57 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
             dictionary.ExtractOrDefault("Speed", 1f));
     }
 
+    // RIGGED AVATARS
+
+    // on a rigged avatar the IK and hand poser own the bones. an Animator holding one, paused or playing, freezes the
+    // fingers
+    // and stamps its clip frame over every bone it names, ffs. switched off its drives go idle and the clip stays for
+    // the next enable -xlinka
+    public static int StandDownOnRig(Slot avatarRoot)
+    {
+        if (avatarRoot == null || avatarRoot.IsDestroyed)
+            return 0;
+        if (OwnParts.Component<Avatar.AvatarIK>(avatarRoot) == null && OwnParts.Component<Avatar.QuadrupedIK>(avatarRoot) == null)
+            return 0;
+        var rig = OwnParts.Component<Avatar.HumanoidRig>(avatarRoot);
+        if (rig == null)
+            return 0;
+
+        var fields = new HashSet<IField>();
+        foreach (var entry in rig.Bones)
+        {
+            var bone = entry.Value?.Target;
+            if (bone == null || bone.IsDestroyed)
+                continue;
+            fields.Add(bone.LocalRotation);
+            fields.Add(bone.LocalPosition);
+            fields.Add(bone.LocalScale);
+        }
+        if (fields.Count == 0)
+            return 0;
+
+        int off = 0;
+        foreach (var animator in OwnParts.Components<Animator>(avatarRoot))
+        {
+            if (animator == null || animator.IsDestroyed || !animator.Enabled.Value || !animator.Holds(fields))
+                continue;
+            animator.Enabled.Value = false;
+            off++;
+            LumoraLogger.Log($"Animator: switched off on '{animator.Slot.SlotName.Value}', it held bones of the rig on '{rig.Slot.SlotName.Value}'");
+        }
+        return off;
+    }
+
+    private bool Holds(HashSet<IField> fields)
+    {
+        for (int i = 0; i < Bindings.Count; i++)
+        {
+            if (Bindings[i]?.Target.Target is { } field && fields.Contains(field))
+                return true;
+        }
+        return false;
+    }
+
     // BINDING
 
     public int AutoBind(Slot root)
@@ -265,8 +296,7 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
         return AutoBind(root, clip);
     }
 
-    // used by importers that already hold the built clip, skipping the asset round trip through the
-    // local DB; bindings are track-index based so they still match once the clip arrives via Clip
+    // bindings are track-index based, so still match once the clip arrives via Clip
     public int AutoBind(Slot root, AnimationClip clip)
     {
         if (root == null)
@@ -282,8 +312,7 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
 
         Bindings.Clear();
 
-        // One name sweep, reused for every track. A per-track FindChild would be O(tracks * slots),
-        // which on a full-body clip is tens of thousands of walks for a table we can build once.
+        // one name sweep for every track. per-track FindChild is O(tracks * slots), tens of thousands of walks on a full-body clip
         var byName = new Dictionary<string, Slot>(StringComparer.Ordinal);
         IndexSubtree(root, byName);
 
@@ -302,8 +331,6 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
                 continue;
             }
 
-            // A field already under someone else's drive would be refused by the link manager anyway;
-            // skipping it here keeps the binding list honest about what is actually driving.
             if (field.IsDriven)
             {
                 continue;
@@ -326,7 +353,7 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
         {
             return;
         }
-        // First wins, matching how the model importer resolves duplicate node names to slots.
+        // first wins, same as the model importer with duplicate node names
         var name = slot.SlotName.Value;
         if (!string.IsNullOrEmpty(name) && !byName.ContainsKey(name))
         {
@@ -338,8 +365,8 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
         }
     }
 
-    // recognized forms: Position/Rotation/Scale (transform), BlendShape.<name> (skinned renderer
-    // weight), <Component>.<Member>, or a bare slot member name
+    // recognized forms = Position/Rotation/Scale for transform, BlendShape.<name> for skinned renderer weight,
+    // <Component>.<Member>, or a bare slot member name
     public static IField? ResolveProperty(Slot slot, string property)
     {
         if (slot == null || string.IsNullOrEmpty(property))
@@ -415,7 +442,7 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
             var field = binding.Target.Field;
             if (field == null)
             {
-                // Not granted yet (the ref may still be resolving on this peer) or the target is gone.
+                // not granted yet, ref might still be resolving on this peer, or the target is gone
                 _unboundCount++;
                 continue;
             }
@@ -437,8 +464,7 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
     }
 
     // TYPED WRITE PATH
-    // A binding knows its field's type only at runtime, so the write goes through a per-type binder
-    // built once and cached. This is what keeps sampling and writing allocation-free per frame.
+    // per-type binder built once and cached, keeps sampling and writing allocation-free per frame
 
     private interface ITrackBinder
     {
@@ -463,7 +489,6 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
             _drive = binding.Target;
             _field = typedField;
             _track = typedTrack;
-            // Taken once, the first time this binding meets its field, before anything has been written.
             if (binding.Rest is not T rest)
             {
                 rest = typedField.Value;
@@ -483,16 +508,15 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
 
         public void Apply(float time)
         {
-            // IsLinkValid is the guard that a refused or released link writes nothing.
+            // IsLinkValid stops writes through a refused or released link
             if (!_drive.IsLinkValid || _field.IsDestroyed)
             {
                 return;
             }
             if (_track.Evaluate(time, out var value))
             {
-                // Local-only: the clip, the anchor and the bindings all replicate, so every peer
-                // derives this same value itself. Broadcasting it would double the traffic and fight
-                // the remote peer's own computation.
+                // local only, clip anchor and bindings replicate so every peer computes this itself
+                // broadcasting doubles traffic and fights the remote peers own value
                 _field.SetDrivenValueLocal(value);
             }
         }
@@ -531,59 +555,53 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
         var clip = CurrentClip;
         if (clip == null)
         {
-            AddStatRow(ui, "Clip", Clip.Target == null ? "none assigned" : "loading...");
+            AddStatRow(ui, "Inspector.Animator.Clip".AsLocale("Clip"), Clip.Target == null
+                ? "Inspector.Animator.NoClip".AsLocale("none assigned")
+                : "Inspector.Animator.Loading".AsLocale("loading..."));
             return;
         }
 
-        AddStatRow(ui, "Clip", string.IsNullOrEmpty(clip.Name) ? "(unnamed)" : clip.Name);
-        AddStatRow(ui, "Duration", $"{clip.Duration:0.###} s");
+        AddStatRow(ui, "Inspector.Animator.Clip".AsLocale("Clip"),
+            string.IsNullOrEmpty(clip.Name) ? "Inspector.Animator.Unnamed".AsLocale("(unnamed)") : clip.Name);
+        AddStatRow(ui, "Inspector.Animator.Duration".AsLocale("Duration"), $"{clip.Duration:0.###} s");
         if (clip.Framerate > 0f)
         {
-            AddStatRow(ui, "Source rate", $"{clip.Framerate:0.##} fps");
+            AddStatRow(ui, "Inspector.Animator.SourceRate".AsLocale("Source rate"), $"{clip.Framerate:0.##} fps");
         }
-        AddStatRow(ui, "Tracks", clip.TrackCount.ToString());
-        AddStatRow(ui, "Bound", $"{_boundCount} driving");
+        AddStatRow(ui, "Inspector.Animator.Tracks".AsLocale("Tracks"), clip.TrackCount.ToString());
+        AddStatRow(ui, "Inspector.Animator.Bound".AsLocale("Bound"), "Inspector.Animator.Driving".AsLocale("{0} driving", _boundCount));
         if (_unboundCount > 0)
         {
-            AddStatRow(ui, "Unbound", $"{_unboundCount} not resolved");
+            AddStatRow(ui, "Inspector.Animator.Unbound".AsLocale("Unbound"),
+                "Inspector.Animator.NotResolved".AsLocale("{0} not resolved", _unboundCount));
         }
-        AddStatRow(ui, "Position", $"{Playback.Position:0.###} s");
-        AddStatRow(ui, "Loop", Playback.LoopMode.ToString());
-        AddStatRow(ui, "State", Playback.IsPlaying ? $"playing x{Playback.Speed:0.##}" : "paused");
+        AddStatRow(ui, "Inspector.Animator.Position".AsLocale("Position"), $"{Playback.Position:0.###} s");
+        AddStatRow(ui, "Inspector.Animator.Loop".AsLocale("Loop"), LoopLabel(Playback.LoopMode));
+        AddStatRow(ui, "Inspector.Animator.State".AsLocale("State"), Playback.IsPlaying
+            ? "Inspector.Animator.Playing".AsLocale("playing x{0}", Playback.Speed.ToString("0.##"))
+            : "Inspector.Animator.Paused".AsLocale("paused"));
 
         if (Clip.Target is Assets.AnimationProvider)
         {
             InspectorUI.FixedRow(ui.Root, "Curves", InspectorUI.RowHeight, out var row, ui.Root);
-            InspectorUI.RelayButton(row, this, "curves", "Edit curves", 0f);
+            InspectorUI.RelayButton(row, this, "curves", "Inspector.Animator.EditCurves".AsLocale("Edit curves"), 0f);
         }
     }
+
+    private static LocaleText LoopLabel(PlaybackLoopMode mode) => mode switch
+    {
+        PlaybackLoopMode.Once => "Inspector.Playback.Once".AsLocale("Once"),
+        PlaybackLoopMode.Loop => "Inspector.Playback.Loop".AsLocale("Loop"),
+        PlaybackLoopMode.PingPong => "Inspector.Playback.PingPong".AsLocale("Ping-pong"),
+        _ => mode.ToString(),
+    };
 
     public void HandleInspectorAction(string argument, UIInteractionContext context)
     {
         if (argument == "curves" && Clip.Target is Assets.AnimationProvider provider)
-            CurveStudioPanel.Open(provider, null, context.WorldPoint);
+            CurveStudioPanel.Open(provider, null);
     }
 
-    private static void AddStatRow(UIBuilder ui, string label, string value)
-    {
-        // Theme from the hosting panel's UI tree, NOT this component's world slot: the animator's slot
-        // has no UITheme above it, and text without a font renders nothing.
-        InspectorUI.FixedRow(ui.Root, label, 24f, out var rowUi, ui.Root);
-        rowUi.PushStyle();
-        rowUi.MinWidth(150f);
-        rowUi.PreferredWidth(190f);
-        rowUi.FlexibleWidth(0f);
-        var labelText = rowUi.Text(label, InspectorUI.FontSize - 1f, InspectorUI.MutedColor);
-        InspectorUI.FillParent(labelText.RectTransform!);
-        labelText.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-        labelText.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        rowUi.PopStyle();
-        rowUi.PushStyle();
-        rowUi.FlexibleWidth(1f);
-        var valueText = rowUi.Text(value, InspectorUI.FontSize - 1f, InspectorUI.TextColor);
-        InspectorUI.FillParent(valueText.RectTransform!);
-        valueText.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-        valueText.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        rowUi.PopStyle();
-    }
+    private static void AddStatRow(UIBuilder ui, in LocaleText label, in LocaleText value)
+        => InspectorStats.AddRow(ui, label, value);
 }

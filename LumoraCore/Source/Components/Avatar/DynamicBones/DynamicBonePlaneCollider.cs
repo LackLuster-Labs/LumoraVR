@@ -3,14 +3,15 @@
 
 using Lumora.Core;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// An endless plane a dynamic bone chain stays on the front side of. A floor under the avatar's feet keeps
-// tails and long hair from sinking through the ground. -xlinka
+// Chains stay on the front side of this infinite plane.
 [ComponentCategory("Physics/Dynamic Bones")]
 public class DynamicBonePlaneCollider : Component, IDynamicBoneCollider
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Offset;
     public readonly Sync<float3> Normal;
 

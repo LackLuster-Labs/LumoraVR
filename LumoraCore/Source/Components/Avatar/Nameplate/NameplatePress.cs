@@ -11,22 +11,11 @@ using Lumora.Core.Social;
 
 namespace Lumora.Core.Components.Avatar;
 
-// THE NAME PLATE AS THE WAY TO SOMEBODY'S PROFILE
-//
-// Point at a name plate and press, beam or mouse, and that person's profile comes up in your People window.
-// The plate gets no collider for it. A collider over every head would stop hands, beams and anything else
-// that casts for something to land on. The laser asks this instead: a flat test against the panel as it is
-// drawn, which only a beam ever makes. It answers only while there is an account to open, so a guest's
-// plate, your own plate (third person and mirrors show it to you), and a hand holding a tool all go straight
-// through to whatever is behind, exactly as before.
-//
-// Local like the rest of the plate: every viewer has their own, and only their own beams reach it, so the
-// press opens the presser's window and nobody else's. A press counts where it lands; one already held as
-// the beam swept across the plate presses nothing. -xlinka
+// Local per viewer. Uses panel ray tests because a head collider blocks other casts; an already-held press cannot activate it.
 [ComponentCategory("Hidden")]
 public sealed class NameplatePress : Component, ILaserPointerTarget
 {
-    // On a par with a panel, so nothing an avatar carries further up the tree takes the hover off the plate.
+    // on par with a panel so nothing an avatar carries further up the tree steals hover off the plate
     public const int Priority = 1000;
 
     internal NameplateManager? Manager;
@@ -36,7 +25,7 @@ public sealed class NameplatePress : Component, ILaserPointerTarget
 
     public int InteractionTargetPriority => Priority;
 
-    // The account a press here opens, or empty when nothing would open.
+    // account a press here opens, empty when nothing would open
     public string Account
     {
         get
@@ -115,7 +104,7 @@ public sealed class NameplatePress : Component, ILaserPointerTarget
         base.OnDestroy();
     }
 
-    // This machine's own beam, from a hand with nothing in it.
+    // local beam only, from an empty hand
     private bool Answers(InteractionLaser laser)
     {
         if (laser == null || laser.IsDestroyed)
@@ -126,7 +115,7 @@ public sealed class NameplatePress : Component, ILaserPointerTarget
         return laser.Slot?.GetComponentInParent<HandTool>() is not { ActiveToolItem.Target: { IsDestroyed: false } };
     }
 
-    // The press went down this frame, rather than arriving already held as the beam came over the plate.
+    // press went down this frame, not already held as the beam swept onto the plate
     private static bool PressBeganNow(InteractionLaser laser)
     {
         var actions = Engine.Current?.InputInterface?.Actions;

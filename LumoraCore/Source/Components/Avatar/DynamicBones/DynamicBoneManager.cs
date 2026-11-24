@@ -11,42 +11,33 @@ using Logger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
-// One per world: every chain in that world simulates through here instead of doing its own thing in
-// its own input callback.
-//
-// What batching actually buys, in order of size:
-//   - Player colliders are gathered ONCE per frame for the whole world instead of once per chain. A
-//     room with twenty tails no longer walks twenty user hierarchies for the same six spheres.
-//   - The local user's head position (view-distance pause) and the frame clock are resolved once.
-//   - A single time measurement covers all chains, so the budget guard has something real to report
-//     instead of a per-chain number that never looks expensive on its own.
-//
-// WHY CHAINS STILL REGISTER THEMSELVES AS INPUT RECEIVERS instead of this class registering one:
-// the input dispatch sorts receivers by COMPONENT update order and a non-component sorts as 0, which
-// lands after particle systems (-3000). Particles deliberately run after bones so an emitter parented
-// to a tail sees the solved pose in the same frame. So each chain keeps its own dispatch slot (its
-// own UpdateOrder, -4000 by default) and the first one to tick flushes every chain at or before its
-// order. With the default order that is one pass for the whole world; a chain someone pushed to a
-// later order still gets its own later pass, which is what asking for a later order meant. -xlinka
+// each chain keeps its UpdateOrder, first to tick flushes all at or before its order
+// a flush gathers every chains inputs on the world thread, solves them on the pool and writes bones back in list
+// order. slots only ever get touched here, workers see nothing but each chains own arrays -xlinka
 public sealed class DynamicBoneManager
 {
     private static readonly ConditionalWeakTable<World, DynamicBoneManager> Managers = new();
 
-    // Per-frame cost above this logs once and then never again for this world. It is a report, not a
-    // cut: dropping chains mid-frame would be visible as half the room's hair freezing, which is worse
-    // than the frame it saves. The number is a whole 60Hz frame's worth of slack for secondary motion.
+    // ms per frame, above this logs once per world. report only never cut chains, half the rooms hair freezing is
+    // way worse than the frame it saves
+    // the number is the 60Hz frame slack for secondary motion
     private const double BudgetMilliseconds = 2.0;
 
-    // Consecutive over-budget frames before the report fires, and how long a world gets to settle
-    // first. One frame proves nothing: the first pass pays for jitting this code, and a world that
-    // just came up is loading everything it owns, so its early frames are slow for reasons that have
-    // nothing to do with hair. Three bad frames after two seconds of running is a cost. -xlinka
     private const int BudgetStrikes = 3;
     private const ulong BudgetWarmupFrames = 120;
 
-    // How often the local hand tools are re-resolved when one is missing. The lookup walks the user
-    // hierarchy and allocates, so it must never be a per-frame cost.
+    // how often missing hand tools get re-resolved. the lookup walks the user hierarchy and allocates so never per frame
     private const double ToolScanInterval = 1.0;
+
+    // off runs every chain start to finish on the world thread one after another, for a machine whose pool is playing
+    // up
+    // bones come out the same either way
+    public static bool ParallelChains = true;
+
+    // a wave goes to the pool only past this many particles, about 80 us of solve
+    // under it waking the workers costs more than the solve and a worker the os parks mid chain holds the world
+    // thread for its whole slice. same bones either way -xlinka
+    internal static int ParallelWork = 256;
 
     private readonly World _world;
     private readonly List<DynamicBoneChain> _chains = new();
@@ -66,8 +57,10 @@ public sealed class DynamicBoneManager
     private ulong _frame = ulong.MaxValue;
     private int _cursor;
     private double _frameMilliseconds;
+    private double _framePausedMilliseconds;
     private ulong _framesRun;
     private int _budgetStrikes;
+    private ulong _strikeFrame;
     private bool _budgetReported;
 
     private float3 _localHead;
@@ -77,32 +70,93 @@ public sealed class DynamicBoneManager
 
     private double _nextToolScan = double.NegativeInfinity;
 
+    private readonly DynamicBoneOrder _order = new();
+    private readonly ParticleStepScheduler _scheduler;
+    private DynamicBoneChain[] _batch = Array.Empty<DynamicBoneChain>();
+    private DynamicBoneChain[] _wave = Array.Empty<DynamicBoneChain>();
+    private int[] _levels = Array.Empty<int>();
+    private int[] _sorted = Array.Empty<int>();
+    private int[] _levelStart = Array.Empty<int>();
+    private long _gatherTicks, _solveTicks, _applyTicks;
+
+    // a collider several chains share comes out of its slot once a wave. nothing in a waves gather moves a slot
+    // another
+    // chain of the same wave reads so a second look would find the same shape
+    private readonly Dictionary<IDynamicBoneCollider, int> _waveShapeAt = new(ReferenceEqualityComparer.Instance);
+    private DynamicBoneColliderShape[] _waveShapes = new DynamicBoneColliderShape[64];
+    private int _waveShapeCount;
+    private bool _waveShapesOpen;
+
     private DynamicBoneManager(World world)
     {
         _world = world;
+        _scheduler = new ParticleStepScheduler(SolveOne);
     }
 
-    // Created on first use. Null world yields null.
     public static DynamicBoneManager? For(World? world)
         => world == null ? null : Managers.GetValue(world, static w => new DynamicBoneManager(w));
+
+    // the one a world already has, none made, a save asks without wanting chains -xlinka
+    internal static DynamicBoneManager? Existing(World? world)
+        => world != null && Managers.TryGetValue(world, out var manager) ? manager : null;
 
     public World World => _world;
 
     public int ChainCount => _chains.Count;
 
+    internal IReadOnlyList<DynamicBoneChain> Chains => _chains;
+
     public int ColliderSourceCount => _colliderSources.Count;
 
     public int PlayerColliderCount => _playerColliderCount;
 
-    // Wall time the last completed frame's chains cost, all passes summed.
+    // wall time of the last frame's chains, all passes summed
     public double LastFrameMilliseconds => _frameMilliseconds;
 
-    // Chains that actually ran a simulation step last frame (paused ones do not count).
+    // the share of that a collection had every thread stopped for
+    public double LastPausedMilliseconds => _framePausedMilliseconds;
+
+    // paused chains don't count
     public int LastSimulatedChains { get; private set; }
 
     public bool BudgetExceeded => _budgetReported;
 
+    // split pass this frame, gather and apply are world thread time and solve is wall time. all zero on the
+    // single-thread pass
+    public double LastGatherMilliseconds => _gatherTicks * 1000.0 / Stopwatch.Frequency;
+
+    public double LastSolveMilliseconds => _solveTicks * 1000.0 / Stopwatch.Frequency;
+
+    public double LastApplyMilliseconds => _applyTicks * 1000.0 / Stopwatch.Frequency;
+
+    public int LastWaves { get; private set; }
+
+    public int ConflictRebuilds => _order.Rebuilds;
+
+    public double LastConflictMilliseconds => _order.LastRebuildMilliseconds;
+
     internal DynamicBoneColliderShape[] PlayerColliders => _playerColliders;
+
+    internal bool TryGetShape(IDynamicBoneCollider collider, out DynamicBoneColliderShape shape)
+    {
+        if (!_waveShapesOpen)
+            return collider.TryGetShape(out shape);
+        if (_waveShapeAt.TryGetValue(collider, out int at))
+        {
+            shape = at >= 0 ? _waveShapes[at] : default;
+            return at >= 0;
+        }
+        if (!collider.TryGetShape(out shape))
+        {
+            _waveShapeAt[collider] = -1;
+            return false;
+        }
+        if (_waveShapeCount == _waveShapes.Length)
+            Array.Resize(ref _waveShapes, _waveShapes.Length * 2);
+        _waveShapes[_waveShapeCount] = shape;
+        _waveShapeAt[collider] = _waveShapeCount++;
+        return true;
+    }
 
     internal bool HasLocalHead => _hasLocalHead;
 
@@ -114,6 +168,7 @@ public sealed class DynamicBoneManager
             return;
         _chains.Add(chain);
         _orderDirty = true;
+        _order.MarkDirty();
     }
 
     internal void Unregister(DynamicBoneChain chain)
@@ -124,13 +179,20 @@ public sealed class DynamicBoneManager
         if (index < 0)
             return;
         _chains.RemoveAt(index);
-        // The flush cursor indexes this list, so a removal mid-frame has to move it or the chain that
-        // slid into the freed slot is skipped for that frame.
+        _order.MarkDirty();
+        // the flush cursor indexes this list, a removal mid-frame has to move it or the chain that slides into the
+        // freed slot gets fucking skipped
         if (index < _cursor)
             _cursor--;
     }
 
-    internal void NoteUpdateOrderChanged() => _orderDirty = true;
+    internal void NoteUpdateOrderChanged()
+    {
+        _orderDirty = true;
+        _order.MarkDirty();
+    }
+
+    internal void NoteSlotsChanged() => _order.MarkDirty();
 
     internal void Register(IPlayerColliderSource source)
     {
@@ -144,14 +206,14 @@ public sealed class DynamicBoneManager
             _colliderSources.Remove(source);
     }
 
-    // Called by every chain from its own input pass. The first call of a frame opens the frame; each
-    // call then drains every chain at or before the caller's update order.
+    // every chain calls this from its input pass. first call opens the frame, each call drains every chain at or
+    // before the callers update order
     internal void Tick(DynamicBoneChain caller)
     {
         if (_world == null || _world.IsDisposed || _world.IsDestroyed)
             return;
 
-        // A backgrounded world's chains are not on screen and its render nodes are frozen anyway.
+        // background world chains arent on screen and its render nodes are frozen anyway
         if (_world.Focus == World.WorldFocus.Background)
             return;
 
@@ -163,42 +225,53 @@ public sealed class DynamicBoneManager
         {
             _chains.Sort(ByUpdateOrder);
             _orderDirty = false;
-            // The sort moved chains under the cursor; anything already simulated this frame is
-            // protected by its own frame stamp, so restarting the cursor cannot double-step it.
+            _order.MarkDirty();
+            // the sort moved chains under the cursor, already-stepped chains have a frame stamp so restarting cant
+            // double-step them
             _cursor = 0;
         }
 
         int callerOrder = caller.UpdateOrder;
-        // Clamped, not the raw average: SmoothDelta has no ceiling, so a load hitch hands the chains a
-        // fifth-of-a-second step and hair whips instead of settling. Same reason the soft bodies moved
-        // off it. -xlinka
+        // the rest of a group the first chain already flushed
+        if (_cursor >= _chains.Count || _chains[_cursor] is { IsDestroyed: false } next && next.UpdateOrder > callerOrder)
+            return;
+
+        // clamped Delta not SmoothDelta, SmoothDelta has no ceiling, a load hitch gives a 0.2 s step and hair whips
+        // like mad
+        // soft bodies avoid it for the same reason -xlinka
         float delta = _world.Time?.Delta ?? (1f / 60f);
+        long paused = GC.GetTotalPauseDuration().Ticks;
         long start = Stopwatch.GetTimestamp();
 
-        while (_cursor < _chains.Count)
+        // a world past Running gets torn down on this thread a few steps later, no pool work into that
+        if (ParallelChains && _world.State == World.WorldState.Running)
         {
-            var chain = _chains[_cursor];
-            if (chain == null || chain.IsDestroyed)
+            RunSplit(callerOrder, delta);
+        }
+        else
+        {
+            while (_cursor < _chains.Count)
             {
-                _chains.RemoveAt(_cursor);
-                continue;
-            }
-            if (chain.UpdateOrder > callerOrder)
-                break;
+                var chain = _chains[_cursor];
+                if (chain == null || chain.IsDestroyed)
+                {
+                    _chains.RemoveAt(_cursor);
+                    _order.MarkDirty();
+                    continue;
+                }
+                if (chain.UpdateOrder > callerOrder)
+                    break;
 
-            _cursor++;
-            if (RunChain(chain, delta))
-                LastSimulatedChains++;
+                _cursor++;
+                if (RunChain(chain, delta))
+                    LastSimulatedChains++;
+            }
         }
 
         _frameMilliseconds += (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
-        ReportBudget();
+        _framePausedMilliseconds += (GC.GetTotalPauseDuration().Ticks - paused) / (double)TimeSpan.TicksPerMillisecond;
     }
 
-    // Run this frame's shared gather if nothing has yet. Soft bodies read PlayerColliders too, and the
-    // only thing that ever called BeginFrame was a chain ticking - so in a world with no dynamic bones
-    // the set stayed empty for ever and cloth went back to not noticing anybody. Same guards as Tick.
-    // -xlinka
     internal void EnsurePlayerColliders()
     {
         if (_world == null || _world.IsDisposed || _world.IsDestroyed)
@@ -213,10 +286,14 @@ public sealed class DynamicBoneManager
 
     private void BeginFrame(ulong frame)
     {
+        ReportBudget();
         _frame = frame;
         _cursor = 0;
         _frameMilliseconds = 0.0;
+        _framePausedMilliseconds = 0.0;
         LastSimulatedChains = 0;
+        _gatherTicks = _solveTicks = _applyTicks = 0;
+        LastWaves = 0;
         _framesRun++;
 
         ResolveLocalHead();
@@ -232,36 +309,229 @@ public sealed class DynamicBoneManager
         }
         catch (Exception ex)
         {
-            // One bad chain must not take the rest of the world's hair with it. Disable it so the
-            // exception is reported once rather than every frame.
-            Logger.Error($"DynamicBoneManager: chain simulation threw, disabling it - {ex.Message}");
-            chain.Enabled.Value = false;
+            Disable(chain, ex);
             return false;
         }
     }
 
+    // one bad chain mustnt take the rest of the worlds hair down with it, disabled so it reports once not every frame
+    private static void Disable(DynamicBoneChain chain, Exception ex)
+    {
+        Logger.Error($"DynamicBoneManager: chain simulation threw, disabling it - {ex.Message}");
+        chain.Enabled.Value = false;
+    }
+
+    // SPLIT PASS
+    private void RunSplit(int callerOrder, float delta)
+    {
+        int count = 0;
+        while (_cursor < _chains.Count)
+        {
+            var chain = _chains[_cursor];
+            if (chain == null || chain.IsDestroyed)
+            {
+                _chains.RemoveAt(_cursor);
+                _order.MarkDirty();
+                continue;
+            }
+            if (chain.UpdateOrder > callerOrder)
+                break;
+
+            _cursor++;
+            if (count == _batch.Length)
+                Array.Resize(ref _batch, System.Math.Max(16, count * 2));
+            _batch[count++] = chain;
+        }
+        if (count == 0)
+            return;
+        if (count == 1)
+        {
+            if (RunChain(_batch[0], delta))
+                LastSimulatedChains++;
+            _batch[0] = null!;
+            return;
+        }
+
+        if (_order.Stale)
+            _order.Rebuild(_chains);
+        int from = _cursor - count;
+        if (_levels.Length < count)
+        {
+            int size = System.Math.Max(count, 16);
+            _levels = new int[size];
+            _sorted = new int[size];
+            _wave = new DynamicBoneChain[size];
+            _levelStart = new int[size + 2];
+        }
+
+        // a chains wave is one past the latest earlier chain it clashes with. one that steps alone waits for every
+        // chain
+        // before it and every chain after waits for it
+        int top = -1, floor = 0;
+        for (int k = 0; k < count; k++)
+        {
+            var chain = _batch[k];
+            int level = floor;
+            if (chain.StepAlone || chain.OrderId != from + k || _order.Alone(chain.OrderId))
+            {
+                level = top + 1;
+                floor = level + 1;
+            }
+            else
+            {
+                foreach (int earlier in _order.Earlier(chain.OrderId))
+                {
+                    int j = earlier - from;
+                    if (j >= 0 && j < k && _levels[j] >= level)
+                        level = _levels[j] + 1;
+                }
+            }
+            _levels[k] = level;
+            if (level > top)
+                top = level;
+        }
+
+        // by wave, list order kept inside each
+        int waves = top + 1;
+        Array.Clear(_levelStart, 0, waves + 1);
+        for (int k = 0; k < count; k++)
+            _levelStart[_levels[k] + 1]++;
+        for (int w = 0; w < waves; w++)
+            _levelStart[w + 1] += _levelStart[w];
+        for (int k = 0; k < count; k++)
+            _sorted[_levelStart[_levels[k]]++] = k;
+
+        try
+        {
+            int at = 0;
+            for (int w = 0; w < waves; w++)
+            {
+                int end = _levelStart[w];
+                long t0 = Stopwatch.GetTimestamp();
+                int stepping = 0;
+                long work = 0;
+                _waveShapesOpen = true;
+                for (; at < end; at++)
+                {
+                    var chain = _batch[_sorted[at]];
+                    if (!chain.IsDestroyed && BeginChain(chain, delta))
+                    {
+                        _wave[stepping++] = chain;
+                        work += chain.StepWork;
+                    }
+                }
+                CloseWaveShapes();
+                long t1 = Stopwatch.GetTimestamp();
+                if (stepping > 1 && work >= ParallelWork && _world.State == World.WorldState.Running)
+                    _scheduler.Run(stepping);
+                else
+                    for (int i = 0; i < stepping; i++)
+                        SolveOne(i);
+                long t2 = Stopwatch.GetTimestamp();
+                for (int i = 0; i < stepping; i++)
+                {
+                    if (FinishChain(_wave[i]))
+                        LastSimulatedChains++;
+                    _wave[i] = null!;
+                }
+                long t3 = Stopwatch.GetTimestamp();
+                _gatherTicks += t1 - t0;
+                _solveTicks += t2 - t1;
+                _applyTicks += t3 - t2;
+                LastWaves++;
+            }
+        }
+        finally
+        {
+            CloseWaveShapes();
+            Array.Clear(_batch, 0, count);
+        }
+    }
+
+    private void CloseWaveShapes()
+    {
+        _waveShapesOpen = false;
+        if (_waveShapeCount == 0 && _waveShapeAt.Count == 0)
+            return;
+        _waveShapeAt.Clear();
+        Array.Clear(_waveShapes, 0, _waveShapeCount);
+        _waveShapeCount = 0;
+    }
+
+    private bool BeginChain(DynamicBoneChain chain, float delta)
+    {
+        try
+        {
+            return chain.BeginStep(this, delta);
+        }
+        catch (Exception ex)
+        {
+            Disable(chain, ex);
+            return false;
+        }
+    }
+
+    // on a pool thread, a chains own arrays and fuck all else
+    private void SolveOne(int index)
+    {
+        var chain = _wave[index];
+        try
+        {
+            chain.SolveStep();
+        }
+        catch (Exception ex)
+        {
+            chain.StepFailure = ex;
+        }
+    }
+
+    private bool FinishChain(DynamicBoneChain chain)
+    {
+        var failure = chain.StepFailure;
+        if (failure != null)
+        {
+            chain.StepFailure = null;
+            Disable(chain, failure);
+            return false;
+        }
+        if (chain.IsDestroyed)
+            return false;
+        try
+        {
+            chain.FinishStep();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Disable(chain, ex);
+            return false;
+        }
+    }
+
+    // judge the budget once per completed frame and subtract GC pauses from chain time - xlinka
     private void ReportBudget()
     {
-        if (_budgetReported || _framesRun < BudgetWarmupFrames)
+        if (_budgetReported || _frame == ulong.MaxValue || _framesRun < BudgetWarmupFrames)
             return;
-        if (_frameMilliseconds <= BudgetMilliseconds)
+        double own = _frameMilliseconds - _framePausedMilliseconds;
+        if (own <= BudgetMilliseconds)
         {
             _budgetStrikes = 0;
             return;
         }
-        if (++_budgetStrikes < BudgetStrikes)
+        _budgetStrikes = _budgetStrikes > 0 && _frame == _strikeFrame + 1 ? _budgetStrikes + 1 : 1;
+        _strikeFrame = _frame;
+        if (_budgetStrikes < BudgetStrikes)
             return;
 
         _budgetReported = true;
-        Logger.Warn($"DynamicBoneManager: {_chains.Count} chains cost {_frameMilliseconds:F2}ms in a frame " +
+        Logger.Warn($"DynamicBoneManager: {_chains.Count} chains cost {own:F2}ms in a frame " +
                     $"(budget {BudgetMilliseconds:F2}ms, {BudgetStrikes} frames running, {LastSimulatedChains} simulated, " +
-                    $"{_playerColliderCount} player colliders). Nothing was dropped; reported once per world.");
+                    $"{_playerColliderCount} player colliders, gather {LastGatherMilliseconds:F2} solve {LastSolveMilliseconds:F2} " +
+                    $"apply {LastApplyMilliseconds:F2}ms over {LastWaves} waves, {_framePausedMilliseconds:F2}ms of collector " +
+                    $"pause left out). Nothing was dropped; reported once per world.");
     }
 
-    // The head slot is cached rather than asked for each frame: the body-node lookup behind it builds
-    // a predicate to search the user's component registry, and that predicate is garbage this pass
-    // must not be making sixty times a second. Re-resolved when the cached slot dies (respawn, avatar
-    // swap), rate limited so a user with no head yet does not retry every frame. -xlinka
     private void ResolveLocalHead()
     {
         if (_localHeadSlot == null || _localHeadSlot.IsDestroyed)
@@ -285,11 +555,6 @@ public sealed class DynamicBoneManager
     }
 
     // PLAYER COLLIDERS
-    //
-    // Every peer builds this from the tracking it already has replicated, so touching someone's tail
-    // costs no extra sync at all: your hand's position is on the wire because your hand is on the wire.
-    // Two peers can disagree about the exact push by a frame of jitter, which is fine - the bone
-    // simulation was never deterministic across peers to begin with.
     private void GatherPlayerColliders()
     {
         _playerColliderCount = 0;
@@ -306,9 +571,9 @@ public sealed class DynamicBoneManager
         }
     }
 
-    // Called by the collider sources during the gather. Grows the backing array; steady state never
-    // reallocates because the user count settles. The shape carries its own world AABB so a chain can
-    // rule a hand out across the room without touching it.
+    // called by collider sources during the gather. grows the array, steady state doesnt reallocate once the user
+    // count settles
+    // the shape carries its world AABB so a chain can cull a hand across the room cheaply
     internal void AddPlayerCollider(in float3 a, in float3 b, float radius, User? owner)
     {
         if (radius <= 0f)
@@ -322,14 +587,8 @@ public sealed class DynamicBoneManager
     }
 
     // LOCAL HAND GRAB
-    //
-    // Bones carry no colliders, so the hand's physical-overlap grab can never find one. The poll runs
-    // the other way round: the manager knows where the hands are (it just gathered them as colliders)
-    // and asks the grabbable chains whether a bone is inside reach on the frame the grip closes.
-    //
-    // The capture goes through Grabber.TryGrab, NOT straight into the chain, so the hand records the
-    // hold like any other: grip release runs ReleaseAll and the chain lets go with everything else,
-    // and holder arbitration is the same code path a prop uses. -xlinka
+    // bones carry no colliders so physical overlap never finds one, poll chains on the frame the grip closes
+    // through Grabber.TryGrab not the chain directly, grip release runs ReleaseAll and the chain lets go -xlinka
     private void PollLocalGrabs()
     {
         var root = _world.LocalUser?.Root;
@@ -368,8 +627,7 @@ public sealed class DynamicBoneManager
                 continue;
 
             var grabber = tool.Grabber;
-            // A hand that already closed on a prop this frame is busy. The tool resolves its own grab
-            // before this poll ever sees the edge, so this is the honest answer, not a race.
+            // tool resolves its own grab before this poll sees the edge, so a busy hand here is no race
             if (grabber == null || grabber.IsDestroyed || grabber.IsHoldingObjects)
                 continue;
 
@@ -428,9 +686,6 @@ public sealed class DynamicBoneManager
         if (!stale)
             return;
 
-        // A user whose hands came up empty a few scans running has no hand tools, full stop - a
-        // headless host, a spectator, a body still being built by someone else. Give up until the
-        // root itself is replaced rather than walking that hierarchy once a second forever. -xlinka
         if (_localTools.Count == 0 && _emptyToolScans >= 3)
             return;
 
@@ -445,7 +700,7 @@ public sealed class DynamicBoneManager
         if (slot == null || slot.IsRemoved)
             return;
 
-        foreach (var tool in slot.GetComponentsInChildren<HandTool>())
+        foreach (var tool in OwnParts.Components<HandTool>(slot))
         {
             _localTools.Add(tool);
             _localToolGrip.Add(tool.GripHeld);
