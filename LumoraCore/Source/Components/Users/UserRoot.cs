@@ -6,6 +6,7 @@ using System.Collections;
 using System.Collections.Generic;
 using Lumora.Core;
 using Lumora.Core.Math;
+using Lumora.Script;
 using AudioListener = Lumora.Core.Components.Audio.AudioListener;
 using AudioOutput = Lumora.Core.Components.Audio.AudioOutput;
 using AvatarAudioOutputManager = Lumora.Core.Components.Audio.AvatarAudioOutputManager;
@@ -36,26 +37,20 @@ public class UserRoot : Component
     }
 
     // USER REFERENCE
-    // so clients can identify their own
     public readonly SyncRef<User> TargetUser = null!;
     public readonly SyncRef<Slot> TrackingSpaceRoot = new();
 
     public Slot TrackingSpaceSlot => TrackingSpaceRoot.Target is { IsDestroyed: false } space
         ? space : Slot.FindChild("Body Nodes", recursive: false) ?? Slot;
 
-    // Where this user's eye cameras take their clip planes from. The worn avatar's AvatarRenderSettings
-    // registers here on equip and clears itself on dequip; empty means the engine defaults.
+    // AvatarRenderSettings registers on equip, clears on dequip. empty = engine default clip planes
     public readonly SyncRef<Avatar.IRenderSettingsSource> RenderSettings = new();
 
     public Avatar.IRenderSettingsSource? ActiveRenderSettings
         => RenderSettings.Target is { IsDestroyed: false } source ? source : null;
 
-    // Where this user sees from instead of the head, and where the user's tracked space is drawn from instead
-    // of this root, while something the user holds or wears asks for it (HolderViewOverride). Only the user's own
-    // machine writes either; everyone reads them, so a script on another machine asking where this user
-    // looks from gets the same answer. A screen camera sits exactly on the view; a headset keeps the head,
-    // since a view that does not turn with the head is not something to put on anyone's face. The root
-    // moves a headset's eyes, and nothing on a screen, whose camera follows the view. -xlinka
+    // only the users machine writes, all peers read. root moves headset eyes, nothing on a screen
+    // headset keeps the head, a view that ignores head turn is unwearable -xlinka
     public readonly SyncRef<Slot> ViewOverride = new();
     public readonly SyncRef<Slot> RootOverride = new();
 
@@ -64,20 +59,16 @@ public class UserRoot : Component
     public Slot? ActiveRootOverride => RootOverride.Target is { IsDestroyed: false } space ? space : null;
 
     // TRACKING SPACE OFFSET
-    //
-    // The tracking space sits off the root by two things added together: what the worn avatar asks for (a
-    // quadruped's view is not where a person's eyes are) and seated mode's lift, straight up the root. They are
-    // kept apart and the slot is only ever written as base plus lift, so neither stacks on the other and a lift
-    // toggled a hundred times is still one lift. A value something else wrote into the slot becomes the base.
-    // Only the user's own machine lifts; the slot replicates with the rest of the body, so everyone sees it.
-    // -xlinka
+    // base, the avatars request, plus seated lift, kept apart. slot only written as base + lift so nothing stacks
+    // a value written by something else becomes the base. only own machine lifts, slot replicates with the body -xlinka
     private Slot? _offsetSpace;
     private float3 _offsetBase;
     private float3 _offsetWritten;
     private float _appliedLift;
 
-    // How much of the offset is seated mode's lift, in tracking-space metres, for every peer: something that
-    // reads the head against the tracking space (a quadruped's crouch) adds it back.
+    // seated lift part of the offset, tracking-space metres, synced. anything reading the head against the tracking
+    // space like a quadrupeds crouch adds it back
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> SeatedLift = new();
 
     public void SetAvatarTrackingOffset(float3 offset)
@@ -96,8 +87,8 @@ public class UserRoot : Component
             lift = 0f;
         if (ReferenceEquals(space, _offsetSpace) && lift == _appliedLift && space.LocalPosition.Value == _offsetWritten)
             return;
-        // Engine placement of the user's own body, like the walk that moves the root: the root is minted by the
-        // host, and the link that makes it this user's lags a moment on join.
+        // engine placement of the users own body, same bypass as walking. the host mints the root and the ownership
+        // link lags a moment on join
         using (World?.DataModelPermissions?.EnterSystemBypass())
             WriteTrackingOffset(space, null, lift);
     }
@@ -107,7 +98,7 @@ public class UserRoot : Component
         float3 current = space.LocalPosition.Value;
         if (!ReferenceEquals(space, _offsetSpace))
         {
-            // A space not written here yet carries no lift of ours.
+            // a space we haven't written yet carries none of our lift
             _offsetSpace = space;
             _offsetBase = current;
         }
@@ -139,18 +130,12 @@ public class UserRoot : Component
     private Slot _cachedLeftFootSlot = null!;
     private Slot _cachedRightFootSlot = null!;
 
-    // BODY NODE ACCESSORS
-    //
-    // Resolved from the typed UserRootComponent registry rather than string-
-    // named child lookups. Any TrackedDevicePositioner under the user that
-    // declares AutoBodyNode == HeadNode shows up here automatically - slots
-    // can be renamed or moved without breaking the lookup. - xlinka
+    // BODY NODE ACCESSORS - xlinka
 
     public Slot HeadSlot => GetBodyNodeSlot(ref _cachedHeadSlot, Input.BodyNode.Head)
                             ?? FallbackChildLookup(ref _cachedHeadSlot, ref _headMiss, "Head");
 
-    // The first context menu under this body, as found in the body's present structure. Scripts ask whether a
-    // person's menu is open every frame, and each ask walked the whole body and the avatar on it.
+    // scripts query this every frame, and each lookup walks the whole body and avatar
     private int _menuSearchedAt = -1;
     private UI.ContextMenuSystem? _menu;
 
@@ -161,7 +146,7 @@ public class UserRoot : Component
             int structure = Slot.StructureEpoch;
             if (structure != _menuSearchedAt)
             {
-                _menu = Slot.GetComponentInChildren<UI.ContextMenuSystem>();
+                _menu = OwnParts.Component<UI.ContextMenuSystem>(Slot);
                 _menuSearchedAt = structure;
             }
             return _menu;
@@ -180,7 +165,7 @@ public class UserRoot : Component
     public Slot RightFootSlot => GetBodyNodeSlot(ref _cachedRightFootSlot, Input.BodyNode.RightFoot)
                                  ?? FallbackChildLookup(ref _cachedRightFootSlot, ref _rightFootMiss, "RightFoot");
 
-    // Body component (avatar torso) - not a tracked device, still needs string lookup.
+    // the avatar torso isn't a tracked device, so still a string lookup
     public Slot BodySlot
     {
         get
@@ -202,18 +187,13 @@ public class UserRoot : Component
 
         if (cache != null && !cache.IsDestroyed)
         {
-            // A tracked device positioner has two relevant slots:
-            // - Slot: the tracked body transform (head/controller/etc.)
-            // - BodyNodeRoot: an equipment/object child that only carries offsets
-            // User-space consumers need the tracked transform. Older code cached the
-            // child, which double-applied desktop head height and moved nametags/IK.
+            // cache the positioners Slot not BodyNodeRoot, that child double-applies desktop head height, lovely
             if (resolved == null || ReferenceEquals(cache, resolved))
                 return cache;
         }
 
-        // Not every body node is device-tracked: hands are AvatarSockets
-        // riding under the controller positioners. Resolve through the
-        // registered object slots before giving up.
+        // not every body node is device-tracked, hands are AvatarSockets under the controller positioners. try the
+        // registered object slots before giving up
         if (resolved == null)
         {
             resolved = SocketSlot(node);
@@ -224,8 +204,8 @@ public class UserRoot : Component
         return resolved!;
     }
 
-    // Plain loops over the registry: the body node accessors run several times a frame per user, and a
-    // predicate capturing the node was two allocations every call.
+    // plain loops, body node accessors run several times a frame per user and a capturing predicate is two
+    // allocations per call
     private Slot? PositionerSlot(Input.BodyNode node)
     {
         foreach (var positioner in GetComponentsOfType<TrackedDevicePositioner>())
@@ -246,14 +226,6 @@ public class UserRoot : Component
         return null;
     }
 
-    // Old string-named child lookup. Kept as a fallback for slots that exist
-    // before the matching TrackedDevicePositioner registers, and for avatars
-    // built by templates that don't use tracked-device positioners at all.
-    // - xlinka
-    //
-    // A miss is remembered until a slot or a component comes or goes somewhere, or a second has passed: scripts
-    // ask for every person's feet each frame, hardly anybody has tracked feet, and every ask that found nothing
-    // searched three sets of children again. -xlinka
     private struct LookupMiss
     {
         public int Structure;
@@ -286,14 +258,8 @@ public class UserRoot : Component
     }
 
     // AUDIO
-    //
-    // The ear rides the head slot, one per user and replicated with the rest of the scaffold, because
-    // everyone has to agree on where a user's ears are before excluding a listener from an output means
-    // anything. Only the local user's listener is ever bound to the device - see AudioListener - so the
-    // remote ones cost nothing but a registration.
-    //
-    // Built here rather than in the avatar assembler because the head slot only resolves once the body
-    // nodes have been built, which is after the assembler has run. -xlinka
+    // replicated, excluding a listener from an output only works if every peer has the same ear position
+    // built here not in the avatar assembler, head slot only resolves once body nodes exist which is after it ran -xlinka
     private AudioListener _primaryListener = null!;
 
     public AudioListener PrimaryListener
@@ -313,8 +279,7 @@ public class UserRoot : Component
         if (head == null || head.IsDestroyed || user == null)
             return;
 
-        // A saved world (or a scaffold that already replicated in) brings its own; adding a second ear
-        // to the same head would mix the world twice.
+        // a saved world or already replicated scaffold brings its own, a second ear on the same head mixes the world twice
         var existing = head.GetComponent<AudioListener>();
         if (existing != null)
         {
@@ -327,8 +292,8 @@ public class UserRoot : Component
             return;
         }
 
-        // The scaffold is the authority's to build, and this is part of it. A client attaching its own
-        // would mint one listener per peer on the same head.
+        // the scaffold is authority-built and this is part of it, a client attaching its own would mint one listener
+        // per peer on the same head
         if (!World.IsAuthority)
             return;
 
@@ -340,28 +305,16 @@ public class UserRoot : Component
         }
     }
 
-    // The ear and the voice are part of the scaffold the authority builds on every body, a guest's included,
-    // so they are made past the gate like the rest of it: a Social or Event world's freeze refused them on
-    // every body but the host's own and left each guest deaf and silent. Opened around each write that is
-    // actually made, so a finished body costs nothing a frame, and only for a root the authority made: one a
-    // visitor put on a thing it brought gets nothing built past the gate. -xlinka
+    // ear and voice go past the gate, a Social or Event freeze otherwise leaves every guest body deaf and silent
+    // opened per actual write so a finished body costs nothing. only for a root the authority made -xlinka
     private IDisposable? EnterScaffoldScope()
         => World is { IsAuthority: true } world && ReferenceID.IsAuthorityID ? world.DataModelPermissions?.EnterSystemBypass() : null;
 
     // VOICE
-    //
-    // Same shape as the ear, for the same reason: everyone has to agree which stream is whose voice
-    // and where in the room it comes out before excluding anybody from it means anything.
-    //
-    // The stream itself belongs to the speaker, because only a stream's owner may create one, so a
-    // remote user's shows up here a frame or two after they join rather than the instant their root
-    // does. The scaffold is still the authority's to build; it just fills the ref when the stream
-    // arrives. -xlinka
+    // only a streams owner may create it so a remote voice stream lands a frame or two after the root
+    // scaffold is the authoritys, it fills the ref when the stream arrives -xlinka
     public const string VoiceStreamName = "Voice";
 
-    // Above an ordinary emitter, below nothing. When the voice limit bites, the person talking to you
-    // is not the thing to drop. The local user's own output goes to the top in the manager, the one
-    // emitter that must never be culled.
     private const int VoicePriority = 200;
 
     private UserAudioStream _voiceStream = null!;
@@ -392,9 +345,9 @@ public class UserRoot : Component
         if (user == null || head == null || head.IsDestroyed)
             return;
 
-        // The speaker mints their own; nobody can do it on their behalf.
+        // own group, inside the bodys every pose message would carry it and the body could never be sent less often
         var stream = user.IsLocal
-            ? user.GetStreamOrAdd<OpusStream>(VoiceStreamName)
+            ? user.GetStreamOrAdd<OpusStream>(VoiceStreamName, s => s.Group = VoiceStreamName)
             : user.GetStream<OpusStream>(s => s.Name == VoiceStreamName);
 
         if (_voiceStream == null || _voiceStream.IsDestroyed)
@@ -441,8 +394,8 @@ public class UserRoot : Component
                 _voiceOutput.Source.Target = _voiceStream;
         }
 
-        // Where the voice comes from, published on the root registry so a mouth visualiser or a level
-        // meter finds it without guessing at a slot name.
+        // voice source published on the root registry so a mouth visualiser or level meter finds it without guessing
+        // a slot name
         var info = GetRegisteredComponent<AvatarVoiceInfo>();
         if (info == null || info.AudioSource.Target != _voiceStream)
         {
@@ -453,9 +406,6 @@ public class UserRoot : Component
             }
         }
 
-        // Distances, rolloff, spatialization and the exclusion are the manager's from here. They used to
-        // be a hard-coded 1..100 m written once at attach, which meant a voice had exactly one range and
-        // whisper/shout/broadcast had nowhere to land.
         if (_voiceOutputManager == null || _voiceOutputManager.IsDestroyed || _voiceOutputManager.AudioOutput.Target != _voiceOutput)
         {
             using (EnterScaffoldScope())
@@ -467,17 +417,15 @@ public class UserRoot : Component
             }
         }
 
-        // Wired once. A remote user's stream arrives a moment after their root, so until it does the
-        // walk repeats; after that this is a pair of null checks a frame.
+        // remote stream arrives after the root so the walk repeats until wired, then two null checks a frame
         _voiceWired = stream != null && _voiceStream.Stream.Target == stream;
     }
 
     private static void ConfigureVoiceOutput(AudioOutput output)
     {
         output.AudioTypeGroup.Value = AudioTypeGroup.Voice;
-        // A head moves fast enough in VR to pitch-shift a voice audibly, and nobody wants their friend
-        // to whistle past them. The manager drives this too, but the attach-time value is what a peer
-        // hears in the frames before the drive links are granted.
+        // VR head speed pitch-shifts a voice audibly. manager drives this too
+        // but the attach value applies until drive links are granted
         output.DopplerLevel.Value = 0f;
         output.Priority.Value = VoicePriority;
     }
@@ -510,21 +458,15 @@ public class UserRoot : Component
     }
 
     // BODY POINTS
-    //
-    // Where a seat, an anchor or a script places a person by. Each is read off whatever knows best: a tracker
-    // on that part, else the bone of the avatar they wear, else an estimate from the head. Setting one never
-    // writes a body slot, since tracking and IK rewrite those every frame and most of these points are worked
-    // out rather than slots at all. It moves the whole rig by however far the point is from where it should
-    // be, so the point lands there and the rest of the body keeps its place around it. -xlinka
+    // setting one moves the whole rig by the offset, never a body slot, tracking and IK rewrite those every frame -xlinka
 
-    // A standing head sits over the toes, not the heels: the floor point and the estimated hips are taken
-    // this far behind it.
+    // a standing head is over the toes not the heels, so the floor point and estimated hips sit this far behind it
     private const float HeadAheadOfFeet = 0.1f;
 
-    // How far up from the feet to the head the estimated hips sit.
+    // estimated hips height, fraction of the way from feet to head
     private const float HipsUpFeetToHead = 0.6f;
 
-    // Between the feet: tracked feet, else the worn avatar's foot bones, else the floor under the head.
+    // between the feet, tracked feet, else avatar foot bones, else the floor under the head
     public float3 FeetPosition
     {
         get
@@ -539,7 +481,6 @@ public class UserRoot : Component
         set => ShiftBy(value - FeetPosition);
     }
 
-    // Tracked feet face the way they point, turned to agree with the head; anything else faces with the head.
     public floatQ FeetRotation
     {
         get
@@ -559,8 +500,7 @@ public class UserRoot : Component
         }
     }
 
-    // A hips tracker, else the worn avatar's hips bone, else most of the way up from the feet to the head and
-    // a little behind it.
+    // hips tracker, else avatar hips bone, else most of the way from feet to head and a little behind
     public float3 HipsPosition
     {
         get
@@ -578,18 +518,18 @@ public class UserRoot : Component
     public floatQ HipsRotation
         => TrackedPart(Input.BodyNode.Hips) is { } tracked ? tracked.GlobalRotation : LevelHeadRotation;
 
-    // Under the head on the user's own floor, the root's plane, so a rig tipped in a seat tips this with it.
+    // under the head on the root's floor plane, so a rig tipped in a seat tips this too
     public float3 GroundProjectedHeadPosition
     {
         get => Slot.LocalPointToGlobal(LocalGroundUnderHead());
         set => ShiftBy(value - GroundProjectedHeadPosition);
     }
 
-    // The head's rotation with its tilt taken out: level with the root, turned the way the head looks.
+    // head rotation with the tilt removed, level with the root
     public floatQ LevelHeadRotation => LevelRotation(LocalHeadFacing());
 
-    // The way the head looks flattened onto the user's floor, in root space, unit length. Looking nearly
-    // straight up or down, the top of the head gives the heading instead.
+    // head forward flattened onto the root floor, root space, unit length. looking nearly straight up or down, the
+    // head's up gives the heading instead
     private float3 LocalHeadFacing()
     {
         var head = HeadSlot;
@@ -612,14 +552,14 @@ public class UserRoot : Component
         return new float3(head.x, 0f, head.z);
     }
 
-    // Turns only about the root's up, its forward (-Z) onto a root-space direction on the floor.
+    // yaw about root up only, maps forward -Z onto a root-space floor direction
     private floatQ LevelRotation(float3 localFacing)
     {
         float yaw = MathF.Atan2(-localFacing.x, -localFacing.z);
         return (Slot.GlobalRotation * floatQ.AxisAngle(float3.Up, yaw)).Normalized;
     }
 
-    // What a tracker on that body part carries it by, while one is tracking it.
+    // slot of the tracker on that body part while it's tracking, else null
     private Slot? TrackedPart(Input.BodyNode node)
     {
         foreach (var positioner in GetComponentsOfType<TrackedDevicePositioner>())
@@ -642,20 +582,59 @@ public class UserRoot : Component
     private static Slot? WornBone(Avatar.HumanoidRig? rig, Input.BodyNode node)
         => rig?.TryGetBone(node) is { IsDestroyed: false } bone ? bone : null;
 
-    // The user's size in the world, whatever the root hangs from: a carrier's space or a seat can be scaled.
+    // user size in world space whatever the root hangs from, a carriers space or a seat can be scaled
     public float GlobalScale
     {
         get => Slot.GlobalScale.x;
-        set => Slot.GlobalScale = float3.One * value;
+        set
+        {
+            // a delta outruns the position stream by frames and lands on the old place, watchers saw the body jump -xlinka
+            if (IsLocalUserRoot && RootIsStreamed())
+                Slot.SetGlobalScaleSilently(float3.One * value);
+            else
+                Slot.GlobalScale = float3.One * value;
+        }
+    }
+
+    private const float ScaleSettleSeconds = 0.5f;
+    private bool _scaleFieldKnown;
+    private float3 _scaleOnField;
+    private float3 _scaleLast;
+    private float _scaleStill;
+
+    // once the size stops changing the field catches up, for whoever reads it before any sample like a late joiner -xlinka
+    private void SettleScaleField(float delta)
+    {
+        var now = Slot.LocalScale.Value;
+        if (!_scaleFieldKnown)
+        {
+            _scaleFieldKnown = true;
+            _scaleOnField = _scaleLast = now;
+            return;
+        }
+        if (now == _scaleOnField)
+        {
+            _scaleLast = now;
+            return;
+        }
+        if (now != _scaleLast)
+        {
+            _scaleLast = now;
+            _scaleStill = 0f;
+            return;
+        }
+        _scaleStill += delta;
+        if (_scaleStill < ScaleSettleSeconds)
+            return;
+        _scaleOnField = now;
+        using var bypass = World?.DataModelPermissions?.EnterSystemBypass();
+        Slot.LocalScale.Value = now;
     }
 
     private TransformStreamDriver _rootStreamDriver = null!;
 
-    // A TransformStreamDriver sharing the root slot means the Root stream is the transport for the root
-    // transform. Turning has to write SILENTLY then, or the same rotation goes out over the stream AND the
-    // delta channel and the two arrive a frame apart. Re-checks until the driver is found (it is attached
-    // during the avatar build), then caches. Same rule the character controller hook follows when it writes
-    // walking motion onto this slot. -xlinka
+    // a TransformStreamDriver on the root slot is the transport so write turns silently or the rotation goes out on
+    // stream and delta a frame apart. re-checks until found, its attached during the avatar build, then caches -xlinka
     private bool RootIsStreamed()
     {
         if (_rootStreamDriver == null || _rootStreamDriver.IsDestroyed)
@@ -679,11 +658,11 @@ public class UserRoot : Component
             Slot.GlobalPosition = position;
     }
 
-    // Below a hundredth of a millimetre the pivot correction is float noise, and paying it every frame
-    // would put a transform write (and a hook update) on the root for every frame of mouse look.
+    // under 0.01 mm the pivot correction is float noise, applying it would put a transform write and hook update on
+    // the root every frame of mouse look
     private const float PivotCorrectionSq = 1e-10f;
 
-    // The whole rig moved by an offset, or turned about its own origin, the way its own movement writes it.
+    // moves the whole rig by an offset, same write path as its own movement
     public void ShiftBy(float3 offset)
     {
         if (Slot == null || offset.LengthSquared <= PivotCorrectionSq)
@@ -704,8 +683,6 @@ public class UserRoot : Component
     private float _scaleElapsed;
     private bool _scaling;
 
-    // The user's scale eased to another over some seconds, the feet held where they stand, inside the engine's
-    // range and the role's. Only the machine this user is at moves the root, so anywhere else it does nothing.
     public void ScaleTo(float scale, float seconds)
     {
         if (!IsLocalUserRoot || Slot == null || !float.IsFinite(scale) || !float.IsFinite(seconds))
@@ -730,8 +707,9 @@ public class UserRoot : Component
         }
         _scaleElapsed += delta;
         float t = _scaleSeconds <= 0f ? 1f : MathF.Min(_scaleElapsed / _scaleSeconds, 1f);
+        using var bypass = World?.DataModelPermissions?.EnterSystemBypass();
         var feet = FeetPosition;
-        GlobalScale = _scaleFrom + (_scaleTarget - _scaleFrom) * t;
+        GlobalScale = t >= 1f ? _scaleTarget : _scaleFrom + (_scaleTarget - _scaleFrom) * t;
         var offset = feet - FeetPosition;
         if (offset.LengthSquared > PivotCorrectionSq)
             WriteRootPosition(Slot.GlobalPosition + offset);
@@ -739,18 +717,13 @@ public class UserRoot : Component
             _scaling = false;
     }
 
-    // Rotate the WHOLE rig and keep the head where it is. Everything tracked hangs off this slot in
-    // user-root space - head, controllers, hands, the avatar - so turning the root is what carries them
-    // all round together, and pinning the head is what makes it read as turning in place rather than
-    // being swung around a pole. This is the one rotate a turn goes through, snap, smooth or mouse.
     public void RotateAroundHead(floatQ deltaRotation)
     {
         if (Slot == null)
             return;
 
-        // Resolved once: desktop look comes through here every frame the mouse moves, and the body-node
-        // lookup behind HeadSlot is a registry walk. No head (rig still building) pivots on the root, which
-        // is what a plain rotation write would have done anyway.
+        // resolve once, desktop look hits this every frame the mouse moves and HeadSlot is a registry walk. no head
+        // yet while the rig builds pivots on the root, same as a plain rotation write
         var head = HeadSlot;
         var pivot = head != null ? head.GlobalPosition : Slot.GlobalPosition;
 
@@ -766,8 +739,42 @@ public class UserRoot : Component
         if (System.Math.Abs(yawRadians) < 0.000001f)
             return;
 
-        RotateAroundHead(floatQ.AxisAngle(float3.Up, yawRadians));
+        RotateAroundHead(floatQ.AxisAngle(PersonUp, yawRadians));
     }
+
+    // turns the whole rig about a world point, same write path as its own movement
+    public void TurnAbout(floatQ deltaRotation, float3 pivot)
+    {
+        if (Slot == null)
+            return;
+        var from = Slot.GlobalPosition;
+        WriteRootRotation((deltaRotation * Slot.GlobalRotation).Normalized);
+        ShiftBy(pivot + deltaRotation * (from - pivot) - from);
+    }
+
+    // user's up against gravity, world up when there's no walking body
+    public float3 PersonUp
+    {
+        get
+        {
+            if (_character is not { IsDestroyed: false })
+                _character = Slot?.GetComponent<CharacterController>();
+            return _character?.Up ?? float3.Up;
+        }
+    }
+
+    // rotation from world up onto PersonUp
+    public floatQ PersonFrame
+    {
+        get
+        {
+            if (_character is not { IsDestroyed: false })
+                _character = Slot?.GetComponent<CharacterController>();
+            return _character?.UpFrame ?? floatQ.Identity;
+        }
+    }
+
+    private CharacterController? _character;
 
     public bool ReceivedFirstPositionalData
     {
@@ -785,11 +792,11 @@ public class UserRoot : Component
             if (headPositioner != null)
                 return headPositioner.IsTracking.Value;
 
-            // For desktop mode, we consider it always tracked
+            // desktop with no tracked head device counts as tracked
             if (ActiveUser != null && Engine.Current?.InputInterface != null)
             {
                 var headDevice = Engine.Current.InputInterface.HeadDevice;
-                return headDevice == null || !headDevice.IsTracked; // Desktop mode
+                return headDevice == null || !headDevice.IsTracked;
             }
 
             return false;
@@ -811,8 +818,7 @@ public class UserRoot : Component
 
         if (World?.IsAuthority == true)
         {
-            // The authority wiring a joiner's record to the root it just built them, an engine step and
-            // not an edit: the social freeze refuses every write to what the writer does not own. -xlinka
+            // engine step not an edit, the social freeze refuses writes to anything the writer doesnt own -xlinka
             using (World.DataModelPermissions?.EnterSystemBypass())
                 user.Root = this;
             LumoraLogger.Debug($"User: Registered UserRoot for authority user '{user.UserName.Value}'");
@@ -825,16 +831,17 @@ public class UserRoot : Component
     {
         base.OnAwake();
         Slot?.RegisterUserRoot(this);
-        // A body is as big as its own user makes it, and goes under whatever its seat or carrier puts it under.
-        // No drive takes either, whoever wrote it: world content copying a value onto a root would otherwise
-        // shrink a visitor or hang them off its furniture, and keep doing it every frame. -xlinka
+        // a bodys scale and parent take no drives, world content copying a value onto a root would otherwise shrink a
+        // visitor or hang them off furniture every bloody frame -xlinka
         if (Slot != null)
         {
             Slot.LocalScale.MarkNonDrivable();
             Slot.ParentSlotRef.MarkNonDrivable();
+            // the host holds the role's size range too, otherwise a modified client writes any scale
+            // it likes to its own root and the host passes it on to everyone -xlinka
+            Slot.LocalScale.CheckInboundValues(ScaleWithinRole);
         }
-        // Where a user sees from is for that user alone to point: the host turns away any remote write that
-        // aims it at something unless it comes from this root's own user. Clearing is never asked about. -xlinka
+        // host refuses remote writes aiming this unless from this root's own user. clearing is always allowed -xlinka
         ViewOverride.CheckRemoteSets(SentByOwnUser);
         RootOverride.CheckRemoteSets(SentByOwnUser);
     }
@@ -842,10 +849,22 @@ public class UserRoot : Component
     private bool SentByOwnUser(User? sender, RefID _, Slot? __)
         => sender != null && ReferenceEquals(sender, TargetUser?.Target);
 
-    // Typed component cache. Every UserRootComponent in the user's slot
-    // hierarchy registers here. Lookups like "find the AvatarIK attached
-    // anywhere under this user" are O(1) by type instead of walking the
-    // slot tree + GetComponents per slot. - xlinka
+    private Networking.Sync.MessageValidity ScaleWithinRole(System.IO.BinaryReader reader)
+    {
+        var local = Networking.Sync.SyncCoder.Decode<float3>(reader);
+        var user = ActiveUser;
+        var permissions = World?.DataModelPermissions;
+        if (user == null || permissions == null || !permissions.TryGetScaleBounds(user, out float min, out float max))
+            return Networking.Sync.MessageValidity.Valid;
+        float parent = Slot?.Parent?.GlobalScale.x ?? 1f;
+        return InRange(local.x * parent, min, max) && InRange(local.y * parent, min, max) && InRange(local.z * parent, min, max)
+            ? Networking.Sync.MessageValidity.Valid
+            : Networking.Sync.MessageValidity.Conflict;
+    }
+
+    private static bool InRange(float scale, float min, float max)
+        => float.IsFinite(scale) && (min <= 0f || scale >= min * 0.999f) && (max <= 0f || scale <= max * 1.001f);
+
     private readonly HashSet<Component> _registeredComponents = new();
     private readonly Dictionary<Type, IList> _perTypeComponents = new();
 
@@ -948,8 +967,6 @@ public class UserRoot : Component
         }
     }
 
-    // View is where the user sees from: the head, unless something they hold or wear has moved it
-    // (ViewOverride). A body slot is the torso when an avatar has one; without it the hips stand in.
     public float3 GetGlobalPosition(UserNode node)
     {
         return node switch
@@ -996,10 +1013,11 @@ public class UserRoot : Component
         get
         {
             floatQ headRot = HeadSlot?.GlobalRotation ?? Slot.GlobalRotation;
-            // Godot uses -Z as forward; align locomotion basis accordingly
+            // godot forward is -Z, float3.Backward, cheers. align the locomotion basis to it
             float3 forward = headRot * float3.Backward;
-            forward.y = 0;
-            return forward.LengthSquared < 1e-6f ? float3.Backward : forward.Normalized;
+            float3 up = PersonUp;
+            forward -= up * float3.Dot(forward, up);
+            return forward.LengthSquared < 1e-6f ? PersonFrame * float3.Backward : forward.Normalized;
         }
     }
 
@@ -1013,7 +1031,7 @@ public class UserRoot : Component
         }
     }
 
-    // Moves the ROOT so the node lands on the point; see BODY POINTS for why never the node itself.
+    // moves the ROOT so the node lands on the point, see BODY POINTS for why not the node
     public void SetGlobalPosition(UserNode node, float3 position)
     {
         if (Slot == null || node == UserNode.None)
@@ -1024,11 +1042,8 @@ public class UserRoot : Component
             ShiftBy(position - GetGlobalPosition(node));
     }
 
-    // Rotates the ROOT, not the node's own slot: every body node except Root is written each frame by
-    // whatever drives it (tracking positioner, IK), so a rotation stamped on the node itself survives
-    // exactly until the next update. Turning the root is the only write that sticks, and pinning the
-    // node's position across the turn is what stops the rig from swinging out from under the user -
-    // the same pivot trick RotateAroundHead uses, generalized to any node. - xlinka
+    // rotates the root, every other body node is rewritten each frame by its driver, tracking or IK
+    // pinning the nodes position across the turn stops the rig swinging - xlinka
     public void SetGlobalRotation(UserNode node, floatQ rotation)
     {
         if (Slot == null || node == UserNode.None)
@@ -1049,23 +1064,36 @@ public class UserRoot : Component
         base.OnUpdate(delta);
 
         EnsurePrimaryListener();
-        // After the ear, because the voice output has to exclude it and the list is filled once.
+        // after the ear, the voice output excludes it and that list is filled once
         EnsureVoiceOutput();
 
-        // someone I blocked is drawn on none of my screens, plate, avatar and all; everyone else still sees them
         Slot.SetLocallyHidden(ActiveUser?.IsBlockedByMe == true);
+
+        _awayLook.Tick(this);
 
         if (_scaling)
             StepScale(delta);
+        if (IsLocalUserRoot)
+            SettleScaleField(delta);
 
-        // Userspace's pointer rig takes its devices out of the focused world's space, lift included.
+        // userspace's pointer rig reads its devices from the focused world's space, lift included
         if (IsLocalUserRoot && World is { IsUserspace: false })
             SetSeatedLift(Input.SeatedMode.Lift);
 
-        // Validate scale to prevent invalid transforms. These corrective writes run on EVERY peer (incl. an
-        // observer holding a REMOTE user's root), and use the THROWING .Value/Scale setters - so a foreign-write
-        // denial would throw per frame. It's engine sanitization of a body transform, not a user edit, so bypass
-        // the gate. Only entered when a correction is actually needed (rare). -xlinka
+        // a position nothing can stand at, a consented user can type one in, only the owners machine acts and the
+        // body is rebuilt and lands back at spawn
+        // never userspace's pointer rig, it mirrors the focused root so it ends up out there too and binning it takes
+        // every dash click with it -xlinka
+        if (IsLocalUserRoot && World is { IsUserspace: false } && !CanStand(Slot.GlobalPosition, Slot.GlobalRotation))
+        {
+            LumoraLogger.Warn($"UserRoot: root at {Slot.GlobalPosition}, nowhere to stand; building it again");
+            using var gone = World?.DataModelPermissions?.EnterSystemBypass();
+            Slot.Destroy();
+            return;
+        }
+
+        // every peer, remote roots included, through throwing setters. a denial throws every bloody frame so bypass
+        // the gate -xlinka
         var scale = Slot.Scale;
         if (scale.x <= 0 || scale.y <= 0 || scale.z <= 0 ||
             float.IsNaN(scale.x) || float.IsNaN(scale.y) || float.IsNaN(scale.z) ||
@@ -1076,7 +1104,7 @@ public class UserRoot : Component
             Slot.LocalScale.Value = float3.One;
         }
 
-        // Even in the world, not against the parent: a root hung from a squashed space keeps its own shape.
+        // uniform in world space not local, a root under a squashed space keeps its own shape
         var size = Slot.GlobalScale;
         if (System.Math.Abs(size.x - size.y) > 0.0001f || System.Math.Abs(size.y - size.z) > 0.0001f)
         {
@@ -1084,7 +1112,27 @@ public class UserRoot : Component
             using var bypass = World?.DataModelPermissions?.EnterSystemBypass();
             Slot.GlobalScale = float3.One * avgScale;
         }
+
+        // a root already outside its roles range, a role changed or a size from before, the host pulls back in
+        if (World is { IsAuthority: true } && !IsLocalUserRoot && ActiveUser is { } owner
+            && World.DataModelPermissions is { } rights && rights.TryGetScaleBounds(owner, out _, out _))
+        {
+            float now = Slot.GlobalScale.x;
+            float held = rights.ClampScale(owner, now);
+            if (held != now && float.IsFinite(held))
+            {
+                using var bypass = rights.EnterSystemBypass();
+                Slot.GlobalScale = float3.One * held;
+            }
+        }
     }
+
+    private const float FarthestStanding = 100000f;
+
+    internal static bool CanStand(in float3 at, in floatQ turn)
+        => float.IsFinite(at.x) && float.IsFinite(at.y) && float.IsFinite(at.z)
+            && MathF.Abs(at.x) <= FarthestStanding && MathF.Abs(at.y) <= FarthestStanding && MathF.Abs(at.z) <= FarthestStanding
+            && float.IsFinite(turn.x) && float.IsFinite(turn.y) && float.IsFinite(turn.z) && float.IsFinite(turn.w);
 
     public override void OnDestroy()
     {
@@ -1092,8 +1140,7 @@ public class UserRoot : Component
 
         Slot?.UnregisterUserRootHierarchy(this);
 
-        // During world disposal users are disposed before slots/components.
-        // Their Root setter is no longer valid, and the user object is going away anyway.
+        // world disposal disposes users before slots/components so the Root setter is invalid by then
         if (World?.IsDisposed != true && _isRegistered && World?.LocalUser?.Root == this)
         {
             World.LocalUser.Root = null!;
@@ -1111,6 +1158,12 @@ public class UserRoot : Component
         _cachedLeftFootSlot = null!;
         _cachedRightFootSlot = null!;
 
+        // a part that outlives the root, an avatar left in the world, goes back to its own materials
+        _awayLook.Clear();
+
         base.OnDestroy();
     }
+
+    // see AwayLook, plain local state, not a member
+    private readonly AwayLook _awayLook = new();
 }

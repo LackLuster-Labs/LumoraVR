@@ -11,20 +11,13 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// VR self-scale: both grips squeezed on empty air at about the same moment, then the hands pulled apart to
-// shrink or pushed together to grow, as if the world were being stretched between them. Distances are taken
-// in the user root's own space, so the hands' real spread drives it and the scale it produces never feeds
-// back into it. The feet stay where they stand, and letting go records one undo step. The ring's Scaling
-// toggle gates it and the desktop binding both. -xlinka
 [ComponentCategory("Users")]
 public class SelfScaleGesture : Component
 {
-    // How close together the two grips have to land to read as one gesture rather than two grabs.
-    private const double GripWindow = 0.35;
-    // Hands closer than this at the start give a ratio that jumps with every millimetre.
+    // hands closer than this at start give a ratio that jumps every millimetre
     private const float MinStartSpread = 0.05f;
     private const float MinSpread = 0.01f;
-    // Smaller changes than this are not written, so hands held still put nothing on the wire.
+    // changes under this aren't written, still hands send nothing on the wire
     private const float ScaleStep = 1e-4f;
 
     private UserRoot? _root;
@@ -34,8 +27,10 @@ public class SelfScaleGesture : Component
 
     private bool _leftHeld;
     private bool _rightHeld;
-    private double _leftDown = double.NegativeInfinity;
-    private double _rightDown = double.NegativeInfinity;
+    private ToolItem? _leftTool;
+    private ToolItem? _rightTool;
+    private bool _leftToolOnGrip;
+    private bool _rightToolOnGrip;
     private bool _pending;
     private bool _active;
     private float _startScale;
@@ -60,14 +55,12 @@ public class SelfScaleGesture : Component
 
         bool left = actions.Interaction(Chirality.Left).Grab.Held;
         bool right = actions.Interaction(Chirality.Right).Grab.Held;
-        double now = World!.Time.TotalTime;
         bool landed = left && right && (!_leftHeld || !_rightHeld);
-        if (left && !_leftHeld)
-            _leftDown = now;
-        if (right && !_rightHeld)
-            _rightDown = now;
         _leftHeld = left;
         _rightHeld = right;
+        ResolveParts(root);
+        TrackTool(_left, left, ref _leftTool, ref _leftToolOnGrip);
+        TrackTool(_right, right, ref _rightTool, ref _rightToolOnGrip);
 
         if (_active)
         {
@@ -78,8 +71,8 @@ public class SelfScaleGesture : Component
             return;
         }
 
-        // Started a frame after both grips land: a grip that grabbed something shows by then, and a grab
-        // means no gesture.
+        // start a frame after the second grip lands however long the first was down, a grip that grabbed something
+        // shows by then and a grab cancels the gesture
         if (_pending)
         {
             _pending = false;
@@ -88,11 +81,19 @@ public class SelfScaleGesture : Component
             return;
         }
 
-        if (landed && System.Math.Abs(_leftDown - _rightDown) <= GripWindow)
-        {
-            ResolveParts(root);
+        if (landed)
             _pending = true;
-        }
+    }
+
+    // a tool that came into the hand on a grip still down is held by that grip, the way a grab is -xlinka
+    private static void TrackTool(HandTool? hand, bool grip, ref ToolItem? seen, ref bool onGrip)
+    {
+        var tool = hand is { IsDestroyed: false } && hand.ActiveToolItem.Target is { IsDestroyed: false } item ? item : null;
+        if (!grip || tool == null)
+            onGrip = false;
+        else if (!ReferenceEquals(tool, seen))
+            onGrip = true;
+        seen = tool;
     }
 
     public override void OnDestroy()
@@ -109,7 +110,7 @@ public class SelfScaleGesture : Component
         if (_left == null || _left.IsDestroyed || _right == null || _right.IsDestroyed)
         {
             _left = _right = null;
-            foreach (var hand in rootSlot.GetComponentsInChildren<HandTool>())
+            foreach (var hand in OwnParts.Components<HandTool>(rootSlot))
             {
                 if (hand.Side.Value == Chirality.Left)
                     _left ??= hand;
@@ -118,11 +119,11 @@ public class SelfScaleGesture : Component
             }
         }
         if (_menu == null || _menu.IsDestroyed)
-            _menu = rootSlot.GetComponentInChildren<ContextMenuSystem>();
+            _menu = OwnParts.Component<ContextMenuSystem>(rootSlot);
     }
 
-    // Both hands empty and the user's own, no ring up, and scaling allowed. A hand with a tool equipped
-    // holds the tool.
+    // both hands empty and the user's own, no ring up, scaling allowed. an equipped tool only counts while the grip
+    // it came in on stays down. the active locomotion module can block scaling, climbing does -xlinka
     private bool Free(UserRoot root, [NotNullWhen(true)] out LocomotionController? locomotion)
     {
         locomotion = root.GetRegisteredComponent<LocomotionController>() ?? root.Slot?.GetComponent<LocomotionController>();
@@ -132,7 +133,7 @@ public class SelfScaleGesture : Component
             return false;
         if (_left.IsHoldingObjects || _left.IsScalingObjects || _right.IsHoldingObjects || _right.IsScalingObjects)
             return false;
-        if (_left.ActiveToolItem.Target is { IsDestroyed: false } || _right.ActiveToolItem.Target is { IsDestroyed: false })
+        if (_leftToolOnGrip || _rightToolOnGrip || locomotion.ActiveModule is { AllowsSelfScale: false })
             return false;
         if (ContextMenuSystem.IsHandOwnedByUserspace(Chirality.Left) || ContextMenuSystem.IsHandOwnedByUserspace(Chirality.Right))
             return false;
@@ -165,7 +166,7 @@ public class SelfScaleGesture : Component
         float scale = locomotion.ClampUserScale(_startScale * (_startSpread / spread));
         if (!float.IsFinite(scale) || MathF.Abs(scale - _scale) <= _scale * ScaleStep)
             return;
-        // The user's own body, the same as walking: the root's ownership link can lag behind a join.
+        // own body, same bypass as walking, the roots ownership link can lag behind a join
         using var bypass = World?.DataModelPermissions?.EnterSystemBypass();
         var feet = root.FeetPosition;
         root.GlobalScale = scale;
@@ -181,7 +182,7 @@ public class SelfScaleGesture : Component
         var root = _root;
         if (root == null || root.IsDestroyed || MathF.Abs(_scale - _startScale) <= _startScale * ScaleStep)
             return;
-        var undo = root.Slot?.GetComponentInChildren<UndoManager>();
+        var undo = OwnParts.Component<UndoManager>(root.Slot);
         undo?.Record(new UserScaleUndoBatch(root, _startScale, _scale));
     }
 }

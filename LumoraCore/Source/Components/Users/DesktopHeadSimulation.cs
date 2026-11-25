@@ -13,39 +13,30 @@ public enum DesktopViewMode
     FreeCam,
 }
 
-// Where the avatar's head points on a screen, as a function of what the view is doing. The VIEW (the
-// rendering camera) and the HEAD are two different poses on desktop: in first person they coincide, in
-// third person the camera orbits while the head only turns to follow it under neck rules, and in free
-// cam the camera leaves the body altogether while the head stays where it was. The orbit used to be
-// written straight onto the head, so spinning the camera spun the avatar's neck through 180 degrees in
-// one frame and every mode switch snapped it. Nothing in here touches a slot or an engine: the owning
-// component feeds a Frame in and reads the answer out, which is also what the headless check drives.
-// Yaw is a world-space heading (0 = -Z, positive turns left), pitch is positive looking up. -xlinka
+// yaw = world-space heading, 0 = -Z, positive turns left. pitch = positive looking up. no slot or engine access in here -xlinka
 public sealed class DesktopHeadSimulation
 {
     public const float TransitionSeconds = 0.25f;
 
-    // Third person. The head chases its goal by this fraction per second, plus the metres the body moved
-    // this frame (walking turns the head faster), scaled down toward HeadFollowFloor as the remaining
-    // angle grows from 90 to 180 degrees so a camera flipped behind the head is a turn, not a whip.
+    // third person, the head closes on its goal by this fraction per second plus the metres moved this frame so
+    // walking
+    // turns it faster, scaled toward HeadFollowFloor as the remaining angle goes 90 to 180 deg, so a camera flipped
+    // behind is a turn not a whip
     public const float HeadFollowRate = 8f;
     public const float HeadFollowFloor = 0.25f;
-    // The face (body heading) comes round to the orbit once alignment is on: by the metres moved this
-    // frame, or at FaceAlignRate per second once the orbit is more than 90 degrees off (ramped in over
-    // 75..90). Alignment is on while moving and the orbit is within FaceAlignAngle of the face, or after
-    // FaceAlignIntentSeconds of moving toward the orbit, or while a hand is ready to interact.
+    // align body heading by movement or timed intent and ramp stationary turns over 75..90 degrees - xlinka
     public const float FaceAlignRate = 10f;
     public const float FaceAlignAngle = 60f * DegToRad;
     public const float FaceAlignIntentSeconds = 0.15f;
     public const float FaceBlendRate = 8f;
-    // A hand ready to interact counts as walking toward the orbit at this many metres per second.
+    // a ready hand counts as walking toward the orbit at this many m/s
     public const float HandReadyMoveRate = 8f;
-    // A pointing hand pulls the head toward where it points, from nothing at HandCaptureStart off it to
-    // fully captured at HandCaptureFull, so the head never looks somewhere the hands cannot reach.
+    // a pointing hand pulls the head toward its aim, none at HandCaptureStart off it, full at HandCaptureFull, so the
+    // head never looks where the hands can't reach
     public const float HandCaptureStart = 30f * DegToRad;
     public const float HandCaptureFull = 60f * DegToRad;
     public const float HandBlendRate = 8f;
-    // Neck limits, applied last.
+    // neck limits, applied last
     public const float HeadYawLimit = 80f * DegToRad;
     public const float HeadPitchLimit = 89f * DegToRad;
 
@@ -61,16 +52,15 @@ public sealed class DesktopHeadSimulation
     {
         public DesktopViewMode Mode;
         public float Delta;
-        // First person look: the mouse-driven heading and pitch.
         public float LookYaw;
         public float LookPitch;
-        // The root's heading, seeds the face when third person begins.
+        // root heading, seeds the face when third person starts
         public float BodyYaw;
-        // Third person: the direction the rendering camera looks along, world space.
+        // third person camera forward, world space
         public float3 ViewForward;
-        // World-space metres the body moved this frame under input.
+        // world-space metres moved this frame under input
         public float3 Movement;
-        // A hand is pointing at something it can act on, and the flat world direction it points.
+        // a hand points at something it can act on, plus its flat world aim direction
         public bool HandReady;
         public float3 HandAimDirection;
     }
@@ -81,7 +71,7 @@ public sealed class DesktopHeadSimulation
     public float FaceYaw { get; private set; }
     public float Transition { get; private set; } = 1f;
     public bool AlignActive => _alignActive;
-    // The direction the head is closing on this frame (third person only).
+    // head goal this frame, third person only
     public float GoalYaw { get; private set; }
     public float GoalPitch { get; private set; }
 
@@ -137,10 +127,6 @@ public sealed class DesktopHeadSimulation
                 break;
         }
 
-        // A switch carries whatever gap there is between the old answer and the new mode's first one
-        // across TransitionSeconds on a smoother-step, riding on top of the live answer so the new mode
-        // responds at once and the gap just fades. The modes are seeded to make that gap zero; this is
-        // the guarantee for when they cannot be. -xlinka
         if (switched)
         {
             _residualYaw = Wrap(fromYaw - _simYaw);
@@ -162,7 +148,7 @@ public sealed class DesktopHeadSimulation
         }
     }
 
-    // The body was re-based from outside (a seat, a placement): the face starts over from there.
+    // body re-based from outside like a seat or a placement, the face restarts from there
     public void ResetFace(float yaw)
     {
         FaceYaw = Wrap(yaw);
@@ -172,8 +158,7 @@ public sealed class DesktopHeadSimulation
     private void EnterMode(DesktopViewMode mode, float bodyYaw)
     {
         Mode = mode;
-        // Every mode starts from where the head already is; the residual above only sees whatever the
-        // mode's first step adds on top of that.
+        // every mode starts from the current head pose, the residual above only sees what the mode's first step adds
         _simYaw = HeadYaw;
         _simPitch = HeadPitch;
         switch (mode)
@@ -202,7 +187,7 @@ public sealed class DesktopHeadSimulation
         }
         if (!_orbitValid)
         {
-            // No view yet this session: nothing to follow, hold the pose.
+            // no view yet this session, hold the pose
             return;
         }
 
@@ -248,8 +233,8 @@ public sealed class DesktopHeadSimulation
         if (handValid)
             CaptureByHand(ref faceYaw, ref facePitch, handYaw);
 
-        // Camera behind the face: the head looks where the camera looks. Camera in front: the head looks
-        // straight ahead, turning toward the lens only as alignment brings the face round.
+        // camera behind the face = head looks where the camera looks. camera in front = head looks straight ahead and
+        // only turns to the lens as alignment brings the face round
         float goalYaw;
         float goalPitch;
         if (MathF.Abs(Wrap(faceYaw - _orbitYaw)) < BehindAngle)
@@ -289,14 +274,6 @@ public sealed class DesktopHeadSimulation
         pitch *= 1f - pull;
     }
 
-    // The per-frame fraction the head may close on its goal by, exposed so the check can hold every
-    // frame to it without re-deriving the rule.
-    public static float FollowFraction(float dt, float moveMagnitude, float separation)
-    {
-        float scale = 1f + (HeadFollowFloor - 1f) * Clamp01(InverseLerp(FollowScaleStart, FollowScaleEnd, separation));
-        return MathF.Min(dt * HeadFollowRate + moveMagnitude, 1f) * scale;
-    }
-
     public static float3 ForwardOf(float yaw, float pitch)
     {
         float cp = MathF.Cos(pitch);
@@ -318,8 +295,8 @@ public sealed class DesktopHeadSimulation
         return true;
     }
 
-    // Only touches a value that is out of range, so a heading that is already wrapped comes back bit for
-    // bit the same; the free-cam hold relies on that.
+    // only touches out-of-range values, a wrapped heading comes back bit-identical. the free-cam hold relies on that,
+    // dont fuck with it
     public static float Wrap(float radians)
     {
         const float twoPi = MathF.PI * 2f;

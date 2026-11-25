@@ -2,28 +2,22 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Utility;
 
-// Spreads children evenly over a sphere: each one a step further round a golden-angle spiral that runs from the
-// bottom pole to the top, so any count covers the surface with no seams and no bunching at the poles.
-//
-// Start and End pick the band of the spiral the children fill, as shares of it from the bottom; set the other
-// way round, they fill it from the top down. Offset slides everyone along the spiral by that many steps.
-// HorizontalStart and HorizontalEnd squeeze the turn round the axis into that share of a full circle, for a
-// partial dome; both zero leaves it whole. With FaceOutward each child turns to face away from the middle. -xlinka
 [ComponentCategory("Utility/Transforms")]
 public class SphereAligner : ChildLayoutBase
 {
     private static readonly float GoldenAngle = System.MathF.PI * (3f - System.MathF.Sqrt(5f));
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
     public readonly Sync<float> Offset;
 
     public readonly Sync<bool> FaceOutward;
 
-    // Added to each child's rotation.
     public readonly Sync<floatQ> RotationOffset;
 
     public readonly Sync<float> Start;
@@ -64,7 +58,7 @@ public class SphereAligner : ChildLayoutBase
             end = middle + span * 0.5f;
         }
 
-        // The whole spiral holds as many points as the band would need to hold this many.
+        // full-sphere point count so the band holds count points
         int total = System.Math.Max(1, (int)System.MathF.Round(count / span));
         float step = 2f / total;
         bool downward = start > end;
@@ -103,8 +97,7 @@ public class SphereAligner : ChildLayoutBase
         }
     }
 
-    // A rotation whose forward points along the normal. LookRotation hands back the inverse of the rotation it
-    // names, so it is turned round here.
+    // forward along the normal. LookRotation returns the INVERSE, of course, so flip it here
     private static floatQ Facing(float3 normal)
     {
         if (normal.LengthSquared < 1e-8f)

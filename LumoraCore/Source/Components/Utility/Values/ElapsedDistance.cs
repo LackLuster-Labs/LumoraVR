@@ -6,20 +6,14 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives a float with the distance walked along a chain of slots.
-//
-// Runs late so the anchors have already been moved by whatever drives them this frame. A chain rather
-// than a fixed pair: two anchors is the common case and falls out of the same sum, and measuring a
-// route (hand to elbow to shoulder) otherwise needs a component per segment plus something to add
-// them up. -xlinka
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(50)]
 public class ElapsedDistance : Component
 {
-    // In order. Fewer than two measures zero.
+    // in order, fewer than two = 0
     public readonly SyncRefList<Slot> Anchors;
 
-    // Measure in this slot's local space, so the reading follows its scale. Global when empty.
+    // measures in this slot's local space so it follows its scale, empty = global
     public readonly SyncRef<Slot> MeasureSpace;
 
     public readonly FieldDrive<float> Target;

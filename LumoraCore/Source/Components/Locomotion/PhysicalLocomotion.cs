@@ -4,40 +4,47 @@
 using System.Collections.Generic;
 using Lumora.Core.Input;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// One module for stick AND keyboard. Reads movement / turn / jump through
-// LocomotionInputHelper which collapses the input source decision behind a
-// uniform interface, then drives the CharacterController. Snap turn comes
-// from TurnSubmodule (active only when a stick is present, desktop just gets
-// nothing on that axis because mouse-look already handles yaw).
-// - xlinka
 [ComponentCategory("Users/Locomotion")]
 public class PhysicalLocomotion : SmoothLocomotionBase
 {
-    protected override string StockName => "Walk";
+    protected override string StockName => Fly.Value ? "Fly" : "Walk";
 
-    // An installed walk's own pace, metres a second; zero keeps the user's own. Put on while it is active and
-    // taken off again when another locomotion takes over.
+    // installed walk's pace, m/s, 0 keeps the user's own. applied while active, removed when another locomotion takes over
+    [Quantity(typeof(SpeedKind))]
     public readonly Sync<float> Speed = new();
+    [Quantity(typeof(SpeedKind))]
     public readonly Sync<float> AirSpeed = new();
+    [Quantity(typeof(SpeedKind))]
     public readonly Sync<float> JumpSpeed = new();
     private (float Speed, float Air, float Jump)? _ownPace;
 
-    // Flies instead of walking: no gravity, the stick goes where the head looks and the fly axis straight up or
-    // down, and walls still stop the body. Paced by AirSpeed.
+    // installed walk's gravity, applied and removed the same way
+    public readonly Sync<bool> OwnGravity = new();
+    [Quantity(typeof(AccelerationKind))]
+    public readonly Sync<float3> Gravity = new(CharacterController.EarthGravity);
+    private float3? _ownPull;
+
+    // fly mode = no gravity, stick follows the head, fly axis is straight up/down, walls still stop the body. paced by AirSpeed
     public readonly Sync<bool> Fly = new();
 
-    // A grip with nothing in the hand, close enough to something solid, takes hold of it: the person hangs there
-    // and pulls themselves along by moving the hand, and lets go with the speed the pull had, times FlingScale.
-    // GripRadius is how close the hand must be, in metres at the person's own scale.
+    // GripRadius = metres at user scale
     public readonly Sync<bool> Climb = new();
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> GripRadius = new();
     public readonly Sync<float> FlingScale = new();
 
     private readonly HandHold _hold = new();
+    private readonly HandGrips _grips = new();
     private readonly List<Slot> _touching = new();
+    private const double ScaleAfterHold = 2.0;
+    private double _heldAt = double.NegativeInfinity;
+
+    // a hand off the wall and back on is still climbing, so both grips stay a climb, not a scale, for a while after -xlinka
+    public override bool AllowsSelfScale => !_hold.Holding && (World?.Time.TotalTime ?? 0.0) - _heldAt > ScaleAfterHold;
     private bool _leftWasHeld;
     private bool _rightWasHeld;
 
@@ -46,15 +53,24 @@ public class PhysicalLocomotion : SmoothLocomotionBase
     public override void OnInit()
     {
         base.OnInit();
+        Climb.Value = true;
         GripRadius.Value = 0.1f;
         FlingScale.Value = 1f;
     }
+
+    public override bool FallsWithWorld => true;
     public override bool CanActivate() => true;
 
     private CharacterController _characterController = null!;
     private bool _wasJumpPressed;
     private bool _isCrouching;
     private bool _isSprinting;
+
+    // a quick tap of crouch keeps the body down until the next press, a longer press is only while held -xlinka
+    private const double CrouchTapSeconds = 0.2;
+    private bool _crouchLocked;
+    private bool _crouchWasHeld;
+    private double _crouchTapFrom = double.NegativeInfinity;
 
     protected override void OnActivated()
     {
@@ -70,19 +86,27 @@ public class PhysicalLocomotion : SmoothLocomotionBase
             if (JumpSpeed.Value > 0f)
                 _characterController.JumpSpeed = JumpSpeed.Value;
         }
+        if (_characterController != null && OwnGravity.Value)
+        {
+            _ownPull = _characterController.Gravity.Value;
+            using (World?.DataModelPermissions?.EnterSystemBypass())
+                _characterController.Gravity.Value = Gravity.Value;
+        }
         _wasJumpPressed = false;
         _isCrouching = false;
         _isSprinting = false;
+        _crouchLocked = false;
+        _crouchWasHeld = true;
+        _crouchTapFrom = double.NegativeInfinity;
         _leftWasHeld = true;
         _rightWasHeld = true;
         if (_characterController != null)
             _characterController.Flying = Fly.Value;
 
-        // Resume gravity/collision in case a non-physical module (noclip) left
-        // it suspended. Not while a seat has the user: the seat parked it.
+        // resume gravity/collision in case noclip left it suspended, except while seated, the seat parked it
         Owner?.ResumeCharacter();
 
-        // Desktop look needs mouse capture; in VR the headset drives view.
+        // desktop look needs mouse capture, VR uses the headset
         if (!IsVRActive())
             Owner?.InputState?.SetMouseCaptureRequested(true);
     }
@@ -95,6 +119,12 @@ public class PhysicalLocomotion : SmoothLocomotionBase
         if (_ownPace is { } own && _characterController != null)
             (_characterController.Speed, _characterController.AirSpeed, _characterController.JumpSpeed) = own;
         _ownPace = null;
+        if (_ownPull is { } pull && _characterController != null)
+        {
+            using (World?.DataModelPermissions?.EnterSystemBypass())
+                _characterController.Gravity.Value = pull;
+        }
+        _ownPull = null;
         _characterController = null!;
         base.OnDeactivated();
     }
@@ -104,6 +134,8 @@ public class PhysicalLocomotion : SmoothLocomotionBase
         if (Owner == null || _characterController == null || !_characterController.IsReady)
             return;
 
+        UpdateCrouchLock(!MovementBlocked && !Fly.Value);
+
         if (InputBlocked)
         {
             LetGo(fling: false);
@@ -111,8 +143,7 @@ public class PhysicalLocomotion : SmoothLocomotionBase
             return;
         }
 
-        // Seated. The legs are parked but the user can still turn where they sit, so the turn axis keeps
-        // being serviced and jump is left alone - jump is how the seat lets go.
+        // seated, keep servicing the turn axis and leave jump alone, jump is how the seat lets go
         if (MovementBlocked)
         {
             LetGo(fling: false);
@@ -123,7 +154,6 @@ public class PhysicalLocomotion : SmoothLocomotionBase
 
         if (InputInterface == null && Engine.Current?.InputInterface != null)
         {
-            // The base class does the late bind; this is only a defensive null check.
             return;
         }
 
@@ -138,16 +168,16 @@ public class PhysicalLocomotion : SmoothLocomotionBase
         ApplyActions();
     }
 
-    // True while a hand holds on. A grip that closes with something solid within reach takes hold; the hand
-    // letting go, or the other hand taking hold instead, ends it.
+    // true while a hand holds on. a grip closing with something solid in reach takes hold, letting go or the other
+    // hand grabbing ends it
     private bool UpdateClimb(float delta)
     {
         var root = Owner.UserRoot;
         if (root == null || root.IsDestroyed)
             return false;
         var input = InputInterface;
-        bool left = HandHold.GripHeld(input, Chirality.Left);
-        bool right = HandHold.GripHeld(input, Chirality.Right);
+        bool left = _grips.Held(root, input, Chirality.Left);
+        bool right = _grips.Held(root, input, Chirality.Right);
         bool leftClosed = left && !_leftWasHeld;
         bool rightClosed = right && !_rightWasHeld;
         _leftWasHeld = left;
@@ -162,6 +192,7 @@ public class PhysicalLocomotion : SmoothLocomotionBase
         if (!_hold.Holding)
             return false;
 
+        _heldAt = World?.Time.TotalTime ?? 0.0;
         _characterController.SetMovementDirection(float3.Zero);
         _hold.Pull(root, delta);
         return true;
@@ -169,12 +200,12 @@ public class PhysicalLocomotion : SmoothLocomotionBase
 
     private void TryTakeHold(UserRoot root, Chirality side)
     {
-        if (HandHold.HandSlot(root, side) is not { } hand || HandHold.HandBusy(root, side))
+        if (HandHold.HandSlot(root, side) is not { } hand)
             return;
         float scale = root.GlobalScale > 0f ? root.GlobalScale : 1f;
         float reach = (GripRadius.Value > 0f ? GripRadius.Value : 0.1f) * scale;
         var point = hand.GlobalPosition;
-        if (!HandHold.SolidWithin(root, point, reach, _touching))
+        if (!HandHold.ClimbableWithin(root, point, reach, _touching))
             return;
         _hold.Begin(side, point);
         _characterController.SetSimulationEnabled(false);
@@ -200,7 +231,8 @@ public class PhysicalLocomotion : SmoothLocomotionBase
             rawAxis = LocomotionInputHelper.SnapToDominantAxis(rawAxis);
         var axis = LocomotionInputHelper.ShapeMovement(rawAxis, MovementDeadzone, MovementExponent);
 
-        if (Fly.Value)
+        // weightless and off the ground, no floor to walk on so the stick is the only way back
+        if (Fly.Value || (_characterController.Weightless && !_characterController.IsGrounded()))
         {
             _characterController.SetMovementDirection(FlyDirection(axis));
             return;
@@ -209,7 +241,7 @@ public class PhysicalLocomotion : SmoothLocomotionBase
         float3 moveDir = float3.Zero;
         if (axis.LengthSquared > 1e-6f)
         {
-            // Left at its length: the controller walks that fraction of its pace, so the stick sets the speed.
+            // kept at its length, the controller walks that fraction of its pace so the stick sets the speed
             Owner.GetMovementBasis(out var forward, out var right);
             moveDir = forward * axis.y + right * axis.x;
             if (moveDir.LengthSquared > 1f)
@@ -220,8 +252,7 @@ public class PhysicalLocomotion : SmoothLocomotionBase
         _characterController.SetMovementDirection(moveDir);
     }
 
-    // Where the head looks, pitch and all, or the hand when movement follows the hand; the fly axis adds straight
-    // up or down.
+    // head direction with pitch, or the hand with hand-follow on. the fly axis adds straight up/down
     private float3 FlyDirection(float2 axis)
     {
         float vertical = LocomotionInputHelper.ReadVerticalAxis(InputInterface);
@@ -231,9 +262,10 @@ public class PhysicalLocomotion : SmoothLocomotionBase
             look = float3.Backward;
         look = look.Normalized;
         float3 forward = Owner.TryGetHandMoveDirection(out var hand) ? hand : look;
-        float3 right = float3.Cross(look, float3.Up);
+        float3 up = _characterController.Up;
+        float3 right = float3.Cross(look, up);
         right = right.LengthSquared < 1e-4f ? float3.Right : right.Normalized;
-        float3 move = forward * axis.y + right * axis.x + float3.Up * vertical;
+        float3 move = forward * axis.y + right * axis.x + up * vertical;
         if (move.LengthSquared > 1f)
             move = move.Normalized;
         if (Owner.SlowWalk)
@@ -243,16 +275,40 @@ public class PhysicalLocomotion : SmoothLocomotionBase
 
     private void ApplyTurn(float delta)
     {
-        // Desktop has no stick; ReadTurnAxis returns 0 and TurnSubmodule no-ops.
-        // VR feeds right-stick X here.
+        // desktop ReadTurnAxis is 0 and TurnSubmodule no-ops. VR feeds right stick X
         float axis = LocomotionInputHelper.ReadTurnAxis(InputInterface);
         Turn.Update(axis, delta);
+    }
+
+    // edges are watched everywhere so a key held through a seat or a text field is not a fresh press after it. only a
+    // walking press locks or lets go, the seat owns crouch while seated, and flying lets the lock go -xlinka
+    private void UpdateCrouchLock(bool walking)
+    {
+        bool held = LocomotionInputHelper.ReadCrouch(InputInterface);
+        double now = World?.Time.TotalTime ?? 0.0;
+        if (Fly.Value)
+            _crouchLocked = false;
+        if (held && !_crouchWasHeld)
+        {
+            // the press that lets a lock go never sets it again on the way up
+            _crouchTapFrom = walking && !_crouchLocked ? now : double.NegativeInfinity;
+            if (walking)
+                _crouchLocked = false;
+        }
+        else if (!held && _crouchWasHeld && walking && now - _crouchTapFrom <= CrouchTapSeconds)
+            _crouchLocked = true;
+        _crouchWasHeld = held;
     }
 
     private void ApplyActions()
     {
         if (Fly.Value)
         {
+            if (_isCrouching)
+            {
+                _isCrouching = false;
+                _characterController.SetCrouching(false);
+            }
             bool sprint = LocomotionInputHelper.ReadSprint(InputInterface);
             if (sprint != _isSprinting)
             {
@@ -267,10 +323,10 @@ public class PhysicalLocomotion : SmoothLocomotionBase
             _characterController.RequestJump();
         _wasJumpPressed = jumpPressed;
 
-        bool crouchPressed = LocomotionInputHelper.ReadCrouch(InputInterface);
-        if (crouchPressed != _isCrouching)
+        bool crouch = _crouchLocked || LocomotionInputHelper.ReadCrouch(InputInterface);
+        if (crouch != _isCrouching)
         {
-            _isCrouching = crouchPressed;
+            _isCrouching = crouch;
             _characterController.SetCrouching(_isCrouching);
         }
 

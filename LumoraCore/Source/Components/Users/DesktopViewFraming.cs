@@ -8,36 +8,31 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// Where a screen camera goes to look at something properly. A panel or a plane is met square on, from far
-// enough that the whole of it fits the view, and the frame is kept in the space of whatever carries the panel
-// so a panel on a moving thing stays framed while one being dragged about does not drag the view with it. An
-// object is met from the side the view already looks at it from, a few of its own sizes away. Nothing here
-// touches a slot or the view: the camera asks, and the headless check asks the same questions. -xlinka
 public static class DesktopViewFraming
 {
-    // The fit leaves a little air round the panel's edges.
-    public const float PanelFitMargin = 1.05f;
-    // Never nearer than this to a small panel, in the user's own metres.
+    // a focused panel takes about 60% of the view. fitted edge to edge the loom browser filled the whole bloody screen,
+    // ctrl + wheel still gets right up to it -xlinka
+    public const float PanelFitMargin = 1.6f;
+    // min distance to a small panel, user-scale metres
     public const float PanelMinDistance = 0.5f;
-    // How far zoom may take the view from a framed panel, in the user's own metres.
+    // zoom range from a framed panel, user-scale metres
     public const float PanelZoomMin = 0.2f;
     public const float PanelZoomMax = 100f;
-    // An object is framed this many of its bounding radii from its centre.
+    // frame objects this many bounding radii from their centre
     public const float ObjectRadii = 2.5f;
-    // An object with no bounds of its own is framed as if it were this big.
+    // fallback radius for an object with no bounds
     public const float ObjectFallbackRadius = 0.25f;
 
     public struct PanelFrame
     {
-        // The frame is kept in this slot's space; the fields below are in it.
+        // the fields below are in Space's local space
         public Slot Space;
         public float3 Center;
-        // From the panel toward whoever reads it.
         public float3 Facing;
         public float3 Up;
-        // Global metres from the centre along the facing.
+        // global metres from Center along Facing
         public float Distance;
-        // Global metres.
+        // global metres
         public float2 Size;
     }
 
@@ -49,7 +44,7 @@ public static class DesktopViewFraming
         public float3 ViewPosition;
     }
 
-    // A panel the pointer rests on: a canvas out in the world (not a menu drawn over the view) or a magnet plane.
+    // world canvas, not a menu drawn over the view, or magnet plane under the pointer
     public static Slot? FindPanel(Slot? hit)
     {
         for (var slot = hit; slot != null && !slot.IsDestroyed; slot = slot.Parent)
@@ -63,8 +58,7 @@ public static class DesktopViewFraming
         return null;
     }
 
-    // The distance at which a rectangle of the given size, met square on, just fits a view of this vertical
-    // field and aspect.
+    // distance where a square-on rect of this size just fits a view with this vertical fov and aspect
     public static float FitDistance(float2 size, float fovYDegrees, float aspect)
     {
         float halfY = MathF.Max(fovYDegrees, 1f) * 0.5f * (MathF.PI / 180f);
@@ -93,7 +87,7 @@ public static class DesktopViewFraming
                 return false;
             var r = rect.Value;
             center = surface.LocalPointToGlobal(canvas.CanvasToLocal(r.Center));
-            // A canvas is read from its forward side, or from behind when it is turned to face backward.
+            // canvas faces +Z, or -Z when FaceBackward is set
             facing = surface.GlobalRotation * new float3(0f, 0f, canvas.FaceBackward.Value ? -1f : 1f);
             var scale = surface.GlobalScale;
             size = new float2(MathF.Abs(r.width * scale.x), MathF.Abs(r.height * scale.y));
@@ -121,8 +115,8 @@ public static class DesktopViewFraming
             return false;
         facing = facing.Normalized;
 
-        // Upright when the panel nearly is, so a panel a few degrees off level does not roll the view; along
-        // the panel's own up otherwise, which is what a panel lying flat on a table needs.
+        // world up when the panel is nearly upright so a slight tilt doesnt roll the view, else the panels own up
+        // like a panel flat on a table
         var up = surface.GlobalRotation * float3.Up;
         up = (up - facing * float3.Dot(up, facing));
         if (up.LengthSquared < 1e-8f)
@@ -134,8 +128,8 @@ public static class DesktopViewFraming
         if (level.LengthSquared > 1e-8f && float3.Dot(level.Normalized, up) > 0.9f)
             up = level.Normalized;
 
-        // Held by the space of whatever carries the panel, never the panel itself, and never anything on the
-        // local user: a panel worn on your own body (refused above) has no place for the view to stand still in.
+        // kept in the space of whatever carries the panel, never the panel itself and never under the local user. a
+        // panel on your own body, refused above, gives the view nowhere to hold still
         var space = surface.ObjectRootSlot().Parent ?? surface.World?.RootSlot;
         if (space == null || space.IsUnderLocalUser)
             return false;
@@ -155,8 +149,7 @@ public static class DesktopViewFraming
         return true;
     }
 
-    // The frame in global terms: where the view stands, the point it looks at, the way back from the panel
-    // toward the view, and up.
+    // frame in global space = view position, look-at point, facing from panel toward the view, and up
     public static void PanelPose(in PanelFrame frame, float distance, out float3 position, out float3 center, out float3 facing, out float3 up)
     {
         var space = frame.Space;
@@ -166,7 +159,6 @@ public static class DesktopViewFraming
         position = center + facing * distance;
     }
 
-    // The object the pointer rests on, framed from where the view is now.
     public static bool TryFrameObject(Slot? hit, in float3 viewPosition, out ObjectFrame frame)
     {
         frame = default;
@@ -202,8 +194,9 @@ public static class DesktopViewFraming
         return true;
     }
 
-    // The thing a pointer on this slot means as a whole: the nearest marked object root above it, else the
-    // topmost slot under the world root (a user's whole rig, a loose prop with its parts).
+    // nearest marked object root above the slot, else the topmost slot under the world root like a whole user rig or
+    // a
+    // loose prop with its parts
     private static Slot ObjectRootSlot(this Slot slot)
     {
         Slot top = slot;

@@ -3,17 +3,16 @@
 
 namespace Lumora.Core.Components.Utility;
 
-// Where an aiming constraint's up points.
 public enum ConstraintUp
 {
-    // World +Y.
+    // world +Y
     World,
-    // Toward UpObject.
+    // toward UpObject
     ObjectUp,
-    // UpObject's own rotation applied to WorldUp.
+    // UpObject's own rotation applied to WorldUp
     ObjectRotationUp,
-    // WorldUp as given, in world space.
+    // WorldUp as given, in world space
     Vector,
-    // No up: the shortest turn that aims.
+    // no up, the shortest turn that aims
     None,
 }

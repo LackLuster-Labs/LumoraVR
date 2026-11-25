@@ -8,16 +8,12 @@ using System;
 using Helio.UI;
 using Lumora.Core.Components.Interaction;
 using Lumora.Core.Components.UI;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components;
 
-// Userspace Ctrl+V trigger. Detects the local paste keystroke while a focused world
-// is running and hands off to the platform clipboard bridge, which reads the
-// real OS clipboard and routes its contents through the import pipeline. The core
-// has no clipboard access of its own, so without a registered bridge a paste is a
-// no-op - it never fabricates placeholder content. - xlinka
 [ComponentCategory("Assets/Import")]
 [UserspaceOnly]
 public class ClipboardImporter : Component
@@ -27,6 +23,34 @@ public class ClipboardImporter : Component
     private string? _copyToken;
     private float3 _copiedScale;
     private floatQ _copiedRotation;
+
+    private static readonly LocaleText NotCopied = "Clipboard.NotCopied".AsLocale("Not copied");
+    private static readonly LocaleText NotPasted = "Clipboard.NotPasted".AsLocale("Not pasted");
+
+    // this machines, for the dashs paste button. same paste as ctrl+V, a copied object first -xlinka
+    public static ClipboardImporter? Local { get; private set; }
+
+    public override void OnAwake()
+    {
+        base.OnAwake();
+        Local = this;
+    }
+
+    public override void OnDestroy()
+    {
+        if (ReferenceEquals(Local, this))
+            Local = null;
+        base.OnDestroy();
+    }
+
+    public void Paste() => HandleClipboardPaste();
+
+    // a key or a button with nothing else to show for it, so a refusal gets said where it happened not only logged
+    private static void Tell(World? world, LocaleText title, string? reason)
+    {
+        Logger.Log($"Clipboard: {title.Resolve()}: {reason}");
+        ToolNotice.Say(world, title.Resolve(), reason ?? string.Empty);
+    }
 
     private bool CanImport
     {
@@ -53,8 +77,7 @@ public class ClipboardImporter : Component
         if (actions?.TextFocusHeld == true) return;
         if (actions?.Editing.Copy.Pressed == true) CopyObject();
 
-        // Paste is an action like anything else, so a focused text field takes the keyboard out of
-        // play before this sees it; ctrl+V typed into a name box never reaches the importer.
+        // focused text field takes the keyboard out of play first so ctrl+V in a name box never reaches the importer
         if (Engine.Current?.InputInterface?.Actions?.Editing.Paste.Pressed == true)
         {
             HandleClipboardPaste();
@@ -67,9 +90,6 @@ public class ClipboardImporter : Component
         var bridge = ImportHandlers.Clipboard;
         if (bridge == null)
         {
-            // Honest no-op: the core can't read the OS clipboard, and faking a
-            // "pasted content" label would lie about success. The platform layer
-            // registers the bridge at startup; if it didn't, paste does nothing.
             if (!_warnedNoBridge)
             {
                 Logger.Warn("ClipboardImporter: no platform clipboard bridge registered; Ctrl+V paste is unavailable.");
@@ -89,7 +109,7 @@ public class ClipboardImporter : Component
         var clipboard = Engine.Current?.InputInterface?.ClipboardText;
         if (root == null || clipboard == null) return;
         Slot? selected = null;
-        foreach (var hand in root.GetComponentsInChildren<HandTool>())
+        foreach (var hand in OwnParts.Components<HandTool>(root))
         {
             if (hand.Side.Value != Chirality.Right) continue;
             if (hand.Grabber is { } grabber)
@@ -100,12 +120,23 @@ public class ClipboardImporter : Component
         if (selected == null || selected.IsDestroyed || selected == world!.RootSlot
             || selected.GetComponent<UserRoot>() != null || selected.GetComponent<ToolItem>() is { IsEquipped: true }
             || DuplicateBlock.Blocks(selected)) return;
-        // A copy on the clipboard is a copy: an account's seal keeps it to its owner.
+        // a clipboard copy is a copy, an accounts seal keeps it to its owner
         if (Lumora.Core.Security.ItemSeals.RefusesHere(selected, Lumora.Core.Security.SealRule.SaveCopy)) return;
+        if (PublishedWorldCopies.RefusesObject(selected, null, out var copyRefusal))
+        {
+            Tell(world, NotCopied, copyRefusal);
+            return;
+        }
+        // pastes as the paster's own, so a file takes the rule a copy on disk would
+        if (OwnParts.Component<Lumora.Core.Components.Files.CarriedFile>(selected) is { } file && !file.MayTake(out var fileRefusal))
+        {
+            Tell(world, NotCopied, fileRefusal);
+            return;
+        }
         try
         {
-            // A snapshot, so moving or deleting the original cannot change what was copied. Assets
-            // travel with it; local file paths and private UI services never enter the clipboard.
+            // snapshot so moving or deleting the original cant change the copy. assets travel with it, local file
+            // paths and private UI services never enter the clipboard
             var graph = selected.SaveObject(DependencyHandling.CollectAssets, saveNonPersistent: true);
             string token = "lumora-clipboard://object/" + Guid.NewGuid().ToString("N");
             clipboard.SetText(token);
@@ -114,6 +145,7 @@ public class ClipboardImporter : Component
             _copiedScale = selected.GlobalScale;
             _copiedRotation = selected.GlobalRotation;
         }
+        catch (UnauthorizedAccessException refused) { Tell(world, NotCopied, refused.Message); }
         catch (Exception ex) { Logger.Warn($"Clipboard: object copy failed: {ex.Message}"); }
     }
 
@@ -122,17 +154,28 @@ public class ClipboardImporter : Component
         if (_copiedObject == null || _copyToken == null
             || Engine.Current?.InputInterface?.ClipboardText?.GetText() != _copyToken) return false;
         var world = Engine.Current?.WorldManager?.FocusedWorld;
-        if (ImportDialog.SpawnRefusal(world) is { } refusal) { Logger.Warn(refusal); return true; }
+        if (ImportDialog.SpawnRefusal(world) is { } refusal) { Tell(world, NotPasted, refusal); return true; }
+        // this runs in userspace, the paste goes in on the focused worlds own update or its sync thread can be
+        // holding it and the write gets refused -xlinka
+        var into = world!;
+        var copied = _copiedObject;
+        var rotation = _copiedRotation;
+        var scale = _copiedScale;
+        into.RunSynchronously(() => PasteInto(into, copied, rotation, scale));
+        return true;
+    }
+
+    private static void PasteInto(World into, SavedGraph copied, floatQ rotation, float3 scale)
+    {
+        if (into.IsDestroyed)
+            return;
         Slot? slot = null;
         try
         {
-            var into = world!;
             slot = into.AddSpawnSlot(into.RootSlot, "Pasted object");
-            // A big paste goes in over several frames (Slot.LoadObjectStaged), placed as soon as it has a place.
-            var rotation = _copiedRotation;
-            var scale = _copiedScale;
+            // a big paste loads over several frames with Slot.LoadObjectStaged, placed as soon as it has a place
             var pasted = slot;
-            slot.LoadObjectStaged(_copiedObject.Root, null, placed =>
+            slot.LoadObjectStaged(copied.Root, null, placed =>
             {
                 var head = into.LocalUser?.Root?.HeadSlot;
                 placed.GlobalPosition = head != null ? head.GlobalPosition + head.Forward * -1.5f : float3.Zero;
@@ -140,7 +183,7 @@ public class ClipboardImporter : Component
                 placed.GlobalScale = scale;
             }, loaded =>
             {
-                // Not a cloud record: another account's sealed things in it do not come in this way.
+                // not a cloud record, another accounts sealed things in it dont come in this way
                 if (loaded != null)
                     Lumora.Core.Security.ItemSeals.DropForeignOnLoad(loaded);
                 if (loaded != null && !loaded.IsDestroyed)
@@ -154,6 +197,5 @@ public class ClipboardImporter : Component
             slot?.Destroy();
             Logger.Warn($"Clipboard: object paste failed: {ex.Message}");
         }
-        return true;
     }
 }

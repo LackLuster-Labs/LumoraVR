@@ -6,23 +6,16 @@ using Lumora.Core.Media;
 
 namespace Lumora.Core.Components.Media;
 
-// A scrub surface: the whole rect is the timeline, and the press point along it is the position. Sits
-// on any interaction element, so a bare image with a Button on it becomes a seek bar without a handle
-// or a track to lay out.
-//
-// The point comes from PointIn, never the raw canvas point: a seek bar inside a scrolled list draws
-// where its chunk offset puts it, and the unscrolled rect would read the press somewhere else entirely.
-// A live stream has no length, so NormalizedPosition refuses the write and a scrub does nothing rather
-// than jumping the head to zero. -xlinka
+// PointIn never the raw canvas point, in a scrolled list the unscrolled rect reads the press somewhere else
+// live stream = NormalizedPosition refuses the write and a scrub does nothing -xlinka
 [ComponentCategory("Media")]
 public sealed class ButtonPlaybackSeeker : Component
 {
     public readonly SyncRef<Component> Playback;
 
-    // Scrub up the rect instead of across it.
     public readonly Sync<bool> Vertical;
 
-    // Keep seeking while the pointer is held. Off seeks once, on the press.
+    // seek while held, off seeks once on press
     public readonly Sync<bool> Continuous;
 
     private InteractionElement? _bound;

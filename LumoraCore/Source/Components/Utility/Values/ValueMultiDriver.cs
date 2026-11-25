@@ -5,22 +5,12 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Utility;
 
-// Fans one value out to any number of fields.
-//
-// The alternative is a CopyValue per target, which means N components to find, N to edit and N to keep
-// pointed at the same source when the source moves. Here the drives sit in one list on one component.
-//
-// Source wins over Value when it is set, so this covers both "hold a number here and push it to twenty
-// fields" and "follow that field and push it to twenty fields" without a second component in between.
-//
-// Pushes when something it reads changed: its own members, the source, a drive in the list, or somebody
-// writing over a field it drives. -xlinka
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class ValueMultiDriver<T> : Component
 {
-    // Used when Source is empty. Point a drive or a button at this.
+    // used when Source is empty, point a drive or button at it
     public readonly Sync<T> Value;
 
     public readonly SyncRef<IField<T>> Source;
@@ -86,14 +76,11 @@ public class ValueMultiDriver<T> : Component
             var drive = Drives[i];
             if (drive == null)
                 continue;
-            // Driving the source itself is a loop with one member in it: the field would be its own
-            // input every frame and nothing else could ever write it.
+            // skip a drive on the source itself, itd be its own input every frame and nothing else could write it
             if (ReferenceEquals(drive.Target, source))
                 continue;
-            // Set here rather than at AddDrive: the flag is code state, not a sync member, so a drive
-            // that arrived over the wire or came back from a save never passed through AddDrive. Every
-            // peer runs this same fan-out from the same replicated inputs, so broadcasting the results
-            // would double the traffic the source already costs. -xlinka
+            // set here not at AddDrive, its code state not a sync member and a drive from the wire or a save skips
+            // AddDrive entirely -xlinka
             drive.LocalValueOnly = true;
             drive.SetValue(value);
         }

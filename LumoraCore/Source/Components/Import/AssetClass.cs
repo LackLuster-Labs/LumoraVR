@@ -23,4 +23,6 @@ public enum AssetClass
     Special,
     Shader,
     Package,
+    // a saved web link, .url and the like, read for its address
+    Link,
 }

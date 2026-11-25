@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Core;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
@@ -9,6 +10,7 @@ namespace Lumora.Core.Components;
 public class ValueGraphRecorder : Component
 {
     public readonly SyncRef<IField<float>> Source;
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> UpdateInterval;
     public readonly Sync<int> Points;
     public readonly Sync<float> MinRangeAdjustThreshold;
@@ -17,10 +19,6 @@ public class ValueGraphRecorder : Component
     public readonly Sync<float> MaxRangeAdjustMultiplier;
     public readonly Sync<float> RangeMin;
     public readonly Sync<float> RangeMax;
-    // When set, RangeMin/Max continuously fit the visible sample window (with
-    // padding) so the line fills the graph's middle band at any value - the
-    // one-directional AdjustRange leaves a high-but-flat signal (e.g. 400 FPS)
-    // pinned to the top edge.
     public readonly Sync<bool> AutoRange;
 
     private float[]? _buffer;
@@ -78,8 +76,7 @@ public class ValueGraphRecorder : Component
         _version++;
     }
 
-    // Fit the range to the current sample window with padding, so the plotted
-    // line sits in the middle ~70% of the graph regardless of absolute value.
+    // fit the range to the current window with padding so the line sits in the middle whatever the absolute value
     private void FitRange()
     {
         if (_buffer == null || _count == 0)
@@ -94,9 +91,7 @@ public class ValueGraphRecorder : Component
             if (v > hi) hi = v;
         }
 
-        // Generous padding (data occupies the middle ~45% of the graph) keeps
-        // the line in the central band, clear of the top/bottom edges - so it
-        // never rides a rounded container's corners.
+        // pad 0.6 of the span each side, data fills the middle ~45% so the line stays clear of a rounded container's corners
         float pad = (hi - lo) * 0.6f;
         if (pad < 1f) pad = 1f;
         RangeMin.Value = lo - pad;

@@ -3,12 +3,10 @@
 
 namespace Lumora.Core.Components.Utility;
 
-// Index wrapping shared by the selector components.
 public static class SelectionIndex
 {
-    // C# remainder keeps the sign of the dividend, so a negative index would land outside the list and
-    // throw. Push it back into range instead of clamping: a cycling index should come round to the end,
-    // not stick at zero. -xlinka
+    // C# % keeps the dividends sign so a negative index lands outside the list and throws, cheers C#
+    // wrap it back in dont clamp, a cycling index should come round to the end not stick at 0 -xlinka
     public static int Wrap(int index, int count)
     {
         if (count <= 0)

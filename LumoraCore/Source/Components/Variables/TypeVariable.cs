@@ -6,18 +6,12 @@ using Helio.UI;
 
 namespace Lumora.Core.Components.Variables;
 
-// Declares a named variable holding a Type, for content that picks a component or a value type by
-// name and hands it around.
-//
-// The type travels as its full name, not as a runtime handle: a handle means nothing to another
-// peer or to a save file. That also means the value can come back unresolved on a client missing
-// the assembly, which reads as an empty variable rather than a crash. -xlinka
 [ComponentCategory("Data/Variables")]
 public class TypeVariable : VariableBase<Type>
 {
     public readonly Sync<string> TypeName;
 
-    // Adopt the identity's existing type on binding, or replace it with this one.
+    // false adopts the identity's existing type on bind, true replaces it with this one
     public readonly Sync<bool> OverrideOnBind;
 
     private string? _resolvedName;
@@ -33,11 +27,11 @@ public class TypeVariable : VariableBase<Type>
 
     public override bool OverridesOnBind => OverrideOnBind.Value;
 
-    public override bool AcceptsWrites => !TypeName.IsDriven;
+    public override bool AcceptsWrites => Variables.TakesWrites(TypeName);
 
     protected override bool HasLocalValue => true;
 
-    // Null when the name is empty or names nothing this build has.
+    // null when the name is empty or the type isn't in this build
     public Type? Type => Resolve(TypeName.Value);
 
     protected override Type LocalValue
@@ -51,15 +45,14 @@ public class TypeVariable : VariableBase<Type>
         string name = TypeName.Value ?? "";
         if (string.IsNullOrWhiteSpace(name))
         {
-            InspectorStats.AddRow(ui, "Type", "<none>");
+            InspectorStats.AddRow(ui, VariablesLocale.Type, VariablesLocale.NoType);
             return;
         }
-        InspectorStats.AddRow(ui, "Type", Resolve(name) != null ? name : $"UNRESOLVED ({name})");
+        InspectorStats.AddRow(ui, VariablesLocale.Type, Resolve(name) != null ? name : VariablesLocale.Unresolved(name));
     }
 
-    // Cached because the getter is read on every changes pass, and resolving by name walks every
-    // loaded assembly on a miss. Deliberately quiet on failure: an unresolved type here is a client
-    // that lacks the assembly, which the inspector row reports, not something to spam the log with.
+    // cached, the getter runs every changes pass and a name miss walks every loaded assembly, slow as shit
+    // quiet on failure on purpose, unresolved = client lacks the assembly, the inspector row shows it, no log spam
     private Type? Resolve(string? name)
     {
         if (string.IsNullOrWhiteSpace(name))

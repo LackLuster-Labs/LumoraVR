@@ -8,13 +8,8 @@ namespace Lumora.Core.Components.Utility;
 
 public static class UserFacing
 {
-    // Returns a global rotation that points the slot's local +Z at target. up falls back to world up
-    // when parallel to the view direction; yawOnly flattens the direction so the slot turns but never
-    // tips. False when from and target coincide and there is no direction to face.
-    //
-    // Built by hand rather than through floatQ.LookRotation, which composes its matrix from basis ROWS
-    // and so returns the INVERSE of the rotation it names: headings come out negated and planes go
-    // edge-on at oblique angles. Nothing that has to face something should use it. -xlinka
+    // not floatQ.LookRotation, composes from basis rows and returns the fucking inverse. headings negate, planes go
+    // edge-on -xlinka
     public static bool TryLookRotation(in float3 from, in float3 target, in float3 up, bool yawOnly, out floatQ rotation)
     {
         var forward = target - from;
@@ -38,8 +33,7 @@ public static class UserFacing
         var right = float3.Cross(reference, forward);
         if (right.LengthSquared < 1e-8f)
         {
-            // Looking straight along the up axis leaves no unique roll. Pick any perpendicular rather
-            // than handing back a degenerate basis.
+            // looking straight along up has no unique roll, pick any perpendicular instead of a degenerate basis
             reference = MathF.Abs(forward.y) > 0.9f ? float3.Forward : float3.Up;
             right = float3.Cross(reference, forward);
         }
@@ -50,7 +44,6 @@ public static class UserFacing
         return true;
     }
 
-    // By head position. Null when nobody has a body yet.
     public static UserRoot? FindNearestUserRoot(World? world, in float3 from)
     {
         if (world == null)
@@ -74,8 +67,7 @@ public static class UserFacing
         return best;
     }
 
-    // Column-major basis: each axis is a COLUMN, which is what actually maps local axes onto the given
-    // world axes. Writing them as rows is the mistake floatQ.LookRotation makes.
+    // each axis is a COLUMN, rows like the floatQ.LookRotation balls-up dont map local axes onto these
     private static floatQ FromBasis(in float3 right, in float3 up, in float3 forward)
     {
         float trace = right.x + up.y + forward.z;
@@ -118,22 +110,14 @@ public static class UserFacing
     }
 }
 
-// Which user a facing or placement component follows.
 public enum FacingUserMode
 {
-    // The user viewing this peer, so every viewer gets their own result.
     LocalUser,
-    // Whichever user is closest right now.
     NearestUser,
-    // One named user.
+    // one named user
     SpecificUser,
 }
 
-// Keeps the closest user to a point without rescanning every frame.
-//
-// World.GetAllUsers allocates a fresh list per call, so a per-frame nearest-user scan on every
-// component that wants one is a steady stream of garbage for an answer that changes at walking pace.
-// Rescan a few times a second and hold the result. Per-peer state, never replicated. -xlinka
 public sealed class NearestUserTracker
 {
     private const float RescanInterval = 0.25f;

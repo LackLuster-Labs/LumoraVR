@@ -3,14 +3,12 @@
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives the reference the index picks. Works when something it reads changed: the index, an entry, or
-// somebody writing over the reference it drives.
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 [ComponentGenericTypes(GenericTypeGroup.WorldElements, typeof(Component))]
 public class ReferenceSelector<T> : Component where T : class, IWorldElement
 {
-    // Out-of-range indices wrap.
+    // out-of-range indices wrap
     public readonly Sync<int> Index;
 
     public readonly SyncRefList<T> References;
@@ -26,7 +24,7 @@ public class ReferenceSelector<T> : Component where T : class, IWorldElement
         Target = new DriveRef<T>(this) { LocalValueOnly = true };
     }
 
-    // Null when the list is empty.
+    // null when the list is empty
     public T? Selected
     {
         get

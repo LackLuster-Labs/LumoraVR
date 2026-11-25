@@ -5,9 +5,6 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Utility;
 
-// The reference-typed half of the pair, for fanning one world element out to many reference fields. Pushes
-// when something it reads changed: the reference, a drive in the list, or somebody writing over a reference
-// it drives.
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 [ComponentGenericTypes(GenericTypeGroup.WorldElements, typeof(Component))]

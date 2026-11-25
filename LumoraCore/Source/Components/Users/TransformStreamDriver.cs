@@ -1,6 +1,7 @@
 ﻿// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using Lumora.Core.Math;
 using Lumora.Core.Networking.Streams;
 
 namespace Lumora.Core.Components;
@@ -9,9 +10,6 @@ namespace Lumora.Core.Components;
 [DefaultUpdateOrder(-10000)]
 public class TransformStreamDriver : Component
 {
-    // Synced references to the streams - these sync over the network
-    // so clients can resolve them by RefID
-    // Initialized by Worker.InitializeSyncMembers() via reflection
     public readonly SyncRef<Float3ValueStream> PositionStream = null!;
     public readonly SyncRef<FloatQValueStream> RotationStream = null!;
 
@@ -29,6 +27,89 @@ public class TransformStreamDriver : Component
         }
     }
 
+    private bool _rootChecked;
+    private bool _isRoot;
+    private Float3ValueStream? _rootScale;
+
+    // scaling about the feet moves the root metres, sent apart the size lands on the wrong position and watchers see
+    // the body jump -xlinka
+    private Float3ValueStream? RootScale(User user)
+    {
+        if (!_rootChecked)
+        {
+            _rootChecked = true;
+            _isRoot = Slot.GetComponent<UserRoot>() != null;
+        }
+        if (!_isRoot)
+            return null;
+        if (_rootScale == null || _rootScale.Owner != user)
+            _rootScale = user.GetRootScaleStream();
+        return _rootScale;
+    }
+
+    // on watchers hold owner writes until a sample newer than the write; hold other writes until the owner resends
+    // the owner echoes accepted external writes with its own timestamp - xlinka
+    private bool _driving;
+    private bool _echoPosition;
+    private bool _echoRotation;
+    private bool _echoScale;
+
+    public override void OnAwake()
+    {
+        base.OnAwake();
+        Slot.LocalPosition.OnValueChange += PositionWritten;
+        Slot.LocalRotation.OnValueChange += RotationWritten;
+        Slot.LocalScale.OnValueChange += ScaleWritten;
+    }
+
+    public override void OnDestroy()
+    {
+        if (Slot is { } slot)
+        {
+            slot.LocalPosition.OnValueChange -= PositionWritten;
+            slot.LocalRotation.OnValueChange -= RotationWritten;
+            slot.LocalScale.OnValueChange -= ScaleWritten;
+        }
+        base.OnDestroy();
+    }
+
+    private void PositionWritten(IField<float3> field)
+    {
+        if (!_driving && Written(PositionStream?.Target, Slot.LocalPosition.Value, Slot.LocalPosition.IsSyncDirty))
+            _echoPosition = true;
+    }
+
+    private void RotationWritten(IField<floatQ> field)
+    {
+        if (!_driving && Written(RotationStream?.Target, Slot.LocalRotation.Value, Slot.LocalRotation.IsSyncDirty))
+            _echoRotation = true;
+    }
+
+    private void ScaleWritten(IField<float3> field)
+    {
+        if (!_driving && User is { } user && Written(RootScale(user), Slot.LocalScale.Value, Slot.LocalScale.IsSyncDirty))
+            _echoScale = true;
+    }
+
+    // true on the owner when the write came from anyone else and goes back out as ours
+    private bool Written<T>(ValueStream<T>? stream, T value, bool dirty)
+    {
+        var owner = stream?.Owner;
+        if (stream == null || owner == null)
+            return false;
+        byte author = RefIDConstants.RESERVED_BYTE;
+        double time = 0;
+        bool fromWire = World?.Session?.Sync is { } sync && sync.ApplyingWrite(out author, out time);
+        byte ownerByte = owner.ReferenceID.GetUserByte();
+        if (stream.IsLocal)
+            return fromWire && author != ownerByte;
+        if (fromWire)
+            stream.HoldWritten(value, author == ownerByte && time > 0 ? time : double.NaN);
+        else if (dirty)
+            stream.HoldWritten(value, double.NaN);
+        return false;
+    }
+
     public override void OnUpdate(float delta)
     {
         base.OnUpdate(delta);
@@ -39,12 +120,12 @@ public class TransformStreamDriver : Component
 
         if (currentUser.IsLocal)
         {
-            // Local user: read slot transform, write to streams
+            // local user: slot transform -> streams
             UpdateLocalStreams();
         }
         else
         {
-            // Remote user: read streams, write to slot transform
+            // remote user: streams -> slot transform
             ApplyRemoteStreams();
         }
     }
@@ -54,54 +135,88 @@ public class TransformStreamDriver : Component
         var positionStream = PositionStream?.Target;
         var rotationStream = RotationStream?.Target;
 
-        // Write position to stream
         if (positionStream != null && positionStream.IsLocal)
         {
             var position = Slot.LocalPosition.Value;
             positionStream.Value = position;
         }
 
-        // Write rotation to stream
         if (rotationStream != null && rotationStream.IsLocal)
         {
             var rotation = Slot.LocalRotation.Value;
             rotationStream.Value = rotation;
         }
+
+        if (User is { } user && RootScale(user) is { } scaleStream)
+            scaleStream.Value = Slot.LocalScale.Value;
+
+        // someone else's write, sent again as ours
+        if (_echoPosition)
+        {
+            _echoPosition = false;
+            Slot.LocalPosition.InvalidateSyncElement();
+        }
+        if (_echoRotation)
+        {
+            _echoRotation = false;
+            Slot.LocalRotation.InvalidateSyncElement();
+        }
+        if (_echoScale)
+        {
+            _echoScale = false;
+            Slot.LocalScale.InvalidateSyncElement();
+        }
     }
 
     private void ApplyRemoteStreams()
     {
+        _driving = true;
+        try
+        {
+            ApplyRemoteStreamValues();
+        }
+        finally
+        {
+            _driving = false;
+        }
+    }
+
+    private void ApplyRemoteStreamValues()
+    {
         var positionStream = PositionStream?.Target;
         var rotationStream = RotationStream?.Target;
 
-        // Applying a REMOTE user's authoritative streamed pose to their OWN body/root slots is engine playback of
-        // already-validated replicated data, not a user edit. Without this bypass, the write's actor resolves to
-        // the OBSERVER's own user (it's a non-network local write), who doesn't own the remote user's slots, so on
-        // a client observer GuestRole denies the foreign write and the remote avatar freezes. The host already
-        // validated the stream upstream; bypass the per-actor gate here. -xlinka
+        // remote streamed pose, the writes actor resolves to the observer, GuestRole denies it and the avatar freezes
+        // solid
+        // host validated the stream upstream so bypass the per-actor gate -xlinka
         using var bypass = World?.DataModelPermissions?.EnterSystemBypass();
 
-        // Apply position from stream. Skip ONLY the position this frame if it's non-finite - don't 'return',
-        // which would also skip the rotation apply below and stall the remote avatar's facing on a glitched
-        // position sample. -xlinka
+        // non-finite position, skip ONLY the position, dont return, that skips the rotation below and stalls the
+        // remote avatars facing on one glitched sample, ffs -xlinka
         if (positionStream != null && positionStream.HasValidData)
         {
             var position = positionStream.Value;
-            if (float.IsFinite(position.x) && float.IsFinite(position.y) && float.IsFinite(position.z))
+            // skip while a local write is still waiting to go out like a consented user moving them, the stream would
+            // put the old position back over it and theyd never move -xlinka
+            if (!Slot.LocalPosition.IsSyncDirty && float.IsFinite(position.x) && float.IsFinite(position.y) && float.IsFinite(position.z))
                 Slot.LocalPosition.SetValueSilently(position, change: true);
         }
 
-        // Apply rotation from stream
-        if (rotationStream != null && rotationStream.HasValidData)
+        if (User is { } user && RootScale(user) is { HasValidData: true } scaleStream && !Slot.LocalScale.IsSyncDirty)
+        {
+            var scale = scaleStream.Value;
+            if (scale != Slot.LocalScale.Value && scale.x > 0f && scale.y > 0f && scale.z > 0f)
+                Slot.LocalScale.SetValueSilently(scale, change: true);
+        }
+
+        if (rotationStream != null && rotationStream.HasValidData && !Slot.LocalRotation.IsSyncDirty)
         {
             var rotation = rotationStream.Value;
 
-            // Skip invalid values
             if (!float.IsFinite(rotation.x) || !float.IsFinite(rotation.y) ||
                 !float.IsFinite(rotation.z) || !float.IsFinite(rotation.w))
                 return;
 
-            // Skip zero-length quaternion
             float lengthSq = rotation.x * rotation.x + rotation.y * rotation.y +
                              rotation.z * rotation.z + rotation.w * rotation.w;
             if (lengthSq < 0.0001f)
@@ -111,4 +226,3 @@ public class TransformStreamDriver : Component
         }
     }
 }
-

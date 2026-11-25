@@ -4,14 +4,19 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Lumora.Core.Assets;
+using Lumora.Core.Components.Assets;
+using Lumora.Core.Components.Files;
 using Lumora.Core.Components.Meshes;
+using Lumora.Core.Files;
+using Lumora.Core.Localization;
 using Lumora.Core.Logging;
 using Lumora.Core.Math;
 using Lumora.Core.Physics;
 
 namespace Lumora.Core.Components.Import;
 
-public static class UniversalImporter
+public static partial class UniversalImporter
 {
     public static void Import(AssetClass assetClass, IEnumerable<string> files, World world, float3 position, floatQ rotation, bool silent = false)
     {
@@ -23,12 +28,12 @@ public static class UniversalImporter
         }
         if (list.Count == 0) return;
 
-        // A world that will not take what this would bring in gets none of it: one notice, on this machine
-        // alone since nothing of ours may stand in that world, and the reason in the log. -xlinka
+        // a world that refuses this import gets none of it. one notice, local machine only since nothing of ours may
+        // stand in that world, reason in the log -xlinka
         if (ImportDialog.SpawnRefusal(world) is { } refusal)
         {
             Logger.Warn($"UniversalImporter: {refusal} {list.Count} file(s) not imported; the notice is shown only on this machine.");
-            SpawnUnsupportedDialog(assetClass, list, world, position, rotation, local: true);
+            SpawnRawDialog(assetClass, list, world, position, rotation, local: true);
             return;
         }
 
@@ -51,46 +56,71 @@ public static class UniversalImporter
             case AssetClass.Audio:
                 SpawnAudioDialog(list, world, position, rotation, silent);
                 break;
-            // PointCloud and the rest have no import pipeline yet. PointCloud in particular
-            // can NOT go through the model dialog - its extensions aren't in ModelImporter's
-            // supported set and it throws. Route every unsupported class to an honest notice
-            // dialog (with a raw-file drop) rather than faking success with a labeled
-            // placeholder. As pipelines land (audio/font/text/etc.), give them their own
-            // case above. - xlinka
+            // PointCloud cant use the model dialog, extensions outside ModelImporter's supported set and it throws
             case AssetClass.Shader:
                 SpawnShaderDialog(list, world, position, rotation, silent);
                 break;
             case AssetClass.Package:
                 SpawnPackageDialog(list, world, position, rotation, silent);
                 break;
+            case AssetClass.Text:
+                SpawnTextDialog(list, world, position, rotation, silent);
+                break;
+            case AssetClass.Link:
+                OpenShortcuts(list, world, position, rotation);
+                break;
+            case AssetClass.Font:
+                SpawnFonts(list, world, position, rotation);
+                break;
+            case AssetClass.Object:
+                SpawnObjects(list, world, position, rotation);
+                break;
+            case AssetClass.Volume:
+                SpawnVolumes(list, world, position, rotation);
+                break;
+            // nothing here reads these yet, point clouds, documents, subtitle tracks and motion capture, so they come
+            // in as files people can carry and save back out
             case AssetClass.PointCloud:
             case AssetClass.Unknown:
             case AssetClass.Document:
-            case AssetClass.Font:
             case AssetClass.Subtitle:
             case AssetClass.Animation:
-            case AssetClass.Object:
-            case AssetClass.Text:
-            case AssetClass.Volume:
             case AssetClass.Cubemap:
             case AssetClass.Special:
-                Logger.Warn($"UniversalImporter: {assetClass} import is not supported yet ({list.Count} file(s)).");
-                SpawnUnsupportedDialog(assetClass, list, world, position, rotation);
+                SpawnRawDialog(assetClass, list, world, position, rotation, silent: silent);
                 break;
         }
     }
 
-    // path may be an http(s) link or a stream address rather than a file: a video plays from either,
-    // and AssetHelper.IdentifyClass reads a URL as a URL instead of running Path.GetExtension over it.
+    // pasted text, no file behind it
+    public static void ImportText(string text, World world, float3 position, floatQ rotation)
+    {
+        if (world == null || string.IsNullOrEmpty(text))
+            return;
+        if (ImportDialog.SpawnRefusal(world) is { } refusal)
+        {
+            Logger.Warn($"UniversalImporter: {refusal} Pasted text not imported; the notice is shown only on this machine.");
+            SpawnRawDialog(AssetClass.Text, new List<string>(), world, position, rotation, local: true);
+            return;
+        }
+        var slot = CreateDialogSlot(world, "Text Importer", position, rotation);
+        var dialog = slot.AttachComponent<TextImportDialog>();
+        dialog.TargetWorld = world;
+        dialog.Pasted = text;
+        dialog.SetLocalUserAsImporting();
+    }
+
+    // path can be an http(s) link or a stream address not a file, a video plays from either
+    // and AssetHelper.IdentifyClass reads a URL as a URL instead of running Path.GetExtension on it
     public static void Import(string path, World world, float3 position, floatQ rotation, bool silent = false, bool rawFile = false)
     {
         var cls = rawFile ? AssetClass.Unknown : AssetHelper.IdentifyClass(path);
         Import(cls, new[] { path }, world, position, rotation, silent);
     }
 
-    // Shader confirmation dialog. The .gdshader/other split happens HERE so glsl/hlsl go straight to
-    // the honest unsupported notice and only orb-capable files reach the dialog; silent imports skip
-    // the dialog like every other class. -xlinka
+    // shader confirm dialog. the .gdshader/other split happens HERE so glsl/hlsl go straight to the unsupported
+    // notice and only orb-capable files reach the dialog
+    // silent imports skip the dialog like every other class -xlinka
     private static void SpawnShaderDialog(List<string> files, World world, float3 position, floatQ rotation, bool silent)
     {
         var supported = new List<string>();
@@ -106,7 +136,7 @@ public static class UniversalImporter
         }
 
         if (unsupported.Count > 0)
-            SpawnUnsupportedDialog(AssetClass.Shader, unsupported, world, position, rotation);
+            SpawnRawDialog(AssetClass.Shader, unsupported, world, position, rotation);
         if (supported.Count == 0)
             return;
 
@@ -118,10 +148,6 @@ public static class UniversalImporter
         if (silent) dialog.RunImport();
     }
 
-    // Shader import: each .gdshader becomes a grabbable material orb carrying a ShaderSourceProvider
-    // (local asset URL, so it peer-transfers like any imported texture) + a CustomShaderMaterial whose
-    // uniform params auto-populate from the parsed source. glsl/hlsl identify as Shader too but are not
-    // material shaders here, so they get the honest unsupported notice instead of a broken orb. -xlinka
     public static void SpawnShaderOrbs(List<string> files, World world, float3 position, floatQ rotation)
     {
         var supported = new List<string>();
@@ -137,7 +163,7 @@ public static class UniversalImporter
         if (unsupported.Count > 0)
         {
             Logger.Warn($"UniversalImporter: {unsupported.Count} shader file(s) skipped (only .gdshader imports as a material).");
-            SpawnUnsupportedDialog(AssetClass.Shader, unsupported, world, position, rotation);
+            SpawnRawDialog(AssetClass.Shader, unsupported, world, position, rotation);
         }
 
         int rowSize = (int)System.Math.Max(1, System.Math.Ceiling(System.Math.Sqrt(supported.Count)));
@@ -154,10 +180,6 @@ public static class UniversalImporter
     {
         await WorldContext.ToBackground();
 
-        // Every shader is stored as a .lumshader bundle: the text, the includes it pulls in from
-        // beside it, and a manifest with the sandbox verdict and the uniforms. A bundle handed in
-        // directly is kept as it is. That one file is the record the cloud carries when a world or an
-        // object using the shader is saved. -xlinka
         byte[] bundle;
         string source;
         try
@@ -186,9 +208,9 @@ public static class UniversalImporter
             return;
         }
 
-        // Early verdict for the log; the orb is created either way so the user can open its inspector
-        // and read the full sandbox report. A rejected shader never compiles regardless - the material
-        // gate re-validates on every peer.
+        // early verdict for the log. the orb gets made either way so the user can read the full sandbox report in its
+        // inspector
+        // a rejected shader never compiles anyway, the material gate re-validates on every peer
         var verdict = Lumora.Core.Assets.ShaderSourceValidator.Validate(source);
         if (!verdict.IsValid)
         {
@@ -213,7 +235,7 @@ public static class UniversalImporter
             return;
         }
 
-        // Datamodel writes happen on the world's update thread. Everything below this line is back on it.
+        // datamodel writes happen on the world update thread, everything below is back on it
         await WorldContext.ToWorld();
 
         var slot = world.AddSpawnSlot(world.RootSlot, Path.GetFileNameWithoutExtension(path));
@@ -241,8 +263,7 @@ public static class UniversalImporter
         renderer.Mesh.Target = mesh;
         renderer.Material.Target = material;
 
-        // Open the focused material panel half a meter to the orb's right so tuning can start
-        // immediately, facing the same way the orb spawned.
+        // open the material panel half a metre to the orb's right, same facing, so tuning starts straight away
         MaterialInspectorPanel.Spawn(world, material, position + rotation * new float3(0.5f, 0f, 0f), rotation);
 
         Lumora.Core.Components.InspectorUndo.Record(world,
@@ -250,29 +271,137 @@ public static class UniversalImporter
         Logger.Debug($"UniversalImporter: shader orb '{slot.SlotName.Value}' created ({uri}).");
     }
 
-    // A file nothing here can open, as a thing in the world: its name, a box round the name to point at, and a
-    // grab. Every import lands as something that can be found and picked up.
-    public static void SpawnFileLabel(Slot slot, string name)
+    // WORLD OBJECTS FOR FILES. World thread, the address goes in never a path
+
+    public static Slot SpawnFileCard(World world, Uri url, string name, string kind, long size, float3 position, floatQ rotation)
     {
-        const float size = 0.08f;
-        var label = slot.GetComponent<TextRenderer>() ?? slot.AttachComponent<TextRenderer>();
-        if (label.Font.Target == null)
+        var clean = FileNames.Clean(name);
+        var slot = FileSlot(world, clean, position, rotation);
+        var card = slot.AttachComponent<FileCard>();
+        FillIn(card, world, url, name, kind, size);
+        Lumora.Core.Components.InspectorUndo.Record(world,
+            Lumora.Core.Components.SlotExistenceUndoBatch.Created(world, new[] { slot }, Lumora.Core.Components.UndoLocale.ImportFile));
+        return slot;
+    }
+
+    // whole = size of the file a cut sheet came from, 0 when the sheet holds all of it
+    public static Slot SpawnTextSheet(World world, Uri url, string name, long size, long whole, float3 position, floatQ rotation)
+    {
+        var clean = FileNames.Clean(name);
+        var slot = FileSlot(world, clean, position, rotation);
+        var provider = slot.AttachComponent<TextFileProvider>();
+        provider.URL.Value = url;
+        var sheet = slot.AttachComponent<TextSheet>();
+        sheet.Source.Target = provider;
+        sheet.WholeSize.Value = whole;
+        FillIn(sheet, world, url, name, FileSniff.Text, size);
+        Lumora.Core.Components.InspectorUndo.Record(world,
+            Lumora.Core.Components.SlotExistenceUndoBatch.Created(world, new[] { slot }, Lumora.Core.Components.UndoLocale.ImportFile));
+        return slot;
+    }
+
+    // the address goes in with any user info stripped, the title as the site gave it
+    public static Slot SpawnLinkCard(World world, Uri url, string? title, float3 position, floatQ rotation)
+    {
+        var clean = Lumora.Core.Networking.Web.LinkFetcher.WithoutUserInfo(url);
+        var shown = PageTitle.Tidy(title);
+        var slot = FileSlot(world, shown.Length > 0 ? shown : clean.IdnHost, position, rotation);
+        var card = slot.AttachComponent<LinkCard>();
+        card.URL.Value = clean;
+        card.Title.Value = shown;
+        card.BroughtBy.Value = world.LocalUser?.UserName.Value ?? string.Empty;
+        Lumora.Core.Components.InspectorUndo.Record(world,
+            Lumora.Core.Components.SlotExistenceUndoBatch.Created(world, new[] { slot }, Lumora.Core.Components.UndoLocale.ImportLink));
+        return slot;
+    }
+
+    // a saved link off the disk is the address in it, brought in like a pasted one. one that holds no web address is
+    // just a file
+    private static void OpenShortcuts(List<string> files, World world, float3 position, floatQ rotation)
+    {
+        world.StartTask(async () =>
         {
-            var font = slot.GetComponent<Assets.FontProvider>() ?? slot.AttachComponent<Assets.FontProvider>();
-            font.URL.Value = UI.DashTheme.FontSemibold;
-            font.FallbackURLs.Add(UI.DashTheme.FontRegular);
-            label.Font.Target = font;
-        }
-        label.Text.Value = name;
-        label.Size.Value = size;
-        var collider = slot.GetComponent<BoxCollider>() ?? slot.AttachComponent<BoxCollider>();
-        collider.Size.Value = new float3(MathF.Max(0.1f, name.Length * size * 0.55f), size * 1.4f, 0.01f);
-        var grab = slot.GetComponent<Grabbable>() ?? slot.AttachComponent<Grabbable>();
+            await WorldContext.ToBackground();
+            var links = new List<Uri>();
+            var plain = new List<string>();
+            foreach (var file in files)
+            {
+                var read = await BlockingCall.Run(PathInput.RootOf(file), FileSources.AnswerTimeout, () =>
+                {
+                    using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    if (stream.Length > LinkShortcut.MaxBytes)
+                        return null;
+                    var bytes = new byte[stream.Length];
+                    stream.ReadExactly(bytes);
+                    return LinkShortcut.Read(bytes);
+                });
+                if (read.Answered && read.Error == null && read.Value != null)
+                    links.Add(read.Value);
+                else
+                    plain.Add(file);
+            }
+            await WorldContext.ToWorld();
+            if (world.IsDestroyed)
+                return;
+            int index = 0;
+            int rowSize = (int)System.Math.Max(1, System.Math.Ceiling(System.Math.Sqrt(links.Count + (plain.Count > 0 ? 1 : 0))));
+            foreach (var link in links)
+                LinkImporter.Import(link, world, position + rotation * (GridOffset(ref index, rowSize) * 0.4f), rotation);
+            if (plain.Count > 0)
+                SpawnRawDialog(AssetClass.Unknown, plain, world, position + rotation * (GridOffset(ref index, rowSize) * 0.4f), rotation);
+        });
+    }
+
+    private static Slot FileSlot(World world, string name, float3 position, floatQ rotation)
+    {
+        var slot = world.AddSpawnSlot(world.RootSlot, name);
+        slot.GlobalPosition = position;
+        slot.GlobalRotation = rotation;
+        slot.GlobalScale = float3.One;
+        slot.AttachComponent<ObjectRoot>().ObjectName.Value = name;
+        var grab = slot.AttachComponent<Grabbable>();
         grab.AllowGrab.Value = true;
         grab.Scalable.Value = true;
-        if (slot.GetComponent<ObjectRoot>() == null)
-            slot.AttachComponent<ObjectRoot>();
+        return slot;
     }
+
+    private static void FillIn(CarriedFile file, World world, Uri url, string name, string kind, long size)
+    {
+        file.URL.Value = url;
+        file.FileName.Value = FileNames.Clean(name);
+        file.ContentKind.Value = kind;
+        file.ByteSize.Value = size;
+        file.BroughtBy.Value = world.LocalUser?.UserName.Value ?? string.Empty;
+    }
+
+    // one file into the store and a card into the world. off the main thread for the disk, back on it for the card
+    // null when it landed, else the reason it didnt
+    internal static async System.Threading.Tasks.Task<LocaleText?> BringInRawAsync(string path, World world, float3 position, floatQ rotation)
+    {
+        await WorldContext.ToBackground();
+        var name = FileNames.Clean(Path.GetFileName(path));
+        var look = await BlockingCall.Run(PathInput.RootOf(path), FileSources.AnswerTimeout,
+            () => StoredFiles.ReadHead(path, FileSniff.HeadBytes));
+        if (!look.Answered)
+            return LocaleSilent.WithArgs(name);
+        if (look.Error != null)
+            return LocaleCouldNotRead.WithArgs(name, look.Error.Message);
+        if (look.Value.Size > StoredFiles.MaxFileBytes)
+            return LocaleTooBig.WithArgs(name, FileNames.FormatBytes(look.Value.Size), FileNames.FormatBytes(StoredFiles.MaxFileBytes));
+        var db = Engine.Current?.LocalDB;
+        var uri = db == null ? null : await db.ImportLocalAssetAsync(path, LocalDB.ImportLocation.Copy);
+        if (string.IsNullOrEmpty(uri))
+            return LocaleCouldNotRead.WithArgs(name, Path.GetFileName(path));
+        var kind = FileSniff.Identify(look.Value.Head);
+        long size = look.Value.Size;
+        await WorldContext.ToWorld();
+        SpawnFileCard(world, new Uri(uri), name, kind, size, position, rotation);
+        return null;
+    }
+
+    private static readonly LocaleText LocaleSilent = "Files.Dialog.Silent".AsLocale("{0} didn't answer. It may be on a drive that's offline.");
+    private static readonly LocaleText LocaleCouldNotRead = "Files.Dialog.CouldNotRead".AsLocale("Couldn't read {0}: {1}");
+    private static readonly LocaleText LocaleTooBig = "Files.RawDialog.TooBig".AsLocale("{0} is {1}. Files up to {2} can be brought in.");
 
     public static float3 GridOffset(ref int index, int rowSize)
     {
@@ -281,32 +410,41 @@ public static class UniversalImporter
         return result;
     }
 
-    // Spawn an honest "not supported yet" dialog for an asset class with no pipeline.
-    // It tells the user the format isn't handled and offers a raw-file drop - it never
-    // fabricates a placeholder that pretends the content loaded. - xlinka
-    private static void SpawnUnsupportedDialog(AssetClass assetClass, List<string> files, World world, float3 position, floatQ rotation,
-        bool local = false)
+    private static void SpawnRawDialog(AssetClass assetClass, List<string> files, World world, float3 position, floatQ rotation,
+        bool local = false, bool silent = false)
     {
-        var slot = CreateDialogSlot(world, "Unsupported Importer", position, rotation, local);
-        var dialog = slot.AttachComponent<UnsupportedImportDialog>();
+        var slot = CreateDialogSlot(world, "File Importer", position, rotation, local);
+        var dialog = slot.AttachComponent<RawFileImportDialog>();
         dialog.TargetWorld = world;
-        dialog.ClassName = ClassDisplayName(assetClass);
+        dialog.ClassName = assetClass == AssetClass.Unknown ? null : ClassDisplayName(assetClass);
         dialog.Paths.AddRange(files);
         dialog.SetLocalUserAsImporting();
+        if (silent)
+            dialog.AsRawFile();
     }
 
     private static string ClassDisplayName(AssetClass assetClass) => assetClass switch
     {
-        AssetClass.PointCloud => "Point cloud",
-        AssetClass.Package => "Object package",
-        AssetClass.Unknown => "This file type",
+        AssetClass.PointCloud => "Import.Class.PointCloud".AsLocale("Point cloud").Resolve(),
+        AssetClass.Package => "Import.Class.Package".AsLocale("Object package").Resolve(),
         _ => assetClass.ToString(),
     };
 
+    private static void SpawnTextDialog(List<string> files, World world, float3 position, floatQ rotation, bool silent)
+    {
+        var slot = CreateDialogSlot(world, "Text Importer", position, rotation);
+        var dialog = slot.AttachComponent<TextImportDialog>();
+        dialog.TargetWorld = world;
+        dialog.Paths.AddRange(files);
+        dialog.SetLocalUserAsImporting();
+        dialog.GoStraightIn = silent;
+    }
+
     private static Slot CreateDialogSlot(World world, string name, float3 position, floatQ rotation, bool local = false)
     {
-        // Share the panel and its progress. File paths stay on the importer, and its canvas only
-        // accepts that user's pointers. A spawn-refusal notice can still be shown locally.
+        // panel and progress are shared. file paths stay on the importer and its canvas only takes that users
+        // pointers
+        // a spawn-refusal notice can still show locally
         var slot = local ? world.RootSlot.AddLocalSlot(name) : world.AddSpawnSlot(world.RootSlot, name);
         slot.Persistent.Value = false;
         slot.GlobalPosition = position;
@@ -315,10 +453,7 @@ public static class UniversalImporter
         return slot;
     }
 
-    // A package is read and measured before anything is built, so this dialog opens on a readout of
-    // what would convert rather than on an import button. Deliberately ignores `silent`: there is
-    // nothing safe to do without being asked, because converting a package always drops something
-    // and the user should see what before it happens. -xlinka
+    // ignores `silent`, converting a package always drops something so never convert without the dialog -xlinka
     private static void SpawnPackageDialog(List<string> files, World world, float3 position, floatQ rotation, bool silent)
     {
         int index = 0;
@@ -328,7 +463,7 @@ public static class UniversalImporter
             var offset = GridOffset(ref index, rowSize);
             if (string.Equals(System.IO.Path.GetExtension(file), ".unitypackage", StringComparison.OrdinalIgnoreCase))
             {
-                // Nothing to do silently: which model to bring in, and as what, is the user's choice.
+                // nothing to do silently, which model to bring in and as what is the users call
                 var unitySlot = CreateDialogSlot(world, "Unity Package Importer", position + rotation * offset, rotation);
                 var unity = unitySlot.AttachComponent<UnityPackageImportDialog>();
                 unity.TargetWorld = world;
@@ -378,8 +513,8 @@ public static class UniversalImporter
         }
     }
 
-    // A sound is shown before it comes in: what it becomes (a player or a clip orb), how it plays, and a listen
-    // on this machine first. Formats the decoders cannot read are named there rather than dropped here. -xlinka
+    // a sound is shown before it comes in, player or clip orb, how it plays, a local listen first
+    // formats the decoders cant read get named there not dropped here -xlinka
     private static void SpawnAudioDialog(List<string> files, World world, float3 position, floatQ rotation, bool silent)
     {
         var slot = CreateDialogSlot(world, "Audio Importer", position, rotation);

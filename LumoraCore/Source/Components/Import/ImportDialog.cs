@@ -16,9 +16,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Import;
 
-// An import dialog stands out in the world: everyone sees it open, turn its pages and show how the import
-// went. The machine that made it builds it and runs it, with the files on that machine, and once an importer
-// is named only that user's pointers reach it. -xlinka
 public abstract class ImportDialog : Component
 {
     public const int GridItemsPerRow = 2;
@@ -33,17 +30,12 @@ public abstract class ImportDialog : Component
     public static readonly color ButtonFill = DashTheme.Surface;
     public static readonly color ButtonText = DashTheme.Text;
 
-    // Semibold is the tool-panel default; callers can still override the URL. Each dialog owns
-    // its provider in its own world so font references never cross world boundaries. -xlinka
+    // Semibold is the tool-panel default, callers can override the URL. each dialog owns its provider in its own
+    // world so font refs never cross worlds -xlinka
     public static System.Uri? DefaultFontUrl { get; set; } = DashTheme.FontSemibold;
 
-    // Prefer the configured tool font, then any provider in the dialog's world if explicitly unset.
-    //
-    // The startup URL is null in anything that comes up without the dashboard - a headless run, a world
-    // template that spawns a dialog itself - and text with no font renders NOTHING at all, so the dialog
-    // would be a blank frame with invisible buttons. Borrowing the URL rather than the provider keeps the
-    // per-dialog provider rule intact: no ref points at somebody else's slot, so a dialog outliving the
-    // slot it borrowed from is not a thing. -xlinka
+    // startup URL is null without the dash, headless or template spawn, and text with no font renders fucking NOTHING
+    // borrow the URL not the provider, no ref into another slot so a dialog can outlive its source -xlinka
     public static Uri? ResolveFontUrl(World? world)
     {
         if (DefaultFontUrl != null)
@@ -54,18 +46,15 @@ public abstract class ImportDialog : Component
         return url;
     }
 
-    // Files on the importer's machine. Never synced: nobody else could open them.
     public readonly List<string> Paths = new();
 
-    // World where the result is spawned. The dialog is shared, with importer-only controls. Set by
-    // UniversalImporter before OnStart fires, on the importer's machine only. - xlinka
+    // world the result spawns in. the dialog is shared with importer-only controls. set by UniversalImporter before
+    // OnStart, importers machine only -xlinka
     public World? TargetWorld { get; set; }
 
-    // Who opened the dialog. Synced, so every machine knows whose it is; null on a dialog nobody claimed.
     public readonly SyncRef<User> ImportingUser = new();
 
-    // Whether the dialog was attached on this machine. One that arrived from another machine only shows what
-    // its maker built.
+    // attached on this machine. one that came from another machine only shows what its maker built
     private bool _attachedHere;
     private PanelShell? _panel;
     private WizardForm? _wizard;
@@ -74,11 +63,10 @@ public abstract class ImportDialog : Component
     protected World ResolveTargetWorld() => TargetWorld ?? World;
 
     protected virtual float2 CanvasSize => new float2(460f, 520f);
-    protected virtual string TitleText => "Import";
+    protected virtual LocaleText TitleText => ImportLocale.Title;
 
-    // Target physical height of the panel in world meters. Canvas pixels are
-    // multiplied by PhysicalHeight / CanvasSize.y so the panel sits at a comfortable
-    // arm's-length size regardless of how many rows the wizard needs. - xlinka
+    // panel height in world metres. canvas px are scaled by PhysicalHeight / CanvasSize.y so the panel stays
+    // arm's-length however many rows the wizard needs -xlinka
     protected virtual float PhysicalHeight => 0.5f;
 
     protected bool CanInteract => IsExecutionAllowed && MayUse(ImportingUser, World);
@@ -99,8 +87,7 @@ public abstract class ImportDialog : Component
         _attachedHere = true;
     }
 
-    // Built and run by the machine that made it. One brought back from a save or duplicated here is this
-    // machine's too; the buttons it came with lead nowhere, so it builds afresh over them.
+    // a restored or duplicated dialog builds afresh, inherited buttons lead nowhere
     public override void OnStart()
     {
         base.OnStart();
@@ -114,12 +101,10 @@ public abstract class ImportDialog : Component
 
     public override void OnUserLeft(User user) => TakeDownForLeaver(this, ImportingUser, user);
 
-    // Missing or not-yet-resolved ownership never grants access to local files.
+    // missing or unresolved ownership never grants access to local files
     internal static bool MayUse(SyncRef<User> importer, World? world)
         => importer.Target is { } user && ReferenceEquals(user, world?.LocalUser);
 
-    // The importer gone, its dialog goes too: the files it stood on left with them, and nobody else may press
-    // it. The authority takes it down as engine work, the way a leaver's body goes. -xlinka
     internal static void TakeDownForLeaver(Component dialog, SyncRef<User> importer, User leaver)
     {
         if (dialog.World is not { IsAuthority: true } world || leaver == null || importer.Value.IsNull
@@ -129,46 +114,44 @@ public abstract class ImportDialog : Component
             slot.Destroy();
     }
 
-    // Why nothing may be brought into this world from here, or null when it may. Asked on opening and again
-    // by every action at the moment it would bring something in: the right can be taken away while the
-    // dialog is up, and an import the host refuses would only ever appear on the importer's machine. -xlinka
-    public static string? SpawnRefusal(World? world)
+    // recheck at every action, the right can go while the dialog is up
+    // a host-refused import only appears on the importers machine -xlinka
+    public static string? SpawnRefusal(World? world) => SpawnRefusalLine(world)?.Resolve();
+
+    public static LocaleText? SpawnRefusalLine(World? world)
     {
         if (world == null)
-            return "There is no world to import into.";
+            return ImportLocale.NoWorld;
         if (!world.AllowsItemSpawning
             || world.DataModelPermissions?.AllowsDomain(world.LocalUser, DataModelPermissionDomain.Spawn) == false)
-            return "This world does not let you bring files in.";
+            return ImportLocale.NoSpawning;
         return null;
     }
 
-    // Only the owner's pointers reach a claimed dialog.
     internal static void ClaimCanvas(Slot? inside, SyncRef<User> importer)
     {
         var canvas = inside?.GetComponentInParents<Helio.UI.Canvas>();
         if (canvas != null && importer.Target is { } user)
-        {
             canvas.Exclusive.Target = user;
-            if (inside?.GetComponentInParents<PanelShell>()?.Slot.GetComponent<Grabbable>() is { } grab)
-            {
-                grab.OnlyUsers.Clear();
-                grab.OnlyUsers.Add(user);
-            }
-        }
+    }
+
+    internal static void ReleaseClaim(Slot? inside)
+    {
+        if (inside?.GetComponentInParents<Helio.UI.Canvas>() is { } canvas)
+            canvas.Exclusive.Target = null!;
     }
 
     private void EnsureBuilt(bool copied)
     {
         if (_panel != null) return;
 
-        // Apply canvas->world scale so the panel renders at PhysicalHeight meters
-        // tall regardless of canvas px height. Without this, 1 canvas px = 1 world
-        // unit and the panel fills the view. - xlinka
+        // canvas->world scale so the panel is PhysicalHeight metres tall whatever the canvas px height
+        // without it 1 canvas px = 1 world unit and the panel fills the bloody view -xlinka
         var canvasScale = CanvasSize.y > 0f ? PhysicalHeight / CanvasSize.y : 0.001f;
         Slot.LocalScale.Value = new float3(canvasScale, canvasScale, canvasScale);
 
         _panel = Slot.GetComponent<PanelShell>() ?? Slot.AttachComponent<PanelShell>();
-        _panel.Title.Value = TitleText;
+        _panel.SetTitle(TitleText);
         _panel.Size.Value = CanvasSize;
         if (copied)
         {
@@ -176,9 +159,8 @@ public abstract class ImportDialog : Component
             _panel.ClearContent();
         }
 
-        // Create a per-dialog FontProvider in this dialog's own world (so the
-        // PanelShell.Font.Target ref doesn't cross worlds, which SyncRef rejects
-        // even when one of the worlds is the userspace overlay). - xlinka
+        // per-dialog FontProvider in this dialogs own world cos PanelShell.Font.Target cant cross worlds, SyncRef
+        // rejects it even with the userspace overlay, ffs -xlinka
         var fontUrl = ResolveFontUrl(World);
         if (fontUrl != null)
         {
@@ -199,25 +181,23 @@ public abstract class ImportDialog : Component
         _wizard = wizardHost.AttachComponent<WizardForm>();
         _wizard.CanvasSize.Value = CanvasSize;
         ClaimCanvas(wizardHost, ImportingUser);
-        var refusal = SpawnRefusal(ResolveTargetWorld());
-        _wizard.OpenRoot(WithFont(refusal != null ? ui => BuildRefusal(ui, refusal) : OpenRoot));
+        var refusal = SpawnRefusalLine(ResolveTargetWorld());
+        _wizard.OpenRoot(WithFont(refusal is { } line ? ui => BuildRefusal(ui, line) : OpenRoot));
     }
 
-    // Every action that brings something in asks this first. True when it may not, with the reason on the
-    // dialog and in the log.
     protected bool RefuseSpawn()
     {
-        var refusal = SpawnRefusal(ResolveTargetWorld());
-        if (refusal == null)
+        if (SpawnRefusalLine(ResolveTargetWorld()) is not { } refusal)
             return false;
-        Logger.Warn($"{GetType().Name}: {refusal} {Paths.Count} file(s) not imported.");
+        Logger.Warn($"{GetType().Name}: {LocaleManager.ResolveEnglish(in refusal)} {Paths.Count} file(s) not imported.");
         OpenPage(ui => BuildRefusal(ui, refusal));
         return true;
     }
 
-    private void BuildRefusal(UIBuilder ui, string refusal)
+    private void BuildRefusal(UIBuilder ui, LocaleText refusal)
     {
-        var body = SetupSection(ui, "Can't Import Here", backButton: false);
+        ReleaseClaim(Panel?.ContentSlot);
+        var body = SetupSection(ui, ImportLocale.CantImportHere, backButton: false);
         body.PushStyle().FlexibleHeight(1f);
         var msg = body.Text(refusal, 14f, ButtonText);
         msg.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
@@ -226,15 +206,12 @@ public abstract class ImportDialog : Component
         body.PopStyle();
 
         SetupGrid(body);
-        GridButton(body, "Close", () => Slot.Destroy());
+        GridButton(body, ImportLocale.Close, () => Slot.Destroy());
     }
 
     protected abstract void OpenRoot(UIBuilder ui);
 
-    // Wrap a page-build delegate so the incoming UIBuilder has the dialog's own
-    // FontProvider applied before subclass build code runs. Each dialog
-    // instantiates its own provider in its own world (see EnsureBuilt) to avoid
-    // cross-world AssetRef rejection. - xlinka
+    // each dialog keeps a provider in its own world, see EnsureBuilt, cross-world AssetRef gets rejected -xlinka
     protected Action<UIBuilder> WithFont(Action<UIBuilder> build)
     {
         return ui =>
@@ -245,17 +222,13 @@ public abstract class ImportDialog : Component
         };
     }
 
-    // Open a wizard page with the default font/style applied. Subclasses should
-    // call this instead of `Wizard?.Open(menu)` directly. - xlinka
+    // opens a wizard page with the default font/style. subclasses call this not `Wizard?.Open(menu)` -xlinka
     protected void OpenPage(Action<UIBuilder> build)
     {
         _wizard?.Open(WithFont(build));
     }
 
-    // Page layout: attach VerticalLayout directly to the page slot (matches the
-    // file-browser pattern) so its children inherit the page rect. If we used
-    // ui.VerticalLayout() instead, it'd create a child slot with the default
-    // 100x100 centered RectTransform and squash everything inside it. - xlinka
+    // VerticalLayout on the page slot itself, ui.VerticalLayout() adds a child with the default 100x100 rect, ffs -xlinka
     protected UIBuilder SetupSection(UIBuilder ui, LocaleText title, bool backButton = true)
     {
         var page = ui.Root;
@@ -316,10 +289,7 @@ public abstract class ImportDialog : Component
         bLE.FlexibleHeight.Value = 1f;
         bLE.MinHeight.Value = 200f;
 
-        // Body MUST carry its own layout controller. Without one, a fresh RectTransform is a 100x100
-        // box centred in its parent, so every row a dialog added landed on top of every other row in
-        // the middle of the panel - which is exactly how all of these looked. The page's own
-        // VerticalLayout only arranges the header and this Body slot; it does not reach inside. -xlinka
+        // Body needs a layout controller, the pages VerticalLayout stops here and a fresh rect is a centred 100x100 box -xlinka
         var bodyLayout = body.AttachComponent<VerticalLayout>();
         bodyLayout.Spacing.Value = GridItemSpacing;
         bodyLayout.PaddingTop.Value = 4f;
@@ -333,8 +303,8 @@ public abstract class ImportDialog : Component
         return bodyBuilder;
     }
 
-    // Current is the last label/spacer produced by the builder; Root is the body container. Using
-    // Current here puts the entire grid INSIDE that label's default rect and collapses its buttons.
+    // Current is the builders last label/spacer, Root is the body container. Current here puts the whole grid INSIDE
+    // that labels default rect and collapses its buttons, lovely
     protected void SetupGrid(UIBuilder ui)
     {
         var row = ui.Root.AddSlot("Buttons");
@@ -355,8 +325,6 @@ public abstract class ImportDialog : Component
     private GridLayout? _buttonGrid;
     private int _gridButtonCount;
 
-    // The row has to be tall enough for however many buttons actually get added, which is only known
-    // as they arrive - a fixed height clips the second row the moment a dialog has four buttons.
     private void GrowGridRow()
     {
         if (_gridRowElement == null)
@@ -370,6 +338,28 @@ public abstract class ImportDialog : Component
         _gridRowElement.PreferredHeight.Value = height;
     }
 
+    protected void TextureSizeButton(UIBuilder ui, Sync<int> size, Action<UIBuilder> returnPage)
+    {
+        var shown = size.Value > 0 ? $"{size.Value} px" : "Import.TextureSize.Original".AsLocale("Original").Resolve();
+        ActionButton(ui, LocaleText.Keyed("Import.TextureSize.Current", "Max texture size: {0}", shown), () =>
+        {
+            if (!CanInteract) return;
+            OpenPage(page =>
+            {
+                var body = SetupSection(page, "Import.TextureSize.Title".AsLocale("Texture size"));
+                var hint = body.Text("Import.TextureSize.Hint".AsLocale("Shrink stored source images on import. Keeps aspect ratio and leaves smaller images unchanged."), 16f, DashTheme.Text);
+                hint.WordWrap.Value = true;
+                SetupGrid(body);
+                foreach (int cap in new[] { -1, 256, 512, 1024, 2048, 4096, 8192 })
+                    GridButton(body, cap < 0 ? "Import.TextureSize.Original".AsLocale("Original") : $"{cap} px", () =>
+                    {
+                        size.Value = cap;
+                        OpenPage(returnPage);
+                    }, primary: size.Value == cap);
+            });
+        });
+    }
+
     protected void GridButton(UIBuilder ui, LocaleText label, Action onClick, color? tint = null, bool primary = false)
     {
         _gridButtonCount++;
@@ -378,14 +368,13 @@ public abstract class ImportDialog : Component
         ActionButton(ui, label, () => { if (CanInteract) onClick(); }, tint, primary);
     }
 
-    // Shared by wizard pages, advanced settings, and folder import actions.
     internal static Button ActionButton(UIBuilder ui, LocaleText label, Action onClick, color? tint = null, bool primary = false)
         => ActionButton(ui, label, onClick, out _, tint, primary);
 
     internal static Button ActionButton(UIBuilder ui, LocaleText label, Action onClick, out ColorDriver driver,
         color? tint = null, bool primary = false)
     {
-        var slot = ui.Next(label.Fallback ?? string.Empty);
+        var slot = ui.Next(label.Args == null ? label.Fallback ?? string.Empty : LocaleManager.ResolveEnglish(in label));
         var le = slot.GetComponent<LayoutElement>() ?? slot.AttachComponent<LayoutElement>();
         le.UseZeroMetrics.Value = true;
         le.MinHeight.Value = ButtonHeight;
@@ -421,7 +410,7 @@ public abstract class ImportDialog : Component
         return driver;
     }
 
-    // The scrolling content owns its layout. The caller keeps its body builder for fixed actions.
+    // the scrolling content owns its layout, the caller keeps its body builder for fixed actions
     internal static UIBuilder ScrollContent(UIBuilder ui)
     {
         ui.PushStyle().MinHeight(0f).PreferredHeight(0f).FlexibleHeight(1f);
@@ -438,15 +427,12 @@ public abstract class ImportDialog : Component
         return new UIBuilder(content.Slot).SetStyle(ui.Style);
     }
 
-    // Honest "not supported yet" page: shows a message + a Close button that just
-    // tears down the dialog. No content is spawned - we don't fake success for a
-    // pipeline that doesn't exist. Call from a dialog whose format Lumora can't
-    // import yet. - xlinka
-    protected void ShowUnsupported(string message)
+    protected void ShowUnsupported(LocaleText message)
     {
+        ReleaseClaim(Panel?.ContentSlot);
         OpenPage(ui =>
         {
-            var body = SetupSection(ui, "Not Supported Yet", backButton: false);
+            var body = SetupSection(ui, ImportLocale.NotSupported, backButton: false);
             body.PushStyle().FlexibleHeight(1f);
             var msg = body.Text(message, 14f, ButtonText);
             msg.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
@@ -455,7 +441,7 @@ public abstract class ImportDialog : Component
             body.PopStyle();
 
             SetupGrid(body);
-            GridButton(body, "Close", () => Slot.Destroy());
+            GridButton(body, ImportLocale.Close, () => Slot.Destroy());
         });
     }
 
@@ -476,7 +462,7 @@ public abstract class ImportDialog : Component
 
         var b = new UIBuilder(slot);
         if (_fontProvider != null) b.Font(_fontProvider);
-        var t = b.Text("Back", DashTheme.FontBody, ButtonText);
+        var t = b.Text(ImportLocale.Back, DashTheme.FontBody, ButtonText);
         t.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
         t.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         FillRect(t.RectTransform!);
@@ -494,37 +480,55 @@ public abstract class ImportDialog : Component
         rect.OffsetMax.Value = new float2(-right, -top);
     }
 
-    // raw-file fallback: route through registered handler if one is plugged in,
-    // otherwise spawn a labeled grabbable as a visible placeholder. - xlinka
+    private static readonly LocaleText BringingRaw = "Files.Dialog.Bringing".AsLocale("Bringing it in…");
+    private static readonly LocaleText RawProblemTitle = "Files.Dialog.ProblemTitle".AsLocale("Can't bring that in");
+    private static readonly LocaleText RawClose = "Files.Dialog.Close".AsLocale("Close");
+
+    // set once the files are on their way as cards, a dialog still reading them mustnt reopen a convert page
+    protected bool TakingRaw { get; private set; }
+
+    // each file becomes a card with its bytes in the asset store. window stays up while a big one copies and the
+    // world stays live
+    // closing it stops what hasnt started
     public void AsRawFile()
     {
-        if (!CanInteract || RefuseSpawn()) return;
-        int count = Paths.Count;
-        int rowSize = (int)MathF.Max(1f, MathF.Ceiling(MathF.Sqrt(count)));
-        int index = 0;
+        if (TakingRaw || !CanInteract || RefuseSpawn()) return;
+        TakingRaw = true;
+        var files = new List<string>(Paths);
+        int rowSize = (int)MathF.Max(1f, MathF.Ceiling(MathF.Sqrt(files.Count)));
         var basePos = Slot.GlobalPosition;
         var baseRot = Slot.GlobalRotation;
-        float scale = 1f;
-
         var target = ResolveTargetWorld();
-        foreach (var file in Paths)
-        {
-            var name = Path.GetFileName(file);
-            var s = target.AddSpawnSlot(target.RootSlot, string.IsNullOrEmpty(name) ? file : name);
-            var offset = UniversalImporter.GridOffset(ref index, rowSize) * scale;
-            s.GlobalPosition = basePos + baseRot * offset;
-            s.GlobalRotation = baseRot;
-            s.GlobalScale = new float3(scale, scale, scale);
 
-            var handler = ImportHandlers.Raw;
-            if (handler != null)
+        OpenPage(ui => SetupSection(ui, BringingRaw, backButton: false));
+        StartTask(async () =>
+        {
+            int index = 0;
+            LocaleText? problem = null;
+            foreach (var file in files)
             {
-                var pathCaptured = file;
-                _ = handler.ImportAsync(s, pathCaptured);
+                var offset = UniversalImporter.GridOffset(ref index, rowSize) * 0.4f;
+                problem = await UniversalImporter.BringInRawAsync(file, target, basePos + baseRot * offset, baseRot) ?? problem;
             }
-            else
-                UniversalImporter.SpawnFileLabel(s, string.IsNullOrEmpty(name) ? file : name);
-        }
-        Slot.Destroy();
+            await WorldContext.ToWorld();
+            if (problem is not { } shown)
+            {
+                Slot.Destroy();
+                return;
+            }
+            ReleaseClaim(Panel?.ContentSlot);
+            OpenPage(ui =>
+            {
+                var body = SetupSection(ui, RawProblemTitle, backButton: false);
+                body.PushStyle().FlexibleHeight(1f);
+                var msg = body.Text(shown, 14f, ButtonText);
+                msg.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
+                msg.VerticalAlignment.Value = TextVerticalAlignment.Middle;
+                msg.WordWrap.Value = true;
+                body.PopStyle();
+                SetupGrid(body);
+                ActionButton(body, RawClose, () => Slot.Destroy());
+            });
+        });
     }
 }

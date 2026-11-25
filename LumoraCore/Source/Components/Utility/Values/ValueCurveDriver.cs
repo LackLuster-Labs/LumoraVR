@@ -6,16 +6,6 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Utility;
 
-// Holds every target at the value a curve gives for where Input sits. Stops are points along Input's range
-// with the value there; between two the value blends (rotations turn the short way), and a type that does
-// not blend holds the stop at or before. Past either end it holds that end's stop.
-//
-// The curve is how a turned value moves things that are not themselves turned: one dial on an avatar moves
-// a dozen fields, each along its own path, a size, a rotation, an object coming on halfway. Every peer reads
-// the same replicated Input, so the result stays local, as with a switch driver.
-//
-// A field takes one driver, so a second dial moving the same field hands its share in through Offsets:
-// each is added on top of the curve's value, or for a rotation turned on after it. -xlinka
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
@@ -54,7 +44,7 @@ public class ValueCurveDriver<T> : Component
         return drive;
     }
 
-    // The type's default with no stops.
+    // type default with no stops
     public T Sample(float at)
     {
         GradientStop<T>? before = null;

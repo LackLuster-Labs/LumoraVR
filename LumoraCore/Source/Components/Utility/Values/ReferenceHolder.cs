@@ -5,7 +5,6 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Utility;
 
-// A bare synchronized reference with nothing attached to it. See ValueHolder.
 [ComponentCategory("Utility/Values")]
 [ComponentGenericTypes(GenericTypeGroup.WorldElements, typeof(Component))]
 public class ReferenceHolder<T> : Component where T : class, IWorldElement

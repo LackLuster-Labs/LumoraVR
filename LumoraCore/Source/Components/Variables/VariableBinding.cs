@@ -6,15 +6,6 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Components.Variables;
 
-// One participant's half of the link to a scope: which scope it resolved to, which identity it
-// registered under, and the last value it saw.
-//
-// The expensive half of binding is finding the scope, so it only happens when something could have
-// changed the answer: the path was edited, a scope above was renamed or destroyed, or the slot
-// chain above moved. The last of those is why this watches ParentChanged on EVERY slot from the
-// owner up to the root instead of just its own - reparenting a grandparent silently re-homes
-// everything below it, and a variable that missed that keeps feeding a scope it no longer sits
-// inside. -xlinka
 public sealed class VariableBinding<T> : IDisposable
 {
     private readonly List<Slot> _watched = new();
@@ -43,7 +34,7 @@ public sealed class VariableBinding<T> : IDisposable
         WatchAncestors();
     }
 
-    // A reference whose target has since been destroyed reads back as nothing.
+    // a ref to a destroyed target reads back as null
     public T LastValue
     {
         get
@@ -55,15 +46,13 @@ public sealed class VariableBinding<T> : IDisposable
         set => _lastValue = value;
     }
 
-    // Drivers key their default fallback off this.
     public bool HasVariable => (_manager?.ReadableCount ?? 0) > 0;
 
     public VariableScope? Scope => _scope;
 
-    // The identity this participant is registered under, if any.
     public VariableManager<T>? Manager => _manager;
 
-    // Null when the path carried no prefix.
+    // null when the path had no scope prefix
     public string? BoundScopeName => _scopeName;
 
     public string? BoundVariableName => _variableName;
@@ -76,10 +65,6 @@ public sealed class VariableBinding<T> : IDisposable
         _markDirty();
     }
 
-    // Bring the registration in line with path (raw "Scope/Name" from the component). Returns true
-    // when the registration actually moved, which is the signal a driver needs to re-push its
-    // target. hasLocalValue is whether this participant supplies a value of its own that should be
-    // pushed into the identity when it differs from what was last seen.
     public bool Refresh(string? path, bool hasLocalValue)
     {
         if (_root == null || _root.IsDestroyed || _owner == null || _owner.IsDestroyed)
@@ -94,8 +79,6 @@ public sealed class VariableBinding<T> : IDisposable
             _scopeDirty = true;
         }
 
-        // A manager the scope has torn down is not a valid registration any more, whatever the name
-        // still says.
         if (_manager is { IsDisposed: true })
         {
             _manager = null;
@@ -122,8 +105,8 @@ public sealed class VariableBinding<T> : IDisposable
             rebound = true;
         }
 
-        // Our own value moved while we were bound: publish it. The LastValue guard is what stops the
-        // broadcast we just received from being echoed straight back into the manager.
+        // local value changed while bound, publish it. the LastValue guard stops a just-received broadcast echoing
+        // back into the manager
         if (_manager != null && hasLocalValue)
         {
             var local = _readLocal();
@@ -134,8 +117,7 @@ public sealed class VariableBinding<T> : IDisposable
         return rebound;
     }
 
-    // Keep watching the hierarchy, so a disabled participant can come back without rebuilding its
-    // subscriptions.
+    // keeps watching the hierarchy so a disabled participant comes back without rebuilding subscriptions
     public void Unbind()
     {
         if (_manager != null && _owner != null)
@@ -153,9 +135,8 @@ public sealed class VariableBinding<T> : IDisposable
         _owner = null;
     }
 
-    // Rebuilt whole rather than patched: after a reparent the chain above the moved slot is entirely
-    // different, and working out which ancestors survived costs more than re-walking a handful of
-    // parents.
+    // rebuilt whole, after a reparent the chain above is all different and working out survivors costs more than
+    // re-walking a few parents
     private void WatchAncestors()
     {
         UnwatchAncestors();

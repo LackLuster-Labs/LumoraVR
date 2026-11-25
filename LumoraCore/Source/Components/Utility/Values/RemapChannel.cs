@@ -5,7 +5,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// What one output channel of a remap reads.
 public enum RemapChannel
 {
     X,

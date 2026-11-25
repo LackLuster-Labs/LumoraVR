@@ -7,35 +7,24 @@ using Lumora.Core.Physics;
 
 namespace Lumora.Core.Components;
 
-// Carries whoever stands in this slot's colliders along with a space: a lift, a turning stage, a cart. The
-// moment the person at this machine starts touching one, the user root is hung from the space, so every move,
-// turn, tilt and scale of it carries them, and every other machine sees them fixed to it, since the root streams
-// its pose in the space it hangs from. When they stop touching, the root goes back to what it hung from before.
-// Carriers stack: off the cart and back onto the stage, off the stage and back onto the floor.
-//
-// Each machine moves only its own user, the way a person moves themselves. Touching is the person's upright body,
-// feet to head on the root's own floor, against the colliders on this slot: triggers only unless TriggersOnly is off,
-// and a solid collider counts from a couple of centimetres away, so standing on it does. Standing on the ground,
-// the way up and the person's own body are looked at only as they step in. -xlinka
+// each machine hangs only its own user root from the space. root streams its pose there, other peers follow
+// on exit the root returns to its prior parent, so carriers stack
+// ground, up and body sampled only on entry -xlinka
 [ComponentCategory("Users/Locomotion")]
 public sealed class UserCarrier : Component
 {
     public readonly Sync<bool> TriggersOnly;
 
-    // Back to what the root hung from when they stop touching. Off, they stay carried until something else
-    // moves them.
     public readonly Sync<bool> ReturnOnLeave;
 
-    // Only someone standing on something is taken in.
     public readonly Sync<bool> MustBeOnGround;
 
-    // Only a body whose down is near one of these is taken in; an empty list takes anyone.
     public readonly SyncList<CarryAlignment> Alignments;
 
-    // A carrier on a user's own body leaves that user alone.
+    // a carrier on a user's own body ignores that user
     public readonly Sync<bool> IgnoreOwnUser;
 
-    // What riders hang from. Empty is this slot.
+    // riders hang from this, empty = this slot
     public readonly SyncRef<Slot> CarrySpace;
 
     private const float Skin = 0.02f;
@@ -138,7 +127,7 @@ public sealed class UserCarrier : Component
             Hang(rootSlot, World!.RootSlot);
     }
 
-    // A space going away takes its children with it, so whoever hangs from it is let down first.
+    // destroying a space takes its children, so unhang users first
     private void OnSpaceDestroying(Slot space)
     {
         Unwatch();
@@ -168,15 +157,13 @@ public sealed class UserCarrier : Component
         _watched = null;
     }
 
-    // The person's own root, moved by the person's own machine: engine movement of the body, like a step.
     private void Hang(Slot rootSlot, Slot parent)
     {
         using (World?.DataModelPermissions?.EnterSystemBypass())
             rootSlot.SetParent(parent, preserveGlobalTransform: true);
     }
 
-    // The body is upright on the root's floor under the head, from the floor to the head, as wide as the
-    // character collider on the root.
+    // body is taken as upright under the head on the root's floor, floor to head, as wide as the root's character collider
     private bool Touching(UserRoot root)
     {
         var rootSlot = root.Slot;
@@ -223,7 +210,7 @@ public sealed class UserCarrier : Component
         => collider is { IsDestroyed: false } && collider.Enabled.Value
            && (TriggersOnly.Value ? collider.Type.Value == ColliderType.Trigger : collider.Type.Value != ColliderType.NoCollision);
 
-    // Whether a segment comes within reach of the collider's shape, worked out in the slot's own frame.
+    // segment within reach of the collider shape, done in the slot's frame
     private static bool Reaches(Collider collider, in float3 a, in float3 b, float reach)
     {
         var slot = collider.Slot;
@@ -308,7 +295,7 @@ public sealed class UserCarrier : Component
         }
     }
 
-    // Every shape here is convex, so the distance to it along a segment has one least value.
+    // all shapes here are convex, so distance along the segment has a single minimum
     private static float Closest(in float3 a, in float3 b, in Shape shape)
     {
         var ab = b - a;

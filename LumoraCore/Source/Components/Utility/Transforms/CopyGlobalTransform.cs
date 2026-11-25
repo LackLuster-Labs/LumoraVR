@@ -5,13 +5,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Holds this slot on another slot's global transform, channel by channel.
-//
-// This is a DRIVER: the pose lands through FieldDrive members on this slot's own transform fields, so
-// the fields read as driven, are excluded from value sync, and let go the moment the component does.
-// SlotMirror is the other shape - a follower that writes a REMOTE slot's fields by hand every frame -
-// and the two are not interchangeable: a follower can push a slot it does not own, a driver can only
-// hold its own, and only the driver's target is protected from a second writer. -xlinka
 [ComponentCategory("Utility/Transforms")]
 public class CopyGlobalTransform : Component
 {
@@ -23,7 +16,7 @@ public class CopyGlobalTransform : Component
 
     public readonly Sync<bool> CopyScale;
 
-    // Average the copied scale across the axes, for a source whose parents squash it unevenly.
+    // average the copied scale across axes, for a source squashed unevenly by its parents
     public readonly Sync<bool> UniformScale;
 
     protected readonly FieldDrive<float3> _position;
@@ -56,9 +49,8 @@ public class CopyGlobalTransform : Component
         ApplyChannels();
     }
 
-    // The channel switches own the LINK, not just the write. A drive that holds a field it never writes
-    // still reads as driven everywhere - tinted in the inspector, refused to value sync, and blocking
-    // any other driver - which is a worse lie than an off switch. -xlinka
+    // channel switches control the LINK not just the write, a drive holding a field it never writes still reads as
+    // driven everywhere, inspector tint, value sync refused, other drivers blocked, the lot -xlinka
     private void ApplyChannels()
     {
         var slot = Slot;
@@ -69,8 +61,6 @@ public class CopyGlobalTransform : Component
         SetChannel(_scale, CopyScale.Value, slot.LocalScale);
     }
 
-    // Every switch off and every link let go now, for a copier that has to stop holding its slot but may not be
-    // removed by whoever stops it. Nothing links the channels again until someone turns one back on.
     internal void LetGo()
     {
         CopyPosition.Value = false;

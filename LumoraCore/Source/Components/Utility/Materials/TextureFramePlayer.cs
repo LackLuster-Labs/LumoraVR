@@ -6,21 +6,15 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Plays an animated picture (a FrameSheet: an imported GIF or animated WebP) on a material by driving its UV scale
-// and offset onto one frame at a time, the way UVAtlasAnimator plays a hand-made sheet.
-//
-// The grid and the frame times come from the texture each machine loaded, never from synced fields: a machine with
-// a lower size cap holds the same frames smaller, so only the picture itself knows its layout. The time is the
-// session clock, so every peer shows the same frame at the same moment and a late joiner lands mid-loop where
-// everyone else is; World.Time starts at zero on each machine and could not give that. The drives are local, each
-// peer working its own out, so nothing goes over the network while it plays. -xlinka
+// grid and frame times come from the loaded texture not synced fields, a lower size cap holds smaller frames
+// session clock not World.Time which is zero at each machines start, so a late joiner lands mid-loop. drives are local -xlinka
 [ComponentCategory("Utility/Materials")]
 [DefaultUpdateOrder(-100)]
 public class TextureFramePlayer : Component
 {
     public readonly AssetRef<TextureAsset> Texture;
 
-    // 1 plays at the file's own speed, 2 twice as fast; 0 holds the first frame.
+    // 1 = file speed, 2 = twice as fast, 0 holds the first frame
     public readonly Sync<float> Speed;
 
     public readonly FieldDrive<float2> Scale;
@@ -40,7 +34,6 @@ public class TextureFramePlayer : Component
         Offset = new FieldDrive<float2>(this) { LocalValueOnly = true };
     }
 
-    // The frame this machine shows now.
     public int CurrentFrame
     {
         get
@@ -78,7 +71,7 @@ public class TextureFramePlayer : Component
             return;
         }
 
-        // Half a texel in from every edge of the cell, so filtering never reaches into the frame beside it.
+        // half a texel in from each cell edge so filtering never bleeds into the next frame
         var cell = asset.AnimationFrameRect(frame);
         float insetU = 0.5f / asset.Width;
         float insetV = 0.5f / asset.Height;

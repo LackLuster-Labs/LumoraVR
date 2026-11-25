@@ -5,11 +5,11 @@ using System.IO;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Sync;
 using Lumora.Core.Persistence;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Utility;
 
-// One source of a TransformConstraint: the slot, how much it counts, and (for a parent constraint) where
-// the constrained slot sits relative to it, in that slot's own space. -xlinka
+// source slot, weight, and for a parent constraint the constrained slot's offset from it, in that slot's own space -xlinka
 public sealed class ConstraintSource : SyncElement
 {
     public override SyncMemberType MemberType => SyncMemberType.Object;
@@ -18,6 +18,7 @@ public sealed class ConstraintSource : SyncElement
 
     public readonly Sync<float> Weight = new(1f);
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> PositionOffset = new(float3.Zero);
 
     public readonly Sync<floatQ> RotationOffset = new(floatQ.Identity);

@@ -6,15 +6,9 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components.Variables;
 
-// Shared lifecycle for everything that takes part in a named variable: the path member, the scope
-// binding, and the rules for when the binding is rebuilt.
-//
-// Registration is driven entirely by events. It happens on start, on enable, whenever a member of
-// the component changes, whenever a scope above is renamed or destroyed, and whenever the slot
-// chain above moves. Nothing here runs per frame, and nothing polls for a scope. -xlinka
 public abstract class VariableBase<T> : Component, IVariableParticipant<T>, ICustomInspectorUI
 {
-    // "Scope/Name", or just "Name" to bind to the nearest scope that accepts it. Empty binds nothing.
+    // "Scope/Name", or "Name" for the nearest scope that accepts it. empty binds nothing
     public readonly Sync<string> VariableName;
 
     protected VariableBinding<T>? binding;
@@ -24,18 +18,17 @@ public abstract class VariableBase<T> : Component, IVariableParticipant<T>, ICus
         VariableName = new Sync<string>(this, "");
     }
 
-    // Drivers are write-only: they consume the value and never supply one.
     public abstract bool IsWriteOnly { get; }
 
-    // Whether this participant replaces an existing value when it binds, rather than adopting it.
+    // true replaces an existing value on bind, false adopts it
     public abstract bool OverridesOnBind { get; }
 
     public virtual bool AcceptsWrites => !IsWriteOnly;
 
-    // False for drivers and for field bindings with no target yet.
+    // false for drivers and field bindings with no target yet
     protected abstract bool HasLocalValue { get; }
 
-    // The setter is what the manager's broadcast lands in.
+    // the manager's broadcast lands in the setter
     protected abstract T LocalValue { get; set; }
 
     string? IVariableParticipant.VariablePath => VariableName.Value;
@@ -51,7 +44,6 @@ public abstract class VariableBase<T> : Component, IVariableParticipant<T>, ICus
         }
     }
 
-    // For tooling and for subclasses that report it.
     public VariableScope? BoundScope => binding?.Scope;
 
     public bool HasVariable => binding?.HasVariable ?? false;
@@ -97,7 +89,6 @@ public abstract class VariableBase<T> : Component, IVariableParticipant<T>, ICus
     {
         base.Load(node, control);
 
-        // Binds after scopes have settled their names and before resets fire. See VariableLoadOrder.
         control.OnLoaded(() => RefreshBinding(), VariableLoadOrder.Binding);
     }
 
@@ -115,8 +106,7 @@ public abstract class VariableBase<T> : Component, IVariableParticipant<T>, ICus
         if (binding == null)
             return false;
 
-        // A disabled variable leaves the scope entirely rather than sitting in it as a silent
-        // participant, so disabling one really does take its value out of the identity.
+        // disabled = unbind fully, so disabling one takes its value out of the identity
         if (IsDestroyed || !Enabled.Value)
         {
             binding.Unbind();
@@ -129,27 +119,27 @@ public abstract class VariableBase<T> : Component, IVariableParticipant<T>, ICus
     public virtual void BuildInspectorBody(UIBuilder ui)
     {
         string path = VariableName.Value ?? "";
-        InspectorStats.AddRow(ui, "Path", string.IsNullOrWhiteSpace(path) ? "<unbound>" : path);
+        InspectorStats.AddRow(ui, VariablesLocale.Path, string.IsNullOrWhiteSpace(path) ? VariablesLocale.Unbound : path);
 
         Variables.ParsePath(path, out var parsedScope, out var parsedName);
         if (!string.IsNullOrWhiteSpace(path) && parsedName == null)
-            InspectorStats.AddRow(ui, "Path", "REJECTED (illegal characters)");
+            InspectorStats.AddRow(ui, VariablesLocale.Path, VariablesLocale.Rejected);
         else if (path.Contains('/') && parsedScope == null)
-            InspectorStats.AddRow(ui, "Scope name", "REJECTED (illegal characters)");
+            InspectorStats.AddRow(ui, VariablesLocale.ScopeName, VariablesLocale.Rejected);
 
         var scope = binding?.Scope;
-        InspectorStats.AddRow(ui, "Scope", scope == null
-            ? "none found"
-            : string.IsNullOrEmpty(scope.ActiveName) ? "<unnamed>" : scope.ActiveName!);
+        InspectorStats.AddRow(ui, VariablesLocale.Scope, scope == null
+            ? VariablesLocale.NoneFound
+            : string.IsNullOrEmpty(scope.ActiveName) ? VariablesLocale.Unnamed : scope.ActiveName!);
 
-        InspectorStats.AddRow(ui, "Identity", $"{typeof(T).Name} \"{binding?.BoundVariableName ?? ""}\"");
-        InspectorStats.AddRow(ui, "Role", IsWriteOnly ? "driver (write only)" : "provides value");
+        InspectorStats.AddRow(ui, VariablesLocale.Identity, $"{typeof(T).Name} \"{binding?.BoundVariableName ?? ""}\"");
+        InspectorStats.AddRow(ui, VariablesLocale.Role, IsWriteOnly ? VariablesLocale.WriteOnly : VariablesLocale.Provides);
 
         var manager = binding?.Manager;
-        InspectorStats.AddRow(ui, "Participants", manager == null
-            ? "not registered"
-            : $"{manager.ReadableCount} readable / {manager.ParticipantCount} total");
-        InspectorStats.AddRow(ui, "Current value", manager == null ? "-" : manager.ValueToString());
+        InspectorStats.AddRow(ui, VariablesLocale.Participants, manager == null
+            ? VariablesLocale.NotRegistered
+            : VariablesLocale.ReadableOf(manager.ReadableCount, manager.ParticipantCount));
+        InspectorStats.AddRow(ui, VariablesLocale.CurrentValue, manager == null ? "-" : manager.ValueToString());
 
         BuildExtraInspectorRows(ui);
     }

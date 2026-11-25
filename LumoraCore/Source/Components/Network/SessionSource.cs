@@ -3,8 +3,6 @@
 
 namespace Lumora.Core.Components.Network;
 
-// lets a user tell a machine on their own network from one on the internet, and lets join failures
-// land where they belong
 public enum SessionSource
 {
     // or hosted by us

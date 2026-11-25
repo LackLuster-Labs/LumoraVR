@@ -7,17 +7,10 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components.Variables;
 
-// Path parsing, name validation, scope lookup, and the read/write/create front door for named
-// variables. Everything a caller needs to touch a variable without knowing which component holds
-// it lives here.
 public static class Variables
 {
-    // Empty is valid and means "bind nothing", so a freshly attached component with a blank name is
-    // not an error, it is simply inert.
-    //
-    // The character set is deliberately narrow. '/' would collide with the scope separator, and the
-    // rest of punctuation is reserved so a future path syntax has room without invalidating names
-    // people already saved. -xlinka
+    // empty is valid and binds nothing so a freshly attached component is inert
+    // narrow charset, '/' separates scopes and other punctuation is reserved so future path syntax cant break saved names -xlinka
     public static bool IsValidName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name))
@@ -33,8 +26,7 @@ public static class Variables
         return true;
     }
 
-    // Null for a name that is not spellable, so an illegal name binds nothing rather than binding
-    // something the author did not type.
+    // null for an illegal name so it binds nothing, never something the author didn't type
     public static string? ProcessName(string? name)
     {
         if (!IsValidName(name))
@@ -42,8 +34,6 @@ public static class Variables
         return name?.Trim();
     }
 
-    // Split "Scope/Name" into its halves. Without a '/' the whole path is the variable name and the
-    // scope is left unnamed, which means "nearest scope that accepts unnamed binding".
     public static void ParsePath(string? path, out string? scopeName, out string? variableName)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -65,11 +55,6 @@ public static class Variables
         variableName = ProcessName(path.Substring(separator + 1));
     }
 
-    // Resolve the scope a path binds to: the nearest ancestor (this slot included) that matches.
-    //
-    // Named lookup matches the scope's name exactly. Unnamed lookup skips scopes marked
-    // DirectBindingOnly, which is the whole point of that flag: an avatar can carry a scope full of
-    // rig knobs without every stray variable dropped into the avatar accidentally landing in it.
     public static VariableScope? FindScope(this Slot? slot, string? scopeName)
     {
         if (slot == null || slot.IsDestroyed)
@@ -90,7 +75,7 @@ public static class Variables
         return null;
     }
 
-    // False when nothing readable is bound.
+    // false when nothing readable is bound
     public static bool ReadVariable<T>(this Slot? slot, string? path, out T value)
     {
         ParsePath(path, out var scopeName, out var variableName);
@@ -123,9 +108,6 @@ public static class Variables
         return scope.TryWrite(variableName, value);
     }
 
-    // Attach a variable of the right shape for T and give it a starting value. Values go to a
-    // ValueVariable<T>, world elements to a ReferenceVariable<T>. False when T is neither, which is
-    // the honest answer for a type that could not be saved or replicated anyway.
     public static bool CreateVariable<T>(this Slot slot, string name, T value, bool persistent = true)
     {
         if (slot == null)
@@ -143,8 +125,7 @@ public static class Variables
 
         if (typeof(IWorldElement).IsAssignableFrom(typeof(T)))
         {
-            // T is only known to be a world element at runtime, so the constrained generic has to be
-            // reached reflectively.
+            // T is only known to be a world element at runtime, so the constrained generic goes through reflection
             var method = typeof(Variables)
                 .GetMethod(nameof(CreateReferenceVariable), BindingFlags.Static | BindingFlags.Public)!
                 .MakeGenericMethod(typeof(T));
@@ -169,9 +150,14 @@ public static class Variables
         return variable;
     }
 
-    // Persistence is the binding constraint: a variable whose value cannot be written to a data tree
-    // would attach happily and then throw on the first save, so the guard is the save coder itself
-    // rather than a hand-kept list that would drift away from it. -xlinka
+    // a drive that takes writes through its hook, a per-user value on SetsOwn or SetsDefault, still lands them. only a
+    // drive that would put its own value straight back refuses -xlinka
+    internal static bool TakesWrites(ILinkable member)
+        => member is Networking.Sync.SyncElement element ? !element.IsHeldAgainstWrites : !member.IsDriven;
+
+    // the save coder is the guard, a type that cant be written to a data tree attaches fine then blows up on the
+    // first save
+    // a hand kept list would just drift from it -xlinka
     public static bool IsSupportedValueType(Type type)
         => type != null && DataTreeCoder.IsSupported(type);
 }

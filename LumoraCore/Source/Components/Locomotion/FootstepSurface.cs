@@ -3,13 +3,6 @@
 
 namespace Lumora.Core.Components;
 
-// Says what this slot's colliders sound like to walk on. A foot that comes down on one of them plays a
-// step from the first set in Sounds that is there and switched on; the list holds one per surface of a
-// multi-material floor so they can be filled or driven separately, and the first one stands for all of
-// them, since a ground probe says which collider it hit and not which triangle.
-//
-// Costs nothing until a foot lands: it is looked up on the collider a step's probe hits, nothing here runs
-// per frame, and a world with no FootstepSoundSet in it never probes at all. See FootstepPlayback. -xlinka
 [ComponentCategory("Users/Locomotion/Tagging")]
 public sealed class FootstepSurface : Component
 {

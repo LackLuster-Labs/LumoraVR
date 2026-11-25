@@ -5,9 +5,6 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Core.Components;
 
-// Every undo step description in one place so the keys and the English behind them cannot drift
-// apart across the dozen files that record steps. Args-taking entries are methods; the rest are
-// static readonly values built once.
 public static class UndoLocale
 {
     public static readonly LocaleText Undo = LocaleText.Keyed("Undo.Action.Undo", "Undo");
@@ -28,6 +25,8 @@ public static class UndoLocale
     public static readonly LocaleText EraseStrokes = LocaleText.Keyed("Undo.Step.EraseStrokes", "Erase Strokes");
     public static readonly LocaleText SplitConvexHulls = LocaleText.Keyed("Undo.Step.SplitConvexHulls", "Split Into Convex Hulls");
     public static readonly LocaleText ImportShader = LocaleText.Keyed("Undo.Step.ImportShader", "Import Shader");
+    public static readonly LocaleText ImportFile = LocaleText.Keyed("Undo.Step.ImportFile", "Import File");
+    public static readonly LocaleText ImportLink = LocaleText.Keyed("Undo.Step.ImportLink", "Import Link");
 
     public static readonly LocaleText Move = LocaleText.Keyed("Undo.Step.Move", "Move");
     public static readonly LocaleText Rotate = LocaleText.Keyed("Undo.Step.Rotate", "Rotate");
@@ -41,6 +40,12 @@ public static class UndoLocale
     public static readonly LocaleText CreatePivot = LocaleText.Keyed("Undo.Step.CreatePivot", "Create Pivot");
     public static readonly LocaleText Glue = LocaleText.Keyed("Undo.Step.Glue", "Glue");
     public static readonly LocaleText GlueGroup = LocaleText.Keyed("Undo.Step.GlueGroup", "Glue Group");
+    public static readonly LocaleText AddMeshColliders = LocaleText.Keyed("Undo.Step.AddMeshColliders", "Add Mesh Colliders");
+    public static readonly LocaleText RemoveMeshColliders = LocaleText.Keyed("Undo.Step.RemoveMeshColliders", "Remove Mesh Colliders");
+
+    public static LocaleText BakeMeshes(string name)
+        => LocaleText.Keyed("Undo.Step.BakeMeshes", "Bake {0}", name);
+
     public static readonly LocaleText ApplyMaterial = LocaleText.Keyed("Undo.Step.ApplyMaterial", "Apply Material");
     public static readonly LocaleText ConvertMaterials = LocaleText.Keyed("Undo.Step.ConvertMaterials", "Convert Materials");
     public static readonly LocaleText ExtractMaterials = LocaleText.Keyed("Undo.Step.ExtractMaterials", "Extract Materials");
@@ -49,7 +54,7 @@ public static class UndoLocale
     public static readonly LocaleText ListRemove = LocaleText.Keyed("Undo.Step.ListRemove", "Remove List Element");
     public static readonly LocaleText ListReorder = LocaleText.Keyed("Undo.Step.ListReorder", "Reorder List");
 
-    // Drive authoring records these; the link layer owns the call sites.
+    // drive authoring records these, the call sites are in the link layer
     public static readonly LocaleText TakeDrive = LocaleText.Keyed("Undo.Step.TakeDrive", "Take Drive");
     public static readonly LocaleText ReleaseDrive = LocaleText.Keyed("Undo.Step.ReleaseDrive", "Release Drive");
     public static readonly LocaleText BreakDrive = LocaleText.Keyed("Undo.Step.BreakDrive", "Break Drive");

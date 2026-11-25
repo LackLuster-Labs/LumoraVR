@@ -15,16 +15,12 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Media;
 
-// The playback readout beside a video screen: what the decoder, the clock, the audio path, the
-// buffer and the mixer are doing, one row each. The slot it sits on is synced and placed by the
-// player until somebody carries it off; everything under it is LOCAL, because every peer reads its
-// own decoder and mixer. -xlinka
 [ComponentCategory("Media")]
 public sealed class VideoStatsPanel : Component
 {
     public readonly SyncRef<VideoTextureProvider> Video;
 
-    // Authored in the player's controls pixel space and scaled by whoever places the panel.
+    // controls pixel space, scaled at placement
     public const float PanelWidth = 660f;
     public const float PanelHeight = 372f;
     private const float RowHeight = 50f;
@@ -174,8 +170,6 @@ public sealed class VideoStatsPanel : Component
         }
     }
 
-    // Back behind the player's Stats button. The canvas is local, so this runs on the machine of whoever
-    // pressed it; a press on something they may not change does nothing.
     public void OnClosePressed(Button button, UIInteractionContext context)
     {
         if (Slot is not { IsDestroyed: false } slot)

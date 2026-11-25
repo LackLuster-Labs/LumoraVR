@@ -10,16 +10,10 @@ using Lumora.Core.Components.Meshes;
 using Lumora.Core.Input;
 using Lumora.Core.Math;
 using Lumora.Core.Physics;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// Discrete hop locomotion: push the stick forward to throw a ballistic arc out of the aiming hand,
-// release to land where the arc stopped. The comfort alternative to walking - no continuous optical
-// flow, so it does not induce sickness the way smooth locomotion does.
-//
-// The arc is a real integration, not a drawn curve: the same stepper feeds both the raycast walk and
-// the visual, so what you see IS what gets tested. Anything else drifts the moment drag or gravity is
-// retuned and you get a beam that lands somewhere the hop does not. - xlinka
 [ComponentCategory("Users/Locomotion")]
 public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
 {
@@ -28,7 +22,7 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
     {
         Missed,
         Landing,
-        // near-vertical face; the landing gets pushed back off it and re-probed
+        // near-vertical face, the landing gets pushed back off it and re-probed
         Wall,
         // tagged LandingBlock, or too steep to stand and too shallow to back off
         Blocked,
@@ -44,9 +38,11 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
     public readonly Sync<float> BackstepThreshold;
 
     // meters at unit user scale
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> BackstepDistance;
 
     // seconds
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> ActivationTime;
 
     // since a mouse has no tilt axis to read
@@ -54,20 +50,24 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
 
     // ARC SHAPE
 
+    [Quantity(typeof(SpeedKind))]
     public readonly Sync<float> InitialForceMin;
 
+    [Quantity(typeof(SpeedKind))]
     public readonly Sync<float> InitialForceMax;
 
     // tilt is raised to this power before the force lerp, so most of the stick travel buys short range
     public readonly Sync<float> RangeExponent;
 
     // along the user's own up
+    [Quantity(typeof(AccelerationKind))]
     public readonly Sync<float> ArcGravity;
 
     // shortens the tail and keeps the far end aimable
     public readonly Sync<float> ArcDrag;
 
-    // seconds; one raycast per step
+    // seconds, one raycast per step
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> StepTime;
 
     // StepTime * MaxSteps is the arc's flight time
@@ -76,18 +76,23 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
     // CLASSIFICATION
 
     // degrees from up that still counts as standable ground
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> SlopeLimit;
 
     // degrees at or beyond which a surface counts as a wall to be backed off
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> WallAngle;
 
     // meters at unit user scale
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> WallDistance;
 
     // objects whose bounds are smaller than this are arced through rather than landed on
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MaxSmallObjectSize;
 
     // meters at unit user scale
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> HeadClearance;
 
     // VISUAL
@@ -105,13 +110,15 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
         ActivationTime = new Sync<float>(this, 0.2f);
         DesktopAimStrength = new Sync<float>(this, 0.55f);
 
+        // a full push reaches about 100 m. the steep curve keeps the first half of the stick on short hops, flight
+        // time covers the longest arc -xlinka
         InitialForceMin = new Sync<float>(this, 2f);
-        InitialForceMax = new Sync<float>(this, 16f);
-        RangeExponent = new Sync<float>(this, 3f);
+        InitialForceMax = new Sync<float>(this, 40f);
+        RangeExponent = new Sync<float>(this, 4.5f);
         ArcGravity = new Sync<float>(this, 9.81f);
         ArcDrag = new Sync<float>(this, 0.12f);
         StepTime = new Sync<float>(this, 0.05f);
-        MaxSteps = new Sync<int>(this, 48);
+        MaxSteps = new Sync<int>(this, 160);
 
         SlopeLimit = new Sync<float>(this, 50f);
         WallAngle = new Sync<float>(this, 80f);
@@ -125,6 +132,7 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
 
     protected override string StockName => "Blink";
     public override LocomotionKind Kind => LocomotionKind.Teleport;
+    public override bool FallsWithWorld => true;
 
     public override bool CanActivate() => true;
 
@@ -160,8 +168,6 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
     {
         base.OnActivated();
 
-        // Blink still falls: the character keeps simulating between hops, so gravity, steps and wall
-        // collision all behave exactly as they do while walking. Only the horizontal input is gone.
         var character = Owner?.CharacterController;
         Owner?.ResumeCharacter();
         character?.SetMovementDirection(float3.Zero);
@@ -187,15 +193,13 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
 
         if (InputBlocked)
         {
-            // Something else owns the sticks right now (freecam, body calibration). Drop the aim rather
-            // than committing a hop the user never asked for. A SEAT is not one of these: a seated user
-            // aims normally and the hop stands them up on commit.
+            // sticks owned elsewhere (freecam, body calibration) drop the aim, no hop on commit
+            // seats dont count, a seated user aims normally and the hop stands them up on commit
             EndAim();
             return;
         }
 
-        // The character never carries horizontal intent under blink - a leftover direction from the
-        // previous module would keep sliding the capsule between hops.
+        // no horizontal intent under blink, a leftover direction from the previous module keeps sliding the capsule between hops
         Owner.CharacterController?.SetMovementDirection(float3.Zero);
 
         ServiceTurn(delta);
@@ -224,9 +228,9 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
         }
     }
 
-    // Locomotion reads the aiming stick as centred while a set above it holds that stick (the laser scrolling
-    // whatever is under the beam, the context menu on that hand). The thumb never let go, so the aim is
-    // dropped, not thrown. -xlinka
+    // locomotion reads the aim stick as centred while a set above holds it (laser scrolling, context menu on that
+    // hand)
+    // the thumb never let go, so drop the aim, don't fire the hop -xlinka
     private bool AimStickHeldElsewhere()
     {
         if (_aimSide == Chirality.None)
@@ -243,8 +247,8 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
 
     // INPUT
 
-    // Both sticks feed turn, aiming or not: the aiming hand's sideways deflection only reaches the
-    // snap threshold on a deliberate flick, and the free hand keeps its usual turn axis.
+    // both sticks feed turn, aiming or not. the aiming hand only reaches the snap threshold on a deliberate flick,
+    // the free hand keeps its usual turn axis
     private void ServiceTurn(float delta)
     {
         var input = InputInterface;
@@ -256,9 +260,9 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
 
         var loco = input.Actions.Locomotion;
         float axis = System.Math.Clamp(loco.LeftStick.Value.x + loco.RightStick.Value.x, -1f, 1f);
-        // The per-hand sticks are a VR concept. Anything else rebound onto Turn arrives on the ordinary
-        // turn axis, which only gets a look in when neither hand is pushing. A pad on a screen turns
-        // with Look, through the controller, like the mouse.
+        // per-hand sticks are VR only. anything else bound to Turn comes in on the plain turn axis, used only when
+        // neither hand pushes
+        // a desktop pad turns with Look through the controller, like the mouse
         if (axis == 0f)
             axis = loco.Turn.Value;
         Turn.Update(axis, delta);
@@ -277,16 +281,14 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
                 held = true;
         }
 
-        // Edge only. Holding the stick back would otherwise walk the user across the room one frame
-        // at a time.
+        // edge only, holding the stick back would walk the user across the room a frame at a time
         if (held && !_backstepHeld)
             PerformBackstep();
         _backstepHeld = held;
     }
 
-    // Sticky hand: whichever stick crossed the threshold owns the aim until it falls back below the
-    // release threshold. Without that hysteresis a stick resting near the edge flickers the arc on
-    // and off and fires a hop on every dip.
+    // sticky hand, the stick that crossed the threshold keeps the aim till it drops under the release threshold
+    // without the hysteresis a stick resting near the edge flickers the arc and hops on every bloody dip
     private bool ReadAim(out Chirality side, out float strength)
     {
         side = _aimSide;
@@ -322,7 +324,7 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
                 }
             }
 
-            // No tilt axis outside VR, so range is a fixed setting and the arc is aimed by looking.
+            // no tilt axis outside VR so range is fixed, aim by looking
             if (loco.BlinkAim.Held)
             {
                 side = Chirality.None;
@@ -334,9 +336,8 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
         return false;
     }
 
-    // Full range is reached short of the rim. Near full force the launch changes by tens of m/s per unit of
-    // stick Y, so a thumb sliding round the rim (a percent or two of Y) would swing a far landing by a metre.
-    // Past this point the stick is simply at maximum. -xlinka
+    // full range at 0.9, short of the rim. near full force the launch moves tens of m/s per unit of stick Y
+    // a thumb sliding round the rim (1-2% of Y) would swing a far landing by a metre, so past this it's max -xlinka
     private const float TiltFullScale = 0.9f;
 
     private float NormalizeTilt(float stickY)
@@ -392,9 +393,10 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
         HideVisuals();
     }
 
-    // A landing of a new kind (floor, wall back-off, refused, nothing) has to hold for this many frames in a
-    // row before the ring goes there. A single frame of wall back-off or a pass-through flicker otherwise
-    // throws the ring half a metre and back. A new point of the same kind is taken at once. -xlinka
+    // a landing of a new kind (floor, wall back-off, refused, nothing) must hold this many frames before the ring
+    // moves
+    // one frame of wall back-off or a pass-through flicker throws the ring half a metre and back. same kind, new
+    // point is taken at once -xlinka
     private const int LandingSettleFrames = 2;
 
     private bool _heldLanding;
@@ -440,9 +442,8 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
         _heldRange = _arcRange;
     }
 
-    // The laser already resolves the pose the user is actually pointing with - on desktop that is the
-    // head plus the mouse deflection, which is NOT the hand slot's transform. Borrow it rather than
-    // re-deriving a second, subtly different aim ray. - xlinka
+    // use the laser's resolved pose, on desktop that's head + mouse deflection, NOT the hand slot
+    // a second derived aim ray would be subtly different -xlinka
     private bool ResolveAimRay(out float3 origin, out float3 direction)
     {
         origin = float3.Zero;
@@ -450,9 +451,9 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
 
         var laser = ResolveLaser(_aimSide);
 
-        // In VR the beam leaves the laser slot exactly, along its aim, and that slot already carries this
-        // frame's tracking and any turn just applied. The laser's stored ray is last frame's: this runs
-        // before the hand casts, so a snap turn flashed the arc one frame down the old heading. -xlinka
+        // VR uses the laser slot itself, it already has this frames tracking and any turn just applied
+        // the lasers stored ray is last frames (this runs before the hand casts) so a snap turn flashes the arc one
+        // frame down the old heading -xlinka
         var laserSlot = laser?.Slot;
         if (laserSlot != null && !laserSlot.IsDestroyed && IsVRActive())
         {
@@ -476,8 +477,7 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
             }
         }
 
-        // No laser built yet (early join, or a rig without hand tools): fall back to the hand slot,
-        // then the head.
+        // no laser yet (early join, rig without hand tools) so fall back to the hand slot, then the head
         var userRoot = Owner?.UserRoot;
         var handSlot = _aimSide switch
         {
@@ -511,7 +511,7 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
             return null;
 
         _laserBuffer.Clear();
-        rootSlot.GetComponentsInChildren(_laserBuffer);
+        OwnParts.Components(rootSlot, _laserBuffer);
         foreach (var laser in _laserBuffer)
         {
             if (laser.IsDestroyed || !laser.Enabled.Value)
@@ -527,8 +527,8 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
 
     // ARC
 
-    // Forward Euler with linear drag. Small fixed steps keep it stable, and every step is also the
-    // raycast segment, so the traced path and the drawn path cannot disagree.
+    // forward Euler with linear drag. small fixed steps keep it stable, each step is also the raycast segment so
+    // traced and drawn paths match
     private void TraceArc(float3 origin, float3 direction)
     {
         _arcPoints.Clear();
@@ -542,13 +542,11 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
         int budget = System.Math.Clamp(MaxSteps.Value, 4, 256);
         float drag = MathF.Max(ArcDrag.Value, 0f);
 
-        // Tilt through the range exponent: with exp > 1 most of the stick travel buys short range and
-        // only the last of it reaches out, which is the only way the near field stays aimable.
+        // tilt through the range exponent, exp > 1 spends most stick travel on short range and only the end reaches
+        // out, or the near field isnt aimable
         float launch = Lerp(InitialForceMin.Value, InitialForceMax.Value,
             MathF.Pow(System.Math.Clamp(_aimStrength, 0f, 1f), MathF.Max(RangeExponent.Value, 0.01f)));
 
-        // Everything scales with the user: a shrunk user's hop must cover a proportionally shrunk
-        // distance or the world stops matching their size.
         float3 velocity = direction * launch * scale;
         float3 gravity = -_up * ArcGravity.Value * scale;
 
@@ -574,8 +572,7 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
             }
             float3 segmentDir = segment / length;
 
-            // Slight overshoot on the segment length so a hit exactly on a step boundary is not lost
-            // in the seam between two casts.
+            // 2% overshoot so a hit right on a step boundary isn't lost between two casts
             if (CastSegment(stepStart, segmentDir, length * 1.02f, scale, out var hit, out var result))
             {
                 _arcPoints.Add(hit.Point);
@@ -588,10 +585,6 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
             _arcPoints.Add(position);
         }
 
-        // Out of steps while still in the air: drop straight down from where the arc got to. Aiming higher
-        // than the steps can follow then still lands under the end of the arc, and the landing slides on
-        // smoothly past that angle instead of the ring vanishing. Straight down, not along the final
-        // velocity: that would leap the landing outward at the same angle. -xlinka
         if (!ended && CastSegment(position, -_up, ArcDropDistance * scale, scale, out var dropHit, out var dropResult))
         {
             _arcPoints.Add(dropHit.Point);
@@ -612,8 +605,8 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
     // metres at unit user scale
     private const float ArcDropDistance = 200f;
 
-    // The platform ray returns the FIRST hit only, so anything classified as pass-through has to be
-    // stepped past and re-cast. Bounded, or a stack of ignored colliders spins the frame. - xlinka
+    // platform ray only returns the FIRST hit ffs, pass-through hits get stepped past and re-cast
+    // bounded or a stack of ignored colliders spins the frame -xlinka
     private const int SegmentSkipLimit = 6;
 
     private bool CastSegment(float3 origin, float3 direction, float maxDistance, float scale,
@@ -634,8 +627,8 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
             if (remaining <= 1e-5f)
                 return false;
 
-            // Triggers must be hittable: a LandingSurface is often painted onto a sensor collider that
-            // is deliberately not a wall. Untagged sensors get classified away below.
+            // triggers must be hittable, a LandingSurface often sits on a sensor collider thats deliberately not a
+            // wall. untagged sensors get classified away below
             if (!physics.Raycast(in castOrigin, in direction, remaining, _rayExclude, out var candidate, hitTriggers: true))
                 return false;
 
@@ -663,16 +656,13 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
             _rayExclude.Add(ownRoot);
     }
 
-    // Null means "keep stepping" - the arc passes through. Order matters: an explicit LandingSurface
-    // outranks everything, so a tagged pad inside a blocked region still works, and the size test runs
-    // before the slope test so a crate lid or a floating prop never becomes a destination.
     private ArcResult? Classify(in PhysicsRaycastHit hit, float scale)
     {
         var slot = hit.Slot;
         if (slot == null || slot.IsDestroyed)
             return null;
 
-        // Avatars are not floors.
+        // avatars are not floors
         if (slot.ActiveUserRoot != null)
             return null;
 
@@ -690,7 +680,7 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
         if (block != null && block.Enabled.Value)
             return ArcResult.Blocked;
 
-        // An untagged sensor volume is a detector, not geometry.
+        // untagged sensor volume is a detector, not geometry
         if (collider != null && collider.Type.Value == ColliderType.Trigger)
             return null;
 
@@ -707,7 +697,7 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
         if (tilt >= MathF.Abs(WallAngle.Value))
             return ArcResult.Wall;
 
-        // Steeper than a slope, shallower than a wall: neither standable nor something to back off.
+        // between SlopeLimit and WallAngle, not standable and not a wall to back off
         return ArcResult.Blocked;
     }
 
@@ -717,9 +707,9 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
         return MathF.Acos(d) * 180f / MathF.PI;
     }
 
-    // Bounds of the whole object, not of the one collider slot: a chair's seat pad is small but the
-    // chair is not, and landing on the seat is fine. Falls back to the hit slot when the object-root
-    // walk reaches the world root (nothing under this branch declared itself an object).
+    // whole object bounds not the one collider slot, a chairs seat pad is small but the chair isnt and landing on it
+    // is fine
+    // falls back to the hit slot when ObjectRoot reaches the world root (nothing in this branch is marked as an object)
     private bool IsSmallObject(Slot slot, float scale)
     {
         var root = slot.ObjectRoot;
@@ -763,9 +753,8 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
         _landingValid = true;
     }
 
-    // A wall hit is not a destination, but the floor in front of it usually is. Step back off the face
-    // along the horizontal approach and drop a probe: if that finds standable ground the hop lands
-    // there instead of refusing outright, which is what makes aiming at a far wall still useful.
+    // a wall isn't a destination but the floor in front of it usually is
+    // step back off the face along the horizontal approach and probe down, standable ground there takes the hop, no refusal
     private bool BackOffWall(in PhysicsRaycastHit hit, float3 approach, float scale)
     {
         float3 horizontal = approach - _up * float3.Dot(approach, _up);
@@ -787,8 +776,6 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
         return true;
     }
 
-    // Refuse a landing the user would immediately be crushed into - under a table, inside a
-    // crawlspace, or on a ledge with a ceiling right above it.
     private bool HasHeadClearance(float3 point, float scale)
     {
         float clearance = MathF.Abs(HeadClearance.Value) * scale;
@@ -801,14 +788,14 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
 
     private void CommitHop()
     {
-        // ActivationTime is a deliberate delay, not a fade: a flicked stick that never held long enough
-        // to resolve a stable target must not move the user.
+        // ActivationTime is a delay not a fade, a flicked stick that never held long enough for a stable target must
+        // not move the user
         if (!_landingValid || _aimLerp < 1f)
             return;
 
-        // Standing up first, not after: the seat owns the rig's parent and pose while the user is in it,
-        // so a teleport that fired before the release would be undone by the restore. Aiming alone never
-        // gets here, so looking around the room from a chair does not throw you out of it. -xlinka
+        // stand up first, the seat holds the rigs parent and pose while seated and a teleport before the release gets
+        // undone by the restore
+        // aiming alone never gets here so looking around from a chair doesnt throw you out of it -xlinka
         StandUpForHop();
 
         var userRoot = Owner?.UserRoot;
@@ -824,10 +811,6 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
             userRoot.Slot.GlobalPosition = target;
     }
 
-    // Room-scale: the capsule stands at the head's ground projection, not at the root origin, so
-    // teleporting the root straight onto the ring drops the user a stride away from where they aimed.
-    // Subtract the horizontal head-to-root offset so the RING is where they end up standing. Only
-    // applies when the character actually tracks a head reference. - xlinka
     private float3 HeadGroundOffset(UserRoot userRoot, CharacterController? character)
     {
         var head = character?.HeadReference.Target;
@@ -838,7 +821,7 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
         return delta - _up * float3.Dot(delta, _up);
     }
 
-    // A backstep is a hop with the target picked for you, so it leaves a seat the same way one does.
+    // backstep is a hop with a picked target, so it leaves a seat the same way
     private void StandUpForHop()
     {
         if (Owner?.InputState?.MovementSuppressedBy is Avatar.Seat seat && !seat.IsDestroyed)
@@ -866,8 +849,7 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
         float distance = MathF.Abs(BackstepDistance.Value) * scale;
         float margin = 0.2f * scale;
 
-        // Probe at chest height, not at the feet: a foot-level ray clears a railing the body would hit
-        // and the user ends up standing inside it.
+        // probe at chest height, a foot-level ray clears a railing the body would hit and the user ends up inside it
         BuildRayExclude();
         float3 probe = userRoot.Slot.GlobalPosition + _up * (MathF.Abs(HeadClearance.Value) * 0.5f * scale);
         if (World?.Physics != null
@@ -888,13 +870,7 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
             userRoot.Slot.GlobalPosition = target;
     }
 
-    // VISUALS
-    //
-    // Everything here hangs off AddLocalSlot, which mints a LOCAL RefID the world never replicates.
-    // Other users see nothing: an aim arc is a reticle for the person holding it, and broadcasting one
-    // would put a green ribbon through the room every time anybody thought about moving. The module
-    // itself replicates (it lives on the user root) but only ever runs for the local user root, so no
-    // remote peer builds these at all. - xlinka
+    // VISUALS - xlinka
 
     private const int ArcVisualSegments = 24;
 
@@ -987,13 +963,11 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
 
         _visualRoot.ActiveSelf.Value = true;
 
-        // Park the arc root at identity so segment endpoints can be written in world space without the
-        // parent transform fighting them.
+        // arc root at identity so segment endpoints are written in world space
         _arcRoot.GlobalPosition = float3.Zero;
         _arcRoot.GlobalRotation = floatQ.Identity;
         _arcRoot.GlobalScale = float3.One;
 
-        // Dim while the activation delay is still running, so it reads as "not committed yet".
         var tint = _landingValid ? ValidColor.Value : InvalidColor.Value;
         float brightness = 0.35f + 0.65f * System.Math.Clamp(_aimLerp, 0f, 1f);
         var lineColor = new color(tint.r * brightness, tint.g * brightness, tint.b * brightness, tint.a);
@@ -1002,8 +976,7 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
         int drawn = 0;
         if (points >= 2)
         {
-            // Stride the traced points onto a fixed segment budget rather than growing a slot per
-            // integration step - the arc gets longer with range, the mesh count must not.
+            // stride traced points onto a fixed segment budget, the arc grows with range but the mesh count must not
             int wanted = System.Math.Min(points - 1, ArcVisualSegments);
             for (int i = 0; i < wanted; i++)
             {
@@ -1057,10 +1030,7 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
         _visualRoot = null;
     }
 
-    // Rotation that puts local +Y on the surface normal, built as an axis-angle swing from world up.
-    // floatQ.LookRotation assembles from basis ROWS and hands back the inverse, so it is never usable
-    // for orienting something to face a direction - the ring would lie at the wrong tilt on slopes.
-    // - xlinka
+    // floatQ.LookRotation builds from basis ROWS and returns the inverse ffs, wrong tilt on slopes so axis-angle swing -xlinka
     private static floatQ AlignLocalUp(in float3 normal)
     {
         var n = normal;
@@ -1090,37 +1060,17 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
 
     public void BuildInspectorBody(UIBuilder ui)
     {
-        AddStatRow(ui, "Aiming", _aiming
-            ? (_aimSide == Chirality.None ? "desktop" : _aimSide.ToString().ToLowerInvariant())
-            : "no");
-        AddStatRow(ui, "Tilt", $"{_aimStrength:0.00}");
-        AddStatRow(ui, "Activation", _aimLerp >= 1f ? "armed" : $"{_aimLerp:0.00}");
-        AddStatRow(ui, "Last hit", _result.ToString());
-        AddStatRow(ui, "Landing", _landingValid ? "valid" : "none");
-        AddStatRow(ui, "Range", $"{_arcRange:0.##} m");
-        AddStatRow(ui, "Arc points", _arcPoints.Count.ToString());
-    }
-
-    private static void AddStatRow(UIBuilder ui, string label, string value)
-    {
-        // Theme from the hosting panel's UI tree, NOT this component's world slot: the user root has
-        // no UITheme above it, and text without a font renders nothing.
-        InspectorUI.FixedRow(ui.Root, label, 24f, out var rowUi, ui.Root);
-        rowUi.PushStyle();
-        rowUi.MinWidth(150f);
-        rowUi.PreferredWidth(190f);
-        rowUi.FlexibleWidth(0f);
-        var labelText = rowUi.Text(label, InspectorUI.FontSize - 1f, InspectorUI.MutedColor);
-        InspectorUI.FillParent(labelText.RectTransform!);
-        labelText.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-        labelText.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        rowUi.PopStyle();
-        rowUi.PushStyle();
-        rowUi.FlexibleWidth(1f);
-        var valueText = rowUi.Text(value, InspectorUI.FontSize - 1f, InspectorUI.TextColor);
-        InspectorUI.FillParent(valueText.RectTransform!);
-        valueText.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-        valueText.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        rowUi.PopStyle();
+        InspectorStats.AddRow(ui, LocomotionLocale.Aiming, !_aiming ? LocomotionLocale.AimNo : _aimSide switch
+        {
+            Chirality.Left => LocomotionLocale.AimLeft,
+            Chirality.Right => LocomotionLocale.AimRight,
+            _ => LocomotionLocale.AimDesktop,
+        });
+        InspectorStats.AddRow(ui, LocomotionLocale.Tilt, $"{_aimStrength:0.00}");
+        InspectorStats.AddRow(ui, LocomotionLocale.Activation, _aimLerp >= 1f ? LocomotionLocale.Armed : $"{_aimLerp:0.00}");
+        InspectorStats.AddRow(ui, LocomotionLocale.LastHit, _result.ToString());
+        InspectorStats.AddRow(ui, LocomotionLocale.Landing, _landingValid ? LocomotionLocale.LandingValid : LocomotionLocale.LandingNone);
+        InspectorStats.AddRow(ui, LocomotionLocale.Range, $"{_arcRange:0.##} m");
+        InspectorStats.AddRow(ui, LocomotionLocale.ArcPoints, _arcPoints.Count.ToString());
     }
 }

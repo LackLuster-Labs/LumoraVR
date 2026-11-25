@@ -12,51 +12,40 @@ using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.Audio;
 using Lumora.Core.Components.Media;
 using Lumora.Core.Components.UI;
+using Lumora.Core.Localization;
 using Lumora.Core.Logging;
 using Lumora.Core.Math;
 using GroupKind = Lumora.Core.Audio.AudioTypeGroup;
 
 namespace Lumora.Core.Components.Import;
 
-// A sound, shown before it comes in. One page: the clip on a card at the top (its name, length, channels, rate,
-// format and loudest peak, its shape as a row of bars, and a round button to hear it on this machine alone), then
-// what it becomes, then how it plays, then Import.
-//
-// Every choice is one the audio engine already has:
-// - Player or clip orb. The player is the panel with transport, loop, 3D and volume; the orb only carries the
-//   clip, for dropping into sound fields, and nothing plays from it.
-// - Heard from the object (positioned, fading with distance) or the same everywhere (no position, no fade).
-// - Counts as an effect or as music: which volume slider turns it down and how far it carries. Guessed from the
-//   length, the same rule the player uses (ten seconds or more, and not a WAV, is music), until one is picked.
-// - Loop, play on arrival, and the volume it lands at.
-// - Normalize: the clip edit that raises the loudest peak to -1 dB, run once as it lands and saved as a WAV.
-//
-// Several files share one set of choices; the arrows on the card step through them for a listen. A format the
-// decoders cannot read (FLAC, AAC and the like) is named as such and left to the raw-file drop. -xlinka
 [ComponentCategory("Assets/Import")]
 public sealed class AudioImportDialog : ImportDialog
 {
     public readonly Sync<AudioImportForm> Form;
     public readonly Sync<bool> Spatial;
-    // False leaves the kind to each clip's length.
+    // false leaves the kind to each clip's length
     public readonly Sync<bool> KindChosen;
     public readonly Sync<GroupKind> Kind;
     public readonly Sync<bool> Loop;
     public readonly Sync<bool> PlayOnArrival;
     public readonly Sync<bool> Normalize;
-    // Where the volume slider sits, 0..1. Heard as its square, the way the player's own slider works.
+    // slider position 0..1, applied as its square like the player's own slider
     public readonly Sync<float> Volume;
 
-    protected override string TitleText => "Audio Import";
+    protected override LocaleText TitleText => AudioImportLocale.Title;
     protected override float2 CanvasSize => new float2(540f, 720f);
     protected override float PhysicalHeight => 0.58f;
 
     private const float Pad = 16f;
     private const int BarCount = 64;
     private const double MusicSeconds = 10.0;
-    // Past this the file is not decoded for its shape: a long recording would be hundreds of megabytes of samples
-    // to draw a row of bars.
+    // past this the file isnt decoded whole for its shape, a long recording is hundreds of MB of samples for one row
+    // of bars. sampled instead
     private const long ReadLimitBytes = 24L * 1024 * 1024;
+    // a long clips bars, this many short stretches per bar, each this many frames, loudest one drawn
+    private const int SampledStretches = 4;
+    private const int StretchFrames = 2048;
     private const float NormalizePeakDb = -1f;
 
     private static readonly color CardFill = DashTheme.GlassCard;
@@ -70,8 +59,11 @@ public sealed class AudioImportDialog : ImportDialog
         public string Extension = "";
         public bool Remote;
         public bool Playable;
+        // clip decoders can't read it so it comes in as a video player, which plays sound from anything the video
+        // decoder takes
+        public bool ViaVideo;
         public bool Read;
-        public string? Problem;
+        public LocaleText? Problem;
         public double Duration;
         public int Channels;
         public int SampleRate;
@@ -172,6 +164,7 @@ public sealed class AudioImportDialog : ImportDialog
                 Extension = extension,
                 Remote = remote,
                 Playable = AudioDecoders.IsSupportedExtension(extension),
+                ViaVideo = !AudioDecoders.IsSupportedExtension(extension) && ImportHandlers.Video != null,
             });
         }
     }
@@ -233,14 +226,14 @@ public sealed class AudioImportDialog : ImportDialog
 
     private void BuildForm(Slot page)
     {
-        SectionLabel(page, "BringLabel", "BRING IN AS", 182f);
+        SectionLabel(page, "BringLabel", AudioImportLocale.BringInAs, 182f);
         var left = SettingsUI.Child(page, "Player", new float2(0f, 1f), new float2(0.5f, 1f), new float2(Pad, -296f), new float2(-5f, -204f));
         var right = SettingsUI.Child(page, "Orb", new float2(0.5f, 1f), new float2(1f, 1f), new float2(5f, -296f), new float2(-Pad, -204f));
-        _player = Tile(left, "▶", "Player", "A panel with play, seek, loop, 3D and volume.", () => SetForm(AudioImportForm.Player));
-        _orb = Tile(right, "●", "Clip orb", "A small bead that carries the clip. Hold it over a sound field to drop the clip in.", () => SetForm(AudioImportForm.Orb));
+        _player = Tile(left, "▶", AudioImportLocale.Player, AudioImportLocale.PlayerDetail, () => SetForm(AudioImportForm.Player));
+        _orb = Tile(right, "●", AudioImportLocale.Orb, AudioImportLocale.OrbDetail, () => SetForm(AudioImportForm.Orb));
     }
 
-    private Choice Tile(Slot slot, string glyph, string name, string detail, Action onClick)
+    private Choice Tile(Slot slot, string glyph, in LocaleText name, in LocaleText detail, Action onClick)
     {
         var choice = NewChoice(slot, onClick, DashTheme.RadiusCard);
         var badgeSlot = SettingsUI.Child(slot, "Badge", new float2(0f, 1f), new float2(0f, 1f), new float2(14f, -52f), new float2(50f, -16f));
@@ -249,40 +242,40 @@ public sealed class AudioImportDialog : ImportDialog
         choice.Glyph.Content.Value = glyph;
         choice.Text = SettingsUI.Label(slot, "Name", _font, DashTheme.FontHeading, DashTheme.Text, TextHorizontalAlignment.Left,
             new float2(0f, 1f), new float2(1f, 1f), new float2(62f, -40f), new float2(-12f, -14f));
-        choice.Text.Content.Value = name;
+        LocaleTextRegistry.Bind(choice.Text, in name);
         choice.Detail = SettingsUI.Label(slot, "Detail", _font, DashTheme.FontLabel, DashTheme.TextDim, TextHorizontalAlignment.Left,
             new float2(0f, 0f), new float2(1f, 1f), new float2(62f, 8f), new float2(-12f, -42f));
         choice.Detail.WordWrap.Value = true;
         choice.Detail.Ellipsis.Value = false;
         choice.Detail.VerticalAlignment.Value = TextVerticalAlignment.Top;
-        choice.Detail.Content.Value = detail;
+        LocaleTextRegistry.Bind(choice.Detail, in detail);
         return choice;
     }
 
     private void BuildPlayback(Slot page)
     {
-        SectionLabel(page, "HowLabel", "HOW IT PLAYS", 310f);
+        SectionLabel(page, "HowLabel", AudioImportLocale.HowItPlays, 310f);
         _sectionNote = SettingsUI.Label(page, "HowNote", _font, DashTheme.FontLabel, DashTheme.TextMuted, TextHorizontalAlignment.Right,
             new float2(0f, 1f), new float2(1f, 1f), new float2(Pad, -328f), new float2(-Pad - 4f, -310f));
 
-        _heardLabel = RowLabel(page, "HeardLabel", "Heard", 334f);
+        _heardLabel = RowLabel(page, "HeardLabel", AudioImportLocale.Heard, 334f);
         var heard = Strip(page, "Heard", 334f);
-        _fromObject = Segment(heard, "FromObject", "From the object", 0, () => SetSpatial(true));
-        _everywhere = Segment(heard, "Everywhere", "The same everywhere", 1, () => SetSpatial(false));
+        _fromObject = Segment(heard, "FromObject", AudioImportLocale.FromObject, 0, () => SetSpatial(true));
+        _everywhere = Segment(heard, "Everywhere", AudioImportLocale.Everywhere, 1, () => SetSpatial(false));
 
-        _kindLabel = RowLabel(page, "KindLabel", "Counts as", 378f);
+        _kindLabel = RowLabel(page, "KindLabel", AudioImportLocale.CountsAs, 378f);
         var kind = Strip(page, "Kind", 378f);
-        _effect = Segment(kind, "Effect", "Sound effect", 0, () => SetKind(GroupKind.SoundEffect));
-        _music = Segment(kind, "Music", "Music", 1, () => SetKind(GroupKind.Multimedia));
+        _effect = Segment(kind, "Effect", AudioImportLocale.SoundEffect, 0, () => SetKind(GroupKind.SoundEffect));
+        _music = Segment(kind, "Music", AudioImportLocale.Music, 1, () => SetKind(GroupKind.Multimedia));
 
         float x = Pad;
-        _loop = Chip(page, "Loop", "Loop", ref x, 92f, () => Toggle(Loop));
-        _arrive = Chip(page, "Arrive", "Play on arrival", ref x, 150f, () => Toggle(PlayOnArrival));
-        _normalize = Chip(page, "Normalize", "Normalize", ref x, 124f, () => Toggle(Normalize));
+        _loop = Chip(page, "Loop", AudioImportLocale.Loop, ref x, 92f, () => Toggle(Loop));
+        _arrive = Chip(page, "Arrive", AudioImportLocale.PlayOnArrival, ref x, 150f, () => Toggle(PlayOnArrival));
+        _normalize = Chip(page, "Normalize", AudioImportLocale.Normalize, ref x, 124f, () => Toggle(Normalize));
         _hint = SettingsUI.Label(page, "Hint", _font, DashTheme.FontLabel, DashTheme.TextMuted, TextHorizontalAlignment.Left,
             new float2(0f, 1f), new float2(1f, 1f), new float2(Pad + 4f, -480f), new float2(-Pad, -460f));
 
-        _volumeLabel = RowLabel(page, "VolumeLabel", "Volume", 486f);
+        _volumeLabel = RowLabel(page, "VolumeLabel", AudioImportLocale.Volume, 486f);
         var host = SettingsUI.Child(page, "VolumeBar", new float2(0f, 1f), new float2(1f, 1f), new float2(150f, -522f), new float2(-76f, -486f));
         host.AttachComponent<GraphicChunkRoot>();
         var builder = new UIBuilder(host);
@@ -307,7 +300,7 @@ public sealed class AudioImportDialog : ImportDialog
         var raw = SettingsUI.Child(page, "Raw", float2.Zero, float2.Zero, new float2(Pad, 12f), new float2(Pad + 150f, 62f));
         var rawChoice = NewChoice(raw, AsRawFile, DashTheme.RadiusControl);
         rawChoice.Text = SettingsUI.FillLabel(raw, "Text", _font, DashTheme.FontBody, DashTheme.TextDim);
-        rawChoice.Text.Content.Value = "As Raw File";
+        LocaleTextRegistry.Bind(rawChoice.Text, ImportLocale.AsRaw);
         Paint(rawChoice, false, true);
 
         var go = SettingsUI.Child(page, "Import", new float2(1f, 0f), new float2(1f, 0f), new float2(-Pad - 220f, 12f), new float2(-Pad, 62f));
@@ -320,18 +313,18 @@ public sealed class AudioImportDialog : ImportDialog
     private static Slot Pin(Slot parent, string name, float top, float height)
         => SettingsUI.Child(parent, name, new float2(0f, 1f), new float2(1f, 1f), new float2(Pad, -(top + height)), new float2(-Pad, -top));
 
-    private void SectionLabel(Slot page, string name, string text, float top)
+    private void SectionLabel(Slot page, string name, in LocaleText text, float top)
     {
         var label = SettingsUI.Label(page, name, _font, DashTheme.FontLabel, DashTheme.TextDim, TextHorizontalAlignment.Left,
             new float2(0f, 1f), new float2(1f, 1f), new float2(Pad + 4f, -(top + 18f)), new float2(-Pad, -top));
-        label.Content.Value = text;
+        LocaleTextRegistry.Bind(label, in text);
     }
 
-    private Text RowLabel(Slot page, string name, string text, float top)
+    private Text RowLabel(Slot page, string name, in LocaleText text, float top)
     {
         var label = SettingsUI.Label(page, name, _font, DashTheme.FontBody, DashTheme.TextDim, TextHorizontalAlignment.Left,
             new float2(0f, 1f), new float2(0f, 1f), new float2(Pad + 4f, -(top + 36f)), new float2(146f, -top));
-        label.Content.Value = text;
+        LocaleTextRegistry.Bind(label, in text);
         return label;
     }
 
@@ -342,27 +335,26 @@ public sealed class AudioImportDialog : ImportDialog
         return strip;
     }
 
-    private Choice Segment(Slot strip, string name, string label, int index, Action onClick)
+    private Choice Segment(Slot strip, string name, in LocaleText label, int index, Action onClick)
     {
         var slot = SettingsUI.Child(strip, name, new float2(index * 0.5f, 0f), new float2(index * 0.5f + 0.5f, 1f),
             new float2(index == 0 ? 3f : 1.5f, 3f), new float2(index == 0 ? -1.5f : -3f, -3f));
         var choice = NewChoice(slot, onClick, DashTheme.RadiusControl - 1f);
         choice.Text = SettingsUI.FillLabel(slot, "Text", _font, DashTheme.FontSmall, DashTheme.TextDim, shrinkToFit: true);
-        choice.Text.Content.Value = label;
+        LocaleTextRegistry.Bind(choice.Text, in label);
         return choice;
     }
 
-    private Choice Chip(Slot page, string name, string label, ref float x, float width, Action onClick)
+    private Choice Chip(Slot page, string name, in LocaleText label, ref float x, float width, Action onClick)
     {
         var slot = SettingsUI.Child(page, name, new float2(0f, 1f), new float2(0f, 1f), new float2(x, -454f), new float2(x + width, -420f));
         x += width + 8f;
         var choice = NewChoice(slot, onClick, 17f);
         choice.Text = SettingsUI.FillLabel(slot, "Text", _font, DashTheme.FontSmall, DashTheme.TextDim, shrinkToFit: true);
-        choice.Text.Content.Value = label;
+        LocaleTextRegistry.Bind(choice.Text, in label);
         return choice;
     }
 
-    // A plate that lights under the pointer. Its colours are the driver's to set; Paint picks them.
     private Choice NewChoice(Slot slot, Action onClick, float radius)
     {
         var panel = SettingsUI.Panel(slot, DashTheme.Surface, DashTheme.Outline, radius);
@@ -464,7 +456,7 @@ public sealed class AudioImportDialog : ImportDialog
         var shown = Shown;
         bool player = Form.Value == AudioImportForm.Player;
 
-        SetText(_title, shown?.Name ?? "No sound");
+        SetText(_title, shown != null ? LocaleText.Plain(shown.Name) : AudioImportLocale.NoSound);
         SetText(_meta, Meta(shown));
         if (_counter != null)
             SetText(_counter, $"{_shown + 1}/{_clips.Count}");
@@ -477,13 +469,13 @@ public sealed class AudioImportDialog : ImportDialog
 
         Paint(_player, player, true);
         Paint(_orb, !player, true);
-        SetText(_sectionNote, player ? "" : "The orb only carries the clip; these shape the player.");
+        SetText(_sectionNote, player ? LocaleText.Empty : AudioImportLocale.OrbNote);
         Paint(_fromObject, Spatial.Value, player);
         Paint(_everywhere, !Spatial.Value, player);
         var kind = KindShown();
         Paint(_effect, kind == GroupKind.SoundEffect, player);
         Paint(_music, kind == GroupKind.Multimedia, player);
-        SetText(_kindLabel, KindChosen.Value ? "Counts as" : "Counts as (guess)");
+        SetText(_kindLabel, KindChosen.Value ? AudioImportLocale.CountsAs : AudioImportLocale.CountsAsGuess);
         SetColor(_heardLabel, player ? DashTheme.TextDim : DashTheme.TextMuted);
         SetColor(_kindLabel, player ? DashTheme.TextDim : DashTheme.TextMuted);
         SetColor(_volumeLabel, player ? DashTheme.TextDim : DashTheme.TextMuted);
@@ -491,19 +483,19 @@ public sealed class AudioImportDialog : ImportDialog
         Paint(_arrive, PlayOnArrival.Value, player);
         Paint(_normalize, Normalize.Value, true);
         SetText(_hint, Normalize.Value
-            ? "Normalize raises the loudest peak to -1 dB as it lands, saved as a new WAV."
-            : player ? (Spatial.Value ? "Fades with distance from the panel." : "Heard at one level by everyone in the world.") : "");
+            ? AudioImportLocale.NormalizeHint
+            : player ? (Spatial.Value ? AudioImportLocale.SpatialHint : AudioImportLocale.FlatHint) : LocaleText.Empty);
         if (_volume is { IsDestroyed: false } && _volume.Interactable.Value != player)
             _volume.Interactable.Value = player;
         RepaintVolume();
 
         int playable = 0;
         foreach (var clip in _clips)
-            if (clip.Playable)
+            if (clip.Playable || clip.ViaVideo)
                 playable++;
         Paint(_import, false, playable > 0, primary: playable > 0);
-        string what = player ? (playable == 1 ? "player" : "players") : (playable == 1 ? "orb" : "orbs");
-        SetText(_import?.Text, playable == 0 ? "Nothing to import" : playable == 1 ? $"Import {what}" : $"Import {playable} {what}");
+        SetText(_import?.Text, playable == 0 ? AudioImportLocale.NothingToImport
+            : player ? AudioImportLocale.ImportPlayers(playable) : AudioImportLocale.ImportOrbs(playable));
         SetText(_status, Status(playable));
         SetColor(_status, playable < _clips.Count ? DashTheme.Warning : DashTheme.TextDim);
     }
@@ -536,13 +528,14 @@ public sealed class AudioImportDialog : ImportDialog
     private void RepaintBars(ClipInfo? shown)
     {
         var bars = shown?.Bars;
-        string note = shown == null ? ""
-            : shown.Remote ? "A link: it plays from the web, so there is nothing here to draw."
-            : !shown.Playable ? $"{Format(shown)} files can't be played here yet."
-            : shown.Problem != null ? shown.Problem
-            : !shown.Read ? "Reading the clip..."
-            : bars == null ? "Too long to draw; it imports all the same."
-            : "";
+        LocaleText note = shown == null ? LocaleText.Empty
+            : shown.Remote ? AudioImportLocale.RemoteNote
+            : shown.ViaVideo ? AudioImportLocale.ViaVideoNote(Format(shown))
+            : !shown.Playable ? AudioImportLocale.CantPlayNote(Format(shown))
+            : shown.Problem is { } problem ? problem
+            : !shown.Read ? AudioImportLocale.ReadingNote
+            : bars == null ? AudioImportLocale.TooLongNote
+            : LocaleText.Empty;
         SetText(_waveNote, note);
 
         int lit = bars == null ? -2 : PlayedBars(shown!);
@@ -577,43 +570,46 @@ public sealed class AudioImportDialog : ImportDialog
 
     private ClipInfo? Shown => _clips.Count == 0 ? null : _clips[System.Math.Clamp(_shown, 0, _clips.Count - 1)];
 
-    private static string Meta(ClipInfo? clip)
+    // one line per shape of facts, a list joined from pieces would come out in the builder's words
+    private static LocaleText Meta(ClipInfo? clip)
     {
         if (clip == null)
-            return "";
+            return LocaleText.Empty;
+        var format = Format(clip);
         if (clip.Remote)
-            return "Link " + Format(clip);
-        var parts = new List<string>();
-        if (clip.Read && clip.Duration > 0.0)
-            parts.Add(Time(clip.Duration));
-        if (clip.Read && clip.Channels > 0)
-            parts.Add(clip.Channels == 1 ? "mono" : clip.Channels == 2 ? "stereo" : $"{clip.Channels} channels");
-        if (clip.Read && clip.SampleRate > 0)
-            parts.Add($"{clip.SampleRate / 1000f:0.#} kHz");
-        parts.Add(Format(clip));
-        if (clip.Read && float.IsFinite(clip.PeakDb))
-            parts.Add($"peak {clip.PeakDb:0.0} dB");
-        else if (clip.Bytes > 0)
-            parts.Add($"{clip.Bytes / (1024f * 1024f):0.0} MB");
-        return string.Join("  ·  ", parts);
+            return AudioImportLocale.MetaLink(format);
+        float megabytes = clip.Bytes / (1024f * 1024f);
+        if (clip.Read && clip.Duration > 0.0 && clip.Channels > 0 && clip.SampleRate > 0)
+        {
+            float kHz = MathF.Round(clip.SampleRate / 100f) / 10f;
+            if (float.IsFinite(clip.PeakDb))
+                return AudioImportLocale.MetaPeak(Time(clip.Duration), clip.Channels, kHz, format, clip.PeakDb);
+            if (clip.Bytes > 0)
+                return AudioImportLocale.MetaSize(Time(clip.Duration), clip.Channels, kHz, format, megabytes);
+        }
+        return clip.Bytes > 0 ? AudioImportLocale.MetaFileSize(format, megabytes) : format;
     }
 
-    private string Status(int playable)
+    private LocaleText Status(int playable)
     {
         int count = _clips.Count;
         if (count == 0)
-            return "";
+            return LocaleText.Empty;
         if (playable == 0)
-            return count == 1
-                ? $"{Format(_clips[0])} files can't be played here yet. Bring it in as a raw file instead."
-                : "None of these can be played here yet. Bring them in as raw files instead.";
+            return count == 1 ? AudioImportLocale.NonePlayableOne(Format(_clips[0])) : AudioImportLocale.NonePlayable;
         if (playable < count)
-            return $"{playable} of {count} can be played; the rest are left out (bring them in as raw files).";
-        return count > 1 ? $"{count} sounds, one set of choices for all of them." : "";
+            return AudioImportLocale.SomePlayable(playable, count);
+        int videos = 0;
+        foreach (var clip in _clips)
+            if (clip.ViaVideo)
+                videos++;
+        if (videos > 0)
+            return videos == count ? AudioImportLocale.ViaVideoAll : AudioImportLocale.ViaVideoSome(videos, count);
+        return count > 1 ? AudioImportLocale.Several(count) : LocaleText.Empty;
     }
 
-    private static string Format(ClipInfo clip)
-        => string.IsNullOrEmpty(clip.Extension) ? "Audio" : clip.Extension.TrimStart('.').ToUpperInvariant();
+    private static LocaleText Format(ClipInfo clip)
+        => string.IsNullOrEmpty(clip.Extension) ? AudioImportLocale.Audio : LocaleText.Plain(clip.Extension.TrimStart('.').ToUpperInvariant());
 
     private static string Time(double seconds)
     {
@@ -643,7 +639,7 @@ public sealed class AudioImportDialog : ImportDialog
         });
     }
 
-    // Off the world thread: the clip's numbers and shape, the samples dropped once they are counted.
+    // off the world thread, samples dropped once counted
     private static void Read(ClipInfo clip)
     {
         if (clip.Remote || !clip.Playable)
@@ -657,17 +653,48 @@ public sealed class AudioImportDialog : ImportDialog
             clip.Bytes = info.Exists ? info.Length : 0;
             if (!info.Exists)
             {
-                clip.Problem = "The file is gone.";
+                clip.Problem = AudioImportLocale.Gone;
                 clip.Playable = false;
                 return;
             }
-            if (clip.Bytes > ReadLimitBytes)
-                return;
-            var bytes = File.ReadAllBytes(clip.Source);
-            if (!AudioDecoders.TryDecode(new ReadOnlyMemory<byte>(bytes), clip.Extension, out var data, out var error) || data == null)
+
+            ClipProbe? probe;
+            string? error;
+            using (var stream = Open(clip.Source))
+                AudioDecoders.TryProbe(stream, clip.Extension, out probe, out error);
+            if (probe != null && AudioDecoders.Refusal(probe) is { } refusal)
             {
-                clip.Problem = "It would not decode: " + (error ?? "unknown format.");
+                clip.Problem = AudioImportLocale.CantPlay(refusal);
                 clip.Playable = false;
+                clip.ViaVideo = ImportHandlers.Video != null;
+                return;
+            }
+            if (probe != null)
+            {
+                clip.Duration = probe.Duration;
+                clip.Channels = probe.Channels;
+                clip.SampleRate = probe.SampleRate;
+                if (probe.Streams || clip.Bytes > ReadLimitBytes)
+                {
+                    var source = clip.Source;
+                    clip.Bars = Sampled(probe.Streamed(() => Task.FromResult<Stream?>(Open(source))));
+                    return;
+                }
+            }
+            else if (clip.Bytes > ReadLimitBytes)
+            {
+                clip.Problem = AudioImportLocale.WontDecode(error != null ? LocaleText.Plain(error) : AudioImportLocale.UnknownFormat);
+                clip.Playable = false;
+                clip.ViaVideo = ImportHandlers.Video != null;
+                return;
+            }
+
+            var bytes = File.ReadAllBytes(clip.Source);
+            if (!AudioDecoders.TryDecode(new ReadOnlyMemory<byte>(bytes), clip.Extension, AudioDecoders.StreamAboveSamples * 2L, out var data, out error) || data == null)
+            {
+                clip.Problem = AudioImportLocale.WontDecode(error != null ? LocaleText.Plain(error) : AudioImportLocale.UnknownFormat);
+                clip.Playable = false;
+                clip.ViaVideo = ImportHandlers.Video != null;
                 return;
             }
             clip.Duration = data.Duration;
@@ -678,7 +705,7 @@ public sealed class AudioImportDialog : ImportDialog
         }
         catch (Exception ex)
         {
-            clip.Problem = "It could not be read: " + ex.Message;
+            clip.Problem = AudioImportLocale.CantRead(ex.Message);
         }
         finally
         {
@@ -686,8 +713,43 @@ public sealed class AudioImportDialog : ImportDialog
         }
     }
 
-    // The loudest sample in each of BarCount stretches, as a height from a 48 dB floor to full scale, so quiet
-    // passages still show.
+    // the user's own file, read in place, shared with anything else that has it open
+    private static Stream Open(string path)
+        => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.RandomAccess);
+
+    // long clip bars from a few short stretches through each bar not every sample, decoding an hour for 64 bars is
+    // minutes of bloody work
+    // no peak is claimed from it
+    private static float[]? Sampled(StreamedClip clip)
+    {
+        using var reader = clip.OpenReader();
+        if (reader == null)
+            return null;
+        var bars = new float[BarCount];
+        var window = new float[StretchFrames * clip.Channels];
+        long frames = clip.FrameCount;
+        for (int b = 0; b < BarCount; b++)
+        {
+            float loudest = 0f;
+            for (int s = 0; s < SampledStretches; s++)
+            {
+                long at = (long)((b + (s + 0.5) / SampledStretches) / BarCount * frames) - StretchFrames / 2;
+                reader.Seek(System.Math.Clamp(at, 0, System.Math.Max(0, frames - StretchFrames)));
+                int read = reader.Read(window);
+                for (int i = 0; i < read * clip.Channels; i++)
+                {
+                    float v = MathF.Abs(window[i]);
+                    if (v > loudest)
+                        loudest = v;
+                }
+            }
+            float db = loudest > 0f ? 20f * MathF.Log10(loudest) : -96f;
+            bars[b] = System.Math.Clamp((db + 48f) / 48f, 0.04f, 1f);
+        }
+        return bars;
+    }
+
+    // loudest sample in each of BarCount stretches, as a height from a 48 dB floor to full scale so quiet passages still show
     private static float[] Shape(AudioClipData data, out float peak)
     {
         var bars = new float[BarCount];
@@ -715,8 +777,7 @@ public sealed class AudioImportDialog : ImportDialog
     }
 
     // PREVIEW
-    // On this machine only, from the file itself: a local slot under the dialog with a clip, a cue player and a
-    // flat output. Nobody else hears it and nothing about it is saved.
+    // local only, not replicated or saved
 
     private void EnsurePreview()
     {
@@ -737,7 +798,7 @@ public sealed class AudioImportDialog : ImportDialog
         RepaintVolume();
     }
 
-    // The shown clip loads as soon as it is shown, so the button plays it at once.
+    // the shown clip loads as soon as it's shown so the button plays it at once
     private void LoadPreview()
     {
         var shown = Shown;
@@ -807,11 +868,11 @@ public sealed class AudioImportDialog : ImportDialog
         Collect();
         var sources = new List<ClipInfo>();
         foreach (var clip in _clips)
-            if (clip.Playable || clip.Remote && AudioDecoders.IsSupportedExtension(clip.Extension))
+            if (clip.Playable || clip.ViaVideo || clip.Remote && AudioDecoders.IsSupportedExtension(clip.Extension))
                 sources.Add(clip);
         if (sources.Count == 0)
         {
-            ShowUnsupported("None of these can be played here yet.\nUse \"As Raw File\" to drop the files into the world.");
+            ShowUnsupported(AudioImportLocale.NoneSupported);
             return;
         }
 
@@ -836,7 +897,10 @@ public sealed class AudioImportDialog : ImportDialog
             slot.GlobalScale = float3.One;
             var source = clip.Source;
             var label = Label(clip);
-            slot.StartTask(() => BringIn(slot, source, label, options));
+            if (clip.Playable)
+                slot.StartTask(() => BringIn(slot, source, label, options));
+            else
+                slot.StartTask(() => BringInAsVideo(slot, source, options));
         }
         Slot.Destroy();
     }
@@ -851,8 +915,8 @@ public sealed class AudioImportDialog : ImportDialog
         return clip.Read && clip.Duration > 0.0 ? $"{name}\n{Time(clip.Duration)}" : name;
     }
 
-    // The file goes into the local store first, so its ADDRESS travels and every machine fetches the bytes;
-    // a link plays from where it is.
+    // file goes into the local store first so its ADDRESS travels and every machine fetches the bytes, a link plays
+    // from where it is
     private static async Task BringIn(Slot slot, string source, string label, Options options)
     {
         Uri uri;
@@ -882,12 +946,12 @@ public sealed class AudioImportDialog : ImportDialog
         }
         else
         {
-            // The user's favourite audio player when they have one, set to play this.
             player = await FavouriteSpawn.FillAsync<AudioPlayer>(slot, FavouriteKind.AudioPlayer);
             if (slot.IsDestroyed)
                 return;
             player ??= slot.AttachComponent<AudioPlayer>();
             player.SetSource(uri);
+            player.SetTitle(label);
             clip = player.Provider;
             if (player.Transport is { } transport)
                 transport.Loop.Value = options.Loop;
@@ -909,12 +973,42 @@ public sealed class AudioImportDialog : ImportDialog
 
         if (player != null && options.PlayOnArrival)
         {
-            // A shared playhead started before the clip has loaded would already be partway in when it arrives.
+            // a shared playhead started before the clip loads would already be partway in when it arrives
             for (int frame = 0; frame < 1200 && !player.IsDestroyed && player.Transport is { IsClipReady: false }; frame++)
                 await WorldContext.NextUpdate();
             if (!player.IsDestroyed)
                 player.Play();
         }
+    }
+
+    // the video path takes the file as is, a stored copy so every machine fetches it, played by the video decoder
+    private static async Task BringInAsVideo(Slot slot, string source, Options options)
+    {
+        var handler = ImportHandlers.Video;
+        if (handler == null || slot.IsDestroyed)
+            return;
+        await FavouriteSpawn.FillAsync<VideoPlayer>(slot, FavouriteKind.VideoPlayer);
+        if (slot.IsDestroyed)
+            return;
+        await handler.ImportAsync(slot, source, new VideoImportOptions(IsRemote(source), StereoLayout.None, VideoProjection.Flat));
+        await WorldContext.ToWorld();
+        if (slot.IsDestroyed || slot.GetComponentInChildren<VideoPlayer>() is not { } player)
+            return;
+        player.Loop = options.Loop;
+        if (player.AudioOutput.Target is { } output)
+        {
+            output.Spatialize.Value = options.Spatial;
+            output.SpatialBlend.Value = options.Spatial ? 1f : 0f;
+            output.Volume.Value = options.Gain;
+            if (options.Kind is { } kind)
+                output.AudioTypeGroup.Value = kind;
+        }
+        if (!options.PlayOnArrival)
+            return;
+        for (int frame = 0; frame < 1200 && !player.IsDestroyed && player.Provider is { IsLoadPending: true }; frame++)
+            await WorldContext.NextUpdate();
+        if (!player.IsDestroyed && player.Provider is { LoadFailure: null })
+            player.Play();
     }
 
     // HELPERS
@@ -948,10 +1042,10 @@ public sealed class AudioImportDialog : ImportDialog
         return string.IsNullOrEmpty(name) ? source : name;
     }
 
-    private static void SetText(Text? text, string content)
+    private static void SetText(Text? text, in LocaleText content)
     {
-        if (text != null && !text.IsDestroyed && !string.Equals(text.Content.Value, content, StringComparison.Ordinal))
-            text.Content.Value = content;
+        if (text != null && !text.IsDestroyed)
+            LocaleTextRegistry.Bind(text, in content);
     }
 
     private static void SetColor(Text? text, in color tint)

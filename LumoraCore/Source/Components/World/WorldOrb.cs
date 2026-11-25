@@ -12,27 +12,18 @@ using Lumora.Core.Components.Network;
 using Lumora.Core.Components.UI;
 using Lumora.Core.Math;
 using Lumora.Core.Physics;
+using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components;
 
-// A destination you can pick up. Hand somebody an orb and they are holding the address of a place;
-// touch it twice, or press primary while carrying it, and you go there.
-//
-// Two layers, and the split matters. The ROOT slot is replicated: the collider, the grab, the laser
-// target, the menu source and the link fields themselves, because an orb is a real object other
-// people can see and take. Everything DRAWN hangs off local slots each peer builds for itself, and
-// that is deliberate - "the world you are standing in" and "which way is the viewer" are different
-// answers on every machine, so a replicated rim colour would show you somebody else's state and a
-// replicated billboard would face one person at a time. Nothing under the visual root is saved or
-// sent; it is rebuilt from the replicated fields wherever the orb ends up. -xlinka
+// Visual children are local and rebuilt from synced fields; never saved or sent.
 [ComponentCategory("World")]
 public sealed class WorldOrb : WorldLink, IHeldActivatable
 {
     public const float OrbRadius = 0.05f;
 
-    // Above the Grabbable's own interaction priority so the laser resolves the orb to the ray target
-    // and a press activates rather than doing nothing. Grabbing is unaffected: the hand walks up the
-    // hit slot's chain looking for a grabbable rather than using the interaction target it resolved.
+    // above Grabbable's priority so the laser targets the orb and a press activates it
+    // grab still works, the hand walks up the hit slot's parents for a grabbable and ignores the interaction target
     private const int RayPriority = 2000;
 
     private const string VisualSlotName = "Orb Visual";
@@ -40,6 +31,8 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
     private const string InfoSlotName = "Info";
     private const string FontSlotName = "OrbFont";
     private const string PictureSlotName = "Picture";
+
+    private static readonly colorHDR Faded = new colorHDR(0.32f, 0.32f, 0.34f, 1f);
 
     private const float DoubleTapWindow = 0.5f;
     private const float FlashSeconds = 0.5f;
@@ -73,8 +66,9 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
     public override void OnStart()
     {
         base.OnStart();
-        // A loaded or replicated orb never ran OnAttach here. The interaction half arrives with the
-        // slot (it is replicated and saved), the visual half is local and has to be built per peer.
+        // loaded or replicated orbs never ran OnAttach here. interaction parts come with the slot saved and
+        // replicated,
+        // the visual is local and built per peer
         if (World?.IsAuthority == true)
             BuildInteraction();
         BuildVisual();
@@ -103,13 +97,12 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
 
         var collider = slot.GetComponent<SphereCollider>() ?? slot.AttachComponent<SphereCollider>();
         collider.Radius.Value = OrbRadius;
-        // A trigger: the orb is something to point at and pick up, not something to walk into.
+        // trigger, for pointing and grabbing only, no collision
         collider.Type.Value = ColliderType.Trigger;
 
         var grab = slot.GetComponent<Grabbable>() ?? slot.AttachComponent<Grabbable>();
         grab.AllowGrab.Value = true;
         grab.Scalable.Value = false;
-        grab.FollowRotation.Value = true;
 
         _ray = slot.GetComponent<RayTarget>() ?? slot.AttachComponent<RayTarget>();
         _ray.AllowActivation.Value = true;
@@ -153,9 +146,9 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
         _rim.FarColor.Value = Clear;
         _rim.Exponent.Value = 2f;
 
-        // Two renderers over the same sphere: the solid body underneath, the fresnel shell over it, so
-        // the state colour reads as a rim rather than repainting the picture. Taken in collection
-        // order so a rebuild binds the same two rather than stacking a third.
+        // two renderers on one sphere, solid body under and fresnel shell over so the state colour shows as a rim and
+        // the picture stays
+        // taken in collection order so a rebuild reuses the same two and doesnt stack a third
         MeshRenderer? bodyRenderer = null;
         MeshRenderer? rimRenderer = null;
         foreach (var existing in body.GetComponents<MeshRenderer>())
@@ -183,8 +176,8 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
         ApplyLabels();
     }
 
-    // Text with no font renders NOTHING, so the orb brings its own rather than hoping a canvas is
-    // nearby. Same shape WidgetPanel uses, on the local visual root so it is never saved.
+    // text with no font renders absolutely NOTHING ffs, so the orb carries its own same as WidgetPanel
+    // on the local visual root so its never saved
     private static FontProvider EnsureFont(Slot visual)
     {
         var fontSlot = visual.FindChild(FontSlotName, recursive: false) ?? visual.AddSlot(FontSlotName);
@@ -262,8 +255,8 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
         }
     }
 
-    // A picture if the link has one, a flat mode colour if it does not. The provider is built the
-    // moment a URL turns up, which for a session link is a couple of frames after the spawn.
+    // thumbnail if there is one, else flat mode colour. the provider gets built once a URL shows up, a couple of
+    // frames after spawn for a session link
     private void ApplyThumbnail()
     {
         if (_body == null || _body.IsDestroyed || _visual == null || _visual.IsDestroyed)
@@ -280,7 +273,8 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
             _body.Texture.Target = _picture;
         }
 
-        var wanted = url != null ? colorHDR.White : ModeColor();
+        // removed world = greyed orb, readable from across the room
+        var wanted = IsRemoved ? Faded : url != null ? colorHDR.White : ModeColor();
         if (_appliedBody.r == wanted.r && _appliedBody.g == wanted.g
             && _appliedBody.b == wanted.b && _appliedBody.a == wanted.a)
             return;
@@ -290,9 +284,6 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
 
     // ACTIVATION
 
-    // Pointing at a resting orb and pressing primary. One press flashes so you know the orb heard
-    // you; the second inside half a second takes you there. A single press cannot open a world by
-    // accident, which is the whole reason for the two-tap.
     private void OnRayActivated(float3 hitPoint)
     {
         double now = World?.Time.TotalTime ?? 0d;
@@ -307,8 +298,8 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
         _flashRemaining = FlashSeconds;
     }
 
-    // Primary press while carrying the orb. The hand offers the press here before its own align
-    // gesture, so holding an orb and clicking goes to the place rather than snapping it to an axis.
+    // primary press while held. the hand tries this before its align gesture, so clicking with a held orb opens the
+    // world and doesn't snap it to an axis
     public bool OnHeldActivate(Grabber grabber)
     {
         Open();
@@ -321,15 +312,13 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
     {
         if (entry == null)
         {
-            reason = "no session";
+            reason = WorldLinkLocale.NoSession.Resolve();
             return false;
         }
         string name = string.IsNullOrEmpty(entry.Name) ? (entry.JoinUrl?.Host ?? "Session") : entry.Name;
         return Spawn(into, name, orb => orb.FillFrom(entry), out reason);
     }
 
-    // A link to a world that is already open on this machine. Sessions are addressed by their
-    // published URL, so an unshareable world produces no orb rather than a dead one.
     public static bool SpawnForWorld(World into, World target, out string? reason)
     {
         if (!CanShareSession(target, out reason))
@@ -338,16 +327,24 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
         return Spawn(into, name, orb => orb.FillFrom(target), out reason);
     }
 
-    public static bool SpawnForSavedWorld(World into, string path, out string? reason)
+    public static bool SpawnForPublished(World into, PublishedWorldInfo world, out string? reason)
     {
-        string name = string.IsNullOrEmpty(path) ? "Saved world" : System.IO.Path.GetFileNameWithoutExtension(path);
-        return Spawn(into, name, orb => orb.FillSaved(path), out reason);
+        if (world == null)
+        {
+            reason = WorldLinkLocale.NoWorld.Resolve();
+            return false;
+        }
+        return Spawn(into, world.Name, orb => orb.FillPublished(world), out reason);
     }
 
-    // The gates answer now; the orb itself is made inside the target world's own update. A dash button
-    // fires from the userspace world's update, and writing straight into a session world from there
-    // races that world's sync thread, which holds the world's lock while it builds each delta. True
-    // means it is queued, not that it exists yet. -xlinka
+    public static bool SpawnForSavedItem(World into, InventoryEntry entry, string ownerId, out string? reason)
+    {
+        return Spawn(into, entry.Name, orb => orb.FillSavedItem(entry, ownerId), out reason);
+    }
+
+    // made inside the target worlds update, writing from the userspace update races that worlds sync thread and its a
+    // right mess
+    // true means queued not that it exists yet -xlinka
     private static bool Spawn(World into, string name, Action<WorldOrb> fill, out string? reason)
     {
         if (!CanSpawnIn(into, out reason))
@@ -356,7 +353,7 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
         var root = into.RootSlot;
         if (root == null || root.IsDestroyed)
         {
-            reason = "no world";
+            reason = WorldLinkLocale.NoWorld.Resolve();
             return false;
         }
 
@@ -367,7 +364,6 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
             using var own = into.EnterSpawnAllocation();
             var slot = root.AddSlot("World Orb: " + name);
             slot.GlobalPosition = InFrontOfLocalHead(into);
-            // The user's favourite orb when they have one, pointed at this place.
             FavouriteSpawn.Fill<WorldOrb>(slot, FavouriteKind.WorldOrb, favourite =>
             {
                 if (slot.IsDestroyed)
@@ -381,8 +377,8 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
         return true;
     }
 
-    // Arm's length, a little under the eyeline so it does not sit in the middle of the view. The view
-    // direction here is the head's MINUS Z; +Z points out the back of the head.
+    // arms length, a bit under eye level so its not in the middle of the view
+    // view direction is the heads MINUS Z, +Z points out the back of the head
     private static float3 InFrontOfLocalHead(World into)
     {
         var userRoot = into.LocalUser?.Root;

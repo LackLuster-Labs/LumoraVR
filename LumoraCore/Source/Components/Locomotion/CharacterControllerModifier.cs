@@ -6,26 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-/// <summary>Which character movement parameter a surface modifier acts on.</summary>
-public enum CharacterControllerParameter
-{
-    MaximumTractionSlope,
-    MaximumSupportSlope,
-    TractionSpeed,
-    SlidingSpeed,
-    TractionForce,
-    SlidingForce,
-    TractionJumpSpeed,
-    SlidingJumpSpeed,
-    MaximumGlueForce
-}
-
-/// <summary>
-/// Surface-driven character parameter modifier: while a character stands on (contacts) a collider on
-/// this slot, the chosen parameter is overridden/added/multiplied. Ice, speed strips, low-jump zones.
-/// The character hook consumes TractionSpeed, TractionJumpSpeed and MaximumTractionSlope; the other
-/// parameters are accepted for content compatibility but have no engine effect yet. -xlinka
-/// </summary>
+// read off the ground a body last stood on. TractionForce and SlidingForce load but do sod all, traction is instant
+// and sliding steers at a set pull -xlinka
 [ComponentCategory("Users/Locomotion/Modifiers")]
 public abstract class CharacterControllerModifier : Component
 {

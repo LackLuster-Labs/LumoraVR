@@ -5,12 +5,8 @@ using Lumora.Core.Media;
 
 namespace Lumora.Core.Components.Media;
 
-// Runs one playable off another: a second camera angle against the main video, an animation against a
-// clip, a light flicker against a track. Rate and offset are there so the follower can run a fraction
-// of the leader's timeline (a preview strip) or sit a fixed distance behind it.
-//
-// The position is pushed through the follower's own seek, which re-anchors and therefore replicates, so
-// this is deliberately a LOCAL relationship: point it at a follower nobody else is driving. -xlinka
+// only the user the follower sits under drives it otherwise the host
+// a seek re-anchors and replicates so wait for drift dont send the bloody thing every frame - xlinka
 [ComponentCategory("Media")]
 public sealed class PlaybackSynchronizer : Component
 {
@@ -23,6 +19,9 @@ public sealed class PlaybackSynchronizer : Component
 
     public IPlayable? SourcePlayable => Source.Target as IPlayable;
     public IPlayable? TargetPlayable => Target.Target as IPlayable;
+
+    private const float MaxDriftSeconds = 0.1f;
+    private const float MaxDriftNormalized = 0.002f;
 
     public PlaybackSynchronizer()
     {
@@ -39,7 +38,7 @@ public sealed class PlaybackSynchronizer : Component
 
         var source = SourcePlayable;
         var target = TargetPlayable;
-        if (source == null || target == null || ReferenceEquals(source, target))
+        if (source == null || target == null || ReferenceEquals(source, target) || !DrivesHere())
             return;
 
         if (source.IsPlaying)
@@ -57,11 +56,27 @@ public sealed class PlaybackSynchronizer : Component
         float position = (normalized ? source.NormalizedPosition : source.Position) * rate + PositionOffset.Value;
 
         if (normalized)
-            target.NormalizedPosition = position;
-        else
+        {
+            if (System.MathF.Abs(target.NormalizedPosition - position) > MaxDriftNormalized)
+                target.NormalizedPosition = position;
+        }
+        else if (System.MathF.Abs(target.Position - position) > MaxDriftSeconds)
+        {
             target.Position = position;
+        }
 
-        target.Loop = source.Loop;
-        target.Speed = source.Speed * rate;
+        if (target.Loop != source.Loop)
+            target.Loop = source.Loop;
+        float speed = source.Speed * rate;
+        if (target.Speed != speed)
+            target.Speed = speed;
+    }
+
+    private bool DrivesHere()
+    {
+        var slot = Target.Target?.Slot;
+        if (slot?.ActiveUserRoot != null)
+            return slot.IsUnderLocalUser;
+        return World?.IsAuthority == true;
     }
 }

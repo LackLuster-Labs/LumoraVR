@@ -3,18 +3,20 @@
 
 using System;
 using System.Collections.Generic;
+using Lumora.Core.Localization;
 
 namespace Lumora.Core.Components.Import;
 
+// root is a placed slot at the dialog, world thread. the import owns it from there and takes it down when done
 public delegate void FolderImportMethod(Slot root, string path);
 
 public sealed class FolderImporterInfo
 {
-    public string Name { get; }
-    public string Description { get; }
+    public LocaleText Name { get; }
+    public LocaleText Description { get; }
     public FolderImportMethod ImportMethod { get; }
 
-    public FolderImporterInfo(string name, string description, FolderImportMethod importMethod)
+    public FolderImporterInfo(LocaleText name, LocaleText description, FolderImportMethod importMethod)
     {
         Name = name;
         Description = description;
@@ -22,12 +24,9 @@ public sealed class FolderImporterInfo
     }
 }
 
-// Registry for folder-level importers. Subsystems (avatar slices, image sequences,
-// audio batches, etc.) register their own entries; FolderImportDialog renders one
-// button per entry. - xlinka
 public static class FolderImporter
 {
-    private static readonly List<FolderImporterInfo> _importers = new();
+    private static readonly List<FolderImporterInfo> _importers = FolderImports.BuiltIn();
 
     public static IReadOnlyList<FolderImporterInfo> FolderImporters => _importers;
 
@@ -37,10 +36,8 @@ public static class FolderImporter
         _importers.Add(info);
     }
 
-    public static void Register(string name, string description, FolderImportMethod method)
+    public static void Register(LocaleText name, LocaleText description, FolderImportMethod method)
     {
         Register(new FolderImporterInfo(name, description, method));
     }
-
-    public static void Clear() => _importers.Clear();
 }

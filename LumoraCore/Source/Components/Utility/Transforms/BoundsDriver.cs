@@ -5,16 +5,11 @@ using System;
 using Lumora.Core.Components.Meshes;
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives a size and a centre from the bounds of one component's geometry, in this slot's space: a collider
-// that hugs a label, a backing plate that grows with its text. The source is a procedural mesh (a text
-// renderer included), a mesh renderer or a collider.
-//
-// Measures only when the geometry can have moved. A procedural mesh is watched through its clear count and
-// vertex count, which every rebuild moves; anything else through the source's own change events. The measure
-// itself is one pass over the mesh, so an idle driver costs three compares a frame. -xlinka
+// wake on source, mesh or activation changes instead of polling unchanged bounds each frame - xlinka
 [ComponentCategory("Utility/Transforms")]
 [DefaultUpdateOrder(100)]
 public class BoundsDriver : Component
@@ -25,16 +20,26 @@ public class BoundsDriver : Component
 
     public readonly FieldDrive<float3> Center;
 
-    // Added to the measured size after scaling.
+    // added after Scale
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Padding;
 
     public readonly Sync<float3> Scale;
 
     private Component? _watched;
+    private ProceduralMesh? _watchedMesh;
+    private Slot? _watchedSlot;
     private object? _stampMesh;
     private int _stampClears = -1;
     private int _stampVertices = -1;
     private bool _dirty = true;
+    // the wake came from a watched thing, not a field of this one
+    private bool _woken;
+    // reading the source can build its mesh right there, that build is the one being measured
+    private bool _measuring;
+    private Action<IChangeable>? _onSourceChanged;
+    private Action<ProceduralMesh>? _onGeometryChanged;
+    private Action<Slot>? _onActiveChanged;
 
     public BoundsDriver()
     {
@@ -45,44 +50,114 @@ public class BoundsDriver : Component
         Scale = new Sync<float3>(this, float3.One);
     }
 
+    public override void OnStart()
+    {
+        base.OnStart();
+        _watchedSlot = Slot;
+        if (_watchedSlot != null)
+            _watchedSlot.ActiveChanged += _onActiveChanged ??= OnSlotActiveChanged;
+    }
+
+    protected override void OnSyncMemberChanged(IChangeable member)
+    {
+        _dirty = true;
+        base.OnSyncMemberChanged(member);
+    }
+
     public override void OnChanges()
     {
         base.OnChanges();
-        _dirty = true;
+        // a wake from a watched thing only measures when its stamp moved or it said it changed, anything else that
+        // marks this changed is a reason to measure again like it always was
+        if (!_woken)
+            _dirty = true;
+        _woken = false;
+        Refresh();
     }
 
     public override void OnDestroy()
     {
         Watch(null);
+        WatchMesh(null);
+        if (_watchedSlot != null && _onActiveChanged != null)
+            _watchedSlot.ActiveChanged -= _onActiveChanged;
+        _watchedSlot = null;
         base.OnDestroy();
     }
 
-    public override void OnUpdate(float delta)
+    // same gate the update had, disabled or switched off waits for the next wake with whatever it owes kept
+    private void Refresh()
     {
+        if (!ShouldRunUpdate)
+            return;
         if (!Size.IsLinkValid && !Center.IsLinkValid)
             return;
 
         var source = Source.Target;
         if (!ReferenceEquals(source, _watched))
             Watch(source);
+        WatchMesh(MeshOf(source));
 
-        if (!Stamp(source) && !_dirty)
-            return;
-        _dirty = false;
-
-        if (source != null && !source.IsDestroyed && Measure(source, out var bounds))
+        _measuring = true;
+        try
         {
-            Size.SetValue(Finite(bounds.Size * Scale.Value + Padding.Value));
-            Center.SetValue(Finite(bounds.Center));
+            if (!Stamp(source) && !_dirty)
+                return;
+            _dirty = false;
+
+            if (source != null && !source.IsDestroyed && Measure(source, out var bounds))
+            {
+                Size.SetValue(Finite(bounds.Size * Scale.Value + Padding.Value));
+                Center.SetValue(Finite(bounds.Center));
+            }
+            else
+            {
+                Size.SetValue(Finite(Padding.Value));
+                Center.SetValue(float3.Zero);
+            }
         }
-        else
+        finally
         {
-            Size.SetValue(Finite(Padding.Value));
-            Center.SetValue(float3.Zero);
+            _measuring = false;
         }
     }
 
-    // True when the watched geometry moved since the last measure.
+    private void Wake()
+    {
+        if (_measuring || IsDestroyed)
+            return;
+        if (!IsChangeDirty)
+            _woken = true;
+        MarkChangeDirty();
+    }
+
+    private void OnSlotActiveChanged(Slot slot)
+    {
+        if (slot.IsActive)
+            Wake();
+    }
+
+    private static ProceduralMesh? MeshOf(Component? source) => source switch
+    {
+        ProceduralMesh procedural => procedural,
+        MeshRenderer renderer => renderer.Mesh.Target as ProceduralMesh,
+        _ => null,
+    };
+
+    private void WatchMesh(ProceduralMesh? mesh)
+    {
+        if (ReferenceEquals(mesh, _watchedMesh))
+            return;
+        if (_watchedMesh != null && _onGeometryChanged != null)
+            _watchedMesh.GeometryChanged -= _onGeometryChanged;
+        _watchedMesh = mesh;
+        if (mesh != null)
+            mesh.GeometryChanged += _onGeometryChanged ??= OnGeometryChanged;
+    }
+
+    private void OnGeometryChanged(ProceduralMesh mesh) => Wake();
+
+    // true when the watched geometry changed since the last measure
     private bool Stamp(Component? source)
     {
         object? mesh = null;
@@ -152,15 +227,22 @@ public class BoundsDriver : Component
 
     private void Watch(Component? source)
     {
+        _onSourceChanged ??= OnSourceChanged;
         if (_watched != null)
-            _watched.Changed -= OnSourceChanged;
+            _watched.Changed -= _onSourceChanged;
         _watched = source;
         if (_watched != null)
-            _watched.Changed += OnSourceChanged;
+            _watched.Changed += _onSourceChanged;
         _dirty = true;
     }
 
-    private void OnSourceChanged(IChangeable changed) => _dirty = true;
+    private void OnSourceChanged(IChangeable changed)
+    {
+        if (_measuring)
+            return;
+        _dirty = true;
+        Wake();
+    }
 
     private static bool Valid(in BoundingBox box)
         => box.Min.x <= box.Max.x && box.Min.y <= box.Max.y && box.Min.z <= box.Max.z;

@@ -8,28 +8,12 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
-// The host's copy of the group's member list and ban list, for a world hosted for a group.
-//
-// It exists because the door and the roles need an answer that no client can author. The joining peer
-// knows perfectly well which groups it is in and its word for that is worth nothing here; the only
-// membership this world honours is the one the HOST read off the service with the host's own token. So
-// this component fetches, and pushes what it fetched into the permission gate, and everything downstream
-// asks the gate.
-//
-// Attached by the host at create time when the world is hosted for a group, and it is deliberately not
-// replicated in any useful sense: it carries no sync members, so a guest that ends up with the component
-// gets an object that fetches nothing (the routes are member-only and it is not the host's token) and
-// pushes nothing (every path is authority-gated). Nothing here is a secret, but nothing here is a client's
-// to decide either.
-//
-// FAIL-CLOSED, in order: before the first fetch lands the roster is empty, so a members-only door refuses
-// everyone and nobody is a group moderator. A fetch that fails leaves the last good roster exactly where
-// it was rather than blanking a room full of people because one request timed out. -xlinka
+// trust only rosters fetched with the hosts token
+// deny until the first fetch succeeds and retain the last good roster on later failures - xlinka
 [ComponentCategory("Hidden")]
 public sealed class GroupHostRoster : Component
 {
-    // The service allows 30 calls a minute per address. Two calls every five minutes is nothing, and a
-    // group's membership does not move fast enough to want more. -xlinka
+    // service limit is 30 calls a minute per address, this makes two every five minutes -xlinka
     public const float RefreshSeconds = 300f;
 
     private readonly Dictionary<string, string> _members = new(StringComparer.Ordinal);
@@ -42,8 +26,6 @@ public sealed class GroupHostRoster : Component
 
     public IReadOnlyCollection<string> Bans => _bans;
 
-    // False until a fetch has actually come back. The door does not read this - an empty roster already
-    // refuses - but the Permissions tab can say "still reading the roster" instead of "nobody is a member".
     public bool HasRoster { get; private set; }
 
     public DateTime LastFetchUtc { get; private set; }
@@ -56,8 +38,7 @@ public sealed class GroupHostRoster : Component
         if (World == null || !World.IsAuthority)
             return;
 
-        // Push the empty roster before anything else so the gate starts from a roster this component owns
-        // rather than from whatever a previously hosted world in this process left behind.
+        // push the empty roster first, the gate might still hold one from an earlier hosted world in this process
         Push();
         _countdown = RefreshSeconds;
         Fetch();
@@ -76,8 +57,6 @@ public sealed class GroupHostRoster : Component
         Fetch();
     }
 
-    // Ask now rather than waiting out the interval. Used by the create path so the first roster lands as
-    // close to the world starting as the round trip allows.
     public void RequestRefresh()
     {
         if (World == null || !World.IsAuthority)
@@ -116,9 +95,7 @@ public sealed class GroupHostRoster : Component
                 else
                     failure = memberResult?.Message;
 
-                // Bans are Admin-only. A host who runs an event for a group they only build in gets a 403
-                // here and that is not a failure of the fetch: the members list is what the door needs, and
-                // a ban list we are not entitled to read stays empty rather than blanking the members.
+                // bans are Admin-only so a 403 here isnt a fetch failure, the ban list stays empty and members stay
                 if (banResult is { Success: true, Data: not null })
                     bans = banResult.Data;
             }
@@ -134,8 +111,6 @@ public sealed class GroupHostRoster : Component
 
             if (members == null)
             {
-                // The previous roster stands. Say so once per failure rather than silently carrying on:
-                // a host whose token expired mid-event needs to know why nobody new can get in. -xlinka
                 LumoraLogger.Warn($"GroupHostRoster: could not read group '{groupId}' " +
                     $"({failure ?? "no answer"}); keeping the roster we already had.");
                 return;

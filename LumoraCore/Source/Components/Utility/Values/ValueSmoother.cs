@@ -7,14 +7,7 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives a field so it eases toward a target value instead of snapping to it.
-//
-// Update order is deliberately POSITIVE: a smoother has to run after whatever produced the value it is
-// chasing, or it spends every frame easing toward last frame's target and lags by one frame forever.
-//
-// The blend factor is exp-based rather than a raw delta*speed lerp, so the same Speed converges at the
-// same real rate at 30fps and at 144fps. A plain lerp is frame-rate dependent and visibly stiffer on a
-// fast machine. -xlinka
+// positive update order, has to run after the values producer or this lags a frame behind forever -xlinka
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(100)]
 [ComponentGenericTypes(
@@ -25,11 +18,11 @@ public class ValueSmoother<T> : Component
 {
     public readonly Sync<T> TargetValue;
 
-    // Higher is snappier, zero holds still.
+    // higher is snappier, 0 holds still
     public readonly Sync<float> Speed;
 
-    // A write that lands on the smoothed field becomes the new target instead, so whatever sets the field
-    // directly (a slider, a script, a grab) eases there rather than snapping and being pulled back.
+    // a write to the smoothed field becomes the new target, so a slider, script or grab eases there instead of
+    // snapping and getting pulled back
     public readonly Sync<bool> WriteBack;
 
     public readonly HoldingFieldDrive<T> Value;
@@ -56,9 +49,7 @@ public class ValueSmoother<T> : Component
         if (speed <= 0f || delta <= 0f)
             return;
 
-        // Read the current value back out of the driven field. Keeping a private copy instead would go
-        // stale the moment anything else wrote the field (a reparent, a load, a hand edit) and the
-        // smoother would yank it back from a position nothing is at any more.
+        // read back from the driven field, a private copy goes stale on any other write and the smoother yanks it straight back
         float factor = 1f - MathF.Exp(-speed * delta);
         Value.SetValue(blend(Value.DrivenValue, TargetValue.Value, factor));
     }

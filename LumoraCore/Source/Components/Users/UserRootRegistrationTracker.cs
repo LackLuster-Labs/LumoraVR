@@ -3,11 +3,6 @@
 
 namespace Lumora.Core.Components;
 
-// Drop-in helper for components that can't use UserRootComponent as a base
-// (typically ImplementableComponent subclasses that already need a hook).
-// Construct one with the owning component, call Attach() in OnAwake and
-// Detach() in OnDestroy. Re-registers automatically when ActiveUserRoot
-// changes. - xlinka
 public sealed class UserRootRegistrationTracker
 {
     private readonly Component _component;

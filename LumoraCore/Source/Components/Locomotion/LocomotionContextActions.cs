@@ -5,21 +5,16 @@ using Lumora.Core.Components.UI;
 
 namespace Lumora.Core.Components;
 
-// Contributes the locomotion module picker to the context menu - one toggle
-// item per registered module, current one highlighted. Runs on the peer
-// opening the menu; activation goes through the controller's permission
-// check. - xlinka
 [ComponentCategory("Users/Locomotion")]
 public class LocomotionContextActions : ContextMenuItemSource
 {
     public override void PopulateContextMenu(ContextMenuPage page, ContextMenuContext context)
     {
-        // Locomotion is the local user's own concern.
+        // local user only
         if (Slot?.ActiveUserRoot?.ActiveUser != World?.LocalUser)
             return;
 
-        // A hand holding a tool in VR has the tool's actions on its ring instead. Desktop has one pointer,
-        // so it keeps these.
+        // VR hand with a tool shows the tool's actions instead. desktop has one pointer so it keeps these
         if (Engine.Current?.InputInterface?.IsVRActive == true && context?.HandHasTool(Slot?.ActiveUserRoot?.Slot) == true)
             return;
 
@@ -28,9 +23,8 @@ public class LocomotionContextActions : ContextMenuItemSource
         if (locomotion == null || locomotion.Modules.Count == 0)
             return;
 
-        // Modules live one level down: root shows a single "Locomotion"
-        // entry that opens the picker sub-page.
-        var subPage = new ContextMenuPage("Locomotion");
+        // modules go one level down, root has one "Locomotion" entry that opens the picker
+        var subPage = new ContextMenuPage(LocomotionLocale.Menu.Resolve());
         foreach (var module in locomotion.Modules)
         {
             if (module == null || module.IsDestroyed)
@@ -49,7 +43,6 @@ public class LocomotionContextActions : ContextMenuItemSource
                 KeepsOpen = true,
                 FillColor = new[] { 0.13f, 0.16f, 0.24f, 0.92f },
                 OnPressed = _ => locomotion.ActivateModule(captured),
-                // The picks are one choice: the one pressed lights up and the one it replaced goes dark.
                 Refresh = item =>
                 {
                     bool active = !locomotion.IsDestroyed && ReferenceEquals(locomotion.ActiveModule, captured);
@@ -67,7 +60,7 @@ public class LocomotionContextActions : ContextMenuItemSource
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Self,
-            Label = "Locomotion",
+            Label = LocomotionLocale.Menu.Resolve(),
             FillColor = new[] { 0.13f, 0.16f, 0.24f, 0.92f },
             SubPage = subPage,
         });

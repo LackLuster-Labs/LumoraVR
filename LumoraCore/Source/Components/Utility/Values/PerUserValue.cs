@@ -1,57 +1,47 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System.Collections.Generic;
 using System.IO;
 using Lumora.Core.Networking.Sync;
 using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components.Utility;
 
-// What a write to a per-user field does.
-public enum PerUserWrite
-{
-    // Nothing that lasts: the next update puts the viewer's value back.
-    Dropped,
-    // Changes the shared default, for everyone without an entry of their own.
-    SetsDefault,
-    // Becomes the writer's own entry.
-    SetsOwn,
-}
-
-// Drives a field with a value chosen per viewer: each peer gets its own local user's entry, or the
-// shared default when that user has none.
-//
-// The overrides replicate, the SELECTION does not. Every peer holds the whole table and picks its own
-// row, so the driven field genuinely differs from machine to machine while nothing per-user ever goes
-// on the wire. That only works because a driven value is excluded from field sync in both directions,
-// so one peer's pick can never be broadcast over another's.
-//
-// Picks again when something it reads changed: its own members, an entry, the user at this machine
-// arriving, or somebody writing over the field it drives. -xlinka
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
-public class PerUserValue<T> : Component
+public class PerUserValue<T> : Component, IAuthoredDefault
 {
-    // Used for any user without an entry.
+    // for users with no entry
     public readonly Sync<T> Default;
 
     public readonly Sync<bool> ClearOnUserLeave;
 
-    // What a write to the driven field does; a toggle or a slider on it is a per-user control with SetsOwn.
+    // what a write to the driven field does. SetsOwn makes a toggle or slider on it a per-user control
     public readonly Sync<PerUserWrite> Writes;
 
-    // Replicates in full to every peer.
+    // replicates in full to every peer
     public readonly SyncList<UserValueEntry<T>> Overrides;
 
-    // With the local user's value. Holds unless writes are dropped, so a write lands in Written.
+    // driven with the local user's value. holds unless writes are Dropped, so a write lands in Written
     public readonly HoldingFieldDrive<T> Target;
 
-    // The local user's latest own write, which holds here even when the table would not take it. Never
-    // synced: it changes what this machine shows and nothing anyone else sees.
     private bool _hasLocal;
     private T _local = default!;
+    // this users entry as it stood when a write was kept here instead of in the table
+    private UserValueEntry<T>? _localEntry;
+    private T _localSeen = default!;
     private ChangeFollow? _follow;
+
+    // the field this machine drives, put back to Default once the drive moves off it
+    private IField<T>? _driven;
+
+    // attached this session with no field then pointed at one later, which is how a user sets it up by hand. that
+    // first field gives Default its value
+    private bool _takeDefault;
+    private ulong _attachedUpdate;
+    private bool _pointedLater;
 
     public static bool IsValidGenericType => DrivenValueTypes.IsPrimitive(typeof(T));
 
@@ -59,42 +49,59 @@ public class PerUserValue<T> : Component
     {
         Default = new Sync<T>(this, SyncCoder.GetDefault<T>());
         ClearOnUserLeave = new Sync<bool>(this, true);
-        Writes = new Sync<PerUserWrite>(this, PerUserWrite.Dropped);
+        Writes = new Sync<PerUserWrite>(this, PerUserWrite.SetsDefault);
         Overrides = new SyncList<UserValueEntry<T>>();
-        // The whole point is per-peer divergence, so this must never generate sync data.
+        // per-peer divergence is the point, this must never generate sync data
         Target = new HoldingFieldDrive<T>(this) { LocalValueOnly = true };
         Target.Holds = () => Writes.Value != PerUserWrite.Dropped;
         Target.SetupValueSetHook(Written);
     }
 
-    // A toggle or a slider writing the driven field, on the writer's machine. An own entry goes in the shared
-    // table when the gate lets this user edit it, so every peer can count it; a world that is frozen for
-    // them still gets their choice on their own screen, which is all a per-viewer value ever shows. A new
-    // default is a shared edit like any other and is refused the same way. -xlinka
     private void Written(SyncField<T> field, T value)
     {
         var user = World?.LocalUser;
         if (user == null)
             return;
-        if (Writes.Value == PerUserWrite.SetsDefault)
+        if (Writes.Value == PerUserWrite.SetsDefault && !HasOwn(user))
         {
             Default.Value = value;
             Target.SetValue(ValueFor(user));
             return;
         }
+        // kept here only when the table refuses it. kept on every write it outlives a removed entry and the old value
+        // sticks through every later write -xlinka
+        _hasLocal = !TrySetOverride(user, value);
         _local = value;
-        _hasLocal = true;
-        if (Overrides.IsWriteAllowed())
-        {
-            try
-            {
-                SetOverride(user, value);
-            }
-            catch (System.UnauthorizedAccessException)
-            {
-            }
-        }
+        _localEntry = FindOverride(user);
+        _localSeen = _localEntry != null ? _localEntry.Value.Value : default!;
         Target.SetValue(value);
+    }
+
+    // an entry, or a write kept here when the table refused it
+    private bool HasOwn(User user) => (_hasLocal && user == World?.LocalUser) || FindOverride(user) != null;
+
+    // a refused value write returns quietly, so the entry is read back
+    private bool TrySetOverride(User user, T value)
+    {
+        if (!Overrides.IsWriteAllowed())
+            return false;
+        try
+        {
+            return EqualityComparer<T>.Default.Equals(SetOverride(user, value).Value.Value, value);
+        }
+        catch (System.UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    // the users entry came, went or changed since a write was kept here so the table wins
+    private bool TableMoved(User? user)
+    {
+        var entry = FindOverride(user);
+        if (!ReferenceEquals(entry, _localEntry))
+            return true;
+        return entry != null && !EqualityComparer<T>.Default.Equals(entry.Value.Value, _localSeen);
     }
 
     public UserValueEntry<T> SetOverride(User user, T value)
@@ -105,17 +112,19 @@ public class PerUserValue<T> : Component
             entry = Overrides.Add();
             entry.User.Target = user;
         }
+        if (PerUserRows.KeyOf(user) is { } key && entry.UserKey.Value != key)
+            entry.UserKey.Value = key;
         entry.Value.Value = value;
         return entry;
     }
 
-    // Dropping them back to Default.
+    // raw target, by the time a leave lands the user reads as gone and Target gives null, which would leave the entry
+    // there for good
     public void RemoveOverride(User user)
     {
-        Overrides.RemoveAll(e => e.User.Target == user);
+        Overrides.RemoveAll(e => ReferenceEquals(e.User.RawTarget, user));
     }
 
-    // Null when they have none.
     public UserValueEntry<T>? FindOverride(User? user)
     {
         if (user == null)
@@ -128,7 +137,7 @@ public class PerUserValue<T> : Component
         return null;
     }
 
-    // What this user sees: on their own machine their latest write, else their entry, else Default.
+    // a write kept on this machine first, else the users entry, else Default
     public T ValueFor(User? user)
     {
         if (_hasLocal && user != null && user == World?.LocalUser)
@@ -137,15 +146,70 @@ public class PerUserValue<T> : Component
         return entry != null ? entry.Value.Value : Default.Value;
     }
 
+    // a fresh one leaves its field as it was. with Default at the types zero one on a buttons Interactable, Enabled
+    // or slot would switch the bloody button off for everyone without an entry and no beam could press it
+    // only on the attaching machine, never once Default or an entry is set, never for a packages own KeepDefault -xlinka
+    public override void OnAttach()
+    {
+        base.OnAttach();
+        _takeDefault = Target.Target == null;
+        _attachedUpdate = World?.Time.UpdateIndex ?? 0;
+        Default.OnChanged += _ => _takeDefault = false;
+        Target.OnTargetChange += _ => _pointedLater |= (World?.Time.UpdateIndex ?? 0) != _attachedUpdate;
+    }
+
+    void IAuthoredDefault.KeepDefault() => _takeDefault = false;
+
+    // a save from before Writes existed gets the mode it ran with then, the fresh default is for new ones -xlinka
+    public override void Load(DataTreeNode node, LoadControl control)
+    {
+        base.Load(node, control);
+        if (!Writes.ValueCameFromData)
+            Writes.Value = PerUserWrite.Dropped;
+    }
+
+    // a released drive leaves the field as this machine last showed it then the host sends its copy to everyone, so
+    // one users own value becomes the whole sessions
+    // a button off for its presser goes off for all, fucking great. so reset to Default first, same on every machine
     public override void OnDestroy()
     {
         _follow?.Clear();
+        Target.SetValue(Default.Value);
         base.OnDestroy();
+    }
+
+    private void FollowTarget()
+    {
+        var now = Target.Target;
+        if (ReferenceEquals(now, _driven))
+            return;
+        var old = _driven;
+        _driven = now;
+        if (old is { IsDestroyed: false, IsDriven: false } && World?.IsAuthority == true)
+        {
+            try
+            {
+                old.Value = Default.Value;
+            }
+            catch (System.UnauthorizedAccessException)
+            {
+            }
+        }
+        if (_takeDefault && _pointedLater && Overrides.Count == 0 && now != null && Target.IsLinkValid)
+        {
+            _takeDefault = false;
+            Default.Value = now.Value;
+        }
     }
 
     public override void OnChanges()
     {
         base.OnChanges();
+        FollowTarget();
+        if (World is { IsAuthority: true } world)
+            PerUserRows.NoteKeys(Overrides, world);
+        if (_hasLocal && TableMoved(World?.LocalUser))
+            _hasLocal = false;
         var follow = _follow ??= new ChangeFollow(this);
         follow.Begin();
         follow.AddList(Overrides);
@@ -171,17 +235,43 @@ public class PerUserValue<T> : Component
         }
     }
 
-    // On a join the table arrives before this machine knows which user is its own.
+    // a loaded or pasted one finds the people already here, the rows for nobody here are swept
+    // started after a leave it never heard of, that row goes now too -xlinka
+    public override void OnStart()
+    {
+        base.OnStart();
+        if (World is { IsAuthority: true } world)
+        {
+            PerUserRows.RelinkAll(Overrides, world);
+            PerUserRows.Sweep(Overrides, world, ClearOnUserLeave.Value);
+        }
+    }
+
+    // on a join the table arrives before the local user is known. a returning person gets their row back
     public override void OnUserJoined(User user)
     {
         base.OnUserJoined(user);
+        if (World is { IsAuthority: true } world)
+        {
+            PerUserRows.Relink(Overrides, world, user);
+            PerUserRows.Sweep(Overrides, world, ClearOnUserLeave.Value);
+        }
         MarkChangeDirty();
     }
 
     public override void OnUserLeft(User user)
     {
-        // One removal, not one per peer: a list edit run on every machine would fight itself.
-        if (ClearOnUserLeave.Value && World?.IsAuthority == true)
-            RemoveOverride(user);
+        // authority only, a list edit run on every machine fights itself. engine upkeep or the social freeze refuses
+        // it and throws -xlinka
+        if (World is not { IsAuthority: true } world)
+            return;
+        if (!ClearOnUserLeave.Value)
+            PerUserRows.KeepKey(Overrides, world, user);
+        else
+        {
+            using (world.DataModelPermissions?.EnterSystemBypass())
+                RemoveOverride(user);
+        }
+        PerUserRows.Sweep(Overrides, world, ClearOnUserLeave.Value);
     }
 }

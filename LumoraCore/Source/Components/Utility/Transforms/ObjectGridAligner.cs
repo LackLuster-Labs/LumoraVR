@@ -6,15 +6,16 @@ using System.IO;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Sync;
 using Lumora.Core.Persistence;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Utility;
 
-// Lays children out on a grid of fixed cells.
 [ComponentCategory("Utility/Transforms")]
 public class ObjectGridAligner : ChildLayoutBase
 {
     public readonly Sync<int> ItemsPerRow;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float2> CellSize;
 
     public readonly Sync<LayoutAxis> RowAxis;

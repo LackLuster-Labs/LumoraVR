@@ -9,22 +9,16 @@ using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.Import;
 using Lumora.Core.Components.Meshes;
 using Lumora.Core.Components.UI;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Media;
 using Lumora.Core.Persistence;
+using Lumora.Script;
 using ClipPlayer = Lumora.Core.Components.Audio.AudioClipPlayer;
 using WorldAudioOutput = Lumora.Core.Components.Audio.AudioOutput;
 
 namespace Lumora.Core.Components.Media;
 
-// The whole in-world sound item: the clip, the thing that plays it, the emitter, and a small panel to
-// drive it with. Attaching this to a bare slot builds all of it, so spawning a player is one
-// AttachComponent and nothing has to know the part list.
-//
-// It owns no playback state. The player's SyncPlayback is the clock every peer already agrees on, so
-// this is a face on top of it: every label is computed locally out of replicated state and written
-// silently, because four peers broadcasting the same string at each other for a number all four can
-// work out is traffic that buys nothing. -xlinka
 [ComponentCategory("Audio")]
 public sealed class AudioPlayer : Component, IPlayable
 {
@@ -32,31 +26,30 @@ public sealed class AudioPlayer : Component, IPlayable
 
     public readonly SyncRef<ClipPlayer> Player;
 
-    // The emitter, aliased because the field carries the same name as its own type.
+    // the emitter, aliased cos the field has the same name as its own type
     public readonly SyncRef<WorldAudioOutput> AudioOutput;
 
-    // Metres across. Everything else is authored in canvas pixels and scaled to match.
+    // metres across, everything else is canvas pixels scaled to match
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> PanelWidth;
 
-    // What the clip is, which is what decides the mixer group it is counted against and how far it
-    // carries. Classified from the clip once it loads and then left alone, so a person who sets it by
-    // hand keeps their answer.
     public readonly Sync<Lumora.Core.Audio.AudioTypeGroup> TypeGroup;
 
-    // False until the clip has been seen once. Replicated so a late joiner does not re-classify a
-    // group somebody already corrected.
+    // false until the clip is seen once. replicated so a late joiner won't re-classify a corrected group
     public readonly Sync<bool> TypeClassified;
 
-    // Authored in pixels and then scaled so the panel's width matches PanelWidth, the way the import
-    // dialogs do it: layout numbers stay readable and the item can be resized by one field.
+    // pixels, scaled so the panel width matches PanelWidth like the import dialogs. layout numbers stay readable and
+    // one field resizes it
     private const float CanvasWidth = 900f;
     private const float CanvasHeight = 160f;
 
-    // How far the backing plate sticks out past the panel, and how far behind it sits.
+    // backing plate overhang past the panel and depth behind it
     private const float PlateMargin = 0.012f;
     private const float PlateDepth = 0.005f;
 
     private const float SeekStep = 5f;
+    private const string DefaultTitle = "Audio Player";
+    private const int ShortestHash = 32;
 
     private Slot? _plateSlot;
     private Slot? _waveformSlot;
@@ -69,6 +62,7 @@ public sealed class AudioPlayer : Component, IPlayable
 
     private Text? _titleLabel;
     private Text? _statusLabel;
+    private Text? _errorLabel;
     private Text? _timeLabel;
     private Text? _playLabel;
     private Button? _playButton;
@@ -82,8 +76,11 @@ public sealed class AudioPlayer : Component, IPlayable
     private float _labelPoll;
     private float _lastPanelWidth = -1f;
     private bool _toggleStateKnown;
+    private bool _nameSettled;
+    private double _nextNameTry;
     private bool _lastLoop;
     private bool _lastSpatialize;
+    private LocalDriveSet? _shown;
 
     public AudioPlayer()
     {
@@ -109,6 +106,15 @@ public sealed class AudioPlayer : Component, IPlayable
         provider.URL.Value = url;
     }
 
+    // panel title for the clip. a stored clip's address is only its hash, so the name gets passed in
+    // first line only, an import label can carry the length under the name
+    public void SetTitle(string title)
+    {
+        string line = FirstLine(title);
+        if (!string.IsNullOrWhiteSpace(line) && !LooksLikeHash(line))
+            Slot.GetOrAttachComponent<ObjectRoot>().ObjectName.Value = line;
+    }
+
     public void SetSource(string source)
     {
         var url = VideoPlayer.ParseSource(source);
@@ -117,8 +123,7 @@ public sealed class AudioPlayer : Component, IPlayable
     }
 
     // IPlayable
-    // Forwarded rather than mirrored: two copies of a playhead is two playheads, and the player's is
-    // the one the mixer and the other peers are reading.
+    // forwarded not mirrored, a copy of the playhead is a second playhead and the players is the one the mixer and peers read
 
     public float Position
     {
@@ -178,8 +183,7 @@ public sealed class AudioPlayer : Component, IPlayable
     public override void OnStart()
     {
         base.OnStart();
-        // A peer that received this item, or loaded it out of a save, already has every part: find
-        // them rather than building a second set on top.
+        // a received or loaded item already has every part so find them, dont build a second set
         Wire();
     }
 
@@ -187,6 +191,13 @@ public sealed class AudioPlayer : Component, IPlayable
     {
         base.Load(node, control);
         control.OnLoaded(Wire);
+    }
+
+    public override void OnDestroy()
+    {
+        _shown?.Dispose();
+        _shown = null;
+        base.OnDestroy();
     }
 
     // BUILD
@@ -211,7 +222,7 @@ public sealed class AudioPlayer : Component, IPlayable
 
         var root = Slot.GetOrAttachComponent<ObjectRoot>();
         if (string.IsNullOrEmpty(root.ObjectName.Value))
-            root.ObjectName.Value = "Audio Player";
+            root.ObjectName.Value = DefaultTitle;
 
         var grab = Slot.GetOrAttachComponent<Grabbable>();
         grab.AllowGrab.Value = true;
@@ -242,7 +253,6 @@ public sealed class AudioPlayer : Component, IPlayable
         audio.MinDistance.Value = 1f;
         audio.MaxDistance.Value = DistanceFor(TypeGroup.Value);
         audio.RolloffMode.Value = Lumora.Audio.AudioRolloffCurve.LogarithmicFadeOff;
-        // A panel somebody carries across the room must not pitch-shift while they walk.
         audio.DopplerLevel.Value = 0f;
 
         BuildFont();
@@ -258,17 +268,13 @@ public sealed class AudioPlayer : Component, IPlayable
     {
         var fontSlot = Slot.FindChildOrAdd("Font");
         _font = fontSlot.GetOrAttachComponent<FontProvider>();
-        // Text with no font draws nothing at all, so a face is picked here rather than left to
-        // whatever the world happens to have registered.
+        // text with no font draws fuck all so set a face here, dont trust whatever the world registered
         var url = ImportDialog.ResolveFontUrl(World) ?? DashTheme.FontRegular;
         _font.URL.Value = url;
         if (_font.FallbackURLs.Count == 0)
             _font.FallbackURLs.Add(DashTheme.FontRegular);
     }
 
-    // The panel is a canvas and a canvas has no body to grab. The plate behind it is the item's
-    // physical self: it is what a hand or a laser takes hold of, and it is what stops the controls
-    // floating in mid air with nothing around them.
     private void BuildPlate()
     {
         _plateSlot = Slot.FindChildOrAdd("Plate");
@@ -278,7 +284,6 @@ public sealed class AudioPlayer : Component, IPlayable
         _plateMesh.CornerSegments.Value = 4;
         _plateMesh.DualSided.Value = false;
 
-        // Glass, like every other panel body. An opaque slab reads as a placeholder next to them.
         var material = DashGlass.Attach(_plateSlot);
 
         var renderer = _plateSlot.GetOrAttachComponent<MeshRenderer>();
@@ -289,18 +294,11 @@ public sealed class AudioPlayer : Component, IPlayable
         _plateCollider = _plateSlot.GetOrAttachComponent<BoxCollider>();
     }
 
-    // THE PART THAT MOVES.
-    //
-    // A player that is playing looked exactly like a player that is not: same panel, same buttons,
-    // a number counting up in small type. Sound is the one thing in a room with no shape of its own,
-    // so it is given one - a live trace across the face of the panel, over the plate and under the
-    // controls. It reads the OUTPUT rather than the clip, so it shows what is actually coming out:
-    // paused is a flat line, muted is a flat line, and a loud passage is a loud picture. -xlinka
+    // THE PART THAT MOVES. -xlinka
     private void BuildWaveform(WorldAudioOutput audio)
     {
         _waveformSlot = Slot.FindChildOrAdd("Waveform");
-        // Between the plate and the controls, so the trace reads as being on the panel rather than
-        // floating in front of it.
+        // between plate and controls so the trace sits on the panel, not floating in front of it
         _waveformSlot.LocalPosition.Value = new float3(0f, 0f, -PlateDepth * 0.4f);
 
         _waveformMesh = _waveformSlot.GetOrAttachComponent<Meshes.AudioWaveformMesh>();
@@ -330,8 +328,7 @@ public sealed class AudioPlayer : Component, IPlayable
         rect.OffsetMax.Value = new float2(CanvasWidth * 0.5f, CanvasHeight * 0.5f);
         _controlsSlot.GetOrAttachComponent<Canvas>();
 
-        // THE HOUSE BACKDROP, not a flat image: rounded, glass-tinted, outlined, the same one every
-        // other panel in the product wears.
+        // same rounded glass backdrop with outline as every other panel, not a flat image
         var background = _controlsSlot.GetComponent<RoundedPanel>() ?? _controlsSlot.AttachComponent<RoundedPanel>();
         background.Color.Value = DashTheme.GlassBackdrop;
         background.CornerRadius.Value = DashTheme.RadiusPanel;
@@ -340,11 +337,7 @@ public sealed class AudioPlayer : Component, IPlayable
 
         var content = _controlsSlot.FindChildOrAdd("Content");
         FillRect(content);
-        // ITS OWN CHUNK, and this is what made the panel a black rectangle with nothing on it. The
-        // canvas root carries the backdrop; without a chunk of its own the content is batched into
-        // the root's chunk and drawn underneath the very thing it is supposed to sit on, so every
-        // button, label and meter went behind an opaque panel. The video player hit this and fixed it
-        // there; these two were built from the pattern that predates it. -xlinka
+        // own chunk, the canvas root carries the backdrop and content batched into its chunk draws underneath -xlinka
         content.GetOrAttachComponent<GraphicChunkRoot>();
         if (content.ChildCount > 0)
             return;
@@ -363,6 +356,7 @@ public sealed class AudioPlayer : Component, IPlayable
         FillRect(ui.Current);
 
         BuildTitleRow(ui);
+        BuildErrorRow(ui);
         BuildTimelineRow(ui, player);
         BuildTransportRow(ui, audio);
 
@@ -376,15 +370,40 @@ public sealed class AudioPlayer : Component, IPlayable
         ui.HorizontalLayout(8f);
 
         ui.PushStyle().MinWidth(0f).PreferredWidth(0f).FlexibleWidth(1f);
-        _titleLabel = Label(ui, "TitleLabel", "No clip", 20f, DashTheme.Text, TextHorizontalAlignment.Left);
+        _titleLabel = Label(ui, "TitleLabel", LocaleManager.ResolveEnglish(MediaLocale.NoClip), 20f, DashTheme.Text, TextHorizontalAlignment.Left);
         ui.PopStyle();
 
-        ui.PushStyle().MinWidth(260f).PreferredWidth(260f).FlexibleWidth(0f);
+        ui.PushStyle().MinWidth(160f).PreferredWidth(160f).FlexibleWidth(0f);
         _statusLabel = Label(ui, "StatusLabel", string.Empty, 14f, DashTheme.TextDim, TextHorizontalAlignment.Right);
         ui.PopStyle();
 
         ui.NestOut();
         ui.PopStyle();
+        Contain(_titleLabel);
+        Contain(_statusLabel);
+    }
+
+    // keep load errors below the title to avoid overflowing its corner cell - xlinka
+    private void BuildErrorRow(UIBuilder ui)
+    {
+        ui.PushStyle();
+        RowHeight(ui, 20f);
+        _errorLabel = Label(ui, "ErrorLabel", string.Empty, 14f, DashTheme.Negative, TextHorizontalAlignment.Left);
+        ui.PopStyle();
+        Contain(_errorLabel);
+        _errorLabel.Slot.ActiveSelf.Value = false;
+    }
+
+    // clips long text at its own box so it never draws over the neighbour
+    // part of the panel, so the authority upgrades old saves and peers and saves get it from there
+    private static void Contain(Text? text)
+    {
+        if (text == null || text.IsDestroyed)
+            return;
+        if (!text.Ellipsis.Value && text.Ellipsis.IsWriteAllowedQuietly())
+            text.Ellipsis.Value = true;
+        if (!text.ClipToRect.Value && text.ClipToRect.IsWriteAllowedQuietly())
+            text.ClipToRect.Value = true;
     }
 
     private void BuildTimelineRow(UIBuilder ui, ClipPlayer player)
@@ -397,10 +416,6 @@ public sealed class AudioPlayer : Component, IPlayable
         _timeline.Slot.Name.Value = "Timeline";
         Metrics(_timeline.Slot, 0f, 0f, 1f, 22f, 22f, 0f);
 
-        // The playhead drives the slider and the slider seeks back through the same link: a hand
-        // write is the only thing that can move the value away from what the drive put there last
-        // frame, so that difference IS the scrub, and a drive that read its own output would seek
-        // every frame.
         var driver = _timeline.Slot.GetOrAttachComponent<PlaybackPositionDriver>();
         driver.Source.Target = player;
         driver.UseNormalizedPosition.Value = true;
@@ -422,14 +437,15 @@ public sealed class AudioPlayer : Component, IPlayable
         ui.HorizontalLayout(6f);
 
         ui.PushStyle().MinWidth(100f).PreferredWidth(100f).FlexibleWidth(0f);
-        _playButton = ui.Button("Play", OnPlayPausePressed, DashTheme.Surface);
+        // the play label is each machine's own through Show, the English here is only what a save keeps
+        _playButton = ui.Button(LocaleManager.ResolveEnglish(MediaLocale.Play), OnPlayPausePressed, DashTheme.Surface);
         _playButton.Slot.Name.Value = "PlayPause";
         _playLabel = ChildText(_playButton);
 
         ui.PushStyle().MinWidth(80f).PreferredWidth(80f);
-        ui.Button("Stop", OnStopPressed, DashTheme.Surface);
+        ui.Button(MediaLocale.Stop, OnStopPressed, DashTheme.Surface);
 
-        _loopButton = ui.Button("Loop", OnLoopPressed, DashTheme.Surface);
+        _loopButton = ui.Button(MediaLocale.Loop, OnLoopPressed, DashTheme.Surface);
         _loopButton.Slot.Name.Value = "Loop";
 
         _spatialButton = ui.Button("3D", OnSpatialPressed, DashTheme.Surface);
@@ -437,8 +453,6 @@ public sealed class AudioPlayer : Component, IPlayable
         ui.PopStyle();
         ui.PopStyle();
 
-        // Volume is heard, not measured: a linear fader spends most of its travel in a range nobody
-        // can tell apart, so the slider is squared into the gain and rooted back out of it.
         ui.PushStyle().MinWidth(0f).PreferredWidth(0f).FlexibleWidth(1f);
         float initial = MathF.Sqrt(Clamp01(audio.Volume.Value));
         _volumeSlider = ui.Slider(initial, 0f, 1f, OnVolumeChanged, DashTheme.Field);
@@ -456,8 +470,8 @@ public sealed class AudioPlayer : Component, IPlayable
     }
 
     // ACTIONS
-    // Method groups on this component, not closures: a Button stores its action as target + method
-    // name, so a closure would survive only in this process and a duplicated player would come up dead.
+    // method groups not closures, Button stores target + method name and a closure only lives in this process so a
+    // duplicated player comes up dead
 
     [SyncMethod]
     public void OnPlayPausePressed(Button button, UIInteractionContext context) => TogglePlayback();
@@ -509,18 +523,6 @@ public sealed class AudioPlayer : Component, IPlayable
         player.Position = target;
     }
 
-    // A track and a door click are not the same kind of sound and must not be counted against the
-    // same volume. Everything imported used to come in as a sound effect, so turning the effects
-    // slider down muted the music somebody put on, and the music slider did nothing at all.
-    //
-    // The rule is the length: ten seconds or more is a piece of music or a recording, under that is
-    // an effect. A .wav is an effect whatever its length, because that is the format effects arrive
-    // in and a long one is usually a loop.
-    //
-    // Every clip stays spatialized, short ones included. The player is a panel somebody is holding - a
-    // visible object in the room - and a visible object whose sound comes from everywhere at once
-    // reads as a bug. Music gets a much longer carry instead, so it fills a room rather than dying
-    // a few steps from the panel. -xlinka
     private const float SoundEffectDistance = 25f;
     private const float MultimediaDistance = 120f;
     private const double MultimediaSeconds = 10.0;
@@ -548,7 +550,6 @@ public sealed class AudioPlayer : Component, IPlayable
         ApplyTypeGroup();
     }
 
-    // A kind somebody chose, kept over the guess from the clip's length.
     public void SetKind(Lumora.Core.Audio.AudioTypeGroup group)
     {
         TypeClassified.Value = true;
@@ -585,8 +586,8 @@ public sealed class AudioPlayer : Component, IPlayable
         UpdateLabels();
     }
 
-    // Sizing is computed locally on every peer from a field they all read, and written silently: a
-    // replicated mesh size would be four machines posting the same answer at each other.
+    // every machine sizes its own panel from PanelWidth through local drives, a replicated size has every machine
+    // posting the same value and a silent write is refused for a viewer who cant edit the panel -xlinka
     private void UpdateSurfaces()
     {
         float width = PanelWidth.Value;
@@ -594,33 +595,36 @@ public sealed class AudioPlayer : Component, IPlayable
             width = 0.05f;
         if (width == _lastPanelWidth)
             return;
-        _lastPanelWidth = width;
 
         float scale = width / CanvasWidth;
         float height = CanvasHeight * scale;
+        var shown = Shown;
+        bool held = true;
 
         if (_controlsSlot != null && !_controlsSlot.IsDestroyed)
-            _controlsSlot.LocalScale.SetValueSilently(new float3(scale, scale, scale), change: true);
+            held &= shown.Set(_controlsSlot.LocalScale, new float3(scale, scale, scale));
 
         if (_plateMesh != null && !_plateMesh.IsDestroyed)
-            _plateMesh.Size.SetValueSilently(new float2(width + PlateMargin * 2f, height + PlateMargin * 2f));
+            held &= shown.Set(_plateMesh.Size, new float2(width + PlateMargin * 2f, height + PlateMargin * 2f));
 
-        // Wholly behind the face. Centred on the plate, its front sat 5 mm in front of the controls, and
-        // the beam met the collider first: every button on the panel was dead and only the grab answered. -xlinka
+        // has to sit wholly behind the face. centred on the plate its front is 5 mm ahead of the controls, the beam
+        // hits it first and every button goes dead -xlinka
         if (_plateCollider != null && !_plateCollider.IsDestroyed)
         {
-            _plateCollider.Size.SetValueSilently(new float3(width + PlateMargin * 2f, height + PlateMargin * 2f, 0.02f));
-            _plateCollider.Offset.SetValueSilently(new float3(0f, 0f, -0.01f));
+            held &= shown.Set(_plateCollider.Size, new float3(width + PlateMargin * 2f, height + PlateMargin * 2f, 0.02f));
+            held &= shown.Set(_plateCollider.Offset, new float3(0f, 0f, -0.01f));
         }
 
-        // The trace spans the panel and stands as tall as the panel's middle band, which is the part
-        // the controls leave empty.
+        // trace spans the panel, as tall as the middle band the controls leave empty
         if (_waveformMesh != null && !_waveformMesh.IsDestroyed)
         {
-            _waveformMesh.Width.SetValueSilently(width * 0.94f);
-            _waveformMesh.Height.SetValueSilently(height * 0.42f);
-            _waveformMesh.Thickness.SetValueSilently(System.Math.Max(height * 0.012f, 0.0015f));
+            held &= shown.Set(_waveformMesh.Width, width * 0.94f);
+            held &= shown.Set(_waveformMesh.Height, height * 0.42f);
+            held &= shown.Set(_waveformMesh.Thickness, System.Math.Max(height * 0.012f, 0.0015f));
         }
+
+        // if another drive holds a field, retry next frame
+        _lastPanelWidth = held ? width : -1f;
     }
 
     private void UpdateLabels()
@@ -628,64 +632,142 @@ public sealed class AudioPlayer : Component, IPlayable
         var player = Transport;
         var provider = Provider;
 
-        SetText(_titleLabel, TitleFor(provider));
+        AdoptImportedName(provider);
+        Show(_titleLabel, TitleFor(provider));
 
         string? error = player?.LoadError;
-        if (!string.IsNullOrEmpty(error))
+        bool failed = !string.IsNullOrEmpty(error);
+        if (_errorLabel != null && !_errorLabel.IsDestroyed)
         {
-            SetText(_statusLabel, error!);
-            SetColor(_statusLabel, DashTheme.Negative);
+            Shown.Set(_errorLabel.Slot.ActiveSelf, failed);
+            if (failed)
+                Show(_errorLabel, MediaLocale.CantPlay(error!).Resolve());
+        }
+        if (failed && _errorLabel != null)
+        {
+            Show(_statusLabel, MediaLocale.CantPlayBadge.Resolve());
+            ShowColor(_statusLabel, DashTheme.Negative);
+        }
+        else if (failed)
+        {
+            Show(_statusLabel, error!);
+            ShowColor(_statusLabel, DashTheme.Negative);
         }
         else if (provider != null && provider.IsLoadPending)
         {
-            SetText(_statusLabel, "LOADING...");
-            SetColor(_statusLabel, DashTheme.TextDim);
+            Show(_statusLabel, MediaLocale.Loading.Resolve());
+            ShowColor(_statusLabel, DashTheme.TextDim);
         }
         else
         {
-            SetText(_statusLabel, string.Empty);
+            Show(_statusLabel, string.Empty);
         }
 
         double length = player?.ClipLength ?? -1.0;
-        SetText(_timeLabel, $"{FormatTime(player?.Position ?? 0f)} / {FormatTime(length > 0.0 ? length : 0.0)}");
-        SetText(_playLabel, IsPlaying ? "Pause" : "Play");
+        Show(_timeLabel, $"{FormatTime(player?.Position ?? 0f)} / {FormatTime(length > 0.0 ? length : 0.0)}");
+        Show(_playLabel, (IsPlaying ? MediaLocale.Pause : MediaLocale.Play).Resolve());
 
         var audio = AudioOutput.Target;
         bool loop = Loop;
         bool spatial = audio != null && !audio.IsDestroyed && audio.Spatialize.Value;
         if (!_toggleStateKnown || loop != _lastLoop || spatial != _lastSpatialize)
         {
-            _toggleStateKnown = true;
             _lastLoop = loop;
             _lastSpatialize = spatial;
-            Highlight(_loopButton, loop);
-            Highlight(_spatialButton, spatial);
+            _toggleStateKnown = Highlight(_loopButton, loop) & Highlight(_spatialButton, spatial);
         }
 
+        // held from the first poll, so a drag sends the volume alone, never the slider's own value
         if (_volumeSlider != null && !_volumeSlider.IsDestroyed && audio != null && !audio.IsDestroyed)
         {
             float wanted = MathF.Sqrt(Clamp01(audio.Volume.Value));
-            if (MathF.Abs(wanted - _volumeSlider.Value.Value) > 0.01f)
-                _volumeSlider.Value.SetValueSilently(wanted);
+            float current = _volumeSlider.Value.Value;
+            Shown.Set(_volumeSlider.Value, MathF.Abs(wanted - current) > 0.01f ? wanted : current);
         }
     }
 
-    private static string TitleFor(StaticAudioClip? provider)
+    private string TitleFor(StaticAudioClip? provider)
     {
         var url = provider?.URL.Value;
         if (url == null)
-            return "No clip";
+            return MediaLocale.NoClip.Resolve();
+
+        string given = FirstLine(Slot?.GetComponent<ObjectRoot>()?.ObjectName.Value);
+        if (!string.IsNullOrWhiteSpace(given) && given != DefaultTitle && !LooksLikeHash(given))
+            return given;
+
+        // unnamed panel, on the importers machine LocalDB still has the original file name
+        if (url.IsAbsoluteUri && url.Scheme == "local"
+            && Engine.Current?.LocalDB?.GetImportedName(url.OriginalString) is { Length: > 0 } imported
+            && !LooksLikeHash(imported))
+            return System.IO.Path.GetFileNameWithoutExtension(imported);
 
         string name = System.IO.Path.GetFileName(url.IsAbsoluteUri && url.IsFile ? url.LocalPath : url.OriginalString);
+        // old saves have no clip name, only the hash, use the default title
+        if (LooksLikeHash(name))
+            return MediaLocale.AudioTitle.Resolve();
         if (!string.IsNullOrEmpty(name))
             return name;
         return url.IsAbsoluteUri && !string.IsNullOrEmpty(url.Host) ? url.Host : url.OriginalString;
     }
 
+    // unnamed panel on the importer's machine takes the source file name, written into the object so every peer and
+    // save gets it
+    // only if the local user may edit the object. refused, it retries now and then and the label shows the name
+    // locally meanwhile
+    private void AdoptImportedName(StaticAudioClip? provider)
+    {
+        if (_nameSettled || World == null)
+            return;
+        var root = Slot?.GetComponent<ObjectRoot>();
+        var url = provider?.URL.Value;
+        if (root == null || url == null)
+            return;
+        string given = FirstLine(root.ObjectName.Value);
+        if (!string.IsNullOrWhiteSpace(given) && given != DefaultTitle && !LooksLikeHash(given))
+        {
+            _nameSettled = true;
+            return;
+        }
+        if (!url.IsAbsoluteUri || url.Scheme != "local"
+            || Engine.Current?.LocalDB?.GetImportedName(url.OriginalString) is not { Length: > 0 } imported || LooksLikeHash(imported))
+            return;
+        double now = World.Time.TotalTime;
+        if (now < _nextNameTry)
+            return;
+        _nextNameTry = now + 5.0;
+        if (!root.ObjectName.IsWriteAllowedQuietly())
+            return;
+        root.ObjectName.Value = System.IO.Path.GetFileNameWithoutExtension(imported);
+        _nameSettled = true;
+    }
+
+    // content hash, extension optional
+    private static bool LooksLikeHash(string name)
+    {
+        int dot = name.IndexOf('.');
+        var stem = dot >= 0 ? name.AsSpan(0, dot) : name.AsSpan();
+        if (stem.Length < ShortestHash)
+            return false;
+        foreach (char c in stem)
+        {
+            if (!System.Uri.IsHexDigit(c))
+                return false;
+        }
+        return true;
+    }
+
+    private static string FirstLine(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return string.Empty;
+        int end = text.IndexOfAny(new[] { '\r', '\n' });
+        return (end >= 0 ? text.Substring(0, end) : text).Trim();
+    }
+
     // RECONNECT
 
-    // Everything here is a lookup, never a create: this runs on a peer that RECEIVED the item, and a
-    // build on that side would give the world two of every part.
+    // lookups only never create, this runs on a peer that got the item, building here gives the world two of every bloody part
     private void Wire()
     {
         if (_wired || Slot == null || Slot.IsDestroyed)
@@ -693,8 +775,8 @@ public sealed class AudioPlayer : Component, IPlayable
 
         _plateSlot = Slot.FindChild("Plate", recursive: false);
         _controlsSlot = Slot.FindChild("Controls", recursive: false);
-        // The panel arrives a slot at a time, so latching on the canvas alone would cache a screenful
-        // of nulls and leave that peer's labels frozen for good. Wait for the rows.
+        // the panel arrives a slot at a time, latching on the canvas alone caches nulls and freezes that peer's
+        // labels for good. wait for the rows
         var content = _controlsSlot?.FindChild("Content", recursive: false);
         if (_controlsSlot == null || content == null || content.ChildCount == 0)
             return;
@@ -710,7 +792,15 @@ public sealed class AudioPlayer : Component, IPlayable
 
         _titleLabel = FindText("TitleLabel");
         _statusLabel = FindText("StatusLabel");
+        _errorLabel = FindText("ErrorLabel");
         _timeLabel = FindText("TimeLabel");
+        // upgrade old saves, text not clipped at its edge yet and no separate error row
+        if (World?.IsAuthority == true)
+        {
+            Contain(_titleLabel);
+            Contain(_statusLabel);
+            Contain(_errorLabel);
+        }
 
         _timeline = _controlsSlot.FindChild("Timeline", recursive: true)?.GetComponent<Slider>();
         _volumeSlider = _controlsSlot.FindChild("Volume", recursive: true)?.GetComponent<Slider>();
@@ -728,8 +818,7 @@ public sealed class AudioPlayer : Component, IPlayable
 
     // HELPERS
 
-    // The slot name is load-bearing: a peer that received this item finds its labels by these names,
-    // and the builder would otherwise hand every one of them the same "Text".
+    // slot name is load-bearing, a receiving peer finds labels by these names and the builder default is "Text" for all
     private Text Label(UIBuilder ui, string name, string content, float size, in color tint, TextHorizontalAlignment alignment)
     {
         var text = ui.Text(content, size, tint);
@@ -769,40 +858,40 @@ public sealed class AudioPlayer : Component, IPlayable
         rect.OffsetMax.Value = float2.Zero;
     }
 
-    private static void SetText(Text? text, string content)
+    // per-machine display state, derived locally from the shared state
+    private LocalDriveSet Shown => _shown ??= new LocalDriveSet(this);
+
+    private void Show(Text? text, string content)
     {
-        if (text == null || text.IsDestroyed)
-            return;
-        if (!string.Equals(text.Content.Value, content, StringComparison.Ordinal))
-            text.Content.SetValueSilently(content);
+        if (text != null && !text.IsDestroyed)
+            Shown.Set(text.Content, content);
     }
 
-    private static void SetColor(Text? text, in color tint)
+    private void ShowColor(Text? text, in color tint)
     {
-        if (text == null || text.IsDestroyed)
-            return;
-        text.Color.SetValueSilently(tint);
+        if (text != null && !text.IsDestroyed)
+            Shown.Set(text.Color, tint);
     }
 
-    // Local-only, like everything else the panel paints: the state behind it already replicates, so
-    // every peer arrives at the same colour without anyone broadcasting it.
-    private static void Highlight(Button? button, bool on)
+    private bool Highlight(Button? button, bool on)
     {
         if (button == null || button.IsDestroyed)
-            return;
+            return true;
         color normal = on ? DashTheme.Accent : DashTheme.Surface;
         color hover = on ? DashTheme.AccentHover : DashTheme.SurfaceHover;
         color pressed = on ? DashTheme.AccentPressed : DashTheme.SurfacePressed;
+        bool held = true;
         foreach (var driver in button.ColorDrivers)
         {
             if (driver == null || driver.IsDestroyed)
                 continue;
-            driver.NormalColor.SetValueSilently(normal);
-            driver.HighlightColor.SetValueSilently(hover);
-            driver.PressedColor.SetValueSilently(pressed);
-            driver.DisabledColor.SetValueSilently(DashTheme.Field);
+            held &= Shown.Set(driver.NormalColor, normal);
+            held &= Shown.Set(driver.HighlightColor, hover);
+            held &= Shown.Set(driver.PressedColor, pressed);
+            held &= Shown.Set(driver.DisabledColor, DashTheme.Field);
             driver.Apply();
         }
+        return held;
     }
 
     private static string FormatTime(double seconds)

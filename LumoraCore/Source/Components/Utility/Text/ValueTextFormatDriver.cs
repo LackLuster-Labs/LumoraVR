@@ -8,23 +8,17 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Utility;
 
-// Formats one value into a text field.
-//
-// Works only when something it reads changed: its own members, the source field, or somebody writing over
-// the text it drives. A world with a thousand of these paid a thousand calls a frame to find nothing had
-// moved. The formatting still runs only when the value or the format string moved, so a counter does not
-// allocate a new string and re-tessellate its mesh for nothing. -xlinka
 [ComponentCategory("Utility/Text")]
 [DefaultUpdateOrder(-100)]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class ValueTextFormatDriver<T> : Component
 {
-    // A format that expands into megabytes is a hang, not a label.
+    // cap it, a format that expands into megabytes is a hang, not a label
     private const int MaxLength = 262144;
 
     public readonly SyncRef<IField<T>> Source;
 
-    // Standard composite format; the value is argument zero.
+    // standard composite format, the value is {0}
     public readonly Sync<string> Format;
 
     public readonly FieldDrive<string> Text;
@@ -63,7 +57,7 @@ public class ValueTextFormatDriver<T> : Component
             return;
 
         var source = Source.Target;
-        // Formatting a field into itself is a loop: the output becomes the next frame's input.
+        // formatting a field into itself loops, the output becomes next frame's input
         if (ReferenceEquals(source, Text.Target))
             return;
 
@@ -102,7 +96,6 @@ public class ValueTextFormatDriver<T> : Component
         }
         catch (FormatException)
         {
-            // A half-typed format string is normal while somebody is editing one.
             return null;
         }
     }

@@ -6,9 +6,8 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Core.Components;
 
-// Several undo records applied as ONE user action: redo runs them in order, undo in reverse.
-// A sub-record whose targets are gone is skipped; the step succeeds if any part applied.
-public sealed class CompositeUndoBatch : IUndoBatch, IUndoTargetQuery
+// redo in order, undo in reverse. a sub-record with gone targets is skipped, succeeds if any part applied
+public sealed class CompositeUndoBatch : IUndoBatch, IUndoTargetQuery, IUndoRetarget
 {
     private readonly List<IUndoBatch> _batches;
 
@@ -22,7 +21,7 @@ public sealed class CompositeUndoBatch : IUndoBatch, IUndoTargetQuery
         _batches = batches;
     }
 
-    // null entries are dropped; returns null (nothing), the single record, or a composite
+    // null entries are dropped. returns null for nothing, the single record, or a composite
     public static IUndoBatch? Combine(LocaleText description, params IUndoBatch?[] batches)
     {
         var list = new List<IUndoBatch>();
@@ -34,7 +33,7 @@ public sealed class CompositeUndoBatch : IUndoBatch, IUndoTargetQuery
         return Build(description, list);
     }
 
-    // The caller's list is copied, so a pooled or reused buffer is safe to pass.
+    // copies the caller's list, pooled or reused buffers are safe to pass
     public static IUndoBatch? Combine(LocaleText description, IReadOnlyList<IUndoBatch> batches)
     {
         var list = new List<IUndoBatch>(batches.Count);
@@ -85,5 +84,14 @@ public sealed class CompositeUndoBatch : IUndoBatch, IUndoTargetQuery
                 return true;
         }
         return false;
+    }
+
+    public void Retarget(UndoForward forward)
+    {
+        for (int i = 0; i < _batches.Count; i++)
+        {
+            if (_batches[i] is IUndoRetarget retarget)
+                retarget.Retarget(forward);
+        }
     }
 }

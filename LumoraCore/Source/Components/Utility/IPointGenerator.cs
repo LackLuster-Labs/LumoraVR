@@ -5,9 +5,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-/// <summary>A component that generates points in some spatial distribution (spawn areas, scatterers).</summary>
 public interface IPointGenerator : IWorldElement
 {
-    /// <summary>Generate one point, expressed in the given space (world root when null).</summary>
+    // null space = world root
     float3 GeneratePoint(Slot? space = null);
 }

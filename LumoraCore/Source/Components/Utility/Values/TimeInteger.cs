@@ -6,18 +6,16 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives an integer that counts up with session time, optionally wrapping or bouncing.
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 public class TimeInteger : Component
 {
-    // Counts per second.
+    // counts per second
     public readonly Sync<float> Scale;
 
-    // Wrap back to zero after this many counts. Zero or less counts up forever.
+    // wrap to 0 after this many counts, <= 0 counts forever
     public readonly Sync<int> Repeat;
 
-    // Count back down instead of jumping to zero at the end of a cycle.
     public readonly Sync<bool> PingPong;
 
     public readonly FieldDrive<int> Target;
@@ -35,8 +33,7 @@ public class TimeInteger : Component
         if (!Target.IsLinkValid)
             return;
 
-        // The clock is wall-clock anchored, so the raw count is in the tens of billions and does not fit
-        // an int; wrap in long and only then narrow.
+        // wall clock anchored so the raw count is in the tens of billions and overflows int. wrap in long then narrow
         long raw = (long)System.Math.Floor(UtilityClock.Seconds(World) * Scale.Value);
         int repeat = Repeat.Value;
         int count;

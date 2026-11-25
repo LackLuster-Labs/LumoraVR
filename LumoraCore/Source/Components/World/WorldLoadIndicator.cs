@@ -13,13 +13,6 @@ using LumoraMeshes = Lumora.Core.Components.Meshes;
 
 namespace Lumora.Core.Components;
 
-// One local card in userspace, shared by joins and saved-world loads. It survives the focus switch,
-// then retires after this arrival; later imports and texture upgrades cannot reopen it.
-//
-// It stands 1.1 m out, which is usually inside the world being left, so every part of it draws in its
-// own overlay band with no depth test: walls and floors never cut through it and the panel never covers
-// its own text. The percentage is the stage's share of the bar plus how much of that stage's count is
-// done; a stage with no count holds at its start rather than guess. -xlinka
 [ComponentCategory("Hidden")]
 public sealed class WorldLoadIndicator : Component
 {
@@ -31,11 +24,12 @@ public sealed class WorldLoadIndicator : Component
     private const float ShowAfterSeconds = 0.35f;
     private const float AfterEntrySeconds = 8f;
     private const float LingerSeconds = 1.0f;
+    private const float RefusalSeconds = 6f;
 
     private enum Stage { Connect, Load, Build, Finish }
 
-    // Where each stage starts on the bar. Finish is the long tail on a fresh machine: shader compiles,
-    // uploads and textures.
+    // bar start per stage. Finish is the long tail on a fresh machine with shader compiles, uploads and textures,
+    // slow as fuck
     private static readonly float[] StageStart = { 0f, 0.12f, 0.32f, 0.62f, 1f };
 
     private readonly HashSet<World> _seen = new();
@@ -47,6 +41,10 @@ public sealed class WorldLoadIndicator : Component
     private TextRenderer? _percent;
     private TextRenderer? _title;
     private TextRenderer? _detail;
+    private TextRenderer? _heading;
+    private Slot? _track;
+    private Management.WorldLoadingOperation? _refused;
+    private float _refusedFor;
     private Stage _stage;
     private int _peak;
     private float _progress;
@@ -58,9 +56,12 @@ public sealed class WorldLoadIndicator : Component
     private bool _visible;
     private bool _placed;
 
+    private static readonly LocaleText LoadingHeading = "WorldLoad.Title".AsLocale("Loading world");
+    private static readonly LocaleText RefusedHeading = "WorldLoad.Refused".AsLocale("Couldn't join");
+
     private static WorldLoadIndicator? _shown;
 
-    // The card stands in front of the view, so pictures of the world wait until it has gone. -xlinka
+    // the card covers the view, world pictures wait until it's gone -xlinka
     public static bool Showing => _shown != null;
 
     public static void Attach(World world)
@@ -103,15 +104,15 @@ public sealed class WorldLoadIndicator : Component
         ring.Color = new color(DashTheme.Accent.r, DashTheme.Accent.g, DashTheme.Accent.b, 0.5f);
         AttachRenderer(edge, ring, theme, band + 1);
 
-        var track = AddQuad(_plate, "Progress track", -0.094f, new float2(BarWidth, BarHeight), BarHeight * 0.5f,
+        _track = AddQuad(_plate, "Progress track", -0.094f, new float2(BarWidth, BarHeight), BarHeight * 0.5f,
             DashTheme.SurfaceHover, theme, band + 2);
-        _fill = AddQuad(track, "Progress", 0f, new float2(BarWidth, BarHeight), BarHeight * 0.5f,
+        _fill = AddQuad(_track, "Progress", 0f, new float2(BarWidth, BarHeight), BarHeight * 0.5f,
             DashTheme.Accent, theme, band + 3);
 
         float left = -BarWidth * 0.5f;
         int ink = band + 4;
-        AddText("Heading", left, 0.094f, 0.019f, DashTheme.AccentHover, TextHorizontalAlignment.Left,
-            "WorldLoad.Title".AsLocale("Loading world").Resolve(), theme, ink);
+        _heading = AddText("Heading", left, 0.094f, 0.019f, DashTheme.AccentHover, TextHorizontalAlignment.Left,
+            LoadingHeading.Resolve(), theme, ink);
         _percent = AddText("Percent", -left, 0.080f, 0.044f, DashTheme.Text, TextHorizontalAlignment.Right,
             "0%", theme, ink);
         _title = AddText("World name", left, 0.056f, 0.034f, DashTheme.Text, TextHorizontalAlignment.Left,
@@ -173,7 +174,7 @@ public sealed class WorldLoadIndicator : Component
         return label;
     }
 
-    // A text renderer builds its mesh slot when it starts, so each label is lifted once that is there.
+    // TextRenderer builds its mesh slot on start, lift each label once it exists
     private void LiftLabels()
     {
         for (int i = _unlifted.Count - 1; i >= 0; i--)
@@ -194,7 +195,24 @@ public sealed class WorldLoadIndicator : Component
         if (manager == null)
             return;
         var operation = Engine.Current?.WorldLoadingService?.CurrentOperation;
-        // A join waiting on a verified email: the card makes way for its pressable panel, in the same spot.
+        // failed join, the reason stays on the card a moment for every join path. a new join replaces it
+        var loader = Engine.Current?.WorldLoadingService;
+        if (loader?.LastFailed is { } failedJoin && !ReferenceEquals(failedJoin, _refused))
+            ShowRefusal(failedJoin);
+        if (_refusedFor > 0f)
+        {
+            _refusedFor -= delta;
+            if (_refusedFor > 0f && loader?.IsLoading != true)
+            {
+                LiftLabels();
+                UpdatePosition(delta);
+                FitLabel(_title!, BarWidth);
+                FitLabel(_detail!, BarWidth);
+                return;
+            }
+            EndRefusal();
+        }
+        // join held on email verification, swap the card for JoinHoldPanel in the same spot
         if (operation is { IsHeld: true, IsCancelled: false })
         {
             JoinHoldPanel.Show(operation);
@@ -234,8 +252,7 @@ public sealed class WorldLoadIndicator : Component
         bool entered = manager.FocusedWorld == target && target.State == World.WorldState.Running;
         if (entered)
             _enteredFor += delta;
-        // Global asset work is useful only as a brief arrival hint. It must never extend this
-        // deadline: other people can keep adding content indefinitely.
+        // global asset work is only a brief arrival hint and never extends this deadline, peers can add content forever
         bool busy = target.IsLoading || target.IsSettling || Asset.LoadingCount > 0;
         _idleFor = busy ? 0f : _idleFor + delta;
         if (_enteredFor >= AfterEntrySeconds || _idleFor >= LingerSeconds || _age >= 75f)
@@ -292,7 +309,7 @@ public sealed class WorldLoadIndicator : Component
         else if (state is World.WorldState.Created or World.WorldState.InitializingNetwork or World.WorldState.WaitingForJoinGrant)
         {
             live = Stage.Connect;
-            // A join reports 0.45 once the world data starts to arrive, which is where Load takes over.
+            // join progress hits 0.45 when world data starts arriving, Load takes over there
             if (operation != null)
                 known = operation.Progress / 0.45f;
             detail = target.LoadStateDescription.Resolve();
@@ -325,8 +342,6 @@ public sealed class WorldLoadIndicator : Component
                 : "WorldLoad.Textures".AsLocale("Bringing your world into view").Resolve();
         }
 
-        // Never a step back: builds queued by a late spawn once finishing began are still finishing, as far
-        // as the person waiting can tell.
         if (live > _stage)
         {
             _stage = live;
@@ -355,8 +370,8 @@ public sealed class WorldLoadIndicator : Component
                 label.Color.Value = !busy || i < at ? DashTheme.AccentHover : i == at ? DashTheme.Text : DashTheme.TextMuted;
         }
 
-        // Unusually wide glyphs and translated lines still fit the fixed card. Measure is supplied by text
-        // meshing; scale the label, not its font, so fitting cannot oscillate.
+        // fit wide glyphs and translations to the fixed card. Measure comes from text meshing so scale the label
+        // not the font or the fitting oscillates like mad
         FitLabel(_title, BarWidth - 0.15f);
         FitLabel(_detail, BarWidth);
     }
@@ -371,7 +386,7 @@ public sealed class WorldLoadIndicator : Component
     private static string FitName(string? value)
     {
         string name = (value ?? string.Empty).Replace('\n', ' ').Replace('\r', ' ').Trim();
-        // TextRenderer has no wrapping. Keep even wide glyphs beside the percentage.
+        // TextRenderer doesnt fucking wrap, keep wide glyphs beside the percentage
         return name.Length <= 26 ? name : name[..25] + "…";
     }
 
@@ -380,6 +395,42 @@ public sealed class WorldLoadIndicator : Component
         if (ReferenceEquals(_shown, this))
             _shown = null;
         base.OnDestroy();
+    }
+
+    private void ShowRefusal(Management.WorldLoadingOperation operation)
+    {
+        Dismiss();
+        _refused = operation;
+        _refusedFor = RefusalSeconds;
+        ShowProgressParts(false);
+        _heading!.Text.Value = RefusedHeading.Resolve();
+        _title!.Text.Value = FitName(operation.WorldName);
+        // TextRenderer still doesnt wrap, one sentence per line
+        _detail!.Text.Value = (operation.ErrorMessage ?? string.Empty).Replace(". ", ".\n");
+        SetVisible(true);
+    }
+
+    private void EndRefusal()
+    {
+        _refusedFor = 0f;
+        ShowProgressParts(true);
+        _heading!.Text.Value = LoadingHeading.Resolve();
+        _title!.Text.Value = string.Empty;
+        _detail!.Text.Value = string.Empty;
+        SetVisible(false);
+    }
+
+    private void ShowProgressParts(bool shown)
+    {
+        if (_track != null)
+            _track.ActiveSelf.Value = shown;
+        if (_percent != null)
+            _percent.Slot.ActiveSelf.Value = shown;
+        foreach (var label in _stages)
+        {
+            if (label != null)
+                label.Slot.ActiveSelf.Value = shown;
+        }
     }
 
     private void Dismiss()

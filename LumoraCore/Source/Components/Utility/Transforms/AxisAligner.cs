@@ -6,13 +6,10 @@ using System.IO;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Sync;
 using Lumora.Core.Persistence;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Utility;
 
-// Stacks children along one axis, either on a fixed pitch or packed against each other's bounds.
-//
-// Bounds are measured on a slow clock: the walk visits every renderer under a child, and a row of props
-// that are not changing shape does not need re-measuring sixty times a second. -xlinka
 [ComponentCategory("Utility/Transforms")]
 public class AxisAligner : ChildLayoutBase
 {
@@ -20,16 +17,16 @@ public class AxisAligner : ChildLayoutBase
 
     public readonly Sync<LayoutAxis> Axis;
 
-    // Gap left between neighbours.
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Separation;
 
-    // Pack against each child's measured size instead of the fixed pitch below.
+    // pack by each child's measured size instead of CellSize
     public readonly Sync<bool> UseBounds;
 
-    // Pitch used while UseBounds is off.
+    // pitch while UseBounds is off
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> CellSize;
 
-    // Where the finished stack sits relative to this slot, along the axis.
     public readonly Sync<LayoutAlign> Alignment;
 
     private readonly List<float> _sizes = new();
@@ -109,9 +106,7 @@ public class AxisAligner : ChildLayoutBase
         {
             var root = items[i].Root.Target;
             float size = cell;
-            // The box is on the child's own axes, so its own scale is what turns it into a size in our
-            // space. A rotated child measures as if it were not; accounting for that would need the
-            // rotated hull, and the answer would jitter as the child turned. -xlinka
+            // rotated child measures as unrotated, the rotated hull would jitter as the child turns -xlinka
             if (root != null && !root.IsDestroyed && SlotBoundsHelper.TryComputeLocalBounds(root, out var bounds))
                 size = bounds.Size[index] * System.Math.Abs(root.LocalScale.Value[index]);
             _sizes.Add(size);

@@ -5,24 +5,18 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives this slot's rotation as a constant spin around an axis.
-//
-// The angle is computed from the shared clock rather than accumulated per frame. Accumulating drifts
-// apart between peers (and between a paused window and a running one) with no way back, while a
-// computed angle means a late joiner sees the spinner exactly where everyone else does. -xlinka
 [ComponentCategory("Utility/Transforms")]
 public class Rotator : Component
 {
-    // In the slot's parent space.
+    // parent space
     public readonly Sync<float3> Axis;
 
-    // Degrees per second. Negative spins the other way.
+    // degrees per second, negative spins the other way
     public readonly Sync<float> Speed;
 
-    // The rotation the spin is applied on top of.
     public readonly Sync<floatQ> BaseRotation;
 
-    // Defaults to this slot's local rotation.
+    // defaults to this slot's local rotation
     public readonly FieldDrive<floatQ> Rotation;
 
     public Rotator()
@@ -36,7 +30,7 @@ public class Rotator : Component
     public override void OnAttach()
     {
         base.OnAttach();
-        // Spin from wherever the slot already sits, so attaching this never snaps it to identity.
+        // spin from the current rotation so attaching never snaps to identity
         BaseRotation.Value = Slot.LocalRotation.Value;
     }
 
@@ -56,8 +50,7 @@ public class Rotator : Component
         if (axis.LengthSquared < 1e-8f)
             return;
 
-        // Wrap before converting: at speed 1 the raw product grows past float precision within a day of
-        // wall clock and the spin visibly quantises.
+        // wrap before converting, the raw product outgrows float precision within a day of wall clock and the spin visibly steps
         double degrees = UtilityClock.Seconds(World) * Speed.Value % 360.0;
         float radians = (float)(degrees * System.Math.PI / 180.0);
         Rotation.SetValue(BaseRotation.Value * floatQ.AxisAngle(axis, radians));

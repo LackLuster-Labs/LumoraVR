@@ -5,25 +5,20 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using Lumora.Core.Networking.Sync;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Utility;
 
-// Counts down to a shared instant and drives the remaining time into a text field.
-//
-// The deadline is an instant on the session clock rather than a number of seconds ticked down per
-// frame, so every peer reads the same time left, a late joiner is immediately correct, and a stalled
-// frame cannot make one person's timer drift behind everyone else's. -xlinka
 [ComponentCategory("Utility/Text")]
 [DefaultUpdateOrder(-100)]
 public class TextCountdownClock : Component
 {
-    // The instant the countdown reaches zero.
     public readonly SyncTimeAnchor Deadline = new();
 
-    // What Restart counts down from, in seconds.
+    // what Restart counts down from, seconds
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<double> Duration;
 
-    // Keep counting past zero, into negative time.
     public readonly Sync<bool> AllowNegative;
 
     public readonly Sync<bool> ShowTenths;
@@ -41,8 +36,7 @@ public class TextCountdownClock : Component
         Text = new FieldDrive<string>(this) { LocalValueOnly = true };
     }
 
-    // Seconds left. Counts the full duration while the deadline is unset, so a countdown that has never
-    // been started reads as ready rather than as finished.
+    // seconds left. full duration while the deadline is unset, so a never-started countdown reads ready, not finished
     public double Remaining
     {
         get
@@ -57,17 +51,15 @@ public class TextCountdownClock : Component
     public bool IsFinished => Deadline.IsSet && Deadline.Elapsed >= 0d;
 
     [SyncMethod]
-    [ScriptMethod]
     public void Restart()
     {
-        // The anchor replicates, so one peer sets it and everyone counts from it. Two peers restarting
-        // at once would otherwise write two different instants.
+        // anchor replicates, one peer sets it and all count from it
+        // otherwise two peers restarting at once write different instants
         if (World?.IsAuthority == true)
             Deadline.SetIn(Duration.Value);
     }
 
     [SyncMethod]
-    [ScriptMethod]
     public void Stop()
     {
         if (World?.IsAuthority == true)
@@ -80,8 +72,7 @@ public class TextCountdownClock : Component
             return;
 
         double remaining = Remaining;
-        // Rebuild only when the DISPLAYED value moves. At tenths that is ten strings a second instead of
-        // one per frame, and at whole seconds it is one.
+        // rebuild only when the DISPLAYED value moves, 10 strings a second at tenths, 1 at whole seconds
         double resolution = ShowTenths.Value ? 10d : 1d;
         long tick = (long)System.Math.Floor(remaining * resolution);
         if (tick != _lastTick)

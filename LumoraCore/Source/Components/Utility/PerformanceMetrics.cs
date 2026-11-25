@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Core;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
@@ -11,6 +12,7 @@ public class PerformanceMetrics : Component
     public readonly Sync<float> FPS;
     public readonly Sync<float> ImmediateFPS;
     public readonly Sync<float> AverageFPS;
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> FrameTime;
 
     private double _windowTime;
@@ -35,8 +37,7 @@ public class PerformanceMetrics : Component
         AverageFPS.Value = (float)metrics.AverageFPS;
         FrameTime.Value = (float)metrics.LastFrameTime;
 
-        // Count frames over a fixed window so the displayed value is stable instead of
-        // recomputed every frame; refresh roughly twice a second. - xlinka
+        // count frames over a 0.5s window so the shown value is stable instead of recomputed every frame - xlinka
         _windowFrames++;
         _windowTime += metrics.LastFrameTime;
         if (_windowTime >= 0.5)

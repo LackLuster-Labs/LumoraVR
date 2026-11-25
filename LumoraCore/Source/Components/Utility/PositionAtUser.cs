@@ -3,47 +3,69 @@
 
 using System;
 using System.Collections.Generic;
-using Lumora.Core.Assets;
+using System.Runtime.CompilerServices;
 using Lumora.Core.Math;
+using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// Keeps the slot positioned at its user's head plus a vertical offset
-// (nameplate anchor). Runs on every peer from the replicated head transform
-// and writes the result locally (no sync generation) - broadcasting it would
-// duplicate the head stream every frame. Offset scales with the user so
-// plates stay above scaled avatars. - xlinka
 [ComponentCategory("Utility")]
 [DefaultUpdateOrder(3000)]
 public class PositionAtUser : Component
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> VerticalOffset = new();
 
-    // Follow THIS slot instead of the wearer's tracked head node, when it is set.
-    //
-    // HeadSlot is where the PERSON's head is, which on a two-legged avatar is also where the avatar's
-    // head is, so nothing ever needed to distinguish them. On an animal they are nowhere near each
-    // other: the wearer's head node stays at human standing height while the dog's head is out front
-    // and low, so the nameplate hung in the air over empty space. Anything that knows better points
-    // this at the avatar's own head bone. Null falls back to the tracked node, so an unworn or
-    // unrecognised avatar behaves exactly as before. -xlinka
     public readonly SyncRef<Slot> Anchor = new();
+
+    // measure visible skinned head surfaces only because unused bones and hidden toggles distort height - xlinka
+    private sealed class HeadPart
+    {
+        public SkinnedMeshRenderer Renderer = null!;
+        public PhosMesh Mesh = null!;
+        public int ClearCount;
+        public bool[] Asked = null!;
+        public readonly List<(int Index, Slot Bone)> Bones = new();
+        public SkinReach? Reach;
+    }
 
     private Slot? _measuredHead;
     private Slot? _measuredAvatar;
-    private double _nextMeshCheck;
-    private readonly List<(SkinnedMeshRenderer Renderer, MeshDataAsset? Asset, int Bones, int Vertices)> _meshes = new();
-    private readonly List<(Slot Bone, BoundingBox Bounds)> _headBounds = new();
-    private readonly List<Slot> _headBones = new();
+    private int _partsStructure = -1;
+    private int _partsHierarchy = -1;
+    private double _nextPartsCheck;
+    private List<HeadPart> _parts = new();
+    private List<HeadPart> _oldParts = new();
     private readonly List<SkinnedMeshRenderer> _renderers = new();
-    private readonly List<(SkinnedMeshRenderer Renderer, MeshDataAsset? Asset, int Bones, int Vertices)> _current = new();
-    private float _topAbove;
+    // every skinned renderer on the body and the mesh it had, loaded or not, so one landing later gets seen
+    private readonly List<(SkinnedMeshRenderer Renderer, PhosMesh? Mesh, int ClearCount)> _watched = new();
+    private readonly Dictionary<string, Slot> _headByName = new(StringComparer.Ordinal);
     private ulong _topMeasuredAt = ulong.MaxValue;
     private const ulong TopEvery = 6;
-    // Where the avatar's head stands from the tracked head. An avatar further off is posed every few frames and
-    // one that is a picture hardly at all, so the plate rides the tracked head, which moves every frame, at that
-    // lead, and the lead is measured again with the top of the head.
-    private float3 _headLead;
+
+    // follow head movement horizontally but retain standing height in user-root units
+    // cache crown height until visible head geometry changes - xlinka
+    private Slot? _standingAvatar;
+    private Avatar.AvatarIK? _standingIk;
+    private Avatar.QuadrupedIK? _standingFour;
+    private ulong _ikLookedAt = ulong.MaxValue;
+    private double _wornAt;
+    private float _heldHead;
+    private float _crown;
+    private int _crownSeen;
+    private readonly float[] _crowns = new float[CrownReadings];
+    private readonly float[] _crownSort = new float[CrownReadings];
+    private const int CrownReadings = 12;
+    // the first moments on a body are its arrival and first solves
+    private const double CrownWaitSeconds = 0.5;
+    // which head surfaces showed for the readings, and a change seen once that has to still be there a second later
+    private int _readShown;
+    private int _pendingShown;
+    private bool _placed;
+    private float _placedHeight;
+    // a new avatar or crown eases in over about a quarter second instead of jumping
+    private const float HeightEase = 8f;
 
     public override void OnInit()
     {
@@ -58,57 +80,47 @@ public class PositionAtUser : Component
             UpdateOrder = 3000;
     }
 
-    private float HeadTop(Slot head, Slot? avatar)
+    // world height of the top of what shows on the head. found stays false till something measurable turns up, meshes
+    // still loading or a worker still on them
+    private float HeadTop(Slot head, Slot? avatar, out bool found)
     {
-        bool changed = head != _measuredHead || avatar != _measuredAvatar;
         double now = World?.Time.TotalTime ?? 0;
-        if (changed || now >= _nextMeshCheck)
+        if (head != _measuredHead || avatar != _measuredAvatar || now >= _nextPartsCheck)
         {
-            _nextMeshCheck = now + 1;
-            _renderers.Clear();
-            avatar?.GetComponentsInChildren(_renderers);
-            var current = _current;
-            current.Clear();
-            foreach (var renderer in _renderers)
-                current.Add((renderer, renderer.MeshAsset.Asset, renderer.Bones.Count, renderer.MeshAsset.Asset?.VertexCount ?? 0));
-            _renderers.Clear();
-            if (current.Count != _meshes.Count)
-                changed = true;
-            for (int i = 0; !changed && i < current.Count; i++)
-                changed = current[i] != _meshes[i];
-            if (changed)
-            {
-                _measuredHead = head;
-                _measuredAvatar = avatar;
-                _meshes.Clear();
-                _meshes.AddRange(current);
-                MeasureHead(head);
-            }
+            _nextPartsCheck = now + 1;
+            RefreshParts(head, avatar);
         }
 
+        found = false;
         float top = head.GlobalPosition.y;
-        foreach (var bone in _headBones)
-            if (!bone.IsDestroyed && bone.IsActive)
-                top = MathF.Max(top, bone.GlobalPosition.y);
-        foreach (var entry in _headBounds)
+        foreach (var part in _parts)
         {
-            if (entry.Bone.IsDestroyed || !entry.Bone.IsActive)
+            if (!Shows(part.Renderer))
                 continue;
-            var bounds = entry.Bounds;
-            var toWorld = entry.Bone.LocalToWorld;
-            for (int i = 0; i < 8; i++)
+            var reach = part.Reach ??= SkinReach.For(part.Mesh, part.Asked);
+            if (reach == null)
+                continue;
+            foreach (var (index, bone) in part.Bones)
             {
-                var corner = new float3((i & 1) == 0 ? bounds.Min.x : bounds.Max.x,
-                    (i & 2) == 0 ? bounds.Min.y : bounds.Max.y,
-                    (i & 4) == 0 ? bounds.Min.z : bounds.Max.z);
-                top = MathF.Max(top, HeightOf(toWorld, corner));
+                if (bone.IsDestroyed || !bone.IsActive)
+                    continue;
+                var points = reach.Points(index);
+                if (points.Length == 0)
+                    continue;
+                var toWorld = bone.LocalToWorld;
+                foreach (var point in points)
+                    top = MathF.Max(top, HeightOf(toWorld, point));
+                found = true;
             }
         }
         return top;
     }
 
-    // The height a point is carried to, worked out the way the full transform works out its y and nothing
-    // else: the same sums in the same order, over the same w.
+    // head top as the plate measures it, for callers with no plate to ride -xlinka
+    public float HeadTopOf(Slot head)
+        => HeadTop(head, Slot?.ActiveUserRoot?.GetRegisteredComponent<Avatar.AvatarEquipManager>()?.EquippedAvatar, out _);
+
+    // only the y row of the full transform, same sums, same order, same w, so it matches the full transforms y
     private static float HeightOf(in float4x4 toWorld, in float3 point)
     {
         float y = toWorld.c0.y * point.x + toWorld.c1.y * point.y + toWorld.c2.y * point.z + toWorld.c3.y * 1f;
@@ -116,49 +128,107 @@ public class PositionAtUser : Component
         return y / w;
     }
 
-    private void MeasureHead(Slot head)
+    private static bool Shows(SkinnedMeshRenderer renderer)
+        => !renderer.IsDestroyed && renderer.Enabled.Value && renderer.Slot is { IsDestroyed: false, IsActive: true };
+
+    // the renderers walked again only when the avatar, the head or the slot tree changed, or a mesh landed or
+    // reloaded, which changes nothing in the tree. parts whose renderer, mesh and bones didnt move are kept, the tree
+    // changes somewhere in the world most seconds
+    private void RefreshParts(Slot head, Slot? avatar)
     {
-        _headBounds.Clear();
-        _headBones.Clear();
-        AddHeadBones(head);
-        foreach (var entry in _meshes)
+        int structure = Lumora.Core.Slot.StructureEpoch;
+        int hierarchy = Lumora.Core.Slot.HierarchyEpoch;
+        bool sameBody = head == _measuredHead && avatar == _measuredAvatar && hierarchy == _partsHierarchy;
+        if (sameBody && structure == _partsStructure && !MeshesMoved())
+            return;
+        _measuredHead = head;
+        _measuredAvatar = avatar;
+        _partsStructure = structure;
+        _partsHierarchy = hierarchy;
+        (_oldParts, _parts) = (_parts, _oldParts);
+        _parts.Clear();
+        _watched.Clear();
+        _renderers.Clear();
+        OwnParts.Components(avatar, _renderers);
+        SkeletonBuilder? mapped = null;
+        foreach (var renderer in _renderers)
         {
-            var renderer = entry.Renderer;
-            var mesh = entry.Asset?.MeshData;
+            var mesh = renderer.MeshAsset.Asset?.MeshData;
+            _watched.Add((renderer, mesh, mesh?.ClearCount ?? 0));
             if (mesh == null || !mesh.HasBoneBindings)
                 continue;
-            int count = System.Math.Min(mesh.BoneCount, renderer.Bones.Count);
-            var bounds = new BoundingBox[count];
-            var included = new bool[count];
-            for (int i = 0; i < count; i++)
+            if (sameBody && Kept(renderer, mesh) is { } kept)
             {
-                var bone = renderer.Bones[i];
-                included[i] = bone != null && !bone.IsDestroyed && (bone == head || bone.IsDescendantOf(head));
-                bounds[i].MakeEmpty();
+                _parts.Add(kept);
+                continue;
             }
-            for (int i = 0; i < mesh.VertexCount; i++)
+            // a mesh bound through its skeleton lists no bones of its own, there its bones go by name. the skeletons
+            // head bones by name first, once per skeleton, looking every mesh bone up in the full list was bones squared
+            var skeleton = renderer.Bones.Count == 0 ? renderer.Skeleton.Target : null;
+            if (skeleton != null && skeleton != mapped)
             {
-                var vertex = mesh.GetVertex(i);
-                var binding = vertex.BoneBinding;
-                for (int j = 0; j < 4; j++)
+                mapped = skeleton;
+                _headByName.Clear();
+                int named = System.Math.Min(skeleton.BoneNames.Count, skeleton.BoneSlots.Count);
+                for (int i = 0; i < named; i++)
                 {
-                    int index = (int)binding.boneIndices[j];
-                    if (index < 0 || index >= count || !included[index] || binding.boneWeights[j] < 0.2f)
-                        continue;
-                    bounds[index].Encapsulate(mesh.GetBoneBindPose(index).MultiplyPoint(vertex.Position));
+                    var bone = skeleton.BoneSlots[i];
+                    if (bone != null && !bone.IsDestroyed && (bone == head || bone.IsDescendantOf(head)))
+                        _headByName.TryAdd(skeleton.BoneNames[i], bone);
                 }
             }
+            if (skeleton != null && _headByName.Count == 0)
+                continue;
+            int count = skeleton != null ? mesh.BoneCount : System.Math.Min(mesh.BoneCount, renderer.Bones.Count);
+            HeadPart? part = null;
             for (int i = 0; i < count; i++)
-                if (included[i] && float.IsFinite(bounds[i].Min.y))
-                    _headBounds.Add((renderer.Bones[i]!, bounds[i]));
+            {
+                Slot? bone;
+                if (skeleton != null)
+                    _headByName.TryGetValue(mesh.GetBoneName(i) ?? "", out bone);
+                else
+                    bone = renderer.Bones[i];
+                if (bone == null || bone.IsDestroyed || (skeleton == null && bone != head && !bone.IsDescendantOf(head)))
+                    continue;
+                part ??= new HeadPart { Renderer = renderer, Mesh = mesh, ClearCount = mesh.ClearCount, Asked = new bool[count] };
+                part.Asked[i] = true;
+                part.Bones.Add((i, bone));
+            }
+            if (part != null)
+                _parts.Add(part);
         }
+        _renderers.Clear();
+        _headByName.Clear();
+        _oldParts.Clear();
     }
 
-    private void AddHeadBones(Slot bone)
+    private HeadPart? Kept(SkinnedMeshRenderer renderer, PhosMesh mesh)
     {
-        _headBones.Add(bone);
-        foreach (var child in bone.Children)
-            AddHeadBones(child);
+        foreach (var part in _oldParts)
+        {
+            if (part.Renderer == renderer && part.Mesh == mesh && part.ClearCount == mesh.ClearCount)
+                return part;
+        }
+        return null;
+    }
+
+    private bool MeshesMoved()
+    {
+        foreach (var (renderer, mesh, clears) in _watched)
+        {
+            if (renderer.IsDestroyed || renderer.MeshAsset.Asset?.MeshData != mesh || (mesh != null && mesh.ClearCount != clears))
+                return true;
+        }
+        return false;
+    }
+
+    // which head surfaces show right now, as one number
+    private int ShownHash()
+    {
+        int hash = 17;
+        foreach (var part in _parts)
+            hash = hash * 31 + (Shows(part.Renderer) ? RuntimeHelpers.GetHashCode(part.Mesh) : 0);
+        return hash;
     }
 
     public override void OnUpdate(float delta)
@@ -166,49 +236,136 @@ public class PositionAtUser : Component
         base.OnUpdate(delta);
 
         var userRoot = Slot?.ActiveUserRoot;
-        if (userRoot == null)
-            return;
-        var anchor = Anchor.Target;
-        var head = anchor != null && !anchor.IsDestroyed && anchor.IsActive ? anchor
-            : userRoot.GetRegisteredComponent<Avatar.AvatarEquipManager>()?.AvatarHead ?? userRoot.HeadSlot;
+        var root = userRoot?.Slot;
         var parent = Slot?.Parent;
-        if (head == null || head.IsDestroyed || parent == null)
+        if (userRoot == null || root == null || root.IsDestroyed || parent == null)
+            return;
+        var manager = userRoot.GetRegisteredComponent<Avatar.AvatarEquipManager>();
+        var anchor = Anchor.Target;
+        bool anchored = anchor != null && !anchor.IsDestroyed && anchor.IsActive;
+        var tracked = userRoot.HeadSlot;
+        bool hasTracked = tracked != null && !tracked.IsDestroyed;
+        var head = anchored ? anchor : manager?.AvatarHead ?? tracked;
+        if (head == null || head.IsDestroyed)
             return;
 
-        // A plate over somebody behind the viewer or far past them follows less often; nobody sees it move.
         ulong frame = World!.Time.UpdateIndex;
-        var view = Avatar.AvatarViewLod.Look(userRoot.Slot);
+        var view = Avatar.AvatarViewLod.Look(root);
         if (view.Level == Avatar.AvatarViewLod.Level.Hidden && !view.RunsThisFrame(frame))
             return;
 
         float scale = MathF.Max(userRoot.GlobalScale, 0.01f);
-        var avatar = userRoot.GetRegisteredComponent<Avatar.AvatarEquipManager>()?.EquippedAvatar;
-        var tracked = userRoot.HeadSlot;
-        bool picture = view.Level == Avatar.AvatarViewLod.Level.StandIn;
-        bool riding = view.Level is Avatar.AvatarViewLod.Level.Reduced or Avatar.AvatarViewLod.Level.Distant or Avatar.AvatarViewLod.Level.StandIn
-            && tracked != null && !tracked.IsDestroyed && !ReferenceEquals(tracked, head);
-        var target = riding ? tracked!.GlobalPosition + _headLead : head.GlobalPosition;
-        // The top of the head is every head bone and the skin hung on them. It turns with the head, so it is kept
-        // as a height above the head and walked again every few frames instead of every frame: a crowd's plates
-        // were a millisecond of bone walks a frame. -xlinka
-        if (!picture && (head != _measuredHead || avatar != _measuredAvatar || frame < _topMeasuredAt || frame - _topMeasuredAt >= TopEvery))
+        double now = World.Time.TotalTime;
+        var avatar = manager?.EquippedAvatar;
+        // all of it is in the root's units, so only a different body starts it over, never a size change
+        if (!ReferenceEquals(avatar, _standingAvatar))
         {
-            var bone = head.GlobalPosition;
-            _topAbove = HeadTop(head, avatar) - bone.y;
-            _topMeasuredAt = frame;
-            _headLead = tracked != null && !tracked.IsDestroyed ? bone - tracked.GlobalPosition : float3.Zero;
+            _standingAvatar = avatar;
+            _standingIk = null;
+            _standingFour = null;
+            _wornAt = now;
+            _heldHead = 0f;
+            _crown = 0f;
+            _crownSeen = 0;
+            _readShown = 0;
+            _pendingShown = 0;
         }
-        target.y = MathF.Max(target.y + VerticalOffset.Value * scale, target.y + _topAbove + 0.12f * scale);
-        var local = parent.GlobalPointToLocal(target);
+
+        // across = the tracked head, or the head a four-legged body shows. its view is out of the eyes, a long
+        // skull puts them well ahead of where the head and its ears are and the plate hung off the snout -xlinka
+        float standing = StandingHeight(avatar, root, frame);
+        var four = _standingFour is { IsDestroyed: false, Enabled.Value: true } ? _standingFour.HeadBone : null;
+        var acrossFrom = anchored ? anchor! : four is { IsDestroyed: false, IsActive: true } ? four : hasTracked ? tracked! : head;
+        var across = root.GlobalPointToLocal(acrossFrom.GlobalPosition);
+        float headUp = hasTracked ? root.GlobalPointToLocal(tracked!.GlobalPosition).y : across.y;
+        if (float.IsFinite(headUp) && headUp > _heldHead)
+            _heldHead = headUp;
+        if (standing <= 0f)
+            standing = _heldHead;
+
+        bool picture = view.Level == Avatar.AvatarViewLod.Level.StandIn;
+        if (_crownSeen >= CrownReadings && !picture && now >= _nextPartsCheck)
+        {
+            // kept while worn, unless what shows on the head changes and stays changed, a hat toggled on starts the
+            // readings over. one look a second, a crowds plates cant afford more
+            _nextPartsCheck = now + 1;
+            RefreshParts(head, avatar);
+            int shown = ShownHash();
+            if (shown != _readShown && shown == _pendingShown)
+                _crownSeen = 0;
+            _pendingShown = shown;
+        }
+
+        // sample crown only near upright standing eye height and amortise readings across frames - xlinka
+        if (_crownSeen < CrownReadings && !picture && now - _wornAt >= CrownWaitSeconds
+            && (head != _measuredHead || avatar != _measuredAvatar || frame < _topMeasuredAt || frame - _topMeasuredAt >= TopEvery))
+        {
+            _topMeasuredAt = frame;
+            float headBone = root.GlobalPointToLocal(head.GlobalPosition).y;
+            if ((root.GlobalRotation * float3.Up).y > 0.9f && MathF.Abs(headUp - standing) <= standing * 0.2f && headBone > standing * 0.25f)
+            {
+                float crown = (HeadTop(head, avatar, out bool found) - root.GlobalPosition.y) / scale - standing;
+                // readings of one look only, meshes landing one by one start them over until the last is in
+                int shown = ShownHash();
+                if (shown != _readShown)
+                {
+                    _readShown = shown;
+                    _pendingShown = shown;
+                    _crownSeen = 0;
+                }
+                if (found && float.IsFinite(crown) && crown >= 0f && crown < standing)
+                {
+                    _crowns[_crownSeen++] = crown;
+                    // the middle reading, so one caught mid swing or mid solve moves nothing
+                    Array.Copy(_crowns, _crownSort, _crownSeen);
+                    Array.Sort(_crownSort, 0, _crownSeen);
+                    _crown = _crownSort[_crownSeen / 2];
+                }
+            }
+        }
+
+        float height = standing + MathF.Max(VerticalOffset.Value, _crown + 0.12f);
+        if (!float.IsFinite(height))
+            return;
+        _placedHeight = _placed && float.IsFinite(_placedHeight)
+            ? _placedHeight + (height - _placedHeight) * (1f - MathF.Exp(-HeightEase * MathF.Max(delta, 0f)))
+            : height;
+        _placed = true;
+        var local = parent.GlobalPointToLocal(root.LocalPointToGlobal(new float3(across.x, _placedHeight, across.z)));
 
         if ((Slot!.LocalPosition.Value - local).LengthSquared > 1e-10f)
         {
-            // This anchor lives under the (possibly REMOTE) user's root, so on an observer the write's actor is
-            // the observer's own user, who doesn't own it -> the permission gate denies it and the badge stops
-            // tracking the head. It's a purely-local visual follow of already-replicated head data (no sync
-            // generated), so bypass the gate - same treatment as the remote-body stream apply. -xlinka
+            // under a possibly remote root the gate denies an observer's write and the badge stops tracking the head
+            // local-only follow of replicated data, no sync generated, so bypass -xlinka
             using var bypass = World?.DataModelPermissions?.EnterSystemBypass();
             Slot.LocalPosition.SetValueSilently(local, change: true);
         }
+    }
+
+    // eyes over the feet in the root's units, from the height the worn avatar measured itself at. 0 with none
+    private float StandingHeight(Slot? avatar, Slot root, ulong frame)
+    {
+        if (avatar == null || avatar.IsDestroyed)
+            return 0f;
+        // looked up again now and then, the solver can be put on after the avatar is already worn
+        if ((_standingIk == null || _standingIk.IsDestroyed) && (_standingFour == null || _standingFour.IsDestroyed)
+            && (frame < _ikLookedAt || frame - _ikLookedAt >= 60))
+        {
+            _ikLookedAt = frame;
+            _standingIk = OwnParts.Component<Avatar.AvatarIK>(avatar);
+            _standingFour = Avatar.QuadrupedIK.ActiveOn(avatar);
+        }
+        // four legs have no person height, the body measures its own eyes standing idle on every machine. without
+        // it the plate went by the highest the view had ever been, which only ever goes up -xlinka
+        if (_standingFour is { IsDestroyed: false } quad && quad.Enabled.Value)
+            return quad.TryGetStandingEye(root, out float eyes) ? eyes : 0f;
+        var ik = _standingIk;
+        if (ik == null || ik.IsDestroyed || ik.Slot == null || !ik.Enabled.Value)
+            return 0f;
+        float height = ik.AvatarHeight.Value;
+        if (!float.IsFinite(height) || height <= 0.01f)
+            return 0f;
+        float local = ik.Slot.LocalScaleToSpace(height, root);
+        return float.IsFinite(local) && local > 0f ? local : 0f;
     }
 }

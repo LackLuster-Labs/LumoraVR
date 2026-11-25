@@ -3,13 +3,6 @@
 
 namespace Lumora.Core.Components;
 
-// The locomotions this world hands everyone in it. Each machine gives its own user a copy of every locomotion
-// under Modules, beside their own ones in the picker under the names the world gave them, and takes the copy away
-// again when this goes: the world deleted, or left. A user who arrives later, or comes back with a new body, gets
-// theirs then.
-//
-// Default is the one put on when the copy arrives. With KeepPreferred, a locomotion the person picked in their
-// own settings wins if they have one by that name. -xlinka
 [ComponentCategory("Users/Locomotion")]
 public sealed class WorldLocomotions : Component
 {
@@ -38,7 +31,7 @@ public sealed class WorldLocomotions : Component
             return;
         }
         var controller = World?.LocalUser?.Root?.Slot?.GetComponent<LocomotionController>();
-        // After the controller has put on its own first choice, so the world's default is the one left on.
+        // runs after the controller picks its own default so the world's default wins
         if (controller == null || controller.IsDestroyed || controller.UserRoot == null || controller.ActiveModule == null)
             return;
         if (ReferenceEquals(controller, _installedOn) && _copy is { IsDestroyed: false })

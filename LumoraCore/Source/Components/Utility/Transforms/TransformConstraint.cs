@@ -3,24 +3,16 @@
 
 using System;
 using Lumora.Core;
+using Lumora.Core.Components.Rig;
 using Lumora.Core.Math;
+using Lumora.Core.Networking.Sync;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Utility;
 
-// Holds this slot to a weighted blend of other slots: their pose (Parent), position, rotation or scale,
-// or turned to face them (Aim, LookAt).
-//
-// Sources blend by weight; Weight then blends the result with the rest pose, and an axis left out of the
-// Affect switches stays at rest. With nothing to follow (no source, or weights adding up to nothing) the
-// slot sits at rest. LocalSpace reads the sources' local poses instead of their world ones, for a rig whose
-// parts move together inside one parent.
-//
-// FreezeToWorld pins the slot where it is in the world, sources or not, until it is let go: a prop set
-// down on a table, a ball dropped from the hand. Each machine pins it where it sees it at that moment, the
-// way a moving avatar is only ever where each machine last heard. Like CopyGlobalTransform this drives the
-// slot's own fields, every machine works the pose out for itself, and nothing is sent per frame. -xlinka
 [ComponentCategory("Utility/Transforms")]
-public class TransformConstraint : Component
+[DefaultUpdateOrder(RigSchedule.Order)]
+public class TransformConstraint : Component, IRigStep
 {
     public readonly Sync<ConstraintKind> Kind;
 
@@ -32,12 +24,13 @@ public class TransformConstraint : Component
 
     public readonly Sync<bool> FreezeToWorld;
 
-    // The local pose for no weight and for axes left out.
+    // local pose at zero weight and for axes left out
     public readonly Sync<float3> RestPosition;
     public readonly Sync<floatQ> RestRotation;
     public readonly Sync<float3> RestScale;
 
-    // Position: added in the parent's space. Rotation, Aim, LookAt: turned by after. Scale: multiplied.
+    // Position = added in the parents space. Rotation, Aim, LookAt = turned by after. Scale = multiplied
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> PositionOffset;
     public readonly Sync<floatQ> RotationOffset;
     public readonly Sync<float3> ScaleOffset;
@@ -52,8 +45,15 @@ public class TransformConstraint : Component
     public readonly Sync<float3> WorldUp;
     public readonly SyncRef<Slot> UpObject;
 
-    // LookAt: turn about the forward axis, in degrees.
+    // LookAt only, roll about forward, degrees
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> Roll;
+
+    // set up on another object than the one it moves, it only runs while that one is active
+    public readonly SyncRef<Slot> Holder;
+
+    // axes left out go to the rest pose, off they keep the slots own value so two constraints can share a slot
+    public readonly Sync<bool> RestOtherAxes;
 
     protected readonly FieldDrive<float3> _position;
     protected readonly FieldDrive<floatQ> _rotation;
@@ -91,6 +91,8 @@ public class TransformConstraint : Component
         WorldUp = new Sync<float3>(this, new float3(0f, 1f, 0f));
         UpObject = new SyncRef<Slot>(this);
         Roll = new Sync<float>(this, 0f);
+        Holder = new SyncRef<Slot>(this);
+        RestOtherAxes = new Sync<bool>(this, true);
         _position = new FieldDrive<float3>(this) { LocalValueOnly = true };
         _rotation = new FieldDrive<floatQ>(this) { LocalValueOnly = true };
         _scale = new FieldDrive<float3>(this) { LocalValueOnly = true };
@@ -104,16 +106,91 @@ public class TransformConstraint : Component
         return entry;
     }
 
+    // runs in its objects rig pass, ordered against the other constraints and solvers by what each reads, so a chain
+    // of constrained bones settles in one frame instead of each link lagging a frame behind the one it reads -xlinka
     public override void OnStart()
     {
         base.OnStart();
-        // Parents first. A constraint under another one that ran first worked its pose out against where the
-        // parent sat last frame, and down a long chain of constrained bones that error fed itself every frame
-        // until the rig flew apart the moment the body moved. -xlinka
-        if (UpdateOrder == 0 && Slot != null)
-            UpdateOrder = Slot.Depth;
         ApplyChannels();
+        if (World != null)
+            RigSchedule.For(World).Add(this);
     }
+
+    public override void OnDestroy()
+    {
+        if (World != null)
+            RigSchedule.For(World).Remove(this);
+        base.OnDestroy();
+    }
+
+    protected override void OnSyncMemberChanged(IChangeable member)
+    {
+        base.OnSyncMemberChanged(member);
+        if (World != null && IsStarted && member is ISyncRef or ISyncList)
+            RigSchedule.For(World).Touch(this);
+    }
+
+    public bool RigLive => ShouldRunUpdate && HolderActive;
+
+    public int RigShape
+    {
+        get
+        {
+            int mask = FreezeToWorld.Value ? 1 << 31 : 0;
+            for (int i = 0; i < Sources.Count && i < 31; i++)
+                if (Sources[i]?.Weight.Value > 0f)
+                    mask |= 1 << i;
+            return mask;
+        }
+    }
+
+    private bool HolderActive => Holder.Target is not { } holder || !holder.IsDestroyed && holder.IsActive;
+
+    private bool _held = true;
+
+    public void RigLinks(RigLinks links)
+    {
+        var kind = Kind.Value;
+        bool aim = kind is ConstraintKind.Aim or ConstraintKind.LookAt;
+        bool local = LocalSpace.Value && !aim && !FreezeToWorld.Value;
+        bool position = kind is ConstraintKind.Parent or ConstraintKind.Position or ConstraintKind.Scale
+            && (AffectPositionX.Value || AffectPositionY.Value || AffectPositionZ.Value || kind == ConstraintKind.Scale);
+        bool rotation = kind is ConstraintKind.Parent or ConstraintKind.Rotation or ConstraintKind.Aim or ConstraintKind.LookAt or ConstraintKind.Scale
+            && (AffectRotationX.Value || AffectRotationY.Value || AffectRotationZ.Value || kind == ConstraintKind.Scale);
+        if (FreezeToWorld.Value)
+            position = rotation = true;
+        if (local)
+            links.WriteLocal(Slot);
+        else if (position && rotation)
+            links.Write(Slot);
+        else if (position)
+            links.WritePosition(Slot);
+        else if (rotation)
+            links.WriteRotation(Slot);
+        if (FreezeToWorld.Value)
+            return;
+        for (int i = 0; i < Sources.Count; i++)
+        {
+            if (Sources[i]?.Source.Target is not { } source || Sources[i].Weight.Value <= 0f)
+                continue;
+            if (local)
+                links.ReadLocal(source);
+            else if (kind is ConstraintKind.Parent or ConstraintKind.Scale)
+                links.Read(source);
+            else if (kind is ConstraintKind.Rotation)
+                links.ReadRotation(source);
+            else
+                links.ReadPosition(source);
+        }
+        if (aim && UpMode.Value == ConstraintUp.ObjectUp)
+            links.ReadPosition(UpObject.Target);
+        else if (aim && UpMode.Value == ConstraintUp.ObjectRotationUp)
+            links.ReadRotation(UpObject.Target);
+        if (aim)
+            links.ReadPosition(Slot);
+    }
+
+    public void RigRest() { }
 
     public override void OnChanges()
     {
@@ -127,27 +204,110 @@ public class TransformConstraint : Component
         if (slot == null || slot.IsDestroyed)
             return;
         var kind = Kind.Value;
-        bool on = Enabled;
+        bool on = Enabled && HolderActive;
         bool frozen = FreezeToWorld.Value;
-        SetChannel(_position, on && (frozen || kind is ConstraintKind.Parent or ConstraintKind.Position), slot.LocalPosition);
-        SetChannel(_rotation, on && (frozen || kind is ConstraintKind.Parent or ConstraintKind.Rotation or ConstraintKind.Aim or ConstraintKind.LookAt), slot.LocalRotation);
-        SetChannel(_scale, on && !frozen && kind == ConstraintKind.Scale, slot.LocalScale);
+        // a body bone the body solver poses every frame is written over its pose each frame, not held, holding it
+        // would stop the solver posing it and the solver would then build on the moved bone next frame -xlinka
+        _bodyBone = on && BodyBone(slot);
+        if (_bodyBone)
+            on = false;
+        _positionVia = SetChannel(_position, on && (frozen || kind is ConstraintKind.Parent or ConstraintKind.Position), slot.LocalPosition);
+        _rotationVia = SetChannel(_rotation, on && (frozen || kind is ConstraintKind.Parent or ConstraintKind.Rotation or ConstraintKind.Aim or ConstraintKind.LookAt), slot.LocalRotation);
+        _scaleVia = SetChannel(_scale, on && !frozen && kind == ConstraintKind.Scale, slot.LocalScale);
     }
 
-    private static void SetChannel<T>(FieldDrive<T> drive, bool wanted, IField<T> field)
+    // a second constraint on the same slot writes through the first ones drive, each touching only its own axes
+    private FieldDrive<T>? SetChannel<T>(FieldDrive<T> drive, bool wanted, IField<T> field)
     {
-        if (wanted)
+        if (!wanted)
         {
-            if (!ReferenceEquals(drive.Target, field))
-                drive.DriveTarget(field);
+            if (drive.HasTarget)
+                drive.ReleaseLink();
+            return null;
         }
-        else if (drive.HasTarget)
+        if (ReferenceEquals(drive.Target, field))
+            return null;
+        if ((field as ILinkable)?.ActiveLink is FieldDrive<T> { IsLinkValid: true } held)
         {
-            drive.ReleaseLink();
+            if (held.Parent is TransformConstraint owner && !ReferenceEquals(owner, this) && ReferenceEquals(owner.Slot, Slot))
+                return held;
+            return null;
         }
+        drive.DriveTarget(field);
+        return null;
     }
+
+    private bool _bodyBone;
+
+    private static bool BodyBone(Slot slot)
+    {
+        for (var at = slot.Parent; at != null; at = at.Parent)
+            if (at.GetComponent<Lumora.Core.Components.Avatar.HumanoidRig>() is { } rig)
+                return rig.GetBoneType(slot) != Lumora.Core.Input.BodyNode.NONE;
+        return false;
+    }
+
+    private FieldDrive<float3>? _positionVia, _scaleVia;
+    private FieldDrive<floatQ>? _rotationVia;
+
+    private static FieldDrive<T>? Live<T>(FieldDrive<T> own, FieldDrive<T>? via)
+        => own.IsLinkValid ? own : via is { IsLinkValid: true } ? via : null;
+
+    private bool Writes(ConstraintKind kind, int channel) => channel switch
+    {
+        0 => FreezeToWorld.Value || kind is ConstraintKind.Parent or ConstraintKind.Position,
+        1 => FreezeToWorld.Value || kind is ConstraintKind.Parent or ConstraintKind.Rotation or ConstraintKind.Aim or ConstraintKind.LookAt,
+        _ => !FreezeToWorld.Value && kind == ConstraintKind.Scale,
+    };
+
+    private void PutPosition(float3 value)
+    {
+        if (Live(_position, _positionVia) is { } drive)
+            drive.SetValue(value);
+        else if (_bodyBone && Writes(Kind.Value, 0))
+            Slot.LocalPosition.SetValueSilently(value, change: true);
+    }
+
+    private void PutRotation(floatQ value)
+    {
+        if (Live(_rotation, _rotationVia) is { } drive)
+            drive.SetValue(value);
+        else if (_bodyBone && Writes(Kind.Value, 1))
+            Slot.LocalRotation.SetValueSilently(value, change: true);
+    }
+
+    private void PutScale(float3 value)
+    {
+        if (Live(_scale, _scaleVia) is { } drive)
+            drive.SetValue(value);
+        else if (_bodyBone && Writes(Kind.Value, 2))
+            Slot.LocalScale.SetValueSilently(value, change: true);
+    }
+
+    private bool HasPosition => Live(_position, _positionVia) != null || _bodyBone && Writes(Kind.Value, 0);
+    private bool HasRotation => Live(_rotation, _rotationVia) != null || _bodyBone && Writes(Kind.Value, 1);
+    private bool HasScale => Live(_scale, _scaleVia) != null || _bodyBone && Writes(Kind.Value, 2);
+
+    private bool LostVia => _positionVia is { IsLinkValid: false } || _rotationVia is { IsLinkValid: false } || _scaleVia is { IsLinkValid: false };
 
     public override void OnUpdate(float delta)
+    {
+        // an off holder lets go of the slot so whatever else poses it can, the drives come back when it turns on
+        bool held = HolderActive;
+        // the body rig can turn up after the constraint started, an import or an equip, so look again now and then
+        if (World?.Time is { } time && (time.UpdateIndex + (ulong)(ReferenceID.RawValue & 127)) % 128 == 0
+            && Enabled && held && BodyBone(Slot) != _bodyBone)
+            _held = !held;
+        if (held != _held || LostVia)
+        {
+            _held = held;
+            ApplyChannels();
+        }
+        if (World != null)
+            RigSchedule.For(World).Pulse(this, UpdateOrder);
+    }
+
+    public void RigStep(float delta)
     {
         var slot = Slot;
         if (slot == null || slot.IsDestroyed)
@@ -163,10 +323,10 @@ public class TransformConstraint : Component
                 _frozenRotation = slot.GlobalRotation;
                 _frozen = true;
             }
-            if (_position.IsLinkValid)
-                _position.SetValue(parent != null ? parent.GlobalPointToLocal(_frozenPosition) : _frozenPosition);
-            if (_rotation.IsLinkValid)
-                _rotation.SetValue(parent != null ? parent.GlobalRotationToLocal(_frozenRotation) : _frozenRotation);
+            if (HasPosition)
+                PutPosition(parent != null ? parent.GlobalPointToLocal(_frozenPosition) : _frozenPosition);
+            if (HasRotation)
+                PutRotation(parent != null ? parent.GlobalRotationToLocal(_frozenRotation) : _frozenRotation);
             return;
         }
         if (_frozen)
@@ -188,35 +348,38 @@ public class TransformConstraint : Component
         }
         bool follow = total > 1e-6f;
 
-        if (_position.IsLinkValid)
+        bool restOthers = RestOtherAxes.Value;
+        if (HasPosition)
         {
             var rest = RestPosition.Value;
+            var now = restOthers ? rest : slot.LocalPosition.Value;
             var target = follow ? SolvePosition(kind, local, parent, total) : rest;
-            _position.SetValue(new float3(
-                AffectPositionX.Value ? Lerp(rest.x, target.x, master) : rest.x,
-                AffectPositionY.Value ? Lerp(rest.y, target.y, master) : rest.y,
-                AffectPositionZ.Value ? Lerp(rest.z, target.z, master) : rest.z));
+            PutPosition(new float3(
+                AffectPositionX.Value ? Lerp(rest.x, target.x, master) : now.x,
+                AffectPositionY.Value ? Lerp(rest.y, target.y, master) : now.y,
+                AffectPositionZ.Value ? Lerp(rest.z, target.z, master) : now.z));
         }
 
-        if (_rotation.IsLinkValid)
+        if (HasRotation)
         {
             var rest = RestRotation.Value;
             var target = follow ? SolveRotation(kind, local, slot, parent, total) : rest;
-            _rotation.SetValue(BlendRotation(rest, target, master));
+            PutRotation(BlendRotation(rest, target, master, restOthers ? rest : slot.LocalRotation.Value));
         }
 
-        if (_scale.IsLinkValid)
+        if (HasScale)
         {
             var rest = RestScale.Value;
+            var now = restOthers ? rest : slot.LocalScale.Value;
             var target = follow ? SolveScale(local, parent, total) : rest;
-            _scale.SetValue(new float3(
-                AffectScaleX.Value ? Lerp(rest.x, target.x, master) : rest.x,
-                AffectScaleY.Value ? Lerp(rest.y, target.y, master) : rest.y,
-                AffectScaleZ.Value ? Lerp(rest.z, target.z, master) : rest.z));
+            PutScale(new float3(
+                AffectScaleX.Value ? Lerp(rest.x, target.x, master) : now.x,
+                AffectScaleY.Value ? Lerp(rest.y, target.y, master) : now.y,
+                AffectScaleZ.Value ? Lerp(rest.z, target.z, master) : now.z));
         }
     }
 
-    // The blended position in this slot's parent space.
+    // blended, parent space
     private float3 SolvePosition(ConstraintKind kind, bool local, Slot? parent, float total)
     {
         var sum = float3.Zero;
@@ -247,7 +410,7 @@ public class TransformConstraint : Component
         return blended;
     }
 
-    // The blended rotation in this slot's parent space.
+    // blended, parent space
     private floatQ SolveRotation(ConstraintKind kind, bool local, Slot slot, Slot? parent, float total)
     {
         floatQ world;
@@ -284,7 +447,7 @@ public class TransformConstraint : Component
             if (kind == ConstraintKind.Parent)
                 rotation *= entry.RotationOffset.Value;
             first ??= rotation;
-            // Quaternions on opposite hemispheres are the same turn; flip them together before adding.
+            // opposite-hemisphere quats are the same turn, flip to one side before adding
             float w = floatQ.Dot(first.Value, rotation) < 0f ? -entry.Weight.Value : entry.Weight.Value;
             accumulated = new floatQ(accumulated.x + rotation.x * w, accumulated.y + rotation.y * w,
                 accumulated.z + rotation.z * w, accumulated.w + rotation.w * w);
@@ -331,13 +494,8 @@ public class TransformConstraint : Component
         }
     }
 
-    // Turns aim onto forward, then about forward until up points as near to wantedUp as it can.
-    //
-    // An up axis along the aim axis decides nothing, and the twist then came from rounding noise: a spine
-    // rig aiming down -Y with up on +Y read a target a hair off true as an up half a turn away and spun the
-    // hips round to face backwards. Such an up is replaced by the axis a plain look-at frame would use, the
-    // one the turn from +Z onto the aim axis carries +Y to, which keeps such a rig's bones where they were
-    // authored. -xlinka
+    // up along the aim axis decides nothing and the twist comes from rounding noise, spinning a spine rig
+    // such an up is replaced by the axis the turn from +Z onto the aim axis carries +Y to -xlinka
     internal static floatQ AimRotation(float3 aim, float3 up, float3 forward, float3? wantedUp)
     {
         aim = aim.Normalized;
@@ -370,15 +528,15 @@ public class TransformConstraint : Component
         return floatQ.AxisAngle(float3.Cross(from, to).Normalized, MathF.Acos(d));
     }
 
-    private floatQ BlendRotation(floatQ rest, floatQ target, float weight)
+    private floatQ BlendRotation(floatQ rest, floatQ target, float weight, floatQ now)
     {
         bool x = AffectRotationX.Value, y = AffectRotationY.Value, z = AffectRotationZ.Value;
         if (x && y && z)
             return floatQ.Slerp(rest, target, weight);
         if (!x && !y && !z)
-            return rest;
-        // Per axis, in the same Y-then-X-then-Z angles both poses are taken apart into.
-        var a = Angles(rest);
+            return now;
+        // per axis, both poses decomposed into the same Y-X-Z angles
+        var a = Angles(now);
         var b = Angles(floatQ.Slerp(rest, target, weight));
         return FromAngles(new float3(x ? b.x : a.x, y ? b.y : a.y, z ? b.z : a.z));
     }

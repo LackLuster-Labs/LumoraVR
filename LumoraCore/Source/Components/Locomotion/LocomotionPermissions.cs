@@ -3,10 +3,6 @@
 
 namespace Lumora.Core.Components;
 
-// Gated on real world state, not an unconditional allow: a locked world (Social/Event) is a bounded
-// experience the host froze, so free-fly that lets a user leave the authored space (noclip/fly) is
-// denied there; Builder worlds allow everything. No per-module permission field on the data model yet -
-// when one exists this is where it gets consulted, host-authoritative like the rest of the permission surface.
 public class LocomotionPermissions
 {
     private readonly World? _world;
@@ -21,29 +17,45 @@ public class LocomotionPermissions
         if (module == null)
             return false;
 
-        // The "no locomotion" fallback is always available so the controller never strands a user.
         if (module is NullLocomotionModule)
             return true;
 
-        // Free-fly (noclip) escapes the bounded world. A host-locked world (Social/Event) is meant to keep
-        // users within the authored space, so deny it there. Ground locomotion stays allowed in every mode.
+        // free-fly escapes the bounded world, so it's denied in host-locked worlds (Social/Event). ground locomotion
+        // is allowed everywhere
         if (IsFreeFly(module) && IsWorldLocked())
             return false;
 
-        return true;
+        // then the movers role. read on the movers own machine like the mode lock, the host owns the switch
+        return FeatureOf(module) is not { } feature
+            || _world?.DataModelPermissions?.AllowsFeature(MoverOf(module), feature) != false;
     }
 
-    // always true; ground locomotion is never gated
+    // a fly the world installed is the worlds choice, no role switch covers it
+    private static DataModelPermissionFeature? FeatureOf(LocomotionModule module) => module switch
+    {
+        NoclipLocomotion => DataModelPermissionFeature.Noclip,
+        PhysicalLocomotion { Fly.Value: true, IsInstalled: false } => DataModelPermissionFeature.Fly,
+        PhysicalLocomotion { Fly.Value: true } => null,
+        PhysicalLocomotion => DataModelPermissionFeature.Walk,
+        BlinkLocomotion => DataModelPermissionFeature.Teleport,
+        WorldGrabLocomotion => DataModelPermissionFeature.GrabWorld,
+        _ => null,
+    };
+
+    private User? MoverOf(LocomotionModule module) => module.Slot?.ActiveUser ?? _world?.LocalUser;
+
+    // always true, ground locomotion is never gated
     public bool CanUseAnyLocomotion() => true;
 
-    // Free-flight modules move the rig directly with no ground/collision constraint, letting a user leave the
-    // playable space. NoclipLocomotion is the one such module today; gate by base type so future fly modes
-    // inherit the same restriction without editing this list.
-    private static bool IsFreeFly(LocomotionModule module) => module is NoclipLocomotion;
+    // free-flight moves the rig with no ground or collision limits, so a user can leave the playable space
+    // gated by base type so new fly modes inherit it. the user's own fly stops at walls but clears the top of any
+    // wall, so it's gated too
+    // a fly the world installed is the world's choice
+    private static bool IsFreeFly(LocomotionModule module)
+        => module is NoclipLocomotion || module is PhysicalLocomotion { Fly.Value: true, IsInstalled: false };
 
-    // Social / Event worlds are host-frozen, bounded experiences. Read the floor from the permission
-    // policy rather than re-deriving it here, or this drifts from what the gate actually enforces.
-    // Mode is baked host-authoritatively at host time and can't be toggled live.
+    // read the floor from the permission policy, re-deriving it here drifts from what the gate enforces
+    // mode is baked by the host at host time, can't change live
     private bool IsWorldLocked()
     {
         var world = _world;

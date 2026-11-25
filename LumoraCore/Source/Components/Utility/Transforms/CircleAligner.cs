@@ -6,10 +6,10 @@ using System.IO;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Sync;
 using Lumora.Core.Persistence;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Utility;
 
-// Lays children out around a circle, optionally turning each one to follow it.
 [ComponentCategory("Utility/Transforms")]
 public class CircleAligner : ChildLayoutBase
 {
@@ -17,21 +17,21 @@ public class CircleAligner : ChildLayoutBase
 
     public readonly Sync<float3> Axis;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
-    // Degrees, where the first child sits.
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> StartAngle;
 
-    // Degrees covered by the whole ring.
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> Arc;
 
-    // Put the last child at the end of the arc rather than one step short of it. No effect on a full
-    // circle, where the two would land on top of each other.
+    // last child lands on the arc end, not one step short. ignored on a full circle where first and last would overlap
     public readonly Sync<bool> FillWholeArc;
 
     public readonly Sync<bool> DriveRotation;
 
-    // Degrees added to each child's rotation.
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> RotationOffset;
 
     public CircleAligner()
@@ -92,8 +92,8 @@ public class CircleAligner : ChildLayoutBase
         }
     }
 
-    // Any direction perpendicular to the axis will do for the start of the ring; picking the world axis
-    // the ring axis is least aligned with keeps the cross product away from zero.
+    // any perpendicular works as the ring start, crossing with the least aligned world axis keeps the cross product
+    // away from zero
     private static float3 Orthogonal(float3 axis)
     {
         var reference = System.Math.Abs(axis.y) < 0.9f ? float3.Up : float3.Forward;

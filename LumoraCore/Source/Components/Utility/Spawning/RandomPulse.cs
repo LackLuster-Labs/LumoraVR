@@ -2,32 +2,27 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives a bool that flicks on for a moment at random intervals.
-//
-// The authority publishes WHEN the next pulse starts, as a wall-clock tick count, and every peer
-// derives the bool from it. That is one long on the wire per pulse instead of a bool stream, and every
-// peer flashes at the same instant. Rolling the interval locally on each peer would look identical on
-// one machine and be visibly out of step on any other.
-//
-// The pulse is a driven value, so it never syncs on its own: an on/off that replicated would fight the
-// local derivation and could arrive after the pulse had already ended. -xlinka
 [ComponentCategory("Utility/Spawning")]
 [DefaultUpdateOrder(-100)]
 public class RandomPulse : Component
 {
-    // In seconds.
+    // seconds
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> MinInterval;
 
-    // In seconds.
+    // seconds
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> MaxInterval;
 
-    // In seconds.
+    // seconds
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> PulseLength;
 
-    // Written by the authority.
+    // authority writes this
     public readonly Sync<long> NextPulseTicks;
 
     public readonly FieldDrive<bool> Target;

@@ -3,19 +3,13 @@
 
 namespace Lumora.Core.Components;
 
-// Composable turn handler owned as a field on smooth locomotion modules.
-// Holds snap/smooth mode + thresholds, applies the resulting yaw delta
-// through the controller's head-preserving rotation. - xlinka
+// yaw delta goes through the controller's head-preserving rotation -xlinka
 public sealed class TurnSubmodule
 {
     public enum Mode { Snap, Smooth }
 
     private const float DegToRad = 3.14159265f / 180f;
 
-    // Mode, snap step and smooth rate are COMFORT settings, so they come from the user's own
-    // preferences rather than from whoever built the module - read live, so the settings screen
-    // applies without respawning locomotion. Everything below is in radians; the settings are in
-    // degrees because that is what a person picks. -xlinka
     public Mode TurnMode => EngineSettings.TurnMode == EngineSettings.TurnStyle.Smooth ? Mode.Smooth : Mode.Snap;
     public float SnapAngle => EngineSettings.SnapTurnAngle * DegToRad;
     public float SmoothTurnSpeed => EngineSettings.SmoothTurnSpeed * DegToRad;
@@ -39,7 +33,7 @@ public sealed class TurnSubmodule
         _snapTriggered = false;
     }
 
-    // axisValue is signed [-1, 1]. Positive = turn right.
+    // axisValue -1..1, positive turns right
     public void Update(float axisValue, float delta)
     {
         if (_controller == null) return;

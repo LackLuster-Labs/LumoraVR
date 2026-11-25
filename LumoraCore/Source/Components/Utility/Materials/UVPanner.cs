@@ -5,31 +5,22 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Scrolls a UV offset at a constant rate.
-//
-// The drive targets any float2 field; the one it exists for is a material's TextureOffset, which every
-// material provider already carries and already pushes to its shader, so nothing new is needed on the
-// asset side to make a conveyor belt or a waterfall move.
-//
-// Phase comes off the session clock rather than an accumulator, so every peer computes the same offset
-// for the same moment and a late joiner does not start the scroll from zero. -xlinka
 [ComponentCategory("Utility/Materials")]
 [DefaultUpdateOrder(-100)]
 public class UVPanner : Component
 {
-    // UV units per second, per axis.
+    // UV units per second, per axis
     public readonly Sync<float2> Speed;
 
-    // Added to the scroll before it wraps, for running several panners out of step.
+    // added before the wrap, for running several panners out of step
     public readonly Sync<float2> StartOffset;
 
-    // The span the offset wraps over. One is a full tile.
+    // span the offset wraps over, 1 = a full tile
     public readonly Sync<float2> Repeat;
 
-    // Scroll back down the span instead of jumping to its start.
     public readonly Sync<bool> PingPong;
 
-    // A write to the field from anything else moves StartOffset so the scroll carries on from there.
+    // an outside write to the field moves StartOffset so the scroll carries on from there
     public readonly HoldingFieldDrive<float2> Offset;
 
     public UVPanner()
@@ -71,11 +62,9 @@ public class UVPanner : Component
         Offset.SetValue(Position);
     }
 
-    // A span of zero or less would divide by zero, and there is no unwrapped answer worth handing back
-    // either: the clock is wall-clock anchored, so the raw scroll is in the tens of billions and a float
-    // that large cannot tell one frame from the next. Wrap in double over a full tile instead. A span with
-    // no end (a package's never-wrapping scroll is stored as the largest float) is the same full tile: a
-    // tiling texture scrolled one tile looks the same as one never wrapped. -xlinka
+    // wall-clock anchored, raw scroll is in the tens of billions so float resolution cant separate frames, wrap in
+    // double
+    // span <= 0 or endless, the package stores the largest float ffs, wraps over a full tile -xlinka
     private static float Advance(double seconds, float speed, float start, float repeat, bool pingPong)
     {
         double span = repeat > 0f && repeat < float.MaxValue ? repeat : 1.0;

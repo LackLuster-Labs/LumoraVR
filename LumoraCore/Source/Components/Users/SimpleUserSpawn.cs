@@ -10,16 +10,12 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
-// Spawns users at this slot's position when they join the world. Creates the
-// user slot + UserRoot, then delegates the full setup to a AvatarAssembler
-// (found/created on this slot). Per-world build config lives on the builder.
-// - xlinka
 [ComponentCategory("Users")]
 public class SimpleUserSpawn : Component, IWorldEventReceiver
 {
     private readonly Dictionary<User, Slot> _userSlots = new();
-    // Local user's own equipment build is deferred until the (host-built, replicated) scaffold has synced in
-    // and the User<->UserRoot link is set, then retried from OnUpdate. -xlinka
+    // local equipment build waits for the host-built scaffold to sync in and the User<->UserRoot link, retried from
+    // OnUpdate -xlinka
     private readonly HashSet<User> _pendingOwnedEquip = new();
     private readonly List<User> _retryScratch = new();
     private readonly Dictionary<User, double> _respawnedAt = new();
@@ -47,14 +43,13 @@ public class SimpleUserSpawn : Component, IWorldEventReceiver
     {
         if (user == null) return;
 
-        // The authority builds the shared avatar scaffold (body nodes, collider, locomotion, head output,
-        // avatar manager) for EVERY user and replicates it. Clients receive it via sync - they never build it. -xlinka
+        // authority builds the avatar scaffold for EVERY user and replicates it, clients only receive it -xlinka
         if (World.IsAuthority)
             BuildSharedScaffoldFor(user);
 
-        // Each peer builds ITS OWN equipment (hand tool rig + context menu) under its own (replicated) avatar
-        // root, minted in its own RefID byte so the owner owns the writes - no system bypass needed. A client
-        // never builds a remote user's equipment, that replicates in from its owner. -xlinka
+        // each peer builds ITS OWN equipment, hand tool rig + context menu, under its replicated avatar root in its
+        // own RefID byte so the owner owns the writes, no bypass needed. never build a remote users equipment, it
+        // replicates in from its owner -xlinka
         if (ReferenceEquals(user, World.LocalUser))
             TryBuildOwnedEquipment(user);
     }
@@ -79,8 +74,8 @@ public class SimpleUserSpawn : Component, IWorldEventReceiver
             var userSlot = World.RootSlot.AddSlot($"User {userName}");
             userSlot.Persistent.Value = false;
 
-            // Spawn placement: a CommonSpawnArea (here or anywhere in the world) picks a point in its
-            // area, avoiding spots other users occupy; without one, users stack on this slot like before.
+            // a CommonSpawnArea here or anywhere in the world picks a point away from other users. without one
+            // users stack on this slot
             var area = Slot.GetComponent<CommonSpawnArea>() ?? World.RootSlot.GetComponentInChildren<CommonSpawnArea>();
             if (area != null && area.CanSpawnUser())
             {
@@ -106,9 +101,7 @@ public class SimpleUserSpawn : Component, IWorldEventReceiver
         }
     }
 
-    // A user whose body is gone or broken gets a new one at a spawn point. Whatever is left of the old one
-    // goes first, letting go of anything it held that is not theirs. Two asks close together (a Respawn press
-    // and the body watch noticing the same loss) build one body. -xlinka
+    // old body goes first, releasing held items it doesnt own. two close calls like press and body watch build one body -xlinka
     public void Respawn(User user)
     {
         if (user == null || user.IsDestroyed || World == null || !World.IsAuthority)
@@ -138,17 +131,15 @@ public class SimpleUserSpawn : Component, IWorldEventReceiver
         body.Destroy();
     }
 
-    // A new body arrived for this peer's own user: its hand tools and context menu go on it once its
-    // scaffold has synced in.
+    // new body for the local user, hand tools and context menu go on once its scaffold syncs in
     public void RebuildOwnedEquipment(User user)
     {
         if (user != null && ReferenceEquals(user, World?.LocalUser))
             _pendingOwnedEquip.Add(user);
     }
 
-    // Build the local user's own equipment once its (host-built) scaffold has synced in and the
-    // User<->UserRoot link is set. Re-queues for an OnUpdate retry if the scaffold/controllers/root aren't
-    // ready or a transient join-window denial throws. -xlinka
+    // needs the host-built scaffold synced in and the User<->UserRoot link set. re-queues for an OnUpdate retry if
+    // scaffold/controllers/root aren't ready or a join-window denial throws -xlinka
     private void TryBuildOwnedEquipment(User user)
     {
         var root = user.Root;
@@ -161,13 +152,8 @@ public class SimpleUserSpawn : Component, IWorldEventReceiver
 
         try
         {
-            // Pin the allocation context to the local user's OWN byte for the whole build so every slot the
-            // equipment rig mints (hand tool, grabber, laser beam, context menu) lands in the user's namespace
-            // and reads as owned by the permission gate - both for this local build and on the host when the add
-            // replicates. The joiner's ambient context is already its own byte after JoinGrant, but pinning here
-            // makes the build robust to any stray allocation scope that didn't restore. On the host it is the
-            // authority byte in a world being built (no-op scope) and its item byte in a frozen one, so there its
-            // equipment is its own like a guest's and the build needs no pass through the gate. -xlinka
+            // pin the local users byte so rig slots read as owned by the permission gate, locally and on the host
+            // host = authority byte while the world is being built, a no-op scope, item byte in a frozen one -xlinka
             using (World.EnterLocalUserAllocation())
             {
                 GetBuilder().BuildOwnedEquipment(root);
@@ -177,8 +163,7 @@ public class SimpleUserSpawn : Component, IWorldEventReceiver
         }
         catch (Exception)
         {
-            // Transient ownership lag - the write authorizes once the User<->UserRoot link resolves. Keep
-            // retrying silently from OnUpdate. -xlinka
+            // ownership lag, the write authorizes once the User<->UserRoot link resolves. retry quietly from OnUpdate -xlinka
             _pendingOwnedEquip.Add(user);
         }
     }
@@ -200,7 +185,7 @@ public class SimpleUserSpawn : Component, IWorldEventReceiver
             if (ReferenceEquals(u, World.LocalUser))
                 TryBuildOwnedEquipment(u);
             else
-                _pendingOwnedEquip.Remove(u); // no longer ours
+                _pendingOwnedEquip.Remove(u);
         }
     }
 
@@ -221,15 +206,15 @@ public class SimpleUserSpawn : Component, IWorldEventReceiver
         }
     }
 
-    // Before the leaver's body goes, whatever its hands held that is not the leaver's own, a world prop or
-    // another user's thing, is let go into the world. The leaver's own things go with the leaver. -xlinka
+    // before the leavers body goes, drop anything its hands held that isnt the leavers, world props or other users
+    // things, into the world. the leavers own things go with it -xlinka
     private static void LetGoOfOthersThings(Slot body, User leaver)
     {
         byte leaverByte = leaver.AllocationID.Value;
         if (!RefIDConstants.IsValidUserByte(leaverByte))
             leaverByte = leaver.ReferenceID.GetUserByte();
         bool Leavers(byte b) => b == leaverByte || leaver.IsItemByte(b);
-        foreach (var grabbable in body.GetComponentsInChildren<Grabbable>())
+        foreach (var grabbable in OwnParts.Components<Grabbable>(body))
         {
             var hand = grabbable.GrabberRef.Value;
             var item = grabbable.Slot;
@@ -240,10 +225,8 @@ public class SimpleUserSpawn : Component, IWorldEventReceiver
         }
     }
 
-    // Building a user's body when they arrive and taking it down when they leave is the engine's own work,
-    // not an edit of the world, so it runs past the gate: a world hosted Social or Event froze the host out of
-    // building anyone's body, its own included. Only on the authority and only for the world's own spawn
-    // point; one a visitor brought in gets no such pass. -xlinka
+    // runs past the gate, a Social or Event freeze would block the host building any body, its own included
+    // authority only and only the worlds own spawn point, one a visitor brought in gets no pass -xlinka
     private IDisposable? EnterUserSetup()
         => World is { IsAuthority: true } world && ReferenceID.IsAuthorityID ? world.DataModelPermissions?.EnterSystemBypass() : null;
 

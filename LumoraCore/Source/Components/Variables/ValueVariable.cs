@@ -5,20 +5,13 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Variables;
 
-// Declares a named variable and holds its value. This is the ordinary way an item or an avatar
-// exposes a knob: attach one, name it, and anything under the same scope can read it, write it or
-// drive off it without ever holding a reference to this component.
-//
-// The value is a plain synced member, so it replicates and saves like any other. The scope's table
-// is rebuilt per peer from these components, never sent. -xlinka
 [ComponentCategory("Data/Variables")]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class ValueVariable<T> : VariableBase<T>
 {
     public readonly Sync<T> Value;
 
-    // When this variable binds to a scope that already has a value under the same identity: adopt
-    // that value (default), or replace it with this one.
+    // false adopts the existing value under the same identity on bind and is the default, true replaces it with this one
     public readonly Sync<bool> OverrideOnBind;
 
     public ValueVariable()
@@ -27,16 +20,14 @@ public class ValueVariable<T> : VariableBase<T>
         OverrideOnBind = new Sync<bool>(this, false);
     }
 
-    // See Variables.IsSupportedValueType.
     public static bool IsValidGenericType => Variables.IsSupportedValueType(typeof(T));
 
     public override bool IsWriteOnly => false;
 
     public override bool OverridesOnBind => OverrideOnBind.Value;
 
-    // A driven Value would take the write and then lose it again on the drive's next pass, so the
-    // scope says the write was refused instead of pretending it landed.
-    public override bool AcceptsWrites => !Value.IsDriven;
+    // a driven Value loses the write on the drive's next pass, so report it refused, unless the drive takes it
+    public override bool AcceptsWrites => Variables.TakesWrites(Value);
 
     protected override bool HasLocalValue => true;
 

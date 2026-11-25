@@ -5,38 +5,20 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Lumora.Core.Components.Network;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
+using Lumora.Nexus.Cloud.Cdn;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
-// What a link points at. A session is a place someone is hosting right now, a saved world is a file
-// on one machine.
-public enum WorldLinkKind
-{
-    Session,
-    SavedWorld,
-}
-
-// A destination, carried as an object in the world. The orb and the portal are the two shapes it
-// takes; everything about WHERE the thing goes and whether you may go there lives here so both
-// shapes answer the same way.
-//
-// The fields replicate because the object is shared: you hand somebody an orb, or drop a portal in a
-// room, and their copy has to know the same address yours does. Opening it does NOT replicate. Open()
-// runs on the local user alone, which is the whole point - a portal that took everyone standing near
-// it somewhere would be a weapon, not a door.
-//
-// A saved world is the one destination that is not portable. The file exists on exactly one machine,
-// so the link stamps the machine name at spawn and refuses anywhere else rather than handing a peer a
-// path that resolves to nothing (or, worse, to a different file with the same name). -xlinka
+// Fields replicate, but Open acts only locally. Saved-file links record the spawning machine and refuse elsewhere to avoid resolving another peer path.
 public abstract class WorldLink : Component
 {
     public readonly Sync<WorldLinkKind> Kind;
 
     public readonly Sync<string> DisplayName;
 
-    // Session
     public readonly Sync<Uri> JoinUrl;
     public readonly Sync<string> SessionId;
 
@@ -44,22 +26,46 @@ public abstract class WorldLink : Component
     public readonly Sync<string> SavedWorldPath;
     public readonly Sync<string> HostMachine;
 
+    // PublishedWorld
+    public readonly Sync<string> PublishedWorldId;
+
+    // SavedItem = item id, owning inventory, folder and name to find it
+    public readonly Sync<string> ItemId;
+    public readonly Sync<string> ItemOwner;
+    public readonly Sync<string> ItemFolder;
+
     public readonly Sync<WorldMode> Mode;
 
     public readonly Sync<int> ActiveUsers;
     public readonly Sync<int> MaxUsers;
 
-    // A local:// asset URL, saved out of whatever picture the announcement carried.
+    // 18+ flag from the session or published world at link time, then updated from the host's list
+    public readonly Sync<bool> Mature;
+
+    // local:// asset url, saved from the announcement's picture
     public readonly Sync<Uri> ThumbnailUrl;
 
-    // Why the last Open() refused, for the visual to show. Local, never replicated: the refusal is
-    // about THIS machine (wrong machine for a saved file, a join already in flight), so a shared
-    // reason would be a lie on every other peer.
-    public string? LastRefusal { get; protected set; }
+    // why the last Open() refused, for the visual. never replicated, its about THIS machine like a saved file on the
+    // wrong
+    // machine or a join already in flight, and would be wrong on every other peer
+    public string? LastRefusal
+    {
+        get => _lastRefusal;
+        protected set
+        {
+            _lastRefusal = value;
+            _refusedAt = World?.Time.TotalTime ?? 0d;
+        }
+    }
+    private string? _lastRefusal;
+    private double _refusedAt;
 
+    private const float RefusalShown = 6f;
     private const float UserPollInterval = 2f;
     private float _userPollCountdown;
     private bool _thumbnailPending;
+    private string? _thumbnailSource;
+    private bool _going;
 
     protected WorldLink()
     {
@@ -69,67 +75,72 @@ public abstract class WorldLink : Component
         SessionId = new Sync<string>(this, string.Empty);
         SavedWorldPath = new Sync<string>(this, string.Empty);
         HostMachine = new Sync<string>(this, string.Empty);
+        PublishedWorldId = new Sync<string>(this, string.Empty);
+        ItemId = new Sync<string>(this, string.Empty);
+        ItemOwner = new Sync<string>(this, string.Empty);
+        ItemFolder = new Sync<string>(this, string.Empty);
         Mode = new Sync<WorldMode>(this, WorldMode.Builder);
         ActiveUsers = new Sync<int>(this, 0);
         MaxUsers = new Sync<int>(this, 0);
+        Mature = new Sync<bool>(this, false);
         ThumbnailUrl = new Sync<Uri>(this, null!);
+        // the host keeps these on its own and the worlds links, held by anyone. a guests link counts on their machine
+        ActiveUsers.MarkHostKept();
+        MaxUsers.MarkHostKept();
+        Mature.MarkHostKept();
     }
 
     // GATES
 
-    // Whether an item may be brought into this world at all. Same two questions the in-world
-    // dispensers ask (GrabSpawnerBase.DescribeBlock): the mode ceiling first, then the role cap. Both
-    // bind, and the mode answer stands even where the gate is switched off.
+    // mode ceiling first, then role cap, same as GrabSpawnerBase.DescribeBlock. both apply, mode still applies with
+    // the gate off
     public static bool CanSpawnIn(World? into, out string? reason)
     {
         if (into == null || into.IsDestroyed)
         {
-            reason = "no world";
+            reason = WorldLinkLocale.NoWorld.Resolve();
             return false;
         }
         if (!into.AllowsItemSpawning)
         {
-            reason = "spawning is off in this world";
+            reason = WorldLinkLocale.SpawningOff.Resolve();
             return false;
         }
         if (into.DataModelPermissions?.AllowsDomain(into.LocalUser, DataModelPermissionDomain.Spawn) == false)
         {
-            reason = "you may not spawn items in this world";
+            reason = WorldLinkLocale.MayNotSpawn.Resolve();
             return false;
         }
         reason = null;
         return true;
     }
 
-    // Whether a link to this open world is worth handing to anybody else. A private session has no
-    // door, and a session that has not published an address yet has nothing to write on the link.
     public static bool CanShareSession(World? target, out string? reason)
     {
         if (target == null || target.IsDestroyed)
         {
-            reason = "no world";
+            reason = WorldLinkLocale.NoWorld.Resolve();
             return false;
         }
         if (target.Configuration?.AccessLevel.Value == World.WorldAccessLevel.Private)
         {
-            reason = "private session, nobody else can join it (change Who Can Join in Session settings)";
+            reason = WorldLinkLocale.PrivateSession.Resolve();
             return false;
         }
         if (target.SessionURLs.Count == 0)
         {
-            reason = "no join address yet";
+            reason = WorldLinkLocale.NoAddressYet.Resolve();
             return false;
         }
         reason = null;
         return true;
     }
 
-    // A browser row is already a published session, so the address it came with is the whole answer.
     public static bool CanShareSession(SessionListEntry? entry, out string? reason)
     {
         if (entry?.JoinUrl == null)
         {
-            reason = "no join address yet";
+            reason = WorldLinkLocale.NoAddressYet.Resolve();
             return false;
         }
         reason = null;
@@ -150,7 +161,8 @@ public abstract class WorldLink : Component
         Mode.Value = target.Mode;
         ActiveUsers.Value = target.UserCount;
         MaxUsers.Value = target.Configuration?.MaxUsers.Value ?? 0;
-        OfferThumbnail(target.Session?.Metadata?.ThumbnailBase64, null);
+        Mature.Value = MatureOf(target);
+        OfferThumbnail(target.PreviewThumbnailBase64, null);
     }
 
     public void FillFrom(SessionListEntry entry)
@@ -161,18 +173,15 @@ public abstract class WorldLink : Component
         Kind.Value = WorldLinkKind.Session;
         DisplayName.Value = string.IsNullOrEmpty(entry.Name) ? (entry.JoinUrl?.Host ?? "Session") : entry.Name;
         SessionId.Value = entry.SessionId ?? string.Empty;
-        // A row with no address is a session nobody can reach; the field carries that as null, which
-        // is what its own default is.
         JoinUrl.Value = entry.JoinUrl!;
         ActiveUsers.Value = entry.ActiveUsers;
         MaxUsers.Value = entry.MaxUsers;
+        Mature.Value = entry.Mature;
         if (UI.Worlds.WorldGroup.TryReadMode(entry.Tags, out var mode))
             Mode.Value = mode;
         OfferThumbnail(entry.ThumbnailBase64, entry.ThumbnailUrl);
     }
 
-    // Take everything one link knows over to another: a portal dropped from an orb points at exactly
-    // the same place, thumbnail included.
     public void CopyFrom(WorldLink other)
     {
         if (other == null || other.IsDestroyed)
@@ -184,31 +193,67 @@ public abstract class WorldLink : Component
         SessionId.Value = other.SessionId.Value;
         SavedWorldPath.Value = other.SavedWorldPath.Value;
         HostMachine.Value = other.HostMachine.Value;
+        PublishedWorldId.Value = other.PublishedWorldId.Value;
+        ItemId.Value = other.ItemId.Value;
+        ItemOwner.Value = other.ItemOwner.Value;
+        ItemFolder.Value = other.ItemFolder.Value;
         Mode.Value = other.Mode.Value;
         ActiveUsers.Value = other.ActiveUsers.Value;
         MaxUsers.Value = other.MaxUsers.Value;
+        Mature.Value = other.Mature.Value;
         ThumbnailUrl.Value = other.ThumbnailUrl.Value;
     }
 
-    public void FillSaved(string path)
+    public void FillPublished(PublishedWorldInfo world)
     {
-        Kind.Value = WorldLinkKind.SavedWorld;
-        SavedWorldPath.Value = path ?? string.Empty;
-        // The file is on THIS machine and nowhere else. Stamped once, at spawn.
-        HostMachine.Value = Environment.MachineName;
-        DisplayName.Value = string.IsNullOrEmpty(path)
-            ? "Saved world"
-            : System.IO.Path.GetFileNameWithoutExtension(path);
+        if (world == null)
+            return;
+        Kind.Value = WorldLinkKind.PublishedWorld;
+        PublishedWorldId.Value = world.Id;
+        DisplayName.Value = world.Name;
+        Mature.Value = world.Mature;
+        if (Enum.TryParse<WorldMode>(world.ModeLock ?? world.Version?.Mode, ignoreCase: true, out var mode))
+            Mode.Value = mode;
+        FillPicture(world.ThumbnailHash);
+    }
+
+    // names the item, never a file. ownerId is the inventory owner
+    public void FillSavedItem(InventoryEntry entry, string ownerId)
+    {
+        Kind.Value = WorldLinkKind.SavedItem;
+        ItemId.Value = entry.Id;
+        ItemOwner.Value = ownerId ?? string.Empty;
+        ItemFolder.Value = entry.FolderId;
+        DisplayName.Value = entry.Name;
+        if (Enum.TryParse<WorldMode>(entry.ItemKind, ignoreCase: true, out var mode))
+            Mode.Value = mode;
+        FillPicture(entry.ThumbnailHash);
+    }
+
+    // host reads its own session flag, a guest reads it from the host's settings and the published world
+    private static bool MatureOf(World world)
+    {
+        if (world.SessionMature || world.Session?.Metadata?.Mature == true)
+            return true;
+        string id = world.RootSlot?.GetComponent<WorldSettings>()?.PublishedFrom.Value ?? string.Empty;
+        return id.Length > 0 && PublishedWorldLookup.Read(id)?.World?.Mature == true;
+    }
+
+    private void FillPicture(string? hash)
+    {
+        if (!string.IsNullOrEmpty(hash))
+            ThumbnailUrl.Value = new Uri("lumora:///" + hash);
     }
 
     // STATE
 
-    // The open world this link points at, or null. Sessions match on id; a saved world is a file
-    // rather than a place, so it has none.
+    // sessions match on id. a saved world is a file, so always null
     public World? OpenWorld
     {
         get
         {
+            if (Kind.Value == WorldLinkKind.PublishedWorld)
+                return PublishedWorldDoor.OpenHere(PublishedWorldId.Value);
             if (Kind.Value != WorldLinkKind.Session)
                 return null;
             string id = SessionId.Value;
@@ -239,7 +284,90 @@ public abstract class WorldLink : Component
         }
     }
 
-    // The saved file this link names exists and belongs to this machine.
+    public bool IsRemoved
+        => Kind.Value == WorldLinkKind.PublishedWorld && PublishedWorldLookup.Read(PublishedWorldId.Value)?.Gone == true;
+
+    // true when this account can publish or manage the link's world, published = already published
+    // nothing offered for a published world until the lookup returns
+    public bool OffersPublish(out bool published)
+    {
+        published = false;
+        switch (Kind.Value)
+        {
+            case WorldLinkKind.PublishedWorld:
+                published = true;
+                return PublishedWorldLookup.Read(PublishedWorldId.Value)?.World is { CanEdit: true };
+            case WorldLinkKind.SavedItem:
+                string? account = InventorySync.Account;
+                if (string.IsNullOrEmpty(account) || !string.Equals(ItemOwner.Value, account, StringComparison.Ordinal))
+                    return false;
+                published = PublishedWorldLookup.TryReadItem(ItemId.Value, out var world) && world != null;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    public string? PictureHash
+    {
+        get
+        {
+            var url = ThumbnailUrl.Value;
+            return url != null && url.Scheme == "lumora" ? url.AbsolutePath.TrimStart('/') : null;
+        }
+    }
+
+    // target for the Host as page, a session link has none
+    public WorldHostTarget? HostTarget()
+    {
+        string name = DisplayName.Value ?? string.Empty;
+        switch (Kind.Value)
+        {
+            case WorldLinkKind.PublishedWorld:
+                return new WorldHostTarget(name, Mode.Value) { WorldId = PublishedWorldId.Value, PictureHash = PictureHash };
+            case WorldLinkKind.SavedItem:
+                return new WorldHostTarget(name, Mode.Value)
+                {
+                    ItemId = ItemId.Value,
+                    ItemOwner = ItemOwner.Value,
+                    ItemFolder = ItemFolder.Value,
+                    PictureHash = PictureHash,
+                };
+            case WorldLinkKind.SavedWorld:
+                return new WorldHostTarget(name, Mode.Value)
+                {
+                    FilePath = SavedFileIsHere ? SavedWorldPath.Value : null,
+                    Refusal = SavedFileIsHere ? null : DescribeState(),
+                };
+            default:
+                return null;
+        }
+    }
+
+    // opens in the dash on the dash's thread, gets called from a press in the session world
+    public void OpenHostAs()
+    {
+        if (HostTarget() is { } target)
+            UI.WorldsScreen.InDash(screen => screen.OpenHostAs(target));
+    }
+
+    public void OpenPublishPage()
+    {
+        if (Kind.Value == WorldLinkKind.PublishedWorld)
+        {
+            string id = PublishedWorldId.Value;
+            UI.WorldsScreen.InDash(screen => screen.OpenManageForWorld(id));
+        }
+        else if (Kind.Value == WorldLinkKind.SavedItem)
+        {
+            string item = ItemId.Value;
+            string name = DisplayName.Value ?? string.Empty;
+            string? picture = PictureHash;
+            UI.WorldsScreen.InDash(screen => screen.OpenPublishForItem(item, name, picture));
+        }
+    }
+
+    // the saved file exists and this is its machine
     public bool SavedFileIsHere
     {
         get
@@ -264,7 +392,6 @@ public abstract class WorldLink : Component
 
     // OPEN
 
-    // Takes the LOCAL user to the destination. Never replicated, never run for anybody else.
     public bool Open()
     {
         LastRefusal = null;
@@ -272,6 +399,8 @@ public abstract class WorldLink : Component
         {
             case WorldLinkKind.Session: return OpenSession();
             case WorldLinkKind.SavedWorld: return OpenSaved();
+            case WorldLinkKind.PublishedWorld: return OpenPublished();
+            case WorldLinkKind.SavedItem: return OpenSavedItem();
             default: return false;
         }
     }
@@ -281,12 +410,11 @@ public abstract class WorldLink : Component
         var manager = Engine.Current?.WorldManager;
         if (manager == null)
         {
-            LastRefusal = "not ready";
+            LastRefusal = WorldLinkLocale.NotReady.Resolve();
             return false;
         }
 
-        // Already open here: this is a focus change, not a join. Re-joining a session you are standing
-        // in would build a second world for the same place.
+        // already open here = focus change, not a join. rejoining would build a second world for the same session
         var open = OpenWorld;
         if (open != null)
         {
@@ -297,16 +425,16 @@ public abstract class WorldLink : Component
         var url = JoinUrl.Value;
         if (url == null)
         {
-            LastRefusal = "no join address";
+            LastRefusal = WorldLinkLocale.NoAddress.Resolve();
             return false;
         }
 
-        // One at a time, same guard the dash browser uses: the loading service holds you where you are
-        // until a join is ready, and a second join on top of a live one has nowhere to put the user.
+        // one join at a time, same guard as the dash browser. the loading service keeps the user in place until a
+        // join is ready, a second join on top has nowhere to put them
         var loader = Engine.Current?.WorldLoadingService;
         if (loader != null && loader.IsLoading)
         {
-            LastRefusal = "already joining a world";
+            LastRefusal = WorldLinkLocale.AlreadyJoining.Resolve();
             return false;
         }
 
@@ -321,7 +449,7 @@ public abstract class WorldLink : Component
         var world = manager.JoinSession(name, url.Host, port);
         if (world == null)
         {
-            LastRefusal = "join failed";
+            LastRefusal = WorldLinkLocale.JoinFailed.Resolve();
             return false;
         }
         manager.SwitchToWorld(world);
@@ -332,47 +460,121 @@ public abstract class WorldLink : Component
     {
         if (!string.Equals(HostMachine.Value, Environment.MachineName, StringComparison.OrdinalIgnoreCase))
         {
-            LastRefusal = "saved on " + (string.IsNullOrEmpty(HostMachine.Value) ? "another machine" : HostMachine.Value);
+            LastRefusal = (string.IsNullOrEmpty(HostMachine.Value) ? WorldLinkLocale.SavedElsewhere : WorldLinkLocale.SavedOn(HostMachine.Value)).Resolve();
             return false;
         }
         if (!SavedFileIsHere)
         {
-            LastRefusal = "file is gone";
+            LastRefusal = WorldLinkLocale.FileGone.Resolve();
             return false;
         }
 
         var manager = Engine.Current?.WorldManager;
-        var opened = manager?.OpenSavedWorld(SavedWorldPath.Value);
+        var opened = manager?.OpenSavedWorld(SavedWorldPath.Value, DisplayName.Value);
         if (opened == null)
         {
-            LastRefusal = "could not open the file";
+            LastRefusal = WorldLinkLocale.CouldNotOpen.Resolve();
             return false;
         }
         return true;
     }
 
+    private bool OpenPublished()
+    {
+        if (_going)
+        {
+            LastRefusal = OnItsWay.Resolve();
+            return false;
+        }
+        _going = true;
+        string id = PublishedWorldId.Value;
+        StartTask(async () =>
+        {
+            PublishedWorldDoor.Outcome outcome;
+            try
+            {
+                outcome = await PublishedWorldDoor.GoAsync(id);
+            }
+            catch (Exception ex)
+            {
+                LumoraLogger.Warn($"WorldLink: couldn't open a published world: {ex.Message}");
+                outcome = new PublishedWorldDoor.Outcome(PublishedWorldDoor.Way.Refused);
+            }
+            await WorldContext.ToWorld();
+            _going = false;
+            if (IsDestroyed)
+                return;
+            if (outcome.Way == PublishedWorldDoor.Way.Refused)
+                LastRefusal = PublishedWorldWords.Problem(outcome.Code, outcome.Message);
+            else
+                LastRefusal = null;
+        });
+        return true;
+    }
+
+    private bool OpenSavedItem()
+    {
+        if (_going)
+        {
+            LastRefusal = OnItsWay.Resolve();
+            return false;
+        }
+        _going = true;
+        string item = ItemId.Value;
+        string owner = ItemOwner.Value;
+        string folder = ItemFolder.Value;
+        string name = DisplayName.Value;
+        StartTask(async () =>
+        {
+            string? refused;
+            try
+            {
+                refused = await SavedWorldLink.OpenAsync(item, owner, folder, name);
+            }
+            catch (Exception ex)
+            {
+                refused = ex.Message;
+            }
+            await WorldContext.ToWorld();
+            _going = false;
+            if (!IsDestroyed)
+                LastRefusal = refused;
+        });
+        return true;
+    }
+
+    private static readonly LocaleText OnItsWay = "Worlds.Orb.OnItsWay".AsLocale("on its way");
+    private static readonly LocaleText RemovedWord = "Worlds.Orb.Removed".AsLocale("removed");
+    private static readonly LocaleText NobodyHere = "Worlds.Orb.NobodyHere".AsLocale("nobody there, opening hosts it");
+    private static readonly LocaleText InInventory = "Worlds.Orb.InInventory".AsLocale("saved world");
+
     // THUMBNAIL
 
-    // A picture arrives either inline as base64 (a machine on the same network announced it) or as an
-    // address (the directory published it). Bytes go to the local asset store off the world thread and
-    // come back as a local:// URL an ImageProvider can load; an address is already a URL and needs
-    // none of that.
     protected void OfferThumbnail(string? base64, string? url)
     {
-        if (ThumbnailUrl.Value != null || _thumbnailPending)
+        string? source = string.IsNullOrEmpty(base64) ? url : base64;
+        if (string.IsNullOrEmpty(source) || _thumbnailPending
+            || (ThumbnailUrl.Value != null && string.Equals(source, _thumbnailSource, StringComparison.Ordinal)))
             return;
 
         if (string.IsNullOrEmpty(base64))
         {
             if (!string.IsNullOrEmpty(url) && Uri.TryCreate(url, UriKind.Absolute, out var direct))
+            {
                 ThumbnailUrl.Value = direct;
+                _thumbnailSource = source;
+            }
             return;
         }
 
         _thumbnailPending = true;
         string encoded = base64!;
-        // Decode and the disk write go to the background; the field write comes back to the world
-        // thread, because ThumbnailUrl is a datamodel member like any other.
+        var kind = Kind.Value;
+        string session = SessionId.Value;
+        var destination = JoinUrl.Value;
+        var previous = ThumbnailUrl.Value;
+        // decode and disk write on a background task, the ThumbnailUrl write goes back to the world thread since it's
+        // a datamodel field
         StartTask(async () =>
         {
             string? saved = null;
@@ -391,22 +593,31 @@ public abstract class WorldLink : Component
 
             await WorldContext.ToWorld();
             _thumbnailPending = false;
-            if (IsDestroyed || string.IsNullOrEmpty(saved))
+            if (IsDestroyed || Kind.Value != kind || SessionId.Value != session
+                || !Equals(JoinUrl.Value, destination) || !Equals(ThumbnailUrl.Value, previous))
                 return;
-            ThumbnailUrl.Value = new Uri(saved!);
+            if (!string.IsNullOrEmpty(saved))
+            {
+                ThumbnailUrl.Value = new Uri(saved!);
+                _thumbnailSource = source;
+            }
+            else if (!string.IsNullOrEmpty(url) && Uri.TryCreate(url, UriKind.Absolute, out var fallback))
+            {
+                ThumbnailUrl.Value = fallback;
+                _thumbnailSource = url;
+            }
         });
     }
 
     // LIVE COUNT
 
-    // Sessions grow and empty while the link sits there, so the counts on it are refreshed from the
-    // browser. Only the authority writes: these are replicated fields, and a guest writing them is
-    // refused by the permission gate anyway - one writer, every peer receives the result.
+    // the machine that made the link counts for it, from its own open worlds and its own list. a guests orb asking
+    // the host would hand them the hosts view of its other sessions -xlinka
     public override void OnCommonUpdate()
     {
         base.OnCommonUpdate();
 
-        if (Kind.Value != WorldLinkKind.Session || World?.IsAuthority != true)
+        if (Kind.Value is not (WorldLinkKind.Session or WorldLinkKind.PublishedWorld) || !IsMintedHere)
             return;
 
         _userPollCountdown -= World.Time.Delta;
@@ -414,15 +625,24 @@ public abstract class WorldLink : Component
             return;
         _userPollCountdown = UserPollInterval;
 
+        if (Kind.Value == WorldLinkKind.PublishedWorld)
+        {
+            CountPublished();
+            if (PublishedWorldLookup.Read(PublishedWorldId.Value)?.World is { } record)
+                WriteMature(record.Mature);
+            return;
+        }
+
         string id = SessionId.Value;
         if (string.IsNullOrEmpty(id))
             return;
 
-        // An open world is its own best source; nothing on the network knows it better than we do.
         var open = OpenWorld;
         if (open != null)
         {
             WriteCounts(open.UserCount, open.Configuration?.MaxUsers.Value ?? MaxUsers.Value);
+            WriteMature(MatureOf(open));
+            OfferThumbnail(open.PreviewThumbnailBase64, null);
             return;
         }
 
@@ -436,8 +656,31 @@ public abstract class WorldLink : Component
             if (!string.Equals(entry.SessionId, id, StringComparison.Ordinal))
                 continue;
             WriteCounts(entry.ActiveUsers, entry.MaxUsers);
+            WriteMature(entry.Mature);
+            OfferThumbnail(entry.ThumbnailBase64, entry.ThumbnailUrl);
             return;
         }
+    }
+
+    // only trust the list. accounts without the age flag never see 18+ sessions listed, so a missing entry changes nothing
+    private void WriteMature(bool mature)
+    {
+        if (Mature.Value != mature)
+            Mature.Value = mature;
+    }
+
+    private void CountPublished()
+    {
+        var sessions = FindBrowser()?.GetSessions();
+        if (sessions == null)
+            return;
+        int total = 0;
+        foreach (var entry in sessions)
+        {
+            if (string.Equals(entry.WorldId, PublishedWorldId.Value, StringComparison.Ordinal))
+                total += entry.ActiveUsers;
+        }
+        WriteCounts(total, 0);
     }
 
     private void WriteCounts(int active, int max)
@@ -448,9 +691,8 @@ public abstract class WorldLink : Component
             MaxUsers.Value = max;
     }
 
-    // The link stores one address; the live listing has every address the host advertises now, Steam
-    // among them, so a joiner outside the host's network still gets in.
-    private IReadOnlyList<Uri> JoinAddresses(Uri stored)
+    // stored link has one address, the live listing has all the hosts including Steam for outside joiners
+    internal IReadOnlyList<Uri> JoinAddresses(Uri stored)
     {
         var id = SessionId.Value;
         if (!string.IsNullOrEmpty(id))
@@ -468,9 +710,8 @@ public abstract class WorldLink : Component
         return new[] { stored };
     }
 
-    // The browser lives on the userspace root, one per client. Read only from here: this runs inside a
-    // session world's update, and attaching to another world from there is not this component's call.
-    // The Worlds screen creates and starts it; until then the counts simply stay as they were.
+    // read only, this runs inside a session world's update so it can't attach anything to another world
+    // the Worlds screen creates and starts the browser, counts don't move until then
     private static SessionBrowser? FindBrowser()
     {
         var root = Engine.Current?.WorldManager?.UserspaceWorld?.RootSlot;
@@ -481,33 +722,50 @@ public abstract class WorldLink : Component
 
     // DESCRIPTION
 
-    // The one line under the name. Sessions count heads, a saved world says where it lives when that
-    // is not here.
     public string DescribeState()
+    {
+        if (_lastRefusal != null && (World?.Time.TotalTime ?? 0d) - _refusedAt < RefusalShown)
+            return _lastRefusal;
+        string state = DescribeKind();
+        return Mature.Value ? UI.Worlds.WorldCard.MatureWord.Resolve() + " · " + state : state;
+    }
+
+    private string DescribeKind()
     {
         switch (Kind.Value)
         {
+            case WorldLinkKind.PublishedWorld:
+                if (IsRemoved)
+                    return RemovedWord.Resolve();
+                return ActiveUsers.Value switch
+                {
+                    0 => NobodyHere.Resolve(),
+                    var inIt => WorldLinkLocale.Users(inIt).Resolve(),
+                };
+            case WorldLinkKind.SavedItem:
+                return InInventory.Resolve();
             case WorldLinkKind.SavedWorld:
-                return SavedFileIsHere
-                    ? "saved world"
-                    : "on " + (string.IsNullOrEmpty(HostMachine.Value) ? "another machine" : HostMachine.Value);
+                return (SavedFileIsHere ? WorldLinkLocale.SavedWorld
+                    : string.IsNullOrEmpty(HostMachine.Value) ? WorldLinkLocale.OnOther : WorldLinkLocale.On(HostMachine.Value)).Resolve();
             default:
-                int users = ActiveUsers.Value;
-                return users == 1 ? "1 user" : users + " users";
+                return WorldLinkLocale.Users(ActiveUsers.Value).Resolve();
         }
     }
 
-    // The colour of the destination, for whatever is drawing it. Focused is where you are standing,
-    // open is a world already running on this machine, a session with people in it reads warmer than
-    // an empty one, and a saved world you cannot reach reads as a refusal.
     public colorHDR StateColor()
     {
         if (Kind.Value == WorldLinkKind.SavedWorld)
             return SavedFileIsHere ? Clear : Red;
+        if (Kind.Value == WorldLinkKind.SavedItem)
+            return Clear;
+        if (IsRemoved)
+            return Red;
         if (IsFocused)
             return Cyan;
         if (IsLocalWorld)
             return Orange;
+        if (Kind.Value == WorldLinkKind.PublishedWorld)
+            return ActiveUsers.Value > 0 ? Pink : Purple;
         if (JoinUrl.Value == null)
             return Clear;
         return ActiveUsers.Value > 0 ? Pink : Purple;

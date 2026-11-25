@@ -8,11 +8,6 @@ using Lumora.Core.Components.Utility;
 
 namespace Lumora.Core.Components.Variables;
 
-// Drives a field with the value of the named zones this slot stands in, or DefaultValue outside them all.
-//
-// Worked out on every machine and written locally: a zone that follows the local user (a light culling
-// sphere around the viewer, say) gives every viewer a different answer, and none of them is anyone
-// else's business. One pass over the zones under one name per frame, nothing allocated. -xlinka
 [ComponentCategory("Data/Variables")]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class ZoneValueDriver<T> : Component
@@ -35,7 +30,7 @@ public class ZoneValueDriver<T> : Component
         public RefID Id;
     }
 
-    // Lowest priority first, then the shallower, so a blend lays the strongest zone down last.
+    // lowest priority first, then shallower, so the strongest zone blends last
     private static readonly Comparison<Hit> Ascending = static (a, b) =>
     {
         int c = a.Priority.CompareTo(b.Priority);

@@ -3,29 +3,17 @@
 
 namespace Lumora.Core.Components.Utility;
 
-// Marks this slot as the thing a delete request from anywhere beneath it should remove.
-//
-// Without a marker a delete button can only destroy the slot it was handed, so a button sitting three
-// slots deep inside a prop deletes its own panel and leaves the prop standing. The marker moves that
-// decision to whoever built the prop.
-//
-// Distinct from the ObjectRoot component: that one carries an object's identity and its
-// grabbable/duplicatable/destroyable policy, and is placed by the import and spawn paths. This says
-// only "delete requests stop here", so a builder can mark a sub-assembly deletable on its own without
-// declaring it a whole separate object. -xlinka
 [ComponentCategory("Utility/Spawning")]
 [SingleInstancePerSlot]
 public class DestroyRootMarker : Component
 {
-    // Falls back to the slot itself when nothing above it is marked, so a delete request never
-    // silently does nothing.
+    // falls back to the slot itself when nothing above is marked, so a delete never silently does nothing
     public static Slot? FindRoot(Slot? slot)
     {
         if (slot == null)
             return null;
 
-        // Nearest, not outermost: a marked sub-assembly should be deletable on its own without the
-        // delete escalating to whatever larger thing it was dropped into.
+        // nearest not outermost, a marked sub-assembly deletes on its own without escalating to whatever it was dropped into
         var current = slot;
         while (current != null && !current.IsDestroyed)
         {

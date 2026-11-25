@@ -18,23 +18,19 @@ public class SessionBrowser : Component
     private LANDiscovery _discovery = null!;
     private BackendSessionDirectoryQuery _backendQuery = null!;
 
-    // Single aggregate of every session we know about, keyed by SessionId (lowercased). LAN discovery, the
-    // backend directory and our own hosted session all funnel through ONE upsert path (Upsert) into this one
-    // SessionId-keyed collection - so the same session can never list twice and an entry seen from two angles
-    // just merges. -xlinka
     private readonly Dictionary<string, SessionListEntry> _sessions = new();
     private readonly object _sessionsLock = new();
 
-    // Keys currently held by the backend directory. The directory sends a full snapshot every poll, so this
-    // is how we tell "the host stopped advertising" from "we never heard about it on LAN": anything in here
-    // that falls out of a snapshot goes, anything sourced from LAN is left alone. -xlinka
     private readonly HashSet<string> _backendKeys = new();
 
-    // Tracks the key of our own hosted session so we can keep it fresh and drop it when we stop hosting.
+    // directory's member names per session key. a session also seen on LAN stays the LAN copy, which has no names
+    // and is replaced on every announcement, so names come from here each time
+    private readonly Dictionary<string, List<string>> _directoryRosters = new();
+
+    // key of our own hosted session, kept fresh and dropped when hosting stops
     private string? _ownSessionKey;
 
-    // Re-publish our own session into the list on a light timer (the host re-announces continuously; we mirror
-    // that by re-reading live metadata instead of relying on our own filtered-out broadcast). -xlinka
+    // republish our own session on a light timer from live metadata, our own broadcast is filtered out -xlinka
     private float _ownRefreshTimer;
     private const float OwnRefreshInterval = 1f; // seconds
 
@@ -75,18 +71,17 @@ public class SessionBrowser : Component
         base.OnDestroy();
     }
 
-    // Only sessions on this game's own build are listed: another release, or other game files on either side,
-    // could never be joined. Waits for the startup integrity check on the feed threads that call it.
+    // only list sessions on this exact build, another release or modified game files on either side can't be joined
+    // blocks on the startup integrity check, on the feed threads that call it
     private static bool Listable(SessionListEntry entry) => BuildIdentity.Matches(entry.VersionHash);
 
-    // Something was loaded into this game: what was listed belongs to the old build, so start the list over.
-    // LAN hosts re-announce within seconds and the directory is asked again now.
     private void OnBuildChanged()
     {
         lock (_sessionsLock)
         {
             _sessions.Clear();
             _backendKeys.Clear();
+            _directoryRosters.Clear();
         }
         _ownSessionKey = null;
         _backendQuery?.RequestRefresh();
@@ -99,8 +94,8 @@ public class SessionBrowser : Component
         if (!IsScanning.Value)
             return;
 
-        // Keep our own hosted session live in the list (user count, name changes, and removing it the moment we
-        // stop hosting). This is the local-update equivalent of the host re-announcing every tick. -xlinka
+        // keep our own hosted session live in the list, user count and name, removed as soon as hosting stops. local
+        // stand-in for the host re-announcing -xlinka
         _ownRefreshTimer += delta;
         if (_ownRefreshTimer >= OwnRefreshInterval)
         {
@@ -109,10 +104,12 @@ public class SessionBrowser : Component
         }
     }
 
-    // also false when polling never started; check IsScanning alongside it
+    public bool DirectoryAnswered { get; private set; }
+
+    // also false when polling never started, check IsScanning alongside it
     public bool BackendUnreachable => _backendQuery?.IsUnreachable ?? true;
 
-    // LAN discovery is already continuous; this only nudges the backend poll off its interval
+    // LAN discovery is already continuous, this only nudges the backend poll off its interval
     public void RequestRefresh() => _backendQuery?.RequestRefresh();
 
     public void StartScanning()
@@ -124,11 +121,11 @@ public class SessionBrowser : Component
         _discovery.SessionFound += OnDiscoveryFound;
         _discovery.SessionLost += OnDiscoveryLost;
         _discovery.SessionUpdated += OnDiscoveryUpdated;
-        // Local network discovery off in the network settings: the browser only shows what the directory lists.
+        // LAN discovery off in network settings, only directory listings show
         bool listenLocally = EngineSettings.LanDiscovery;
 
-        // If we're hosting, ignore our own announcer so the discovery side doesn't surface our broadcast copy.
-        // We list our own session directly from live metadata instead (RefreshOwnHostedSession). -xlinka
+        // hosting, so ignore our own announcer or discovery lists our broadcast copy, RefreshOwnHostedSession lists
+        // it from live metadata -xlinka
         Guid? ignoreId = null;
         if (World?.Session != null)
         {
@@ -143,16 +140,16 @@ public class SessionBrowser : Component
         if (listenLocally)
             _discovery.StartDiscovery(ignoreId);
 
-        // Second source: sessions published to the backend directory by hosts we will never hear on the
-        // local network. It polls on its own thread and reports through the same upsert path.
+        // polls on its own thread, reports through the same upsert path
         _backendQuery = new BackendSessionDirectoryQuery(Lumora.Core.Networking.Session.Session.BackendSessionDirectoryUrl,
-            () => BuildIdentity.TryGetHash(out var build) ? build : null);
+            () => BuildIdentity.TryGetHash(out var build) ? build : null,
+            () => Lumora.Core.Networking.Session.Session.BackendAuthTokenProvider?.Invoke());
         _backendQuery.OnResults += OnBackendResults;
         _backendQuery.Start();
 
         IsScanning.Value = true;
 
-        // Show our own hosted session immediately, then OnUpdate keeps it fresh.
+        // list our own hosted session right away, OnUpdate keeps it fresh
         _ownRefreshTimer = 0f;
         RefreshOwnHostedSession();
 
@@ -192,6 +189,7 @@ public class SessionBrowser : Component
         {
             _sessions.Clear();
             _backendKeys.Clear();
+            _directoryRosters.Clear();
         }
         _ownSessionKey = null;
         _discovery?.ClearSessions();
@@ -216,9 +214,8 @@ public class SessionBrowser : Component
         }
     }
 
-    // A session the list may not hold: a friend's Friends session is only ever looked up by id, under this
-    // machine's sign-in, and stays out of the list after. Whatever is listed already answers first.
-    // Completes off the update. -xlinka
+    // a friend's Friends session is only found by id, under this machine's sign-in, and stays unlisted
+    // completes off the update -xlinka
     public async System.Threading.Tasks.Task<SessionListEntry?> FindSessionAsync(string sessionId)
     {
         var listed = GetSession(sessionId);
@@ -234,9 +231,8 @@ public class SessionBrowser : Component
 
     // --- Single choke point every source funnels through -------------------------------------------------
 
-    // Insert or update a session in the aggregate, keyed by SessionId. Fires OnSessionFound for a brand-new
-    // session and OnSessionUpdated for one we already had, so the same session never lists twice no matter how
-    // many sources report it. -xlinka
+    // keyed by SessionId. OnSessionFound for new, OnSessionUpdated for known, so a session never lists twice however
+    // many sources report it -xlinka
     private void Upsert(SessionListEntry entry)
     {
         if (entry == null || string.IsNullOrEmpty(entry.SessionId))
@@ -246,11 +242,15 @@ public class SessionBrowser : Component
         bool isNew;
         lock (_sessionsLock)
         {
+            if (entry.Source == SessionSource.Local && entry.UserList.Count == 0 && _directoryRosters.TryGetValue(key, out var roster))
+                entry.UserList = roster;
+            // LAN announcements carry no world so keep the directorys
+            if (entry.Source == SessionSource.Local && string.IsNullOrEmpty(entry.WorldId) && _sessions.TryGetValue(key, out var known))
+                entry.WorldId = known.WorldId;
             isNew = !_sessions.ContainsKey(key);
             _sessions[key] = entry;
 
-            // A session we can now see locally is no longer the directory's to remove: LAN sees it live,
-            // and the directory listing lags by up to a poll.
+            // seen locally so not the directorys to remove, its listing lags by up to a poll
             if (entry.Source == SessionSource.Local)
                 _backendKeys.Remove(key);
         }
@@ -305,19 +305,11 @@ public class SessionBrowser : Component
 
     // --- Backend directory feed --------------------------------------------------------------------------
 
-    // Fold a directory snapshot into the aggregate. Three rules, in order:
-    //
-    //   1. Our own hosted session never comes back in through here. RefreshOwnHostedSession lists it from
-    //      live metadata; the directory copy is up to a heartbeat stale and would fight it every poll.
-    //   2. A session LAN discovery can see wins. Same session, and the LAN copy carries the address the
-    //      announcer was actually reached on, which beats whatever the host advertised to the internet.
-    //   3. Anything the previous snapshot gave us that is missing from this one is gone. That is the only
-    //      "lost" signal the directory has - hosts stop heartbeating and the backend expires them.
-    //
-    // An empty snapshot (backend down, offline, nothing listed) is a legitimate answer and clears every
-    // backend-sourced row. It never leaves stale entries behind and never invents one. -xlinka
+    // prefer live local and LAN records over directory snapshots
+    // missing directory rows expire even when the returned snapshot is empty - xlinka
     private void OnBackendResults(IReadOnlyList<SessionListingDto> listings)
     {
+        DirectoryAnswered = true;
         var seen = new HashSet<string>();
         var fresh = new List<SessionListEntry>(listings.Count);
 
@@ -325,9 +317,9 @@ public class SessionBrowser : Component
         {
             var entry = BuildEntry(listings[i]);
             if (entry == null)
-                continue;   // no session id or no dialable URL: nothing we could join
+                continue;   // no session id or dialable URL, nothing we could join
             if (!Listable(entry))
-                continue;   // another build: just as unjoinable, and dropped like a listing that went away
+                continue;   // another build, unjoinable, dropped like a vanished listing
 
             string key = entry.SessionId.ToLowerInvariant();
             if (key == _ownSessionKey)
@@ -350,16 +342,24 @@ public class SessionBrowser : Component
                     stale.Add(key);
             }
 
+            _directoryRosters.Clear();
             for (int i = 0; i < fresh.Count; i++)
             {
                 string key = fresh[i].SessionId.ToLowerInvariant();
+                _directoryRosters[key] = fresh[i].UserList;
                 if (_sessions.TryGetValue(key, out var existing) && existing.Source == SessionSource.Local)
-                    continue;   // LAN copy wins
+                {
+                    // LAN copy wins, except user list and world id, which only the directory has
+                    existing.UserList = fresh[i].UserList;
+                    existing.WorldId = fresh[i].WorldId;
+                    existing.HostIsWorldOwner = fresh[i].HostIsWorldOwner;
+                    continue;
+                }
                 updates.Add(fresh[i]);
             }
         }
 
-        // Upsert/Remove take the lock themselves and raise events, so they run outside it.
+        // Upsert/Remove take the lock and raise events, call them outside it
         for (int i = 0; i < stale.Count; i++)
             Remove(stale[i]);
 
@@ -380,7 +380,6 @@ public class SessionBrowser : Component
         var session = World?.Session;
         var m = session?.Metadata;
 
-        // Not hosting (or metadata not ready) - drop our own entry if we had one listed.
         if (session == null || session.LANAnnouncerId == Guid.Empty || m == null || string.IsNullOrEmpty(m.SessionId))
         {
             if (_ownSessionKey != null)
@@ -425,14 +424,25 @@ public class SessionBrowser : Component
             ThumbnailBase64 = m.ThumbnailBase64,
             Tags = m.Tags != null ? new List<string>(m.Tags) : new List<string>(),
             VersionHash = m.VersionHash ?? "",
+            WorldId = m.WorldId ?? "",
+            Mature = m.Mature,
             Source = SessionSource.Local
         };
     }
 
-    // Map a directory listing onto the same entry the LAN path produces. Every field is copied straight
-    // from what the backend sent; nothing is filled in from guesses, so ThumbnailBase64 stays null (the
-    // directory carries no image data) and the description stays empty if the host never set one.
-    // Returns null when the listing is unusable rather than surfacing an unjoinable row. -xlinka
+    // the directory names its own picture route without a host, it lives wherever the directory does
+    private static string DirectoryPicture(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return "";
+        if (Uri.TryCreate(url, UriKind.Absolute, out var absolute) && (absolute.Scheme == Uri.UriSchemeHttps || absolute.Scheme == Uri.UriSchemeHttp))
+            return absolute.AbsoluteUri;
+        if (!url.StartsWith("/", StringComparison.Ordinal) || url.StartsWith("//", StringComparison.Ordinal)
+            || !Uri.TryCreate(Lumora.Core.Networking.Session.Session.BackendSessionDirectoryUrl, UriKind.Absolute, out var directory))
+            return "";
+        return Uri.TryCreate(directory, url, out var resolved) ? resolved.AbsoluteUri : "";
+    }
+
     private static SessionListEntry? BuildEntry(SessionListingDto dto)
     {
         if (dto == null || string.IsNullOrEmpty(dto.SessionId))
@@ -455,6 +465,10 @@ public class SessionBrowser : Component
         return new SessionListEntry
         {
             SessionId = dto.SessionId,
+            // older directories return the session id here, not a world id
+            WorldId = dto.WorldIdentifier == dto.SessionId ? "" : dto.WorldIdentifier ?? "",
+            Mature = dto.Mature,
+            HostIsWorldOwner = dto.HostIsWorldOwner,
             Name = dto.Name ?? "",
             Description = dto.Description ?? "",
             HostUsername = dto.HostUsername ?? "",
@@ -464,9 +478,10 @@ public class SessionBrowser : Component
             Visibility = dto.AccessLevel,
             JoinUrl = joinUrl,
             JoinUrls = joinUrls,
-            ThumbnailUrl = dto.ThumbnailUrl ?? "",
+            ThumbnailUrl = DirectoryPicture(dto.ThumbnailUrl),
             ThumbnailBase64 = null,
             Tags = dto.Tags != null ? new List<string>(dto.Tags) : new List<string>(),
+            UserList = dto.UserList != null ? new List<string>(dto.UserList) : new List<string>(),
             VersionHash = dto.CompatibilityHash ?? "",
             Source = SessionSource.Internet
         };

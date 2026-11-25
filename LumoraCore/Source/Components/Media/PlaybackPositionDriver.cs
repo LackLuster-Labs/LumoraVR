@@ -5,23 +5,17 @@ using Lumora.Core.Media;
 
 namespace Lumora.Core.Components.Media;
 
-// Pushes a playhead into any float field: a slider's value, a progress bar's fill, a text formatter.
-// Local-only writes, because the playback state it reads is itself replicated - every peer arrives at
-// the same number from the same anchor, so broadcasting the result would double the traffic and fight
-// the remote peer's own computation.
-//
-// WriteBack turns the same link into a scrubber. A drive normally owns its field outright, but a hand
-// write is still allowed through (FieldDrive.IsModificationAllowed), so a value that moved away from
-// what this wrote last frame can only have come from the user, and that is a seek. -xlinka
+// keep the drive local playback already replicates broadcasting this doubles traffic and fights the other bloody machines
+// with WriteBack hand writes pass FieldDrive.IsModificationAllowed so a value off the last write is a seek - xlinka
 [ComponentCategory("Media")]
 public sealed class PlaybackPositionDriver : Component
 {
     public readonly SyncRef<Component> Source;
 
-    // Drive 0..1 of the clip rather than seconds. A stream has no length, so the field holds -1.
+    // 0..1 of the clip, not seconds. streams have no length, field holds -1
     public readonly Sync<bool> UseNormalizedPosition;
 
-    // A value set on the target by hand seeks the source instead of being overwritten.
+    // a hand edit on the target seeks the source, not overwritten
     public readonly Sync<bool> WriteBack;
 
     public readonly FieldDrive<float> Target;
@@ -29,8 +23,7 @@ public sealed class PlaybackPositionDriver : Component
     private float _lastWritten;
     private bool _hasWritten;
 
-    // Wide enough that a float round trip through the field never reads as a hand edit, tight enough
-    // that a real scrub of a long clip still does.
+    // wide enough that a float round trip never reads as a hand edit, tight enough that a real scrub on a long clip still does
     private const float WriteBackEpsilon = 1e-4f;
 
     public IPlayable? Playable => Source.Target as IPlayable;
@@ -53,7 +46,7 @@ public sealed class PlaybackPositionDriver : Component
 
         bool normalized = UseNormalizedPosition.Value;
 
-        // A -1 (no length known yet) that the slider clamped to 0 is not a hand edit.
+        // -1 (no length yet) clamped to 0 by the slider is not a hand edit
         if (WriteBack.Value && _hasWritten && _lastWritten >= 0f)
         {
             float current = Target.DrivenValue;

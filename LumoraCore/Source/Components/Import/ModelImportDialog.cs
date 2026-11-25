@@ -26,13 +26,10 @@ public sealed class ModelImportDialog : ImportDialog
     public readonly Sync<bool> AllowGrabbable;
     public readonly Sync<bool> Scalable;
     public readonly Sync<bool> ImportAtOrigin;
-    public readonly Sync<bool> CalculateNormals;
-    public readonly Sync<bool> CalculateTangents;
     public readonly Sync<bool> ImportVertexColors;
     public readonly Sync<bool> ImportAlbedoColor;
     public readonly Sync<bool> ImportEmissive;
     public readonly Sync<bool> MakeDualSided;
-    public readonly Sync<bool> MakeFlatShaded;
     public readonly Sync<int> MaxTextureSize;
     public readonly Sync<bool> ForceNoMipMaps;
     public readonly Sync<bool> ImportAnimations;
@@ -44,7 +41,7 @@ public sealed class ModelImportDialog : ImportDialog
     public readonly Sync<ModelAssetPlacement> AssetPlacement;
     public readonly Sync<bool> ShareAssets;
 
-    protected override string TitleText => "Model Import";
+    protected override LocaleText TitleText => ImportLocale.ModelTitle;
     protected override float2 CanvasSize => new float2(460f, 640f);
 
     public ModelImportDialog()
@@ -57,13 +54,10 @@ public sealed class ModelImportDialog : ImportDialog
         AllowGrabbable = new Sync<bool>(this, true);
         Scalable = new Sync<bool>(this, true);
         ImportAtOrigin = new Sync<bool>(this, false);
-        CalculateNormals = new Sync<bool>(this, true);
-        CalculateTangents = new Sync<bool>(this, true);
         ImportVertexColors = new Sync<bool>(this, false);
         ImportAlbedoColor = new Sync<bool>(this, true);
         ImportEmissive = new Sync<bool>(this, true);
         MakeDualSided = new Sync<bool>(this, false);
-        MakeFlatShaded = new Sync<bool>(this, false);
         MaxTextureSize = new Sync<int>(this, -1);
         ForceNoMipMaps = new Sync<bool>(this, false);
         ImportAnimations = new Sync<bool>(this, true);
@@ -76,8 +70,6 @@ public sealed class ModelImportDialog : ImportDialog
         ShareAssets = new Sync<bool>(this, false);
     }
 
-    // A preset starts from the importer's own remembered answers, which are the plain import until they
-    // change something; the units come after it.
     private void DefaultPreset()
     {
         LoadAnswers();
@@ -94,13 +86,13 @@ public sealed class ModelImportDialog : ImportDialog
             _answersLoaded = true;
             LoadAnswers();
         }
-        var body = SetupSection(ui, "How should this model be imported?", backButton: false);
+        var body = SetupSection(ui, ImportLocale.ModelQuestion, backButton: false);
         AnswerNote(body);
         SetupGrid(body);
-        GridButton(body, "Regular", PresetRegular);
-        GridButton(body, "Vertex Color", PresetVertexColor);
-        GridButton(body, "Advanced", () => OpenPage(MenuCustom));
-        GridButton(body, "As Raw File", AsRawFile, BackColor);
+        GridButton(body, ImportLocale.Regular, PresetRegular);
+        GridButton(body, ImportLocale.ModelVertexColor, PresetVertexColor);
+        GridButton(body, ImportLocale.ModelAdvanced, () => OpenPage(MenuCustom));
+        GridButton(body, ImportLocale.AsRaw, AsRawFile, BackColor);
     }
 
     public void PresetRegular()
@@ -109,7 +101,7 @@ public sealed class ModelImportDialog : ImportDialog
         OpenPage(MenuScale);
     }
 
-    // The plain import showing the mesh's own colours (ModelImporter.WithVertexColors).
+    // plain import showing the meshs own colours, ModelImporter.WithVertexColors
     public void PresetVertexColor()
     {
         DefaultPreset();
@@ -120,14 +112,14 @@ public sealed class ModelImportDialog : ImportDialog
 
     private void MenuScale(UIBuilder ui)
     {
-        var body = SetupSection(ui, "Units");
+        var body = SetupSection(ui, ImportLocale.ModelUnits);
         SetupGrid(body);
-        GridButton(body, "Auto", () => SetScaleAndOpenFinish(1f, true));
-        GridButton(body, "Humanoid", () => SetScaleAndOpenFinish(1.8f, true));
-        GridButton(body, "Meters", () => SetScaleAndOpenFinish(1f, false));
-        GridButton(body, "Millimeters", () => SetScaleAndOpenFinish(0.001f, false));
-        GridButton(body, "Centimeters", () => SetScaleAndOpenFinish(0.01f, false));
-        GridButton(body, "Inches", () => SetScaleAndOpenFinish(0.0254f, false));
+        GridButton(body, ImportLocale.ModelAuto, () => SetScaleAndOpenFinish(1f, true));
+        GridButton(body, ImportLocale.ModelHumanoid, () => SetScaleAndOpenFinish(1.8f, true));
+        GridButton(body, ImportLocale.ModelMeters, () => SetScaleAndOpenFinish(1f, false));
+        GridButton(body, ImportLocale.ModelMillimeters, () => SetScaleAndOpenFinish(0.001f, false));
+        GridButton(body, ImportLocale.ModelCentimeters, () => SetScaleAndOpenFinish(0.01f, false));
+        GridButton(body, ImportLocale.ModelInches, () => SetScaleAndOpenFinish(0.0254f, false));
     }
 
     private void SetScaleAndOpenFinish(float scale, bool autoScale)
@@ -139,23 +131,16 @@ public sealed class ModelImportDialog : ImportDialog
 
     private void MenuFinish(UIBuilder ui)
     {
-        var body = SetupSection(ui, "Finalize");
+        var body = SetupSection(ui, ImportLocale.ModelFinalize);
         AnswerNote(body);
+        TextureSizeButton(body, MaxTextureSize, MenuFinish);
         SetupGrid(body);
-        GridButton(body, "Import Model", RunImport, primary: true);
-        GridButton(body, "Advanced", () => OpenPage(MenuCustom));
+        GridButton(body, ImportLocale.ModelImport, RunImport, primary: true);
+        GridButton(body, ImportLocale.ModelAdvanced, () => OpenPage(MenuCustom));
     }
 
-    // ANSWERS
-    //
-    // Every advanced answer once: its field, the default that is the plain import, its words, and whether it is
-    // remembered for next time. The units page owns Auto Scale, so it is not remembered. Vertex colours are, when
-    // ticked here, but not when the Vertex Color preset turned them on: a preset's own choice must not quietly
-    // follow into the next plain import.
-    //
-    // Normals, tangents and flat shading stay on the component for old dialogs but are not offered here: the
-    // importer always generates normals and tangents where a file lacks them and has no flat-shading path, so a
-    // box for them would change nothing. -xlinka
+    // do not persist preset vertex colours into later ordinary imports
+    // ignore legacy normal/tangent options because missing data is always generated - xlinka
 
     private abstract class Answer
     {
@@ -282,8 +267,6 @@ public sealed class ModelImportDialog : ImportDialog
                     (ModelColliderMode.Mesh, L("Colliders.Mesh", "Exact Mesh")),
                     (ModelColliderMode.Shapes, L("Colliders.Shapes", "Shapes")),
                 }),
-            // A collider is for lasers, grabs and falling objects; whether it is also a wall is a separate
-            // decision. Importing a building wants this; importing a chair does not. -xlinka
             new Toggle(SolidToPeople, false, "SolidToPeople",
                 L("SolidToPeople", "Walk Into It"), L("SolidToPeople.Hint", "Colliders stop people walking through")),
             new Toggle(AllowGrabbable, true, "Grabbable",
@@ -326,8 +309,8 @@ public sealed class ModelImportDialog : ImportDialog
         }),
     };
 
-    // Vertex colours turned on by the preset rather than ticked by hand: used, shown on the advanced page, but not
-    // saved and not listed as "your settings". A tick on the page makes them an answer again.
+    // vertex colours on via the preset not by hand, used and shown on the advanced page but not saved or listed
+    // a tick on the page makes it a real setting
     private bool _vertexColorsByPreset;
 
     private bool ByPreset(Answer answer) => _vertexColorsByPreset && answer is Toggle toggle && ReferenceEquals(toggle.Field, ImportVertexColors);
@@ -354,6 +337,7 @@ public sealed class ModelImportDialog : ImportDialog
 
     private void ResetAnswers()
     {
+        MaxTextureSize.Value = -1;
         foreach (var group in Groups)
             foreach (var answer in group.Answers)
                 answer.Reset();
@@ -375,8 +359,6 @@ public sealed class ModelImportDialog : ImportDialog
         return changed;
     }
 
-    // What this import will do differently from the plain one, said where the import is pressed, so a remembered
-    // answer never acts unseen.
     private void AnswerNote(UIBuilder body)
     {
         var changed = new List<string>();
@@ -401,8 +383,7 @@ public sealed class ModelImportDialog : ImportDialog
         note.WordWrap.Value = true;
     }
 
-    // THE ADVANCED PAGE: a folded group per topic. A folded group still says how many of its answers differ from
-    // the plain import, so nothing changed hides behind a closed header.
+    // THE ADVANCED PAGE
 
     private readonly HashSet<string> _openGroups = new(StringComparer.Ordinal);
 
@@ -414,6 +395,7 @@ public sealed class ModelImportDialog : ImportDialog
     {
         var body = SetupSection(ui, L("Title", "Advanced Settings"));
         var list = ScrollContent(body);
+        TextureSizeButton(list, MaxTextureSize, MenuCustom);
         foreach (var group in Groups)
             BuildGroup(list, group);
 
@@ -445,7 +427,7 @@ public sealed class ModelImportDialog : ImportDialog
 
         var hb = new UIBuilder(header).SetStyle(list.Style);
 
-        // A slim bar in the accent once anything inside is changed.
+        // slim accent bar once anything inside is changed
         var markSlot = header.AddSlot("Mark");
         markSlot.AttachComponent<RectTransform>();
         var markElement = markSlot.AttachComponent<LayoutElement>();
@@ -519,7 +501,6 @@ public sealed class ModelImportDialog : ImportDialog
         driver.PressedColor.Value = DashTheme.SurfacePressed;
     }
 
-    // A box, the answer's name, and one line under it saying what it does.
     private void ToggleRow(UIBuilder ui, Toggle toggle, Action changed)
     {
         var row = ui.Root.AddSlot(toggle.Name);
@@ -571,7 +552,7 @@ public sealed class ModelImportDialog : ImportDialog
         line.VerticalAlignment.Value = TextVerticalAlignment.Top;
     }
 
-    // One choice of several: the words, then a row of tiles, the chosen one in the accent.
+    // one choice of several, label then a row of tiles with the chosen one in the accent
     private void PickRow(UIBuilder ui, PickBase pick, Action changed)
     {
         var words = ui.Root.AddSlot(pick.Name);
@@ -636,10 +617,7 @@ public sealed class ModelImportDialog : ImportDialog
     }
 
     // PER MATERIAL
-    //
-    // The file's own materials, each with a kind of its own or "As Above". The names come from the file without
-    // importing it (ModelMaterialNames), read off the world thread the first time the page opens. Not
-    // remembered: the names belong to this file. -xlinka
+    // names read off the world thread on first page open. not remembered, its specific to this file -xlinka
 
     private readonly Dictionary<string, ModelMaterialType> _perMaterial = new(StringComparer.Ordinal);
     private List<string>? _materialNames;
@@ -710,7 +688,7 @@ public sealed class ModelImportDialog : ImportDialog
         title.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         title.VerticalAlignment.Value = TextVerticalAlignment.Middle;
 
-        // Each press moves on to the next kind, and past the last one back to the dialog's choice.
+        // each press cycles to the next kind, past the last back to the dialog's choice
         rb.PushStyle().MinWidth(170f).PreferredWidth(170f).FlexibleWidth(0f);
         Text? shown = null;
         var button = ActionButton(rb, KindName(name), () =>
@@ -802,10 +780,6 @@ public sealed class ModelImportDialog : ImportDialog
             }
             s.GlobalScale = float3.One * request.TargetScaleFor(file);
 
-            // Grabbable on the slot the model lands in, whoever builds the model: its colliders are children,
-            // so a grab anywhere on it walks up to this. The handler path used to skip the option entirely and
-            // an imported model came in that nothing could pick up. Assets alone have nothing to take hold of.
-            // -xlinka
             if (AllowGrabbable.Value && !AssetsOnly.Value)
             {
                 var g = s.AttachComponent<Grabbable>();
@@ -816,15 +790,19 @@ public sealed class ModelImportDialog : ImportDialog
             if (handler != null)
             {
                 var pathCaptured = file;
-                // Owned by the slot the model imports into, not dropped on the floor. The dialog destroys
-                // itself on the next line, so it cannot be the owner; the target can, and that is the
-                // thing whose disappearance should stop the import. A discarded Task also swallowed every
-                // exception the import threw - this one is watched and logged. -xlinka
-                s.StartTask(() => handler.ImportAsync(s, pathCaptured, request));
+                s.StartTask(async () =>
+                {
+                    await handler.ImportAsync(s, pathCaptured, request);
+                    await WorldContext.ToWorld();
+                    // a model that comes in as an avatar is its importer's, protected the same as a package's -xlinka
+                    if (!s.IsDestroyed && OwnParts.Component<Avatar.AvatarForm>(s) != null)
+                        Security.ItemSeals.ProtectImported(s);
+                });
             }
             else
             {
-                UniversalImporter.SpawnFileLabel(s, Path.GetFileName(file) ?? file);
+                Lumora.Core.Logging.Logger.Warn($"ModelImportDialog: no model importer on this build; '{Path.GetFileName(file)}' not imported.");
+                s.Destroy();
             }
         }
 
@@ -844,13 +822,10 @@ public sealed class ModelImportDialog : ImportDialog
             Grabbable = AllowGrabbable.Value,
             Scalable = Scalable.Value,
             ImportAtOrigin = ImportAtOrigin.Value,
-            CalculateNormals = CalculateNormals.Value,
-            CalculateTangents = CalculateTangents.Value,
             ImportVertexColors = ImportVertexColors.Value,
             ImportAlbedoColor = ImportAlbedoColor.Value,
             ImportEmissive = ImportEmissive.Value,
             MakeDualSided = MakeDualSided.Value,
-            MakeFlatShaded = MakeFlatShaded.Value,
             MaxTextureSize = MaxTextureSize.Value,
             ForceNoMipMaps = ForceNoMipMaps.Value,
             ImportAnimations = ImportAnimations.Value,

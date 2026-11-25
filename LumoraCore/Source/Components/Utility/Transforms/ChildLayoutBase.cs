@@ -9,20 +9,13 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components.Utility;
 
-// Shared plumbing for the components that arrange their own children.
-//
-// The item list is structure, so only the authority edits it: the child-added event fires on every peer
-// that receives the new slot, and a list every peer appends to would end up N entries long in an N-peer
-// session. Everyone else gets the entries by replication and drives the same layout from them.
-//
-// Membership changes are deferred through the world's synchronous queue because they arrive mid-way
-// through a hierarchy change - adding a list element there would mutate the data model underneath the
-// walk that is still running. -xlinka
+// only the list owner edits it, the authority for a replicated layout or the machine itself for a local one
+// child added fires on every peer so a guest appending to a replicated list would add its own entry
+// membership deferred through the synchronous queue, an add mid hierarchy change mutates under the running walk -xlinka
 public abstract class ChildLayoutBase : Component
 {
     public readonly Sync<bool> AutoAddChildren;
 
-    // Children carrying one of these tags are left where they are.
     public readonly SyncFieldList<string> IgnoreTags;
 
     public readonly SyncList<LayoutItem> Items;
@@ -37,12 +30,13 @@ public abstract class ChildLayoutBase : Component
         Items = new SyncList<LayoutItem>();
     }
 
+    // a local layout belongs to its own machine and nothing it holds replicates, so a guest fills its own
+    private bool OwnsItems => IsLocalElement || World?.IsAuthority == true;
+
     public int ItemCount => Items.Count;
 
     public Slot? GetItem(int index) => Items[index].Root.Target;
 
-    // Hierarchy order, not list order: a person who drags a child up the tree expects it to move up the
-    // row, and the list only ever grows in the order things were added.
     protected List<LayoutItem> OrderedItems
     {
         get
@@ -83,13 +77,13 @@ public abstract class ChildLayoutBase : Component
         _orderDirty = true;
     }
 
-    // The slot's children changed places, here or on any machine: the order is read again.
+    // child order changed on any machine, re-read it
     private void SlotChildOrderChanged(Slot parent) => _orderDirty = true;
 
     private void SlotChildAdded(Slot parent, Slot child)
     {
         _orderDirty = true;
-        if (!AutoAddChildren.Value || World?.IsAuthority != true)
+        if (!AutoAddChildren.Value || !OwnsItems)
             return;
         World.RunSynchronously(() => AddChild(child));
     }
@@ -97,7 +91,7 @@ public abstract class ChildLayoutBase : Component
     private void SlotChildRemoved(Slot parent, Slot child)
     {
         _orderDirty = true;
-        if (World?.IsAuthority != true)
+        if (!OwnsItems)
             return;
         World.RunSynchronously(() => RemoveChild(child));
     }
@@ -107,7 +101,7 @@ public abstract class ChildLayoutBase : Component
     {
         _orderDirty = true;
         var slot = Slot;
-        if (slot == null || slot.IsDestroyed || World?.IsAuthority != true)
+        if (slot == null || slot.IsDestroyed || !OwnsItems)
             return;
 
         Items.RemoveAll(item =>
@@ -128,7 +122,7 @@ public abstract class ChildLayoutBase : Component
         var slot = Slot;
         if (child == null || child.IsDestroyed || slot == null || child.Parent != slot)
             return;
-        if (World?.IsAuthority != true || IsIgnored(child) || IndexOf(child) >= 0)
+        if (IsDestroyed || !OwnsItems || IsIgnored(child) || IndexOf(child) >= 0)
             return;
 
         var item = Items.Add();
@@ -139,7 +133,8 @@ public abstract class ChildLayoutBase : Component
 
     public void RemoveChild(Slot? child)
     {
-        if (World?.IsAuthority != true)
+        // queued from child removed, a local layout torn down with its slot gets here after its list is gone
+        if (IsDestroyed || !OwnsItems)
             return;
         Items.RemoveAll(item => item.Root.Target == child || item.Root.Target == null);
         _orderDirty = true;
@@ -186,8 +181,7 @@ public abstract class ChildLayoutBase : Component
         }
     }
 
-    // Every peer computes the same arrangement from the same replicated inputs, so the results stay off
-    // the wire.
+    // every peer computes the same layout from the same replicated inputs, so keep the results off the wire
     protected static void Push(FieldDrive<float3> drive, in float3 value)
     {
         drive.LocalValueOnly = true;

@@ -4,18 +4,19 @@
 using System;
 using Lumora.Core.Math;
 using Lumora.Core.Components.Utility;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Variables;
 
-// A value that runs from StartValue to EndValue with distance from this slot, inside a sphere. The same
-// start and end make it constant. Distances are in this slot's space, so the sphere scales with it.
+// Interpolate StartValue to EndValue by distance from this slot within the sphere; equal endpoints are constant. Distances are slot-local, so the sphere scales with its slot.
 [ComponentCategory("Data/Variables")]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class SphereValueZone<T> : ValueZone<T>
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
-    // How far inside the edge a point has to be before it counts at full weight.
+    // how far inside the edge a point has to be for full weight
     public readonly Sync<float> BlendDistance;
 
     public readonly Sync<ZoneBlendMode> BlendMode;
@@ -24,7 +25,7 @@ public class SphereValueZone<T> : ValueZone<T>
 
     public readonly Sync<T> EndValue;
 
-    // StartValue holds at this distance and EndValue at EndDistance; either may be the nearer one.
+    // StartValue at this distance, EndValue at EndDistance, either can be the nearer one
     public readonly Sync<float> StartDistance;
 
     public readonly Sync<float> EndDistance;

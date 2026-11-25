@@ -3,16 +3,14 @@
 
 using System;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-/// <summary>
-/// Generates points on this slot's local XZ plane, uniformly inside a circle (or on its edge when
-/// Shell is set).
-/// </summary>
 [ComponentCategory("Utility/Transforms")]
 public class CirclePointGenerator : Component, IPointGenerator
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
     public readonly Sync<bool> Shell;
 
@@ -26,7 +24,7 @@ public class CirclePointGenerator : Component, IPointGenerator
     {
         space ??= World.RootSlot;
         float angle = Random.Shared.NextSingle() * MathF.PI * 2f;
-        // sqrt for uniform area density; shell pins to the rim.
+        // sqrt for uniform area density, shell pins to the rim
         float r = Shell.Value ? Radius.Value : MathF.Sqrt(Random.Shared.NextSingle()) * Radius.Value;
         var local = new float3(MathF.Cos(angle) * r, 0f, MathF.Sin(angle) * r);
         return Slot.LocalPointToSpace(local, space);

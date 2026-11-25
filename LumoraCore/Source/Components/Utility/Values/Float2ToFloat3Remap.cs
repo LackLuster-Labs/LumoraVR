@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives a float3 from the channels of a float2: the size of a quad onto the size of the box around it. A
-// two-component source has no Z or W, so picking either reads zero.
+// picking Z or W reads 0, a float2 has neither
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 public class Float2ToFloat3Remap : Component

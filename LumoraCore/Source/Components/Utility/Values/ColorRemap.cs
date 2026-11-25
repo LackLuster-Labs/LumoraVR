@@ -5,7 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// RGBA map onto XYZW.
+// RGBA onto XYZW
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 public class ColorRemap : Component

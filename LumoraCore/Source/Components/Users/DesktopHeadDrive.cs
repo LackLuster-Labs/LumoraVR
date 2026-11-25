@@ -5,11 +5,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// The single writer of the local user's head slot on a screen. Holds the head simulation and stamps
-// its answer onto the head in the head's own parent frame; the locomotion controller feeds it once a
-// frame after mouse look and before the body turn, and takes the simulated face heading back for the
-// root in third person. Lives on the local user's root next to UserInputState, attached the same way.
-// A headset-tracked head never comes through here: the positioner owns the slot then. -xlinka
 [ComponentCategory("Users")]
 public class DesktopHeadDrive : UserRootComponent
 {
@@ -38,20 +33,42 @@ public class DesktopHeadDrive : UserRootComponent
 
     public void Step(in DesktopHeadSimulation.Frame frame) => Simulation.Step(frame);
 
-    public void ApplyToHead(Slot head, in float3 localPosition)
+    private Slot? _streamCheckedFor;
+    private bool _headStreamed;
+
+    // the simulation works about world up, stand is how far gravity turned the body from it
+    // streamed heads get silent writes, otherwise every frame of mouse look goes out twice, field and stream, and
+    // watchers freeze the bloody stream on that field write -xlinka
+    public void ApplyToHead(Slot head, in float3 localPosition, in floatQ stand)
     {
         if (head == null || head.IsDestroyed)
             return;
 
+        if (!ReferenceEquals(_streamCheckedFor, head) || !_headStreamed)
+        {
+            _streamCheckedFor = head;
+            _headStreamed = head.GetComponent<TransformStreamDriver>() is { IsDestroyed: false };
+        }
+
         if ((localPosition - head.LocalPosition.Value).LengthSquared > PositionThresholdSq)
-            head.LocalPosition.Value = localPosition;
+        {
+            if (_headStreamed)
+                head.LocalPosition.SetValueSilently(localPosition, change: true);
+            else
+                head.LocalPosition.Value = localPosition;
+        }
 
         var parent = head.Parent;
-        floatQ world = Simulation.HeadRotation;
+        floatQ world = stand * Simulation.HeadRotation;
         floatQ local = parent != null && !parent.IsDestroyed ? parent.GlobalRotationToLocal(world) : world;
         floatQ current = head.LocalRotation.Value;
         float dot = floatQ.Dot(local, current);
         if (1f - (dot < 0f ? -dot : dot) > RotationThreshold)
-            head.LocalRotation.Value = local;
+        {
+            if (_headStreamed)
+                head.LocalRotation.SetValueSilently(local, change: true);
+            else
+                head.LocalRotation.Value = local;
+        }
     }
 }

@@ -6,13 +6,6 @@ using Lumora.Core.Media;
 
 namespace Lumora.Core.Components.Media;
 
-// Turns an interaction element on this slot into a transport control for any IPlayable: a video, an
-// animation, a sound. Four separate actions because a scrub pad and a play button are the same
-// component with different fills - press to play, leave to pause, whatever the panel wants.
-//
-// The element's events are plain local events subscribed per peer, not a SyncDelegate: every peer runs
-// its own OnStart and binds its own copy, so a duplicated panel is wired without anything crossing the
-// wire and without a closure that a clone could not carry. -xlinka
 [ComponentCategory("Media")]
 public sealed class ButtonPlaybackAction : Component
 {

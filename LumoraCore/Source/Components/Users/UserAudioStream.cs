@@ -9,42 +9,30 @@ using Lumora.Core.Networking.Streams;
 
 namespace Lumora.Core.Components;
 
-// The world-side face of a user's voice stream. Two jobs, and which one it is doing depends entirely
-// on whose user this is:
-//
-//   - the local user: pull filtered microphone samples off the default capture input and write them
-//     into the stream, or do not, if anything says the microphone is off.
-//   - everybody else: nothing at all. The stream fills itself from the wire.
-//
-// The stream's own world-thread tick is no longer done here: the engine ticks every user's streams
-// from World.Update, so a stream with nothing pointed at it still keeps its ring sized.
-//
-// An AudioOutput cannot point at a stream directly - its Source is a component ref - so this is also
-// what the head's output actually plays: it forwards the mixer straight through to the stream. -xlinka
 [ComponentCategory("Users")]
 public class UserAudioStream : Component, IWorldAudioDataSource
 {
     public readonly SyncRef<AudioStream> Stream;
 
-    // Which tap on the capture device to take. Filtered is the voice path: gated, normalized, shaped for
-    // speech. Raw is what a device being streamed into the world wants, because a noise gate applied to
-    // music removes the quiet parts of it. -xlinka
     public readonly Sync<bool> UseFilteredData;
 
-    // Off for a device stream: a capture that is not a voice is not muted by the voice controls and is
-    // not stopped by the host silencing this user's microphone.
+    // off for device streams, a non-voice capture ignores the voice mute and the host silencing this users mic
     public readonly Sync<bool> IsVoiceCapture;
 
-    // Held by whoever owns the stream: nothing is captured or sent, and every peer stops playing what is
-    // left in its ring. Not the component's Enabled: a disabled component gets no update, so it could
-    // neither close the capture nor notice being switched back on. -xlinka
+    // not Enabled, a disabled component gets no update so it couldnt close capture or notice re-enable -xlinka
     public readonly Sync<bool> Paused;
 
-    // Which input to capture from. Null falls back to the system default, which is what a voice wants.
+    // which of the inputs channels a device stream sends, 0 the first. InputChannelCount of them, 0 runs to the
+    // last. the defaults send what the device gives folded to stereo. one channel goes out mono, two as a pair
+    // a voice capture ignores both -xlinka
+    public readonly Sync<int> FirstInputChannel;
+    public readonly Sync<int> InputChannelCount;
+
     private AudioInput? _preferredInput;
 
-    // Mirrors for the audio and capture threads. The mixer reads IsActive and Read on the audio
-    // thread, and neither is allowed anywhere near a sync member.
+    // mirrors for the audio and capture threads, the mixer calls IsActive and Read on the audio thread and neither
+    // may
+    // touch a sync member
     private AudioStream? _source;
     private volatile bool _sourceUsable;
 
@@ -56,35 +44,38 @@ public class UserAudioStream : Component, IWorldAudioDataSource
     private bool _subscribedFiltered = true;
     private bool _wasPaused;
 
+    // a pick out of a stereo input done here on the capture thread, -1 sends the frames as they come
+    private volatile int _stereoPick = -1;
+    private StereoSample[] _picked = Array.Empty<StereoSample>();
+
     public UserAudioStream()
     {
         Stream = new SyncRef<AudioStream>(this);
         UseFilteredData = new Sync<bool>(this, true);
         IsVoiceCapture = new Sync<bool>(this, true);
         Paused = new Sync<bool>(this, false);
+        FirstInputChannel = new Sync<int>(this, 0);
+        InputChannelCount = new Sync<int>(this, 0);
     }
 
-    // Local only: an input device is this machine's, so which one a stream captures from cannot be a
-    // replicated field.
+    // local only, input devices are per machine so this can't be a replicated field
     public AudioInput? PreferredInput
     {
         get => _preferredInput;
         set => _preferredInput = value;
     }
 
-    // The input this stream captures from, so anything else listening to the same voice (the mouth)
-    // taps the same device.
+    // input this stream captures from, so anything else on the same voice like the mouth taps the same device
     public AudioInput? CaptureInput => _preferredInput ?? Engine.Current?.AudioSystem?.DefaultAudioInput;
 
     public User? TargetUser => Stream.Target?.Owner ?? Slot?.ActiveUserRoot?.ActiveUser;
 
-    // True while this machine is not sending anything for this user. Only ever meaningful for the
-    // local user; a remote one is always "muted" here because this peer never captures for them.
+    // true while this machine sends nothing for this user. local user only, a remote always reads muted
     public bool IsMuted => _muted;
 
     // AUDIO THREAD
 
-    public int ChannelCount => 2;
+    public int ChannelCount => _source?.ChannelCount ?? 2;
 
     public bool IsActive
     {
@@ -115,7 +106,7 @@ public class UserAudioStream : Component, IWorldAudioDataSource
         var stream = Stream.Target;
         _source = stream;
         bool paused = Paused.Value;
-        // The tail a receiver still holds would otherwise play the moment the stream comes back.
+        // flush the receiver's buffered tail or it plays the moment the stream comes back
         if (paused && !_wasPaused && stream != null && !stream.IsDestroyed && !stream.IsLocal)
             stream.ResetBuffer();
         _wasPaused = paused;
@@ -130,7 +121,7 @@ public class UserAudioStream : Component, IWorldAudioDataSource
         var owner = stream.Owner;
         if (owner == null || !ReferenceEquals(owner, World?.LocalUser))
         {
-            // A remote user's voice is written by the wire, not by this machine's microphone.
+            // remote voice comes off the wire, not this machine's mic
             Unsubscribe();
             return;
         }
@@ -139,32 +130,29 @@ public class UserAudioStream : Component, IWorldAudioDataSource
         ApplyCaptureState(stream, owner);
     }
 
-    // Three separate ways to end up silent, and every one of them is final: the local setting, the
-    // host's silencing (which a guest cannot lift off themselves), and a world that is not the one
-    // being looked at, because talking into the world behind the dashboard is not a thing anybody
-    // meant to do.
     private void ApplyCaptureState(AudioStream stream, User owner)
     {
         bool voice = IsVoiceCapture.Value;
+        // a voice message being recorded on the same microphone is for one friend, not the room -xlinka
         bool muted = !Enabled.Value
             || Paused.Value
             || Slot?.IsActive != true
-            || (voice ? !AudioInput.IsVoiceCaptureAllowed(owner, World) : World?.IsFocused != true);
+            || (voice ? !AudioInput.IsVoiceCaptureAllowed(owner, World) || VoiceRecorder.IsRecordingMessageFrom(CaptureInput)
+                : World?.IsFocused != true);
 
         if (muted)
         {
             if (!_muted)
             {
                 _muted = true;
-                // Whatever was half said when the mute landed is dropped rather than held for the
-                // next time the microphone opens.
+                // half-encoded audio at mute is dropped, not held for the next mic open
                 (stream as EncodedAudioStream)?.FlushEncoder();
             }
             Unsubscribe();
             return;
         }
 
-        var input = CaptureInput;
+        var input = voice ? CaptureInput : PickedInput(CaptureInput, stream);
         bool filtered = UseFilteredData.Value;
         if (!ReferenceEquals(input, _subscribedInput) || filtered != _subscribedFiltered)
         {
@@ -172,7 +160,41 @@ public class UserAudioStream : Component, IWorldAudioDataSource
             Subscribe(input, filtered);
         }
 
-        _muted = !_subscribed;
+        // push to talk with the control up stays subscribed so the device and the filters keep running, only the
+        // send stops and the half built frame goes
+        bool talking = !voice || MicTalk.Sending;
+        bool wasSending = !_muted;
+        _muted = !_subscribed || !talking;
+        if (wasSending && !talking)
+            (stream as EncodedAudioStream)?.FlushEncoder();
+    }
+
+    // an input wider than stereo hands the picked channels over as an input of its own, one thats stereo already
+    // is picked from on the way past. a single channel makes the stream mono so it plays as one point
+    private AudioInput? PickedInput(AudioInput? input, AudioStream stream)
+    {
+        int first = System.Math.Max(0, FirstInputChannel.Value);
+        int count = System.Math.Max(0, InputChannelCount.Value);
+        bool picking = first > 0 || count > 0;
+        int width = input?.ChannelCount ?? 2;
+        int start = System.Math.Min(first, width - 1);
+        int carried = !picking ? 2 : count > 0 ? System.Math.Min(count, width - start) : width - start;
+        if (stream is OpusStream opus && opus.Channels.Value != (carried == 1 ? 1 : 2))
+            opus.Channels.Value = carried == 1 ? 1 : 2;
+
+        if (!picking || input == null)
+        {
+            _stereoPick = -1;
+            return input;
+        }
+        if (width > 2)
+        {
+            _stereoPick = -1;
+            return Engine.Current?.AudioSystem?.ChannelView(input, first, count) ?? input;
+        }
+        // both channels of a stereo input are the frames as they come
+        _stereoPick = carried >= 2 ? -1 : start;
+        return input;
     }
 
     private void Subscribe(AudioInput? input, bool filtered)
@@ -228,7 +250,8 @@ public class UserAudioStream : Component, IWorldAudioDataSource
         }
     }
 
-    // CAPTURE THREAD. Plain fields only, and a stream write that locks for the length of a memcpy.
+    // CAPTURE THREAD
+    // plain fields only, plus a stream write that locks for one memcpy
     private void OnCapturedSamples(ReadOnlySpan<StereoSample> samples)
     {
         if (_muted)
@@ -237,6 +260,17 @@ public class UserAudioStream : Component, IWorldAudioDataSource
         var stream = _captureTarget;
         if (stream == null || stream.IsDestroyed)
             return;
+
+        int pick = _stereoPick;
+        if (pick >= 0)
+        {
+            if (_picked.Length < samples.Length)
+                _picked = new StereoSample[System.Math.Max(samples.Length, _picked.Length * 2)];
+            for (int i = 0; i < samples.Length; i++)
+                _picked[i] = new StereoSample(pick == 0 ? samples[i].left : samples[i].right);
+            stream.Write(new ReadOnlySpan<StereoSample>(_picked, 0, samples.Length));
+            return;
+        }
 
         stream.Write(samples);
     }

@@ -9,9 +9,6 @@ namespace Lumora.Core.Components.Utility;
 
 public static class DrivenValueTypes
 {
-    // Deliberately NOT a second hand-kept list. GenericComponentTypes.ValueTypes is what the component
-    // browser will actually offer, so anything else here would either advertise a type nobody can pick
-    // or refuse one that is already on the menu. Enums ride along: both coders handle them. -xlinka
     private static readonly HashSet<Type> _primitives = new(GenericComponentTypes.ValueTypes);
 
     public static bool IsPrimitive(Type type) => type != null && (_primitives.Contains(type) || type.IsEnum);
@@ -21,7 +18,7 @@ public static class DrivenValueTypes
     public static bool SupportsStep(Type type) => type != null && ValueOpsRegistry.StepTypes.Contains(type);
 }
 
-// Type sets kept next to the delegate table so the two can never disagree about what is implemented.
+// type sets live next to the delegate table so the two never disagree about what's implemented
 internal static class ValueOpsRegistry
 {
     public static readonly HashSet<Type> BlendTypes = new()
@@ -41,27 +38,21 @@ internal static class ValueOpsRegistry
     };
 }
 
-// Per-type arithmetic for the generic utility components: blending, stepping and range wrapping.
-//
-// The delegates are built once in the static constructor and cast through object exactly once each.
-// Doing the type test at the call site instead would box both operands and the result on every push,
-// which a smoother pays every frame on every driven field. A type with no entry leaves its delegate
-// null, and that null IS the unsupported answer the IsValidGenericType guards report. -xlinka
 internal static class ValueOps<T>
 {
-    // Rotations slerp, everything else is a component-wise lerp.
+    // rotations slerp, everything else is a component-wise lerp
     public static readonly Func<T, T, float, T>? Blend;
 
-    // Rotations compose, everything else adds.
+    // rotations compose, everything else adds
     public static readonly Func<T, T, T>? Step;
 
-    // For measuring how far a stepped value has travelled through its range.
+    // how far a stepped value has travelled through its range
     public static readonly Func<T, T, T>? Difference;
 
-    // Component-wise, into [min, max].
+    // component-wise, into [min, max]
     public static readonly Func<T, T, T, T>? Clamp;
 
-    // Component-wise, into [min, max), for step-with-wraparound.
+    // component-wise, into [min, max), for step with wraparound
     public static readonly Func<T, T, T, T>? Wrap;
 
     public static bool CanBlend => Blend != null;
@@ -137,7 +128,7 @@ internal static class ValueOps<T>
         }
         else if (typeof(T) == typeof(int2))
         {
-            // Whole-number vectors blend through float and round each part, the way int does.
+            // int vectors blend through float and round each part, same as int
             Blend = Cast3F<int2>((a, b, t) => new int2(Round(a.x, b.x, t), Round(a.y, b.y, t)));
             Step = Cast2<int2>((a, b) => a + b);
             Difference = Cast2<int2>((a, b) => a - b);
@@ -168,9 +159,8 @@ internal static class ValueOps<T>
         else if (typeof(T) == typeof(floatQ))
         {
             Blend = Cast3F<floatQ>(floatQ.Slerp);
-            // A rotation steps by composing, not adding, and has no meaningful component range: clamp
-            // and wrap stay null so the shift component reports its limits as unsupported instead of
-            // handing back an unnormalized quaternion. -xlinka
+            // rotations step by composing and have no component range, so Clamp and Wrap stay null and the shift
+            // component reports limits as unsupported instead of spitting out an unnormalized quat -xlinka
             Step = Cast2<floatQ>((a, b) => a * b);
             Difference = Cast2<floatQ>((a, b) => b.Inverse * a);
         }
@@ -204,7 +194,7 @@ internal static class ValueOps<T>
 
     private static int ClampInt(int value, int low, int high) => System.Math.Max(low, System.Math.Min(high, value));
 
-    // An empty range means no wrap. Taking the modulo of zero would divide by zero.
+    // empty range = no wrap, mod by zero divides by zero
     private static float WrapScalar(float value, float low, float high)
     {
         float span = high - low;
@@ -226,15 +216,11 @@ internal static class ValueOps<T>
         => (Func<T, T, T, T>)(object)op;
 }
 
-// Seconds on the session clock: the time base for anything whose PHASE has to match across peers.
+// session clock seconds, the time base for anything whose PHASE must match across peers
 public static class UtilityClock
 {
-    // World.Time.TotalTime starts at zero when each peer OPENS the world, so a spinner driven from it
-    // sits at a different angle on every machine and a late joiner starts from scratch. The session
-    // clock is the authority's reading with this peer's offset folded in, so every peer computes the
-    // same angle for the same moment. Detached elements (no world) fall back to wall clock, which is
-    // where all of this used to live and is still the right answer for something with no session to
-    // agree with. -xlinka
+    // World.Time.TotalTime is zero at each peers open so spinners use the session clock to match across peers
+    // detached elements with no world fall back to wall clock -xlinka
     public static double Seconds(World world)
         => world?.SessionClock.SessionSeconds ?? DateTime.UtcNow.Ticks / (double)TimeSpan.TicksPerSecond;
 }

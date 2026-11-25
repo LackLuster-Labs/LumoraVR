@@ -7,12 +7,11 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Variables;
 
-// Untyped view of one variable identity inside a scope, for tooling that has no T to hand.
 public abstract class VariableManager
 {
     public readonly string Name;
 
-    // Null once the scope has torn it down.
+    // null once the scope tears it down
     public VariableScope? Scope { get; internal set; }
 
     protected VariableManager(string name, VariableScope scope)
@@ -23,34 +22,26 @@ public abstract class VariableManager
 
     public abstract Type ValueType { get; }
 
-    // Drivers included.
+    // includes drivers
     public abstract int ParticipantCount { get; }
 
-    // Zero means the variable does not exist as far as readers are concerned, even when drivers are
-    // listening.
+    // zero = absent for readers, even with drivers listening
     public abstract int ReadableCount { get; }
 
-    // A stale binding checks this and rebinds rather than calling into a dead list.
+    // stale bindings check this and rebind, never call into a dead list
     public bool IsDisposed { get; protected set; }
 
     public abstract string ValueToString();
 
     internal abstract void DetachAll();
 
-    // The value as an object, for a watcher that compares values without knowing the type.
+    // boxed, for watchers that compare values without the type
     internal abstract object? BoxedValue { get; }
 
-    // The components that supply this variable's value: every participant but the drivers.
+    // every participant except drivers
     internal abstract void CollectHolders(List<Component> into);
 }
 
-// Every component registered under one (type, name) identity in one scope, plus the single value
-// that identity currently has.
-//
-// One value, many holders: the first readable variable to register defines the value and every
-// later one adopts it, unless that later one asked to override. Writes fan out to ALL of them, so
-// two components declaring the same name stay in lockstep instead of one silently shadowing the
-// other. Drivers register here too but never contribute a value; they exist to be pushed to. -xlinka
 public class VariableManager<T> : VariableManager
 {
     private readonly List<IVariableParticipant<T>> _participants = new();
@@ -60,11 +51,8 @@ public class VariableManager<T> : VariableManager
     private bool _broadcasting;
     private bool _pending;
 
-    // A participant's setter can write back into this same manager (a field binding whose target
-    // field another binding is watching, say). Re-entering the fan-out mid-iteration would either
-    // skip participants or recurse without end, so a nested write records the new value and the
-    // outer loop repeats. The cap turns a genuine write cycle into a dropped update instead of a
-    // hung frame. -xlinka
+    // a setter can write back into this manager, a nested write records the value and the outer loop goes again
+    // the cap turns a write cycle into a dropped update instead of a fucking hung frame -xlinka
     private const int MaxBroadcastPasses = 8;
 
     public VariableManager(string name, VariableScope scope) : base(name, scope)
@@ -78,7 +66,7 @@ public class VariableManager<T> : VariableManager
 
     public override int ReadableCount => _readableCount;
 
-    // A reference to a destroyed element reads back as nothing rather than handing out a dead target.
+    // a ref to a destroyed element reads back as null, never a dead target
     public T Value
     {
         get
@@ -89,10 +77,9 @@ public class VariableManager<T> : VariableManager
         }
     }
 
-    // Reject values this identity cannot hold. Only the type-valued manager uses it.
+    // rejects values this identity can't hold, only the type manager uses it
     public virtual bool IsValidValue(T value) => true;
 
-    // Drivers included, for a caller that has to vet every holder before a write fans out to them.
     internal IReadOnlyList<IVariableParticipant<T>> Participants => _participants;
 
     internal override object? BoxedValue => Value;
@@ -178,18 +165,17 @@ public class VariableManager<T> : VariableManager
 
         if (hadValue && !participant.OverridesOnBind)
         {
-            // Somebody already owns this identity's value: adopt it instead of clobbering it.
             participant.VariableValue = Value;
         }
         else if (!participant.IsWriteOnly)
         {
-            // First readable one in, or one that insisted on winning: its value becomes the value.
+            // first readable one in, or one that overrides on bind, sets the value
             SetValue(participant.VariableValue);
         }
         else
         {
-            // A driver arriving before anything readable gets the type default, which its own
-            // fallback then replaces with its configured default.
+            // a driver arriving before anything readable gets the type default, its fallback then swaps in its
+            // configured default
             participant.VariableValue = SyncCoder.GetDefault<T>();
         }
 
@@ -224,8 +210,6 @@ public class VariableManager<T> : VariableManager
         }
         else if (lostLastValue)
         {
-            // Nothing supplies the value any more. Drivers still bound here have to fall back to
-            // their own defaults, so push the type default and let each one substitute.
             SetValue(SyncCoder.GetDefault<T>());
         }
     }
@@ -241,8 +225,7 @@ public class VariableManager<T> : VariableManager
     }
 }
 
-// A variable holding a Type. Refuses anything that cannot be written down and read back, because
-// the value persists and replicates as a type name, not as a runtime handle.
+// persists and replicates as a type name, refuse anything that can't round-trip
 public sealed class TypeVariableManager : VariableManager<Type>
 {
     public TypeVariableManager(string name, VariableScope scope) : base(name, scope)

@@ -5,7 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Builds a float3 out of three float fields, one per component. A component with no source reads zero.
+// a component with no source reads 0
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 public class Float3Compose : Component

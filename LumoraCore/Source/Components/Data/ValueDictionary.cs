@@ -5,8 +5,7 @@ using Lumora.Core.Components.Utility;
 
 namespace Lumora.Core.Components.Data;
 
-// String keys because the component browser only offers single-argument generics, and a name is the
-// key content authors actually reach for. Values are raw, same tradeoff as ValueArray. -xlinka
+// String keys fit the browser single-generic-argument restriction. Values have no per-entry references or drives.
 [ComponentCategory("Data")]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class ValueDictionary<T> : Component

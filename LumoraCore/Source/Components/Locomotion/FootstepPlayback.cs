@@ -12,17 +12,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// Footsteps, played on each machine for the feet it poses.
-//
-// Every machine runs every avatar's gait (AvatarIK), so every machine already knows the instant anyone's
-// foot comes down, and each one plays what it hears itself. Nothing crosses the wire per step; a sound
-// made in shared world space instead would cost a slot built and torn down for everyone at every step of
-// every walker in the room.
-//
-// The cost follows steps, never frames and never surfaces. A world with no FootstepSoundSet ignores steps
-// outright. Otherwise a step farther from this machine's ears than the loudest set carries is dropped, and
-// a near one casts one short ray down, looks for a FootstepSurface on the collider it hit, and plays from
-// a few local voices that switch themselves off between steps. -xlinka
+// every machine runs every gait (AvatarIK) and plays its own, no wire, a shared sound builds a slot per step -xlinka
 internal static class FootstepPlayback
 {
     private const int MaxVoices = 6;
@@ -117,8 +107,9 @@ internal static class FootstepPlayback
         float scale = MathF.Max(root.GlobalScale, 0.01f);
         state.Exclude.Clear();
         state.Exclude.Add(root.Slot);
-        var origin = step.Position + float3.Up * (ProbeUp * scale);
-        var down = float3.Down;
+        var up = root.PersonUp;
+        var origin = step.Position + up * (ProbeUp * scale);
+        var down = -up;
         bool struck = world.Physics.Raycast(in origin, in down, ProbeLength * scale, state.Exclude, out var hit);
         state.Exclude.Clear();
         if (!struck || hit.Slot is not { IsDestroyed: false } ground)
@@ -192,7 +183,7 @@ internal static class FootstepPlayback
         return ((float)random.NextDouble() * 2f - 1f) * variation;
     }
 
-    // A quiet voice if there is one, else the one that has played longest.
+    // a silent voice if there is one, else the longest-playing one
     private static Voice? NextVoice(WorldSteps state)
     {
         int count = state.Voices.Count;
@@ -215,7 +206,7 @@ internal static class FootstepPlayback
         return oldest.Slot.IsDestroyed ? null : oldest;
     }
 
-    // Built on the world's own update, never inside the pose pass that heard the step.
+    // built on the world's own update, never inside the pose pass that raised the step
     private static void EnsureVoices(WorldSteps state)
     {
         if (state.Building || (state.Holder != null && !state.Holder.IsDestroyed))

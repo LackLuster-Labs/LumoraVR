@@ -3,35 +3,31 @@
 
 using System;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives this slot's transform to trail another slot's pose with damping, instead of snapping onto it.
-//
-// Positive update order on purpose: the source has to have moved before the follower reads it, or the
-// follower chases last frame's pose and lags by a frame on top of the damping it is supposed to add.
-//
-// Rates are exp-based so the same setting converges at the same real speed at 30fps and at 144fps.
-// -xlinka
+// positive update order, the followed slot has to move first or this lags a frame on top of the damping -xlinka
 [ComponentCategory("Utility/Transforms")]
 [DefaultUpdateOrder(100)]
 public class TransformSmoother : Component
 {
     public readonly SyncRef<Slot> Source;
 
-    // In the source's own space.
+    // source's own space
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Offset;
 
-    // Applied after the source's rotation.
+    // applied after the source's rotation
     public readonly Sync<floatQ> RotationOffset;
 
-    // Zero pins the follower where it is.
+    // 0 pins the follower where it is
     public readonly Sync<float> PositionSpeed;
 
-    // Zero pins the follower where it is.
+    // 0 pins the follower where it is
     public readonly Sync<float> RotationSpeed;
 
-    // Zero pins the follower where it is.
+    // 0 pins the follower where it is
     public readonly Sync<float> ScaleSpeed;
 
     public readonly Sync<bool> FollowPosition;
@@ -40,13 +36,13 @@ public class TransformSmoother : Component
 
     public readonly Sync<bool> FollowScale;
 
-    // Defaults to this slot's local position.
+    // defaults to this slot's local position
     public readonly FieldDrive<float3> Position;
 
-    // Defaults to this slot's local rotation.
+    // defaults to this slot's local rotation
     public readonly FieldDrive<floatQ> Rotation;
 
-    // Defaults to this slot's local scale.
+    // defaults to this slot's local scale
     public readonly FieldDrive<float3> Scale;
 
     public TransformSmoother()

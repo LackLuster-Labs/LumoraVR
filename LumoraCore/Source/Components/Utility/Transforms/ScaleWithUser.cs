@@ -5,23 +5,18 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives this slot's scale so it keeps a constant apparent size for the user it follows.
-//
-// Anything parented outside a user (a world panel, a badge) does not inherit their scale, so a user
-// who shrinks sees it grow to fill their view. Multiplying the base scale by the user's global scale
-// puts it back. -xlinka
 [ComponentCategory("Utility/Transforms")]
 public class ScaleWithUser : Component
 {
     public readonly Sync<FacingUserMode> Mode;
 
-    // The user followed in SpecificUser mode.
+    // only used in SpecificUser mode
     public readonly SyncRef<User> User;
 
-    // Scale at a user scale of one.
+    // scale at user scale 1
     public readonly Sync<float3> BaseScale;
 
-    // Defaults to this slot's local scale.
+    // defaults to this slot's local scale
     public readonly FieldDrive<float3> Scale;
 
     private readonly NearestUserTracker _nearest = new();
@@ -37,7 +32,7 @@ public class ScaleWithUser : Component
     public override void OnAttach()
     {
         base.OnAttach();
-        // Adopt whatever the slot is already sized at, so attaching this never resizes anything.
+        // take the current scale so attaching never resizes anything
         BaseScale.Value = Slot.LocalScale.Value;
     }
 

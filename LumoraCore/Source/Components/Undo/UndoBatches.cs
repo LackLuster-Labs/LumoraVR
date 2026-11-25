@@ -4,12 +4,11 @@
 using System.Collections.Generic;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
+using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components;
 
-// Inactive non-persistent holding pen for slots whose destruction is undoable. Parking instead of
-// destroying means undo needs no serialization round-trip; parked slots are destroyed for real when
-// their step leaves the history.
+// Script undo parks slots here; delete undo uses snapshots instead.
 public static class UndoGraveyard
 {
     private const string SlotName = "UndoGraveyard";
@@ -23,8 +22,7 @@ public static class UndoGraveyard
         var graveyard = root.FindChild(SlotName, recursive: false);
         if (graveyard == null || graveyard.IsDestroyed)
         {
-            // Made in the maker's own allocation. In the world's byte a frozen world refuses even the host, and
-            // the half-made pen that refusal left behind took in what was parked next, on the host alone. -xlinka
+            // makers own allocation, in the worlds byte a frozen world refuses even the host and leaves a half-made pen -xlinka
             using var own = world!.EnterLocalUserAllocation();
             graveyard = root.AddSlot(SlotName);
             graveyard.Persistent.Value = false;
@@ -39,11 +37,10 @@ public static class UndoGraveyard
         return graveyard == null || graveyard.IsDestroyed ? null : graveyard;
     }
 
-    // What is parked here has been destroyed as far as anyone looking is concerned; only undo can see it.
     public static bool IsGraveyard(Slot? slot)
         => slot != null && slot.Parent is { IsRootSlot: true } && slot.SlotName.Value == SlotName;
 
-    // Parked anywhere in here is out of the world, though the slot itself still reads alive.
+    // anything parked in here is out of the world, even though the slot still reads alive
     public static bool Holds(Slot? slot)
     {
         for (var current = slot; current != null; current = current.Parent)
@@ -54,9 +51,8 @@ public static class UndoGraveyard
         return false;
     }
 
-    // Called when a manager tears down. The pen is shared, so it only goes when the last parked slot
-    // has gone with it - and only the authority swings the axe, or every peer that saw the same user
-    // leave would send its own destroy for the same slot.
+    // on manager teardown. the pen is shared so destroy it only once empty and only on the authority, or every peer
+    // that saw the user leave sends its own destroy
     public static void DisposeIfEmpty(World? world)
     {
         if (world == null || !world.IsAuthority)
@@ -67,112 +63,137 @@ public static class UndoGraveyard
     }
 }
 
-// Reversible existence change for a set of slots: Destroy (park on record, undo restores) and
-// Duplicate/Create (undo parks, redo restores) are the two directions of the same operation.
-//
-// Restoring is refused outright when the slot's original parent has been destroyed since. The old
-// behaviour was to fall back to the world root, which quietly resurrected a piece of a deleted
-// hierarchy at the world origin and reported success; failing instead lets the manager drop the step
-// and the eviction finishes the destroy the user asked for. -xlinka
-public sealed class SlotExistenceUndoBatch : IUndoBatch, IUndoTargetQuery
+// Restore creates fresh IDs and requires the original parent. Falling back to world root would resurrect deleted content.
+public sealed class SlotExistenceUndoBatch : IUndoBatch, IUndoTargetQuery, IUndoRetarget
 {
     private sealed class Entry
     {
-        public Slot Slot = null!;
-        public Slot? OriginalParent;
-        public float3 LocalPosition;
-        public floatQ LocalRotation;
-        public float3 LocalScale;
-        public bool WasActive;
-        public readonly List<Survivor> Survivors = new();
-    }
-
-    // What the park let out to the world root, and where it hung, so an undo can hang it back.
-    private readonly struct Survivor
-    {
-        public readonly Slot Slot;
-        public readonly Slot? Parent;
-        public readonly float3 LocalPosition;
-        public readonly floatQ LocalRotation;
-        public readonly float3 LocalScale;
-
-        public Survivor(Slot slot)
-        {
-            Slot = slot;
-            Parent = slot.Parent;
-            LocalPosition = slot.LocalPosition.Value;
-            LocalRotation = slot.LocalRotation.Value;
-            LocalScale = slot.LocalScale.Value;
-        }
+        public Slot? Live;
+        public Slot? Parent;
+        public SlotSnapshot? Saved;
     }
 
     private readonly List<Entry> _entries = new();
     private readonly World _world;
     private readonly bool _isDestroy;
-    private bool _parked;
+    private Slot? _assetsInto;
+    private readonly ReferenceTranslator _translator = new();
 
     public LocaleText LocalizedDescription { get; }
 
     public string Description => LocalizedDescription.Resolve();
 
-    private SlotExistenceUndoBatch(World world, LocaleText description, bool isDestroy)
+    private SlotExistenceUndoBatch(World world, LocaleText description, bool isDestroy, Slot? assetsInto)
     {
         _world = world;
         LocalizedDescription = description;
         _isDestroy = isDestroy;
+        _assetsInto = assetsInto;
     }
 
-    // Park the slots now (undoable destroy). Null if nothing could be parked. A slot the actor may not
-    // destroy is left alone, for the caller's plain destroy to refuse: parking is only a move, so a guest
-    // could park someone else's thing, and the real destroy the park stood for was then refused when the
-    // step left the history, which left it in the pen for good, out of sight. -xlinka
+    // the slots as they stand now, the rebuilt ones after an undo
+    public IEnumerable<Slot> Slots
+    {
+        get
+        {
+            foreach (var entry in _entries)
+            {
+                if (entry.Live is { IsDestroyed: false } live)
+                    yield return live;
+            }
+        }
+    }
+
+    // skips slots the actor may not destroy, the plain destroy refuses those too. null when nothing was deleted
     public static SlotExistenceUndoBatch? Destroy(World? world, IEnumerable<Slot> slots)
         => Destroy(world, slots, UndoLocale.Destroy);
 
     public static SlotExistenceUndoBatch? Destroy(World? world, IEnumerable<Slot> slots, LocaleText description)
     {
-        var batch = Create(world, slots, description, isDestroy: true);
+        var batch = Create(world, DestroyOpenPanels(slots), description, isDestroy: true, assetsInto: null);
         if (batch == null)
             return null;
-        return batch.Park() ? batch : null;
+        return batch.TakeOut() ? batch : null;
     }
 
-    // Track freshly created slots (undoable duplicate/spawn).
-    public static SlotExistenceUndoBatch? Created(World? world, IEnumerable<Slot> slots, LocaleText description)
-        => Create(world, slots, description, isDestroy: false);
-
-    private static SlotExistenceUndoBatch? Create(World? world, IEnumerable<Slot> slots, LocaleText description, bool isDestroy)
+    // assets still in use outside the object stay, under assetsInto or a new holder at the world root
+    internal static SlotExistenceUndoBatch? DestroyKeepingAssets(Slot slot, Slot? assetsInto, LocaleText description)
     {
-        if (world == null)
+        var batch = Create(slot.World, new[] { slot }, description, isDestroy: true, assetsInto);
+        if (batch == null)
             return null;
+        return batch.TakeOut() ? batch : null;
+    }
 
-        var batch = new SlotExistenceUndoBatch(world, description, isDestroy);
+    // an open panel goes for real like its close button does, rebuilt it would come back as a panel nothing opened -xlinka
+    private static List<Slot> DestroyOpenPanels(IEnumerable<Slot> slots)
+    {
+        var rest = new List<Slot>();
         foreach (var slot in slots)
         {
             if (slot == null || slot.IsDestroyed)
                 continue;
-            // Parking the root would try to reparent the world under the graveyard and switch it off.
-            // Both writes are refused, so the step would replay as nothing while reporting success. -xlinka
+            if (!slot.IsInOpenPanel)
+                rest.Add(slot);
+            else if (slot.MayDestroy())
+                slot.Destroy();
+        }
+        return rest;
+    }
+
+    // freshly created slots, for undoable duplicate/spawn. loom cards a copy brought along off the object go with it
+    public static SlotExistenceUndoBatch? Created(World? world, IEnumerable<Slot> slots, LocaleText description)
+        => Create(world, WithMadeAlong(slots), description, isDestroy: false, assetsInto: null);
+
+    private static IEnumerable<Slot> WithMadeAlong(IEnumerable<Slot> slots)
+    {
+        foreach (var slot in slots)
+        {
+            yield return slot;
+            if (slot == null)
+                continue;
+            foreach (var along in Lumora.Core.Scripting.ScriptGraphCopies.MadeWith(slot))
+                yield return along;
+        }
+    }
+
+    private static SlotExistenceUndoBatch? Create(World? world, IEnumerable<Slot> slots, LocaleText description, bool isDestroy,
+        Slot? assetsInto)
+    {
+        if (world == null)
+            return null;
+
+        var batch = new SlotExistenceUndoBatch(world, description, isDestroy, assetsInto);
+        var taken = new HashSet<Slot>();
+        foreach (var slot in slots)
+        {
+            if (slot == null || slot.IsDestroyed || !taken.Add(slot))
+                continue;
+            // the root can't be destroyed, and a refused root step would replay as nothing while reporting success
             if (slot.IsRootSlot)
                 continue;
             if (isDestroy && !slot.MayDestroy())
                 continue;
-            batch._entries.Add(new Entry
-            {
-                Slot = slot,
-                OriginalParent = slot.Parent,
-                LocalPosition = slot.LocalPosition.Value,
-                LocalRotation = slot.LocalRotation.Value,
-                LocalScale = slot.LocalScale.Value,
-                WasActive = slot.ActiveSelf.Value,
-            });
+            batch._entries.Add(new Entry { Live = slot, Parent = slot.Parent });
         }
+        // one inside another goes with it, taken out separately the inner snapshot would bring back a second copy
+        batch._entries.RemoveAll(entry => InsideAnother(entry.Live!, taken));
         return batch._entries.Count > 0 ? batch : null;
     }
 
-    public bool Undo() => _isDestroy ? Restore() : Park();
+    private static bool InsideAnother(Slot slot, HashSet<Slot> taken)
+    {
+        for (var at = slot.Parent; at != null; at = at.Parent)
+        {
+            if (taken.Contains(at))
+                return true;
+        }
+        return false;
+    }
 
-    public bool Redo() => _isDestroy ? Park() : Restore();
+    public bool Undo() => _isDestroy ? PutBack() : TakeOut();
+
+    public bool Redo() => _isDestroy ? TakeOut() : PutBack();
 
     public bool ReferencesElement(IWorldElement element)
     {
@@ -180,161 +201,97 @@ public sealed class SlotExistenceUndoBatch : IUndoBatch, IUndoTargetQuery
             return false;
         foreach (var entry in _entries)
         {
-            if (UndoTargets.Touches(entry.Slot, slot) || UndoTargets.Touches(entry.OriginalParent, slot))
+            if (UndoTargets.Touches(entry.Live, slot) || UndoTargets.Touches(entry.Parent, slot))
                 return true;
         }
         return false;
     }
 
-    private bool Park()
+    public void Retarget(UndoForward forward)
     {
-        var graveyard = UndoGraveyard.Acquire(_world);
-        if (graveyard == null)
-            return false;
+        _assetsInto = forward.Live(_assetsInto);
+        foreach (var entry in _entries)
+        {
+            entry.Live = forward.Live(entry.Live);
+            entry.Parent = forward.Live(entry.Parent);
+        }
+    }
 
+    // a worn avatar stays, wearing changes what the object means and an old step cant take the body away
+    private bool TakeOut()
+    {
         bool any = false;
         foreach (var entry in _entries)
         {
-            if (entry.Slot.IsDestroyed || UndoTargets.ContainsWornAvatar(entry.Slot))
+            var slot = entry.Live;
+            if (slot == null || slot.IsDestroyed || entry.Saved != null || UndoTargets.ContainsWornAvatar(slot) || !slot.MayDestroy())
                 continue;
-            // What the destroy would leave standing comes out first, as the destroy would let it out. When
-            // this machine cannot move one of those by itself, the delete is a real one: a park is a plain
-            // move nobody else answers, where every peer answers a destroy. The same when the actor may take
-            // the slot down but not move it, a moderator on someone else's thing.
-            if (!entry.Slot.ParentSlotRef.IsWriteAllowedQuietly() || !entry.Slot.ActiveSelf.IsWriteAllowedQuietly()
-                || !LetOutSurvivors(entry))
-            {
-                entry.Slot.Destroy();
+            var parent = slot.Parent;
+            var into = _assetsInto is { IsDestroyed: false } holder ? holder : null;
+            var saved = SlotSnapshot.TakeOut(slot, _translator, keepAssets: true, into);
+            if (saved == null)
                 continue;
-            }
-            entry.Slot.SetParent(graveyard);
-            entry.Slot.ActiveSelf.Value = false;
+            entry.Parent = parent;
+            entry.Saved = saved;
+            entry.Live = null;
             any = true;
         }
-        _parked = any;
         return any;
     }
 
-    private static readonly List<Slot> SurvivorScratch = new();
-
-    private static bool LetOutSurvivors(Entry entry)
+    private bool PutBack()
     {
-        entry.Survivors.Clear();
-        if (!entry.Slot.CollectParkSurvivors(SurvivorScratch))
-            return false;
-        foreach (var survivor in SurvivorScratch)
-        {
-            entry.Survivors.Add(new Survivor(survivor));
-            Slot.LetOut(survivor);
-        }
-        SurvivorScratch.Clear();
-        return true;
-    }
-
-    // Back where the park found them, when they still stand where it left them and this machine may hang
-    // them there. A person who was let down stays standing.
-    private void HangBackSurvivors(Entry entry)
-    {
-        var root = _world.RootSlot;
-        foreach (var survivor in entry.Survivors)
-        {
-            var slot = survivor.Slot;
-            var parent = survivor.Parent;
-            if (slot == null || slot.IsDestroyed || parent == null || parent.IsDestroyed || !ReferenceEquals(slot.Parent, root)
-                || (slot.ActiveUserRoot is { } body && ReferenceEquals(body.Slot, slot)))
-                continue;
-            Slot.HangBack(slot, parent, survivor.LocalPosition, survivor.LocalRotation, survivor.LocalScale);
-        }
-        entry.Survivors.Clear();
-    }
-
-    private bool Restore()
-    {
-        // All or nothing on the destination: a parent that has since been destroyed means this step
-        // has nowhere valid to put its slots back.
+        // all or nothing on the destination, a parent destroyed since means this step has nowhere valid to put its
+        // slots back
+        bool anySaved = false;
         foreach (var entry in _entries)
         {
-            if (!entry.Slot.IsDestroyed && UndoGraveyard.Holds(entry.Slot) && !UndoTargets.CanRestoreUnder(entry.OriginalParent))
+            if (entry.Saved == null)
+                continue;
+            anySaved = true;
+            if (!UndoTargets.CanRestoreUnder(entry.Parent))
                 return false;
         }
+        if (!anySaved)
+            return false;
 
-        bool any = false;
         foreach (var entry in _entries)
+            entry.Saved?.Forget();
+
+        var rebuilt = new Dictionary<RefID, RefID>();
+        var back = new List<SlotSnapshot>();
+        bool any = false;
+        // the snapshots share one translator, the first load finishing would write off a wire into a later one as
+        // never resolved. a copy and the loom card it brought along off the object wire both ways ffs
+        int last = _entries.FindLastIndex(entry => entry.Saved != null);
+        for (int i = 0; i < _entries.Count; i++)
         {
-            if (entry.Slot.IsDestroyed || !UndoGraveyard.Holds(entry.Slot) || UndoTargets.ContainsWornAvatar(entry.Slot))
+            var entry = _entries[i];
+            var saved = entry.Saved;
+            if (saved == null)
                 continue;
-
-            var parent = entry.OriginalParent ?? _world.RootSlot;
-            if (parent == null)
+            var slot = saved.PutBack(entry.Parent ?? _world.RootSlot, rebuilt, more: i < last);
+            if (slot == null)
                 continue;
-
-            PutBack(entry, parent);
+            entry.Live = slot;
+            entry.Saved = null;
+            back.Add(saved);
             any = true;
         }
-        if (any)
-            _parked = false;
+        UndoForward.Rebuilt(_world, rebuilt);
+        foreach (var saved in back)
+            saved.DropKeptAssets();
         return any;
     }
 
-    private void PutBack(Entry entry, Slot parent)
-    {
-        entry.Slot.SetParent(parent);
-        entry.Slot.LocalPosition.Value = entry.LocalPosition;
-        entry.Slot.LocalRotation.Value = entry.LocalRotation;
-        entry.Slot.LocalScale.Value = entry.LocalScale;
-        entry.Slot.ActiveSelf.Value = entry.WasActive;
-        HangBackSurvivors(entry);
-    }
-
-    // A parked slot's materials kept drawing on everything else that wears them (an orb deleted after painting
-    // with it), so the step leaving the history must not strip them off those surfaces long after the delete
-    // looked done. What is still worn outside goes to an assets slot. Anything else is one plain destroy, not
-    // a component-by-component strip of a whole parked avatar. -xlinka
+    // the snapshots go with the step, their objects are already destroyed
     public void OnEvicted()
     {
-        if (!_parked)
-            return;
         foreach (var entry in _entries)
-        {
-            if (entry.Slot.IsDestroyed)
-                continue;
-            if (!UndoGraveyard.Holds(entry.Slot))
-                continue;
-            // Rights can change while a step waits, a role taken away. The destroy this park stood for is
-            // refused then, and the slot sat in the pen for good, out of sight on every peer. It goes back
-            // where it was instead, the honest end of a delete that did not happen; the world root when
-            // that is gone. A put-back this machine may not write either leaves it parked, with a warning.
-            if (!entry.Slot.MayDestroy())
-            {
-                GiveBack(entry);
-                continue;
-            }
-            if (entry.Slot.HasAssetsReferencedOutside())
-                entry.Slot.DestroyPreservingAssets();
-            else
-                entry.Slot.Destroy();
-        }
-        _parked = false;
-    }
-
-    private void GiveBack(Entry entry)
-    {
-        var parent = entry.OriginalParent is { IsDestroyed: false } original ? original : _world.RootSlot;
-        if (parent == null || entry.Slot.IsDestroyed)
-            return;
-        try
-        {
-            PutBack(entry, parent);
-            Logging.Logger.Log($"Undo: '{entry.Slot.Name.Value}' could no longer be destroyed by this user and was put back where it was.");
-        }
-        catch (System.UnauthorizedAccessException ex)
-        {
-            Logging.Logger.Warn($"Undo: '{entry.Slot.Name.Value}' can neither be destroyed nor put back by this user and stays parked: {ex.Message}");
-        }
+            entry.Saved = null;
     }
 }
 
-// Reversible user scale change (Reset Scale).
 public sealed class UserScaleUndoBatch : IUndoBatch
 {
     private readonly UserRoot _userRoot;
@@ -371,10 +328,9 @@ public sealed class UserScaleUndoBatch : IUndoBatch
     }
 }
 
-// Shared rules for "can this step still put something back, and does it touch that slot".
 internal static class UndoTargets
 {
-    // Wearing changes the meaning of a world object. Old spawn/move steps cannot take the body away. -xlinka
+    // wearing changes what a world object means, old spawn/move steps can't take the body away -xlinka
     public static bool ContainsWornAvatar(Slot slot)
     {
         foreach (var form in slot.GetComponentsInChildren<Avatar.AvatarForm>())
@@ -385,7 +341,7 @@ internal static class UndoTargets
         return false;
     }
 
-    // A null parent means the slot sat at the top of the world, which stays restorable.
+    // null parent = the slot was at the world top, still restorable
     public static bool CanRestoreUnder(Slot? parent) => parent == null || !parent.IsDestroyed;
 
     public static bool Touches(Slot? candidate, Slot subtreeRoot)

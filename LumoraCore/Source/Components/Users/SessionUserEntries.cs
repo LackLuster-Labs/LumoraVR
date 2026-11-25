@@ -8,13 +8,6 @@ using Lumora.Core.Components.UI;
 
 namespace Lumora.Core.Components;
 
-// The people in this session, one entry each in the order they joined, for a template list to show. An
-// entry's key is the user's reference id, its name the user's name and its element the user. Nothing else
-// about them is handed out: whatever the row shows beyond the name it reads from the user itself.
-//
-// Followed on every machine, so a list built by a guest sees joins and leaves as well as one built by the
-// host. A rename is raised as an update; on a guest that includes the name arriving after the user record.
-// Search matches the name, case ignored, anywhere in it. -xlinka
 [ComponentCategory("Users")]
 public class SessionUserEntries : Component, IListEntrySource
 {

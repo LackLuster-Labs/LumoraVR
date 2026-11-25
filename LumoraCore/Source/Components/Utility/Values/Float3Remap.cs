@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// A three-component source has no W, so picking W (or its negation) reads zero rather than being
-// silently rejected. -xlinka
+// float3 has no W so picking W or -W just reads 0 instead of being silently rejected -xlinka
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 public class Float3Remap : Component

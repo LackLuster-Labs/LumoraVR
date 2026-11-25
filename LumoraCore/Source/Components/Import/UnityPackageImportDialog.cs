@@ -4,30 +4,33 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using Helio.UI;
 using Helio.UI.Layout;
 using Lumora.Core.Assets.Interop.Unity;
 using Lumora.Core.Components.UI;
+using Lumora.Core.Localization;
 using Lumora.Core.Logging;
+using Lumora.Core.Management;
 using Lumora.Core.Math;
+using Lumora.Core.Templates;
 
 namespace Lumora.Core.Components.Import;
 
-// A Unity package, read before anything is built: which avatars and models it holds, and what will not
-// come across (shaders are converted to our materials, scripts and animator setups are left behind).
-// Pick one and it comes in through the ordinary model importer with its Unity materials and switched-off
-// parts applied. The unpacked files live until the dialog closes. -xlinka
 [ComponentCategory("Assets/Import")]
 public sealed class UnityPackageImportDialog : ImportDialog
 {
+    public readonly Sync<int> MaxTextureSize = new(-1);
     private UnityPackageReport? _report;
     private UnityImportCandidate? _selected;
     private UnityImportResult? _result;
-    private string? _error;
+    private LocaleText? _error;
+    // a refusal of our own, shown in place of the result's English
+    private LocaleText? _failure;
     private bool _reading;
     private bool _importing;
 
-    protected override string TitleText => "Unity Package";
+    protected override LocaleText TitleText => UnityImportLocale.Title;
     protected override float2 CanvasSize => new float2(460f, 600f);
 
     private static readonly color BodyColor = DashTheme.Text;
@@ -40,17 +43,17 @@ public sealed class UnityPackageImportDialog : ImportDialog
         if (_report == null && _error == null)
         {
             BeginRead();
-            Message(ui, "Reading Package", "Unpacking the package and finding its avatars and models...", BodyColor);
+            Message(ui, PackageImportLocale.Reading, UnityImportLocale.Unpacking, BodyColor);
             return;
         }
-        if (_error != null)
+        if (_error is { } error)
         {
-            Message(ui, "Cannot Read Package", _error, LossColor);
+            Message(ui, PackageImportLocale.CantRead, error, LossColor);
             return;
         }
         if (_importing)
         {
-            Message(ui, "Importing", $"Bringing in {_selected?.Name}...", BodyColor);
+            Message(ui, PackageImportLocale.Importing, UnityImportLocale.BringingIn(_selected?.Name), BodyColor);
             return;
         }
         if (_result != null)
@@ -69,7 +72,7 @@ public sealed class UnityPackageImportDialog : ImportDialog
         var path = Paths.Count > 0 ? Paths[0] : null;
         if (string.IsNullOrEmpty(path))
         {
-            _error = "No package file was given.";
+            _error = PackageImportLocale.NoFile;
             _reading = false;
             return;
         }
@@ -78,20 +81,20 @@ public sealed class UnityPackageImportDialog : ImportDialog
         {
             await WorldContext.ToBackground();
             UnityPackageReport? report = null;
-            string? error = null;
+            LocaleText? error = null;
             try
             {
                 report = UnityPackageImporter.Read(path);
                 if (report.Candidates.Count == 0)
-                    error = "The package holds no model or avatar to bring in.";
+                    error = UnityImportLocale.Empty;
             }
             catch (Exception ex)
             {
-                error = ex is InvalidDataException or IOException ? ex.Message : "The file is not a readable Unity package: " + ex.Message;
+                error = ex is InvalidDataException or IOException ? LocaleText.Plain(ex.Message) : UnityImportLocale.NotUnity(ex.Message);
             }
 
             await WorldContext.ToWorld();
-            if (IsDestroyed)
+            if (IsDestroyed || TakingRaw)
             {
                 report?.Dispose();
                 return;
@@ -106,21 +109,17 @@ public sealed class UnityPackageImportDialog : ImportDialog
     private void BuildContents(UIBuilder ui)
     {
         var report = _report!;
-        var section = SetupSection(ui, "Package Contents", backButton: false);
+        var section = SetupSection(ui, PackageImportLocale.Contents, backButton: false);
         var body = ScrollContent(section);
         Line(body, report.Archive.Name, 15f, BodyColor);
-        Line(body, $"{report.Models} models, {report.Materials} materials, {report.Textures} textures", 12f, MutedColor);
+        Line(body, UnityImportLocale.ModelsMaterialsTextures(report.Models, report.Materials, report.Textures), 12f, MutedColor);
         if (report.Animations > 0)
-            Line(body, $"{report.AnimationClips} animation clips, {report.AnimatorControllers} animator controllers", 12f, MutedColor);
+            Line(body, UnityImportLocale.ClipsAndControllers(report.AnimationClips, report.AnimatorControllers), 12f, MutedColor);
         Spacer(body, 6f);
 
-        // The scenes the package is meant to be used from, each with its avatars by the names it gives them;
-        // everything else one press away, so a package's history does not bury what it ships.
-        var inline = report.Candidates.Any(c => c.Section == UnityImportCandidate.Listing.Scene)
-            ? UnityImportCandidate.Listing.Scene
-            : report.Candidates.Select(c => c.Section).DefaultIfEmpty(UnityImportCandidate.Listing.ModelFile).Min();
+        var inline = InlineListing(report);
         Listing(body, report.Candidates.Where(c => c.Section == inline));
-        foreach (var listing in new[] { UnityImportCandidate.Listing.Scene, UnityImportCandidate.Listing.OlderScene,
+        foreach (var listing in new[] { UnityImportCandidate.Listing.World, UnityImportCandidate.Listing.Scene, UnityImportCandidate.Listing.OlderScene,
             UnityImportCandidate.Listing.Prefab, UnityImportCandidate.Listing.ModelFile })
         {
             if (listing == inline)
@@ -130,23 +129,35 @@ public sealed class UnityPackageImportDialog : ImportDialog
                 continue;
             int files = entries.Select(c => c.SourcePath).Distinct().Count();
             var shown = listing;
-            ActionButton(body, $"{ListingTitle(listing)} ({Count(listing, entries.Count, files)})",
+            ActionButton(body, Count(listing, entries.Count, files),
                 () => { if (CanInteract) OpenPage(ui2 => BuildListing(ui2, shown)); });
         }
 
         Spacer(body, 8f);
-        Line(body, "NOT CARRIED OVER", 12f, BodyColor);
+        Line(body, PackageImportLocale.NotCarriedOver, 12f, BodyColor);
         if (report.Shaders > 0)
-            Line(body, $"{report.Shaders} shaders (their materials are converted to ours)", 12f, LossColor);
+            Line(body, UnityImportLocale.Shaders(report.Shaders), 12f, LossColor);
         if (report.Scripts > 0)
-            Line(body, $"{report.Scripts} scripts", 12f, LossColor);
+            Line(body, UnityImportLocale.Scripts(report.Scripts), 12f, LossColor);
         foreach (var note in report.Notes.Take(4))
             Line(body, note, 11f, MutedColor);
 
         Spacer(body, 8f);
         SetupGrid(section);
-        GridButton(section, "As Raw File", AsRawFile, BackColor);
-        GridButton(section, "Close", () => Slot.Destroy());
+        GridButton(section, ImportLocale.AsRaw, AsRawFile, BackColor);
+        GridButton(section, ImportLocale.Close, () => Slot.Destroy());
+    }
+
+    // what the package is for shown first, its avatars, else a world that really is one, else whatever comes first
+    private static UnityImportCandidate.Listing InlineListing(UnityPackageReport report)
+    {
+        if (report.Candidates.Any(c => c.Section == UnityImportCandidate.Listing.Scene))
+            return UnityImportCandidate.Listing.Scene;
+        if (report.Candidates.Any(c => c.IsAvatar))
+            return report.Candidates.Where(c => c.IsAvatar).Min(c => c.Section);
+        if (report.Candidates.Any(c => c.IsWorld && c.WorldWeight >= UnityWorldCandidates.PlainlyAWorld))
+            return UnityImportCandidate.Listing.World;
+        return report.Candidates.Where(c => !c.IsWorld).Select(c => c.Section).DefaultIfEmpty(UnityImportCandidate.Listing.World).Min();
     }
 
     private void BuildListing(UIBuilder ui, UnityImportCandidate.Listing listing)
@@ -156,7 +167,6 @@ public sealed class UnityPackageImportDialog : ImportDialog
         Listing(body, _report!.Candidates.Where(c => c.Section == listing));
     }
 
-    // Candidates grouped under the scene or prefab they come from, in the report's order.
     private void Listing(UIBuilder body, System.Collections.Generic.IEnumerable<UnityImportCandidate> candidates)
     {
         string? group = null;
@@ -174,23 +184,25 @@ public sealed class UnityPackageImportDialog : ImportDialog
         }
     }
 
-    private static string ListingTitle(UnityImportCandidate.Listing listing) => listing switch
+    private static LocaleText ListingTitle(UnityImportCandidate.Listing listing) => listing switch
     {
-        UnityImportCandidate.Listing.Scene => "Scenes",
-        UnityImportCandidate.Listing.OlderScene => "Older and work-in-progress",
-        UnityImportCandidate.Listing.Prefab => "Prefabs",
-        _ => "Model files",
+        UnityImportCandidate.Listing.World => UnityImportLocale.Worlds,
+        UnityImportCandidate.Listing.Scene => UnityImportLocale.Scenes,
+        UnityImportCandidate.Listing.OlderScene => UnityImportLocale.OlderScenes,
+        UnityImportCandidate.Listing.Prefab => UnityImportLocale.Prefabs,
+        _ => UnityImportLocale.ModelFiles,
     };
 
-    private static string Count(UnityImportCandidate.Listing listing, int entries, int files) => listing switch
+    private static LocaleText Count(UnityImportCandidate.Listing listing, int entries, int files) => listing switch
     {
-        UnityImportCandidate.Listing.ModelFile => $"{entries}",
-        UnityImportCandidate.Listing.Prefab => $"{entries}",
-        UnityImportCandidate.Listing.OlderScene => $"{entries} in {files} files",
-        _ => $"{entries} in {files} scenes",
+        UnityImportCandidate.Listing.ModelFile => UnityImportLocale.ListingCount(ListingTitle(listing), entries),
+        UnityImportCandidate.Listing.Prefab => UnityImportLocale.ListingCount(ListingTitle(listing), entries),
+        UnityImportCandidate.Listing.World => UnityImportLocale.ListingCount(ListingTitle(listing), entries),
+        UnityImportCandidate.Listing.OlderScene => UnityImportLocale.ListingInFiles(ListingTitle(listing), entries, files),
+        _ => UnityImportLocale.ListingInScenes(ListingTitle(listing), entries, files),
     };
 
-    // A scene avatar's whole setup is read when it is picked, off the world thread.
+    // a scene avatar's full setup is read when picked, off the world thread
     private void Pick(UnityImportCandidate candidate)
     {
         if (!CanInteract || _report == null)
@@ -202,7 +214,7 @@ public sealed class UnityPackageImportDialog : ImportDialog
             return;
         }
         var report = _report;
-        OpenPage(ui => Message(ui, "Reading Setup", $"Reading how {candidate.SourceName} sets up {candidate.Name}...", BodyColor));
+        OpenPage(ui => Message(ui, UnityImportLocale.ReadingSetup, UnityImportLocale.ReadingHow(candidate.SourceName, candidate.Name), BodyColor));
         ResolveTargetWorld()?.StartTask(async () =>
         {
             await WorldContext.ToBackground();
@@ -212,7 +224,7 @@ public sealed class UnityPackageImportDialog : ImportDialog
             }
             catch (Exception ex)
             {
-                candidate.Notes.Add("The setup could not be read: " + ex.Message);
+                candidate.Notes.Add(UnityImportLocale.SetupUnreadable(ex.Message).Resolve());
             }
             await WorldContext.ToWorld();
             if (IsDestroyed || !ReferenceEquals(_selected, candidate))
@@ -224,43 +236,176 @@ public sealed class UnityPackageImportDialog : ImportDialog
     private void BuildCandidate(UIBuilder ui)
     {
         var c = _selected!;
-        var section = SetupSection(ui, c.IsAvatar ? "Avatar" : "Model");
+        if (c.IsWorld)
+        {
+            BuildWorldCandidate(ui, c);
+            return;
+        }
+        var section = SetupSection(ui, c.IsAvatar ? UnityImportLocale.Avatar : UnityImportLocale.Model);
+        TextureSizeButton(section, MaxTextureSize, BuildCandidate);
         var body = ScrollContent(section);
         Line(body, c.Name, 15f, BodyColor);
-        Line(body, $"From {c.SourcePath}", 11f, MutedColor);
-        Line(body, $"Model file {Path.GetFileName(c.Model.Path)}", 11f, MutedColor);
+        Line(body, UnityImportLocale.From(c.SourcePath), 11f, MutedColor);
+        if (c.OwnObjects)
+            Line(body, UnityImportLocale.OwnMeshes(c.Meshes.Count), 11f, MutedColor);
+        else
+            Line(body, UnityImportLocale.ModelFile(Path.GetFileName(c.Model.Path)), 11f, MutedColor);
         if (c.Parts.Count > 0)
-            Line(body, $"{c.Parts.Count} more models placed in it: " + string.Join(", ", c.Parts.Select(p => p.Root.Name).Distinct().Take(8)), 12f, GoodColor);
+            Line(body, UnityImportLocale.PlacedModels(c.Parts.Count, string.Join(", ", c.Parts.Select(p => p.Root.Name).Distinct().Take(8))), 12f, GoodColor);
         foreach (var note in c.Notes.Take(4))
             Line(body, note, 11f, MutedColor);
         int materials = c.MaterialGuids().Distinct().Count();
         if (materials > 0)
-            Line(body, $"{materials} materials set in the project", 12f, GoodColor);
+            Line(body, UnityImportLocale.MaterialsSet(materials), 12f, GoodColor);
         int off = c.ActiveById.Count(a => !a.Value) + c.EnabledById.Count(a => !a.Value) + c.ActiveByName.Count(a => !a.Value);
         if (off > 0)
-            Line(body, $"{off} parts switched off", 12f, MutedColor);
+            Line(body, UnityImportLocale.SwitchedOff(off), 12f, MutedColor);
         if (c.IsAvatar)
-            Line(body, "Has an avatar descriptor.", 12f, GoodColor);
+            Line(body, c.Descriptor != null ? UnityImportLocale.HasDescriptor : UnityImportLocale.HasRig, 12f, GoodColor);
         if (c.Links.Count > 0)
-            Line(body, $"{c.Links.Count} VRCFury armature links (linked as ours)", 12f, GoodColor);
+            Line(body, UnityImportLocale.FuryLinks(c.Links.Count), 12f, GoodColor);
         if (c.Toggles.Count > 0)
-            Line(body, $"{c.Toggles.Count} VRCFury toggles (into the avatar's menu)", 12f, GoodColor);
+            Line(body, UnityImportLocale.FuryToggles(c.Toggles.Count), 12f, GoodColor);
         if (c.Gestures.Count > 0)
-            Line(body, $"{c.Gestures.Count} VRCFury gesture sets (read from your fingers)", 12f, GoodColor);
+            Line(body, UnityImportLocale.FuryGestures(c.Gestures.Count), 12f, GoodColor);
         if (c.Constraints.Count > 0)
-            Line(body, $"{c.Constraints.Count} constraints", 12f, GoodColor);
+            Line(body, UnityImportLocale.Constraints(c.Constraints.Count), 12f, GoodColor);
+        if (c.RigParts.Count > 0)
+            Line(body, UnityImportLocale.BodySolvers(c.RigParts.Count), 12f, GoodColor);
         if (c.LeftBehind.Count > 0)
-            Line(body, "Not carried: VRCFury " + string.Join(", ", c.LeftBehind.Select(f => f.Value > 1 ? $"{f.Key} x{f.Value}" : f.Key)), 12f, LossColor);
+            Line(body, UnityImportLocale.FuryLeftBehind(string.Join(", ", c.LeftBehind.Select(f => f.Value > 1 ? $"{f.Key} x{f.Value}" : f.Key))), 12f, LossColor);
 
         Spacer(body, 8f);
         SetupGrid(section);
-        GridButton(section, "Import as Avatar", () => RunImport(asAvatar: true), primary: c.IsAvatar);
-        GridButton(section, "Import as Object", () => RunImport(asAvatar: false), primary: !c.IsAvatar);
+        GridButton(section, UnityImportLocale.AsAvatar, () => RunImport(asAvatar: true), primary: c.IsAvatar);
+        GridButton(section, UnityImportLocale.AsObject, () => RunImport(asAvatar: false), primary: !c.IsAvatar);
+    }
+
+    private void BuildWorldCandidate(UIBuilder ui, UnityImportCandidate c)
+    {
+        var section = SetupSection(ui, UnityImportLocale.World);
+        TextureSizeButton(section, MaxTextureSize, page => BuildWorldCandidate(page, c));
+        var body = ScrollContent(section);
+        Line(body, c.Name, 15f, BodyColor);
+        Line(body, UnityImportLocale.From(c.SourcePath), 11f, MutedColor);
+        Line(body, UnityImportLocale.WorldObjects(c.WorldObjects, c.Renderers), 12f, GoodColor);
+        Line(body, UnityImportLocale.WorldHere, 12f, MutedColor);
+        Line(body, UnityImportLocale.WorldScripts, 12f, LossColor);
+        Spacer(body, 8f);
+        SetupGrid(section);
+        GridButton(section, UnityImportLocale.OpenAsNewWorld, RunNewWorldImport, primary: true);
+        GridButton(section, UnityImportLocale.ImportWorld, RunWorldImport);
+        GridButton(section, ImportLocale.Close, () => Slot.Destroy());
+    }
+
+    // built behind the world the user is in, then opened whole. a package with no ground of its own goes on the Grid's -xlinka
+    internal void RunNewWorldImport()
+    {
+        if (!CanInteract || _importing || TakingRaw || _report == null || _selected?.WorldFile == null)
+            return;
+        var manager = Engine.Current?.WorldManager;
+        var here = World;
+        if (manager == null || here == null)
+            return;
+        var report = _report;
+        var candidate = _selected;
+        string template = candidate.WorldHasGround ? "" : "Grid";
+        var world = manager.HostNewWorld(template, candidate.Name, EngineSettings.DefaultJoinLevel, 16,
+            WorldTemplates.DefaultMode(template), focus: false);
+        if (world == null)
+        {
+            _result = new UnityImportResult { FailureReason = LocaleManager.ResolveEnglish(UnityImportLocale.NoNewWorld) };
+            _failure = UnityImportLocale.NoNewWorld;
+            OpenPage(OpenRoot);
+            return;
+        }
+        _importing = true;
+        OpenPage(OpenRoot);
+
+        world.StartTask(async () =>
+        {
+            UnityImportResult result;
+            try
+            {
+                // template first, its spawns decide how the import admits users
+                await WorldContext.ToBackground();
+                while (world.IsLoading)
+                    await Task.Delay(50);
+                await WorldContext.ToWorld();
+                var target = world.RootSlot.AddSlot(candidate.Name);
+                await WorldContext.ToBackground();
+                result = await UnityWorldImporter.ImportAsync(report, candidate.WorldFile, target, ownWorld: true, maxTextureSize: MaxTextureSize.Value);
+            }
+            catch (Exception ex)
+            {
+                result = new UnityImportResult { FailureReason = ex.Message };
+            }
+            here.RunSynchronously(() =>
+            {
+                if (result.Succeeded)
+                    manager.SwitchToWorld(world);
+                else
+                    manager.DestroyWorld(world);
+                if (IsDestroyed)
+                    return;
+                _result = result;
+                _importing = false;
+                if (result.Succeeded)
+                {
+                    foreach (var note in result.Notes)
+                        Logger.Log("UnityWorld: " + note);
+                    Slot.Destroy();
+                }
+                else
+                {
+                    OpenPage(OpenRoot);
+                }
+            });
+        });
+    }
+
+    internal void RunWorldImport()
+    {
+        if (!CanInteract || _importing || TakingRaw || _report == null || _selected?.WorldFile == null || RefuseSpawn())
+            return;
+        var world = ResolveTargetWorld();
+        if (world == null)
+            return;
+        var report = _report;
+        var candidate = _selected;
+        _importing = true;
+        OpenPage(OpenRoot);
+
+        var target = world.AddSpawnSlot(world.RootSlot, candidate.Name);
+        target.GlobalPosition = Slot.GlobalPosition;
+        target.GlobalRotation = floatQ.Identity;
+
+        world.StartTask(async () =>
+        {
+            await WorldContext.ToBackground();
+            UnityImportResult result;
+            try
+            {
+                result = await UnityWorldImporter.ImportAsync(report, candidate.WorldFile, target, maxTextureSize: MaxTextureSize.Value);
+            }
+            catch (Exception ex)
+            {
+                result = new UnityImportResult { FailureReason = ex.Message };
+            }
+            await WorldContext.ToWorld();
+            if (!result.Succeeded && !target.IsDestroyed)
+                target.Destroy();
+            if (IsDestroyed)
+                return;
+            _result = result;
+            _importing = false;
+            OpenPage(OpenRoot);
+        });
     }
 
     internal void RunImport(bool asAvatar)
     {
-        if (!CanInteract || _importing || _report == null || _selected == null || RefuseSpawn())
+        if (!CanInteract || _importing || TakingRaw || _report == null || _selected == null || RefuseSpawn())
             return;
         var world = ResolveTargetWorld();
         if (world == null)
@@ -279,7 +424,7 @@ public sealed class UnityPackageImportDialog : ImportDialog
             UnityImportResult result;
             try
             {
-                result = await UnityPackageImporter.ImportAsync(report, candidate, target, asAvatar);
+                result = await UnityPackageImporter.ImportAsync(report, candidate, target, asAvatar, maxTextureSize: MaxTextureSize.Value);
             }
             catch (Exception ex)
             {
@@ -288,6 +433,8 @@ public sealed class UnityPackageImportDialog : ImportDialog
             await WorldContext.ToWorld();
             if (!result.Succeeded && !target.IsDestroyed)
                 target.Destroy();
+            else if (asAvatar && !target.IsDestroyed)
+                Lumora.Core.Security.ItemSeals.ProtectImported(target);
             if (IsDestroyed)
                 return;
             _result = result;
@@ -298,75 +445,91 @@ public sealed class UnityPackageImportDialog : ImportDialog
 
     private void BuildOutcome(UIBuilder ui)
     {
+        ReleaseClaim(Panel?.ContentSlot);
         var r = _result!;
-        var section = SetupSection(ui, r.Succeeded ? "Imported" : "Import Failed", backButton: false);
+        var section = SetupSection(ui, r.Succeeded ? PackageImportLocale.Imported : PackageImportLocale.Failed, backButton: false);
         var body = ScrollContent(section);
         if (!r.Succeeded)
         {
-            Line(body, r.FailureReason, 13f, LossColor);
+            Line(body, _failure ?? r.FailureReason, 13f, LossColor);
         }
         else
         {
             Line(body, _selected?.Name, 15f, BodyColor);
-            Line(body, $"{r.SurfacesMatched} surfaces took their Unity materials", 12f, GoodColor);
+            if (!_selected!.IsWorld)
+                Line(body, UnityImportLocale.SurfacesMatched(r.SurfacesMatched), 12f, GoodColor);
             if (r.SurfacesUnmatched > 0)
-                Line(body, $"{r.SurfacesUnmatched} kept the model file's own", 12f, LossColor);
+                Line(body, UnityImportLocale.SurfacesUnmatched(r.SurfacesUnmatched), 12f, LossColor);
             if (r.MaterialsByFamily.Count > 0)
-                Line(body, string.Join(", ", r.MaterialsByFamily.Select(f => $"{f.Value} {Family(f.Key)}")), 12f, BodyColor);
-            Line(body, $"{r.TexturesImported} textures", 12f, BodyColor);
+                Line(body, string.Join(", ", r.MaterialsByFamily.Select(f => UnityImportLocale.Family(f.Value, Family(f.Key)).Resolve())), 12f, BodyColor);
+            Line(body, UnityImportLocale.Textures(r.TexturesImported), 12f, BodyColor);
             if (r.Models > 0)
-                Line(body, $"{r.Models} more models placed in it", 12f, GoodColor);
+                Line(body, UnityImportLocale.MoreModels(r.Models), 12f, GoodColor);
             if (r.Chains > 0 || r.ChainsSkipped > 0)
-                Line(body, $"{r.Chains} bone chains, {r.Colliders} colliders" + (r.ChainsSkipped > 0 ? $" ({r.ChainsSkipped} could not be placed)" : ""), 12f, r.ChainsSkipped > 0 ? LossColor : GoodColor);
+                Line(body, r.ChainsSkipped > 0 ? UnityImportLocale.ChainsSkipped(r.Chains, r.Colliders, r.ChainsSkipped) : UnityImportLocale.Chains(r.Chains, r.Colliders),
+                    12f, r.ChainsSkipped > 0 ? LossColor : GoodColor);
             if (r.VisemesMapped)
-                Line(body, "Lip sync shapes set from the descriptor", 12f, GoodColor);
+                Line(body, UnityImportLocale.Visemes, 12f, GoodColor);
             if (r.Links > 0 || r.LinksSkipped > 0)
-                Line(body, $"{r.Links} armature links" + (r.LinksSkipped > 0 ? $" ({r.LinksSkipped} found no bone)" : ""), 12f, r.LinksSkipped > 0 ? LossColor : GoodColor);
+                Line(body, r.LinksSkipped > 0 ? UnityImportLocale.LinksSkipped(r.Links, r.LinksSkipped) : UnityImportLocale.Links(r.Links),
+                    12f, r.LinksSkipped > 0 ? LossColor : GoodColor);
             if (r.Toggles > 0)
-                Line(body, $"{r.Toggles} switches in the avatar's menu", 12f, GoodColor);
+                Line(body, UnityImportLocale.Switches(r.Toggles), 12f, GoodColor);
             if (r.Sliders > 0)
-                Line(body, $"{r.Sliders} dials in the avatar's menu", 12f, GoodColor);
+                Line(body, UnityImportLocale.Dials(r.Sliders), 12f, GoodColor);
+            if (r.Pads > 0)
+                Line(body, UnityImportLocale.Pads(r.Pads), 12f, GoodColor);
             if (r.Gestures > 0)
-                Line(body, $"{r.Gestures} hand gestures", 12f, GoodColor);
+                Line(body, UnityImportLocale.Gestures(r.Gestures), 12f, GoodColor);
             if (r.Constraints > 0)
-                Line(body, $"{r.Constraints} constraints", 12f, GoodColor);
+                Line(body, UnityImportLocale.Constraints(r.Constraints), 12f, GoodColor);
+            if (r.BodySolvers > 0)
+                Line(body, UnityImportLocale.BodySolvers(r.BodySolvers), 12f, GoodColor);
             if (r.Contacts > 0)
-                Line(body, $"{r.Contacts} touch reactions (headpats, boops)", 12f, GoodColor);
+                Line(body, UnityImportLocale.Contacts(r.Contacts), 12f, GoodColor);
             if (r.Animations > 0)
-                Line(body, $"{r.Animations} animation clips converted", 12f, GoodColor);
+                Line(body, UnityImportLocale.ClipsConverted(r.Animations), 12f, GoodColor);
             if (r.AnimationControllers > 0)
-                Line(body, $"{r.AnimationControllers} live animator controllers", 12f, GoodColor);
+                Line(body, UnityImportLocale.LiveControllers(r.AnimationControllers), 12f, GoodColor);
             foreach (var note in r.Notes.Take(6))
                 Line(body, note, 11f, MutedColor);
         }
         Spacer(body, 8f);
         SetupGrid(section);
-        GridButton(section, "Another", () => { _result = null; OpenPage(OpenRoot); });
-        GridButton(section, "Close", () => Slot.Destroy());
+        GridButton(section, UnityImportLocale.Another, () =>
+        {
+            _result = null;
+            _failure = null;
+            ClaimCanvas(Panel?.ContentSlot, ImportingUser);
+            OpenPage(OpenRoot);
+        });
+        GridButton(section, ImportLocale.Close, () => Slot.Destroy());
     }
 
-    private static string Family(UnityShaderFamily family) => family switch
+    private static LocaleText Family(UnityShaderFamily family) => family switch
     {
-        UnityShaderFamily.Poiyomi => "Poiyomi as toon",
-        UnityShaderFamily.LilToon => "lilToon as toon",
-        UnityShaderFamily.UnityChanToon => "UTS as toon",
-        UnityShaderFamily.MToon => "MToon as toon",
-        UnityShaderFamily.Xiexe => "Xiexe as toon",
-        UnityShaderFamily.Toon => "toon",
-        UnityShaderFamily.Standard => "Standard as PBS",
-        UnityShaderFamily.StandardSpecular => "Standard Specular as PBS",
-        UnityShaderFamily.Unlit => "unlit",
-        _ => "unknown shader as PBS",
+        UnityShaderFamily.Poiyomi => UnityImportLocale.Poiyomi,
+        UnityShaderFamily.LilToon => UnityImportLocale.LilToon,
+        UnityShaderFamily.UnityChanToon => UnityImportLocale.ChanToon,
+        UnityShaderFamily.MToon => UnityImportLocale.MToon,
+        UnityShaderFamily.Xiexe => UnityImportLocale.Xiexe,
+        UnityShaderFamily.Toon => UnityImportLocale.Toon,
+        UnityShaderFamily.Standard => UnityImportLocale.Standard,
+        UnityShaderFamily.StandardSpecular => UnityImportLocale.StandardSpecular,
+        UnityShaderFamily.Unlit => UnityImportLocale.Unlit,
+        _ => UnityImportLocale.UnknownShader,
     };
 
     public override void OnDestroy()
     {
-        _report?.Dispose();
+        // thousands of extracted files go with it, half a second of deleting that doesn't belong on a frame
+        if (_report is { } report)
+            Task.Run(report.Dispose);
         _report = null;
         base.OnDestroy();
     }
 
-    private void Message(UIBuilder ui, string title, string text, color tint)
+    private void Message(UIBuilder ui, in LocaleText title, in LocaleText text, color tint)
     {
         var body = SetupSection(ui, title, backButton: false);
         body.PushStyle().FlexibleHeight(1f);
@@ -375,20 +538,21 @@ public sealed class UnityPackageImportDialog : ImportDialog
         msg.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         msg.WordWrap.Value = true;
         body.PopStyle();
-        if (_error != null)
+        // a big package unpacks for a while, the file itself needs none of that so its on offer from the start
+        if (_error != null || _reading)
         {
             SetupGrid(body);
-            GridButton(body, "As Raw File", AsRawFile, BackColor);
-            GridButton(body, "Close", () => Slot.Destroy());
+            GridButton(body, ImportLocale.AsRaw, AsRawFile, BackColor);
+            GridButton(body, ImportLocale.Close, () => Slot.Destroy());
         }
     }
 
-    private static void Line(UIBuilder ui, string? text, float size, color tint)
+    private static void Line(UIBuilder ui, in LocaleText text, float size, color tint)
     {
-        if (string.IsNullOrEmpty(text))
+        if (text.IsEmpty)
             return;
         ui.PushStyle().MinHeight(size + 7f).FlexibleHeight(0f);
-        var label = ui.Text(text, size, tint);
+        var label = ui.Text(in text, size, tint);
         var layout = label.Slot.GetComponent<LayoutElement>()!;
         layout.PriorityValue.Value = 0;
         layout.UseZeroMetrics.Value = true;

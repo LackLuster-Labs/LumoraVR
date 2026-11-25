@@ -5,29 +5,25 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives this slot's rotation so its local +Z points at another slot, or at a fixed point.
-//
-// Runs at the default order, after avatar pose and IK, so following a hand or a head reads the pose
-// that was actually solved this frame rather than last frame's. -xlinka
 [ComponentCategory("Utility/Transforms")]
 public class FaceTarget : Component
 {
-    // Falls back to TargetPoint when empty.
+    // empty = face TargetPoint
     public readonly SyncRef<Slot> Target;
 
-    // Global point to face when no target slot is set.
+    // global point
     public readonly Sync<float3> TargetPoint;
 
-    // Reference up axis for the roll of the facing rotation.
+    // up reference for the roll
     public readonly Sync<float3> Up;
 
-    // Turn only around the world up axis, so the slot never tips.
+    // turn about world up only, never tips
     public readonly Sync<bool> YawOnly;
 
-    // Applied after the facing rotation, for content whose front is not local +Z.
+    // applied after facing, for content whose front isn't local +Z
     public readonly Sync<floatQ> RotationOffset;
 
-    // Defaults to this slot's local rotation.
+    // defaults to this slot's local rotation
     public readonly FieldDrive<floatQ> Rotation;
 
     public FaceTarget()
@@ -43,8 +39,8 @@ public class FaceTarget : Component
     public override void OnStart()
     {
         base.OnStart();
-        // Not IsLinkValid: a link that arrived over the wire or came back from a save already names a
-        // field, and a link the save recorded as empty was emptied on purpose. Either way, hands off.
+        // ShouldApplyDefault not IsLinkValid, a link from the wire or a save already names a field and one saved
+        // empty was emptied on purpose. leave both alone
         if (Rotation.ShouldApplyDefault)
             Rotation.DriveTarget(Slot.LocalRotation);
     }

@@ -3,20 +3,18 @@
 
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Sync;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives a field with one value while the user at this machine is within Distance of this slot and another past
-// it: a panel that opens up as someone walks over and folds away behind them. Measured from the part of the user
-// Point names. Every machine drives its own answer, so two people at different distances each see their own.
-// With no user here yet the field takes Far. -xlinka
 [ComponentCategory("Utility/Values")]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class ProximityValue<T> : Component
 {
     public readonly Sync<UserRoot.UserNode> Point;
 
-    // Metres in the world, whatever the slot's scale.
+    // world metres, ignores the slot's scale
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Distance;
 
     public readonly Sync<T> Near;

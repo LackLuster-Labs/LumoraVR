@@ -9,11 +9,6 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components.Utility;
 
-// One laid-out child: the slot, and the drives that hold its transform.
-//
-// The drives live here rather than being made on the fly because a drive has to be a MEMBER to
-// replicate and to survive a save - a layout rebuilt from loose runtime links would come back from a
-// load with every child's position free again. -xlinka
 public sealed class LayoutItem : SyncElement
 {
     public override SyncMemberType MemberType => SyncMemberType.Object;

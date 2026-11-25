@@ -2,23 +2,19 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Core.Media;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Media;
 
-// Takes a spawned player back out of the world once it has finished and nobody restarted it. A video
-// someone dropped in to show one clip should not still be sitting there an hour later.
-//
-// ONE peer does the destroying: whoever spawned it, remembered in CheckingUser, because they are the
-// one who knows they are done with it. Every peer counting its own grace period would race to destroy
-// the same slot. If that user has left, the authority picks it up rather than the object becoming
-// immortal. The countdown only runs while a live playable is actually there and stopped - a ref that
-// has not resolved yet on a joining peer must not read as "finished". -xlinka
+// only CheckingUser destroys or authority after that user leaves otherwise the bloody countdowns race
+// only count a live stopped playable an unresolved ref while joining is not finished - xlinka
 [ComponentCategory("Media")]
 public sealed class StoppedPlayableCleaner : Component
 {
     public readonly SyncRef<Component> Playable;
 
-    // Seconds of not playing before the slot goes. Zero destroys on the first stopped frame.
+    // seconds stopped before the slot is destroyed, 0 destroys on the first stopped frame
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> GracePeriod;
 
     public readonly SyncRef<User> CheckingUser;

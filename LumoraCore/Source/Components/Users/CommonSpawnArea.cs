@@ -4,14 +4,10 @@
 using System.Collections.Generic;
 using Lumora.Core;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-/// <summary>
-/// Defines where users spawn: a point generator picks the spot (this slot's position when none),
-/// re-rolled up to a few times if another user is already standing there. SimpleUserSpawn consults
-/// the world's spawn area when placing a new user's root.
-/// </summary>
 [ComponentCategory("Users")]
 public class CommonSpawnArea : Component
 {
@@ -19,13 +15,13 @@ public class CommonSpawnArea : Component
 
     public readonly SyncRef<IPointGenerator> SpawnPointGenerator;
 
-    /// <summary>Radius around a candidate point that must be free of other users (0 disables).</summary>
+    // radius around a candidate point that must be free of other users, 0 disables
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> OtherUserCheckRadius;
 
-    /// <summary>Spawned users take this slot's facing.</summary>
     public readonly Sync<bool> OrientUser;
 
-    /// <summary>Maximum users this area accepts; negative = unlimited.</summary>
+    // negative = unlimited
     public readonly Sync<int> Capacity;
 
     public CommonSpawnArea()
@@ -45,7 +41,6 @@ public class CommonSpawnArea : Component
         return true;
     }
 
-    /// <summary>Pick a world-space spawn point, avoiding spots occupied by other users.</summary>
     public float3 PickSpawnPoint()
     {
         float checkRadius = OtherUserCheckRadius.Value;

@@ -3,18 +3,19 @@
 
 using System;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Variables;
 
-// One value everywhere inside a box centred on this slot.
 [ComponentCategory("Data/Variables")]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class BoxValueZone<T> : ValueZone<T>
 {
-    // Full size, in this slot's space.
+    // full size, this slot's space
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Size;
 
-    // How far inside the box a point has to be before it counts at full weight.
+    // depth inside the box where a point reaches full weight
     public readonly Sync<float> BlendDistance;
 
     public readonly Sync<ZoneBlendMode> BlendMode;
@@ -50,7 +51,7 @@ public class BoxValueZone<T> : ValueZone<T>
         }
         else
         {
-            // In a box of unit size: half the smallest share of each axis still ahead of the point.
+            // in a unit size box, half the smallest share of each axis still ahead of the point
             float rx = hx > 0f ? 1f - px / hx : 0f;
             float ry = hy > 0f ? 1f - py / hy : 0f;
             float rz = hz > 0f ? 1f - pz / hz : 0f;

@@ -6,13 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Holds a cutting plane on this slot: Point gets the slot's world position and Normal the world direction of
-// its local +Z, so a slice material's plane (PBS_Slice) follows a handle you can grab and turn, or a level of
-// liquid that stays put while its bottle tips. Every peer computes the same plane from the same slot, so the
-// drives are this machine's own and nothing streams.
-//
-// GrabbedVisual, when set, is shown while this slot is held and hidden when it is let go: a guide grid that
-// only matters while someone is placing the plane. -xlinka
 [ComponentCategory("Utility/Materials")]
 public sealed class SlicePlaneDriver : Component
 {

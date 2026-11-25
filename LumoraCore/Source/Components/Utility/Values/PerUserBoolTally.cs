@@ -5,12 +5,7 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Components.Utility;
 
-// A per-user switch that also says how the whole room stands: how many users have it on, how many off,
-// and whether any, all or none do. Counted from the shared table, so it only knows the choices that made
-// it into the table (see PerUserValue.Written).
-//
-// The counts are worked out on every machine from replicated rows and written locally, the same way a
-// driven value is: broadcasting them would be one machine's sum fighting everybody else's. -xlinka
+// computed per machine and written locally, a broadcast sum would just fight every other machines sum -xlinka
 [ComponentCategory("Utility/Values")]
 public class PerUserBoolTally : PerUserValue<bool>
 {
@@ -20,7 +15,6 @@ public class PerUserBoolTally : PerUserValue<bool>
     public readonly Sync<int> TrueCount;
     public readonly Sync<int> FalseCount;
 
-    // Leave a host that is a bare server out of the count: nobody is sitting at it.
     public readonly Sync<bool> SkipServerHost;
 
     private readonly List<User> _users = new();

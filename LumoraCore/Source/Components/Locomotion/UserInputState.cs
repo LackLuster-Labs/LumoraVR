@@ -5,21 +5,10 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Components;
 
-// Per-local-user input state. Holds the four flags the desktop/VR camera
-// and locomotion subsystems used to push around as statics on
-// LocomotionController. Attached to the local user's root slot when
-// LocomotionController initializes; never spawned on remote users.
-//
-// Desktop-side scene nodes (drivers, camera controllers) read via the
-// `ForFocusedLocalUser` accessor; engine-side components that have a Slot
-// should cache the instance from their owning user's root.
-// - xlinka
 [ComponentCategory("Users")]
 public class UserInputState : Component
 {
-    // Mouse capture for desktop look. The desktop locomotion module raises
-    // this when active, and tools or freecam can flip it back to false to
-    // release the cursor for UI.
+    // desktop locomotion raises this when active, tools or freecam set it false to free the cursor for UI
     public bool MouseCaptureRequested { get; private set; }
 
     public void SetMouseCaptureRequested(bool value)
@@ -27,7 +16,7 @@ public class UserInputState : Component
         MouseCaptureRequested = value;
     }
 
-    // F6 free-cam. Locks the character in place while the camera flies free.
+    // F6 free-cam, character stays locked while the camera flies
     public bool FreeCamActive { get; private set; }
 
     public void SetFreeCamActive(bool value)
@@ -35,9 +24,7 @@ public class UserInputState : Component
         FreeCamActive = value;
     }
 
-    // F5 third-person. Character keeps moving but mouse drives orbit
-    // instead of head look. The camera controller's flag alone; anything else
-    // that wants the view still asks with SetViewHeld.
+    // camera controller's flag only, other view holds go through SetViewHeld
     public bool MouseLookSuppressed { get; private set; }
 
     public void SetMouseLookSuppressed(bool value)
@@ -45,9 +32,8 @@ public class UserInputState : Component
         MouseLookSuppressed = value;
     }
 
-    // True while a non-first-person camera (third-person orbit, free-cam) is
-    // rendering. First-person-only visual overrides (head hiding) read this
-    // so the avatar is fully visible from external views.
+    // true while a third-person orbit or free-cam renders. first-person overrides (head hiding) read this so the
+    // avatar is whole from outside
     public bool ExternalCameraActive { get; private set; }
 
     public void SetExternalCameraActive(bool value)
@@ -55,9 +41,6 @@ public class UserInputState : Component
         ExternalCameraActive = value;
     }
 
-    // Multi-requester suppression. Tools, dialogs, etc add themselves while
-    // they need exclusive mouse/keyboard control and remove themselves when
-    // done. As long as the set is non-empty, desktop look/movement is gated.
     private readonly object _suppressionLock = new();
     private readonly HashSet<object> _suppressionRequests = new();
 
@@ -70,7 +53,6 @@ public class UserInputState : Component
         }
     }
 
-    // Who is holding input down right now, for a log line.
     public string DescribeHolds()
     {
         var parts = new List<string>();
@@ -105,13 +87,6 @@ public class UserInputState : Component
         }
     }
 
-    // The narrow half of the suppression above: TRANSLATION is off, everything else stays live.
-    //
-    // A seat used to borrow the whole desktop channel, which is the channel a modal dialog takes when it
-    // wants the mouse and the keyboard. Sitting down therefore killed mouse look, snap turn and blink along
-    // with walking, and a seated user could not even turn their head. Movement gets its own requester set:
-    // the locomotion modules read both, the look and turn paths read only the desktop one, so a seat stops
-    // you walking away and nothing else. -xlinka
     private readonly object _movementLock = new();
     private readonly HashSet<object> _movementRequests = new();
 
@@ -124,8 +99,6 @@ public class UserInputState : Component
         }
     }
 
-    // Whoever is holding movement down, so a module can negotiate with it rather than just giving up -
-    // blink stands a seated user up and then hops. Null when nothing is holding.
     public object? MovementSuppressedBy
     {
         get
@@ -139,8 +112,6 @@ public class UserInputState : Component
         }
     }
 
-    // Whether a requester of this kind is among the holders, whoever came first. A seat parks the
-    // character, and anything resuming it has to know the chair still has the user.
     public bool IsMovementSuppressedBy<T>() where T : Component
     {
         lock (_movementLock)
@@ -168,10 +139,12 @@ public class UserInputState : Component
         }
     }
 
-    // The view's own hold: the camera stays where it is and look input turns nothing, but the body still
-    // walks. Raised by whatever points with the loose cursor (the context menu, the chat box), in every
-    // desktop view, since moving the view would move the aim under the cursor; taking the whole desktop
-    // channel for that stopped the walk with it. -xlinka
+    public void CopyMovementHolders(List<object> into)
+    {
+        lock (_movementLock)
+            into.AddRange(_movementRequests);
+    }
+
     private readonly object _viewLock = new();
     private readonly HashSet<object> _viewRequests = new();
 
@@ -198,9 +171,36 @@ public class UserInputState : Component
         }
     }
 
-    // Same multi-requester shape as the suppression set: raised by a hand tool while it is carrying something
-    // on its laser, where the wheel pushes that object nearer or further. The third-person orbit reads it and
-    // leaves the wheel alone, so reeling a held object in doesn't zoom the camera on the same notch. -xlinka
+    // the body keeps its heading and the view still looks round, pose mode holds a posed body where it was put -xlinka
+    private readonly object _turnLock = new();
+    private readonly HashSet<object> _turnRequests = new();
+
+    public bool TurnHeld
+    {
+        get
+        {
+            lock (_turnLock)
+                return _turnRequests.Count > 0;
+        }
+    }
+
+    public void SetTurnHeld(object requester, bool value)
+    {
+        if (requester == null)
+            return;
+
+        lock (_turnLock)
+        {
+            if (value)
+                _turnRequests.Add(requester);
+            else
+                _turnRequests.Remove(requester);
+        }
+    }
+
+    // multi-requester like the suppression set. a hand tool raises it while carrying on its laser, the wheel pushes
+    // the load
+    // the third-person orbit leaves the wheel alone while it's up so reeling a load in doesn't also zoom -xlinka
     private readonly object _wheelCaptureLock = new();
     private readonly HashSet<object> _wheelCaptureRequests = new();
 
@@ -227,9 +227,9 @@ public class UserInputState : Component
         }
     }
 
-    // The VR twin of the wheel capture: the stick click is the scale modifier while a hand carries on
-    // its laser, and jump sits on the same click. Raised by the carrying hand tool in VR only; the
-    // jump reader returns rest while it is up so starting a scale does not hop the user. -xlinka
+    // VR version of the wheel capture, stick click is the scale modifier during a laser carry and jump is on the same
+    // click
+    // raised by the carrying hand tool in VR only, jump reads rest while its up so starting a scale doesnt hop the user -xlinka
     private readonly object _stickPressCaptureLock = new();
     private readonly HashSet<object> _stickPressCaptureRequests = new();
 
@@ -256,20 +256,15 @@ public class UserInputState : Component
         }
     }
 
-    // The primary trigger belongs to whoever holds this, not to the lasers. Body calibration confirms on a
-    // pull of both triggers while the beams point sideways at whatever is beside the user; the hand tools
-    // read it and press nothing in the world, except through a context menu the hand has open. -xlinka
+    // capture holder owns the primary trigger, not the lasers. body calibration confirms on both triggers with beams
+    // sideways, so hand tools press nothing in the world, except through a context menu open on that hand -xlinka
     private readonly object _triggerCaptureLock = new();
     private readonly HashSet<object> _triggerCaptureRequests = new();
+    // every hand reads this every frame, the set only changes when something grabs or lets go of the trigger, so the
+    // count is kept under the lock and read without it
+    private volatile int _triggerCaptureCount;
 
-    public bool TriggerCaptured
-    {
-        get
-        {
-            lock (_triggerCaptureLock)
-                return _triggerCaptureRequests.Count > 0;
-        }
-    }
+    public bool TriggerCaptured => _triggerCaptureCount > 0;
 
     public void SetTriggerCaptured(object requester, bool value)
     {
@@ -282,6 +277,7 @@ public class UserInputState : Component
                 _triggerCaptureRequests.Add(requester);
             else
                 _triggerCaptureRequests.Remove(requester);
+            _triggerCaptureCount = _triggerCaptureRequests.Count;
         }
     }
 
@@ -293,12 +289,17 @@ public class UserInputState : Component
             _viewRequests.Clear();
         lock (_movementLock)
             _movementRequests.Clear();
+        lock (_turnLock)
+            _turnRequests.Clear();
         lock (_wheelCaptureLock)
             _wheelCaptureRequests.Clear();
         lock (_stickPressCaptureLock)
             _stickPressCaptureRequests.Clear();
         lock (_triggerCaptureLock)
+        {
             _triggerCaptureRequests.Clear();
+            _triggerCaptureCount = 0;
+        }
 
         MouseCaptureRequested = false;
         FreeCamActive = false;
@@ -308,7 +309,7 @@ public class UserInputState : Component
         base.OnDestroy();
     }
 
-    // Convenience accessors for code that doesn't hold a Slot
+    // for code that has no Slot
 
     public static UserInputState ForFocusedLocalUser
     {

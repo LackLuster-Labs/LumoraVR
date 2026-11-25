@@ -5,9 +5,6 @@ using Lumora.Core.Media;
 
 namespace Lumora.Core.Components.Media;
 
-// The four transport states as bools, so a panel can swap a play icon for a pause icon, grey a stop
-// button or show a "finished" plate without any of it being authored as state. Paused and Stopped are
-// the two halves of "not playing": one keeps its position, the other is back at the start. -xlinka
 [ComponentCategory("Media")]
 public sealed class PlaybackStateDriver : Component
 {

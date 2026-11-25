@@ -11,35 +11,25 @@ using Lumora.Core.Components.Network;
 using Lumora.Core.Components.Utility;
 using Lumora.Core.Math;
 using Lumora.Simulation.Particles.Emitters;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// A door somebody opened for the room. Where the orb is a thing you hand to one person, a portal
-// stands on the floor and anybody who walks through it goes where it points, then it closes itself.
-//
-// It closes itself because the alternative is a room full of other people's doors. The deadline is
-// replicated so everyone counts down to the same instant, and only the authority does the destroying;
-// every peer just draws the number.
-//
-// The walk-through test is per peer and runs against the LOCAL user only. A portal that could send
-// somebody else somewhere would be a shove, not a door, and Open() is local for exactly that reason.
-// Same split as the orb: the replicated half is the anchor and the link fields, the drawn half is
-// local per peer. The face is one quad on PortalMaterial (picture, crystal rim, glow, sparks in the
-// shader) with a spark spray from the particle system floating in front of it. -xlinka
+// Authority alone destroys on the synced deadline. Crossing tests apply only to the local user.
 [ComponentCategory("World")]
 public sealed class WorldPortal : WorldLink
 {
-    // Seconds the door stays open.
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> Lifetime;
 
-    // Session seconds, not world seconds. World.Time starts at zero when each peer opens the world,
-    // so a replicated absolute deadline on that clock means a different real moment on every machine
-    // and a late joiner reads it as long past. The session clock is the one every peer agrees on. -xlinka
+    // session seconds not world seconds. World.Time starts at zero per peer so a replicated deadline on it differs
+    // per
+    // machine and a late joiner reads it as long gone, fucking useless for this. session clock is shared across peers -xlinka
     public readonly Sync<double> ExpiresAt;
 
     public readonly Sync<string> DroppedBy;
 
-    // The ellipse: a touch narrower than tall, like a doorway, standing on the floor point.
+    // ellipse, narrower than tall like a doorway, standing on the floor point
     public const float FaceWidth = 1.9f;
     public const float FaceHeight = 2.5f;
     public const float FaceCentreHeight = 1.35f;
@@ -82,7 +72,7 @@ public sealed class WorldPortal : WorldLink
         DroppedBy = new Sync<string>(this, string.Empty);
     }
 
-    // Seconds left before the door closes, floored at zero.
+    // seconds left, floored at zero
     public float SecondsLeft
     {
         get
@@ -125,9 +115,9 @@ public sealed class WorldPortal : WorldLink
 
         var font = EnsureFont(_visual);
 
-        // The face: one upright quad, the ellipse and everything on it drawn by the shader. Single
-        // sided geometry on purpose: the shader draws both faces itself, and a second coplanar set of
-        // triangles fought the first for depth and stippled the rim.
+        // face is one upright quad, the shader draws the ellipse and everything on it
+        // single sided on purpose, the shader does both faces and a second coplanar set of tris z-fights the first
+        // and stipples the rim like shit
         var face = _visual.FindChild(FaceSlotName, recursive: false) ?? _visual.AddSlot(FaceSlotName);
         face.LocalPosition.Value = new float3(0f, FaceCentreHeight, 0f);
         var quad = face.GetComponent<QuadMesh>() ?? face.AttachComponent<QuadMesh>();
@@ -135,9 +125,7 @@ public sealed class WorldPortal : WorldLink
         quad.DualSided.Value = false;
         _face = face.GetComponent<PortalMaterial>() ?? face.AttachComponent<PortalMaterial>();
         _face.QuadAspect.Value = FaceWidth / FaceHeight;
-        // The procedural quad's V runs bottom to top while decoded pictures are stored top down, so the
-        // picture goes in flipped or the sky ends up on the floor.
-        // No flip needed any more: the procedural quad's V is top-origin now, same as the decoded rows.
+        // the procedural quads V is top-origin same as the decoded rows, so no flip
         _face.FlipPicture.Value = false;
         _face.Seed.Value = (ReferenceID.GetHashCode() & 0xffff) * 0.01f;
         var faceRenderer = face.GetComponent<MeshRenderer>() ?? face.AttachComponent<MeshRenderer>();
@@ -146,8 +134,6 @@ public sealed class WorldPortal : WorldLink
 
         BuildSparks(_visual);
 
-        // The labels turn to face whoever is looking, so they read from any side and are never seen
-        // from behind. A mirrored label with the sky showing through its glyphs was the alternative.
         var labels = _visual.FindChild(LabelsSlotName, recursive: false) ?? _visual.AddSlot(LabelsSlotName);
         labels.LocalPosition.Value = new float3(0f, FaceCentreHeight + FaceHeight * 0.5f + 0.36f, 0f);
         labels.GetOrAttachComponent<FaceLocalUser>();
@@ -162,9 +148,6 @@ public sealed class WorldPortal : WorldLink
         ApplyStatus();
     }
 
-    // Where the drawn rim sits, in the face's own plane: the shader insets the ellipse from the quad
-    // to leave room for the glow, and the rim band is the outer part of that ellipse. Both particle
-    // systems emit from this ellipse's shell so they hug the crystal rather than the quad.
     private float2 RimHalfSize()
     {
         float glow = _face != null && !_face.IsDestroyed ? _face.GlowWidth.Value : 0.14f;
@@ -174,11 +157,6 @@ public sealed class WorldPortal : WorldLink
         return new float2(FaceWidth * 0.5f / fit * band, FaceHeight * 0.5f / fit * band);
     }
 
-    // Slow additive sparks born on the rim and drifting a little way out from it, in the face's own
-    // plane. The emitter is a shell ellipse in the slot's XY, which is the plane the face lies in, so
-    // nothing here flies out of the door. Untextured on purpose: additive dots tinted by the mode
-    // colour are the effect, the same choice the system's own default makes. A trail-based crackle
-    // was tried on top and pulled: at this size the arcs read as stray lines, not electricity. -xlinka
     private void BuildSparks(Slot visual)
     {
         var sparks = visual.FindChild(SparksSlotName, recursive: false) ?? visual.AddSlot(SparksSlotName);
@@ -195,6 +173,8 @@ public sealed class WorldPortal : WorldLink
         _sparks.Gravity.Value = -0.03f;
         _sparks.EmissionStrength.Value = 2.5f;
         _sparks.RenderQueue.Value = 3011;
+        // the rim sparks belong to the portal frame and move with it
+        _sparks.Space.Value = Lumora.Simulation.Particles.ParticleSpace.System;
 
         var rim = RimHalfSize();
         var emitter = sparks.GetComponent<CircleEmitter>() ?? sparks.AttachComponent<CircleEmitter>();
@@ -208,8 +188,8 @@ public sealed class WorldPortal : WorldLink
         emitter.RandomDirectionWeight.Value = 0.6f;
     }
 
-    // Text with no font renders NOTHING, so the portal brings its own. On the local visual root, so
-    // it is never saved and never sent.
+    // text with no font renders NOTHING, brilliant, so the portal carries its own. on the local visual root so its
+    // never saved or sent
     private static FontProvider EnsureFont(Slot visual)
     {
         var fontSlot = visual.FindChild(FontSlotName, recursive: false) ?? visual.AddSlot(FontSlotName);
@@ -283,8 +263,7 @@ public sealed class WorldPortal : WorldLink
         float flat = MathF.Sqrt(dx * dx + dz * dz);
         float vertical = MathF.Abs(them.y - here.y);
 
-        // Step back out and the door re-arms. Without the wider band it would fire again the moment a
-        // rounding wobble put you back over the line.
+        // re-arms once you step back past RearmDistance. the wider band stops rounding wobble refiring it right on the line
         if (_inside && flat > RearmDistance)
             _inside = false;
 
@@ -298,7 +277,7 @@ public sealed class WorldPortal : WorldLink
         Open();
     }
 
-    // The authority owns the door's life. Every peer sees the slot go when it does.
+    // authority only, every peer sees the slot go when it's destroyed
     private void CheckExpiry()
     {
         if (World?.IsAuthority != true || ExpiresAt.Value <= 0d)
@@ -308,9 +287,8 @@ public sealed class WorldPortal : WorldLink
         Slot?.Destroy();
     }
 
-    // The mode can land after the face was built (a portal is attached first and filled a moment
-    // later, and on a guest the field arrives over the wire), so the colour is re-asked rather than
-    // set once. Equality-gated: a material write is a hook round trip.
+    // the mode can land after the face is built, on a guest over the wire, so reapply
+    // equality gated since a material write is a hook round trip
     private void ApplyRimColor()
     {
         var wanted = ModeColor();
@@ -326,8 +304,8 @@ public sealed class WorldPortal : WorldLink
         }
     }
 
-    // Name on top, then "3 / 16 users · Builder". The count line is only rewritten when it changes:
-    // every TextRenderer write re-shapes the line into fresh geometry.
+    // name on top, then "3 / 16 users · Builder". only rewrite the count line when it changes, every TextRenderer
+    // write rebuilds the geometry
     private void ApplyLabels()
     {
         string name = DisplayName.Value ?? string.Empty;
@@ -354,37 +332,42 @@ public sealed class WorldPortal : WorldLink
             return DescribeState() + " · " + mode;
         int users = ActiveUsers.Value;
         int max = MaxUsers.Value;
-        string count = max > 0 ? users + " / " + max + " users" : (users == 1 ? "1 user" : users + " users");
+        string count = (max > 0 ? WorldLinkLocale.UsersOf(users, max) : WorldLinkLocale.Users(users)).Resolve();
         return count + " · " + mode;
     }
 
-    // "closes in 41 s · dropped by name", once a second.
+    // "closes in 41 s · dropped by name", once a second
     private void ApplyStatus()
     {
         if (_statusText == null || _statusText.IsDestroyed)
             return;
 
         int seconds = (int)MathF.Ceiling(SecondsLeft);
-        string status = "closes in " + seconds + " s";
-        if (!string.IsNullOrEmpty(DroppedBy.Value))
-            status += " · dropped by " + DroppedBy.Value;
+        string status = (string.IsNullOrEmpty(DroppedBy.Value)
+            ? WorldLinkLocale.ClosesIn(seconds)
+            : WorldLinkLocale.ClosesInDropped(seconds, DroppedBy.Value)).Resolve();
         if (string.Equals(_appliedStatus, status, StringComparison.Ordinal))
             return;
         _appliedStatus = status;
         _statusText.Text.Value = status;
     }
 
-    // The picture goes on the face the moment its URL turns up, which for a session link is a few
-    // frames after the spawn (the bytes go through the local asset store off-thread first). Same
-    // provider settings the world browser's cards use: no mip chain for a 256x144 picture, and the
-    // texture cap has nothing to do with it. -xlinka
     private void ApplyThumbnail()
     {
         if (_face == null || _face.IsDestroyed || _visual == null || _visual.IsDestroyed)
             return;
 
         var url = ThumbnailUrl.Value;
-        if (url == null || ReferenceEquals(url, _appliedThumbnail))
+        if (url == null)
+        {
+            _appliedThumbnail = null;
+            _face.Picture.Target = null;
+            if (_picture != null && !_picture.IsDestroyed)
+                _picture.URL.Value = null!;
+            return;
+        }
+        if (Equals(url, _appliedThumbnail) && _picture != null && !_picture.IsDestroyed
+            && ReferenceEquals(_face.Picture.Target, _picture))
             return;
 
         _appliedThumbnail = url;
@@ -398,17 +381,17 @@ public sealed class WorldPortal : WorldLink
 
     // DROP
 
-    // Stand a door in front of the dropper pointing at the same place the source link does.
+    // door in front of the dropper, same destination as the source link
     public static bool Drop(World into, WorldLink source, User dropper, out string? reason)
     {
         if (source == null || source.IsDestroyed)
         {
-            reason = "nothing to link to";
+            reason = WorldLinkLocale.NothingToLink.Resolve();
             return false;
         }
         if (source.Kind.Value == WorldLinkKind.Session && source.JoinUrl.Value == null)
         {
-            reason = "no join address yet";
+            reason = WorldLinkLocale.NoAddressYet.Resolve();
             return false;
         }
 
@@ -431,8 +414,6 @@ public sealed class WorldPortal : WorldLink
         }, out reason);
     }
 
-    // A door for a world open on this machine. The share gate answers first: a private session has no
-    // door to stand anywhere.
     public static bool DropForWorld(World into, World target, User dropper, out string? reason)
     {
         if (!CanShareSession(target, out reason))
@@ -445,10 +426,8 @@ public sealed class WorldPortal : WorldLink
         }, out reason);
     }
 
-    // The gates and the pose are worked out now; the door itself is made inside the target world's own
-    // update. A dash button fires from the userspace world's update, and writing straight into a
-    // session world from there races that world's sync thread, which holds the world's lock while it
-    // builds each delta. True means it is queued, not that it stands yet. -xlinka
+    // made inside the target worlds update, writing from the userspace update races that worlds sync thread ffs
+    // true means queued not that it stands yet -xlinka
     private static bool Place(World into, User dropper, Action<WorldPortal> fill, out string? reason)
     {
         if (!CanSpawnIn(into, out reason))
@@ -457,14 +436,13 @@ public sealed class WorldPortal : WorldLink
         var root = into.RootSlot;
         if (root == null || root.IsDestroyed)
         {
-            reason = "no world";
+            reason = WorldLinkLocale.NoWorld.Resolve();
             return false;
         }
 
         var userRoot = dropper?.Root;
         float3 eye = userRoot?.HeadSlot != null ? userRoot.HeadPosition : new float3(0f, 1.6f, 0f);
-        // The view direction is the head's MINUS Z, flattened so a glance at the floor does not put the
-        // door in it.
+        // view direction is the heads MINUS Z, flattened so looking down doesnt put the door in the floor
         float3 ahead = float3.Backward;
         if (userRoot != null)
         {
@@ -476,14 +454,12 @@ public sealed class WorldPortal : WorldLink
 
         float3 point = eye + ahead * 1.8f;
         float floorY = userRoot?.Slot != null ? userRoot.Slot.GlobalPosition.y : point.y - 1.6f;
-        // Drop it onto whatever is under that spot. Started above the point so a door meant for the top
-        // of a step does not sink into the step.
+        // raycast down onto whatever's under the spot, from above the point so a door on top of a step doesn't sink into it
         if (into.Physics.Raycast(point + float3.Up * 1.5f, float3.Down, 4f, out var hit))
             floorY = hit.Point.y;
 
         var floorPoint = new float3(point.x, floorY, point.z);
-        // The face points back at whoever dropped it, so they are looking through it rather than at
-        // its edge. Built by hand: floatQ.LookRotation returns the inverse rotation in this engine.
+        // face points back at the dropper not edge-on. done by hand because floatQ.LookRotation returns the fucking inverse
         bool hasFacing = UserFacing.TryLookRotation(floorPoint, eye, float3.Up, yawOnly: true, out var facing);
         string droppedBy = dropper?.UserName.Value ?? string.Empty;
 
@@ -493,13 +469,12 @@ public sealed class WorldPortal : WorldLink
                 return;
             using var own = into.EnterSpawnAllocation();
             var slot = root.AddSlot("World Portal");
-            // A door with a minute to live has no business in a world save.
+            // non-persistent, a door that lives a minute doesn't belong in a world save
             slot.Persistent.Value = false;
             slot.GlobalPosition = floorPoint;
             if (hasFacing)
                 slot.GlobalRotation = facing;
 
-            // The dropper's favourite portal when they have one, sent where this door was going.
             FavouriteSpawn.Fill<WorldPortal>(slot, FavouriteKind.Portal, favourite =>
             {
                 if (slot.IsDestroyed)

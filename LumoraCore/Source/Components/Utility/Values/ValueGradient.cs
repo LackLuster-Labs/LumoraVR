@@ -8,61 +8,9 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components.Utility;
 
-public sealed class GradientStop<T> : SyncElement
-{
-    public override SyncMemberType MemberType => SyncMemberType.Object;
-
-    [Range(0f, 1f, "0.00")]
-    public readonly Sync<float> Position = new();
-
-    public readonly Sync<T> Value = new();
-
-    public override void Initialize(World world, IWorldElement? parent)
-    {
-        base.Initialize(world, parent);
-        SyncMemberDiscovery.DiscoverAndInitializeSyncMembers(this, world, this);
-    }
-
-    protected override void InternalEncodeFull(BinaryWriter writer, BinaryMessageBatch outboundMessage) { }
-    protected override void InternalDecodeFull(BinaryReader reader, BinaryMessageBatch inboundMessage) { }
-    protected override void InternalEncodeDelta(BinaryWriter writer, BinaryMessageBatch outboundMessage) { }
-    protected override void InternalDecodeDelta(BinaryReader reader, BinaryMessageBatch inboundMessage) { }
-    protected override void InternalClearDirty() { }
-
-    public override DataTreeNode Save(SaveControl control)
-    {
-        var dictionary = new DataTreeDictionary();
-        dictionary.Add("Position", Position.Save(control));
-        dictionary.Add("Value", Value.Save(control));
-        return dictionary;
-    }
-
-    public override void Load(DataTreeNode node, LoadControl control)
-    {
-        if (node is not DataTreeDictionary dictionary)
-            return;
-        if (dictionary.TryGetNode("Position") is { } positionNode)
-            Position.Load(positionNode, control);
-        if (dictionary.TryGetNode("Value") is { } valueNode)
-            Value.Load(valueNode, control);
-    }
-
-    public override object? GetValueAsObject() => Value.Value;
-}
-
-// Drives a field from a keyed gradient sampled by a 0..1 progress value.
-//
-// Sorting happens at sample time rather than by keeping the list ordered. The stop list is a
-// replicated collection anyone can edit, so an authored order would have to be re-imposed on every
-// peer after every insert, and a stop dragged past its neighbour would reorder the datamodel under
-// whoever else was editing it. Reading in sorted order costs a scan of a handful of stops. -xlinka
-//
-// LumoraMath's ColorGradient and FloatCurve are deliberately not used here: their keys are plain
-// arrays, not sync members, so a gradient built on them could not be edited in the inspector or
-// replicated stop by stop.
-//
-// Samples when something it reads changed: the progress, a stop, or somebody writing over the field it
-// drives.
+// sorted at sample time, keeping the replicated stops ordered reorders the datamodel under concurrent editors, right
+// mess
+// no ColorGradient or FloatCurve, plain array keys, no sync members, no inspector edits or per-stop replication
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 [ComponentGenericTypes(
@@ -71,11 +19,11 @@ public sealed class GradientStop<T> : SyncElement
     typeof(color), typeof(colorHDR))]
 public class ValueGradient<T> : Component
 {
-    // Point a drive or a mapper at this.
+    // point a drive or a mapper at this
     [Range(0f, 1f, "0.00")]
     public readonly Sync<float> Progress;
 
-    // Off snaps to the stop at or before the progress.
+    // off snaps to the stop at or before Progress
     public readonly Sync<bool> Interpolate;
 
     public readonly SyncList<GradientStop<T>> Stops;
@@ -102,7 +50,7 @@ public class ValueGradient<T> : Component
         return stop;
     }
 
-    // Returns the type default when there are no stops.
+    // type default when there are no stops
     public T Sample(float progress)
     {
         GradientStop<T>? before = null;
@@ -134,8 +82,7 @@ public class ValueGradient<T> : Component
             return before.Value.Value;
 
         float span = after.Position.Value - before.Position.Value;
-        // Two stops keyed at the same position have no span to interpolate across; take the earlier one
-        // rather than dividing by zero.
+        // two stops at the same position have no span, take the earlier one instead of dividing by zero
         if (span <= 0f)
             return before.Value.Value;
         return blend(before.Value.Value, after.Value.Value, (progress - before.Position.Value) / span);

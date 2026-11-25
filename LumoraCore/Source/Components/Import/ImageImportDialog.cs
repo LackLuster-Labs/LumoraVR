@@ -6,28 +6,27 @@ using System.IO;
 using System.Threading.Tasks;
 using Helio.UI;
 using Lumora.Core.Assets;
+using Lumora.Core.Components.Meshes;
+using Lumora.Core.Localization;
 using Lumora.Core.Logging;
 using Lumora.Core.Math;
+using Lumora.Core.Physics;
 
 namespace Lumora.Core.Components.Import;
 
-// Confirmation dialog for image imports. Only exposes options the image pipeline
-// actually supports today: a flat-quad import, an equirectangular panorama turned
-// into the world's sky, or a raw-file passthrough. Stereo layouts, LUT, screenshot
-// metadata, etc. are not implemented and intentionally not shown - add buttons here
-// when those land. - xlinka
 [ComponentCategory("Assets/Import")]
 public sealed class ImageImportDialog : ImportDialog
 {
-    protected override string TitleText => "Image Import";
+    protected override LocaleText TitleText => ImportLocale.ImageTitle;
 
     protected override void OpenRoot(UIBuilder ui)
     {
-        var body = SetupSection(ui, "How should this image be imported?", backButton: false);
+        var body = SetupSection(ui, ImportLocale.ImageQuestion, backButton: false);
         SetupGrid(body);
-        GridButton(body, "Regular", RunImport, primary: true);
-        GridButton(body, "As Skybox", AsSkybox);
-        GridButton(body, "As Raw File", AsRawFile, BackColor);
+        GridButton(body, ImportLocale.Regular, RunImport, primary: true);
+        GridButton(body, ImportLocale.ImageSkybox, AsSkybox);
+        GridButton(body, ImportLocale.ImageCubemap, AsCubemap);
+        GridButton(body, ImportLocale.AsRaw, AsRawFile, BackColor);
     }
 
     public void RunImport()
@@ -67,11 +66,6 @@ public sealed class ImageImportDialog : ImportDialog
         Slot.Destroy();
     }
 
-    // Treat the image as an equirectangular panorama and make it the world's sky.
-    //
-    // Only the first file is used. A world has one sky, and importing four panoramas at once would
-    // either build four skyboxes that fight over it or silently drop three - neither is what anyone
-    // dropping a folder of them meant, so take the first and say so in the log. - xlinka
     public void AsSkybox()
     {
         if (!CanInteract || RefuseSpawn()) return;
@@ -85,24 +79,75 @@ public sealed class ImageImportDialog : ImportDialog
         var slot = target.AddSpawnSlot(target.RootSlot, Path.GetFileNameWithoutExtension(file) ?? "Skybox");
 
         var cubemap = slot.AttachComponent<StaticCubemap>();
+        cubemap.Layout.Value = CubemapLayout.Auto;
         var skybox = slot.AttachComponent<Skybox>();
         skybox.Cubemap.Target = cubemap;
-        // Outbid whatever sky the world already has: someone who just dropped a panorama in wants to
-        // see it, not to find out they also have to go turn the old one off.
         skybox.MakeActive();
 
-        AssignPanorama(cubemap, file);
+        AssignPicture(cubemap, file);
         Slot.Destroy();
     }
 
-    // The copy into local storage is I/O, so it cannot happen on the world thread; the URL write has
-    // to go back onto it. Everything after that is the ordinary asset path - the cubemap gathers,
-    // projects and uploads itself, and the sky hook picks it up when it reports loaded.
-    //
-    // The cubemap owns the task, so it needs no destroyed check of its own: if someone deletes the
-    // skybox while the file is still copying, the hop back to the world cancels the task instead of
-    // resuming into it. This dialog is NOT the owner - it destroys itself on the next line. -xlinka
-    private static void AssignPanorama(StaticCubemap cubemap, string file)
+    // a ball carrying the cubemap. held to a cubemap field it hands the cubemap over and shows the picture as a
+    // window into it that turns with the ball -xlinka
+    public void AsCubemap()
+    {
+        if (!CanInteract || RefuseSpawn()) return;
+
+        int rowSize = (int)MathF.Max(1f, MathF.Ceiling(MathF.Sqrt(Paths.Count)));
+        int index = 0;
+        var basePos = Slot.GlobalPosition;
+        var baseRot = Slot.GlobalRotation;
+        var target = ResolveTargetWorld();
+
+        foreach (var file in Paths)
+        {
+            var s = target.AddSpawnSlot(target.RootSlot, Path.GetFileNameWithoutExtension(file) ?? "Cubemap");
+            var offset = UniversalImporter.GridOffset(ref index, rowSize) * BallSpacing;
+            s.GlobalPosition = basePos + baseRot * offset;
+            s.GlobalRotation = baseRot;
+            s.GlobalScale = float3.One;
+            AssignPicture(BuildBall(s), file);
+        }
+
+        Slot.Destroy();
+    }
+
+    private const float BallRadius = 0.1f;
+    private const float BallSpacing = 0.3f;
+
+    private static StaticCubemap BuildBall(Slot slot)
+    {
+        var cubemap = slot.AttachComponent<StaticCubemap>();
+        cubemap.Layout.Value = CubemapLayout.Auto;
+
+        var mesh = slot.AttachComponent<SphereMesh>();
+        mesh.Radius.Value = BallRadius;
+        mesh.Segments.Value = 48;
+        mesh.Rings.Value = 24;
+
+        var collider = slot.AttachComponent<SphereCollider>();
+        collider.Radius.Value = BallRadius;
+        collider.Type.Value = ColliderType.Trigger;
+
+        // seen from outside, so the inner faces are the culled ones
+        var material = slot.AttachComponent<Projection360Material>();
+        material.Cubemap.Target = cubemap;
+        material.Projection.Value = Projection360Mode.View;
+        material.Culling.Value = Culling.Back;
+        material.BlendMode.Value = BlendMode.Opaque;
+
+        var renderer = slot.AttachComponent<MeshRenderer>();
+        renderer.Mesh.Target = mesh;
+        renderer.Material.Target = material;
+
+        slot.AttachComponent<Grabbable>();
+        return cubemap;
+    }
+
+    // the cubemap owns the task not this dialog, a deleted skybox cancels at the hop back so no destroyed check
+    // -xlinka
+    private static void AssignPicture(StaticCubemap cubemap, string file)
     {
         cubemap.StartTask(async () =>
         {

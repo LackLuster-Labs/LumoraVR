@@ -5,16 +5,11 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Variables;
 
-// A named value that holds inside a region of space. Drivers ask by name and by point (ZoneValueDriver),
-// never by reference, so a room can carry its own value without anything pointing at it.
-//
-// Registered under its name for as long as it exists; switched off or on an inactive slot it is still in
-// the list but answers nothing, which keeps the list stable while a toggle flicks it. -xlinka
 public abstract class ValueZone<T> : Component, IValueZone<T>
 {
     public readonly Sync<string> ZoneName;
 
-    // Higher wins when zones overlap.
+    // higher wins when zones overlap
     public readonly Sync<int> Priority;
 
     private string? _registered;
@@ -83,7 +78,7 @@ public abstract class ValueZone<T> : Component, IValueZone<T>
 
     protected abstract bool SampleLocal(in float3 localPoint, out T value, out float weight);
 
-    // Depth over blend distance, clamped. No blend distance means full weight the moment the point is in.
+    // depth / blend, clamped. no blend distance = full weight as soon as the point is inside
     protected static float Weight(float depth, float blend)
     {
         if (!(blend > 0f))

@@ -7,34 +7,31 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Variables;
 
-// How a driver folds every zone it stands in into one value.
 public enum ZoneValueMode
 {
-    // The zone with the highest priority wins; a deeper one breaks a tie.
+    // highest priority wins, deeper one breaks a tie
     HighestPriority,
-    // Each zone weighted by how deep inside it the point is, faded toward the default near the edges.
+    // each zone weighted by depth inside it, fading to the default near the edges
     WeightedAverage,
-    // Lowest priority first, each one blended over the last by its weight.
+    // lowest priority first, each blended over the last by its weight
     PrioritySortedBlend,
-    // Every zone's value, scaled by its weight, added to the default.
+    // each zone's value times its weight, added to the default
     Additive,
 }
 
-// What a zone's blend distance is measured in.
 public enum ZoneBlendMode
 {
-    // A fraction of the zone's own size.
+    // fraction of the zone's own size
     Ratio,
-    // Metres in the zone's space.
+    // metres in the zone's space
     Absolute,
 }
 
-// What a gradient zone's start and end distances are measured in.
 public enum ZoneDistanceMode
 {
-    // A fraction of the radius.
+    // fraction of the radius
     Normalized,
-    // Metres in the zone's space.
+    // metres in the zone's space
     Absolute,
 }
 
@@ -47,13 +44,11 @@ public interface IValueZone
 
 public interface IValueZone<T> : IValueZone
 {
-    // False when the point is outside, or the zone is switched off. Weight runs 0 at the edge to 1 once the
-    // point is a blend distance inside.
+    // false when outside or the zone is off. weight is 0 at the edge, 1 once a blend distance inside
     bool TrySample(in float3 globalPoint, out T value, out float weight);
 }
 
-// Named zones, per world. One list per name, kept and mutated in place, so a driver holds on to the list for
-// its name and a zone coming or going costs nothing on the sampling side. -xlinka
+// Mutate per-name lists in place; drivers retain those lists while zones enter and leave.
 public static class ValueZoneRegistry
 {
     private sealed class Table
@@ -71,7 +66,7 @@ public static class ValueZoneRegistry
         return list;
     }
 
-    // The zones under a name, without keeping a list for a name nothing has registered.
+    // null for a name nothing registered, doesn't create a list
     public static List<IValueZone>? Find(World world, string name)
         => Tables.TryGetValue(world, out var table) && table.ByName.TryGetValue(name, out var list) ? list : null;
 
@@ -88,7 +83,7 @@ public static class ValueZoneRegistry
             list.Remove(zone);
     }
 
-    // The name a zone or driver goes by, or null when it has none worth registering.
+    // null when the name isn't worth registering
     public static string? Filter(string? name)
     {
         if (string.IsNullOrWhiteSpace(name))

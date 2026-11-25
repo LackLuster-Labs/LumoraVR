@@ -5,9 +5,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Slerp, not a component blend: blending quaternion components takes the chord through the sphere
-// rather than the arc across it, so the rotation speeds up in the middle of the sweep and the result
-// is not unit length. -xlinka
+// slerp not a component blend, lerping quaternion components cuts the chord through the sphere, speeds up mid-sweep
+// and isnt even unit length -xlinka
 [ComponentCategory("Utility/Mapping")]
 [DefaultUpdateOrder(-50)]
 public class RotationRangeMap : RangeMapBase

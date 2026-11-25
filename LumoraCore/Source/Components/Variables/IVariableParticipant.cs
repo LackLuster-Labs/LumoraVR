@@ -3,36 +3,30 @@
 
 namespace Lumora.Core.Components.Variables;
 
-// A component that takes part in a named variable: a declaration that holds the value, a field
-// binding that borrows one, or a driver that only consumes it.
+// declaration holds the value, field binding borrows one, driver only consumes it
 public interface IVariableParticipant : IWorldElement
 {
-    // "Scope/Name" or just "Name".
+    // "Scope/Name" or just "Name"
     string? VariablePath { get; }
 
-    // Force the scope to be resolved again on the next changes pass. Called when the hierarchy above
-    // moved, a scope was renamed, or a scope went away.
+    // re-resolve the scope next changes pass. called when the hierarchy above moved or a scope was renamed or removed
     void MarkScopeDirty();
 
-    // Re-resolve scope and registration right now. Returns true when the registration actually moved.
     bool RefreshBinding();
 }
 
-// The typed half. A participant is either READABLE (it supplies the variable's value and takes
-// writes back) or WRITE-ONLY (a driver: it never supplies a value, it only receives one).
+// readable participants supply the value and take writes back, write-only ones like drivers only receive it
 public interface IVariableParticipant<T> : IVariableParticipant
 {
-    // Write-only participants are excluded from the readable count, so a variable with nothing but
-    // drivers on it counts as absent and every driver falls back to its default.
+    // write-only ones don't count as readable, a variable with only drivers is absent and every driver falls back to its default
     bool IsWriteOnly { get; }
 
-    // On binding to a scope that already has a value for this identity, true replaces that value
-    // with this participant's own instead of adopting it.
+    // true replaces the scope's existing value for this identity on bind, false adopts it
     bool OverridesOnBind { get; }
 
-    // False for a field binding whose target is read-only or already driven.
+    // false for a field binding whose target is read-only or already driven
     bool AcceptsWrites { get; }
 
-    // The setter is how the manager broadcasts.
+    // the manager broadcasts through the setter
     T VariableValue { get; set; }
 }

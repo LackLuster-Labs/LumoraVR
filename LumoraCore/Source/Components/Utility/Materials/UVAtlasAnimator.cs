@@ -5,14 +5,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Plays a sprite sheet by driving a material's UV scale and offset from a grid cell.
-//
-// Scale and offset are the two fields every material provider already has, so a flipbook needs no
-// per-frame texture swap and no new asset plumbing: one texture, one material, the window moves.
-//
-// The frame is derived from the session clock when a rate is set, so every peer shows the same frame at
-// the same moment. Frame is only read when the rate is zero - the component deliberately does not write
-// its own frame number into a sync field every tick just to have it visible. -xlinka
 [ComponentCategory("Utility/Materials")]
 [DefaultUpdateOrder(-100)]
 public class UVAtlasAnimator : Component
@@ -21,17 +13,17 @@ public class UVAtlasAnimator : Component
 
     public readonly Sync<int> Rows;
 
-    // Zero uses the whole grid. Set it for a sheet whose last row is only part full.
+    // 0 = whole grid, set it when the last row is only part full
     public readonly Sync<int> FrameCount;
 
-    // Zero holds on Frame.
+    // 0 holds on Frame
     public readonly Sync<float> FramesPerSecond;
 
-    // The frame shown while the rate is zero. Wraps.
+    // shown while the rate is 0, wraps
     public readonly Sync<int> Frame;
 
-    // Sheets are almost always authored left to right from the TOP row, while V counts up from the
-    // bottom. Clear this for a sheet laid out the other way.
+    // sheets are almost always left to right from the TOP row while V counts up from the bottom. clear this for a
+    // bottom-up sheet
     public readonly Sync<bool> TopDownRows;
 
     public readonly FieldDrive<float2> Scale;
@@ -72,8 +64,7 @@ public class UVAtlasAnimator : Component
             if (rate == 0f)
                 return SelectionIndex.Wrap(Frame.Value, frames);
 
-            // The clock is wall-clock anchored, so the raw frame count is in the tens of billions and
-            // does not fit an int; wrap in long and only then narrow.
+            // wall-clock anchored, the raw frame count is in the tens of billions and overflows int. wrap in long, then narrow
             long raw = (long)System.Math.Floor(UtilityClock.Seconds(World) * rate);
             return (int)(((raw % frames) + frames) % frames);
         }
@@ -82,7 +73,7 @@ public class UVAtlasAnimator : Component
     public override void OnChanges()
     {
         base.OnChanges();
-        // A held sheet still has to land on its cell when the grid is edited, and it never runs below.
+        // a held sheet (0 fps) skips the update, so re-apply its cell when the grid is edited
         if (FramesPerSecond.Value == 0f)
             Apply(CurrentFrame);
     }

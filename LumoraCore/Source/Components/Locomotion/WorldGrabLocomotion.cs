@@ -6,12 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// Moves by taking hold of the air: close a hand with nothing in it and the world is held at that point, so moving
-// the hand moves the person the other way, through walls and up into the sky alike. No gravity while it is in
-// use. The other hand can take over the hold at any time; the stick still turns. Needs tracked hands, so it is
-// not offered on a desktop.
-//
-// Visual, when set, is shown at the held point while a hold lasts. -xlinka
 [ComponentCategory("Users/Locomotion")]
 public class WorldGrabLocomotion : LocomotionModule
 {
@@ -20,6 +14,7 @@ public class WorldGrabLocomotion : LocomotionModule
     public readonly SyncRef<Slot> Visual = new();
 
     private readonly HandHold _hold = new();
+    private readonly HandGrips _grips = new();
     private InputInterface? _input;
     private bool _leftWasHeld;
     private bool _rightWasHeld;
@@ -66,8 +61,8 @@ public class WorldGrabLocomotion : LocomotionModule
             return;
         }
 
-        bool left = HandHold.GripHeld(_input, Chirality.Left);
-        bool right = HandHold.GripHeld(_input, Chirality.Right);
+        bool left = _grips.Held(root, _input, Chirality.Left);
+        bool right = _grips.Held(root, _input, Chirality.Right);
         bool leftClosed = left && !_leftWasHeld;
         bool rightClosed = right && !_rightWasHeld;
         _leftWasHeld = left;
@@ -89,7 +84,7 @@ public class WorldGrabLocomotion : LocomotionModule
 
     private void TakeHold(UserRoot root, Chirality side)
     {
-        if (HandHold.HandSlot(root, side) is not { } hand || HandHold.HandBusy(root, side))
+        if (HandHold.HandSlot(root, side) is not { } hand)
             return;
         _hold.Begin(side, hand.GlobalPosition);
     }

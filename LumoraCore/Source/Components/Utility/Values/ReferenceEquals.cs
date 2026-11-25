@@ -12,10 +12,8 @@ public class ReferenceEquals<T> : Component where T : class, IWorldElement
 {
     public readonly SyncRef<SyncRef<T>> Source;
 
-    // Leave empty to test for "points at nothing".
     public readonly SyncRef<T> Reference;
 
-    // Drive true when they DIFFER instead.
     public readonly Sync<bool> Invert;
 
     public readonly FieldDrive<bool> Target;

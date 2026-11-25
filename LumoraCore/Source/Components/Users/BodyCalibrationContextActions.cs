@@ -6,8 +6,6 @@ using Lumora.Core.Components.UI;
 
 namespace Lumora.Core.Components;
 
-// Body tracker calibration on the default menu: "Calibrate Body" with a headset and a tracker on,
-// "Cancel Calibration" while one runs.
 [ComponentCategory("Users")]
 public class BodyCalibrationContextActions : ContextMenuItemSource
 {
@@ -26,17 +24,16 @@ public class BodyCalibrationContextActions : ContextMenuItemSource
         var world = World;
         bool cancels = TrackerCalibration.FindActive(world) != null;
 
-        // Cancel stays reachable when the last tracker or the headset drops out mid-calibration, or the
-        // user is left frozen in the pose.
+        // Cancel stays reachable if the headset or last tracker drops out mid-calibration, or the user is stuck
+        // frozen in the pose
         if (!cancels && !TrackerCalibration.TrackersReady(out _))
             return;
 
-        // Kept open so a refusal can show on the hub; a start closes the ring itself, so the user sees
-        // the avatar it puts in the pose. The press does what the label said when the ring opened.
+        // kept open so a refusal shows on the hub, a start closes the ring itself
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Self,
-            Label = cancels ? "Cancel Calibration" : "Calibrate Body",
+            Label = (cancels ? UsersLocale.CancelCalibration : UsersLocale.Calibrate).Resolve(),
             IconPath = cancels ? null : "avatar",
             FillColor = cancels ? CancelFill : CalibrateFill,
             KeepsOpen = true,

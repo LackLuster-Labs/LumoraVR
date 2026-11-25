@@ -7,87 +7,53 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Core.Components;
 
-// Undo/Redo return false when the batch can no longer apply (targets destroyed) and the manager drops
-// it; OnEvicted is the permanent-cleanup hook for batches that park resources (graveyard slots).
-//
-// LocalizedDescription has a default body so a step type written before the locale layer landed still
-// compiles: its plain Description string converts straight to an untranslated LocaleText. Steps that
-// care override it. -xlinka
-public interface IUndoBatch
-{
-    string Description { get; }
-    LocaleText LocalizedDescription => Description;
-    bool Undo();
-    bool Redo();
-    void OnEvicted();
-}
-
-// Optional. A step that knows which world elements it would touch implements this so the history can
-// be filtered when something is destroyed for real. A step that does not implement it is kept and
-// relies on failing its own Undo/Redo instead, which is the floor every step has to hold anyway.
-public interface IUndoTargetQuery
-{
-    bool ReferencesElement(IWorldElement element);
-}
-
-// Opened by UndoManager.BeginBatch. A struct so a gesture that opens a batch and records nothing
-// costs no allocation at all.
-public readonly struct UndoBatchScope : IDisposable
-{
-    private readonly UndoManager? _manager;
-
-    internal UndoBatchScope(UndoManager? manager)
-    {
-        _manager = manager;
-    }
-
-    public void Dispose() => _manager?.EndBatch();
-}
-
-// plain local state, no sync: undo history is a per-client concern
+// plain local state, no sync, undo history is a per-client thing
 [ComponentCategory("Users")]
 public class UndoManager : Component
 {
     public static UndoManager? ForLocalUser(World? world)
-        => world?.LocalUser?.Root?.Slot?.GetComponentInChildren<UndoManager>();
+        => OwnParts.Component<UndoManager>(world?.LocalUser?.Root?.Slot);
 
     public override void OnUpdate(float delta)
     {
         base.OnUpdate(delta);
-        // Everyone else's history is ruled out by where it sits before the walk that finds the local one.
         var localRoot = World.LocalUser?.Root;
         if (!World.IsFocused || localRoot == null || !ReferenceEquals(Slot.ActiveUserRoot, localRoot)
-            || !ReferenceEquals(this, ForLocalUser(World)) || Helio.UI.TextInput.Focused != null)
+            || Helio.UI.TextInput.Focused != null)
             return;
         var input = Engine.Current?.InputInterface;
         var actions = input?.Actions?.Editing;
         if (actions == null) return;
         bool shift = input!.Keyboard?.IsKeyPressed(Input.Key.LeftShift) == true
             || input.Keyboard?.IsKeyPressed(Input.Key.RightShift) == true;
-        // Inline dash fields suppress action bindings too, but Ctrl+Z still belongs to this history.
+        bool redo, undo;
+        // inline dash fields suppress action bindings too, but Ctrl+Z still goes to this history
         if (input.Actions.TextFocusHeld && input.Keyboard is { } keyboard
             && (keyboard.IsKeyPressed(Input.Key.LeftControl) || keyboard.IsKeyPressed(Input.Key.RightControl))
             && !keyboard.IsKeyPressed(Input.Key.LeftAlt) && !keyboard.IsKeyPressed(Input.Key.RightAlt))
         {
-            if (keyboard.IsKeyJustPressed(Input.Key.Y) || shift && keyboard.IsKeyJustPressed(Input.Key.Z)) Redo();
-            else if (keyboard.IsKeyJustPressed(Input.Key.Z)) Undo();
-            return;
+            redo = keyboard.IsKeyJustPressed(Input.Key.Y) || shift && keyboard.IsKeyJustPressed(Input.Key.Z);
+            undo = !redo && keyboard.IsKeyJustPressed(Input.Key.Z);
         }
-        if (actions.Redo.Pressed || actions.Undo.Pressed && shift) Redo();
-        else if (actions.Undo.Pressed) Undo();
+        else
+        {
+            redo = actions.Redo.Pressed || actions.Undo.Pressed && shift;
+            undo = !redo && actions.Undo.Pressed;
+        }
+        // the walk to the users own history goes through the whole avatar first, so only on a key that wants it
+        if ((!redo && !undo) || !ReferenceEquals(this, ForLocalUser(World)))
+            return;
+        if (redo) Redo();
+        else Undo();
     }
 
     public const int DefaultMaxSteps = 100;
 
-    // One list, not two. Steps [0.._performed) are applied, [_performed..) have been undone and are
-    // waiting to be redone. Undo and Redo move the cursor over the SAME record rather than shuffling
-    // objects between stacks, so undoing a step and redoing it grows the history by exactly nothing,
-    // and a new action after an undo simply truncates the tail. -xlinka
     private readonly List<IUndoBatch> _steps = new();
     private int _performed;
 
-    // Used as a stack. Records land in the innermost open scope; only closing the outermost one puts
-    // anything in the history, so a gesture that spans three layers of helpers is still one step.
+    // stack of open scopes. records land in the innermost, only closing the outermost commits, so a gesture across
+    // three helper layers is still one step
     private readonly List<Scope> _open = new();
     private readonly List<Scope> _scopePool = new();
 
@@ -111,8 +77,7 @@ public class UndoManager : Component
     public LocaleText NextUndoDescription => CanUndo ? _steps[_performed - 1].LocalizedDescription : LocaleText.Empty;
     public LocaleText NextRedoDescription => CanRedo ? _steps[_performed].LocalizedDescription : LocaleText.Empty;
 
-    // so consecutive edits of the same target can merge. Inside an open batch this is the last record
-    // of that batch, otherwise the last applied step.
+    // for merging consecutive edits of one target. inside an open batch it's that batch's last record, else the last applied step
     public IUndoBatch? CurrentBatch
     {
         get
@@ -134,10 +99,6 @@ public class UndoManager : Component
 
         if (_open.Count > 0)
         {
-            // A gesture lives inside one frame. A scope still open on a later frame is a caller that
-            // never ended it, and letting the next unrelated action fall into it would glue two
-            // separate things into one history entry. Costs one compare on the path that is already
-            // checking the depth, which is why there is no per-frame sweep. -xlinka
             if (_open[0].OpenedAt != CurrentUpdateIndex)
                 CloseLeakedBatches();
             else
@@ -147,7 +108,7 @@ public class UndoManager : Component
             }
         }
 
-        // A new action invalidates the redo branch.
+        // a new action drops the redo branch
         TrimReversedActions();
         _steps.Add(batch);
         _performed = _steps.Count;
@@ -172,8 +133,8 @@ public class UndoManager : Component
         return new UndoBatchScope(this);
     }
 
-    // Closing the outermost scope commits; closing an inner one folds its records into its parent so
-    // the whole nest lands as one step. Unbalanced calls log and do nothing.
+    // closing the outermost scope commits, an inner one folds its records into the parent so the whole nest is one
+    // step. unbalanced calls log and do nothing
     public void EndBatch()
     {
         if (_open.Count == 0)
@@ -201,8 +162,7 @@ public class UndoManager : Component
             return;
         }
 
-        // A lone record keeps its own description unless the gesture named itself, in which case the
-        // gesture's name is the one the user recognises.
+        // a lone record keeps its own description unless the scope named itself
         IUndoBatch? combined = records.Count == 1 && scope.Description.IsEmpty
             ? records[0]
             : CompositeUndoBatch.Combine(scope.Description, records);
@@ -210,16 +170,31 @@ public class UndoManager : Component
         Record(combined);
     }
 
+    // fires after an undo/redo on the machine that did it, so a panel listing what it touched can refresh
+    public static event Action<UndoManager, IUndoBatch>? Replayed;
+
+    private void TellReplayed(IUndoBatch batch)
+    {
+        try
+        {
+            Replayed?.Invoke(this, batch);
+        }
+        catch (Exception ex)
+        {
+            Logging.Logger.Warn($"UndoManager: a replay listener threw: {ex.Message}");
+        }
+    }
+
     public bool Undo()
     {
         CloseLeakedBatches();
-        // Skip over steps that can no longer apply.
         while (_performed > 0)
         {
             var batch = _steps[_performed - 1];
             if (SafeApply(batch, undo: true))
             {
                 _performed--;
+                TellReplayed(batch);
                 return true;
             }
             _performed--;
@@ -238,6 +213,7 @@ public class UndoManager : Component
             if (SafeApply(batch, undo: false))
             {
                 _performed++;
+                TellReplayed(batch);
                 return true;
             }
             _steps.RemoveAt(_performed);
@@ -246,8 +222,6 @@ public class UndoManager : Component
         return false;
     }
 
-    // Drop the undone tail. Nothing there has been re-applied, so evicting frees whatever those steps
-    // were holding onto (parked slots included).
     public void TrimReversedActions()
     {
         while (_steps.Count > _performed)
@@ -270,8 +244,7 @@ public class UndoManager : Component
         }
     }
 
-    // Returns how many steps went. Evicting a still-applied destroy step makes that destroy permanent,
-    // which is exactly what "this history entry can never be reached again" means.
+    // evicting a still-applied destroy step makes that destroy permanent
     public int ClearUndoPoints(Predicate<IUndoBatch> filter)
     {
         if (filter == null)
@@ -303,13 +276,41 @@ public class UndoManager : Component
         return removed;
     }
 
-    // For when something is destroyed for real rather than parked: every step that admits to touching
-    // it leaves, so no later undo can put a piece of it back into a hierarchy that is gone.
+    // for something destroyed with no way back, drop every step that touches it so no later undo puts a piece back
+    // into a hierarchy thats gone
     public int ClearUndoPointsFor(IWorldElement? element)
     {
         if (element == null)
             return 0;
         return ClearUndoPoints(batch => batch is IUndoTargetQuery query && Touches(query, element));
+    }
+
+    // an undo rebuilt deleted objects under fresh ids, re-point every step that holds the old ones
+    internal void Retarget(UndoForward forward)
+    {
+        for (int i = 0; i < _steps.Count; i++)
+            Retarget(_steps[i], forward);
+        foreach (var scope in _open)
+        {
+            if (scope.Records == null)
+                continue;
+            foreach (var record in scope.Records)
+                Retarget(record, forward);
+        }
+    }
+
+    private static void Retarget(IUndoBatch batch, UndoForward forward)
+    {
+        if (batch is not IUndoRetarget retarget)
+            return;
+        try
+        {
+            retarget.Retarget(forward);
+        }
+        catch (Exception ex)
+        {
+            Logging.Logger.Warn($"UndoManager: '{batch.Description}' could not follow a rebuilt object: {ex.Message}");
+        }
     }
 
     public void Clear()
@@ -323,8 +324,7 @@ public class UndoManager : Component
 
     public override void OnDestroy()
     {
-        // Whatever this user still had parked is theirs alone; nobody can reach it once the manager is
-        // gone, so it dies here rather than sitting in the graveyard for the rest of the session.
+        // every step is evicted, snapshots go with the history and anything a step still holds parked is finished
         var world = World;
         _open.Clear();
         _scopePool.Clear();
@@ -373,9 +373,7 @@ public class UndoManager : Component
         SafeEvict(batch);
     }
 
-    // A record that throws is a record that can no longer apply, so it is dropped exactly like one
-    // that reported false. Anything else takes the press handler - and whatever called it - down with
-    // it, and a half-applied record is not worth a crash. -xlinka
+    // a throwing record is dropped like one returning false, otherwise the press handler and its callers go down with it -xlinka
     private static bool SafeApply(IUndoBatch batch, bool undo)
     {
         try

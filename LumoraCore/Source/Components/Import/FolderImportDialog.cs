@@ -7,23 +7,19 @@ using Helio.UI;
 using Helio.UI.Layout;
 using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.UI;
+using Lumora.Core.Localization;
 using Lumora.Core.Logging;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Import;
 
-// Lightweight single-panel dialog - doesn't inherit from ImportDialog because the
-// flow is just a vertical list of registry entries (no wizard/back/grid). Stands out
-// in the world like the other import dialogs and follows their rules. - xlinka
 [ComponentCategory("Assets/Import")]
 public sealed class FolderImportDialog : Component
 {
-    // A folder on the importer's machine. Never synced: nobody else could open it.
     public string Path { get; set; } = string.Empty;
 
     public World? TargetWorld { get; set; }
 
-    // Who opened the dialog, synced so every machine knows whose it is; null on a dialog nobody claimed.
     public readonly SyncRef<User> ImportingUser = new();
 
     private bool _attachedHere;
@@ -45,8 +41,7 @@ public sealed class FolderImportDialog : Component
         _attachedHere = true;
     }
 
-    // Built and run by the machine that made it, as ImportDialog is; one from another machine only shows
-    // what its maker built.
+    // built and run by the machine that made it, like ImportDialog. one from another machine only shows what its maker built
     public override void OnStart()
     {
         base.OnStart();
@@ -69,7 +64,7 @@ public sealed class FolderImportDialog : Component
         Slot.LocalScale.Value = new float3(canvasScale, canvasScale, canvasScale);
 
         _panel = Slot.GetComponent<PanelShell>() ?? Slot.AttachComponent<PanelShell>();
-        _panel.Title.Value = "Folder Import";
+        _panel.SetTitle(ImportLocale.FolderTitle);
         _panel.Size.Value = canvasSize;
         if (copied)
         {
@@ -100,44 +95,40 @@ public sealed class FolderImportDialog : Component
         ui.FontSize(DashTheme.FontBody);
         ui = ImportDialog.ScrollContent(ui);
 
-        if (ImportDialog.SpawnRefusal(TargetWorld ?? World) is { } refusal)
+        if (ImportDialog.SpawnRefusalLine(TargetWorld ?? World) is { } refusal)
         {
             ShowRefusal(ui, refusal);
             return;
         }
 
         var importers = FolderImporter.FolderImporters;
-        if (importers.Count == 0)
-        {
-            var none = ui.Text("No folder importers registered.", 14f, ImportDialog.ButtonText);
-            none.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
-            none.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-            return;
-        }
-
         for (int i = 0; i < importers.Count; i++)
         {
             int captured = i;
             ImportDialog.ActionButton(ui, importers[captured].Name, () => RunImport(captured));
+            if (importers[captured].Description.IsEmpty)
+                continue;
+            var hint = ui.Text(importers[captured].Description, DashTheme.FontSmall, DashTheme.TextDim);
+            hint.WordWrap.Value = true;
         }
     }
 
-    // The reason on the panel in place of the importers, and Close.
-    private void ShowRefusal(UIBuilder ui, string refusal)
+    // refusal reason in place of the importers, plus Close
+    private void ShowRefusal(UIBuilder ui, LocaleText refusal)
     {
         var text = ui.Text(refusal, 14f, ImportDialog.ButtonText);
         text.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         text.WordWrap.Value = true;
-        ImportDialog.ActionButton(ui, "Close", () => { if (CanInteract) Slot.Destroy(); });
+        ImportDialog.ActionButton(ui, ImportLocale.Close, () => { if (CanInteract) Slot.Destroy(); });
     }
 
     private void RunImport(int index)
     {
         if (!CanInteract) return;
-        if (ImportDialog.SpawnRefusal(TargetWorld ?? World) is { } refusal)
+        if (ImportDialog.SpawnRefusalLine(TargetWorld ?? World) is { } refusal)
         {
-            Logger.Warn($"FolderImportDialog: {refusal} '{Path}' not imported.");
+            Logger.Warn($"FolderImportDialog: {LocaleManager.ResolveEnglish(in refusal)} '{Path}' not imported.");
             _panel?.ClearContent();
             var content = _panel?.ContentSlot;
             if (content != null)
@@ -151,12 +142,30 @@ public sealed class FolderImportDialog : Component
         var info = FolderImporter.FolderImporters[index];
         var folderPath = Path;
 
-        if (string.IsNullOrEmpty(folderPath) || !Directory.Exists(folderPath))
+        if (string.IsNullOrEmpty(folderPath))
         {
-            Logger.Warn($"FolderImportDialog: invalid path '{folderPath}'");
+            Logger.Warn("FolderImportDialog: no path");
             return;
         }
 
+        // off the main thread cos this folder can be on a drive thats just gone away
+        StartTask(async () =>
+        {
+            await WorldContext.ToBackground();
+            var there = await Lumora.Core.Files.BlockingCall.Run(Lumora.Core.Files.PathInput.RootOf(folderPath), Lumora.Core.Files.FileSources.AnswerTimeout, () => Directory.Exists(folderPath));
+            await WorldContext.ToWorld();
+            if (there.Answered && there.Value)
+                RunImportThere(info, folderPath);
+            else
+            {
+                Logger.Warn($"FolderImportDialog: '{folderPath}' isn't reachable");
+                Slot.Destroy();
+            }
+        });
+    }
+
+    private void RunImportThere(FolderImporterInfo info, string folderPath)
+    {
         var parent = (TargetWorld ?? World).RootSlot;
         var spawnName = System.IO.Path.GetFileName(folderPath);
         if (string.IsNullOrEmpty(spawnName)) spawnName = folderPath;

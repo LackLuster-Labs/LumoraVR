@@ -5,14 +5,10 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using Lumora.Core.Networking.Sync;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives a text field with the current date and time.
-//
-// The clock reading is this machine's, in this machine's zone, so the drive is local-value-only: two
-// peers in different time zones legitimately see different strings, and a driven field is excluded from
-// value sync in both directions, so neither can push its reading onto the other. -xlinka
 [ComponentCategory("Utility/Text")]
 [DefaultUpdateOrder(-100)]
 public class CurrentDateTimeTextDriver : Component
@@ -21,8 +17,8 @@ public class CurrentDateTimeTextDriver : Component
 
     public readonly Sync<bool> UseUTC;
 
-    // Seconds between re-formats. A clock showing seconds needs a fraction of one; a clock showing the
-    // date does not need it at all.
+    // seconds between re-formats. a clock with seconds wants under 1, a date-only one barely needs it
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> UpdateInterval;
 
     public readonly FieldDrive<string> Target;
@@ -41,7 +37,6 @@ public class CurrentDateTimeTextDriver : Component
     public override void OnChanges()
     {
         base.OnChanges();
-        // An edited format has to show up now, not at the end of the current interval.
         _nextUpdate = 0d;
     }
 

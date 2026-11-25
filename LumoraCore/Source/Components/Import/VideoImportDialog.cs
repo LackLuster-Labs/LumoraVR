@@ -4,26 +4,19 @@
 using System;
 using System.IO;
 using Helio.UI;
+using Lumora.Core.Localization;
 using Lumora.Core.Logging;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Import;
 
-// Picks the shape of the video before anything is built: a screen, a full sphere, a half sphere, and
-// whether the frame holds one eye or two. None of that can be read out of the file - a stereo 360 clip
-// is just a wide picture until somebody says otherwise - so it is asked rather than guessed.
-//
-// The stereo buttons open a second page for the eye order instead of trying to guess it, because
-// getting it backwards is not a subtle mistake to look at.
-//
-// "As Raw File" stays what it was: drop the file in as a grabbable and hand it off. -xlinka
 [ComponentCategory("Assets/Import")]
 public sealed class VideoImportDialog : ImportDialog
 {
     public readonly Sync<VideoProjection> Projection;
     public readonly Sync<StereoLayout> Layout;
 
-    protected override string TitleText => "Video Import";
+    protected override LocaleText TitleText => ImportLocale.VideoTitle;
 
     public VideoImportDialog()
     {
@@ -33,15 +26,15 @@ public sealed class VideoImportDialog : ImportDialog
 
     protected override void OpenRoot(UIBuilder ui)
     {
-        var body = SetupSection(ui, "How should this video be imported?", backButton: false);
+        var body = SetupSection(ui, ImportLocale.VideoQuestion, backButton: false);
         SetupGrid(body);
-        GridButton(body, "Regular", PresetRegular);
+        GridButton(body, ImportLocale.Regular, PresetRegular);
         GridButton(body, "360", Preset360);
         GridButton(body, "180", Preset180);
-        GridButton(body, "Stereo", PresetStereoFlat);
-        GridButton(body, "Stereo 360", PresetStereo360);
-        GridButton(body, "Stereo 180", PresetStereo180);
-        GridButton(body, "As Raw File", AsRawFile, BackColor);
+        GridButton(body, ImportLocale.VideoStereo, PresetStereoFlat);
+        GridButton(body, ImportLocale.VideoStereo360, PresetStereo360);
+        GridButton(body, ImportLocale.VideoStereo180, PresetStereo180);
+        GridButton(body, ImportLocale.AsRaw, AsRawFile, BackColor);
     }
 
     public void PresetRegular()
@@ -85,12 +78,12 @@ public sealed class VideoImportDialog : ImportDialog
 
     private void MenuStereoLayout(UIBuilder ui)
     {
-        var body = SetupSection(ui, "Which half is the left eye?");
+        var body = SetupSection(ui, ImportLocale.VideoLeftEye);
         SetupGrid(body);
-        GridButton(body, "Horizontal L|R", PickHorizontalLR);
-        GridButton(body, "Horizontal R|L", PickHorizontalRL);
-        GridButton(body, "Vertical L|R", PickVerticalLR);
-        GridButton(body, "Vertical R|L", PickVerticalRL);
+        GridButton(body, ImportLocale.VideoHorizontalLR, PickHorizontalLR);
+        GridButton(body, ImportLocale.VideoHorizontalRL, PickHorizontalRL);
+        GridButton(body, ImportLocale.VideoVerticalLR, PickVerticalLR);
+        GridButton(body, ImportLocale.VideoVerticalRL, PickVerticalRL);
     }
 
     public void PickHorizontalLR() => PickLayout(StereoLayout.Horizontal_LR);
@@ -112,7 +105,7 @@ public sealed class VideoImportDialog : ImportDialog
         if (handler == null)
         {
             Logger.Warn($"VideoImportDialog: no video pipeline - {Paths.Count} source(s) not imported.");
-            ShowUnsupported("Video playback isn't supported yet.\nUse \"As Raw File\" to drop the file into the world.");
+            ShowUnsupported(ImportLocale.VideoNoPlayback);
             return;
         }
 
@@ -134,7 +127,6 @@ public sealed class VideoImportDialog : ImportDialog
 
             var options = new VideoImportOptions(IsRemote(source), Layout.Value, Projection.Value);
             var captured = source;
-            // The user's favourite player when they have one, which the handler then points at the video.
             FavouriteSpawn.Fill<Media.VideoPlayer>(s, FavouriteKind.VideoPlayer, favourite =>
             {
                 if (!s.IsDestroyed)
@@ -145,8 +137,7 @@ public sealed class VideoImportDialog : ImportDialog
         Slot.Destroy();
     }
 
-    // A local:// address resolves to a file on this machine, so it is not a stream even though it
-    // parses as a URI.
+    // local:// resolves to a file on this machine not a stream, even though it parses as a bloody URI
     private static bool IsRemote(string source)
         => Uri.TryCreate(source, UriKind.Absolute, out var uri)
             && !uri.IsFile

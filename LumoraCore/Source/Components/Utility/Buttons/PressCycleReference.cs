@@ -3,8 +3,6 @@
 
 namespace Lumora.Core.Components.Utility;
 
-// Advances a reference field to the next element in a list when the button is pressed, wrapping at
-// the end.
 [ComponentCategory("Utility/Buttons")]
 [ComponentGenericTypes(GenericTypeGroup.WorldElements, typeof(Component))]
 public class PressCycleReference<T> : ButtonAction where T : class, IWorldElement
@@ -37,7 +35,6 @@ public class PressCycleReference<T> : ButtonAction where T : class, IWorldElemen
             }
         }
 
-        // Not in the list (including "points at nothing") starts the cycle at the first entry.
         index = index < 0 ? 0 : SelectionIndex.Wrap(index + 1, count);
         target.Target = References[index]!;
     }

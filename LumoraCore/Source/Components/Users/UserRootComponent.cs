@@ -3,10 +3,6 @@
 
 namespace Lumora.Core.Components;
 
-// Base class for any user-scoped component that wants to be findable from
-// UserRoot via GetRegisteredComponent<T>. Subscribes to ActiveUserRootChanged
-// so re-registration happens automatically if the slot is reparented under a
-// new user. - xlinka
 public abstract class UserRootComponent : Component
 {
     private UserRoot _registeredUserRoot = null!;

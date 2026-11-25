@@ -8,7 +8,6 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Utility;
 
-// Joins a list of strings into one text field.
 [ComponentCategory("Utility/Text")]
 [DefaultUpdateOrder(-100)]
 public class StringConcatenationDriver : Component
@@ -17,8 +16,7 @@ public class StringConcatenationDriver : Component
 
     public readonly Sync<string> Separator;
 
-    // Drive nothing but null when every part is null, so an empty label stays empty rather than
-    // becoming a row of separators.
+    // drive null when every part is null so an empty label doesn't become a row of separators
     public readonly Sync<bool> NullWhenAllNull;
 
     public readonly FieldDrive<string> Target;
@@ -41,9 +39,8 @@ public class StringConcatenationDriver : Component
         if (!Target.IsLinkValid)
             return;
 
-        // A list element's change never reaches its owning component - the element's parent is the list,
-        // not the worker - so the parts are compared here instead. String comparisons on a handful of
-        // parts cost nothing next to rebuilding the join every frame. -xlinka
+        // list element changes never reach the owning component, the elements parent is the list not the worker,
+        // so compare the parts here. a few string compares are nothing next to rebuilding the join every frame -xlinka
         if (!HasChanged())
         {
             Target.SetValue(_joined!);

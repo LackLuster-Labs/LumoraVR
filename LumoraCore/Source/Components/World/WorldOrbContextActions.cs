@@ -10,13 +10,13 @@ using Lumora.Core.Components.Interaction;
 using Lumora.Core.Components.Meshes;
 using Lumora.Core.Components.Network;
 using Lumora.Core.Components.UI;
+using Lumora.Core.Components.UI.Worlds;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Physics;
 
 namespace Lumora.Core.Components;
 
-// The orb's own entries on the radial menu. It lives on the orb's slot, so the menu only collects it
-// while the orb is in a hand: the menu walks the user root, and a held object hangs under it.
 [ComponentCategory("Hidden")]
 public sealed class WorldOrbContextActions : ContextMenuItemSource
 {
@@ -25,7 +25,14 @@ public sealed class WorldOrbContextActions : ContextMenuItemSource
     private static readonly float[] OpenFill = { 0.10f, 0.24f, 0.34f, 0.92f };
     private static readonly float[] PortalFill = { 0.20f, 0.12f, 0.32f, 0.92f };
     private static readonly float[] BlockedFill = { 0.22f, 0.16f, 0.16f, 0.92f };
-    private static readonly float[] DeleteFill = { 0.32f, 0.10f, 0.10f, 0.92f };
+    private static readonly float[] PublishFill = { 0.14f, 0.26f, 0.20f, 0.92f };
+
+    private static readonly LocaleText JoinLabel = "Worlds.Published.Join".AsLocale("Join");
+    private static readonly LocaleText HostLabel = "Worlds.Orb.Menu.Host".AsLocale("Host");
+    private static readonly LocaleText FocusLabel = "Worlds.Published.Focus".AsLocale("Focus");
+    private static readonly LocaleText PublishLabel = "Worlds.Published.Publish".AsLocale("Publish");
+    private static readonly LocaleText ManageLabel = "Worlds.Published.Manage".AsLocale("Manage");
+    private static readonly LocaleText PortalLabel = "Worlds.Orb.Menu.Portal".AsLocale("Drop portal");
 
     public WorldOrbContextActions()
     {
@@ -40,45 +47,102 @@ public sealed class WorldOrbContextActions : ContextMenuItemSource
         if (Slot?.ActiveUserRoot?.ActiveUser != World?.LocalUser)
             return;
 
+        if (orb.Kind.Value == WorldLinkKind.Session)
+        {
+            page.AddItem(new ContextMenuItem
+            {
+                Group = ContextMenuGroup.Held,
+                Label = JoinLabel.Resolve(),
+                FillColor = OpenFill,
+                OnPressed = _ => orb.Open(),
+            });
+            AddDropPortal(page, orb);
+        }
+        else
+        {
+            AddFirst(page, orb);
+            page.AddItem(new ContextMenuItem
+            {
+                Group = ContextMenuGroup.Held,
+                Label = HostAsPage.MenuLabel.Resolve(),
+                FillColor = OpenFill,
+                OnPressed = _ => orb.OpenHostAs(),
+            });
+            AddPublish(page, orb);
+        }
+    }
+
+    // saved world always hosts. a published one joins wherever its users are, so the label shows that and tracks the
+    // session list while the ring is open
+    private static void AddFirst(ContextMenuPage page, WorldOrb orb)
+    {
+        if (orb.Kind.Value == WorldLinkKind.PublishedWorld)
+            PublishedWorldDoor.WakeBrowser();
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Held,
-            Label = orb.Kind.Value == WorldLinkKind.SavedWorld ? "Open" : "Join",
+            Label = FirstLabel(orb),
             FillColor = OpenFill,
             OnPressed = _ => orb.Open(),
-        });
-
-        if (orb.Kind.Value == WorldLinkKind.Session)
-            AddDropPortal(page, orb);
-
-        page.AddItem(new ContextMenuItem
-        {
-            Group = ContextMenuGroup.Held,
-            Label = "Delete orb",
-            FillColor = DeleteFill,
-            OnPressed = _ => orb.Slot?.Destroy(),
+            Refresh = item =>
+            {
+                string label = FirstLabel(orb);
+                if (label == item.Label)
+                    return false;
+                item.Label = label;
+                return true;
+            },
         });
     }
 
-    // Asked here rather than only in the handler, so a refusal is something the user can read: the
-    // menu has already closed by the time an action runs, and a button that quietly does nothing
-    // reads as a broken button.
+    private static string FirstLabel(WorldOrb orb)
+    {
+        if (orb.Kind.Value != WorldLinkKind.PublishedWorld)
+            return HostLabel.Resolve();
+        string id = orb.PublishedWorldId.Value;
+        if (PublishedWorldDoor.OpenHere(id) != null)
+            return FocusLabel.Resolve();
+        return (PublishedWorldDoor.WouldJoin(id) ? JoinLabel : HostLabel).Resolve();
+    }
+
+    private static void AddPublish(ContextMenuPage page, WorldOrb orb)
+    {
+        if (!orb.OffersPublish(out bool published))
+            return;
+        page.AddItem(new ContextMenuItem
+        {
+            Group = ContextMenuGroup.Held,
+            Label = (published ? ManageLabel : PublishLabel).Resolve(),
+            FillColor = PublishFill,
+            OnPressed = _ => orb.OpenPublishPage(),
+            Refresh = item =>
+            {
+                if (!orb.OffersPublish(out bool now))
+                    return false;
+                string label = (now ? ManageLabel : PublishLabel).Resolve();
+                if (label == item.Label)
+                    return false;
+                item.Label = label;
+                return true;
+            },
+        });
+    }
+
+    // checked here too, the menu has already closed by the time an action runs so a refusal in the handler goes unseen
     private void AddDropPortal(ContextMenuPage page, WorldOrb orb)
     {
-        // The orb is in a hand, so the world it lives in IS the world the user is standing in. Both
-        // gates bind: the room has to allow items, and the session has to be one anybody can reach.
         var into = orb.World;
         bool allowed = WorldLink.CanSpawnIn(into, out var reason);
         if (allowed && orb.JoinUrl.Value == null)
         {
             allowed = false;
-            reason = "no join address yet";
+            reason = WorldLinkLocale.NoAddressYet.Resolve();
         }
 
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Held,
-            Label = allowed ? "Drop portal" : reason ?? "Drop portal",
+            Label = allowed ? PortalLabel.Resolve() : reason ?? PortalLabel.Resolve(),
             IsEnabled = allowed,
             FillColor = allowed ? PortalFill : BlockedFill,
             OnPressed = allowed ? item => WorldPortal.Drop(into, orb, into.LocalUser, out _) : null,
