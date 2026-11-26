@@ -7,13 +7,8 @@ using Lumora.Core.Components.Utility;
 
 namespace Lumora.Core.Components.Assets;
 
-// How far everyone here has got loading one asset: a player that shows "3 of 4 people can see this" before it
-// starts. Every machine writes its own row with what its own copy of the asset is doing, and every machine counts
-// the rows the same way. A person with no row yet counts as not loaded. A video counts as loaded once it is ready
-// to show, and as failed once its link would not play.
-//
-// The counts are written locally on every machine, like a driven value: they are the same sum everywhere, and
-// broadcasting one machine's would only fight the others'. -xlinka
+// no row counts as not loaded
+// counts written locally like a driven value, broadcasting would fight other machines -xlinka
 [ComponentCategory("Assets")]
 [ComponentGenericTypes(typeof(TextureAsset), typeof(VideoTexture), typeof(AudioClip), typeof(MeshDataAsset), typeof(MaterialAsset))]
 public sealed class AssetLoadTally<A> : Component where A : Asset
@@ -109,7 +104,6 @@ public sealed class AssetLoadTally<A> : Component where A : Asset
             if (entry.User.Target is { } user)
                 _states[user] = entry.Value.Value;
         }
-        // This machine's own answer stands even where its row could not be written.
         if (world.LocalUser is { } local)
             _states[local] = LocalState();
 
