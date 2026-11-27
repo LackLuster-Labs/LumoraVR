@@ -5,19 +5,19 @@ using Lumora.Core;
 using Lumora.Core.Assets;
 using Lumora.Core.Components.Meshes;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// Glowing ground circle: an additive soft disc on the floor plus an open ring cylinder whose glow
-// fades with height. The classic spawn-point marker. Builds its visuals as child slots on attach and
-// re-applies Radius/Height/Color to them on change.
 [ComponentCategory("Rendering")]
 public class GlowCircle : Component, IPrimaryColorSource
 {
-    // Keep both visuals clear of the floor instead of competing with its depth.
+    // lifts both visuals off the floor so they don't z-fight it
     private const float SurfaceClearance = 0.01f;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Height;
     // tint of the ground disc
     public readonly Sync<colorHDR> Color;
@@ -64,9 +64,8 @@ public class GlowCircle : Component, IPrimaryColorSource
     {
         base.OnAttach();
         if (_ringMesh.Target != null)
-            return; // loaded/duplicated: visuals already exist
+            return; // loaded/duplicated, visuals already exist
 
-        // Soft disc on the ground.
         var discSlot = Slot.AddSlot("Disc");
         var discTexture = discSlot.AttachComponent<GradientStripTexture>();
         discTexture.Orientation.Value = GradientStripTexture.StripOrientation.Radial;
@@ -74,7 +73,7 @@ public class GlowCircle : Component, IPrimaryColorSource
         discTexture.Size.Value = 64;
 
         var discMesh = discSlot.AttachComponent<QuadMesh>();
-        // Lay the quad flat (normal up). floatQ.Euler is RADIANS, so axis-angle is clearer here.
+        // lay the quad flat, normal up. floatQ.Euler takes RADIANS so axis-angle reads clearer
         discMesh.Rotation.Value = floatQ.AxisAngleRad(float3.Right, -System.MathF.PI * 0.5f);
         discMesh.DualSided.Value = true;
 
@@ -86,7 +85,6 @@ public class GlowCircle : Component, IPrimaryColorSource
         discRenderer.Mesh.Target = discMesh;
         discRenderer.Material.Target = discMaterial;
 
-        // Open ring, glow fading upward.
         var ringSlot = Slot.AddSlot("Ring");
         var ringTexture = ringSlot.AttachComponent<GradientStripTexture>();
         ringTexture.Orientation.Value = GradientStripTexture.StripOrientation.Vertical;
@@ -117,12 +115,10 @@ public class GlowCircle : Component, IPrimaryColorSource
     public override void OnStart()
     {
         base.OnStart();
-        // Loaded and duplicated markers already have children; update those too.
+        // loaded and duplicated markers already have children, update those too
         Apply();
     }
 
-    // A marker that arrives with its disc and ring already made, as an imported one does: the parts this built
-    // on attach go, and the ones it came with are taken up one at a time as they are found.
     internal void DropBuiltParts()
     {
         if (_discMesh.Target?.Slot is { } disc && !ReferenceEquals(disc, Slot) && disc.Parent == Slot)
@@ -180,7 +176,7 @@ public class GlowCircle : Component, IPrimaryColorSource
             ringMat.TintColor.Value = RingColor.Value;
     }
 
-    // The disc is the marker; the ring is trim that usually rides the same colour anyway.
+    // disc colour is the primary, the ring usually matches anyway
     public bool TryGetPrimaryColor(out colorHDR color)
     {
         color = Color.Value;

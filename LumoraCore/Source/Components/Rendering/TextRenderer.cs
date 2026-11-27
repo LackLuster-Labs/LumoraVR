@@ -9,83 +9,72 @@ using Lumora.Core.Components.Meshes;
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
 using Helio.UI;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// Text in the world: nameplates, labels, indicators.
-// Text is engine-generated geometry, not a platform widget: glyph quads are
-// emitted into the PhosMesh (shared TextShaper + font atlas pipeline, same as
-// Helio UI text) and rendered through the standard MeshRenderer/material
-// chain with a depth-tested TextMaterial. The platform layer never knows
-// "text" exists - it uploads a mesh like any other. Each peer builds its own
-// local renderer slot; only the sync fields replicate. - xlinka
 [ComponentCategory("Rendering")]
 public class TextRenderer : ProceduralMesh, IPrimaryColorSource
 {
-    // Newlines start new lines. There is no wrap here, only the breaks you type.
+    // no wrapping, only typed newlines break lines
     public readonly Sync<string> Text;
 
-    // The font size in metres: an em, the height the font's letters are designed in.
+    // font size in metres, one em
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Size;
 
     // vertex colour on every glyph
     public readonly Sync<color> Color;
 
-    // Shaping and the glyph atlas both come from here. With no font this renders NOTHING.
+    // shaping and the glyph atlas come from here, no font renders NOTHING
     public readonly AssetRef<FontSet> Font;
 
     public readonly Sync<TextHorizontalAlignment> HorizontalAlign;
     public readonly Sync<TextVerticalAlignment> VerticalAlign;
     public readonly Sync<float> LineSpacing;
 
-    // forwarded to the text material; transparent = no outline
+    // forwarded to the text material, transparent = no outline
     public readonly Sync<colorHDR> OutlineColor;
 
-    // atlas texels, 0 = none; what makes floating text readable over anything
+    // atlas texels, 0 = none. makes floating text readable over anything
     public readonly Sync<float> OutlineThickness;
 
-    // a band of light sweeping across the letters, 0 = none; forwarded to the text material
+    // a band of light sweeping across the letters, 0 = none. forwarded to the text material
     public readonly Sync<float> Shimmer;
     public readonly Sync<colorHDR> ShimmerColor;
 
-    // Metres past which this label stops drawing. 0 = draws at any distance, which is what a nameplate
-    // wants. A sign bolted to a wall does not: the glyphs are sub-pixel long before you run out of world
-    // to walk backwards into, and every one of them is still a mesh being drawn. Goes onto the child
-    // renderer as a Godot visibility range with a fade band, so it dissolves rather than pops. -xlinka
+    // metres, 0 = no limit. set on the child renderer as a Godot visibility range with a fade band -xlinka
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MaxViewDistance;
 
-    // A text material whose look every page of this text copies: tint, outline, face, culling, depth, draw
-    // order and stencil. The atlas each page binds stays its own. Empty: the outline above and the defaults.
-    // One style can dress any number of texts. -xlinka
+    // every page copies this materials look, tint, outline, face, culling, depth, draw order, stencil, and each page
+    // keeps its own atlas
+    // empty = the outline above and defaults. one style can serve any number of texts -xlinka
     public readonly SyncRef<TextMaterial> Style;
 
-    // Read from the slot's backward (-Z) side instead of its forward (+Z) one: the glyphs turn half a turn
-    // about the slot's up axis. Text brought in from a package reads this way.
+    // reads from the slots -Z side not +Z, glyphs get a half turn about the slots up axis. package text reads this way
     public readonly Sync<bool> FaceBackward;
 
-    // Inline tags (<color>, <b>, <i>, <size>, <sub>, <align>, <line-height>, <br> ...) are read, as Helio text
-    // reads them (RichTextParser). Off, the text draws as written.
     public readonly Sync<bool> RichText;
 
-    // Drawn while Text is null, its tags read whatever RichText says.
+    // tags parsed regardless of RichText
     public readonly Sync<string> NullText;
 
-    // The block the vertical alignment lines up with the slot's origin (TextBlockMeasure).
+    // which block the vertical alignment lines up with the slot origin
     public readonly Sync<TextBlockMeasure> BlockMeasure;
 
-    // Lines measured by each font's full line height, its line gap included, and as tall as the tallest font
-    // any glyph on the line came from. Off, every line takes the first font's ascent plus descent.
+    // on = each line is as tall as the tallest full line height, line gap included, of any font its glyphs came from
+    // off = every line is the first fonts ascent + descent
     public readonly Sync<bool> FullLineHeight;
 
     public const float ViewDistanceFadeMargin = 3f;
 
-    // Width and height of the laid-out text in metres, local space, filled in during meshing. Zero with no
-    // text or no font. Fit a backing panel to this rather than guessing at a size.
+    // laid-out size in local metres, set during meshing, zero with no text or font. fit backing panels to this
     public float2 RenderedSize { get; private set; }
 
     private readonly TextShaper _shaper = new();
 
-    // Shaped state captured on the engine thread for mesh emission.
+    // shaped state captured on the engine thread for mesh emission
     private string _text = string.Empty;
     private float _size;
     private color _color;
@@ -98,7 +87,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
     private bool _fullLineHeight;
     private FontSet? _fontSet;
 
-    // Rich-text reading, per shaped character, reused every regen.
+    // rich-text state per shaped character, reused every regen
     private readonly StringBuilder _richBuilder = new();
     private readonly List<color> _colors = new();
     private readonly List<byte> _styles = new();
@@ -109,28 +98,31 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
     private readonly List<RichTextParser.AlignMark> _alignMarks = new();
     private readonly List<RichTextParser.LineHeightMark> _lineHeightMarks = new();
     private readonly List<RichTextParser.FontMark> _fontMarks = new();
-    // Per line of the last regen: its height and how far its baseline sits below its top.
+    // per line from the last regen, height and baseline drop from the top
     private readonly List<float> _lineHeights = new();
     private readonly List<float> _lineDrops = new();
     private TextMaterial? _watchedStyle;
     private Action<TextMaterial>? _onStyleChanged;
 
-    // Font arrival/atlas growth detection (assets load async).
-    private FontSet? _watchedFont;
-    private int _watchedGeneration = -1;
+    // what the last build drew from, a font that moves only rebuilds the texts whose glyphs it moved, see FontMoved
+    private FontSet? _builtFont;
+    private FontAsset? _builtPrimary;
+    private int _builtGeneration = -1;
+    private string _builtShaped = string.Empty;
+    private float _builtSize;
+    private bool _builtLookups;
+
+    // TextFontWatch's, which font this text follows and where it sits in that list
+    private IAssetProvider<FontSet>? _watchedProvider;
+    internal TextFontWatch.Group? FontWatchGroup;
+    internal int FontWatchIndex = -1;
 
     private Slot _rendererSlot = null!;
     private MeshRenderer _renderer = null!;
     private TextMaterial _material = null!;
 
-    // Multi-atlas glyph routing. Text that mixes scripts (Latin + CJK + emoji) pulls
-    // glyphs from several font atlases, and a material binds exactly one atlas, so each
-    // atlas needs its own submesh + material. _materialPool lives on the renderer slot
-    // and grows to the high-water-mark of distinct atlases ever seen - it's reused every
-    // regen so typing doesn't leak a component per keystroke. _atlasToSubmesh + the
-    // ordered _regenAtlases are rebuilt each UpdateMeshData; submesh index i lines up
-    // with _materialPool[i] and Materials[i]. _material stays pool[0]/Materials[0], so
-    // ordinary single-atlas text is byte-identical to before. - xlinka
+    // a material binds one atlas so one submesh + material each. pool grows to the high-water mark, reused each regen
+    // submesh i = _materialPool[i] = Materials[i]. _material stays pool[0] -xlinka
     private readonly List<TextMaterial> _materialPool = new();
     private readonly Dictionary<TextureAsset, PhosTriangleSubmesh> _atlasToSubmesh = new();
     private readonly List<TextureAsset> _regenAtlases = new();
@@ -171,7 +163,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         SubscribeToChanges(NullText);
         SubscribeToChanges(BlockMeasure);
         SubscribeToChanges(FullLineHeight);
-        // Outline is a material parameter, not geometry - forward to the material, don't re-mesh.
+        // outline is a material param, not geometry, forward it and don't re-mesh
         OutlineColor.OnChanged += _ => ApplyOutline();
         OutlineThickness.OnChanged += _ => ApplyOutline();
         Shimmer.OnChanged += _ => ApplyOutline();
@@ -185,10 +177,12 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         if (_watchedStyle != null && _onStyleChanged != null)
             _watchedStyle.LookChanged -= _onStyleChanged;
         _watchedStyle = null;
+        TextFontWatch.Unwatch(this);
+        _watchedProvider = null;
         base.OnDestroy();
     }
 
-    // The style is a component of its own that changes on its own; its pages follow it by its change event.
+    // Style is a separate component, pages follow it through its change event
     private void WatchStyle()
     {
         var style = Style.Target;
@@ -204,9 +198,8 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         ApplyOutline();
     }
 
-    // Outline is a material parameter shared by every atlas material, so push it to the
-    // whole pool (not just _material) when it changes. Safe when the pool is empty (the
-    // renderer isn't built yet) - the loop just no-ops. - xlinka
+    // outline is shared by every atlas material, push it to the whole pool, not just _material
+    // an empty pool (renderer not built yet) is fine -xlinka
     private void ApplyOutline()
     {
         for (int i = 0; i < _materialPool.Count; i++)
@@ -218,8 +211,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         }
     }
 
-    // What a page wears besides its atlas: the style's look, or with no style the outline set here and the
-    // defaults for the rest.
+    // page look besides its atlas, the styles, or with no style the outline here plus defaults
     private void ApplyLook(TextMaterial m)
     {
         var style = Style.Target;
@@ -255,25 +247,72 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
     {
         EnsureLocalRenderer();
         base.OnStart();
-        // A style loaded with the text was set before anything listened for it.
+        // a style loaded with the text was set before anything subscribed
         WatchStyle();
+        WatchFont();
     }
 
-    // Fonts load asynchronously and the atlas fills lazily; poll the asset
-    // ref and atlas generation, regenerating when either moves. Cheap when
-    // idle (two reference compares + an int). - xlinka
-    public override void OnCommonUpdate()
+    // a new provider or its font landing comes through here as a change of Font, a font gaining glyphs through
+    // TextFontWatch. no per frame poll, thousands of labels polling one font every frame was most of a worlds updates
+    public override void OnChanges()
     {
-        base.OnCommonUpdate();
+        base.OnChanges();
+        WatchFont();
+        FontMoved();
+    }
 
+    private void WatchFont()
+    {
+        var provider = Font.Target;
+        if (ReferenceEquals(provider, _watchedProvider) && (provider == null) == (FontWatchGroup == null))
+            return;
+        TextFontWatch.Unwatch(this);
+        _watchedProvider = provider;
+        if (provider != null && World != null && !IsDestroyed)
+            TextFontWatch.Watch(World, this, provider);
+    }
+
+    // one new glyph bumps the shared font generation but doesnt mean every bloody label needs rebuilding
+    // request pending glyphs again then rebuild only if this texts glyphs moved - xlinka
+    internal void FontMoved()
+    {
+        if (IsDestroyed || phosMesh == null)
+            return;
         var font = Font.Target?.Asset;
-        int generation = font?.CacheGeneration ?? -1;
-        if (!ReferenceEquals(font, _watchedFont) || generation != _watchedGeneration)
+        if (!ReferenceEquals(font, _builtFont))
         {
-            _watchedFont = font;
-            _watchedGeneration = generation;
             RegenerateMesh();
+            return;
         }
+        if (font == null)
+            return;
+        var primary = Primary(font);
+        if (font.CacheGeneration == _builtGeneration && ReferenceEquals(primary, _builtPrimary))
+            return;
+        if (!_builtLookups)
+        {
+            RegenerateMesh();
+            return;
+        }
+        TextShaper.RequestGlyphs(font, _builtShaped, _builtSize);
+        if (ReferenceEquals(primary, _builtPrimary) && _shaper.LookupsStillHold())
+        {
+            _builtGeneration = font.CacheGeneration;
+            return;
+        }
+        RegenerateMesh();
+    }
+
+    private static FontAsset? Primary(FontSet font) => font.Fonts.Count > 0 ? font.Fonts[0] : null;
+
+    private void NoteBuilt(FontSet? font, string shaped, bool lookups)
+    {
+        _builtFont = font;
+        _builtPrimary = font != null ? Primary(font) : null;
+        _builtGeneration = font?.CacheGeneration ?? -1;
+        _builtShaped = shaped;
+        _builtSize = _size;
+        _builtLookups = lookups;
     }
 
     private void EnsureLocalRenderer()
@@ -285,17 +324,15 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         _material = _rendererSlot.AttachComponent<TextMaterial>();
         _renderer = _rendererSlot.AttachComponent<MeshRenderer>();
         _renderer.Mesh.Target = this;
-        _renderer.Material.Target = _material; // Materials[0] = _material (the first atlas)
+        _renderer.Material.Target = _material; // Materials[0] = _material, the first atlas
 
-        // Seed the pool with the primary material so pool index 0 == Materials[0]; any
-        // extra atlases attach more materials lazily during meshing. - xlinka
+        // seed the pool so pool[0] == Materials[0], extra atlases attach materials lazily during meshing -xlinka
         _materialPool.Clear();
         _materialPool.Add(_material);
         ApplyOutline();
 
-        // A label is a flat sheet of glyph quads with an alpha-cut texture on it. In a shadow cascade that
-        // is either nothing at all or a solid black rectangle where the text should be, and either way it
-        // is a second pass over every glyph in the world for a silhouette nobody wants. -xlinka
+        // alpha-cut glyphs in a shadow cascade give you nothing or a solid black rectangle, plus a second pass over
+        // every glyph, shite either way -xlinka
         _renderer.ShadowCastMode.Value = ShadowCastMode.Off;
         ApplyViewDistance();
     }
@@ -332,17 +369,18 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
     {
         uploadHint.SetAll();
 
-        mesh.Clear(); // also empties Submeshes; per-atlas submeshes are created lazily below
+        mesh.Clear(); // also empties Submeshes, per-atlas ones are made lazily below
         mesh.HasColors = true;
         mesh.SetHasUV(0, true);
         _atlasToSubmesh.Clear();
         _regenAtlases.Clear();
 
         var font = _fontSet;
+        NoteBuilt(font, string.Empty, lookups: false);
         if (font == null || !font.IsValid || string.IsNullOrEmpty(_text))
         {
             RenderedSize = float2.Zero;
-            return; // empty mesh (Clear left 0 submeshes); nothing renders
+            return; // Clear left 0 submeshes so nothing renders
         }
 
         string shaped = _text;
@@ -371,17 +409,19 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
             RenderedSize = float2.Zero;
             return;
         }
-        // A bold glyph pushes its distance-field edge out by its UV1.x (Text_Unlit).
+        // bold glyphs push their distance-field edge out by UV1.x (Text_Unlit)
         if (anyBold)
             mesh.SetHasUV(1, true);
 
         TextShaper.RequestGlyphs(font, shaped, _size);
+        _shaper.KeepLookups = true;
         _shaper.Shape(font, shaped, _size, wrap: false, maxWidth: 0f, sizeArg, nobrArg);
+        NoteBuilt(font, shaped, lookups: true);
         var lines = _shaper.Lines;
         if (lines.Count == 0)
         {
             RenderedSize = float2.Zero;
-            return; // empty mesh; nothing renders
+            return; // empty mesh, nothing renders
         }
 
         MeasureLines(font, lines);
@@ -393,9 +433,8 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         float blockTop = FirstLineTop(lines, out float blockHeight);
         RenderedSize = new float2(maxLineWidth, blockHeight);
 
-        // Route every glyph to the submesh for its own atlas, so glyphs from the font
-        // fallback chain (CJK, emoji, symbols) render instead of being dropped. Each
-        // distinct atlas gets a submesh + a material bound to it. - xlinka
+        // every glyph goes to its own atlas's submesh so fallback fonts (CJK, emoji, symbols) render, not drop
+        // one submesh + material per distinct atlas -xlinka
         float lineTop = blockTop;
         for (int lineIndex = 0; lineIndex < lines.Count; lineIndex++)
         {
@@ -413,18 +452,18 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
                 var glyph = line.Glyphs[i];
                 var atlas = glyph.Font?.AtlasTexture;
                 if (atlas == null)
-                    continue; // atlas not built yet; a CacheGeneration bump re-drives this
+                    continue; // atlas not built yet, a CacheGeneration bump re-drives this
 
                 var submesh = GetOrCreateSubmesh(mesh, atlas);
                 if (!_richText)
                 {
-                    EmitGlyph(mesh, submesh, penX + glyph.X, penY, glyph.Metrics, glyph.UV);
+                    EmitGlyph(mesh, submesh, penX + glyph.DrawX, penY, glyph.Metrics, glyph.UV);
                     continue;
                 }
                 byte style = GlyphStyle(glyph);
                 float glyphSize = GlyphSize(glyph);
                 float dilate = (style & RichTextParser.StyleBold) != 0 && atlas.IsMSDF ? 0.5f / System.Math.Max(atlas.MsdfPixelRange, 1) : 0f;
-                EmitStyledGlyph(mesh, submesh, penX + glyph.X, penY + GlyphBaseline(style, glyphSize), glyph.Metrics, glyph.UV,
+                EmitStyledGlyph(mesh, submesh, penX + glyph.DrawX, penY + GlyphBaseline(style, glyphSize), glyph.Metrics, glyph.UV,
                     _colors[glyph.SourceIndex], style, dilate, glyphSize);
             }
             lineTop -= _lineHeights[lineIndex];
@@ -433,9 +472,9 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         BindAtlasMaterials();
     }
 
-    // Each line's height and the drop from its top to its baseline. A line is as tall as its largest glyph
-    // (<size>) times its line spacing or its <line-height>, and with FullLineHeight as tall as the tallest font
-    // its glyphs came from, line gap included; what a taller font adds sits above the baseline. -xlinka
+    // line height and top-to-baseline drop. height = largest glyph (<size>) times line spacing or <line-height>,
+    // with FullLineHeight the tallest font its glyphs came from, line gap included
+    // extra height from a taller font goes above the baseline -xlinka
     private void MeasureLines(FontSet font, IReadOnlyList<TextShaper.Line> lines)
     {
         _lineHeights.Clear();
@@ -474,7 +513,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         return font.GetLineHeight(_size) + gap;
     }
 
-    // The line spacing on a line: its <line-height>, else LineSpacing.
+    // <line-height> on the line, else LineSpacing
     private float LineSpacingFor(TextShaper.Line line)
     {
         if (!_richText || _lineHeightMarks.Count == 0)
@@ -486,7 +525,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         return height > 0f ? height : _lineSpacing;
     }
 
-    // The alignment on a line: its <align>, else HorizontalAlign. Unbounded text has no width to justify across.
+    // <align> on the line, else HorizontalAlign. unbounded text has no width to justify across
     private TextHorizontalAlignment LineAlign(TextShaper.Line line)
     {
         var align = _hAlign;
@@ -502,9 +541,9 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         return align == TextHorizontalAlignment.Justify ? TextHorizontalAlignment.Left : align;
     }
 
-    // Where the first line's top sits for the vertical alignment about the origin, and the height of the block
-    // that alignment lines up: the lines' boxes, the glyphs drawn (a line with none counts from three quarters
-    // of a line above its baseline) or one line height above the first baseline down to the last baseline. -xlinka
+    // first line top for vertical alignment about the origin, plus the aligned block height, from line boxes, drawn
+    // glyphs where an empty line counts from 3/4 of a line above its baseline, or one line height above the first
+    // baseline down to the last -xlinka
     private float FirstLineTop(IReadOnlyList<TextShaper.Line> lines, out float blockHeight)
     {
         float top = 0f, bottom = 0f, lineTop = 0f;
@@ -554,7 +593,6 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
     private float GlyphSize(in TextShaper.PositionedGlyph glyph)
         => (uint)glyph.SourceIndex < (uint)_sizes.Count ? _size * _sizes[glyph.SourceIndex] : _size;
 
-    // Superscript rides up, subscript drops, by a share of the size of the text around them.
     private static float GlyphBaseline(byte style, float glyphSize)
     {
         if ((style & (RichTextParser.StyleSup | RichTextParser.StyleSub)) == 0)
@@ -570,7 +608,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         in color glyphColor, byte style, float boldDilate, float glyphSize)
     {
         WriteGlyphQuad(mesh, submesh, penX, penY, metrics, uv, glyphColor, style, boldDilate);
-        // A coverage atlas has no edge to push, so a bold glyph there is drawn twice, a little apart.
+        // coverage atlas has no edge to push, so bold draws the glyph twice slightly offset
         if ((style & RichTextParser.StyleBold) != 0 && boldDilate <= 0f)
             WriteGlyphQuad(mesh, submesh, penX + glyphSize * 0.04f, penY, metrics, uv, glyphColor, style, 0f);
     }
@@ -582,12 +620,11 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         float yMin = penY + metrics.Offset.y;
         float xMax = xMin + metrics.Size.x;
         float yMax = yMin + metrics.Size.y;
-        // Italic leans the top right by a fifth of the height above the baseline.
+        // italic skew, top leans right by 0.2 of the height above the baseline
         float skew = (style & RichTextParser.StyleItalic) != 0 ? 0.2f : 0f;
         float topShift = skew * (yMax - penY), bottomShift = skew * (yMin - penY);
         float x0 = xMin + topShift, x1 = xMax + topShift, x2 = xMax + bottomShift, x3 = xMin + bottomShift;
-        // Turned half a turn about Y: in the z = 0 plane that is X running the other way, and the side the
-        // glyphs read from (the winding) comes round with it.
+        // half turn about Y = negate X in the z = 0 plane, the winding flips with it
         if (_faceBackward)
         {
             x0 = -x0;
@@ -609,8 +646,8 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         mesh.RawColors[v0 + 2] = glyphColor;
         mesh.RawColors[v0 + 3] = glyphColor;
 
-        // Godot UV is Y-down: the screen-TOP vertex samples the atlas-top row
-        // (smaller V) - same convention as Helio Text glyph emission. - xlinka
+        // godot UV is Y-down so the screen-TOP vertex samples the atlas-top row with the smaller V, same convention
+        // as Helio Text glyph emission -xlinka
         mesh.SetUV(0, v0 + 0, new float2(uv.xMin, uv.yMin));
         mesh.SetUV(0, v0 + 1, new float2(uv.xMax, uv.yMin));
         mesh.SetUV(0, v0 + 2, new float2(uv.xMax, uv.yMax));
@@ -626,9 +663,8 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         submesh.AddQuadAsTriangles(v0, v0 + 1, v0 + 2, v0 + 3);
     }
 
-    // Return the submesh batching glyphs for `atlas`, creating it on first use this
-    // regen. Submeshes are added in first-seen order and recorded in _regenAtlases, so
-    // submesh index i == _regenAtlases[i] == the material it binds. - xlinka
+    // made on first use per regen, in first-seen order and recorded in _regenAtlases
+    // so submesh i == _regenAtlases[i] == the material it binds -xlinka
     private PhosTriangleSubmesh GetOrCreateSubmesh(PhosMesh mesh, TextureAsset atlas)
     {
         if (_atlasToSubmesh.TryGetValue(atlas, out var existing))
@@ -641,18 +677,10 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         return submesh;
     }
 
-    // Bind one material per atlas submesh, index-aligned: surface i renders with
-    // Materials[i], whose DirectTexture is _regenAtlases[i]. The pool only grows, so
-    // Materials may hold more entries than we used this regen - those trailing ones map
-    // to no surface (the mesh has none past _regenAtlases.Count, and the hook clamps
-    // surface->material), so they're harmless and we never have to trim the list. - xlinka
     private void BindAtlasMaterials()
     {
-        // A join/decode can fire RegenerateMesh (via a Sync change during Decode) BEFORE
-        // OnStart/EnsureLocalRenderer runs, so the renderer slot + pool don't exist yet.
-        // Skip binding then - the geometry still builds, and the first post-start update
-        // re-drives and binds. Mirrors the old UpdateAtlasBinding null-material guard, and
-        // avoids mutating the data model (AttachComponent) mid-decode. - xlinka
+        // join decode can fire RegenerateMesh before OnStart with no slot or pool yet, so skip, no AttachComponent
+        // mid-decode for fucks sake -xlinka
         if (_rendererSlot == null || _rendererSlot.IsDestroyed || _materialPool.Count == 0)
             return;
 
@@ -664,9 +692,9 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
 
             var atlas = _regenAtlases[i];
             material.DirectTexture = atlas;
-            // Match the shader path to the atlas: an MSDF atlas (distance field in RGB, opaque alpha) must use
-            // the median-reconstruction branch, or the coverage-in-alpha path fills the glyph quads solid. Set
-            // per atlas because a fallback chain can mix MSDF and coverage atlases. - xlinka
+            // MSDF atlas, distance field in RGB with opaque alpha, needs the median branch or the coverage path fills
+            // glyph quads solid
+            // set per atlas since a fallback chain can mix MSDF and coverage atlases -xlinka
             material.UseMSDF.Value = atlas.IsMSDF;
             material.PixelRange.Value = atlas.MsdfPixelRange;
             ApplyLook(material);
@@ -674,9 +702,8 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         }
     }
 
-    // Pooled material for submesh index `i`. Reuses an existing one (zero allocation on
-    // the common keystroke path); otherwise attaches a new TextMaterial to the renderer
-    // slot and appends a matching Materials entry, keeping pool[i] == Materials[i]. - xlinka
+    // reuses pool[i] so theres no alloc on the keystroke path, else attaches a new TextMaterial and a matching
+    // Materials entry so pool[i] == Materials[i] holds -xlinka
     private TextMaterial AcquireMaterial(int index)
     {
         if (index < _materialPool.Count)
@@ -690,7 +717,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
 
     protected override void ClearMeshData()
     {
-        // Drop per-regen routing, but keep the material pool (reused next regen). - xlinka
+        // drop per-regen routing, keep the material pool for the next regen -xlinka
         _atlasToSubmesh.Clear();
         _regenAtlases.Clear();
     }
@@ -700,9 +727,8 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         Text.Value = text ?? string.Empty;
     }
 
-    // The glyph colour is baked into the mesh's vertex colours, so the TextMaterial on the child
-    // renderer slot is a white passthrough and reading THAT would hand back white for every label.
-    // This field is the one that carries the colour. -xlinka
+    // glyph colour is baked into vertex colours, the child TextMaterial is a white passthrough
+    // reading THAT gives white for every label, Color carries the real one -xlinka
     public bool TryGetPrimaryColor(out colorHDR color)
     {
         color = Color.Value;
