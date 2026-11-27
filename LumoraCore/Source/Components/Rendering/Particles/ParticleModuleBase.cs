@@ -5,13 +5,7 @@ using Lumora.Simulation.Particles;
 
 namespace Lumora.Core.Components;
 
-// Datamodel wrapper around one simulation module. The component owns synced tunables and nothing
-// else: it creates a plain simulation module, registers it with the system it points at, and pushes
-// its field values into that module each frame. No per-particle work happens in a component.
-//
-// Registration order in the system decides pipeline order within a phase, so attaching two forces
-// gives the same result every time rather than depending on which one the datamodel happened to
-// enumerate first. -xlinka
+// registration order decides pipeline order within a phase -xlinka
 [ComponentCategory("Rendering/Particles")]
 public abstract class ParticleModuleBase : Component
 {
@@ -19,18 +13,17 @@ public abstract class ParticleModuleBase : Component
 
     private ParticleSystem? _registered;
 
-    // Null while the component is unbound.
+    // null while unbound
     internal ParticleSimModule? SimModule { get; set; }
 
-    // True when this module drives colour or size, which retires the system's built-in envelope.
+    // keep false, the envelope reads each sim modules LookRole and yields per channel. true switches the whole
+    // envelope off and a colour module drops the systems size to the 1 m placeholder, which is shit -xlinka
     internal virtual bool OverridesAppearance => false;
 
-    // True when this module needs the rotation integrator running.
     internal virtual bool RequiresRotationSimulation => false;
 
-    // True when this module puts a meaningful rotation on particles WITHOUT needing per-frame
-    // integration - a birth-time roll, for instance. The renderer has to be told to honour rotations
-    // either way, or a static roll is computed and then quietly thrown away at draw time. -xlinka
+    // true when rotation needs no per-frame integration, e.g. a birth-time roll. renderer must honour rotations
+    // either way, or a static roll gets computed then dropped at draw time -xlinka
     internal virtual bool ProducesRotation => RequiresRotationSimulation;
 
     internal abstract ParticleSimModule CreateSimModule();
