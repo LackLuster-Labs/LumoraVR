@@ -6,15 +6,11 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Assets.Interop;
 
-// Values that come from nowhere else: constants, the world objects a graph names, relays and casts that pass
-// a value on unchanged, cards that only show one, and live reads of a field or an element. None of them is a
-// node of ours: a constant lands on the port that reads it, a world object becomes a binding on that port, and
-// a relay hands its reader whatever feeds it. -xlinka
 internal static partial class PackageNodeTable
 {
     private static void Values()
     {
-        // A constant the graph names as a field is kept in one, so what is written into it is what is read.
+        // a constant the graph treats as a field gets a real field, so writes into it are what gets read
         Same(s =>
         {
             if (s.Node.Class != "GlobalValue" && NamedAsField(s, s.Node) && ConstantHolder(s, s.Node) is { } field
@@ -29,8 +25,8 @@ internal static partial class PackageNodeTable
         }, "ValueInput", "ValueObjectInput", "GlobalValue");
         On("RefObjectInput", s => s.OutWorld("", s.Index.World(s.Node.Ref("Target"))));
 
-        // A global reference is the object it holds, unless a reference drive in the graph aims it: then it is
-        // whatever that drive shows, worked out where it is read.
+        // global reference = the object it holds, unless a reference drive in the graph targets it, then it's the
+        // drive's value, resolved at the read
         On("GlobalReference", s =>
         {
             if (s.Node.Has("Reference") && s.Node.Data.TryGetNode("Reference") is Persistence.DataTreeDictionary member
@@ -48,13 +44,14 @@ internal static partial class PackageNodeTable
             "ContinuouslyChangingObjectRelay", "ValueToObjectCast", "ObjectCast");
         On("ContinuationRelay", s => s.OpThrough("", "Next"));
 
-        // Cards that show a value; nothing to carry.
+        // display cards, nothing to carry
         Same(_ => { }, "ValueDisplay", "ObjectDisplay");
 
-        // Served by the node beside them, which reads what they hold.
+        // no-op, the node next to it reads what these hold
         Same(_ => { }, "FieldDriveBase+Proxy", "ReferenceDrive+Proxy", "GetActiveUserSelf+Proxy", "OnLoaded+Proxy",
             "DataModelValueFieldStore+Store", "DataModelObjectFieldStore+Store", "DataModelObjectRefStore+Store", "DynamicImpulseReceiver+Proxy",
-            "DynamicImpulseReceiverWithObject+Proxy", "ElapsedTime+Proxy", "OnDuplicate+Proxy", "FieldHookBase+Proxy");
+            "DynamicImpulseReceiverWithObject+Proxy", "ElapsedTime+Proxy", "OnDuplicate+Proxy", "FieldHookBase+Proxy",
+            "AsyncDynamicImpulseReceiver+Proxy", "AsyncDynamicImpulseReceiverWithObject+Proxy", "AsyncDynamicImpulseReceiverWithValue+Proxy");
 
         Same(s =>
         {
@@ -65,7 +62,7 @@ internal static partial class PackageNodeTable
                 s.Fail("its type has no counterpart here");
                 return;
             }
-            // An entry of the package's interface palette is a fixed colour, read as that constant.
+            // a package UI palette entry is a fixed colour, read as that constant
             if (field == null && s.Index.PaletteEntry(GlobalTarget(s.Index, s.Node, "Source"), out var code, out bool hex))
             {
                 if (hex)
@@ -103,7 +100,6 @@ internal static partial class PackageNodeTable
             s.Out("", read, "target");
         });
 
-        // The person whose body this is: whoever's body the script's own slot is in.
         On("GetActiveUserSelf", s =>
         {
             string self = s.Add("SelfSlot");
@@ -113,7 +109,7 @@ internal static partial class PackageNodeTable
         });
     }
 
-    // What a reference holds, from a SyncRef<T> type argument: our handle type for T.
+    // our handle type for T from a SyncRef<T> type arg
     private static string? ReferencedType(PackageNodeScope s)
     {
         if (s.Node.Args.Count == 0)

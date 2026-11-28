@@ -5,9 +5,6 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Assets.Interop;
 
-// What starts flow. A package's per-frame and on-change nodes become On Update, with a Watch for a change and
-// an If for which way it went; its button events become sourced press and hover events on the button's slot.
-// Which machine they run on is the script's mode, decided for the whole graph. -xlinka
 internal static partial class PackageNodeTable
 {
     private static void Events()
@@ -15,12 +12,23 @@ internal static partial class PackageNodeTable
         On("Update", s =>
         {
             string tick = s.Add("OnUpdate");
+            s.In("UpdatingUser", tick, "updatingUser");
+            s.In("SkipIfNull", tick, "skipIfNull");
             s.Exit("OnUpdate", tick, "next");
         });
 
+        On("LocalUpdate", s =>
+        {
+            string tick = s.Add("OnLocalUpdate");
+            s.Exit("OnUpdate", tick, "next");
+        });
+
+        // an update of the updating users, same as Update, only their machine looks, the hosts with nobody set
         On("FireWhileTrue", s =>
         {
             string tick = s.Add("OnUpdate");
+            s.In("UpdatingUser", tick, "updatingUser");
+            s.In("SkipIfNull", tick, "skipIfNull");
             string check = s.Add("If");
             s.Flow(tick, "next", check);
             s.In("Condition", check, "condition");
@@ -29,18 +37,13 @@ internal static partial class PackageNodeTable
 
         Same(s =>
         {
-            bool onTrue = s.Node.Class == "FireOnTrue";
-            string tick = s.Add("OnUpdate");
-            string watch = s.Add("Watch", "bool");
-            string which = s.Add("If");
-            s.Flow(tick, "next", watch);
-            s.In("Condition", watch, "value");
-            s.Flow(watch, "changed", which);
-            s.In("Condition", which, "condition");
-            s.Exit("OnChanged", which, onTrue ? "true" : "false");
+            string edge = s.Add(s.Node.Class == "FireOnTrue" ? "FireOnTrue" : "FireOnFalse");
+            s.In("Condition", edge, "condition");
+            s.In("OnlyForUser", edge, "onlyForUser");
+            s.Exit("OnChanged", edge, "next");
         }, "FireOnTrue", "FireOnFalse");
 
-        // A changed thing is another thing, or none once it has left the world.
+        // changed = became another element, or none once it left the world
         Same(s =>
         {
             if (ObjectType(s.Node.Args.Count > 0 ? s.Node.Args[0] : null) is not { } type)
@@ -48,7 +51,7 @@ internal static partial class PackageNodeTable
                 s.Fail("its type has no counterpart here");
                 return;
             }
-            string tick = s.Add("OnUpdate");
+            string tick = s.Add("OnLocalUpdate");
             string watch = s.Add("Watch", type);
             s.Flow(tick, "next", watch);
             s.In("Value", watch, "value");
@@ -58,6 +61,13 @@ internal static partial class PackageNodeTable
         On("OnLoaded", s =>
         {
             string start = s.Add("OnStart");
+            s.In("OnlyHost", start, "onlyHost");
+            s.Exit("Trigger", start, "next");
+        });
+        On("OnStart", s =>
+        {
+            string start = s.Add("OnStart");
+            s.In("OnlyHost", start, "onlyHost");
             s.Exit("Trigger", start, "next");
         });
         On("OnDuplicate", s =>
@@ -65,6 +75,25 @@ internal static partial class PackageNodeTable
             string copied = s.Add("OnDuplicated");
             s.Exit("Trigger", copied, "next");
         });
+        // package OnActivated/OnDeactivated follow the node's own slot, same as ours
+        On("OnActivated", s =>
+        {
+            string on = s.Add("OnActivated");
+            s.In("OnlyHost", on, "onlyHost");
+            s.Exit("Trigger", on, "next");
+        });
+        On("OnDeactivated", s =>
+        {
+            string off = s.Add("OnDeactivated");
+            s.In("OnlyHost", off, "onlyHost");
+            s.Exit("Trigger", off, "next");
+        });
+        On("OnDestroying", s =>
+        {
+            string going = s.Add("OnDestroying");
+            s.Exit("Trigger", going, "next");
+        });
+        Same(_ => { }, "OnActivated+Proxy", "OnDeactivated+Proxy", "OnDestroying+Proxy");
 
         On("ButtonEvents", s =>
         {
@@ -80,8 +109,9 @@ internal static partial class PackageNodeTable
                 string? id = s.Node.Ref("Button");
                 if (s.Index.TryNode(id, out var global, out _))
                     id = global.Ref("Reference");
-                // A button that did not come across, or no button at all, is never pressed: nothing leaves it,
-                // and what reads its press point reads nothing. The rest of the graph still runs.
+                // a non-imported button, or none, never fires, no flow out and press point reads null. the rest of
+                // the
+                // graph still runs
                 s.Problem(id != null ? $"listens to {s.Index.Describe(id)}, so it never fires" : "listens to no button, so it never fires");
                 s.OutConstant("GlobalPoint", null);
                 s.OutConstant("LocalPoint", null);
@@ -92,9 +122,6 @@ internal static partial class PackageNodeTable
         });
     }
 
-    // A press is heard as it lands, every frame it is held and as it ends, each carrying where it is. Each keeps
-    // where it was in a Stored Value before going on, so whatever reads the point after any of them, or after a
-    // wait, reads the latest one, as the package's single set of outputs does. -xlinka
     private static void ButtonEvents(PackageNodeScope s, Slot slot)
     {
         var points = new List<(string Theirs, string Ours, string Type)>();

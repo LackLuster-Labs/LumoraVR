@@ -3,8 +3,6 @@
 
 namespace Lumora.Core.Assets.Interop;
 
-// Package nodes that are a node of ours port for port, with what an unwired package input means where ours
-// would differ. -xlinka
 internal static partial class PackageNodeTable
 {
     private static void Maps()
@@ -49,7 +47,7 @@ internal static partial class PackageNodeTable
         Map("ValueReciprocal", "Divide", "{T},{T}", ins: "N=b", outs: "=result", set: "a=1");
         Map("Atan_Float", "Atan2", "float,float", ins: "N=y", outs: "=radians", set: "x=1");
         Map("Pack_ColorX", "MakeHdrColor", "float,float,float,float", ins: "R=r G=g B=b A=a", outs: "=color", values: "A=0");
-        Map("RandomInt", "RandomInt", "int,int", ins: "Min=min Max=max", outs: "=result", values: "Max=1");
+        Map("RandomInt", "RandomFloat", "int,int", ins: "Min=min Max=max", outs: "=result", values: "Max=1");
         Map("ValueDec", "Subtract", "{T},{T}", ins: "N=a", outs: "=result", set: "b=1");
         Map("ValueMax", "Max", "{T},{T}", ins: "A=a B=b", outs: "=result");
         Map("Atan2_Float", "Atan2", "float,float", ins: "Y=y X=x", outs: "=radians");
@@ -65,7 +63,7 @@ internal static partial class PackageNodeTable
         Map("ValueMin", "Min", "{T},{T}", ins: "A=a B=b", outs: "=result");
         Map("Mask_Float3", "Mask", "bool3,float3,float3", ins: "Mask=mask OnTrue=whenTrue OnFalse=whenFalse", outs: "=result");
         Map("ValueAddMulti", "Add", "{T}*", ins: "Inputs[]=", outs: "=result");
-        Map("InverseRotation_floatQ", "InverseRotation", "floatQ", ins: "Q=rotation", outs: "=inverse", values: "Q=[0,0,0,1]");
+        Map("InverseRotation_floatQ", "MatrixInverse", "floatQ", ins: "Q=rotation", outs: "=inverse", values: "Q=[0,0,0,1]");
         Map("LookRotation_floatQ", "FacingRotation", "float3,float3", ins: "Forward=forward Up=up", outs: "=rotation", values: "Forward=[0,0,1] Up=[0,1,0]");
         Map("Remap11_01_Float", "Remap", "float,float,float,float,float", ins: "Value=value", outs: "=result", set: "fromMin=-1 fromMax=1 toMin=0 toMax=1");
         Map("LegacyFloorToInt_Float", "FloorToInt", "float", ins: "N=value", outs: "=result");
@@ -99,7 +97,7 @@ internal static partial class PackageNodeTable
         Map("For", "For", null, ins: "Count=count Reverse=reverse", outs: "Iteration=index", ops: "=in", exits: "LoopIteration=body LoopEnd=completed");
         Map("ToLower", "LowerCase", null, ins: "Str=text", outs: "=result");
         Map("AsyncFor", "For", null, ins: "Count=count Reverse=reverse", outs: "Iteration=index", ops: "=in", exits: "LoopIteration=body LoopEnd=completed");
-        Map("Cast_int2_To_float2", "ToFloatVector", "int2", ins: "Input=value", outs: "=result");
+        Map("Cast_int2_To_float2", "ToFloat", "int2", ins: "Input=value", outs: "=result");
         Map("ToLocalTime", "DateToLocal", null, ins: "DateTime=date", outs: "=local");
         Map("ObjectNotEquals", "IsSame", "{T}", ins: "A=a B=b", outs: "=same");
         Map("GetChild", "ChildAt", null, ins: "Instance=slot ChildIndex=index", outs: "=child");
@@ -134,11 +132,7 @@ internal static partial class PackageNodeTable
         Map("GetActiveUserRoot", "UserOf", "slot", ins: "Instance=slot", outs: "=user");
         Map("CharacterLinearVelocity", "UserVelocity", null, ins: "Character=user", outs: "=velocity");
         Map("GlobalVectorToLocal", "ConvertVector", null, ins: "Instance=to GlobalVector=vector", outs: "=converted");
-        Map("LeftHandPosition", "HandPosition", null, ins: "UserRoot=user", outs: "=position", set: "left=true");
-        Map("LeftHandRotation", "HandOrientation", null, ins: "UserRoot=user", outs: "=rotation", set: "left=true");
         Map("HipsPosition", "UserBodyPose", null, ins: "UserRoot=user", outs: "=hips");
-        Map("RightHandPosition", "HandPosition", null, ins: "UserRoot=user", outs: "=position", set: "left=false");
-        Map("RightHandRotation", "HandOrientation", null, ins: "UserRoot=user", outs: "=rotation", set: "left=false");
         Map("HeadPosition", "HeadPosition", null, ins: "UserRoot=user", outs: "=position");
         Map("LocalUserRoot", "MachineUser", null, outs: "=user");
         Map("IsUserPresent", "UserPresence", null, ins: "User=user", outs: "=present");
@@ -159,7 +153,7 @@ internal static partial class PackageNodeTable
         Map("ReadDynamicValueVariable", "ReadScopedVariable", "{T}", ins: "Source=slot Path=path", outs: "Value=value FoundValue=found");
         Map("SetPosition", "SeekMedia", null, ins: "Target=slot Position=seconds", ops: "=in", exits: "Next=next");
         Map("DeltaTime", "FrameDelta", null, outs: "=seconds");
-        Map("IsPlaying", "MediaPlaying", null, ins: "Source=slot", outs: "=playing");
+        Map("IsPlaying", "MediaState", null, ins: "Source=slot", outs: "=playing");
         Map("DynamicVariableObjectInput", "ReadScopedVariable", "{T}", ins: "VariableName=path", outs: "Value=value HasValue=found");
         Map("ReadDynamicObjectVariable", "ReadScopedVariable", "{T}", ins: "Source=slot Path=path", outs: "Value=value FoundValue=found");
         Map("MulDeltaTime", "Multiply", "{T},float", ins: "A=a", outs: "=result");

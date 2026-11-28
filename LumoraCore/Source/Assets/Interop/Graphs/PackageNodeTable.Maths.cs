@@ -8,14 +8,11 @@ using System.Text.RegularExpressions;
 
 namespace Lumora.Core.Assets.Interop;
 
-// Maths and values that are not one node of ours: followers with a memory, comparisons within a tolerance,
-// angles, colours, text formatted from a constant pattern, and picking by index, each built from our nodes.
-// -xlinka
 internal static partial class PackageNodeTable
 {
     private static void Maths()
     {
-        // Rotations compose rather than multiply: the second turn first, then the first.
+        // rotations compose, they dont multiply, second turn first then the first
         On("ValueMul", s =>
         {
             if (s.Arg(0) is not { } type)
@@ -36,7 +33,7 @@ internal static partial class PackageNodeTable
             s.In("B", product, "b", Identity(type));
             s.Out("", product, "result");
         });
-        // A whole number divided by zero is 0 in the package, where ours would stop the call.
+        // integer divide by zero is 0 in the package, ours would stop the call
         On("ValueDiv", s =>
         {
             if (s.Arg(0) is not { } type)
@@ -87,7 +84,13 @@ internal static partial class PackageNodeTable
             ("Avg_Float4", "float4"), ("Avg_ColorX", "colorHDR") })
             Map(cls, "Average", $"{type},{type}", ins: "A=a B=b", outs: "=result");
         Map("Unpack_Float4", "SplitVector", "float4", ins: "V=vector", outs: "X=x Y=y Z=z W=w");
-        Map("Parse_Int", "ParseInt", null, ins: "Str=text", outs: "Value=value IsParsed=ok");
+        Map("Parse_Int", "Parse", "int", ins: "Str=text", outs: "Value=value IsParsed=parsed");
+        // quantities of any kind PackageNode.OurType knows. unwired format unit = auto, the unit picked by size
+        Map("BaseValue", "QuantityBaseValue", "{T}", ins: "Value=quantity", outs: "=value");
+        Map("FromBaseValue", "QuantityFromBaseValue", "{T}", ins: "BaseValue=value", outs: "=quantity");
+        Map("FormatQuantity", "FormatQuantity", "{T}", ins: "Value=quantity FormatUnit=unit FormatNumber=format UseLongNames=longNames",
+            outs: "=text", values: "FormatUnit=auto");
+        Map("ParseQuantity", "ParseQuantity", "{T}", ins: "Str=text DefaultUnit=unit", outs: "Value=quantity IsParsed=parsed");
         Map("ComposeTRS_Float4x4", "ComposeTRS", null, ins: "Position=position Rotation=rotation Scale=scale", outs: "=matrix",
             values: "Rotation=[0,0,0,1] Scale=[1,1,1]");
         foreach (var (cls, part) in new[] { ("Decomposed_Position_Float4x4", "position"), ("Decomposed_Rotation_Float4x4", "rotation"),
@@ -96,7 +99,7 @@ internal static partial class PackageNodeTable
         foreach (var (cls, part) in new[] { ("Decomposed_Rotation_Float3x3", "rotation"), ("Decomposed_Scale_Float3x3", "scale") })
             Map(cls, "DecomposeMatrix", "float3x3", ins: "A=matrix", outs: $"={part}");
 
-        // Away from the plane across b: what lies along b turned back, the rest kept.
+        // reflect across the plane with normal b, flip the part along b and keep the rest
         On("Reflect_Float3", s =>
         {
             string along = s.Add("Dot", "float3,float3");
@@ -120,9 +123,6 @@ internal static partial class PackageNodeTable
             s.Out("", mirrored, "result");
         });
 
-        // Along the rotations by lerp, 0 the first and 1 the next: each neighbouring pair blended by the part of
-        // lerp between them, and the pair lerp falls in picked. Before the first it is the first, past the end
-        // the last.
         On("MultiSlerp_floatQ", s =>
         {
             int count = s.Node.Refs("Operands").Count;
@@ -192,7 +192,7 @@ internal static partial class PackageNodeTable
             s.Out("", square, "result");
         });
 
-        // Left to right, one Subtract a step.
+        // left to right, one Subtract per step
         On("ValueSubMulti", s =>
         {
             if (s.Arg(0) is not { } type)
@@ -220,7 +220,7 @@ internal static partial class PackageNodeTable
             s.Out("", last!, "result");
         });
 
-        // Not the same, by value, for every type.
+        // not equal by value, for every type
         Same(s =>
         {
             var type = s.Node.Class == "ObjectNotEquals" ? ObjectType(s.Node.Args.Count > 0 ? s.Node.Args[0] : null) : s.Arg(0);
@@ -237,7 +237,7 @@ internal static partial class PackageNodeTable
             s.Out("", not, "result");
         }, "ValueNotEquals", "ObjectNotEquals");
 
-        // Output i is the value where the index is i, else the default.
+        // output i is the value when index is i, else the default
         On("ValueDemultiplex", s =>
         {
             if (s.Arg(0) is not { } type)
@@ -263,7 +263,7 @@ internal static partial class PackageNodeTable
             }
         });
 
-        // The first wired entry equal to the match, -1 when none.
+        // first wired entry equal to the match, -1 when none
         On("IndexOfFirstValueMatch", s =>
         {
             if (s.Arg(0) is not { } type)
@@ -302,8 +302,6 @@ internal static partial class PackageNodeTable
             s.Out("FoundMatch", found, "result");
         });
 
-        // A constant pattern becomes the text it builds: its pieces and each value in turn, numbers to the
-        // decimals a pattern like {0:F3} or {0:.0} asks for.
         On("FormatString", s =>
         {
             var format = s.Feeder("Format") is { Class: "ValueObjectInput" } constant ? constant.Value("Value") as string : null;
@@ -368,7 +366,6 @@ internal static partial class PackageNodeTable
         });
     }
 
-    // The decimals a numeric format asks for: Fk or Nk, bare F or N for two, or a custom 0.00 or .0.
     private static int? Decimals(string spec)
     {
         if (spec.Length == 0)
@@ -379,7 +376,7 @@ internal static partial class PackageNodeTable
         return dot >= 0 ? spec.Length - dot - 1 : 0;
     }
 
-    // The package node feeding entry i of a list input, through relays and casts.
+    // package node feeding entry i of a list input, through relays and casts
     private static PackageNode? FeederAt(PackageNodeScope s, string list, int index)
     {
         var ids = s.Node.Refs(list);
@@ -393,7 +390,6 @@ internal static partial class PackageNodeTable
         return null;
     }
 
-    // What type of value a package node gives, from its own generic argument, where it says.
     private static string? ValueTypeOf(PackageNode node)
     {
         if (node.Class is "ValueObjectInput" or "ObjectConditional" || node.Class.StartsWith("ToString", StringComparison.Ordinal)

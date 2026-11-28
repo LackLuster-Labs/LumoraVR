@@ -7,9 +7,8 @@ using System.Globalization;
 
 namespace Lumora.Core.Assets.Interop;
 
-// Flow: branches, waits, starting a chain beside another, sending flow to receivers by tag
-// (PackageNodeTable.Impulses.cs), and the buttons on a card. A wait here ends its chain and runs what follows as a call of its own, so a chain that went on at
-// once beside a wait (a started task, a wait's own trigger) is a Sequence that runs it first. -xlinka
+// waits end the current chain and continue through a separate call
+// schedule the waiting branch first when another branch must continue immediately - xlinka
 internal static partial class PackageNodeTable
 {
     private static void Flow()
@@ -38,7 +37,7 @@ internal static partial class PackageNodeTable
             s.Exit("Next", wait, "then");
         }, "DelaySecondsFloat", "DelayUpdatesOrSecondsFloat");
 
-        // A number of frames: one Delay of no time waits one frame, so that many in a row.
+        // N frames, a zero-time Delay waits one frame so chain N of them
         Same(s =>
         {
             int frames = 1;
@@ -69,7 +68,7 @@ internal static partial class PackageNodeTable
                 s.In("Value", keep, "value");
                 s.Out("DelayedValue", kept, "value");
                 s.Op("", keep);
-                // The value is kept before the trigger's chain runs, as the package keeps it.
+                // value is kept before the trigger's chain runs, same as the package
                 if (s.Wired("OnTriggered"))
                 {
                     string both = s.Add("Sequence");
@@ -89,7 +88,7 @@ internal static partial class PackageNodeTable
             s.Exit("Next", last, "then");
         }, "DelayUpdates", "DelayUpdatesWithObject");
 
-        // The start runs once before the first turn, then the body while the condition holds.
+        // start runs once before the first iteration, then the body while the condition holds
         On("While", s =>
         {
             string loop = s.Add("While");
@@ -107,7 +106,7 @@ internal static partial class PackageNodeTable
             s.Flow(both, "out1", loop);
         });
 
-        // The value as flow arrived, kept for after the wait, then the trigger's chain, then the wait.
+        // keep the value as flow arrived for after the wait, then run the trigger's chain, then the wait
         Same(s =>
         {
             if (s.Arg(0) is not { } type)
@@ -137,8 +136,6 @@ internal static partial class PackageNodeTable
             s.Exit("Next", wait, "then");
         }, "DelayWithValueSecondsFloat", "DelayWithValueSecondsDouble", "DelayWithValueSecondsInt");
 
-        // What the value was the delay ago: every frame it is noted with the time, notes older than the delay are
-        // dropped, and the oldest left is the answer, nothing before the first note.
         On("DelayValue", s =>
         {
             if (s.Arg(0) is not { } type)
@@ -213,13 +210,7 @@ internal static partial class PackageNodeTable
             s.Flow(noteValue, "next", noteStamp);
         });
 
-        On("LocalImpulseTimeoutSeconds", s =>
-        {
-            string gate = s.Add("Cooldown");
-            s.In("Timeout", gate, "seconds", 0d);
-            s.Op("Trigger", gate);
-            s.Exit("Next", gate, "next");
-        });
+        On("LocalImpulseTimeoutSeconds", s => ImpulseTimeout(s, (node, port) => s.In("Timeout", node, port, 0d)));
 
         Same(s =>
         {
@@ -227,12 +218,50 @@ internal static partial class PackageNodeTable
             s.Exit("Target", call, "next");
         }, "CallInput", "AsyncCallInput");
 
-        Same(SendImpulse, "DynamicImpulseTrigger", "DynamicImpulseTriggerWithObject");
-        Same(ReceiveImpulse, "DynamicImpulseReceiver", "DynamicImpulseReceiverWithObject");
+        Same(SendImpulse, "DynamicImpulseTrigger", "DynamicImpulseTriggerWithObject", "AsyncDynamicImpulseTrigger", "AsyncDynamicImpulseTriggerWithObject",
+            "AsyncDynamicImpulseTriggerWithValue");
+        Same(ReceiveImpulse, "DynamicImpulseReceiver", "DynamicImpulseReceiverWithObject", "AsyncDynamicImpulseReceiver", "AsyncDynamicImpulseReceiverWithObject",
+            "AsyncDynamicImpulseReceiverWithValue");
     }
 
-    // A wait with a trigger of its own: the trigger's chain runs first, then the wait. Wait null means the
-    // node's own flow in is already taken and only the trigger needs placing ahead of it.
+    // lets flow through once the timeout has run out since it last did
+    // with Reset in use the reopen time is kept and the reset brings it forward, else our cooldown does the same
+    // timeoutInto wires the timeout in seconds into one of our ports
+    private static void ImpulseTimeout(PackageNodeScope s, Action<string, string> timeoutInto)
+    {
+        if (!s.IsRead("Reset"))
+        {
+            string gate = s.Add("Cooldown");
+            timeoutInto(gate, "seconds");
+            s.Op("Trigger", gate);
+            s.Exit("Next", gate, "next");
+            return;
+        }
+        string opens = s.Add("StoredValue", "double");
+        s.Set(opens, "initial", -1e12);
+        string clock = s.Add("WorldTime");
+        string open = s.Add("GreaterOrEqual", "double,double");
+        s.Wire(clock, "seconds", open, "a");
+        s.Wire(opens, "value", open, "b");
+        string pass = s.Add("If");
+        s.Wire(open, "result", pass, "condition");
+        s.Op("Trigger", pass);
+        string later = s.Add("Add", "double,double");
+        s.Wire(clock, "seconds", later, "a");
+        timeoutInto(later, "b");
+        string shut = s.Add("WriteValue", "double");
+        s.Set(shut, "var", opens);
+        s.Wire(later, "result", shut, "value");
+        s.Flow(pass, "true", shut);
+        s.Exit("Next", shut, "next");
+        string reopen = s.Add("WriteValue", "double");
+        s.Set(reopen, "var", opens);
+        s.Set(reopen, "value", -1e12);
+        s.Op("Reset", reopen);
+    }
+
+    // wait with its own trigger, trigger chain first then the wait
+    // wait null = the nodes flow in is already taken, only the trigger needs placing ahead of it
     private static void Start(PackageNodeScope s, string? wait)
     {
         if (!s.Wired("OnTriggered"))

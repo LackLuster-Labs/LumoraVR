@@ -7,24 +7,17 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Assets.Interop;
 
-// What the importer keeps of a package for its node graphs: the node components it does not attach, where
-// every slot sat in the package, and which of our members each of the package's member ids became.
 internal sealed class PackageNodeInput
 {
     public readonly List<PackageNodeRecord> Nodes = new();
     public readonly Dictionary<string, PackageSlotRecord> Slots = new(StringComparer.OrdinalIgnoreCase);
     public readonly Dictionary<string, PackageMemberRecord> Members = new(StringComparer.OrdinalIgnoreCase);
 
-    // Where each slot stood among its siblings in the package, whether it was on, and whether it was a node's
-    // card, by the package's slot id.
+    // per package slot id = sibling position, active, and whether it was a node card
     public readonly Dictionary<string, PackageSlotFacts> SlotFacts = new(StringComparer.OrdinalIgnoreCase);
 
-    // The members of components that were not attached, by id, with their component's type: only to say what a
-    // graph reached for that did not come across.
     public readonly Dictionary<string, string> Unattached = new(StringComparer.OrdinalIgnoreCase);
 
-    // The same components by their own id, with what they stored, for a graph that reads one it can stand in for
-    // itself: a websocket client the graph listens to becomes its own connection.
     public readonly Dictionary<string, (string Type, DataTreeDictionary Data)> UnattachedParts = new(StringComparer.OrdinalIgnoreCase);
 
     public void RecordUnattached(string type, DataTreeDictionary data)
@@ -38,10 +31,10 @@ internal sealed class PackageNodeInput
         }
     }
 
-    // Recorded only for a package that has node graphs at all.
+    // only recorded when the package has node graphs
     public bool Wanted { get; set; }
 
-    // The package's type table: a stored type is an index into it.
+    // package type table, stored types are indices into it
     public IReadOnlyList<string> TypeNames { get; set; } = System.Array.Empty<string>();
 
     public void RecordMembers(IWorldElement owner, DataTreeDictionary data)
@@ -73,9 +66,8 @@ internal sealed class PackageNodeInput
         }
     }
 
-    // A list entry that is a record keeps its members beside its id, and a record inside it keeps its own the same
-    // way. Each is kept by its entry and its path in the entry, so a drive or a driver of one finds the member of
-    // the entry it means.
+    // record list entries keep members beside their id, nested records the same
+    // kept by entry and path in the entry, so a drive or driver finds the member of the right entry
     private void RecordWithin(IWorldElement owner, string list, int index, DataTreeDictionary record, string path)
     {
         foreach (var (name, value) in record.Children)
@@ -89,9 +81,7 @@ internal sealed class PackageNodeInput
         }
     }
 
-    // A record held in place keeps its members beside its id. A component of ours that carries them as members of
-    // its own names them "Record.Member" in its aliases, and only then are their ids kept, so a driver of one
-    // finds the member it means.
+    // inline record, member ids only kept where our component aliases "Record.Member" so a driver finds that member
     private void RecordNested(Component owner, string record, DataTreeDictionary data)
     {
         foreach (var (name, value) in data.Children)
@@ -108,12 +98,12 @@ internal sealed class PackageNodeInput
         => ((data.TryGetNode(member) as DataTreeDictionary)?.TryGetNode("Data") as DataTreeValue)?.Value;
 }
 
-// Sequence counts slots in the order they were read, so it keeps the package's order among siblings.
+// Sequence counts slots in read order, keeps the package's sibling order
 internal readonly record struct PackageSlotFacts(long OrderOffset, int Sequence, bool Active, bool NodeCard);
 
 internal readonly record struct PackageNodeRecord(string SlotId, string Encoded, DataTreeDictionary Data);
 
 internal sealed record PackageSlotRecord(string Id, string? ParentId, string Name, Slot Slot);
 
-// Within is a member's path inside the list entry at Index, for one kept in an entry.
+// Within = the members path inside the list entry at Index
 internal readonly record struct PackageMemberRecord(IWorldElement Owner, string Member, int Index, string? Within = null);

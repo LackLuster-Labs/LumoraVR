@@ -8,14 +8,11 @@ using Lumora.Script;
 
 namespace Lumora.Core.Assets.Interop;
 
-// How each kind of package node becomes ours, by its class name. Most are a node of ours with the ports
-// renamed, written with Map; the rest are handlers of their own, by family, in the partial files beside this
-// one. A node with no entry is not converted and stays a placeholder in its graph. -xlinka
 internal static partial class PackageNodeTable
 {
     private static readonly Dictionary<string, Action<PackageNodeScope>> Handlers = new(StringComparer.Ordinal);
 
-    // The generated maps first, so a handler written for a node replaces its map.
+    // generated maps first, so a hand-written handler replaces its map
     static PackageNodeTable()
     {
         Maps();
@@ -39,6 +36,15 @@ internal static partial class PackageNodeTable
         Text();
         Playback();
         Session();
+        TailMath();
+        TailOps();
+        TailData();
+        TailWorld();
+        TailCloud();
+        TailLanes();
+        TailCasts();
+        TailRest();
+        TailVolume();
     }
 
     public static bool TryGet(string cls, out Action<PackageNodeScope> handler) => Handlers.TryGetValue(cls, out handler!);
@@ -53,12 +59,9 @@ internal static partial class PackageNodeTable
             Handlers[cls] = handler;
     }
 
-    // A node of ours standing in for a package node port for port. Signature: null for our default overload, a
-    // literal, or a template where {T}, {T0}, {T1} are the package node's generic arguments in our types and
-    // {T}* repeats {T} once per entry of the list input. Ports are "Package=ours" pairs, "" for the node itself
-    // and "List[]=" for a list input spread over our lettered inputs. Values are what an unwired package input
-    // means where ours would differ: numbers, true or false, [lists], or "identity". Set gives our ports that
-    // have nothing on the package side a value.
+    // signature templates substitute {T} or numbered generic arguments and {T}* repeats per list item
+    // port pairs use imported=local names and an empty name targets the node
+    // values supplies unwired defaults and set supplies local-only inputs - xlinka
     private static void Map(string cls, string ours, string? signature, string ins = "", string outs = "", string ops = "",
         string exits = "", string values = "", string set = "")
     {
@@ -151,7 +154,6 @@ internal static partial class PackageNodeTable
         return template;
     }
 
-    // A value written in the table, shaped for the node at hand.
     private static object? Value(string text, PackageNodeScope s)
     {
         if (text == "true" || text == "false")
@@ -171,7 +173,6 @@ internal static partial class PackageNodeTable
         return text;
     }
 
-    // What multiplying by leaves alone, for a type.
     private static object? Identity(string? type) => type switch
     {
         "float2" or "int2" => new[] { 1d, 1d },

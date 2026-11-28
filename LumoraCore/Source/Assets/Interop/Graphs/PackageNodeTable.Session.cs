@@ -6,8 +6,7 @@ using System.Globalization;
 
 namespace Lumora.Core.Assets.Interop;
 
-// People arriving, other worlds, and the slots a session graph tags and finds. A package addresses other worlds
-// by its own records, which name no world here, so a graph looking for one never finds it. -xlinka
+// external record addresses do not resolve to local worlds - xlinka
 internal static partial class PackageNodeTable
 {
     private static void Session()
@@ -16,20 +15,64 @@ internal static partial class PackageNodeTable
         On("UserSpawn", s => UserArrives(s, "OnUserSpawned", "OnSpawn", "SpawnedUser"));
         Same(_ => { }, "UserJoined+Proxy", "UserSpawn+Proxy");
 
+        // only the current session address resolves and focus changes apply to the local user - xlinka
         On("FocusWorld", s =>
         {
-            s.Problem("focuses a world by the package's own address, which names no world here; it goes on as not found");
-            s.OpThrough("", "OnNotFound");
+            if (!NamesThisWorld(s))
+            {
+                s.Problem("focuses a world by the package's own address, which names no world here; it goes on as not found");
+                s.OpThrough("", "OnNotFound");
+                return;
+            }
+            // closing the current one after focusing it would close the very world it just focused
+            if (ConstantFlag(s, "CloseCurrent", unwired: false) != false)
+                s.Problem("Close Current on a focus of its own world would close that world, it is left out");
+            string here = s.Add("ThisWorld");
+            string focus = s.Add("FocusWorld");
+            s.Wire(here, "world", focus, "world");
+            s.Op("", focus);
+            s.Exit("OnFocused", focus, "next");
+            s.Exit("OnFail", focus, "failed");
         });
         On("OpenWorld", s =>
         {
-            s.Problem("opens a world by the package's own address, which names no world here; it goes on as having failed");
-            s.OutConstant("SessionID", null);
-            s.OutConstant("SessionURL", null);
-            s.OpThrough("", "OnOpenFail");
+            // creating another world instance requires a record that was not imported - xlinka
+            if (!NamesThisWorld(s) || ConstantFlag(s, "GetExisting", unwired: true) != true)
+            {
+                s.Problem("opens a world by the package's own address, which names no world here; it goes on as having failed");
+                s.OutConstant("SessionID", null);
+                s.OutConstant("SessionURL", null);
+                s.OpThrough("", "OnOpenFail");
+                return;
+            }
+            string id = s.Add("SessionIdentity");
+            string open = s.Add("OpenWorld");
+            s.Wire(id, "id", open, "session");
+            s.In("AutoFocus", open, "focusWhenReady", true);
+            s.Op("", open);
+            s.Exit("OnOpenStart", open, "next");
+            // done runs before ready, both only mean its open here
+            if (s.Wired("OnOpenDone") && s.Wired("OnWorldReady"))
+            {
+                string both = s.Add("Sequence");
+                s.Flow(open, "opened", both);
+                s.Exit("OnOpenDone", both, "out0");
+                s.Exit("OnWorldReady", both, "out1");
+            }
+            else
+            {
+                s.Exit("OnOpenDone", open, "opened");
+                s.Exit("OnWorldReady", open, "opened");
+            }
+            s.Exit("OnOpenFail", open, "failed");
+            s.Out("SessionID", id, "id");
+            string link = s.Add("SessionJoinLink");
+            string text = s.Add("UrlToText");
+            s.Wire(link, "url", text, "url");
+            s.Out("SessionURL", text, "text");
         });
 
-        // A node of the graph is there for as long as its script is.
+        // a graph node exists as long as its script does
         if (TryGet("ElementExists", out var exists))
         {
             On("ElementExists", s =>
@@ -44,7 +87,7 @@ internal static partial class PackageNodeTable
         Map("IndexOfChild", "SlotChildIndex", null, ins: "Instance=slot", outs: "=index");
         Map("SetTag", "SetSlotTag", null, ins: "Instance=slot Tag=tag", ops: "=in", exits: "Next=next");
 
-        // No depth given searches every level, as a negative one does; ours counts the first level as one.
+        // no depth = every level, same as negative. ours counts the first level as 1
         On("FindChildByTag", s =>
         {
             string find = s.Add("FindChildByTag");
@@ -80,11 +123,8 @@ internal static partial class PackageNodeTable
         Map("AssignRole", "SetJoinRole", null, ins: "Handle=request RoleName=role", ops: "=in", exits: "Next=next");
     }
 
-    // A join check here only hears someone once they have passed the session's own rules, so its flow begins
-    // there. What it reads of them is kept as it starts: the package's check reads them after waiting on the
-    // web, and an event's own outputs are gone once its flow has waited. What no join here carries reads as
-    // its plainest value: nobody is invited by the world or on a kiosk, and a platform mute stands for both of
-    // the package's bans, as both arrive silenced here.
+    // joiner values captured at flow start, package check reads those after a web wait when event outputs are gone
+    // platform mute = both package bans, arrive silenced
     private static void VerifyJoin(PackageNodeScope s)
     {
         if (!s.Wired("Verify"))
@@ -117,8 +157,6 @@ internal static partial class PackageNodeTable
         s.Exit("Verify", from, "next");
     }
 
-    // Who arrived reaches the host only, unless asked otherwise. They are kept while the flow runs and cleared
-    // after it, so a flow from elsewhere reading them reads nobody, as in the package.
     private static void UserArrives(PackageNodeScope s, string ours, string call, string output)
     {
         if (!s.Wired(call))
@@ -129,27 +167,7 @@ internal static partial class PackageNodeTable
         string heard = s.Add(ours);
         string after = heard;
         string afterExit = "next";
-        bool? onlyHost = ConstantFlag(s, "OnlyHost", true);
-        if (onlyHost != false)
-        {
-            string host = s.Add("IsSessionHost");
-            s.Wire(s.Add("MachineUser"), "user", host, "user");
-            string gate = s.Add("If");
-            s.Flow(heard, "next", gate);
-            if (onlyHost == true)
-                s.Wire(host, "host", gate, "condition");
-            else
-            {
-                string anyone = s.Add("Not", "bool");
-                s.In("OnlyHost", anyone, "value");
-                string either = s.Add("Or", "bool,bool");
-                s.Wire(host, "host", either, "a");
-                s.Wire(anyone, "result", either, "b");
-                s.Wire(either, "result", gate, "condition");
-            }
-            after = gate;
-            afterExit = "true";
-        }
+        s.In("OnlyHost", heard, "onlyHost");
         if (!s.IsRead(output))
         {
             s.Exit(call, after, afterExit);
@@ -169,7 +187,11 @@ internal static partial class PackageNodeTable
         s.Out(output, kept, "value");
     }
 
-    // A flag input as a constant: what it means unwired, its value when a constant feeds it, else null.
+    // only session URLs resolve here and other record addresses have no target - xlinka
+    private static bool NamesThisWorld(PackageNodeScope s)
+        => !s.Wired("WorldLink") && s.Feeder("URL")?.Class is "WorldSessionURL" or "WorldSessionWebURL";
+
+    // flag input as a constant, the unwired meaning, its value when a constant feeds it, else null
     private static bool? ConstantFlag(PackageNodeScope s, string input, bool unwired)
     {
         if (!s.Wired(input))
@@ -179,7 +201,7 @@ internal static partial class PackageNodeTable
         return null;
     }
 
-    // The package node an input names as an object, through casts, relays, sources and globals.
+    // package node an input names as an object, through casts, relays, sources and globals
     private static PackageNode? NodeNamedBy(PackageNodeScope s, string input)
     {
         string? id = s.Node.Ref(input);

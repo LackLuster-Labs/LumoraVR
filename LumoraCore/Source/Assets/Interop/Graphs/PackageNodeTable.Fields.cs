@@ -7,10 +7,6 @@ using Lumora.Script;
 
 namespace Lumora.Core.Assets.Interop;
 
-// Fields and stores: drives, values a graph keeps, and writes. A drive becomes a Drive Field on the field its
-// proxy held. A synced, saved store becomes a holder component on the script's slot, seeded with what the
-// package stored, read with Get Field and written with Set Field, so it stays synced and saved. A store kept
-// only for a chain becomes a Stored Value. A write becomes whichever write fits what it writes into. -xlinka
 internal static partial class PackageNodeTable
 {
     private abstract record Variable;
@@ -26,7 +22,7 @@ internal static partial class PackageNodeTable
         {
             var proxy = s.Helper("FieldDriveBase+Proxy");
             var field = proxy == null ? null : s.Index.World(proxy.Ref("Drive")) ?? InGraphHolder(s, proxy.Ref("Drive"));
-            // Aimed at nothing in the package, it drives nothing there either.
+            // aimed at nothing in the package, drives nothing here either
             if (proxy != null && proxy.Ref("Drive") == null)
                 return;
             if (field == null)
@@ -34,7 +30,7 @@ internal static partial class PackageNodeTable
                 s.Problem($"drives {s.Index.Describe(proxy?.Ref("Drive"))}; the drive is left out");
                 return;
             }
-            // An id field is a reference here, so a drive of one aims the reference at the element fed in.
+            // an id field is a ref here, so driving one aims the ref at the element fed in
             if (field is ISyncRef reference && s.Node.Args.Count > 0 && s.Node.Args[0] == "RefID")
             {
                 if (!ScriptTypes.TryGet(reference.TargetType, out var held) || !held.IsHandle)
@@ -52,8 +48,9 @@ internal static partial class PackageNodeTable
                 s.Fail("its type has no counterpart here");
                 return;
             }
-            // The package finds a drive's target by id AND type, so a stale id now naming a field of
-            // another shape (a colour drive on a float) drives nothing there either.
+            // package resolves a drives target by id AND type, so a stale id on another shape like a colour drive on
+            // a float
+            // drives fuck all here either
             if (s.Arg(0) is { } carried && carried != type && ScriptTypes.TryGet(carried, out var from)
                 && ScriptTypes.TryGet(type, out var to) && from.LaneCount > 0 && to.LaneCount > 0 && from.LaneCount != to.LaneCount)
             {
@@ -72,8 +69,8 @@ internal static partial class PackageNodeTable
             s.In("Value", drive, "value");
         }, "ValueFieldDrive", "ObjectFieldDrive");
 
-        // A reference drive aimed at a global reference in the graph is that reference's value, which the
-        // global itself reads; only one aimed at the world becomes a drive.
+        // a ref drive aimed at a global reference in the graph is just that references value, the global reads it
+        // only one aimed at the world becomes a drive
         On("ReferenceDrive", s =>
         {
             var proxy = s.Helper("ReferenceDrive+Proxy");
@@ -96,9 +93,7 @@ internal static partial class PackageNodeTable
             s.In("Target", drive, "target");
         });
 
-        // A hook holds its field at the value fed in from start drive to stop drive and lets it go otherwise; whether it
-        // holds is kept on the script's slot, so every machine's drive agrees. Meanwhile every other write is
-        // refused and heard: the value tried and a count of tries are kept beside it, and a new try runs on hook.
+        // hold state on the script's slot so every machine's drive matches
         On("ValueFieldHook", s =>
         {
             var field = Hooked(s);
@@ -171,7 +166,7 @@ internal static partial class PackageNodeTable
 
         On("DataModelObjectRefStore", s =>
         {
-            // A list is no world object to keep a synced reference to; the graph keeps it for itself.
+            // a list isn't a world object a synced ref can hold, the graph keeps it itself
             if (KeepsList(s.Node) is { } list)
             {
                 string kept = s.Add("StoredValue", list);
@@ -188,7 +183,7 @@ internal static partial class PackageNodeTable
             s.Out("", read, "target");
         });
 
-        // A synced switch with set, reset and toggle: each writes the holder and goes on by on set or on reset.
+        // synced switch with set, reset and toggle, each writes the holder and exits by on set or on reset
         On("DataModelBooleanToggle", s =>
         {
             if (Holder(s, s.Node) is not { } field)
@@ -231,7 +226,7 @@ internal static partial class PackageNodeTable
             s.Out("", kept, "value");
         }, "StoredValue", "StoredObject");
 
-        // Only ever the target of a write, which reads through them.
+        // only ever a write's target, the write reads through them
         Same(_ => { }, "FieldAsVariable", "ReferenceAsVariable");
 
         Same(s =>
@@ -272,7 +267,7 @@ internal static partial class PackageNodeTable
         }, "ValueWriteLatch", "ObjectWriteLatch", "ValueIndirectWriteLatch", "ObjectIndirectWriteLatch");
     }
 
-    // The field a hook holds: its target input, through sources and globals, else what its link held when saved.
+    // hooks field, its target input through sources and globals, else what its link held when saved
     private static IWorldElement? Hooked(PackageNodeScope s)
     {
         string? id = s.Node.Ref("Target");
@@ -290,8 +285,7 @@ internal static partial class PackageNodeTable
         return s.Index.World(s.Helper("+Proxy")?.Ref("Drive"));
     }
 
-    // The field a synced store keeps its value in: a holder on the script's slot, seeded with what the package
-    // stored. Made once per store.
+    // synced stores field, a holder on the scripts slot seeded with the packages stored value, made once per store
     private static IWorldElement? Holder(PackageNodeScope s, PackageNode store)
     {
         if (s.Writer.Holders.TryGetValue(store, out var made))
@@ -332,7 +326,6 @@ internal static partial class PackageNodeTable
         return member;
     }
 
-    // The type a field holds, as ours: what decides a field node's type, whatever the package called it.
     private static string? FieldType(IWorldElement element)
     {
         foreach (var face in element.GetType().GetInterfaces())
@@ -344,7 +337,7 @@ internal static partial class PackageNodeTable
         return null;
     }
 
-    // What a write writes into, from the member that names it.
+    // write target, from the member that names it
     private static Variable? VariableOf(PackageNodeScope s, string member)
     {
         if (!s.Index.TryNode(s.Node.Ref(member), out var target, out _))
@@ -377,7 +370,7 @@ internal static partial class PackageNodeTable
         return null;
     }
 
-    // The world object another node's member points at, through a global reference node when it names one.
+    // world object another node's member points at, through a global reference node if it names one
     private static IWorldElement? WorldOf(PackageNodeIndex index, PackageNode node, string member)
     {
         string? id = node.Ref(member);
@@ -386,7 +379,7 @@ internal static partial class PackageNodeTable
         return index.World(id);
     }
 
-    // The id a node's member names, through the global reference holding it.
+    // id a node member names, through the global reference holding it
     private static string? GlobalTarget(PackageNodeIndex index, PackageNode node, string member)
     {
         string? id = node.Ref(member);
@@ -395,8 +388,8 @@ internal static partial class PackageNodeTable
         return id;
     }
 
-    // A member inside the graph named as a field: a store's value is the store's holder, and a constant's value,
-    // which the graph then writes into or reads as a field, is a holder seeded with the constant.
+    // in-graph member named as a field. a stores value is the stores holder, a constants value written into or
+    // read as a field is a holder seeded with the constant
     public static IWorldElement? InGraphHolder(PackageNodeScope s, string? id)
     {
         if (!s.Index.TryNode(id, out var node, out var member))
@@ -409,7 +402,7 @@ internal static partial class PackageNodeTable
         return null;
     }
 
-    // Made once per constant.
+    // made once per constant
     private static IWorldElement? ConstantHolder(PackageNodeScope s, PackageNode constant)
     {
         if (s.Writer.Holders.TryGetValue(constant, out var made))
@@ -432,12 +425,12 @@ internal static partial class PackageNodeTable
         return member;
     }
 
-    // Whether something in the graph names a constant's value as a field, to write into or read live.
+    // true if something in the graph names a constant's value as a field, to write or read live
     private static bool NamedAsField(PackageNodeScope s, PackageNode constant)
         => constant.Data.TryGetNode("Value") is Persistence.DataTreeDictionary member
             && (member.TryGetNode("ID") as Persistence.DataTreeValue)?.Value is string id && s.Index.Read.Contains(id);
 
-    // A write's value type: the last generic argument, the first being its context where there are two.
+    // write value type = last generic arg, the first is the context when there are two
     private static string? WrittenType(PackageNodeScope s)
     {
         if (s.Node.Args.Count == 0)
@@ -446,12 +439,12 @@ internal static partial class PackageNodeTable
         return s.Node.Class.StartsWith("Object", StringComparison.Ordinal) ? ObjectType(arg) : PackageNode.OurType(arg);
     }
 
-    // The list type a reference store keeps, or null for a store of a world object.
+    // list type a ref store keeps, null for a world object store
     private static string? KeepsList(PackageNode store)
         => store.Class == "DataModelObjectRefStore" && store.Args.Count > 0 && ObjectType(store.Args[^1]) is { } type
             && type.StartsWith("list<", StringComparison.Ordinal) ? type : null;
 
-    // Our handle type for an object type of the package's, where a script can hold one.
+    // our handle type for a package object type, where a script can hold one
     private static string? ObjectType(string? their) => their switch
     {
         null => null,
@@ -459,7 +452,6 @@ internal static partial class PackageNodeTable
         _ => PackageNode.OurType(their),
     };
 
-    // Our write for one target; answers the node and whether it says if the write was taken.
     private static (string Node, bool Reports) Write(PackageNodeScope s, Variable target, string valueInput, string type)
     {
         switch (target)
@@ -507,11 +499,7 @@ internal static partial class PackageNodeTable
         throw new InvalidOperationException("no write for " + target);
     }
 
-    // A material's texture transform the import turned over for our upright V (PackageMemberMapper.FlippedUvPair):
-    // an offset is counted from the other end of the texture, v' = 1 - scale - v, so a value a graph writes or
-    // drives into one is turned over the same way, against the scale the material has as it is written; a scale
-    // leaves the offset's turn wrong once it moves, so a drive of one keeps the offset where the package had it.
-    // -xlinka
+    // V offsets use 1 - scale - offset so scale drives must update the converted offset too - xlinka
     private sealed record UvTarget(bool IsOffset, IWorldElement Scale, IWorldElement Offset);
 
     private static UvTarget? UvPair(IWorldElement field)
@@ -524,9 +512,8 @@ internal static partial class PackageNodeTable
             if (ReferenceEquals(owner.GetSyncMember(i), field))
                 name = owner.GetSyncMemberName(i);
         }
-        // A fan-out passing the value on as it is: when everything it drives is a turned-over offset, the value is
-        // turned over before it, against the first target's scale; the package fans one value out to transforms of
-        // one size.
+        // a fan-out passing the value through, if everything it drives is a flipped offset flip the value first
+        // against the first targets scale. the package fans one value out to transforms of one size
         if (name == "Value" && owner is ValueMultiDriver<Lumora.Core.Math.float2> fan)
         {
             UvTarget? first = null;
@@ -554,7 +541,7 @@ internal static partial class PackageNodeTable
         return scale is Sync<Lumora.Core.Math.float2> && offset is Sync<Lumora.Core.Math.float2> ? new UvTarget(name == offsetName, scale, offset) : null;
     }
 
-    // What feeds the package input into our port, turned over when it is an offset.
+    // package input into our port, flipped when it's an offset
     private static void UvInto(PackageNodeScope s, UvTarget uv, string theirInput, string node, string port)
     {
         if (!uv.IsOffset)
@@ -580,8 +567,7 @@ internal static partial class PackageNodeTable
         s.Wire(made, "vector", node, port);
     }
 
-    // A drive of the scale alone: the offset the package stored is kept as the scale moves, unless something
-    // in the package drives that offset itself.
+    // scale-only drive, keep the packages stored offset as the scale moves unless the package drives that offset itself
     private static void KeepOffset(PackageNodeScope s, UvTarget uv, string theirInput)
     {
         if (uv.Offset is not Sync<Lumora.Core.Math.float2> offset || uv.Scale is not Sync<Lumora.Core.Math.float2> scaleNow || offset.IsDriven)
@@ -594,7 +580,7 @@ internal static partial class PackageNodeTable
                     return;
             }
         }
-        // The package's own offset, from the turned one and the scale it was turned against.
+        // package's original offset, from the flipped one and the scale it was flipped against
         float stored = 1f - scaleNow.Value.y - offset.Value.y;
         string drive = s.Add("DriveField", "float2");
         s.Bind(drive, "field", uv.Offset, "field<float2>");
@@ -612,8 +598,8 @@ internal static partial class PackageNodeTable
         s.Wire(made, "vector", drive, "value");
     }
 
-    // Goes on by done, or by fail when the write failed: a field or reference write fails exactly when it is
-    // not taken. A stored value's write cannot fail, so a fail call there is never made.
+    // exits by done, or by fail when the write failed. a field or ref write fails exactly when it isn't taken
+    // a stored value write can't fail, so fail never fires there
     private static void AfterWrite(PackageNodeScope s, string write, bool reports, string done, string fail)
     {
         s.Exit(done, write, ActionNode.NextExit);

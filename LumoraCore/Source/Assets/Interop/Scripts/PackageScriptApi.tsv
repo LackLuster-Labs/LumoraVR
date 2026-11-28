@@ -1,0 +1,819 @@
+# engine members package scripts call, and the Loom nodes each one lowers to
+# type lines: type, the name scripts use, the name signatures use, the Loom type or -, then options
+# member lines: the signature, then a LoomSharp expression over target and a0.., a block in braces, !why when
+# nothing does it yet, or - when it means nothing in a running world
+# helpers: pointOut pointIn dirOut dirIn vecOut vecIn rotOut rotIn cross the import's mirror and root, mirror and
+# mirrorQ only the mirror, text notNull enumName tracking parts read the argument's own type, owner is an object's
+# owner as every machine reads it, keep hands a person's kept values to a flow of their own that writes them
+#
+type	System.Single	SystemSingle	float
+type	System.Int32	SystemInt32	int
+type	System.Int64	SystemInt64	long
+type	System.Double	SystemDouble	double
+type	System.Boolean	SystemBoolean	bool
+type	System.String	SystemString	string
+type	System.Char	SystemChar	string
+type	System.StringComparison	SystemStringComparison	int	enum=CurrentCulture:0,CurrentCultureIgnoreCase:1,InvariantCulture:2,InvariantCultureIgnoreCase:3,Ordinal:4,OrdinalIgnoreCase:5
+type	System.StringSplitOptions	SystemStringSplitOptions	int	enum=None:0,RemoveEmptyEntries:1
+type	System.Convert	SystemConvert	-
+type	System.Math	SystemMath	-
+type	System.Array	SystemArray	-
+type	System.Type	SystemType	-
+type	System.DateTime	SystemDateTime	-
+type	UnityEngine.Object	UnityEngineObject	slot
+type	UnityEngine.Component	UnityEngineComponent	slot	base=UnityEngine.Object
+type	UnityEngine.Behaviour	UnityEngineBehaviour	slot	base=UnityEngine.Component
+type	UnityEngine.MonoBehaviour	UnityEngineMonoBehaviour	slot	base=UnityEngine.Behaviour
+type	UnityEngine.Transform	UnityEngineTransform	slot	base=UnityEngine.Component
+type	UnityEngine.RectTransform	UnityEngineRectTransform	slot	base=UnityEngine.Transform
+type	UnityEngine.GameObject	UnityEngineGameObject	slot	base=UnityEngine.Object
+type	UdonSharp.UdonSharpBehaviour	VRCUdonCommonInterfacesIUdonEventReceiver	slot	base=UnityEngine.Behaviour	display=Behaviour
+type	VRC.Udon.UdonBehaviour	VRCUdonUdonBehaviour	slot	base=UdonSharp.UdonSharpBehaviour	display=Behaviour
+type	VRC.Udon.Common.Interfaces.IUdonEventReceiver	VRCUdonCommonInterfacesIUdonEventReceiverX	slot	base=UdonSharp.UdonSharpBehaviour	display=Behaviour
+type	UnityEngine.AudioSource	UnityEngineAudioSource	slot	base=UnityEngine.Behaviour	component=AudioCuePlayer
+type	UnityEngine.AudioLowPassFilter	UnityEngineAudioLowPassFilter	slot	base=UnityEngine.Behaviour	component=FilterEffect
+type	UnityEngine.Animator	UnityEngineAnimator	slot	base=UnityEngine.Behaviour	component=ImportedAvatarAnimator
+type	UnityEngine.Renderer	UnityEngineRenderer	slot	base=UnityEngine.Component	component=MeshRenderer
+type	UnityEngine.MeshRenderer	UnityEngineMeshRenderer	slot	base=UnityEngine.Renderer
+type	UnityEngine.SkinnedMeshRenderer	UnityEngineSkinnedMeshRenderer	slot	base=UnityEngine.Renderer
+type	UnityEngine.LineRenderer	UnityEngineLineRenderer	slot	base=UnityEngine.Renderer	component=LineMesh
+type	UnityEngine.TrailRenderer	UnityEngineTrailRenderer	slot	base=UnityEngine.Renderer
+type	UnityEngine.MeshFilter	UnityEngineMeshFilter	slot	base=UnityEngine.Component
+type	UnityEngine.Collider	UnityEngineCollider	slot	base=UnityEngine.Component	component=Collider
+type	UnityEngine.BoxCollider	UnityEngineBoxCollider	slot	base=UnityEngine.Collider
+type	UnityEngine.SphereCollider	UnityEngineSphereCollider	slot	base=UnityEngine.Collider
+type	UnityEngine.CapsuleCollider	UnityEngineCapsuleCollider	slot	base=UnityEngine.Collider
+type	UnityEngine.MeshCollider	UnityEngineMeshCollider	slot	base=UnityEngine.Collider
+type	UnityEngine.Rigidbody	UnityEngineRigidbody	slot	base=UnityEngine.Component	component=RigidBody
+type	UnityEngine.Camera	UnityEngineCamera	slot	base=UnityEngine.Behaviour	component=Camera
+type	UnityEngine.Light	UnityEngineLight	slot	base=UnityEngine.Behaviour	component=Light
+type	UnityEngine.ReflectionProbe	UnityEngineReflectionProbe	slot	base=UnityEngine.Behaviour	component=ReflectionProbe
+type	UnityEngine.ParticleSystem	UnityEngineParticleSystem	slot	base=UnityEngine.Component	component=ParticleSystem
+# a particle system's emission is the system it belongs to, the way a property block is its renderer
+type	UnityEngine.ParticleSystem.EmissionModule	UnityEngineParticleSystemEmissionModule	slot	display=EmissionModule
+type	UnityEngine.ParticleSystem.EmitParams	UnityEngineParticleSystemEmitParams	-	parts=position:float3	display=EmitParams
+type	UnityEngine.Canvas	UnityEngineCanvas	slot	base=UnityEngine.Behaviour
+type	UnityEngine.CanvasGroup	UnityEngineCanvasGroup	slot	base=UnityEngine.Behaviour
+type	UnityEngine.Animations.PositionConstraint	UnityEngineAnimationsPositionConstraint	slot	base=UnityEngine.Behaviour	component=TransformConstraint
+type	UnityEngine.UI.Graphic	UnityEngineUIGraphic	slot	base=UnityEngine.Behaviour
+type	UnityEngine.UI.Text	UnityEngineUIText	slot	base=UnityEngine.UI.Graphic	component=Text
+type	UnityEngine.UI.Image	UnityEngineUIImage	slot	base=UnityEngine.UI.Graphic	component=Image
+type	UnityEngine.UI.Selectable	UnityEngineUISelectable	slot	base=UnityEngine.Behaviour	component=InteractionElement
+type	UnityEngine.UI.Button	UnityEngineUIButton	slot	base=UnityEngine.UI.Selectable	component=Button
+type	UnityEngine.UI.Slider	UnityEngineUISlider	slot	base=UnityEngine.UI.Selectable	component=Slider
+type	UnityEngine.UI.Toggle	UnityEngineUIToggle	slot	base=UnityEngine.UI.Selectable	component=Checkbox
+type	UnityEngine.UI.InputField	UnityEngineUIInputField	slot	base=UnityEngine.UI.Selectable
+# the colours a button takes in each of its states. ours has one, the rest it works out itself
+type	UnityEngine.UI.ColorBlock	UnityEngineUIColorBlock	-	parts=normalColor:color,highlightedColor:color,pressedColor:color,selectedColor:color,disabledColor:color	display=ColorBlock
+type	TMPro.TMP_Text	TMProTMP_Text	slot	base=UnityEngine.UI.Graphic	component=Text
+type	TMPro.TextMeshProUGUI	TMProTextMeshProUGUI	slot	base=TMPro.TMP_Text
+type	TMPro.TextMeshPro	TMProTextMeshPro	slot	base=TMPro.TMP_Text
+type	VRC.SDKBase.VRC_Pickup	VRCSDK3ComponentsVRCPickup	slot	base=UnityEngine.Behaviour	display=Pickup
+type	VRC.SDK3.Components.VRCPickup	VRCSDK3ComponentsVRCPickupX	slot	base=VRC.SDKBase.VRC_Pickup	display=Pickup
+type	VRC.SDK3.Components.VRCObjectSync	VRCSDK3ComponentsVRCObjectSync	slot	base=UnityEngine.Behaviour	display=ObjectSync
+# a world video player is the video player on its object here, its screen whatever that player draws on
+type	VRC.SDK3.Video.Components.Base.BaseVRCVideoPlayer	VRCSDK3VideoComponentsBaseBaseVRCVideoPlayer	slot	base=UnityEngine.Behaviour	display=VideoPlayer	component=VideoTextureProvider
+type	VRC.SDK3.Video.Components.VRCUnityVideoPlayer	VRCSDK3VideoComponentsVRCUnityVideoPlayer	slot	base=VRC.SDK3.Video.Components.Base.BaseVRCVideoPlayer	display=VideoPlayer
+type	VRC.SDK3.Video.Components.AVPro.VRCAVProVideoPlayer	VRCSDK3VideoComponentsAVProVRCAVProVideoPlayer	slot	base=VRC.SDK3.Video.Components.Base.BaseVRCVideoPlayer	display=VideoPlayer
+# a mirror in a world is our Mirror on its object or on the glass under it
+type	VRC.SDK3.Components.VRCMirrorReflection	VRCSDK3ComponentsVRCMirrorReflection	slot	base=UnityEngine.Behaviour	display=Mirror	component=Mirror
+type	VRC.SDKBase.VRC_MirrorReflection	VRCSDKBaseVRC_MirrorReflection	slot	base=VRC.SDK3.Components.VRCMirrorReflection	display=Mirror
+# a contact receiver in a world is a touch pad here, what a hand touches. what touched it is a person, their sender
+type	VRC.SDK3.Components.VRCContactReceiver	VRCSDK3DynamicsContactComponentsVRCContactReceiver	slot	base=UnityEngine.Behaviour	display=ContactReceiver	component=TouchPad
+type	VRC.Dynamics.ContactSenderProxy	VRCDynamicsContactSenderProxy	user	display=ContactSender
+type	VRC.Dynamics.ContactEnterInfo	VRCDynamicsContactEnterInfo	-	parts=contactSender:user,contactPoint:float3,enterVelocity:float3	parttypes=contactSender:VRC.Dynamics.ContactSenderProxy	display=ContactEnterInfo
+type	VRC.Dynamics.ContactExitInfo	VRCDynamicsContactExitInfo	-	parts=contactSender:user	parttypes=contactSender:VRC.Dynamics.ContactSenderProxy	display=ContactExitInfo
+# what a world keeps for each person is a cloud variable with their account: one per import under the importer's
+# account, a value of its own for every person, holding their keys as one JSON object. another person's keys are not
+# read here, the local person's are
+type	VRC.SDK3.Persistence.PlayerData	VRCSDK3PersistencePlayerData	-	display=PlayerData
+# a web address is its text, a download what came back for it
+type	VRC.SDKBase.VRCUrl	VRCSDKBaseVRCUrl	string	display=Url
+type	VRC.SDK3.StringLoading.VRCStringDownloader	VRCSDK3StringLoadingVRCStringDownloader	-	display=StringDownloader
+type	VRC.SDK3.StringLoading.IVRCStringDownload	VRCSDK3StringLoadingIVRCStringDownload	-	parts=Result:string,Error:string,ErrorCode:int,Url:string	display=StringDownload
+type	UnityEngine.AudioClip	UnityEngineAudioClip	audioclip
+type	UnityEngine.Material	UnityEngineMaterial	material
+# a property block is the renderer it was filled from: what is set on it goes to that renderer's own materials
+type	UnityEngine.MaterialPropertyBlock	UnityEngineMaterialPropertyBlock	slot	display=PropertyBlock
+# an animator's controller is the imported animator that runs it, there or not
+type	UnityEngine.RuntimeAnimatorController	UnityEngineRuntimeAnimatorController	component	display=AnimatorController
+type	UnityEngine.Texture	UnityEngineTexture	texture
+type	UnityEngine.Texture2D	UnityEngineTexture2D	texture	base=UnityEngine.Texture
+type	UnityEngine.Sprite	UnityEngineSprite	texture
+type	UnityEngine.Mesh	UnityEngineMesh	mesh
+# a text file is its text, the reader puts the file's words in the field
+type	UnityEngine.TextAsset	UnityEngineTextAsset	string
+type	UnityEngine.Vector2	UnityEngineVector2	float2
+type	UnityEngine.Vector3	UnityEngineVector3	float3
+type	UnityEngine.Vector4	UnityEngineVector4	float4
+type	UnityEngine.Quaternion	UnityEngineQuaternion	floatQ
+type	UnityEngine.Color	UnityEngineColor	color
+type	UnityEngine.Color32	UnityEngineColor32	color
+type	UnityEngine.Mathf	UnityEngineMathf	-
+type	UnityEngine.Time	UnityEngineTime	-
+type	UnityEngine.Debug	UnityEngineDebug	-
+type	UnityEngine.Physics	UnityEnginePhysics	-
+type	UnityEngine.Input	UnityEngineInput	-
+type	UnityEngine.Random	UnityEngineRandom	-
+type	UnityEngine.RenderSettings	UnityEngineRenderSettings	-
+type	UnityEngine.Shader	UnityEngineShader	-
+type	VRC.SDKBase.VRCShader	VRCSDKBaseVRCShader	-	display=Shader
+type	UnityEngine.LayerMask	UnityEngineLayerMask	int
+type	UnityEngine.Ray	UnityEngineRay	-	parts=origin:float3,direction:float3
+type	UnityEngine.RaycastHit	UnityEngineRaycastHit	-	parts=point:float3,normal:float3,distance:float,transform:slot
+type	UnityEngine.Plane	UnityEnginePlane	-	parts=normal:float3,distance:float
+# a collider's box is held in the import root's space, unmirrored, so a point checked against it is mirrored first
+type	UnityEngine.Bounds	UnityEngineBounds	bounds	display=Bounds
+# the package's loose lists and dictionaries are ours, typed by what each script puts in them
+type	VRC.SDK3.Data.DataList	VRCSDK3DataDataList	-	display=DataList
+type	VRC.SDK3.Data.DataDictionary	VRCSDK3DataDataDictionary	-	display=DataDictionary
+type	VRC.SDK3.Data.DataToken	VRCSDK3DataDataToken	-	display=DataToken
+type	VRC.SDKBase.VRCPlayerApi	VRCSDKBaseVRCPlayerApi	user	display=Player
+type	VRC.SDKBase.VRCPlayerApi.TrackingData	VRCSDKBaseVRCPlayerApiTrackingData	-	parts=position:float3,rotation:floatQ	display=TrackingData
+type	VRC.SDKBase.Networking	VRCSDKBaseNetworking	-
+type	VRC.SDKBase.VRC_SceneDescriptor	VRCSDKBaseVRC_SceneDescriptor	-	display=SceneDescriptor
+type	VRC.SDKBase.VRC_SceneDescriptor.SpawnOrientation	VRCSDKBaseVRC_SceneDescriptorSpawnOrientation	int	enum=Default:0,AlignPlayerWithSpawnPoint:1,AlignRoomWithSpawnPoint:2	display=SpawnOrientation
+type	VRC.SDKBase.Utilities	VRCSDKBaseUtilities	-
+type	VRC.SDKBase.VRCPlayerApi.TrackingDataType	VRCSDKBaseVRCPlayerApiTrackingDataType	int	enum=Head:0,LeftHand:1,RightHand:2,Origin:3,AvatarAndCamera:4	display=TrackingDataType
+type	VRC.SDKBase.VRC_Pickup.PickupHand	VRCSDKBaseVRC_PickupPickupHand	int	enum=None:0,Left:1,Right:2	display=PickupHand
+type	VRC.Udon.Common.Interfaces.NetworkEventTarget	VRCUdonCommonInterfacesNetworkEventTarget	int	enum=All:0,Owner:1,Others:2,Self:3	display=NetworkEventTarget
+type	VRC.Udon.Common.Enums.EventTiming	VRCUdonCommonEnumsEventTiming	int	enum=Update:0,LateUpdate:1,PostLateUpdate:2,FixedUpdate:3	display=EventTiming
+type	UnityEngine.FogMode	UnityEngineFogMode	int	enum=Linear:1,Exponential:2,ExponentialSquared:3
+type	UnityEngine.Space	UnityEngineSpace	int	enum=World:0,Self:1
+type	UnityEngine.QueryTriggerInteraction	UnityEngineQueryTriggerInteraction	int	enum=UseGlobal:0,Ignore:1,Collide:2
+type	UnityEngine.ForceMode	UnityEngineForceMode	int	enum=Force:0,Impulse:1,VelocityChange:2,Acceleration:5
+type	UnityEngine.Rendering.ReflectionProbeMode	UnityEngineRenderingReflectionProbeMode	int	enum=Baked:0,Realtime:1,Custom:2
+type	UnityEngine.Rendering.ReflectionProbeRefreshMode	UnityEngineRenderingReflectionProbeRefreshMode	int	enum=OnAwake:0,EveryFrame:1,ViaScripting:2
+type	UnityEngine.Rendering.ReflectionProbeTimeSlicingMode	UnityEngineRenderingReflectionProbeTimeSlicingMode	int	enum=AllFacesAtOnce:0,IndividualFaces:1,NoTimeSlicing:2
+type	UnityEngine.KeyCode	UnityEngineKeyCode	int	enum=None:0,Backspace:8,Tab:9,Return:13,Escape:27,Space:32,Alpha0:48,Alpha1:49,Alpha2:50,Alpha3:51,Alpha4:52,Alpha5:53,Alpha6:54,Alpha7:55,Alpha8:56,Alpha9:57,A:97,B:98,C:99,D:100,E:101,F:102,G:103,H:104,I:105,J:106,K:107,L:108,M:109,N:110,O:111,P:112,Q:113,R:114,S:115,T:116,U:117,V:118,W:119,X:120,Y:121,Z:122,UpArrow:273,DownArrow:274,RightArrow:275,LeftArrow:276,RightShift:303,LeftShift:304,RightControl:305,LeftControl:306,RightAlt:307,LeftAlt:308,Mouse0:323,Mouse1:324,Mouse2:325
+type	UnityEngine.HumanBodyBones	UnityEngineHumanBodyBones	int	enum=Hips:0,LeftUpperLeg:1,RightUpperLeg:2,LeftLowerLeg:3,RightLowerLeg:4,LeftFoot:5,RightFoot:6,Spine:7,Chest:8,Neck:9,Head:10,LeftShoulder:11,RightShoulder:12,LeftUpperArm:13,RightUpperArm:14,LeftLowerArm:15,RightLowerArm:16,LeftHand:17,RightHand:18,LeftToes:19,RightToes:20,LeftEye:21,RightEye:22,Jaw:23,LeftThumbProximal:24,LeftThumbIntermediate:25,LeftThumbDistal:26,LeftIndexProximal:27,LeftIndexIntermediate:28,LeftIndexDistal:29,LeftMiddleProximal:30,LeftMiddleIntermediate:31,LeftMiddleDistal:32,LeftRingProximal:33,LeftRingIntermediate:34,LeftRingDistal:35,LeftLittleProximal:36,LeftLittleIntermediate:37,LeftLittleDistal:38,RightThumbProximal:39,RightThumbIntermediate:40,RightThumbDistal:41,RightIndexProximal:42,RightIndexIntermediate:43,RightIndexDistal:44,RightMiddleProximal:45,RightMiddleIntermediate:46,RightMiddleDistal:47,RightRingProximal:48,RightRingIntermediate:49,RightRingDistal:50,RightLittleProximal:51,RightLittleIntermediate:52,RightLittleDistal:53,UpperChest:54
+#
+# ---- numbers and text
+SystemSingle.__ToString__SystemString	2	ToText<float>(value: target)
+SystemSingle.__ToString__SystemString__SystemString	3	formatted(target, a0)
+SystemInt32.__ToString__SystemString__SystemString	3	formatted(target, a0)
+SystemSingle.__Parse__SystemString__SystemSingle	2	Parse<float>(text: a0).value
+SystemSingle.__get_MaxValue__SystemSingle	1	3.4028235e38f
+SystemSingle.__get_MinValue__SystemSingle	1	-3.4028235e38f
+SystemSingle.__IsNaN__SystemSingle__SystemBoolean	2	NotEqual<float,float>(a: a0, b: a0)
+SystemInt32.__ToString__SystemString	2	ToText<int>(value: target)
+SystemInt32.__Parse__SystemString__SystemInt32	2	Parse<int>(text: a0).value
+SystemInt32.__get_MaxValue__SystemInt32	1	2147483647
+SystemInt32.__get_MinValue__SystemInt32	1	-2147483648
+SystemDouble.__ToString__SystemString	2	ToText<double>(value: target)
+SystemBoolean.__ToString__SystemString	2	ToText<bool>(value: target)
+SystemString.__get_Empty__SystemString	1	""
+SystemString.__IsNullOrEmpty__SystemString__SystemBoolean	2	IsEqual<string,string>(a: a0, b: "")
+SystemString.__Contains__SystemString__SystemBoolean	3	TextContains(text: target, part: a0)
+SystemString.__StartsWith__SystemString__SystemBoolean	3	StartsWith(text: target, start: a0)
+SystemString.__EndsWith__SystemString__SystemBoolean	3	EndsWith(text: target, end: a0)
+# the ignore case comparisons, OrdinalIgnoreCase and the culture ones, compare lower case
+SystemString.__EndsWith__SystemString_SystemStringComparison__SystemBoolean	4	Conditional<bool>(condition: IsEqual<int,int>(a: Remainder<int,int>(a: a1, b: 2), b: 1), whenTrue: EndsWith(text: LowerCase<string>(text: target), end: LowerCase<string>(text: a0)), whenFalse: EndsWith(text: target, end: a0))
+SystemString.__StartsWith__SystemString_SystemStringComparison__SystemBoolean	4	Conditional<bool>(condition: IsEqual<int,int>(a: Remainder<int,int>(a: a1, b: 2), b: 1), whenTrue: StartsWith(text: LowerCase<string>(text: target), start: LowerCase<string>(text: a0)), whenFalse: StartsWith(text: target, start: a0))
+SystemString.__Contains__SystemString_SystemStringComparison__SystemBoolean	4	Conditional<bool>(condition: IsEqual<int,int>(a: Remainder<int,int>(a: a1, b: 2), b: 1), whenTrue: TextContains(text: LowerCase<string>(text: target), part: LowerCase<string>(text: a0)), whenFalse: TextContains(text: target, part: a0))
+SystemString.__Replace__SystemString_SystemString__SystemString	4	Replace(text: target, find: a0, with: a1)
+SystemString.__Replace__SystemChar_SystemChar__SystemString	4	Replace(text: target, find: a0, with: a1)
+SystemString.__Substring__SystemInt32__SystemString	3	Substring(text: target, start: a0)
+SystemString.__Substring__SystemInt32_SystemInt32__SystemString	4	Substring(text: target, start: a0, length: a1)
+SystemString.__ToUpper__SystemString	2	UpperCase<string>(text: target)
+SystemString.__ToLower__SystemString	2	LowerCase<string>(text: target)
+SystemString.__Trim__SystemString	2	Trim(text: target)
+SystemString.__IndexOf__SystemString__SystemInt32	3	IndexOf<string,string>(text: target, find: a0)
+SystemString.__Split__SystemCharArray__SystemStringArray	3	SplitText(text: target, separator: a0).parts
+SystemString.__Split__SystemStringArray_SystemStringSplitOptions__SystemStringArray	4	!none
+SystemString.__TrimStart__SystemCharArray__SystemString	3	!none
+# the spaces at one end only: the trimmed text starts where it first turns up in the whole one
+SystemString.__TrimStart__SystemString	2	{ s0 = share(Trim(text: target)); result = Conditional<string>(condition: IsEqual<string,string>(a: s0, b: ""), whenTrue: "", whenFalse: Substring(text: target, start: IndexOf<string,string>(text: target, find: s0))); }
+SystemString.__TrimEnd__SystemString	2	{ s0 = share(Trim(text: target)); result = Conditional<string>(condition: IsEqual<string,string>(a: s0, b: ""), whenTrue: "", whenFalse: Substring(text: target, start: 0, length: Add<int,int>(a: IndexOf<string,string>(text: target, find: s0), b: TextLength(text: s0)))); }
+SystemString.__Format__SystemString_SystemObject__SystemString	3	!none
+SystemString.__Format__SystemString_SystemObject_SystemObject__SystemString	4	!none
+SystemString.__Format__SystemString_SystemObjectArray__SystemString	3	!none
+SystemString.__get_Length__SystemInt32	2	TextLength(text: target)
+SystemString.__ToString__SystemString	2	target
+SystemString.__Equals__SystemString__SystemBoolean	3	IsEqual<string,string>(a: target, b: a0)
+SystemConvert.__ToUInt32__SystemSingle__SystemUInt32	2	!none
+SystemConvert.__ToInt32__SystemBoolean__SystemInt32	2	Conditional<int>(condition: a0, whenTrue: 1, whenFalse: 0)
+SystemConvert.__ToUInt32__SystemBoolean__SystemUInt32	2	Conditional<int>(condition: a0, whenTrue: 1, whenFalse: 0)
+SystemConvert.__ToInt32__SystemString__SystemInt32	2	Parse<int>(text: a0).value
+SystemConvert.__ToInt32__SystemSingle__SystemInt32	2	RoundToInt<float>(value: a0)
+SystemConvert.__ToSingle__SystemInt32__SystemSingle	2	ToFloat<int>(value: a0)
+SystemConvert.__ToSingle__SystemString__SystemSingle	2	Parse<float>(text: a0).value
+SystemArray.__get_Length__SystemInt32	2	!none
+#
+# ---- vectors, rotations, colours
+UnityEngineVector2.__ctor__SystemSingle_SystemSingle__UnityEngineVector2	3	MakeVector<float,float>(x: a0, y: a1)
+UnityEngineVector2.__get_x__SystemSingle	2	SplitVector<float2>(vector: target).x
+UnityEngineVector2.__get_y__SystemSingle	2	SplitVector<float2>(vector: target).y
+UnityEngineVector2.__set_x__SystemSingle	2	MakeVector<float,float>(x: a0, y: SplitVector<float2>(vector: target).y)
+UnityEngineVector2.__set_y__SystemSingle	2	MakeVector<float,float>(x: SplitVector<float2>(vector: target).x, y: a0)
+UnityEngineVector2.__get_zero__UnityEngineVector2	1	[0, 0]
+UnityEngineVector2.__get_magnitude__SystemSingle	2	VectorLength<float2>(vector: target)
+UnityEngineVector3.__ctor__SystemSingle_SystemSingle_SystemSingle__UnityEngineVector3	4	MakeVector<float,float,float>(x: a0, y: a1, z: a2)
+UnityEngineVector3.__ctor__SystemSingle_SystemSingle__UnityEngineVector3	3	MakeVector<float,float,float>(x: a0, y: a1, z: 0f)
+UnityEngineVector3.__get_zero__UnityEngineVector3	1	[0, 0, 0]
+UnityEngineVector3.__get_one__UnityEngineVector3	1	[1, 1, 1]
+UnityEngineVector3.__get_up__UnityEngineVector3	1	[0, 1, 0]
+UnityEngineVector3.__get_down__UnityEngineVector3	1	[0, -1, 0]
+UnityEngineVector3.__get_forward__UnityEngineVector3	1	[0, 0, 1]
+UnityEngineVector3.__get_back__UnityEngineVector3	1	[0, 0, -1]
+UnityEngineVector3.__get_right__UnityEngineVector3	1	[1, 0, 0]
+UnityEngineVector3.__get_left__UnityEngineVector3	1	[-1, 0, 0]
+UnityEngineVector3.__get_x__SystemSingle	2	SplitVector<float3>(vector: target).x
+UnityEngineVector3.__get_y__SystemSingle	2	SplitVector<float3>(vector: target).y
+UnityEngineVector3.__get_z__SystemSingle	2	SplitVector<float3>(vector: target).z
+UnityEngineVector3.__set_x__SystemSingle	2	MakeVector<float,float,float>(x: a0, y: SplitVector<float3>(vector: target).y, z: SplitVector<float3>(vector: target).z)
+UnityEngineVector3.__set_y__SystemSingle	2	MakeVector<float,float,float>(x: SplitVector<float3>(vector: target).x, y: a0, z: SplitVector<float3>(vector: target).z)
+UnityEngineVector3.__set_z__SystemSingle	2	MakeVector<float,float,float>(x: SplitVector<float3>(vector: target).x, y: SplitVector<float3>(vector: target).y, z: a0)
+UnityEngineVector3.__get_magnitude__SystemSingle	2	VectorLength<float3>(vector: target)
+UnityEngineVector3.__get_sqrMagnitude__SystemSingle	2	Dot<float3,float3>(a: target, b: target)
+UnityEngineVector3.__Magnitude__UnityEngineVector3__SystemSingle	2	VectorLength<float3>(vector: a0)
+UnityEngineVector3.__SqrMagnitude__UnityEngineVector3__SystemSingle	2	Dot<float3,float3>(a: a0, b: a0)
+# zero for anything shorter than 1e-5, where Normalize would still divide
+UnityEngineVector3.__get_normalized__UnityEngineVector3	2	Conditional<float3>(condition: GreaterThan<float,float>(a: VectorLength<float3>(vector: target), b: 1e-05f), whenTrue: Normalize<float3>(vector: target), whenFalse: [0, 0, 0])
+UnityEngineVector3.__Normalize__UnityEngineVector3__UnityEngineVector3	2	Conditional<float3>(condition: GreaterThan<float,float>(a: VectorLength<float3>(vector: a0), b: 1e-05f), whenTrue: Normalize<float3>(vector: a0), whenFalse: [0, 0, 0])
+UnityEngineVector3.__Dot__UnityEngineVector3_UnityEngineVector3__SystemSingle	3	Dot<float3,float3>(a: a0, b: a1)
+UnityEngineVector3.__Cross__UnityEngineVector3_UnityEngineVector3__UnityEngineVector3	3	Cross<float3,float3>(a: a0, b: a1)
+UnityEngineVector3.__Distance__UnityEngineVector3_UnityEngineVector3__SystemSingle	3	Distance<float3,float3>(a: a0, b: a1)
+UnityEngineVector3.__Lerp__UnityEngineVector3_UnityEngineVector3_SystemSingle__UnityEngineVector3	4	Lerp<float3,float3,float>(a: a0, b: a1, t: Clamp<float,float,float>(value: a2, min: 0f, max: 1f))
+UnityEngineVector3.__LerpUnclamped__UnityEngineVector3_UnityEngineVector3_SystemSingle__UnityEngineVector3	4	Lerp<float3,float3,float>(a: a0, b: a1, t: a2)
+UnityEngineVector3.__Scale__UnityEngineVector3_UnityEngineVector3__UnityEngineVector3	3	Multiply<float3,float3>(a: a0, b: a1)
+UnityEngineVector3.__Max__UnityEngineVector3_UnityEngineVector3__UnityEngineVector3	3	Max<float3,float3>(a: a0, b: a1)
+UnityEngineVector3.__Min__UnityEngineVector3_UnityEngineVector3__UnityEngineVector3	3	Min<float3,float3>(a: a0, b: a1)
+UnityEngineVector3.__Angle__UnityEngineVector3_UnityEngineVector3__SystemSingle	3	AngleBetween<float3,float3>(a: a0, b: a1)
+UnityEngineVector3.__ClampMagnitude__UnityEngineVector3_SystemSingle__UnityEngineVector3	3	Conditional<float3>(condition: GreaterThan<float,float>(a: Dot<float3,float3>(a: a0, b: a0), b: Multiply<float,float>(a: a1, b: a1)), whenTrue: Multiply<float3,float>(a: Normalize<float3>(vector: a0), b: a1), whenFalse: a0)
+UnityEngineVector3.__ProjectOnPlane__UnityEngineVector3_UnityEngineVector3__UnityEngineVector3	3	Subtract<float3,float3>(a: a0, b: Multiply<float3,float>(a: a1, b: Divide<float,float>(a: Dot<float3,float3>(a: a0, b: a1), b: Dot<float3,float3>(a: a1, b: a1))))
+UnityEngineVector3.__Project__UnityEngineVector3_UnityEngineVector3__UnityEngineVector3	3	Multiply<float3,float>(a: a1, b: Divide<float,float>(a: Dot<float3,float3>(a: a0, b: a1), b: Dot<float3,float3>(a: a1, b: a1)))
+UnityEngineVector3.__op_Addition__UnityEngineVector3_UnityEngineVector3__UnityEngineVector3	3	Add<float3,float3>(a: a0, b: a1)
+UnityEngineVector3.__op_Subtraction__UnityEngineVector3_UnityEngineVector3__UnityEngineVector3	3	Subtract<float3,float3>(a: a0, b: a1)
+UnityEngineVector3.__op_Multiply__UnityEngineVector3_SystemSingle__UnityEngineVector3	3	Multiply<float3,float>(a: a0, b: a1)
+UnityEngineVector3.__op_Multiply__SystemSingle_UnityEngineVector3__UnityEngineVector3	3	Multiply<float,float3>(a: a0, b: a1)
+UnityEngineVector3.__op_Division__UnityEngineVector3_SystemSingle__UnityEngineVector3	3	Divide<float3,float>(a: a0, b: a1)
+UnityEngineVector3.__op_UnaryNegation__UnityEngineVector3__UnityEngineVector3	2	Negate<float3>(value: a0)
+# equal within a square length of 1e-10, the way the engine compares positions
+UnityEngineVector3.__op_Equality__UnityEngineVector3_UnityEngineVector3__SystemBoolean	3	LessThan<float,float>(a: Dot<float3,float3>(a: Subtract<float3,float3>(a: a0, b: a1), b: Subtract<float3,float3>(a: a0, b: a1)), b: 9.99999944e-11f)
+UnityEngineVector3.__op_Inequality__UnityEngineVector3_UnityEngineVector3__SystemBoolean	3	GreaterOrEqual<float,float>(a: Dot<float3,float3>(a: Subtract<float3,float3>(a: a0, b: a1), b: Subtract<float3,float3>(a: a0, b: a1)), b: 9.99999944e-11f)
+UnityEngineVector3.__Equals__UnityEngineVector3__SystemBoolean	3	IsEqual<float3,float3>(a: target, b: a0)
+UnityEngineVector3.__ToString__SystemString	2	ToText<float3>(value: target)
+UnityEngineVector3.__ToString__SystemString__SystemString	3	formatted(target, a0)
+UnityEngineVector2.__op_Implicit__UnityEngineVector3__UnityEngineVector2	2	!none
+UnityEngineVector2.__op_Implicit__UnityEngineVector2__UnityEngineVector3	2	!none
+UnityEngineQuaternion.__get_identity__UnityEngineQuaternion	1	[0, 0, 0, 1]
+UnityEngineQuaternion.__ctor__SystemSingle_SystemSingle_SystemSingle_SystemSingle__UnityEngineQuaternion	5	MakeRotation<float,float,float,float>(x: a0, y: a1, z: a2, w: a3)
+UnityEngineQuaternion.__Euler__SystemSingle_SystemSingle_SystemSingle__UnityEngineQuaternion	4	FromEuler<float3>(degrees: MakeVector<float,float,float>(x: a0, y: a1, z: a2))
+UnityEngineQuaternion.__Euler__UnityEngineVector3__UnityEngineQuaternion	2	FromEuler<float3>(degrees: a0)
+UnityEngineQuaternion.__AngleAxis__SystemSingle_UnityEngineVector3__UnityEngineQuaternion	3	AxisAngle<float3,float>(axis: a1, degrees: a0)
+UnityEngineQuaternion.__LookRotation__UnityEngineVector3__UnityEngineQuaternion	2	FacingRotation<float3,float3>(forward: a0)
+UnityEngineQuaternion.__LookRotation__UnityEngineVector3_UnityEngineVector3__UnityEngineQuaternion	3	FacingRotation<float3,float3>(forward: a0, up: a1)
+UnityEngineQuaternion.__Lerp__UnityEngineQuaternion_UnityEngineQuaternion_SystemSingle__UnityEngineQuaternion	4	Lerp<floatQ,floatQ,float>(a: a0, b: a1, t: Clamp<float,float,float>(value: a2, min: 0f, max: 1f))
+UnityEngineQuaternion.__Slerp__UnityEngineQuaternion_UnityEngineQuaternion_SystemSingle__UnityEngineQuaternion	4	Slerp<floatQ,floatQ,float>(a: a0, b: a1, t: Clamp<float,float,float>(value: a2, min: 0f, max: 1f))
+UnityEngineQuaternion.__FromToRotation__UnityEngineVector3_UnityEngineVector3__UnityEngineQuaternion	3	FromToRotation<float3,float3>(from: a0, to: a1)
+UnityEngineQuaternion.__Inverse__UnityEngineQuaternion__UnityEngineQuaternion	2	inverseQ(a0)
+UnityEngineQuaternion.__Angle__UnityEngineQuaternion_UnityEngineQuaternion__SystemSingle	3	AngleBetween<floatQ,floatQ>(a: a0, b: a1)
+# a times b turns by b first and then by a
+UnityEngineQuaternion.__op_Multiply__UnityEngineQuaternion_UnityEngineQuaternion__UnityEngineQuaternion	3	CombineRotations<floatQ,floatQ>(first: a1, then: a0)
+UnityEngineQuaternion.__op_Multiply__UnityEngineQuaternion_UnityEngineVector3__UnityEngineVector3	3	RotateVector<floatQ,float3>(rotation: a0, vector: a1)
+UnityEngineQuaternion.__get_x__SystemSingle	2	SplitRotation<floatQ>(rotation: target).x
+UnityEngineQuaternion.__get_y__SystemSingle	2	SplitRotation<floatQ>(rotation: target).y
+UnityEngineQuaternion.__get_z__SystemSingle	2	SplitRotation<floatQ>(rotation: target).z
+UnityEngineQuaternion.__get_w__SystemSingle	2	SplitRotation<floatQ>(rotation: target).w
+UnityEngineQuaternion.__get_eulerAngles__UnityEngineVector3	2	!none
+UnityEngineColor.__ctor__SystemSingle_SystemSingle_SystemSingle_SystemSingle__UnityEngineColor	5	MakeColor<float,float,float,float>(r: a0, g: a1, b: a2, a: a3)
+UnityEngineColor.__ctor__SystemSingle_SystemSingle_SystemSingle__UnityEngineColor	4	MakeColor<float,float,float,float>(r: a0, g: a1, b: a2)
+UnityEngineColor.__get_white__UnityEngineColor	1	[1, 1, 1, 1]
+UnityEngineColor.__get_black__UnityEngineColor	1	[0, 0, 0, 1]
+UnityEngineColor.__get_gray__UnityEngineColor	1	[0.5, 0.5, 0.5, 1]
+UnityEngineColor.__get_grey__UnityEngineColor	1	[0.5, 0.5, 0.5, 1]
+UnityEngineColor.__get_red__UnityEngineColor	1	[1, 0, 0, 1]
+UnityEngineColor.__get_green__UnityEngineColor	1	[0, 1, 0, 1]
+UnityEngineColor.__get_blue__UnityEngineColor	1	[0, 0, 1, 1]
+UnityEngineColor.__get_yellow__UnityEngineColor	1	[1, 0.921568632f, 0.0156862754f, 1]
+UnityEngineColor.__get_magenta__UnityEngineColor	1	[1, 0, 1, 1]
+UnityEngineColor.__get_cyan__UnityEngineColor	1	[0, 1, 1, 1]
+UnityEngineColor.__get_clear__UnityEngineColor	1	[0, 0, 0, 0]
+UnityEngineColor.__get_r__SystemSingle	2	SplitColor<color>(value: target).r
+UnityEngineColor.__get_g__SystemSingle	2	SplitColor<color>(value: target).g
+UnityEngineColor.__get_b__SystemSingle	2	SplitColor<color>(value: target).b
+UnityEngineColor.__get_a__SystemSingle	2	SplitColor<color>(value: target).a
+UnityEngineColor.__set_a__SystemSingle	2	MakeColor<float,float,float,float>(r: SplitColor<color>(value: target).r, g: SplitColor<color>(value: target).g, b: SplitColor<color>(value: target).b, a: a0)
+UnityEngineColor.__Lerp__UnityEngineColor_UnityEngineColor_SystemSingle__UnityEngineColor	4	Lerp<color,color,float>(a: a0, b: a1, t: Clamp<float,float,float>(value: a2, min: 0f, max: 1f))
+UnityEngineColor.__HSVToRGB__SystemSingle_SystemSingle_SystemSingle__UnityEngineColor	4	FromHsv<float,float,float,float>(hue: a0, saturation: a1, brightness: a2)
+UnityEngineColor.__HSVToRGB__SystemSingle_SystemSingle_SystemSingle_SystemBoolean__UnityEngineColor	5	FromHsv<float,float,float,float>(hue: a0, saturation: a1, brightness: a2)
+UnityEngineColor.__RGBToHSV__UnityEngineColor_SystemSingleRef_SystemSingleRef_SystemSingleRef__SystemVoid	4	{ a1 = ColorToHsv<color>(value: a0).hue; a2 = ColorToHsv<color>(value: a0).saturation; a3 = ColorToHsv<color>(value: a0).brightness; }
+UnityEngineColor.__op_Multiply__UnityEngineColor_SystemSingle__UnityEngineColor	3	Multiply<color,float>(a: a0, b: a1)
+UnityEngineColor.__op_Multiply__SystemSingle_UnityEngineColor__UnityEngineColor	3	Multiply<float,color>(a: a0, b: a1)
+UnityEngineColor.__op_Multiply__UnityEngineColor_UnityEngineColor__UnityEngineColor	3	Multiply<color,color>(a: a0, b: a1)
+UnityEngineColor.__op_Addition__UnityEngineColor_UnityEngineColor__UnityEngineColor	3	Add<color,color>(a: a0, b: a1)
+UnityEngineColor.__op_Subtraction__UnityEngineColor_UnityEngineColor__UnityEngineColor	3	Subtract<color,color>(a: a0, b: a1)
+UnityEngineColor.__op_Equality__UnityEngineColor_UnityEngineColor__SystemBoolean	3	IsEqual<color,color>(a: a0, b: a1)
+UnityEngineColor.__op_Inequality__UnityEngineColor_UnityEngineColor__SystemBoolean	3	NotEqual<color,color>(a: a0, b: a1)
+#
+# ---- maths
+UnityEngineMathf.__get_PI__SystemSingle	1	3.14159274f
+UnityEngineMathf.__get_Deg2Rad__SystemSingle	1	0.0174532924f
+UnityEngineMathf.__get_Rad2Deg__SystemSingle	1	57.29578f
+UnityEngineMathf.__get_Epsilon__SystemSingle	1	1.401298e-45f
+UnityEngineMathf.__get_Infinity__SystemSingle	1	!none
+UnityEngineMathf.__Abs__SystemSingle__SystemSingle	2	Abs<float>(value: a0)
+UnityEngineMathf.__Abs__SystemInt32__SystemInt32	2	Abs<int>(value: a0)
+UnityEngineMathf.__Clamp__SystemSingle_SystemSingle_SystemSingle__SystemSingle	4	Clamp<float,float,float>(value: a0, min: a1, max: a2)
+UnityEngineMathf.__Clamp__SystemInt32_SystemInt32_SystemInt32__SystemInt32	4	Clamp<int,int,int>(value: a0, min: a1, max: a2)
+UnityEngineMathf.__Clamp01__SystemSingle__SystemSingle	2	Clamp<float,float,float>(value: a0, min: 0f, max: 1f)
+UnityEngineMathf.__Lerp__SystemSingle_SystemSingle_SystemSingle__SystemSingle	4	Lerp<float,float,float>(a: a0, b: a1, t: Clamp<float,float,float>(value: a2, min: 0f, max: 1f))
+UnityEngineMathf.__LerpUnclamped__SystemSingle_SystemSingle_SystemSingle__SystemSingle	4	Lerp<float,float,float>(a: a0, b: a1, t: a2)
+UnityEngineMathf.__InverseLerp__SystemSingle_SystemSingle_SystemSingle__SystemSingle	4	Clamp<float,float,float>(value: InverseLerp<float,float,float>(a: a0, b: a1, value: a2), min: 0f, max: 1f)
+UnityEngineMathf.__Max__SystemSingle_SystemSingle__SystemSingle	3	Max<float,float>(a: a0, b: a1)
+UnityEngineMathf.__Max__SystemInt32_SystemInt32__SystemInt32	3	Max<int,int>(a: a0, b: a1)
+UnityEngineMathf.__Min__SystemSingle_SystemSingle__SystemSingle	3	Min<float,float>(a: a0, b: a1)
+UnityEngineMathf.__Min__SystemInt32_SystemInt32__SystemInt32	3	Min<int,int>(a: a0, b: a1)
+UnityEngineMathf.__Sin__SystemSingle__SystemSingle	2	Sin<float>(radians: a0)
+UnityEngineMathf.__Cos__SystemSingle__SystemSingle	2	Cos<float>(radians: a0)
+UnityEngineMathf.__Tan__SystemSingle__SystemSingle	2	Tan<float>(radians: a0)
+UnityEngineMathf.__Asin__SystemSingle__SystemSingle	2	Asin<float>(value: a0)
+UnityEngineMathf.__Acos__SystemSingle__SystemSingle	2	Acos<float>(value: a0)
+UnityEngineMathf.__Atan__SystemSingle__SystemSingle	2	Atan2<float,float>(y: a0, x: 1f)
+UnityEngineMathf.__Atan2__SystemSingle_SystemSingle__SystemSingle	3	Atan2<float,float>(y: a0, x: a1)
+UnityEngineMathf.__Sqrt__SystemSingle__SystemSingle	2	Sqrt<float>(value: a0)
+UnityEngineMathf.__Pow__SystemSingle_SystemSingle__SystemSingle	3	Pow<float,float>(value: a0, power: a1)
+UnityEngineMathf.__Exp__SystemSingle__SystemSingle	2	Exp<float>(power: a0)
+UnityEngineMathf.__Log__SystemSingle__SystemSingle	2	Logarithm<float,float>(value: a0)
+UnityEngineMathf.__Log__SystemSingle_SystemSingle__SystemSingle	3	Logarithm<float,float>(value: a0, base: a1)
+# one for zero as well, unlike Sign
+UnityEngineMathf.__Sign__SystemSingle__SystemSingle	2	Conditional<float>(condition: GreaterOrEqual<float,float>(a: a0, b: 0f), whenTrue: 1f, whenFalse: -1f)
+UnityEngineMathf.__Round__SystemSingle__SystemSingle	2	Round<float>(value: a0)
+UnityEngineMathf.__RoundToInt__SystemSingle__SystemInt32	2	RoundToInt<float>(value: a0)
+UnityEngineMathf.__Floor__SystemSingle__SystemSingle	2	Floor<float>(value: a0)
+UnityEngineMathf.__FloorToInt__SystemSingle__SystemInt32	2	FloorToInt<float>(value: a0)
+UnityEngineMathf.__Ceil__SystemSingle__SystemSingle	2	Ceiling<float>(value: a0)
+UnityEngineMathf.__CeilToInt__SystemSingle__SystemInt32	2	CeilingToInt<float>(value: a0)
+UnityEngineMathf.__Repeat__SystemSingle_SystemSingle__SystemSingle	3	Repeat<float,float>(value: a0, length: a1)
+UnityEngineMathf.__PingPong__SystemSingle_SystemSingle__SystemSingle	3	PingPong<float,float>(value: a0, length: a1)
+UnityEngineMathf.__DeltaAngle__SystemSingle_SystemSingle__SystemSingle	3	DeltaAngle<float,float>(from: a0, to: a1).degrees
+# from to by an eased t, the curve taken from 0 to 1
+UnityEngineMathf.__SmoothStep__SystemSingle_SystemSingle_SystemSingle__SystemSingle	4	Lerp<float,float,float>(a: a0, b: a1, t: SmoothStep<float,float,float>(edge0: 0f, edge1: 1f, value: a2))
+UnityEngineMathf.__MoveTowards__SystemSingle_SystemSingle_SystemSingle__SystemSingle	4	MoveToward<float,float,float,float>(current: a0, target: a1, speed: a2, delta: 1f).result
+UnityEngineMathf.__Approximately__SystemSingle_SystemSingle__SystemBoolean	3	!none
+UnityEngineMathf.__SmoothDamp__SystemSingle_SystemSingle_SystemSingleRef_SystemSingle__SystemSingle	5	!none
+UnityEngineRandom.__Range__SystemSingle_SystemSingle__SystemSingle	3	RandomFloat<float,float>(min: a0, max: a1)
+# whole numbers from min up to but not including max, the way the float one runs
+UnityEngineRandom.__Range__SystemInt32_SystemInt32__SystemInt32	3	RandomFloat<int,int>(min: a0, max: a1)
+UnityEngineTime.__get_deltaTime__SystemSingle	1	FrameDelta().seconds
+UnityEngineTime.__get_time__SystemSingle	1	ToFloat<double>(value: WorldTime().seconds)
+UnityEngineTime.__get_timeSinceLevelLoad__SystemSingle	1	ToFloat<double>(value: WorldTime().seconds)
+# the fixed physics step every project here keeps, one fiftieth
+UnityEngineTime.__get_fixedDeltaTime__SystemSingle	1	0.02f
+UnityEngineTime.__get_frameCount__SystemInt32	1	!none
+#
+# ---- the log
+UnityEngineDebug.__Log__SystemObject__SystemVoid	1	Log(text: text(a0))
+UnityEngineDebug.__Log__SystemObject_UnityEngineObject__SystemVoid	2	Log(text: text(a0))
+UnityEngineDebug.__LogWarning__SystemObject__SystemVoid	1	Log(text: text(a0))
+UnityEngineDebug.__LogWarning__SystemObject_UnityEngineObject__SystemVoid	2	Log(text: text(a0))
+UnityEngineDebug.__LogError__SystemObject__SystemVoid	1	Log(text: text(a0))
+UnityEngineDebug.__LogError__SystemObject_UnityEngineObject__SystemVoid	2	Log(text: text(a0))
+UnityEngineDebug.__LogWarningFormat__SystemString_SystemObjectArray__SystemVoid	2	!none
+UnityEngineDebug.__DrawLine__UnityEngineVector3_UnityEngineVector3__SystemVoid	2	-
+UnityEngineDebug.__DrawLine__UnityEngineVector3_UnityEngineVector3_UnityEngineColor__SystemVoid	3	-
+UnityEngineDebug.__DrawLine__UnityEngineVector3_UnityEngineVector3_UnityEngineColor_SystemSingle__SystemVoid	4	-
+UnityEngineDebug.__DrawLine__UnityEngineVector3_UnityEngineVector3_UnityEngineColor_SystemSingle_SystemBoolean__SystemVoid	5	-
+UnityEngineDebug.__DrawRay__UnityEngineVector3_UnityEngineVector3__SystemVoid	2	-
+UnityEngineDebug.__DrawRay__UnityEngineVector3_UnityEngineVector3_UnityEngineColor__SystemVoid	3	-
+UnityEngineDebug.__DrawRay__UnityEngineVector3_UnityEngineVector3_UnityEngineColor_SystemSingle__SystemVoid	4	-
+#
+# ---- objects and transforms, a component stands for the object it sits on
+UnityEngineObject.__get_name__SystemString	2	SlotName(slot: target)
+UnityEngineObject.__set_name__SystemString__SystemVoid	2	SetSlotName(slot: target, name: a0)
+UnityEngineObject.__op_Implicit__UnityEngineObject__SystemBoolean	2	notNull(a0)
+UnityEngineObject.__Destroy__UnityEngineObject__SystemVoid	1	!none
+# an object goes with everything under it. a component handed in stands for its object, so only an object is taken
+UnityEngineObject.__Destroy__UnityEngineGameObject__SystemVoid	1	DestroySlot(slot: a0)
+# a copy is made beside the original rather than at the top of the world, scripts put it where it goes next
+UnityEngineObject.__Instantiate__UnityEngineGameObject__UnityEngineGameObject	2	DuplicateSlot(slot: a0).copy
+UnityEngineObject.__ToString__SystemString	2	SlotName(slot: target)
+UnityEngineComponent.__get_gameObject__UnityEngineGameObject	2	target
+UnityEngineComponent.__get_transform__UnityEngineTransform	2	target
+UnityEngineComponent.__GetComponent__T	3	target
+UnityEngineComponent.__GetComponent__SystemType__UnityEngineComponent	3	target
+UnityEngineComponent.__GetComponentInChildren__T	3	!none
+UnityEngineComponent.__GetComponentInChildren__SystemType__UnityEngineComponent	3	!none
+UnityEngineComponent.__GetComponentInParent__T	3	!none
+UnityEngineComponent.__GetComponentInParent__SystemType__UnityEngineComponent	3	!none
+UnityEngineComponent.__GetComponentsInChildren__TArray	3	!none
+UnityEngineComponent.__GetComponentsInChildren__SystemType__UnityEngineComponentArray	3	!none
+UnityEngineComponent.__GetComponents__TArray	3	!none
+UnityEngineComponent.__GetComponents__SystemType__UnityEngineComponentArray	3	!none
+UnityEngineBehaviour.__get_enabled__SystemBoolean	2	!none
+UnityEngineBehaviour.__set_enabled__SystemBoolean__SystemVoid	2	!none
+UnityEngineGameObject.__SetActive__SystemBoolean__SystemVoid	2	SetSlotActive(slot: target, active: a0)
+UnityEngineGameObject.__get_activeSelf__SystemBoolean	2	SlotActiveSelf(slot: target)
+UnityEngineGameObject.__get_activeInHierarchy__SystemBoolean	2	SlotActive(slot: target)
+UnityEngineGameObject.__get_transform__UnityEngineTransform	2	target
+UnityEngineGameObject.__get_gameObject__UnityEngineGameObject	2	target
+UnityEngineGameObject.__get_name__SystemString	2	SlotName(slot: target)
+UnityEngineGameObject.__set_name__SystemString__SystemVoid	2	SetSlotName(slot: target, name: a0)
+# a layer here is only whether people bump into the object, the one thing a script changes one for: the walk through
+# layer is a collider people pass through, any other is one they meet. an object with no collider reads as default
+UnityEngineGameObject.__get_layer__SystemInt32	2	{ s0 = share(FindComponent(slot: target, type: "Collider")); result = Conditional<int>(condition: Or(a: IsNull<component>(value: s0).null, b: GetField<bool>(field: FieldNamed<bool>(component: s0, name: "CharacterCollider"))), whenTrue: 0, whenFalse: 17); }
+UnityEngineGameObject.__set_layer__SystemInt32__SystemVoid	2	{ s0 = share(FieldNamed<bool>(component: FindComponent(slot: target, type: "Collider"), name: "CharacterCollider")); if (condition: Not(value: IsNull<field<bool>>(value: s0).null)) { SetField<bool>(field: s0, value: NotEqual<int,int>(a: a0, b: 17)); } }
+UnityEngineGameObject.__GetComponent__T	3	target
+UnityEngineGameObject.__GetComponent__SystemType__UnityEngineComponent	3	target
+UnityEngineGameObject.__GetComponentInChildren__T	3	!none
+UnityEngineGameObject.__GetComponentInChildren__SystemType__UnityEngineComponent	3	!none
+UnityEngineGameObject.__GetComponentsInChildren__TArray	3	!none
+UnityEngineGameObject.__GetComponentsInChildren__SystemType__UnityEngineComponentArray	3	!none
+UnityEngineGameObject.__GetComponents__TArray	3	!none
+UnityEngineGameObject.__GetComponents__SystemType__UnityEngineComponentArray	3	!none
+UnityEngineGameObject.__Find__SystemString__UnityEngineGameObject	2	!none
+UnityEngineTransform.__get_position__UnityEngineVector3	2	pointOut(SlotPosition(slot: target))
+UnityEngineTransform.__set_position__UnityEngineVector3__SystemVoid	2	SetSlotPosition(slot: target, position: pointIn(a0))
+UnityEngineTransform.__get_localPosition__UnityEngineVector3	2	mirror(SlotLocalPosition(slot: target))
+UnityEngineTransform.__set_localPosition__UnityEngineVector3__SystemVoid	2	SetSlotLocalPosition(slot: target, position: mirror(a0))
+UnityEngineTransform.__get_rotation__UnityEngineQuaternion	2	rotOut(SlotRotation(slot: target))
+UnityEngineTransform.__set_rotation__UnityEngineQuaternion__SystemVoid	2	SetSlotRotation(slot: target, rotation: rotIn(a0))
+UnityEngineTransform.__get_localRotation__UnityEngineQuaternion	2	mirrorQ(SlotLocalRotation(slot: target))
+UnityEngineTransform.__set_localRotation__UnityEngineQuaternion__SystemVoid	2	SetSlotLocalRotation(slot: target, rotation: mirrorQ(a0))
+UnityEngineTransform.__get_localScale__UnityEngineVector3	2	SlotLocalScale(slot: target)
+UnityEngineTransform.__set_localScale__UnityEngineVector3__SystemVoid	2	SetSlotLocalScale(slot: target, scale: a0)
+UnityEngineTransform.__get_lossyScale__UnityEngineVector3	2	SlotScale(slot: target)
+UnityEngineTransform.__get_forward__UnityEngineVector3	2	dirOut(RotateVector<floatQ,float3>(rotation: SlotRotation(slot: target), vector: [0, 0, 1]))
+UnityEngineTransform.__get_up__UnityEngineVector3	2	dirOut(RotateVector<floatQ,float3>(rotation: SlotRotation(slot: target), vector: [0, 1, 0]))
+UnityEngineTransform.__get_right__UnityEngineVector3	2	dirOut(RotateVector<floatQ,float3>(rotation: SlotRotation(slot: target), vector: [-1, 0, 0]))
+UnityEngineTransform.__get_parent__UnityEngineTransform	2	ParentSlot(slot: target)
+UnityEngineTransform.__set_parent__UnityEngineTransform__SystemVoid	2	SetSlotParent(slot: target, parent: a0)
+UnityEngineTransform.__SetParent__UnityEngineTransform__SystemVoid	2	SetSlotParent(slot: target, parent: a0)
+UnityEngineTransform.__SetParent__UnityEngineTransform_SystemBoolean__SystemVoid	3	SetSlotParent(slot: target, parent: a0, inPlace: a1)
+UnityEngineTransform.__get_childCount__SystemInt32	2	ChildCount(slot: target)
+UnityEngineTransform.__GetChild__SystemInt32__UnityEngineTransform	3	ChildAt(slot: target, index: a0)
+# a direct child by name, a path with slashes is not read
+UnityEngineTransform.__Find__SystemString__UnityEngineTransform	3	FindChild(slot: target, name: a0, maxDepth: 1)
+UnityEngineTransform.__get_transform__UnityEngineTransform	2	target
+UnityEngineTransform.__get_gameObject__UnityEngineGameObject	2	target
+UnityEngineTransform.__GetComponent__T	3	target
+UnityEngineTransform.__GetComponent__SystemType__UnityEngineComponent	3	target
+UnityEngineTransform.__TransformPoint__UnityEngineVector3__UnityEngineVector3	3	pointOut(ConvertPoint(from: target, point: mirror(a0)).converted)
+UnityEngineTransform.__InverseTransformPoint__UnityEngineVector3__UnityEngineVector3	3	mirror(ConvertPoint(to: target, point: pointIn(a0)).converted)
+UnityEngineTransform.__TransformDirection__UnityEngineVector3__UnityEngineVector3	3	dirOut(ConvertDirection(from: target, direction: mirror(a0)).converted)
+UnityEngineTransform.__InverseTransformDirection__UnityEngineVector3__UnityEngineVector3	3	mirror(ConvertDirection(to: target, direction: dirIn(a0)).converted)
+UnityEngineTransform.__TransformVector__UnityEngineVector3__UnityEngineVector3	3	vecOut(ConvertVector(from: target, vector: mirror(a0)).converted)
+UnityEngineTransform.__InverseTransformVector__UnityEngineVector3__UnityEngineVector3	3	mirror(ConvertVector(to: target, vector: vecIn(a0)).converted)
+UnityEngineTransform.__LookAt__UnityEngineVector3__SystemVoid	2	LookAt(slot: target, target: pointIn(a0))
+UnityEngineTransform.__LookAt__UnityEngineTransform__SystemVoid	2	LookAt(slot: target, target: SlotPosition(slot: a0))
+UnityEngineTransform.__SetPositionAndRotation__UnityEngineVector3_UnityEngineQuaternion__SystemVoid	3	{ SetSlotPosition(slot: target, position: pointIn(a0)); SetSlotRotation(slot: target, rotation: rotIn(a1)); }
+UnityEngineTransform.__SetLocalPositionAndRotation__UnityEngineVector3_UnityEngineQuaternion__SystemVoid	3	{ SetSlotLocalPosition(slot: target, position: mirror(a0)); SetSlotLocalRotation(slot: target, rotation: mirrorQ(a1)); }
+# angles read back between -180 and 180 degrees, the same turn as the 0 to 360 the file would give
+UnityEngineTransform.__get_eulerAngles__UnityEngineVector3	2	ToEuler<floatQ>(rotation: rotOut(SlotRotation(slot: target)))
+UnityEngineTransform.__set_eulerAngles__UnityEngineVector3__SystemVoid	2	SetSlotRotation(slot: target, rotation: rotIn(FromEuler<float3>(degrees: a0)))
+UnityEngineTransform.__get_localEulerAngles__UnityEngineVector3	2	ToEuler<floatQ>(rotation: mirrorQ(SlotLocalRotation(slot: target)))
+UnityEngineTransform.__set_localEulerAngles__UnityEngineVector3__SystemVoid	2	SetSlotLocalRotation(slot: target, rotation: mirrorQ(FromEuler<float3>(degrees: a0)))
+# a turn by itself is about its own axes, given the world it is about the world's, the turn added after the one it has
+UnityEngineTransform.__Rotate__UnityEngineVector3__SystemVoid	2	SetSlotLocalRotation(slot: target, rotation: mirrorQ(CombineRotations<floatQ,floatQ>(first: FromEuler<float3>(degrees: a0), then: mirrorQ(SlotLocalRotation(slot: target)))))
+UnityEngineTransform.__Rotate__UnityEngineVector3_SystemSingle__SystemVoid	3	SetSlotLocalRotation(slot: target, rotation: mirrorQ(CombineRotations<floatQ,floatQ>(first: AxisAngle<float3,float>(axis: a0, degrees: a1), then: mirrorQ(SlotLocalRotation(slot: target)))))
+UnityEngineTransform.__Rotate__UnityEngineVector3_SystemSingle_UnityEngineSpace__SystemVoid	4	{ if (condition: IsEqual<int,int>(a: a2, b: 0)) { SetSlotRotation(slot: target, rotation: rotIn(CombineRotations<floatQ,floatQ>(first: rotOut(SlotRotation(slot: target)), then: AxisAngle<float3,float>(axis: a0, degrees: a1)))); } else { SetSlotLocalRotation(slot: target, rotation: mirrorQ(CombineRotations<floatQ,floatQ>(first: AxisAngle<float3,float>(axis: a0, degrees: a1), then: mirrorQ(SlotLocalRotation(slot: target))))); } }
+# a rect's size is the span between its offsets. a new size keeps the pivot where it is: the low offset moves by the
+# pivot's share of the change first, then the high one sits the size away from it
+UnityEngineRectTransform.__get_sizeDelta__UnityEngineVector2	2	Subtract<float2,float2>(a: GetField<float2>(field: FieldNamed<float2>(component: FindComponent(slot: target, type: "RectTransform"), name: "OffsetMax")), b: GetField<float2>(field: FieldNamed<float2>(component: FindComponent(slot: target, type: "RectTransform"), name: "OffsetMin")))
+UnityEngineRectTransform.__set_sizeDelta__UnityEngineVector2__SystemVoid	2	{ s0 = share(FindComponent(slot: target, type: "RectTransform")); if (condition: Not(value: IsNull<component>(value: s0).null)) { SetField<float2>(field: FieldNamed<float2>(component: s0, name: "OffsetMin"), value: Add<float2,float2>(a: GetField<float2>(field: FieldNamed<float2>(component: s0, name: "OffsetMin")), b: Multiply<float2,float2>(a: Subtract<float2,float2>(a: Subtract<float2,float2>(a: GetField<float2>(field: FieldNamed<float2>(component: s0, name: "OffsetMax")), b: GetField<float2>(field: FieldNamed<float2>(component: s0, name: "OffsetMin"))), b: a0), b: GetField<float2>(field: FieldNamed<float2>(component: s0, name: "Pivot"))))); SetField<float2>(field: FieldNamed<float2>(component: s0, name: "OffsetMax"), value: Add<float2,float2>(a: GetField<float2>(field: FieldNamed<float2>(component: s0, name: "OffsetMin")), b: a0)); } }
+#
+# ---- the behaviour's own built-ins and other behaviours
+VRCUdonCommonInterfacesIUdonEventReceiver.__SendCustomEvent__SystemString__SystemVoid	2	!eventname
+VRCUdonCommonInterfacesIUdonEventReceiver.__SendCustomNetworkEvent__VRCUdonCommonInterfacesNetworkEventTarget_SystemString__SystemVoid	3	!network
+VRCUdonCommonInterfacesIUdonEventReceiver.__SendCustomEventDelayedSeconds__SystemString_SystemSingle_VRCUdonCommonEnumsEventTiming__SystemVoid	4	!delayed
+VRCUdonCommonInterfacesIUdonEventReceiver.__SendCustomEventDelayedFrames__SystemString_SystemInt32_VRCUdonCommonEnumsEventTiming__SystemVoid	4	!delayed
+VRCUdonCommonInterfacesIUdonEventReceiver.__RequestSerialization__SystemVoid	1	!sync
+VRCUdonCommonInterfacesIUdonEventReceiver.__GetProgramVariable__SystemString__SystemObject	3	!behaviour
+VRCUdonCommonInterfacesIUdonEventReceiver.__SetProgramVariable__SystemString_SystemObject__SystemVoid	3	!behaviour
+VRCUdonCommonInterfacesIUdonEventReceiver.__get_enabled__SystemBoolean	2	!behaviour
+VRCUdonCommonInterfacesIUdonEventReceiver.__set_enabled__SystemBoolean__SystemVoid	2	!behaviour
+# nothing here shows a line of text a script sets for what a pointer is over, so the text goes nowhere
+VRCUdonCommonInterfacesIUdonEventReceiver.__get_InteractionText__SystemString	2	""
+VRCUdonCommonInterfacesIUdonEventReceiver.__set_InteractionText__SystemString__SystemVoid	2	-
+VRCUdonCommonInterfacesIUdonEventReceiver.__get_DisableInteractive__SystemBoolean	2	!none
+VRCUdonCommonInterfacesIUdonEventReceiver.__set_DisableInteractive__SystemBoolean__SystemVoid	2	!none
+#
+# ---- people
+VRCSDKBaseNetworking.__get_LocalPlayer__VRCSDKBaseVRCPlayerApi	1	MachineUser()
+# an object's owner is the one its ScriptObjectSync holds while they are in the session, else the host. anyone may take it,
+# the write goes to every machine. an object the import put no ScriptObjectSync on is always the host's
+VRCSDKBaseNetworking.__SetOwner__VRCSDKBaseVRCPlayerApi_UnityEngineGameObject__SystemVoid	2	{ s0 = share(ReferenceNamed(component: FindComponent(slot: a1, type: "ScriptObjectSync"), name: "Owner")); if (condition: Not(value: IsNull<reference>(value: s0).null)) { SetReferenceTarget<user>(reference: s0, target: a0); } }
+VRCSDKBaseNetworking.__IsOwner__UnityEngineGameObject__SystemBoolean	2	IsSame<user>(a: owner(a0), b: MachineUser()).same
+VRCSDKBaseNetworking.__IsOwner__VRCSDKBaseVRCPlayerApi_UnityEngineGameObject__SystemBoolean	3	IsSame<user>(a: owner(a1), b: a0).same
+VRCSDKBaseNetworking.__GetOwner__UnityEngineGameObject__VRCSDKBaseVRCPlayerApi	2	owner(a0)
+VRCSDKBaseNetworking.__get_IsMaster__SystemBoolean	1	IsSessionHost(user: MachineUser())
+# the instance owner is the session's host: the one who opened it, whose leaving ends it
+VRCSDKBaseNetworking.__get_IsInstanceOwner__SystemBoolean	1	IsSessionHost(user: MachineUser())
+VRCSDKBaseNetworking.__get_InstanceOwner__VRCSDKBaseVRCPlayerApi	1	SessionHostUser()
+VRCSDKBaseNetworking.__get_Master__VRCSDKBaseVRCPlayerApi	1	SessionHostUser()
+VRCSDKBaseNetworking.__GetServerTimeInSeconds__SystemDouble	1	SessionTime()
+VRCSDKBaseNetworking.__GetServerTimeInMilliseconds__SystemInt32	1	ToInt<double>(value: Multiply<double,double>(a: SessionTime(), b: 1000.0))
+VRCSDKBaseNetworking.__get_IsClogged__SystemBoolean	1	false
+VRCSDKBaseNetworking.__get_IsNetworkSettled__SystemBoolean	1	true
+VRCSDKBaseUtilities.__IsValid__SystemObject__SystemBoolean	2	notNull(a0)
+VRCSDKBaseVRCPlayerApi.__get_isLocal__SystemBoolean	2	IsMachineUser(user: target)
+VRCSDKBaseVRCPlayerApi.__get_displayName__SystemString	2	UserName(user: target)
+VRCSDKBaseVRCPlayerApi.__IsValid__SystemBoolean	2	notNull(target)
+VRCSDKBaseVRCPlayerApi.__GetPosition__UnityEngineVector3	2	pointOut(UserBodyPose(user: target).feet)
+VRCSDKBaseVRCPlayerApi.__GetRotation__UnityEngineQuaternion	2	rotOut(UserBodyPose(user: target).feetRotation)
+VRCSDKBaseVRCPlayerApi.__GetTrackingData__VRCSDKBaseVRCPlayerApiTrackingDataType__VRCSDKBaseVRCPlayerApiTrackingData	3	tracking(target, a0)
+VRCSDKBaseVRCPlayerApi.__GetVelocity__UnityEngineVector3	2	vecOut(UserVelocity(user: target))
+VRCSDKBaseVRCPlayerApi.__SetVelocity__UnityEngineVector3__SystemVoid	2	SetUserVelocity(user: target, velocity: vecIn(a0))
+VRCSDKBaseVRCPlayerApi.__IsPlayerGrounded__SystemBoolean	2	UserOnGround(user: target).grounded
+VRCSDKBaseVRCPlayerApi.__get_playerId__SystemInt32	2	UserSessionNumber(user: target)
+VRCSDKBaseVRCPlayerApi.__get_isMaster__SystemBoolean	2	IsSessionHost(user: target)
+VRCSDKBaseVRCPlayerApi.__get_isInstanceOwner__SystemBoolean	2	IsSessionHost(user: target)
+VRCSDKBaseVRCPlayerApi.__IsOwner__UnityEngineGameObject__SystemBoolean	3	IsSame<user>(a: owner(a0), b: target).same
+VRCSDKBaseVRCPlayerApi.__IsUserInVR__SystemBoolean	2	IsEqual<int,int>(a: EnumToNumber<headOutputDevice>(value: UserDevice(user: target).headDevice), b: 2)
+VRCSDKBaseVRCPlayerApi.__GetPlayerById__SystemInt32__VRCSDKBaseVRCPlayerApi	2	UserFromSessionNumber(number: a0)
+VRCSDKBaseVRCPlayerApi.__GetBonePosition__UnityEngineHumanBodyBones__UnityEngineVector3	3	pointOut(SlotPosition(slot: UserBoneSlot(user: target, node: bone(a0))))
+VRCSDKBaseVRCPlayerApi.__GetBoneRotation__UnityEngineHumanBodyBones__UnityEngineQuaternion	3	rotOut(SlotRotation(slot: UserBoneSlot(user: target, node: bone(a0))))
+VRCSDKBaseVRCPlayerApi.__TeleportTo__UnityEngineVector3_UnityEngineQuaternion__SystemVoid	3	PlaceFeet(user: target, position: pointIn(a0), rotation: rotIn(a1))
+VRCSDKBaseVRCPlayerApi.__TeleportTo__UnityEngineVector3_UnityEngineQuaternion_VRCSDKBaseVRC_SceneDescriptorSpawnOrientation__SystemVoid	4	PlaceFeet(user: target, position: pointIn(a0), rotation: rotIn(a1))
+VRCSDKBaseVRCPlayerApi.__TeleportTo__UnityEngineVector3_UnityEngineQuaternion_VRCSDKBaseVRC_SceneDescriptorSpawnOrientation_SystemBoolean__SystemVoid	5	PlaceFeet(user: target, position: pointIn(a0), rotation: rotIn(a1))
+VRCSDKBaseVRCPlayerApi.__Immobilize__SystemBoolean__SystemVoid	2	HoldUserStill(user: target, still: a0)
+# a buzz in a hand of the person whose machine runs it, for that long at that strength. the pitch has no say here
+VRCSDKBaseVRCPlayerApi.__PlayHapticEventInHand__VRCSDKBaseVRC_PickupPickupHand_SystemSingle_SystemSingle_SystemSingle__SystemVoid	5	HapticPulse<bool,float,float>(right: IsEqual<int,int>(a: a0, b: 2), strength: Clamp<float,float,float>(value: a2, min: 0f, max: 1f), seconds: a1)
+VRCSDKBaseVRCPlayerApi.__SetWalkSpeed__SystemSingle__SystemVoid	2	{ s0 = share(UserMovePace(user: target)); SetUserMovePace(user: target, walk: a0, run: s0.run, jump: s0.jump); }
+VRCSDKBaseVRCPlayerApi.__SetRunSpeed__SystemSingle__SystemVoid	2	{ s0 = share(UserMovePace(user: target)); SetUserMovePace(user: target, walk: s0.walk, run: a0, jump: s0.jump); }
+VRCSDKBaseVRCPlayerApi.__SetStrafeSpeed__SystemSingle__SystemVoid	2	-
+VRCSDKBaseVRCPlayerApi.__SetJumpImpulse__SystemSingle__SystemVoid	2	{ s0 = share(UserMovePace(user: target)); SetUserMovePace(user: target, walk: s0.walk, run: s0.run, jump: a0); }
+VRCSDKBaseVRCPlayerApi.__SetGravityStrength__SystemSingle__SystemVoid	2	SetUserGravity(user: target, gravity: MakeVector<float,float,float>(x: 0f, y: Multiply<float,float>(a: -9.81f, b: a0), z: 0f))
+VRCSDKBaseVRCPlayerApi.__GetWalkSpeed__SystemSingle	2	UserMovePace(user: target).walk
+VRCSDKBaseVRCPlayerApi.__GetRunSpeed__SystemSingle	2	UserMovePace(user: target).run
+VRCSDKBaseVRCPlayerApi.__GetStrafeSpeed__SystemSingle	2	UserMovePace(user: target).walk
+VRCSDKBaseVRCPlayerApi.__GetJumpImpulse__SystemSingle	2	UserMovePace(user: target).jump
+VRCSDKBaseVRCPlayerApi.__GetGravityStrength__SystemSingle	2	Divide<float,float>(a: SplitVector<float3>(vector: UserGravity(user: target).gravity).y, b: -9.81f)
+VRCSDK3ComponentsVRCPickup.__Drop__SystemVoid	1	!none
+VRCSDK3ComponentsVRCPickup.__get_currentPlayer__VRCSDKBaseVRCPlayerApi	2	HoldingHand(slot: target).user
+VRCSDK3ComponentsVRCPickup.__get_pickupable__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "Grabbable"), name: "AllowGrab"))
+VRCSDK3ComponentsVRCPickup.__set_pickupable__SystemBoolean	2	SetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "Grabbable"), name: "AllowGrab"), value: a0)
+VRCSDK3ComponentsVRCPickup.__get_IsHeld__SystemBoolean	2	SlotGrabbed(slot: target)
+VRCSDK3ComponentsVRCPickup.__get_currentHand__VRCSDKBaseVRC_PickupPickupHand	2	EnumToNumber<chirality>(value: HoldingHand(slot: target).side)
+#
+# ---- sound and pictures
+UnityEngineAudioSource.__Play__SystemVoid	1	PlayMedia<slot>(slot: target)
+UnityEngineAudioSource.__Stop__SystemVoid	1	StopMedia<slot>(slot: target)
+UnityEngineAudioSource.__Pause__SystemVoid	1	PauseMedia<slot>(slot: target)
+UnityEngineAudioSource.__get_isPlaying__SystemBoolean	2	MediaState<slot>(slot: target).playing
+UnityEngineAudioSource.__PlayOneShot__UnityEngineAudioClip__SystemVoid	2	PlayOneShot<audioclip,slot,float3,float,float,float,float,float,float,int>(clip: a0, parent: target)
+UnityEngineAudioSource.__PlayOneShot__UnityEngineAudioClip_SystemSingle__SystemVoid	3	PlayOneShot<audioclip,slot,float3,float,float,float,float,float,float,int>(clip: a0, parent: target, volume: a1)
+# a sound source is the cue player its object plays and the output it plays through, as the import builds it. mute
+# switches the output off and leaves the cue running, the way a muted source keeps its place
+UnityEngineAudioSource.__get_clip__UnityEngineAudioClip	2	ReferenceTarget<audioclip>(reference: ReferenceNamed(component: FindComponent(slot: target, type: "AudioCuePlayer"), name: "Clip"))
+UnityEngineAudioSource.__set_clip__UnityEngineAudioClip__SystemVoid	2	SetReferenceTarget<audioclip>(reference: ReferenceNamed(component: FindComponent(slot: target, type: "AudioCuePlayer"), name: "Clip"), target: a0)
+UnityEngineAudioSource.__get_mute__SystemBoolean	2	Not(value: GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "AudioOutput"), name: "Enabled")))
+UnityEngineAudioSource.__set_mute__SystemBoolean__SystemVoid	2	SetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "AudioOutput"), name: "Enabled"), value: Not(value: a0))
+UnityEngineAudioSource.__get_volume__SystemSingle	2	GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "AudioCuePlayer"), name: "Volume"))
+UnityEngineAudioSource.__set_volume__SystemSingle__SystemVoid	2	SetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "AudioCuePlayer"), name: "Volume"), value: Clamp<float,float,float>(value: a0, min: 0f, max: 1f))
+UnityEngineAudioSource.__get_pitch__SystemSingle	2	GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "AudioCuePlayer"), name: "Pitch"))
+UnityEngineAudioSource.__set_pitch__SystemSingle__SystemVoid	2	SetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "AudioCuePlayer"), name: "Pitch"), value: Clamp<float,float,float>(value: Abs<float>(value: a0), min: 0.05f, max: 4f))
+UnityEngineAudioSource.__get_loop__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "AudioCuePlayer"), name: "Loop"))
+UnityEngineAudioSource.__set_loop__SystemBoolean__SystemVoid	2	SetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "AudioCuePlayer"), name: "Loop"), value: a0)
+UnityEngineAudioSource.__get_enabled__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "AudioCuePlayer"), name: "Enabled"))
+UnityEngineAudioSource.__set_enabled__SystemBoolean__SystemVoid	2	SetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "AudioCuePlayer"), name: "Enabled"), value: a0)
+# a low pass filter is the filter effect in its object's output
+UnityEngineAudioLowPassFilter.__get_enabled__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "FilterEffect"), name: "Enabled"))
+UnityEngineAudioLowPassFilter.__set_enabled__SystemBoolean__SystemVoid	2	SetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "FilterEffect"), name: "Enabled"), value: a0)
+# an animator's parameters each sit on a child slot of its object named for them, a value the controller reads. a
+# trigger fires each time its value moves, so setting one moves it on by one. a name the controller lacks is left alone
+UnityEngineAnimator.__SetBool__SystemString_SystemBoolean__SystemVoid	3	{ s0 = share(FieldNamed<float>(component: FindComponent(slot: FindChild(slot: FindChild(slot: target, name: "Animator Parameters", maxDepth: 1), name: a0, maxDepth: 1), type: "ImportedAnimatorParameter"), name: "Value")); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: Conditional<float>(condition: a1, whenTrue: 1f, whenFalse: 0f)); } }
+UnityEngineAnimator.__GetBool__SystemString__SystemBoolean	3	GreaterThan<float,float>(a: GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: FindChild(slot: FindChild(slot: target, name: "Animator Parameters", maxDepth: 1), name: a0, maxDepth: 1), type: "ImportedAnimatorParameter"), name: "Value")), b: 0.5f)
+UnityEngineAnimator.__SetFloat__SystemString_SystemSingle__SystemVoid	3	{ s0 = share(FieldNamed<float>(component: FindComponent(slot: FindChild(slot: FindChild(slot: target, name: "Animator Parameters", maxDepth: 1), name: a0, maxDepth: 1), type: "ImportedAnimatorParameter"), name: "Value")); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: a1); } }
+UnityEngineAnimator.__GetFloat__SystemString__SystemSingle	3	GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: FindChild(slot: FindChild(slot: target, name: "Animator Parameters", maxDepth: 1), name: a0, maxDepth: 1), type: "ImportedAnimatorParameter"), name: "Value"))
+UnityEngineAnimator.__SetInteger__SystemString_SystemInt32__SystemVoid	3	{ s0 = share(FieldNamed<float>(component: FindComponent(slot: FindChild(slot: FindChild(slot: target, name: "Animator Parameters", maxDepth: 1), name: a0, maxDepth: 1), type: "ImportedAnimatorParameter"), name: "Value")); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: ToFloat<int>(value: a1)); } }
+UnityEngineAnimator.__GetInteger__SystemString__SystemInt32	3	RoundToInt<float>(value: GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: FindChild(slot: FindChild(slot: target, name: "Animator Parameters", maxDepth: 1), name: a0, maxDepth: 1), type: "ImportedAnimatorParameter"), name: "Value")))
+UnityEngineAnimator.__SetTrigger__SystemString__SystemVoid	2	{ s0 = share(FieldNamed<float>(component: FindComponent(slot: FindChild(slot: FindChild(slot: target, name: "Animator Parameters", maxDepth: 1), name: a0, maxDepth: 1), type: "ImportedAnimatorParameter"), name: "Value")); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: Add<float,float>(a: GetField<float>(field: s0), b: 1f)); } }
+# a trigger here fires the moment its value moves and is gone, nothing is left waiting to be cleared
+UnityEngineAnimator.__ResetTrigger__SystemString__SystemVoid	2	-
+UnityEngineAnimator.__get_runtimeAnimatorController__UnityEngineRuntimeAnimatorController	2	FindComponent(slot: target, type: "ImportedAvatarAnimator")
+UnityEngineAnimator.__get_enabled__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "ImportedAvatarAnimator"), name: "Enabled"))
+UnityEngineAnimator.__set_enabled__SystemBoolean__SystemVoid	2	SetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "ImportedAvatarAnimator"), name: "Enabled"), value: a0)
+# a renderer and a collider are found on the object by their type and switched through their own Enabled
+UnityEngineRenderer.__get_enabled__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "MeshRenderer"), name: "Enabled"))
+UnityEngineRenderer.__set_enabled__SystemBoolean__SystemVoid	2	SetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "MeshRenderer"), name: "Enabled"), value: a0)
+# a renderer's material read as material is its own copy, made the first time, so a change shows on this object alone. the
+# shared one is the material as it is, read and set where the renderer keeps it
+UnityEngineRenderer.__get_material__UnityEngineMaterial	2	OwnMaterials(renderer: target).first
+UnityEngineRenderer.__set_material__UnityEngineMaterial__SystemVoid	2	SetReferenceTarget<material>(reference: RendererMaterial(renderer: target).reference, target: a0)
+UnityEngineRenderer.__get_materials__UnityEngineMaterialArray	2	OwnMaterials(renderer: target).all
+UnityEngineRenderer.__get_sharedMaterial__UnityEngineMaterial	2	ReferenceTarget<material>(reference: RendererMaterial(renderer: target).reference)
+UnityEngineRenderer.__set_sharedMaterial__UnityEngineMaterial__SystemVoid	2	SetReferenceTarget<material>(reference: RendererMaterial(renderer: target).reference, target: a0)
+UnityEngineRenderer.__get_sharedMaterials__UnityEngineMaterialArray	2	!none
+# a property block overrides values for one renderer. here filling one from a renderer makes it that renderer, and each
+# value set on it goes straight into the renderer's own copy of its first material, so handing it back changes nothing
+UnityEngineMaterialPropertyBlock.__ctor____UnityEngineMaterialPropertyBlock	1	null
+UnityEngineRenderer.__GetPropertyBlock__UnityEngineMaterialPropertyBlock__SystemVoid	2	{ a0 = target; }
+UnityEngineRenderer.__SetPropertyBlock__UnityEngineMaterialPropertyBlock__SystemVoid	2	-
+UnityEngineMaterialPropertyBlock.__SetFloat__SystemString_SystemSingle__SystemVoid	3	{ s0 = share(ShaderProperty<float>(material: OwnMaterials(renderer: target).first, name: a0)); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: a1); } }
+UnityEngineMaterialPropertyBlock.__SetInt__SystemString_SystemInt32__SystemVoid	3	{ s0 = share(ShaderProperty<float>(material: OwnMaterials(renderer: target).first, name: a0)); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: ToFloat<int>(value: a1)); } }
+UnityEngineMaterialPropertyBlock.__SetInteger__SystemString_SystemInt32__SystemVoid	3	{ s0 = share(ShaderProperty<float>(material: OwnMaterials(renderer: target).first, name: a0)); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: ToFloat<int>(value: a1)); } }
+UnityEngineMaterialPropertyBlock.__SetColor__SystemString_UnityEngineColor__SystemVoid	3	{ s0 = share(ShaderProperty<colorHDR>(material: OwnMaterials(renderer: target).first, name: a0)); if (condition: Not(value: IsNull<field<colorHDR>>(value: s0).null)) { SetField<colorHDR>(field: s0, value: ColorToHdr(value: a1).color); } }
+UnityEngineMaterialPropertyBlock.__SetVector__SystemString_UnityEngineVector4__SystemVoid	3	{ s0 = share(ShaderProperty<float4>(material: OwnMaterials(renderer: target).first, name: a0)); if (condition: Not(value: IsNull<field<float4>>(value: s0).null)) { SetField<float4>(field: s0, value: a1); } }
+UnityEngineMaterialPropertyBlock.__SetTexture__SystemString_UnityEngineTexture__SystemVoid	3	{ s0 = share(ShaderTexture(material: OwnMaterials(renderer: target).first, name: a0)); if (condition: Not(value: IsNull<reference>(value: s0).null)) { SetReferenceTarget<texture>(reference: s0, target: a1); } }
+# a property by the name the file uses, a built-in material answers to the names material files give its own fields.
+# one the material does not have is left alone, the script carries on
+UnityEngineMaterial.__SetColor__SystemString_UnityEngineColor__SystemVoid	3	{ s0 = share(ShaderProperty<colorHDR>(material: target, name: a0)); if (condition: Not(value: IsNull<field<colorHDR>>(value: s0).null)) { SetField<colorHDR>(field: s0, value: ColorToHdr(value: a1).color); } }
+UnityEngineMaterial.__GetColor__SystemString__UnityEngineColor	3	HdrToColor(value: GetField<colorHDR>(field: ShaderProperty<colorHDR>(material: target, name: a0))).color
+UnityEngineMaterial.__SetFloat__SystemString_SystemSingle__SystemVoid	3	{ s0 = share(ShaderProperty<float>(material: target, name: a0)); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: a1); } }
+UnityEngineMaterial.__GetFloat__SystemString__SystemSingle	3	GetField<float>(field: ShaderProperty<float>(material: target, name: a0))
+UnityEngineMaterial.__SetInt__SystemString_SystemInt32__SystemVoid	3	{ s0 = share(ShaderProperty<float>(material: target, name: a0)); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: ToFloat<int>(value: a1)); } }
+UnityEngineMaterial.__SetTexture__SystemString_UnityEngineTexture__SystemVoid	3	{ s0 = share(ShaderTexture(material: target, name: a0)); if (condition: Not(value: IsNull<reference>(value: s0).null)) { SetReferenceTarget<texture>(reference: s0, target: a1); } }
+UnityEngineMaterial.__get_color__UnityEngineColor	2	HdrToColor(value: GetField<colorHDR>(field: ShaderProperty<colorHDR>(material: target, name: "_Color"))).color
+UnityEngineMaterial.__set_color__UnityEngineColor__SystemVoid	2	{ s0 = share(ShaderProperty<colorHDR>(material: target, name: "_Color")); if (condition: Not(value: IsNull<field<colorHDR>>(value: s0).null)) { SetField<colorHDR>(field: s0, value: ColorToHdr(value: a0).color); } }
+# the mesh a filter hands its renderer is the renderer's own mesh here, one component draws both
+UnityEngineMeshFilter.__get_sharedMesh__UnityEngineMesh	2	ReferenceTarget<mesh>(reference: ReferenceNamed(component: FindComponent(slot: target, type: "MeshRenderer"), name: "Mesh"))
+UnityEngineMeshFilter.__set_sharedMesh__UnityEngineMesh__SystemVoid	2	SetReferenceTarget<mesh>(reference: ReferenceNamed(component: FindComponent(slot: target, type: "MeshRenderer"), name: "Mesh"), target: a0)
+UnityEngineMeshFilter.__get_mesh__UnityEngineMesh	2	ReferenceTarget<mesh>(reference: ReferenceNamed(component: FindComponent(slot: target, type: "MeshRenderer"), name: "Mesh"))
+UnityEngineMeshFilter.__set_mesh__UnityEngineMesh__SystemVoid	2	SetReferenceTarget<mesh>(reference: ReferenceNamed(component: FindComponent(slot: target, type: "MeshRenderer"), name: "Mesh"), target: a0)
+UnityEngineCollider.__get_enabled__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "Collider"), name: "Enabled"))
+UnityEngineCollider.__set_enabled__SystemBoolean__SystemVoid	2	SetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "Collider"), name: "Enabled"), value: a0)
+UnityEngineCollider.__get_bounds__UnityEngineBounds	2	ColliderBounds(slot: target, space: root).bounds
+UnityEngineBounds.__Contains__UnityEngineVector3__SystemBoolean	3	BoundsContainsPoint(bounds: target, point: mirror(a0))
+# a ray at one collider: every hit along it, then the one on this collider's object
+UnityEngineCollider.__Raycast__UnityEngineRay_UnityEngineRaycastHitRef_SystemSingle__SystemBoolean	5	{ s0 = share(CastRayAll(origin: pointIn(a0.origin), direction: dirIn(a0.direction), range: a2, triggers: true)); s1 = share(ListIndexOf<slot>(list: s0.hits, item: target)); result = GreaterOrEqual<int,int>(a: s1, b: 0); a1 = parts(point: pointOut(ListGetAt<float3>(list: s0.points, index: s1)), normal: dirOut(ListGetAt<float3>(list: s0.normals, index: s1)), distance: ListGetAt<float>(list: s0.distances, index: s1), transform: ListGetAt<slot>(list: s0.hits, index: s1)); }
+# a rigid body is the RigidBody on the object, the import builds one where a script points at it. spin is an axis
+# across the mirror, so it turns the other way round as well
+UnityEngineRigidbody.__get_velocity__UnityEngineVector3	2	vecOut(GetField<float3>(field: FieldNamed<float3>(component: FindComponent(slot: target, type: "RigidBody"), name: "LinearVelocity")))
+UnityEngineRigidbody.__set_velocity__UnityEngineVector3__SystemVoid	2	SetVelocity(slot: target, linear: vecIn(a0), angular: GetField<float3>(field: FieldNamed<float3>(component: FindComponent(slot: target, type: "RigidBody"), name: "AngularVelocity")))
+UnityEngineRigidbody.__get_angularVelocity__UnityEngineVector3	2	Negate<float3>(value: vecOut(GetField<float3>(field: FieldNamed<float3>(component: FindComponent(slot: target, type: "RigidBody"), name: "AngularVelocity"))))
+UnityEngineRigidbody.__set_angularVelocity__UnityEngineVector3__SystemVoid	2	SetVelocity(slot: target, linear: GetField<float3>(field: FieldNamed<float3>(component: FindComponent(slot: target, type: "RigidBody"), name: "LinearVelocity")), angular: vecIn(Negate<float3>(value: a0)))
+UnityEngineRigidbody.__get_isKinematic__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "RigidBody"), name: "IsKinematic"))
+UnityEngineRigidbody.__set_isKinematic__SystemBoolean__SystemVoid	2	{ s0 = share(FieldNamed<bool>(component: FindComponent(slot: target, type: "RigidBody"), name: "IsKinematic")); if (condition: Not(value: IsNull<field<bool>>(value: s0).null)) { SetField<bool>(field: s0, value: a0); } }
+UnityEngineRigidbody.__get_useGravity__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "RigidBody"), name: "UseGravity"))
+UnityEngineRigidbody.__set_useGravity__SystemBoolean__SystemVoid	2	{ s0 = share(FieldNamed<bool>(component: FindComponent(slot: target, type: "RigidBody"), name: "UseGravity")); if (condition: Not(value: IsNull<field<bool>>(value: s0).null)) { SetField<bool>(field: s0, value: a0); } }
+UnityEngineRigidbody.__AddForce__UnityEngineVector3__SystemVoid	2	AddForce(slot: target, force: vecIn(a0))
+# an impulse kicks at once, every other kind pushes for the step
+UnityEngineRigidbody.__AddForce__UnityEngineVector3_UnityEngineForceMode__SystemVoid	3	{ if (condition: IsEqual<int,int>(a: a1, b: 1)) { AddImpulse(slot: target, impulse: vecIn(a0)); } else { AddForce(slot: target, force: vecIn(a0)); } }
+# a reflection probe is ours, and ours captures again when asked whatever mode it was set to
+UnityEngineReflectionProbe.__RenderProbe__SystemInt32	2	{ CallComponentMethod<|>(component: FindComponent(slot: target, type: "ReflectionProbe"), method: "Rebake"); result = 0; }
+UnityEngineReflectionProbe.__set_mode__UnityEngineRenderingReflectionProbeMode__SystemVoid	2	-
+UnityEngineReflectionProbe.__set_refreshMode__UnityEngineRenderingReflectionProbeRefreshMode__SystemVoid	2	-
+UnityEngineReflectionProbe.__set_timeSlicingMode__UnityEngineRenderingReflectionProbeTimeSlicingMode__SystemVoid	2	-
+# a camera is ours, its orthographic size the full height where the file gives half
+UnityEngineCamera.__get_orthographicSize__SystemSingle	2	Multiply<float,float>(a: GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "Camera"), name: "OrthographicSize")), b: 0.5f)
+UnityEngineCamera.__set_orthographicSize__SystemSingle__SystemVoid	2	{ s0 = share(FieldNamed<float>(component: FindComponent(slot: target, type: "Camera"), name: "OrthographicSize")); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: Multiply<float,float>(a: a0, b: 2f)); } }
+UnityEngineCamera.__get_fieldOfView__SystemSingle	2	GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "Camera"), name: "FieldOfView"))
+UnityEngineCamera.__set_fieldOfView__SystemSingle__SystemVoid	2	{ s0 = share(FieldNamed<float>(component: FindComponent(slot: target, type: "Camera"), name: "FieldOfView")); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: a0); } }
+UnityEngineCamera.__get_enabled__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "Camera"), name: "Enabled"))
+UnityEngineCamera.__set_enabled__SystemBoolean__SystemVoid	2	{ s0 = share(FieldNamed<bool>(component: FindComponent(slot: target, type: "Camera"), name: "Enabled")); if (condition: Not(value: IsNull<field<bool>>(value: s0).null)) { SetField<bool>(field: s0, value: a0); } }
+# particles run on each machine apart, a burst here is this machine's own
+UnityEngineParticleSystem.__Emit__SystemInt32__SystemVoid	2	CallComponentMethod<count:int|>(component: FindComponent(slot: target, type: "ParticleSystem"), method: "Emit", count: a0)
+UnityEngineParticleSystem.__Emit__UnityEngineParticleSystemEmitParams_SystemInt32__SystemVoid	3	CallComponentMethod<position:float3,count:int|>(component: FindComponent(slot: target, type: "ParticleSystem"), method: "EmitAt", position: pointIn(a0.position), count: a1)
+UnityEngineParticleSystem.__get_emission__UnityEngineParticleSystemEmissionModule	2	target
+UnityEngineParticleSystemEmitParams.__ctor____UnityEngineParticleSystemEmitParams	1	parts(position: [0, 0, 0])
+UnityEngineParticleSystemEmissionModule.__get_enabled__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "ParticleSystem"), name: "Emitting"))
+UnityEngineParticleSystemEmissionModule.__set_enabled__SystemBoolean__SystemVoid	2	{ s0 = share(FieldNamed<bool>(component: FindComponent(slot: target, type: "ParticleSystem"), name: "Emitting")); if (condition: Not(value: IsNull<field<bool>>(value: s0).null)) { SetField<bool>(field: s0, value: a0); } }
+UnityEngineParticleSystem.__Play__SystemVoid	1	{ s0 = share(FieldNamed<bool>(component: FindComponent(slot: target, type: "ParticleSystem"), name: "Emitting")); if (condition: Not(value: IsNull<field<bool>>(value: s0).null)) { SetField<bool>(field: s0, value: true); } }
+UnityEngineParticleSystem.__Stop__SystemVoid	1	{ s0 = share(FieldNamed<bool>(component: FindComponent(slot: target, type: "ParticleSystem"), name: "Emitting")); if (condition: Not(value: IsNull<field<bool>>(value: s0).null)) { SetField<bool>(field: s0, value: false); } }
+UnityEngineParticleSystem.__get_isPlaying__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "ParticleSystem"), name: "Emitting"))
+# a line is our line mesh: points in its own space, or the world's when it was drawn in world space, widths at each end
+UnityEngineLineRenderer.__SetPosition__SystemInt32_UnityEngineVector3__SystemVoid	3	CallComponentMethod<index:int,local:float3,world:float3|>(component: FindComponent(slot: target, type: "LineMesh"), method: "SetPoint", index: a0, local: mirror(a1), world: pointIn(a1))
+UnityEngineLineRenderer.__get_positionCount__SystemInt32	2	CallComponentMethod<|count:int>(component: FindComponent(slot: target, type: "LineMesh"), method: "PointCount").count
+UnityEngineLineRenderer.__set_positionCount__SystemInt32__SystemVoid	2	CallComponentMethod<count:int|>(component: FindComponent(slot: target, type: "LineMesh"), method: "SetPointCount", count: a0)
+UnityEngineLineRenderer.__get_startWidth__SystemSingle	2	GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "LineMesh"), name: "StartWidth"))
+UnityEngineLineRenderer.__set_startWidth__SystemSingle__SystemVoid	2	{ s0 = share(FieldNamed<float>(component: FindComponent(slot: target, type: "LineMesh"), name: "StartWidth")); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: a0); } }
+UnityEngineLineRenderer.__get_endWidth__SystemSingle	2	GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "LineMesh"), name: "EndWidth"))
+UnityEngineLineRenderer.__set_endWidth__SystemSingle__SystemVoid	2	{ s0 = share(FieldNamed<float>(component: FindComponent(slot: target, type: "LineMesh"), name: "EndWidth")); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: a0); } }
+# a position constraint is our transform constraint, held to its sources while switched on
+UnityEngineAnimationsPositionConstraint.__get_constraintActive__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "TransformConstraint"), name: "Enabled"))
+UnityEngineAnimationsPositionConstraint.__set_constraintActive__SystemBoolean__SystemVoid	2	{ s0 = share(FieldNamed<bool>(component: FindComponent(slot: target, type: "TransformConstraint"), name: "Enabled")); if (condition: Not(value: IsNull<field<bool>>(value: s0).null)) { SetField<bool>(field: s0, value: a0); } }
+# a contact receiver switched on and off is its touch pad
+VRCSDK3DynamicsContactComponentsVRCContactReceiver.__get_enabled__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "TouchPad"), name: "Enabled"))
+VRCSDK3DynamicsContactComponentsVRCContactReceiver.__set_enabled__SystemBoolean__SystemVoid	2	{ s0 = share(FieldNamed<bool>(component: FindComponent(slot: target, type: "TouchPad"), name: "Enabled")); if (condition: Not(value: IsNull<field<bool>>(value: s0).null)) { SetField<bool>(field: s0, value: a0); } }
+# a mirror switched on and off is its Mirror, which sits under the object when the glass lies another way
+VRCSDK3ComponentsVRCMirrorReflection.__get_enabled__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "Mirror", children: true), name: "Enabled"))
+VRCSDK3ComponentsVRCMirrorReflection.__set_enabled__SystemBoolean__SystemVoid	2	{ s0 = share(FieldNamed<bool>(component: FindComponent(slot: target, type: "Mirror", children: true), name: "Enabled")); if (condition: Not(value: IsNull<field<bool>>(value: s0).null)) { SetField<bool>(field: s0, value: a0); } }
+VRCDynamicsContactSenderProxy.__get_player__VRCSDKBaseVRCPlayerApi	2	target
+VRCDynamicsContactSenderProxy.__get_isValid__SystemBoolean	2	notNull(target)
+VRCSDKBaseVRCUrl.__ctor__SystemString__VRCSDKBaseVRCUrl	2	a0
+VRCSDKBaseVRCUrl.__Get__SystemString	2	target
+VRCSDKBaseVRCUrl.__ToString__SystemString	2	target
+VRCSDKBaseVRCUrl.__get_Empty__VRCSDKBaseVRCUrl	1	""
+VRCSDK3PersistencePlayerData.__SetInt__SystemString_SystemInt32__SystemVoid	2	{ s0 = share(playerData()); keep(JsonToText(json: JsonSet<int>(object: JsonParseObject(text: CloudVariableValue<string>(path: s0).value).object, key: a0, value: a1).result)); }
+VRCSDK3PersistencePlayerData.__GetInt__VRCSDKBaseVRCPlayerApi_SystemString__SystemInt32	3	JsonGet<int>(object: JsonParseObject(text: CloudVariableValue<string>(path: playerData()).value).object, key: a1).value
+VRCSDK3PersistencePlayerData.__TryGetInt__VRCSDKBaseVRCPlayerApi_SystemString_SystemInt32Ref__SystemBoolean	4	{ s0 = share(JsonGet<int>(object: JsonParseObject(text: CloudVariableValue<string>(path: playerData()).value).object, key: a1)); result = s0.found; a2 = s0.value; }
+VRCSDK3PersistencePlayerData.__SetFloat__SystemString_SystemSingle__SystemVoid	2	{ s0 = share(playerData()); keep(JsonToText(json: JsonSet<float>(object: JsonParseObject(text: CloudVariableValue<string>(path: s0).value).object, key: a0, value: a1).result)); }
+VRCSDK3PersistencePlayerData.__GetFloat__VRCSDKBaseVRCPlayerApi_SystemString__SystemSingle	3	JsonGet<float>(object: JsonParseObject(text: CloudVariableValue<string>(path: playerData()).value).object, key: a1).value
+VRCSDK3PersistencePlayerData.__TryGetFloat__VRCSDKBaseVRCPlayerApi_SystemString_SystemSingleRef__SystemBoolean	4	{ s0 = share(JsonGet<float>(object: JsonParseObject(text: CloudVariableValue<string>(path: playerData()).value).object, key: a1)); result = s0.found; a2 = s0.value; }
+VRCSDK3PersistencePlayerData.__SetBool__SystemString_SystemBoolean__SystemVoid	2	{ s0 = share(playerData()); keep(JsonToText(json: JsonSet<bool>(object: JsonParseObject(text: CloudVariableValue<string>(path: s0).value).object, key: a0, value: a1).result)); }
+VRCSDK3PersistencePlayerData.__GetBool__VRCSDKBaseVRCPlayerApi_SystemString__SystemBoolean	3	JsonGet<bool>(object: JsonParseObject(text: CloudVariableValue<string>(path: playerData()).value).object, key: a1).value
+VRCSDK3PersistencePlayerData.__TryGetBool__VRCSDKBaseVRCPlayerApi_SystemString_SystemBooleanRef__SystemBoolean	4	{ s0 = share(JsonGet<bool>(object: JsonParseObject(text: CloudVariableValue<string>(path: playerData()).value).object, key: a1)); result = s0.found; a2 = s0.value; }
+VRCSDK3PersistencePlayerData.__SetString__SystemString_SystemString__SystemVoid	2	{ s0 = share(playerData()); keep(JsonToText(json: JsonSet<string>(object: JsonParseObject(text: CloudVariableValue<string>(path: s0).value).object, key: a0, value: a1).result)); }
+VRCSDK3PersistencePlayerData.__GetString__VRCSDKBaseVRCPlayerApi_SystemString__SystemString	3	JsonGet<string>(object: JsonParseObject(text: CloudVariableValue<string>(path: playerData()).value).object, key: a1).value
+VRCSDK3PersistencePlayerData.__TryGetString__VRCSDKBaseVRCPlayerApi_SystemString_SystemStringRef__SystemBoolean	4	{ s0 = share(JsonGet<string>(object: JsonParseObject(text: CloudVariableValue<string>(path: playerData()).value).object, key: a1)); result = s0.found; a2 = s0.value; }
+VRCSDK3PersistencePlayerData.__SetDouble__SystemString_SystemDouble__SystemVoid	2	{ s0 = share(playerData()); keep(JsonToText(json: JsonSet<double>(object: JsonParseObject(text: CloudVariableValue<string>(path: s0).value).object, key: a0, value: a1).result)); }
+VRCSDK3PersistencePlayerData.__GetDouble__VRCSDKBaseVRCPlayerApi_SystemString__SystemDouble	3	JsonGet<double>(object: JsonParseObject(text: CloudVariableValue<string>(path: playerData()).value).object, key: a1).value
+VRCSDK3PersistencePlayerData.__TryGetDouble__VRCSDKBaseVRCPlayerApi_SystemString_SystemDoubleRef__SystemBoolean	4	{ s0 = share(JsonGet<double>(object: JsonParseObject(text: CloudVariableValue<string>(path: playerData()).value).object, key: a1)); result = s0.found; a2 = s0.value; }
+VRCSDK3PersistencePlayerData.__SetLong__SystemString_SystemInt64__SystemVoid	2	{ s0 = share(playerData()); keep(JsonToText(json: JsonSet<long>(object: JsonParseObject(text: CloudVariableValue<string>(path: s0).value).object, key: a0, value: a1).result)); }
+VRCSDK3PersistencePlayerData.__GetLong__VRCSDKBaseVRCPlayerApi_SystemString__SystemInt64	3	JsonGet<long>(object: JsonParseObject(text: CloudVariableValue<string>(path: playerData()).value).object, key: a1).value
+VRCSDK3PersistencePlayerData.__TryGetLong__VRCSDKBaseVRCPlayerApi_SystemString_SystemInt64Ref__SystemBoolean	4	{ s0 = share(JsonGet<long>(object: JsonParseObject(text: CloudVariableValue<string>(path: playerData()).value).object, key: a1)); result = s0.found; a2 = s0.value; }
+VRCSDK3PersistencePlayerData.__HasKey__VRCSDKBaseVRCPlayerApi_SystemString__SystemBoolean	3	JsonHasKey(object: JsonParseObject(text: CloudVariableValue<string>(path: playerData()).value).object, key: a1)
+# an imported canvas's pieces are ours: text of either kind is a Text, a picture an Image, a slider a Slider, a toggle a
+# Checkbox, and every control answers to InteractionElement
+UnityEngineUIText.__get_text__SystemString	2	GetField<string>(field: FieldNamed<string>(component: FindComponent(slot: target, type: "Text"), name: "Content"))
+UnityEngineUIText.__set_text__SystemString__SystemVoid	2	SetField<string>(field: FieldNamed<string>(component: FindComponent(slot: target, type: "Text"), name: "Content"), value: a0)
+UnityEngineUIText.__get_color__UnityEngineColor	2	GetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Text"), name: "Color"))
+UnityEngineUIText.__set_color__UnityEngineColor__SystemVoid	2	SetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Text"), name: "Color"), value: a0)
+TMProTextMeshProUGUI.__get_text__SystemString	2	GetField<string>(field: FieldNamed<string>(component: FindComponent(slot: target, type: "Text"), name: "Content"))
+TMProTextMeshProUGUI.__set_text__SystemString__SystemVoid	2	SetField<string>(field: FieldNamed<string>(component: FindComponent(slot: target, type: "Text"), name: "Content"), value: a0)
+TMProTextMeshProUGUI.__get_color__UnityEngineColor	2	GetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Text"), name: "Color"))
+TMProTextMeshProUGUI.__set_color__UnityEngineColor__SystemVoid	2	SetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Text"), name: "Color"), value: a0)
+UnityEngineUISlider.__get_value__SystemSingle	2	GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "Slider"), name: "Value"))
+UnityEngineUISlider.__set_value__SystemSingle__SystemVoid	2	SetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "Slider"), name: "Value"), value: a0)
+UnityEngineUISlider.__get_minValue__SystemSingle	2	GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "Slider"), name: "Min"))
+UnityEngineUISlider.__set_minValue__SystemSingle__SystemVoid	2	SetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "Slider"), name: "Min"), value: a0)
+UnityEngineUISlider.__get_maxValue__SystemSingle	2	GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "Slider"), name: "Max"))
+UnityEngineUISlider.__set_maxValue__SystemSingle__SystemVoid	2	SetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "Slider"), name: "Max"), value: a0)
+UnityEngineUIImage.__get_color__UnityEngineColor	2	GetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Image"), name: "Tint"))
+UnityEngineUIImage.__set_color__UnityEngineColor__SystemVoid	2	SetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Image"), name: "Tint"), value: a0)
+# how much of a filled picture shows, from where its fill starts
+UnityEngineUIImage.__get_fillAmount__SystemSingle	2	GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "Image"), name: "Fill"))
+UnityEngineUIImage.__set_fillAmount__SystemSingle__SystemVoid	2	{ s0 = share(FieldNamed<float>(component: FindComponent(slot: target, type: "Image"), name: "Fill")); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: Clamp<float,float,float>(value: a0, min: 0f, max: 1f)); } }
+# a button's colours are one base colour here, its hover and press tints are worked out from it
+UnityEngineUIButton.__get_colors__UnityEngineUIColorBlock	2	{ s0 = share(GetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "InteractionElement"), name: "BaseColor"))); result = parts(normalColor: s0, highlightedColor: s0, pressedColor: s0, selectedColor: s0, disabledColor: s0); }
+UnityEngineUIButton.__set_colors__UnityEngineUIColorBlock__SystemVoid	2	{ s0 = share(FieldNamed<color>(component: FindComponent(slot: target, type: "InteractionElement"), name: "BaseColor")); if (condition: Not(value: IsNull<field<color>>(value: s0).null)) { SetField<color>(field: s0, value: a0.normalColor); } }
+UnityEngineUIToggle.__get_isOn__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "Checkbox"), name: "IsChecked"))
+UnityEngineUIToggle.__set_isOn__SystemBoolean__SystemVoid	2	SetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "Checkbox"), name: "IsChecked"), value: a0)
+UnityEngineUISelectable.__get_interactable__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "InteractionElement"), name: "Interactable"))
+UnityEngineUISelectable.__set_interactable__SystemBoolean__SystemVoid	2	SetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "InteractionElement"), name: "Interactable"), value: a0)
+UnityEngineTextAsset.__get_text__SystemString	2	target
+#
+# ---- physics and input
+# the pull rigid bodies here fall by, straight down at the standard rate
+UnityEnginePhysics.__get_gravity__UnityEngineVector3	1	vecOut([0, -9.81, 0])
+UnityEnginePhysics.__Raycast__UnityEngineVector3_UnityEngineVector3_UnityEngineRaycastHitRef_SystemSingle__SystemBoolean	5	{ s0 = CastRay(origin: pointIn(a0), direction: dirIn(a1), range: a3); result = s0.hit; a2 = parts(point: pointOut(s0.point), normal: dirOut(s0.normal), distance: s0.distance, transform: s0.slot); }
+UnityEnginePhysics.__Raycast__UnityEngineVector3_UnityEngineVector3_UnityEngineRaycastHitRef_SystemSingle_SystemInt32__SystemBoolean	6	{ s0 = CastRay(origin: pointIn(a0), direction: dirIn(a1), range: a3); result = s0.hit; a2 = parts(point: pointOut(s0.point), normal: dirOut(s0.normal), distance: s0.distance, transform: s0.slot); }
+UnityEnginePhysics.__Raycast__UnityEngineVector3_UnityEngineVector3_SystemSingle__SystemBoolean	4	CastRay(origin: pointIn(a0), direction: dirIn(a1), range: a2).hit
+UnityEnginePhysics.__Raycast__UnityEngineRay_UnityEngineRaycastHitRef_SystemSingle__SystemBoolean	4	{ s0 = CastRay(origin: pointIn(a0.origin), direction: dirIn(a0.direction), range: a2); result = s0.hit; a1 = parts(point: pointOut(s0.point), normal: dirOut(s0.normal), distance: s0.distance, transform: s0.slot); }
+UnityEnginePhysics.__Raycast__UnityEngineRay_UnityEngineRaycastHitRef_SystemSingle_SystemInt32__SystemBoolean	5	{ s0 = CastRay(origin: pointIn(a0.origin), direction: dirIn(a0.direction), range: a2); result = s0.hit; a1 = parts(point: pointOut(s0.point), normal: dirOut(s0.normal), distance: s0.distance, transform: s0.slot); }
+UnityEnginePhysics.__Raycast__UnityEngineRay_UnityEngineRaycastHitRef_SystemSingle_SystemInt32_UnityEngineQueryTriggerInteraction__SystemBoolean	6	{ s0 = CastRay(origin: pointIn(a0.origin), direction: dirIn(a0.direction), range: a2, triggers: Conditional<bool>(condition: IsEqual<int,int>(a: a4, b: 2), whenTrue: true, whenFalse: false)); result = s0.hit; a1 = parts(point: pointOut(s0.point), normal: dirOut(s0.normal), distance: s0.distance, transform: s0.slot); }
+# every hit along a ray as lists lined up, one per part, each point and normal carried out across the mirror. the layer
+# mask has no layers here to pick, so every collider counts and the script picks by what it hit. UseGlobal takes
+# triggers, the way the default settings do
+UnityEnginePhysics.__RaycastAll__UnityEngineRay__UnityEngineRaycastHitArray	2	{ s0 = share(CastRayAll(origin: pointIn(a0.origin), direction: dirIn(a0.direction), range: 100000f, triggers: true)); result = parts(point: pointsOut(s0.points), normal: dirsOut(s0.normals), distance: s0.distances, transform: s0.hits); }
+UnityEnginePhysics.__RaycastAll__UnityEngineRay_SystemSingle__UnityEngineRaycastHitArray	3	{ s0 = share(CastRayAll(origin: pointIn(a0.origin), direction: dirIn(a0.direction), range: a1, triggers: true)); result = parts(point: pointsOut(s0.points), normal: dirsOut(s0.normals), distance: s0.distances, transform: s0.hits); }
+UnityEnginePhysics.__RaycastAll__UnityEngineRay_SystemSingle_SystemInt32__UnityEngineRaycastHitArray	4	{ s0 = share(CastRayAll(origin: pointIn(a0.origin), direction: dirIn(a0.direction), range: a1, triggers: true)); result = parts(point: pointsOut(s0.points), normal: dirsOut(s0.normals), distance: s0.distances, transform: s0.hits); }
+UnityEnginePhysics.__RaycastAll__UnityEngineRay_SystemSingle_SystemInt32_UnityEngineQueryTriggerInteraction__UnityEngineRaycastHitArray	5	{ s0 = share(CastRayAll(origin: pointIn(a0.origin), direction: dirIn(a0.direction), range: a1, triggers: NotEqual<int,int>(a: a3, b: 1))); result = parts(point: pointsOut(s0.points), normal: dirsOut(s0.normals), distance: s0.distances, transform: s0.hits); }
+UnityEnginePhysics.__RaycastAll__UnityEngineVector3_UnityEngineVector3__UnityEngineRaycastHitArray	3	{ s0 = share(CastRayAll(origin: pointIn(a0), direction: dirIn(a1), range: 100000f, triggers: true)); result = parts(point: pointsOut(s0.points), normal: dirsOut(s0.normals), distance: s0.distances, transform: s0.hits); }
+UnityEnginePhysics.__RaycastAll__UnityEngineVector3_UnityEngineVector3_SystemSingle__UnityEngineRaycastHitArray	4	{ s0 = share(CastRayAll(origin: pointIn(a0), direction: dirIn(a1), range: a2, triggers: true)); result = parts(point: pointsOut(s0.points), normal: dirsOut(s0.normals), distance: s0.distances, transform: s0.hits); }
+UnityEnginePhysics.__RaycastAll__UnityEngineVector3_UnityEngineVector3_SystemSingle_SystemInt32__UnityEngineRaycastHitArray	5	{ s0 = share(CastRayAll(origin: pointIn(a0), direction: dirIn(a1), range: a2, triggers: true)); result = parts(point: pointsOut(s0.points), normal: dirsOut(s0.normals), distance: s0.distances, transform: s0.hits); }
+UnityEnginePhysics.__RaycastAll__UnityEngineVector3_UnityEngineVector3_SystemSingle_SystemInt32_UnityEngineQueryTriggerInteraction__UnityEngineRaycastHitArray	6	{ s0 = share(CastRayAll(origin: pointIn(a0), direction: dirIn(a1), range: a2, triggers: NotEqual<int,int>(a: a4, b: 1))); result = parts(point: pointsOut(s0.points), normal: dirsOut(s0.normals), distance: s0.distances, transform: s0.hits); }
+UnityEngineRaycastHit.__ctor____UnityEngineRaycastHit	1	parts(point: [0, 0, 0], normal: [0, 0, 0], distance: 0f, transform: null)
+# anything solid in a ball, people left out the way the player's own layers leave them out
+UnityEnginePhysics.__CheckSphere__UnityEngineVector3_SystemSingle__SystemBoolean	3	SphereOverlaps(center: pointIn(a0), radius: a1, triggers: true).hit
+UnityEnginePhysics.__CheckSphere__UnityEngineVector3_SystemSingle_SystemInt32__SystemBoolean	4	SphereOverlaps(center: pointIn(a0), radius: a1, triggers: true).hit
+UnityEnginePhysics.__CheckSphere__UnityEngineVector3_SystemSingle_SystemInt32_UnityEngineQueryTriggerInteraction__SystemBoolean	5	SphereOverlaps(center: pointIn(a0), radius: a1, triggers: NotEqual<int,int>(a: a3, b: 1)).hit
+UnityEngineRay.__ctor__UnityEngineVector3_UnityEngineVector3__UnityEngineRay	3	parts(origin: a0, direction: Conditional<float3>(condition: GreaterThan<float,float>(a: VectorLength<float3>(vector: a1), b: 1e-05f), whenTrue: Normalize<float3>(vector: a1), whenFalse: [0, 0, 0]))
+UnityEnginePlane.__ctor__UnityEngineVector3_UnityEngineVector3__UnityEnginePlane	3	parts(normal: Conditional<float3>(condition: GreaterThan<float,float>(a: VectorLength<float3>(vector: a0), b: 1e-05f), whenTrue: Normalize<float3>(vector: a0), whenFalse: [0, 0, 0]), distance: Negate<float>(value: Dot<float3,float3>(a: Conditional<float3>(condition: GreaterThan<float,float>(a: VectorLength<float3>(vector: a0), b: 1e-05f), whenTrue: Normalize<float3>(vector: a0), whenFalse: [0, 0, 0]), b: a1)))
+UnityEnginePlane.__GetDistanceToPoint__UnityEngineVector3__SystemSingle	3	Add<float,float>(a: Dot<float3,float3>(a: target.normal, b: a0), b: target.distance)
+UnityEngineInput.__GetKey__UnityEngineKeyCode__SystemBoolean	2	KeyState(key: enumName(a0)).held
+UnityEngineInput.__GetKeyDown__UnityEngineKeyCode__SystemBoolean	2	KeyState(key: enumName(a0)).pressed
+UnityEngineInput.__GetKeyUp__UnityEngineKeyCode__SystemBoolean	2	KeyState(key: enumName(a0)).released
+# axes and buttons by the names the project's input settings give them, read on this machine: walking, the scroll
+# wheel, each hand's trigger and grip, jump and the mouse buttons. a name with nothing here is a placeholder
+UnityEngineInput.__GetAxisRaw__SystemString__SystemSingle	2	axis(a0)
+UnityEngineInput.__GetAxis__SystemString__SystemSingle	2	axis(a0)
+UnityEngineInput.__GetButton__SystemString__SystemBoolean	2	button(a0)
+UnityEngineInput.__GetButtonDown__SystemString__SystemBoolean	2	buttonDown(a0)
+UnityEngineInput.__GetButtonUp__SystemString__SystemBoolean	2	buttonUp(a0)
+UnityEngineInput.__GetMouseButton__SystemInt32__SystemBoolean	2	MouseButtonState(button: a0).held
+UnityEngineInput.__GetMouseButtonDown__SystemInt32__SystemBoolean	2	MouseButtonState(button: a0).pressed
+UnityEngineInput.__GetMouseButtonUp__SystemInt32__SystemBoolean	2	MouseButtonState(button: a0).released
+#
+# ---- sky and fog
+# the world's sky is the import's own, on its Sky slot. its material is the sky drawn, the fog is drawn under it. both
+# density kinds read back as the squared one, the fog here has one density curve
+UnityEngineRenderSettings.__get_skybox__UnityEngineMaterial	1	ReferenceTarget<material>(reference: ReferenceNamed(component: sky(), name: "Material"))
+UnityEngineRenderSettings.__set_skybox__UnityEngineMaterial__SystemVoid	1	{ s0 = share(ReferenceNamed(component: sky(), name: "Material")); if (condition: Not(value: IsNull<reference>(value: s0).null)) { SetReferenceTarget<material>(reference: s0, target: a0); } }
+UnityEngineRenderSettings.__get_fog__SystemBoolean	1	GetField<bool>(field: FieldNamed<bool>(component: sky(), name: "Fog"))
+UnityEngineRenderSettings.__set_fog__SystemBoolean__SystemVoid	1	{ s0 = share(FieldNamed<bool>(component: sky(), name: "Fog")); if (condition: Not(value: IsNull<field<bool>>(value: s0).null)) { SetField<bool>(field: s0, value: a0); } }
+UnityEngineRenderSettings.__get_fogColor__UnityEngineColor	1	GetField<color>(field: FieldNamed<color>(component: sky(), name: "FogColor"))
+UnityEngineRenderSettings.__set_fogColor__UnityEngineColor__SystemVoid	1	{ s0 = share(FieldNamed<color>(component: sky(), name: "FogColor")); if (condition: Not(value: IsNull<field<color>>(value: s0).null)) { SetField<color>(field: s0, value: a0); } }
+UnityEngineRenderSettings.__get_fogMode__UnityEngineFogMode	1	Conditional<int>(condition: GetField<bool>(field: FieldNamed<bool>(component: sky(), name: "FogByDistance")), whenTrue: 1, whenFalse: 3)
+UnityEngineRenderSettings.__set_fogMode__UnityEngineFogMode__SystemVoid	1	{ s0 = share(FieldNamed<bool>(component: sky(), name: "FogByDistance")); if (condition: Not(value: IsNull<field<bool>>(value: s0).null)) { SetField<bool>(field: s0, value: IsEqual<int,int>(a: a0, b: 1)); } }
+UnityEngineRenderSettings.__get_fogDensity__SystemSingle	1	GetField<float>(field: FieldNamed<float>(component: sky(), name: "FogDensity"))
+UnityEngineRenderSettings.__set_fogDensity__SystemSingle__SystemVoid	1	{ s0 = share(FieldNamed<float>(component: sky(), name: "FogDensity")); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: a0); } }
+UnityEngineRenderSettings.__get_fogStartDistance__SystemSingle	1	GetField<float>(field: FieldNamed<float>(component: sky(), name: "FogStart"))
+UnityEngineRenderSettings.__set_fogStartDistance__SystemSingle__SystemVoid	1	{ s0 = share(FieldNamed<float>(component: sky(), name: "FogStart")); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: a0); } }
+UnityEngineRenderSettings.__get_fogEndDistance__SystemSingle	1	GetField<float>(field: FieldNamed<float>(component: sky(), name: "FogEnd"))
+UnityEngineRenderSettings.__set_fogEndDistance__SystemSingle__SystemVoid	1	{ s0 = share(FieldNamed<float>(component: sky(), name: "FogEnd")); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: a0); } }
+# the flat ambient light is the sky's own ambient colour and its strength
+UnityEngineRenderSettings.__get_ambientLight__UnityEngineColor	1	GetField<color>(field: FieldNamed<color>(component: sky(), name: "AmbientColor"))
+UnityEngineRenderSettings.__set_ambientLight__UnityEngineColor__SystemVoid	1	{ s0 = share(FieldNamed<color>(component: sky(), name: "AmbientColor")); if (condition: Not(value: IsNull<field<color>>(value: s0).null)) { SetField<color>(field: s0, value: a0); } }
+UnityEngineRenderSettings.__get_ambientIntensity__SystemSingle	1	GetField<float>(field: FieldNamed<float>(component: sky(), name: "AmbientEnergy"))
+UnityEngineRenderSettings.__set_ambientIntensity__SystemSingle__SystemVoid	1	{ s0 = share(FieldNamed<float>(component: sky(), name: "AmbientEnergy")); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: a0); } }
+# a shader property's number only ever goes back to a material, which finds the property by name, so it is the name
+VRCSDKBaseVRCShader.__PropertyToID__SystemString__SystemString	2	a0
+UnityEngineShader.__PropertyToID__SystemString__SystemString	2	a0
+# the player calls onto ours: play carries on from where it was held, a new address is the provider's own
+VRCSDK3VideoComponentsBaseBaseVRCVideoPlayer.__Play__SystemVoid	1	ResumeMedia<slot>(slot: target)
+VRCSDK3VideoComponentsBaseBaseVRCVideoPlayer.__Pause__SystemVoid	1	PauseMedia<slot>(slot: target)
+VRCSDK3VideoComponentsBaseBaseVRCVideoPlayer.__Stop__SystemVoid	1	StopMedia<slot>(slot: target)
+VRCSDK3VideoComponentsBaseBaseVRCVideoPlayer.__SetTime__SystemSingle__SystemVoid	2	SeekMedia<slot,float>(slot: target, seconds: a0)
+VRCSDK3VideoComponentsBaseBaseVRCVideoPlayer.__GetTime__SystemSingle	2	MediaState<slot>(slot: target).position
+VRCSDK3VideoComponentsBaseBaseVRCVideoPlayer.__GetDuration__SystemSingle	2	MediaState<slot>(slot: target).length
+VRCSDK3VideoComponentsBaseBaseVRCVideoPlayer.__get_IsPlaying__SystemBoolean	2	MediaState<slot>(slot: target).playing
+VRCSDK3VideoComponentsBaseBaseVRCVideoPlayer.__get_Loop__SystemBoolean	2	MediaState<slot>(slot: target).loop
+VRCSDK3VideoComponentsBaseBaseVRCVideoPlayer.__set_Loop__SystemBoolean__SystemVoid	2	SetMediaLoop<slot,bool>(slot: target, loop: a0)
+VRCSDK3VideoComponentsBaseBaseVRCVideoPlayer.__LoadURL__VRCSDKBaseVRCUrl__SystemVoid	2	SetField<uri>(field: FieldNamed<uri>(component: FindComponent(slot: target, type: "VideoTextureProvider"), name: "URL"), value: TextToUrl(text: a0).url)
+VRCSDK3VideoComponentsBaseBaseVRCVideoPlayer.__PlayURL__VRCSDKBaseVRCUrl__SystemVoid	2	{ SetField<uri>(field: FieldNamed<uri>(component: FindComponent(slot: target, type: "VideoTextureProvider"), name: "URL"), value: TextToUrl(text: a0).url); ResumeMedia<slot>(slot: target); }
+# a player here keeps to the session clock on its own
+VRCSDK3VideoComponentsBaseBaseVRCVideoPlayer.__EnableAutomaticResync__SystemVoid	1	-
+VRCSDK3VideoComponentsBaseBaseVRCVideoPlayer.__get_IsReady__SystemBoolean	2	!none

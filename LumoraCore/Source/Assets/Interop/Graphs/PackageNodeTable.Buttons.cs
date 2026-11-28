@@ -8,13 +8,6 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Assets.Interop;
 
-// Buttons that send to node graphs by tag. The importer hands them over with the nodes, and each is joined into
-// the graph of the receivers it reaches as the event on its own slot that starts them: a press, a release, the
-// beam coming on, staying or going off. A press is heard as it lands, every frame it is held and as it ends, on a
-// panel button and a touch control alike. A value or reference it sends is written into the Stored Value its
-// receivers read, the same one any other sender of that tag in the graph writes. Who hears it is worked out as
-// for any send (PackageNodeIndex.Impulses.cs): receivers under the slot it names, or every one when it names
-// none. -xlinka
 internal static partial class PackageNodeTable
 {
     private static readonly (string Event, string Tag, string Data)[] ButtonSends =
@@ -33,7 +26,6 @@ internal static partial class PackageNodeTable
     private static void Buttons()
         => Same(SendFromButton, "ButtonDynamicImpulseTrigger", "ButtonDynamicImpulseTriggerWithValue", "ButtonDynamicImpulseTriggerWithReference");
 
-    // The tags a button sends, one per event that has one.
     internal static IEnumerable<string> ButtonTags(PackageNode button)
     {
         foreach (var (_, tagMember, dataMember) in ButtonSends)
@@ -85,8 +77,6 @@ internal static partial class PackageNodeTable
         }
     }
 
-    // The value or reference the event sends, written after the event where its receivers read it: answers the
-    // last write, or null for a type with no counterpart, which then sends nothing.
     private static string? KeepButtonValue(PackageNodeScope s, string dataMember, IReadOnlyList<PackageNode> receivers, string heard)
     {
         bool reference = s.Node.Class == "ButtonDynamicImpulseTriggerWithReference";

@@ -7,11 +7,6 @@ using System.Globalization;
 
 namespace Lumora.Core.Assets.Interop;
 
-// Sends by tag, from nodes and buttons alike. A send runs each receiver it reaches in turn, in the order the
-// package does (PackageNodeIndex.Impulses.cs), then goes on; the receivers were joined into the sender's graph
-// when the graphs were found. A value sent goes first into the Stored Value each receiver reads as its own. A tag
-// worked out as it runs is kept as sent and compared with each receiver's under the target. Where the sender
-// passes over what is switched off, each receiver runs only while its slot is on. -xlinka
 internal static partial class PackageNodeTable
 {
     private static void SendImpulse(PackageNodeScope s)
@@ -20,7 +15,7 @@ internal static partial class PackageNodeTable
         var (reach, _) = index.ImpulseTargetOf(s.Node);
         if (reach == ImpulseReach.Nowhere)
         {
-            // The package stops at a target that is nothing: no receiver runs and flow goes no further.
+            // null target, package runs no receiver and flow stops
             s.OutConstant("TriggeredCount", 0d);
             s.OpEnds("");
             return;
@@ -32,9 +27,9 @@ internal static partial class PackageNodeTable
             return;
         }
         string? type = null;
-        if (s.Node.Class != "DynamicImpulseTrigger")
+        if (s.Node.Class is not ("DynamicImpulseTrigger" or "AsyncDynamicImpulseTrigger"))
         {
-            type = s.Node.Class == "DynamicImpulseTriggerWithValue" ? s.Arg(0) : ObjectType(s.Node.Args.Count > 0 ? s.Node.Args[0] : null);
+            type = s.Node.Class.EndsWith("WithValue", StringComparison.Ordinal) ? s.Arg(0) : ObjectType(s.Node.Args.Count > 0 ? s.Node.Args[0] : null);
             if (type == null)
             {
                 s.Fail("its value's type has no counterpart here");
@@ -49,7 +44,7 @@ internal static partial class PackageNodeTable
             s.Problem("counts every receiver it may reach, switched off or listening for another tag");
         s.OutConstant("TriggeredCount", (double)receivers.Count);
 
-        // What is sent is kept before any receiver runs.
+        // the sent value is kept before any receiver runs
         string? last = null;
         void Then(string node)
         {
@@ -88,11 +83,11 @@ internal static partial class PackageNodeTable
             s.OpThrough("", "Next");
             return;
         }
-        InTurn(s, last, "next", steps);
+        // the receivers' flows run in place of the send, a waiting one runs each once the one before it has done its waits
+        // and next once they all have, what Send Impulse with Wait on does
+        InTurn(s, last, "next", steps, s.Node.Class.StartsWith("Async", StringComparison.Ordinal) ? "WaitingSequence" : "Sequence");
     }
 
-    // Reached through its senders; it adds nothing of its own. What reads the value of one nobody reaches reads
-    // nothing.
     private static void ReceiveImpulse(PackageNodeScope s)
     {
         if (s.Index.ConstantText(s.Node.Ref("Tag")) == null)
@@ -100,12 +95,12 @@ internal static partial class PackageNodeTable
             s.Fail("listens for a tag worked out as it runs, which is not carried");
             return;
         }
-        if (s.Node.Class != "DynamicImpulseReceiver" && !s.Index.IsHeard(s.Node))
+        if (s.Node.Class is not ("DynamicImpulseReceiver" or "AsyncDynamicImpulseReceiver") && !s.Index.IsHeard(s.Node))
             s.OutConstant("Value", null);
     }
 
-    // One receiver's flow from one exit: past the tag test for a tag worked out as it runs, then past the test of
-    // its slot being on for a sender that skips what is switched off.
+    // one receivers flow from one exit, through the tag test for a run-time tag then the slot-active test for a
+    // sender that skips switched-off receivers
     private static Action<string, string> ReceiverStep(PackageNodeScope s, PackageNode receiver, ImpulseSkip skip, string? sentTag)
         => (node, exit) =>
         {
@@ -127,9 +122,6 @@ internal static partial class PackageNodeTable
             s.ExitFrom(receiver, "OnTriggered", node, exit);
         };
 
-    // An If letting the receiver run only while its slot is on, or while the sender does not skip, when that is
-    // decided as it runs. Null when nothing is asked. A receiver that stays off never gets here for a sender that
-    // always skips.
     private static string? SwitchedOn(PackageNodeScope s, PackageNode receiver, ImpulseSkip skip)
     {
         if (skip == ImpulseSkip.None)
@@ -163,9 +155,9 @@ internal static partial class PackageNodeTable
         return gate;
     }
 
-    // Steps in order from one exit, or from the package node's own flow in when there is none: Sequence branches,
-    // three to a Sequence and its last branch on to the next, four in the last.
-    private static void InTurn(PackageNodeScope s, string? from, string exit, List<Action<string, string>> steps)
+    // steps in order from one exit, or from the package nodes flow in when theres none
+    // Sequence branches = three per Sequence with the last branch chaining to the next, four in the last
+    private static void InTurn(PackageNodeScope s, string? from, string exit, List<Action<string, string>> steps, string type = "Sequence")
     {
         if (from != null && steps.Count == 1)
         {
@@ -175,7 +167,7 @@ internal static partial class PackageNodeTable
         int at = 0;
         while (at < steps.Count)
         {
-            string sequence = s.Add("Sequence");
+            string sequence = s.Add(type);
             if (from == null)
                 s.Op("", sequence);
             else
@@ -189,8 +181,8 @@ internal static partial class PackageNodeTable
         }
     }
 
-    // The Stored Values a sent value goes into: each one a receiver already reads, and for receivers reading none
-    // yet, the first of those or a new one.
+    // Stored Values a sent value goes into, each one a receiver already reads, and for receivers reading none the
+    // first of those or a new one
     private static List<string> ImpulseStores(PackageNodeScope s, string type, IReadOnlyList<PackageNode> receivers)
     {
         var stores = new List<string>();

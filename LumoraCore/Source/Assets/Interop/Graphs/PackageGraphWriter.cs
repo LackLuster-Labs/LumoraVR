@@ -12,33 +12,23 @@ using Lumora.Script;
 
 namespace Lumora.Core.Assets.Interop;
 
-// Writes one of a package's graphs as one of ours. Each package node is handed to its handler, which adds our
-// nodes and says where the package node's outputs come from, where flow into its operations goes, and which
-// of our ports its inputs and calls feed. Those are joined once every node has been handled, so nothing waits
-// on the order the package stored them in: an input reads through relays and constants to whatever finally
-// gives the value, a world object becomes a binding typed by the port it feeds, and a call goes to whichever
-// of our nodes took the operation it names.
-//
-// The package's space is the mirror of ours, and the importer mirrored everything it put in the world. The
-// graph is left to work in the package's space, so its constants and its maths stay as written, and every
-// value crossing into or out of the world is mirrored where it crosses: a position or a direction has its x
-// negated, an angle like a turn rate has its y and z negated, and a rotation is turned half a turn about x on
-// both sides. -xlinka
+// keep graph constants in imported coordinates and mirror only at world boundaries
+// negate X for position and direction and Y Z for angular rates - xlinka
 internal sealed class PackageGraphWriter
 {
     public abstract record Source;
     public sealed record Port(string Node, string Name) : Source;
-    public sealed record Constant(object? Raw) : Source;
+    // package type names must survive the conversion so colours and numeric casts keep their format - xlinka
+    public sealed record Constant(object? Raw, string? Their = null) : Source;
     public sealed record WorldObject(IWorldElement? Element) : Source;
     public sealed record Through(PackageNode Node, string Input) : Source;
 
     public abstract record Target;
     public sealed record FlowIn(string Node, string Name) : Target;
     public sealed record CallThrough(PackageNode Node, string Call) : Target;
-    // Flow that arrives here stops, as it does in the package.
     public sealed record Ends : Target;
 
-    private enum Spatial : byte { None, Point, Axial, Rotation }
+    private enum Spatial : byte { None, Point, Axial, Rotation, Box }
 
     private readonly PackageNodeIndex _index;
     private readonly NodeRegistry _registry;
@@ -51,10 +41,10 @@ internal sealed class PackageGraphWriter
     private int _next;
     private PackageNode? _current;
 
-    // The slot the script will sit on, where a converted store keeps its value.
+    // slot the script sits on, converted stores keep their value here
     public Slot Home { get; }
 
-    // The first of our nodes each package node became, and the field or reference a store became.
+    // first of our nodes per package node, and the field or ref each store became
     public Dictionary<PackageNode, string> Main { get; } = new();
     public Dictionary<PackageNode, IWorldElement> Holders { get; } = new();
 
@@ -72,7 +62,6 @@ internal sealed class PackageGraphWriter
 
     public IReadOnlyList<IWorldElement> Bindings => _bindings.Select(b => b.Element).ToList();
 
-    // Handling starts for one package node.
     public void Begin(PackageNode node) => _current = node;
 
     public void Done(bool converted)
@@ -94,12 +83,8 @@ internal sealed class PackageGraphWriter
         return id;
     }
 
-    // A package node nothing here converts, kept as a node of no known type so the graph shows where it was.
-    public string Placeholder(PackageNode node)
-    {
-        var name = new string(node.Class.Where(char.IsAsciiLetterOrDigit).ToArray());
-        return Add("Missing" + (name.Length > 0 ? name : "Node"));
-    }
+    // unconverted package node, kept as a placeholder so the graph shows where it was and the rest still runs
+    public string Placeholder(PackageNode node) => Add(NodePlaceholder.For(node.Class));
 
     public void Output(PackageNode node, string output, Source source) => _outputs[(node, output)] = source;
 
@@ -128,7 +113,7 @@ internal sealed class PackageGraphWriter
 
     public void Problem(string message) => Problems.Add(_current != null ? $"{_current.Class}: {message}" : message);
 
-    // Joins everything up once every node is handled.
+    // wires everything up after every node is handled
     public void Finish()
     {
         foreach (var (node, port, from, id, unwired) in _inputs)
@@ -149,12 +134,12 @@ internal sealed class PackageGraphWriter
                     break;
                 case Constant c:
                     if (c.Raw != null)
-                        SetConstant(node, port, c.Raw);
+                        SetConstant(node, port, c.Raw, c.Their);
                     else if (unwired != null)
                         SetConstant(node, port, unwired);
                     break;
                 case WorldObject w when port == "source" && Overload(node)?.Definition is { TakesSource: true } listens:
-                    // What an event listens to is a setting, bound to the slot of whatever it names.
+                    // event source is a setting, bound to the slot of whatever it names
                     if (w.Element is Component owner && listens.SourceType == "slot")
                         Bind(node, port, owner.Slot, "slot");
                     else if (w.Element != null)
@@ -163,8 +148,9 @@ internal sealed class PackageGraphWriter
                 case WorldObject w:
                     if (w.Element != null && PortType(node, port, input: true) is { IsHandle: true } type && type != ScriptTypes.String)
                     {
-                        if (type.ClrType.IsInstanceOfType(w.Element))
-                            Bind(node, port, w.Element, type.Name);
+                        var element = PackageObjectImporter.VolumeTwinFor(w.Element, type.ClrType);
+                        if (type.ClrType.IsInstanceOfType(element))
+                            Bind(node, port, element, type.Name);
                         else if (w.Element is Component component && type.ClrType.IsInstanceOfType(component.Slot))
                             Bind(node, port, component.Slot, type.Name);
                         else
@@ -205,7 +191,7 @@ internal sealed class PackageGraphWriter
         return new WorldObject(_index.World(id));
     }
 
-    // Where flow sent to an operation lands; ends when it stops there, on purpose, with nothing to land on.
+    // where flow sent to an operation lands. ends = it stops there on purpose, nothing to land on
     private FlowIn? ResolveFlow(string id, int depth, out bool ends)
     {
         ends = false;
@@ -241,13 +227,11 @@ internal sealed class PackageGraphWriter
         _ => element.GetType().Name,
     };
 
-    // The overload an added node will resolve to, for the type of one of its ports.
+    // overload an added node resolves to, for a port's type
     private NodeOverload? Overload(string ourNode)
     {
         var node = _ours[ourNode];
-        if (!_registry.TryGetDefinition(node.Type, out var definition))
-            return null;
-        return _registry.TryResolve(definition, node.Signature, out var overload, out _) ? overload : null;
+        return _registry.TryResolveSaved(node.Type, node.Signature, out var overload, out _) ? overload : null;
     }
 
     private ScriptType? PortType(string ourNode, string port, bool input)
@@ -260,8 +244,8 @@ internal sealed class PackageGraphWriter
         return index >= 0 ? ports[index].Type : null;
     }
 
-    // A package constant as one of our values, shaped by the port it lands on.
-    private void SetConstant(string ourNode, string port, object raw)
+    // package constant to our value, shaped by the port it lands on
+    private void SetConstant(string ourNode, string port, object raw, string? their = null)
     {
         if (raw is GraphValue ready)
         {
@@ -269,7 +253,7 @@ internal sealed class PackageGraphWriter
             return;
         }
         var type = PortType(ourNode, port, input: true);
-        if (ToValue(raw, type) is { } value)
+        if (ToValue(raw, type, their) is { } value)
             Set(ourNode, port, value);
     }
 
@@ -283,7 +267,8 @@ internal sealed class PackageGraphWriter
         return false;
     }
 
-    public static GraphValue? ToValue(object? raw, ScriptType? type)
+    // unsupported vector lanes use their low 32 bits and color32 channels use byte / 255 - xlinka
+    public static GraphValue? ToValue(object? raw, ScriptType? type, string? their = null)
     {
         if (raw is DataTreeValue leaf)
             raw = leaf.Value;
@@ -298,16 +283,37 @@ internal sealed class PackageGraphWriter
             case string text:
                 if (type != null && type.LaneCount > 1 && Numbers(text) is { Length: > 0 } parsed)
                     return GraphValue.Of(parsed);
+                // the package keeps a decimal as its digits, runs as a double here
+                if ((their == "decimal" || type?.Kind is ScriptTypeKind.Double or ScriptTypeKind.Float)
+                    && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal digits))
+                    return GraphValue.Of((double)digits);
                 return GraphValue.Of(PackageTextMarkup.Translate(text));
             case DataTreeList list:
             {
+                if ((type == null || type.LaneCount == list.Count * list.Count) && Rows(list) is { } matrix)
+                    return GraphValue.Of(matrix);
+                bool whole = WholeLanes(type);
                 var numbers = new List<double>();
                 foreach (var item in list)
                 {
-                    if ((item as DataTreeValue)?.Value is IConvertible number and not string and not bool)
+                    object? lane = (item as DataTreeValue)?.Value;
+                    // a bool vector keeps bools for lanes, which a graph spells 1 and 0
+                    if (lane is bool flag)
+                        numbers.Add(flag ? 1d : 0d);
+                    // a long, uint or ulong lane rides on an int one as its low 32 bits
+                    else if (whole && LowBits(lane) is { } bits)
+                        numbers.Add(bits);
+                    else if (lane is IConvertible number and not string)
                         numbers.Add(Convert.ToDouble(number, CultureInfo.InvariantCulture));
                     else
                         break;
+                }
+                // a color32 is four bytes, read as a color the package's way
+                if (their == "color32" && numbers.Count == 4)
+                {
+                    for (int i = 0; i < 4; i++)
+                        numbers[i] = (double)(float)((float)numbers[i] * 0.003921569f);
+                    return GraphValue.Of(numbers.ToArray());
                 }
                 for (int i = 0; i < numbers.Count; i++)
                 {
@@ -315,7 +321,7 @@ internal sealed class PackageGraphWriter
                         return null;
                     numbers[i] = Finite(numbers[i]);
                 }
-                // A colour names its profile last; ours hold sRGB, so a Linear one is converted.
+                // colours name their profile last, ours hold sRGB, so Linear gets converted
                 if (numbers.Count >= 3 && IsLinearProfile(list))
                 {
                     for (int i = 0; i < 3; i++)
@@ -328,6 +334,11 @@ internal sealed class PackageGraphWriter
             }
             case double[] lanes:
                 return GraphValue.Of(lanes);
+            // past 2^53 a double cant hold a ulong and a ulong port refuses the nearest one, so pass the digits as text ffs
+            case ulong big when big > 9007199254740992UL && type?.Name == "ulong":
+                return GraphValue.Of(big.ToString(CultureInfo.InvariantCulture));
+            case decimal wide when type?.Name == "ulong" && wide > 9007199254740992m && wide <= ulong.MaxValue && wide == decimal.Truncate(wide):
+                return GraphValue.Of(wide.ToString(CultureInfo.InvariantCulture));
             case IConvertible number:
             {
                 double d = Convert.ToDouble(number, CultureInfo.InvariantCulture);
@@ -337,9 +348,49 @@ internal sealed class PackageGraphWriter
         return null;
     }
 
-    // A graph holds finite numbers, so an infinity stands as the largest number there is: a float port reads that
-    // back as the infinity itself, a double port as the largest double, and nothing compares past either. A
-    // package seeds a search for the nearest of something with one; dropped, the search had nothing to beat.
+    private static bool WholeLanes(ScriptType? type) => type?.Name is "int2" or "int3" or "int4";
+
+    // low 32 bits of a whole number as a signed int, null for anything else or a fraction
+    private static double? LowBits(object? lane) => lane switch
+    {
+        int i => i,
+        long l => unchecked((int)l),
+        ulong u => unchecked((int)u),
+        uint u => unchecked((int)u),
+        short or ushort or byte or sbyte => Convert.ToInt32(lane, CultureInfo.InvariantCulture),
+        double d when d == System.Math.Floor(d) && d >= -9.2233720368547758E18 && d < 1.8446744073709552E19
+            => d < 9.2233720368547758E18 ? unchecked((int)(long)d) : unchecked((int)(ulong)d),
+        _ => null,
+    };
+
+    // package matrices are stored as rows, ours lays lanes out column by column
+    private static double[]? Rows(DataTreeList list)
+    {
+        int n = list.Count;
+        if (n is < 2 or > 4)
+            return null;
+        var lanes = new double[n * n];
+        for (int r = 0; r < n; r++)
+        {
+            var row = list[r] is DataTreeDictionary held ? held.TryGetNode("Data") : list[r];
+            if (row is not DataTreeList entries || entries.Count != n)
+                return null;
+            for (int c = 0; c < n; c++)
+            {
+                if ((entries[c] as DataTreeValue)?.Value is not IConvertible number || number is string or bool)
+                    return null;
+                double d = Convert.ToDouble(number, CultureInfo.InvariantCulture);
+                if (double.IsNaN(d))
+                    return null;
+                lanes[c * n + r] = Finite(d);
+            }
+        }
+        return lanes;
+    }
+
+    // graphs hold finite numbers so infinity becomes the largest number, a float port reads it back as infinity, a
+    // double port as double.MaxValue, nothing compares past either
+    // packages seed nearest-of searches with one and without it the search has nothing to beat
     private static double Finite(double d)
         => double.IsPositiveInfinity(d) ? double.MaxValue : double.IsNegativeInfinity(d) ? double.MinValue : d;
 
@@ -356,13 +407,8 @@ internal sealed class PackageGraphWriter
         return numbers.Count > 0 ? numbers.ToArray() : null;
     }
 
-    // A wire between two types the language does not join gets the conversion between them: a number to text, a
-    // double to a float, one whole number to another, a colour to HDR and back. Anything else is left for the
-    // compile to name.
     private void ConvertWhereTypesDiffer()
     {
-        // A component asked only for its slot, when what arrives is already a slot (what a collision names
-        // here), is that slot.
         foreach (var wire in Graph.Data.ToList())
         {
             if (_ours[wire.ToNode].Type != "ComponentSlot" || PortType(wire.FromNode, wire.FromPort, input: false) != ScriptTypes.Get("slot"))
@@ -382,37 +428,70 @@ internal sealed class PackageGraphWriter
         {
             var from = PortType(wire.FromNode, wire.FromPort, input: false);
             var to = PortType(wire.ToNode, wire.ToPort, input: true);
-            if (from == null || to == null || ScriptTypes.Accepts(to, from) || Converter(from.Name, to.Name) is not { } converter)
+            if (from == null || to == null || ScriptTypes.Accepts(to, from))
+            {
+                Graph.Data.Add(wire);
+                continue;
+            }
+            if (Bits(from.Name, to.Name, wire.FromNode, wire.FromPort) is { } carried)
+            {
+                Graph.Data.Add(new GraphWire(carried.Node, carried.Port, wire.ToNode, wire.ToPort));
+                continue;
+            }
+            if (Converter(from.Name, to.Name) is not { } converter)
             {
                 Graph.Data.Add(wire);
                 continue;
             }
             string node = Add(converter.Type, converter.Signature);
-            Wire(wire.FromNode, wire.FromPort, node, "value");
+            Wire(wire.FromNode, wire.FromPort, node, converter.Input);
             Graph.Data.Add(new GraphWire(node, converter.Output, wire.ToNode, wire.ToPort));
         }
     }
 
-    private static (string Type, string? Signature, string Output)? Converter(string from, string to)
+    // an int into a uint/ulong read is a lane carried as its bits per PackageNode.OurType, read it back unsigned not
+    // clamped to zero like To UInt does with a negative
+    private (string Node, string Port)? Bits(string from, string to, string node, string port)
+    {
+        if (from != "int" || to is not ("uint" or "ulong"))
+            return null;
+        string wide = Add("ToLong", "int");
+        Wire(node, port, wide, "value");
+        string low = Add("And", "long,long");
+        Wire(wide, "result", low, "a");
+        Set(low, "b", GraphValue.Of(4294967295d));
+        string back = Add(to == "uint" ? "ToUInt" : "ToULong", "long");
+        Wire(low, "result", back, "value");
+        return (back, "result");
+    }
+
+    private static (string Type, string? Signature, string Input, string Output)? Converter(string from, string to)
     {
         bool number = from is "float" or "double" or "int" or "long" or "byte" or "sbyte" or "short" or "ushort" or "uint" or "ulong";
         return (from, to) switch
         {
-            ("colorHDR", "color") => ("HdrToColor", null, "color"),
-            ("color", "colorHDR") => ("ColorToHdr", null, "color"),
-            (_, "string") => ("ToText", from, "result"),
-            (_, "float") when number => ("ToFloat", from, "result"),
-            (_, "double") when number => ("ToDouble", from, "result"),
-            (_, "int") when number => ("ToInt", from, "result"),
-            (_, "long") when number => ("ToLong", from, "result"),
-            (_, "byte") when number => ("ToByte", from, "result"),
+            ("colorHDR", "color") => ("HdrToColor", null, "value", "color"),
+            ("color", "colorHDR") => ("ColorToHdr", null, "value", "color"),
+            // the character itself, where To Text would spell out a newline or a space
+            ("char", "string") => ("CharToText", null, "character", "result"),
+            (_, "string") => ("ToText", from, "value", "result"),
+            (_, "float") when number => ("ToFloat", from, "value", "result"),
+            (_, "double") when number => ("ToDouble", from, "value", "result"),
+            (_, "int") when number => ("ToInt", from, "value", "result"),
+            (_, "long") when number => ("ToLong", from, "value", "result"),
+            (_, "byte") when number => ("ToByte", from, "value", "result"),
+            // a small lane read as its own type is in range, so holding at the ends changes nothing
+            (_, "sbyte") when number => ("ToSByte", from, "value", "result"),
+            (_, "short") when number => ("ToShort", from, "value", "result"),
+            (_, "ushort") when number => ("ToUShort", from, "value", "result"),
+            (_, "uint") when number => ("ToUInt", from, "value", "result"),
+            (_, "ulong") when number => ("ToULong", from, "value", "result"),
             _ => null,
         };
     }
 
-    // Every wire into or out of a node that reads or changes the world, and every constant set on one, mirrored
-    // where it carries a position, a direction, an angle or a rotation. A wire between two such ports of one
-    // kind carries a value already in our space and is left alone.
+    // mirror every wire and constant on a world-touching node that carries a position, direction, angle or rotation
+    // a wire between two such ports of the same kind is already in our space, left alone
     private void MirrorAtTheWorld()
     {
         var wires = Graph.Data.ToList();
@@ -448,6 +527,8 @@ internal sealed class PackageGraphWriter
                     node.Values[port] = GraphValue.Of(new[] { n[0], -n[1], -n[2] });
                 else if (kind == Spatial.Rotation && n.Length == 4)
                     node.Values[port] = GraphValue.Of(new[] { n[0], -n[1], -n[2], n[3] });
+                else if (kind == Spatial.Box && n.Length == 6)
+                    node.Values[port] = GraphValue.Of(new[] { -n[3], n[1], n[2], -n[0], n[4], n[5] });
             }
         }
     }
@@ -456,15 +537,25 @@ internal sealed class PackageGraphWriter
     {
         if (kind == Spatial.Rotation)
         {
-            // Half a turn about x on both sides: the reflection's conjugate.
+            // half turn about x on both sides, the reflection's conjugate
             var halfTurn = GraphValue.Of(new[] { 1d, 0d, 0d, 0d });
             string first = Add("CombineRotations", "floatQ,floatQ");
             Wire(node, port, first, "then");
             Set(first, "first", halfTurn);
             string second = Add("CombineRotations", "floatQ,floatQ");
             Wire(first, "rotation", second, "first");
-            Set(second, "then", halfTurn);
+            // minus the half turn on this side so the numbers come out (x, -y, -z, w) like a mirrored constant does
+            // not the same rotation negated
+            Set(second, "then", GraphValue.Of(new[] { -1d, 0d, 0d, 0d }));
             return (second, "rotation");
+        }
+        if (kind == Spatial.Box)
+        {
+            // box round the mirrored corners, min and max swap places on x
+            string across = Add("TransformBounds");
+            Wire(node, port, across, "bounds");
+            Set(across, "matrix", GraphValue.Of(new[] { -1d, 0d, 0d, 0d, 0d, 1d, 0d, 0d, 0d, 0d, 1d, 0d, 0d, 0d, 0d, 1d }));
+            return (across, "transformed");
         }
         string flip = Add("Multiply", "float3,float3");
         Wire(node, port, flip, "a");
@@ -475,9 +566,11 @@ internal sealed class PackageGraphWriter
     private Spatial Kind(string ourNode, string port, bool input)
     {
         var overload = Overload(ourNode);
-        if (overload == null || overload.Definition.Capability == Capability.Core || overload.Definition.Path.StartsWith("Math/", StringComparison.Ordinal))
+        // the drawing nodes draw in the world, so what they draw crosses the mirror as any world position does
+        if (overload == null || overload.Definition.Path.StartsWith("Math/", StringComparison.Ordinal)
+            || (overload.Definition.Capability == Capability.Core && !overload.Definition.Path.StartsWith("Debug/Drawing/", StringComparison.Ordinal)))
             return Spatial.None;
-        // A scale has no handedness.
+        // scale has no handedness
         if (overload.Definition.Path.EndsWith("Convert Scale", StringComparison.Ordinal))
             return Spatial.None;
         var ports = input ? overload.Inputs : overload.Outputs;
@@ -487,10 +580,11 @@ internal sealed class PackageGraphWriter
         var type = ports[index].Type;
         if (type == ScriptTypes.Get(typeof(floatQ)))
             return Spatial.Rotation;
+        if (type == ScriptTypes.Get(typeof(BoundingBox)))
+            return Spatial.Box;
         if (type != ScriptTypes.Get(typeof(float3)))
             return Spatial.None;
 
-        // A field's value is what the field is: its name says.
         string name = port;
         if (overload.Definition.Path.StartsWith("World/Fields/", StringComparison.Ordinal))
         {

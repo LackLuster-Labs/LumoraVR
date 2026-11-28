@@ -6,32 +6,46 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Assets.Interop;
 
-// Players and loads. Anything that plays is its slot here, as the media nodes take it. A load tracker the
-// package kept per person is read for the machine the script runs on: each machine loads its own copy, so
-// that is the one answer it has. -xlinka
+// per-user load tracker reads for the scripts machine, each machine loads its own copy -xlinka
 internal static partial class PackageNodeTable
 {
     private static void Playback()
     {
         Map("Pause", "PauseMedia", null, ins: "Target=slot", ops: "=in", exits: "Next=next");
         Map("Resume", "ResumeMedia", null, ins: "Target=slot", ops: "=in", exits: "Next=next");
-        Map("Toggle", "ToggleMedia", null, ins: "Target=slot", ops: "=in", exits: "Next=next");
-        Map("ShiftPosition", "SkipMedia", null, ins: "Target=slot Delta=seconds", ops: "=in", exits: "Next=next");
+        // held when it plays, set going when it does not -xlinka
+        On("Toggle", s =>
+        {
+            string state = s.Add("MediaState");
+            s.In("Target", state, "slot");
+            string check = s.Add("If");
+            s.Wire(state, "playing", check, "condition");
+            s.Op("", check);
+            string pause = s.Add("PauseMedia");
+            s.In("Target", pause, "slot");
+            string resume = s.Add("ResumeMedia");
+            s.In("Target", resume, "slot");
+            s.Flow(check, "true", pause);
+            s.Flow(check, "false", resume);
+            s.Exit("Next", pause, "next");
+            s.Exit("Next", resume, "next");
+        });
+        Map("ShiftPosition", "SkipMedia", null, ins: "Target=slot Delta=seconds", ops: "=in", exits: "Next=next", values: "Delta=0");
         Map("SetNormalizedPosition", "SeekMediaFraction", null, ins: "Target=slot NormalizedPosition=fraction", ops: "=in", exits: "Next=next");
         Map("SetLoop", "SetMediaLoop", null, ins: "Target=slot Loop=loop", ops: "=in", exits: "Next=next", values: "Loop=false");
         Map("SetSpeed", "SetMediaSpeed", null, ins: "Target=slot Speed=speed", ops: "=in", exits: "Next=next", values: "Speed=0");
 
-        Map("Position", "MediaPosition", null, ins: "Source=slot", outs: "=seconds");
+        Map("Position", "MediaState", null, ins: "Source=slot", outs: "=position");
         Map("IsLooped", "MediaState", null, ins: "Source=slot", outs: "=loop");
         Map("Speed", "MediaState", null, ins: "Source=slot", outs: "=speed");
 
-        // A length or a fraction not known reads -1 here and 0 in the package, which graphs divide by and draw bars with.
+        // unknown length or fraction reads -1 here, 0 in the package, and graphs divide by it and draw bars with it, lovely
         Same(s =>
         {
             bool exact = s.Node.Class == "ClipLengthDouble";
-            string length = s.Add("MediaLength");
+            string length = s.Add("MediaState");
             s.In("Source", length, "slot");
-            s.Out("", AtLeastZero(s, length, exact ? "exact" : "seconds", exact ? "double" : "float"), "result");
+            s.Out("", AtLeastZero(s, length, exact ? "exact" : "length", exact ? "double" : "float"), "result");
         }, "ClipLengthFloat", "ClipLengthDouble");
         On("NormalizedPosition", s =>
         {
@@ -49,7 +63,7 @@ internal static partial class PackageNodeTable
             s.Out("ClipLength", AtLeastZero(s, state, "length", "float"), "result");
         });
 
-        // Waits on a frame after the player stops, however it stopped.
+        // waits a frame after the player stops, however it stopped
         foreach (var (cls, play, begun) in new[] { ("PlayAndWait", true, "OnStarted"), ("Wait", false, "OnWaitBegin") })
         {
             On(cls, s =>
@@ -99,7 +113,7 @@ internal static partial class PackageNodeTable
                 s.Problem("reads someone's load, which only their machine knows; this machine's own is read");
         });
 
-        // Only ever read by the load node above, which finds the tracker by its name itself.
+        // only read by the load node above, which finds the tracker by name itself
         if (TryGet("DynamicVariableObjectInput", out var variable))
         {
             On("DynamicVariableObjectInput", s =>
@@ -114,7 +128,7 @@ internal static partial class PackageNodeTable
             });
         }
 
-        // A player kept in a named variable is kept as its component here; the media nodes take its slot.
+        // a player in a named variable is held as its component here, the media nodes take its slot
         foreach (var cls in new[] { "DynamicVariableObjectInput", "ReadDynamicObjectVariable" })
         {
             if (!TryGet(cls, out var plain))
@@ -141,7 +155,7 @@ internal static partial class PackageNodeTable
         }
     }
 
-    // The asset a load tracker watches: the tracker read from a named variable, through relays, and its asset.
+    // asset a load tracker watches, tracker read from a named variable through relays then its asset
     private static IWorldElement? TrackedAsset(PackageNodeScope s, string input, out string why)
     {
         var feeder = s.Feeder(input);
@@ -159,8 +173,8 @@ internal static partial class PackageNodeTable
         return asset;
     }
 
-    // Whether a variable of that name holds a load tracker, and the asset it watches. A tracker that came across
-    // is read off its component here; one that did not, off what the package stored for it and its variable.
+    // true if a variable of that name holds a load tracker, plus the asset it watches
+    // imported trackers are read off their component, others off what the package stored for it and its variable
     private static bool TrackerNamed(PackageNodeIndex index, string? name, out IWorldElement? asset)
     {
         asset = null;
@@ -200,7 +214,6 @@ internal static partial class PackageNodeTable
     private static object? Stored(DataTreeDictionary data, string member)
         => ((data.TryGetNode(member) as DataTreeDictionary)?.TryGetNode("Data") as DataTreeValue)?.Value;
 
-    // The script type an asset provider is read as.
     private static string? AssetHandle(IAssetProvider provider) => provider switch
     {
         IAssetProvider<TextureAsset> => "texture",

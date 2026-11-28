@@ -3,9 +3,6 @@
 
 namespace Lumora.Core.Assets.Interop;
 
-// Locomotion and the body, and asking what kind of thing something is. The package asks the kind by comparing a
-// class against a class; the two things its graphs ask it of here, a user's locomotion and a desktop user's
-// camera, have a kind of ours to compare instead. -xlinka
 internal static partial class PackageNodeTable
 {
     private static void Locomotion()
@@ -27,7 +24,7 @@ internal static partial class PackageNodeTable
             s.Exit("OnNotFound", which, "false");
         });
 
-        // Goes on only when something came in, as the package's does.
+        // exits only when something came in, same as the package
         On("InstallLocomotionModules", s =>
         {
             string install = s.Add("InstallLocomotions");
@@ -41,9 +38,11 @@ internal static partial class PackageNodeTable
             s.Exit("Next", worked, "true");
         });
 
-        // Gravity pulls only while walking, with the user's own scale.
+        // only pulls while walking, flying or noclip has it off. Actual is at the user's own scale
         On("CharacterGravity", s =>
         {
+            string gravity = s.Add("UserGravity");
+            UserOrMachine(s, s.Node, "Character", gravity, "user");
             string mode = s.Add("LocomotionMode");
             UserOrMachine(s, s.Node, "Character", mode, "user");
             string walking = s.Add("IsSame", "locomotionKind");
@@ -51,26 +50,101 @@ internal static partial class PackageNodeTable
             s.Set(walking, "b", "Walk");
             string pull = s.Add("Conditional", "float3");
             s.Wire(walking, "same", pull, "condition");
-            s.Set(pull, "whenTrue", new[] { 0d, -9.81d, 0d });
+            s.Wire(gravity, "gravity", pull, "whenTrue");
             s.Set(pull, "whenFalse", new[] { 0d, 0d, 0d });
             s.Out("Gravity", pull, "result");
             if (!s.IsRead("ActualGravity"))
                 return;
-            string root = s.Add("UserBodyRoot");
-            UserOrMachine(s, s.Node, "Character", root, "user");
-            string size = s.Add("SlotScale");
-            s.Wire(root, "slot", size, "slot");
-            string split = s.Add("SplitVector", "float3");
-            s.Wire(size, "scale", split, "vector");
-            string actual = s.Add("Multiply", "float3,float");
-            s.Wire(pull, "result", actual, "a");
-            s.Wire(split, "x", actual, "b");
+            string actual = s.Add("Conditional", "float3");
+            s.Wire(walking, "same", actual, "condition");
+            s.Wire(gravity, "scaled", actual, "whenTrue");
+            s.Set(actual, "whenFalse", new[] { 0d, 0d, 0d });
             s.Out("ActualGravity", actual, "result");
         });
+        On("SetCharacterGravity", s =>
+        {
+            string set = s.Add("SetUserGravity");
+            s.In("Character", set, "user");
+            s.In("Gravity", set, "gravity", new[] { 0d, 0d, 0d });
+            s.Op("", set);
+            s.Exit("Next", set, "next");
+        });
+
+        // world flow can't do this for a user here, the node needs the user's own press behind it
+        // the package's also stops there when it doesn't go on
+        On("EquipAvatar", s =>
+        {
+            string wear = s.Add("EquipAvatar");
+            UserOrMachine(s, s.Node, "User", wear, "user");
+            s.In("AvatarRoot", wear, "avatar");
+            s.In("DestroyOld", wear, "destroyOld", false);
+            string went = s.Add("If");
+            s.Wire(wear, "equipped", went, "condition");
+            s.Op("", wear);
+            s.Flow(wear, "next", went);
+            s.Exit("Next", went, "true");
+        });
+        // whatever the hand held is always put away here, a package that would refuse a full hand isn't told apart
+        On("EquipTool", s =>
+        {
+            string equip = s.Add("EquipTool");
+            UserOrMachine(s, s.Node, "User", equip, "user");
+            s.In("Tool", equip, "tool");
+            s.In("Side", equip, "side");
+            string went = s.Add("If");
+            s.Wire(equip, "equipped", went, "condition");
+            s.Op("", equip);
+            s.Flow(equip, "next", went);
+            s.Exit("OnEquipped", went, "true");
+            s.Exit("OnEquipFail", went, "false");
+        });
+        On("DequipTool", s =>
+        {
+            string away = s.Add("PutAwayTool");
+            UserOrMachine(s, s.Node, "User", away, "user");
+            s.In("Side", away, "side", "Left");
+            s.In("PopOff", away, "drop", false);
+            string went = s.Add("If");
+            s.Wire(away, "putAway", went, "condition");
+            s.Op("", away);
+            s.Flow(away, "next", went);
+            s.Exit("OnDequipped", went, "true");
+            s.Exit("OnDequipFail", went, "false");
+        });
+        // our menus have no summoner to tell apart, it closes the local user's menu
+        On("CloseContextMenu", s =>
+        {
+            string close = s.Add("CloseContextMenu");
+            string me = s.Add("MachineUser");
+            s.Wire(me, "user", close, "user");
+            s.Op("", close);
+            s.Exit("Next", close, "next");
+        });
+        On("OnConsumableConsuming", s => Eating(s, "OnEating", "OnConsuming", ("StageIndex", "bite"), ("NormalizedConsumeProgress", "progress")));
+        On("OnConsumableStageConsumed", s => Eating(s, "OnBiteTaken", "OnConsumed", ("ConsumedStageIndex", "bite")));
+        On("OnConsumableFullyConsumed", s => Eating(s, "OnEaten", "OnConsumed"));
+        Map("IsUserPatron", "UserSupporter", null, ins: "User=user", outs: "=supporter");
+        Map("IsUserLive", "UserLive", null, ins: "User=user", outs: "=live");
+
+        // text order is by char code here. the package defaults to a fucking culture order, which sorts a and B like
+        // a
+        // case-blind compare
+        On("CompareStrings", s => s.Out("", TextOrder(s), "order"));
+        foreach (var (cls, ours) in new[] { ("LessThan", "LessThan"), ("LessOrEqual", "LessOrEqual"), ("GreaterThan", "GreaterThan"), ("GreaterOrEqual", "GreaterOrEqual") })
+        {
+            On(cls, s =>
+            {
+                string test = s.Add(ours, "int,int");
+                s.Wire(TextOrder(s), "order", test, "a");
+                s.Set(test, "b", 0d);
+                s.Out("", test, "result");
+            });
+        }
 
         On("SetHipsPosition", s =>
         {
-            string place = s.Add("PlaceHips");
+            string place = s.Add("PlaceFeet");
+            s.Set(place, "point", "Hips");
             UserOrMachine(s, s.Node, "UserRoot", place, "user");
             s.In("Position", place, "position");
             s.Op("", place);
@@ -84,7 +158,7 @@ internal static partial class PackageNodeTable
             s.Op("", turn);
             s.Exit("Next", turn, "next");
         });
-        // A character is its user here, as the package finds one from the other.
+        // a character is its user here, the package maps one to the other too
         On("IsCharacterOnGround", s =>
         {
             string ground = s.Add("UserOnGround");
@@ -99,7 +173,7 @@ internal static partial class PackageNodeTable
             s.Op("", set);
             s.Exit("Next", set, "next");
         });
-        // An impulse with mass is a change of speed of a tenth of it, the package's stock character weighing 10.
+        // an impulse with mass = a speed change of a tenth of it, the package's stock character weighs 10
         On("ApplyCharacterImpulse", s =>
         {
             string light = s.Add("Multiply", "float3,float");
@@ -123,7 +197,7 @@ internal static partial class PackageNodeTable
             s.Out("", hand, "hand");
         });
 
-        // Read only through the kind checks below, which look through them.
+        // only read through the kind checks below, which look through them
         Same(_ => { }, "GetType", "TypeObjectInput", "UserActiveViewTargettingController");
         foreach (var cls in new[] { "ObjectEquals", "ObjectNotEquals" })
         {
@@ -139,7 +213,7 @@ internal static partial class PackageNodeTable
         }
     }
 
-    // The package's names for the stock locomotions, as ours names the same ones.
+    // package stock locomotion names to ours
     private static string StockLocomotion(string name) => name switch
     {
         "Locomotion.Noclip.Name" => "Noclip",
@@ -173,7 +247,6 @@ internal static partial class PackageNodeTable
                 port = "same";
                 break;
             }
-            // Asked of a desktop camera; in a headset there is none, so it is never that kind there.
             case "UserActiveViewTargettingController" when type != null:
             {
                 string? view = type switch
@@ -216,7 +289,7 @@ internal static partial class PackageNodeTable
         s.Out("", not, "result");
     }
 
-    // What a value really is, through the casts and relays in front of it.
+    // the real source of a value through the casts and relays in front of it
     private static PackageNode? Underneath(PackageNodeScope s, string? id)
     {
         for (int depth = 0; depth < 32 && id != null; depth++)
@@ -230,7 +303,40 @@ internal static partial class PackageNodeTable
         return null;
     }
 
-    // A user input of a package node, or the user at this machine where it is left empty, as the package's does.
+    // the package's fires on the eating user's machine, ours on every machine, so it goes through a test for that
+    private static void Eating(PackageNodeScope s, string ours, string call, params (string Theirs, string Mine)[] outs)
+    {
+        if (s.WorldOf("Consumable") is not Lumora.Core.Component edible)
+        {
+            s.Fail("listens to a consumable that did not come across");
+            return;
+        }
+        string heard = s.Add(ours);
+        s.Bind(heard, "source", edible.Slot, "slot");
+        string mine = s.Add("IsMachineUser");
+        s.Wire(heard, "user", mine, "user");
+        string only = s.Add("If");
+        s.Wire(mine, "local", only, "condition");
+        s.Flow(heard, "next", only);
+        s.Exit(call, only, "true");
+        foreach (var (theirs, port) in outs)
+            s.Out(theirs, heard, port);
+    }
+
+    private static string TextOrder(PackageNodeScope s)
+    {
+        string compare = s.Add("CompareText");
+        s.In("A", compare, "a");
+        s.In("B", compare, "b");
+        var kind = s.Feeder("ComparisonType");
+        string? named = kind is { Class: "ValueInput" } ? kind.Value("Value")?.ToString() : null;
+        if (s.Wired("ComparisonType") && named == null)
+            s.Problem("how it compares is worked out as it runs; here it goes by character code, ignoring case");
+        s.Set(compare, "ignoreCase", named is not "Ordinal");
+        return compare;
+    }
+
+    // a package node's user input, or the local user when it's empty, same as the package
     private static void UserOrMachine(PackageNodeScope s, PackageNode from, string theirInput, string ourNode, string ourPort)
     {
         if (from.Ref(theirInput) != null)

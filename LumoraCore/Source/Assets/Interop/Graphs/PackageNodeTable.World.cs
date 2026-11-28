@@ -6,14 +6,12 @@ using System.Globalization;
 
 namespace Lumora.Core.Assets.Interop;
 
-// The world, people and devices, where a package node is several of ours or reads a little differently. A
-// controller or headset read here is this machine's own, so a read of someone's controller is kept to their
-// own machine and reads nothing elsewhere. -xlinka
+// controller and headset reads are this machines, a read of a given users controller returns nothing elsewhere -xlinka
 internal static partial class PackageNodeTable
 {
     private static void World()
     {
-        // A transform read is one node of ours per part that is read.
+        // one node of ours per transform part that's read
         Same(s =>
         {
             bool local = s.Node.Class == "LocalTransform";
@@ -30,7 +28,7 @@ internal static partial class PackageNodeTable
             }
         }, "GlobalTransform", "LocalTransform");
 
-        // Writes of several parts in a row, each part what it always writes when unwired; a missing slot stops.
+        // writes the parts in a row, each part writes its default when unwired. missing slot stops the flow
         On("SetLocalTransform", s => SetterOnSlot(s,
             ("SetSlotLocalScale", "Scale", "scale", new[] { 1d, 1d, 1d }),
             ("SetSlotLocalRotation", "Rotation", "rotation", new[] { 0d, 0d, 0d, 1d }),
@@ -39,14 +37,15 @@ internal static partial class PackageNodeTable
             ("SetSlotLocalPosition", "Position", "position", new[] { 0d, 0d, 0d }),
             ("SetSlotLocalRotation", "Rotation", "rotation", new[] { 0d, 0d, 0d, 1d })));
 
-        Map("GetUp", "SlotDirection", null, ins: "Instance=slot", outs: "=direction", set: "axis=Up");
+        // the axis is in the package's space, it gets mirrored across like any constant direction -xlinka
+        Map("GetUp", "ConvertDirection", null, ins: "Instance=from", outs: "=converted", set: "direction=[0,1,0]");
         Map("SetUp", "SetSlotDirection", null, ins: "Instance=slot Up=direction", ops: "=in", exits: "Next=next", set: "axis=Up");
         Map("GlobalRotationToLocal", "ConvertRotation", null, ins: "Instance=to GlobalRotation=rotation", outs: "=converted",
             values: "GlobalRotation=[0,0,0,1]");
         Map("TransformRotation", "ConvertRotation", null, ins: "FromSpace=from ToSpace=to SourceRotation=rotation", outs: "=converted",
             values: "SourceRotation=[0,0,0,1]");
 
-        // Out of a slot's own space into the world's; no slot leaves the value as it is, as world space does here.
+        // slot local space to world. no slot leaves the value as is, since that's world space here
         Map("LocalPointToGlobal", "ConvertPoint", null, ins: "Instance=from LocalPoint=point", outs: "=converted");
         Map("LocalVectorToGlobal", "ConvertVector", null, ins: "Instance=from LocalVector=vector", outs: "=converted");
         Map("LocalDirectionToGlobal", "ConvertDirection", null, ins: "Instance=from LocalDirection=direction", outs: "=converted");
@@ -56,13 +55,12 @@ internal static partial class PackageNodeTable
         Map("GlobalDirectionToLocal", "ConvertDirection", null, ins: "Instance=to GlobalDirection=direction", outs: "=converted");
         Map("TransformDirection", "ConvertDirection", null, ins: "FromSpace=from ToSpace=to SourceDirection=direction", outs: "=converted");
         Map("TransformScale", "ConvertScale", null, ins: "FromSpace=from ToSpace=to SourceScale=scale", outs: "=converted");
-        Map("GetDown", "SlotDirection", null, ins: "Instance=slot", outs: "=direction", set: "axis=Down");
+        Map("GetDown", "ConvertDirection", null, ins: "Instance=from", outs: "=converted", set: "direction=[0,-1,0]");
 
-        // The named zones a point stands in, the highest priority answering, else the default.
         Map("SampleValueSpatialVariable", "SampleZone", "{T}", ins: "Point=point Name=zone DefaultValue=defaultValue", outs: "=value");
         Map("CreateTransformUndoStep", "RecordTransform", null, ins: "Target=slot", ops: "=in", exits: "Next=next");
 
-        // The package counts depth past the first level, and a negative one has no limit; ours counts the first.
+        // the package counts depth past the first level, negative = no limit. ours counts the first
         Same(s =>
         {
             bool child = s.Node.Class == "FindChildByName";
@@ -93,7 +91,7 @@ internal static partial class PackageNodeTable
             s.Out("", find, child ? "child" : "parent");
         }, "FindChildByName", "FindParentByName");
 
-        // The package's set does nothing at all without a value: flow goes straight on.
+        // no value, the packages set does nothing and flow goes straight on
         On("SetSlotActiveSelf", s =>
         {
             if (!s.Wired("Active"))
@@ -127,7 +125,6 @@ internal static partial class PackageNodeTable
             s.Exit("Next", move, "next");
         });
 
-        // People: a package user root is a user here, and a character controller is the user it moves.
         Same(s => s.OutThrough("", "User"), "UserUserRoot");
         Same(s => s.OutThrough("", "User"), "FindCharacterControllerFromUser");
         On("LocalUserSlot", s =>
@@ -137,7 +134,7 @@ internal static partial class PackageNodeTable
             s.Wire(user, "user", root, "user");
             s.Out("", root, "slot");
         });
-        // The user's scale eased over its time: on at once, and on again once it has arrived.
+        // user scale eased over its time. flow goes on at once, and again when it arrives
         On("SetUserScale", s =>
         {
             string scale = s.Add("ScaleUser");
@@ -169,7 +166,7 @@ internal static partial class PackageNodeTable
                 s.Flow(scale, "next", wait);
             s.Exit("OnAnimationFinished", wait, "then");
         });
-        // No user root reads as 1, not as the 0 our scale gives for no slot.
+        // no user root reads 1, not the 0 our scale gives for no slot
         On("UserRootGlobalScale", s =>
         {
             string root = s.Add("UserBodyRoot");
@@ -205,18 +202,19 @@ internal static partial class PackageNodeTable
             s.Out("", grabbed, "grabbed");
         });
 
-        // Nearest people to a slot: ours takes a point, the slot's position, or the script's own.
         Same(s =>
         {
-            string kind = s.Node.Class switch { "NearestUserFoot" => "NearestFoot", "NearestUserHand" => "NearestHand", _ => "NearestHead" };
-            string near = s.Add(kind);
+            string? part = s.Node.Class switch { "NearestUserFoot" => "Foot", "NearestUserHand" => null, _ => "Head" };
+            string near = s.Add("NearestHand");
+            if (part != null)
+                s.Set(near, "part", part);
             string at = s.Add("SlotPosition");
             if (s.Wired("Reference"))
                 s.In("Reference", at, "slot");
             else
                 s.Wire(s.Add("SelfSlot"), "slot", at, "slot");
             s.Wire(at, "position", near, "point");
-            if (kind != "NearestHead")
+            if (part != "Head")
             {
                 s.In("GetLeft", near, "left", true);
                 s.In("GetRight", near, "right", true);
@@ -262,7 +260,7 @@ internal static partial class PackageNodeTable
             s.Out("", screen, "position");
         });
 
-        // Seats: taken and left on the seat's slot.
+        // seats, sat and left events on the seats slot
         On("AnchorEvents", s =>
         {
             var seat = s.WorldOf("Anchor") switch { Slot slot => slot, Component c => c.Slot, _ => null };
@@ -283,15 +281,13 @@ internal static partial class PackageNodeTable
             }
         });
 
-        // Media through a method by name.
+        // media calls through a method by name
         On("SyncMethodProxy", s =>
         {
             var global = s.Index.TryNode(s.Node.Ref("Method"), out var found, out _) ? found : null;
             var delegated = global?.Stored("Delegate") as Persistence.DataTreeDictionary;
             string? method = (delegated?.TryGetNode("Method") as Persistence.DataTreeValue)?.Value as string;
             var target = s.Index.World((delegated?.TryGetNode("Target") as Persistence.DataTreeValue)?.Value as string);
-            // A call through a delegate nobody set, or one whose target the package had already lost, calls nothing,
-            // and flow goes on.
             string? targetId = (delegated?.TryGetNode("Target") as Persistence.DataTreeValue)?.Value as string;
             if ((method == null && string.IsNullOrEmpty(targetId)) || (!string.IsNullOrEmpty(targetId) && !s.Index.Holds(targetId)))
             {
@@ -302,6 +298,16 @@ internal static partial class PackageNodeTable
             }
             string? ours = method switch { "Play" => "PlayMedia", "Stop" => "StopMedia", "Pause" => "PauseMedia", "Resume" => "ResumeMedia", _ => null };
             var slot = target switch { Component c => c.Slot, Slot direct => direct, _ => null };
+            // anything else the converted component has as a button with nothing to fill in gets pressed by Call Method
+            if (ours == null && method != null && target is Component pressed && HasPlainButton(pressed, method))
+            {
+                string press = s.Add("CallMethod");
+                s.Bind(press, "component", pressed, "component");
+                s.Set(press, "method", method);
+                s.Op("", press);
+                s.Exit("Next", press, "next");
+                return;
+            }
             if (ours == null || slot == null)
             {
                 s.Fail($"calls {method ?? "a method"} on {s.Index.Describe((delegated?.TryGetNode("Target") as Persistence.DataTreeValue)?.Value as string)}");
@@ -315,11 +321,22 @@ internal static partial class PackageNodeTable
         Same(_ => { }, "GlobalDelegate");
     }
 
-    // A controller read: this machine's controller for the hand asked, kept to the user asked when there is one.
+    private static bool HasPlainButton(Component component, string method)
+    {
+        foreach (var found in Lumora.Core.Scripting.ScriptComponents.Methods(component, method))
+        {
+            if (found.GetParameters().Length == 0)
+                return true;
+        }
+        return false;
+    }
+
     private static void Controller(PackageNodeScope s)
     {
         string state = s.Add("ControllerState");
         string info = s.Add("ControllerInfo");
+        s.In("User", state, "user");
+        s.In("User", info, "user");
         if (s.Feeder("Node") is { Class: "ValueInput" } side && side.Value("Value") is string chirality)
         {
             s.Set(state, "right", chirality == "Right");
@@ -368,27 +385,21 @@ internal static partial class PackageNodeTable
                 ("Strength", "trigger", "float"), ("Axis", "stick", "float2"),
             },
         };
-        string? mine = null;
-        foreach (var (theirs, ours, type) in outputs)
+        foreach (var (theirs, ours, _) in outputs)
         {
             if (s.IsRead(theirs))
-                s.Out(theirs, OnlyTheirs(s, "User", state, ours, type, null, ref mine), "result");
+                s.Out(theirs, state, ours);
         }
-        foreach (var (theirs, ours, type, fallback) in new[]
-                 {
-                     ("IsActive", "present", "bool", (object?)null), ("Type", "profile", "string", null), ("BatteryLevel", "battery", "float", -1d),
-                 })
+        foreach (var (theirs, ours) in new[] { ("IsActive", "present"), ("Type", "profile"), ("BatteryLevel", "battery") })
         {
             if (s.IsRead(theirs))
-                s.Out(theirs, OnlyTheirs(s, "User", info, ours, type, fallback, ref mine), "result");
+                s.Out(theirs, info, ours);
         }
         s.OutConstant("IsBatteryCharging", false);
         foreach (var unread in new[] { "GripTouch", "TouchpadForce", "ThumbRestTouch", "TriggerHair" })
             s.OutConstant(unread, null);
     }
 
-    // A device read of this machine, given only where the user asked is this machine's own; elsewhere the
-    // fallback. Answers the node whose result is the gated value.
     private static string OnlyTheirs(PackageNodeScope s, string userInput, string node, string port, string type, object? fallback,
         ref string? mine)
     {

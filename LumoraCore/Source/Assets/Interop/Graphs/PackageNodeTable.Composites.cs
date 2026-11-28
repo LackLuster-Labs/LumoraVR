@@ -5,9 +5,6 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Assets.Interop;
 
-// Package nodes that are one node of ours plus a little around it: a not after a null test, the frame's time
-// where the package node reads it unasked, a clamp where it clamps, a guard where ours would stop the call.
-// -xlinka
 internal static partial class PackageNodeTable
 {
     private static void Composites()
@@ -22,7 +19,7 @@ internal static partial class PackageNodeTable
             s.Out("", there, "result");
         });
 
-        // The frame's time, which the package node reads for itself.
+        // package node reads frame time implicitly
         Same(s =>
         {
             bool divide = s.Node.Class == "DivDeltaTime";
@@ -42,7 +39,7 @@ internal static partial class PackageNodeTable
             s.Out("", divide, "result");
         });
 
-        // World time in seconds, tenths or tens, as a float.
+        // world time in seconds, tenths or tens, as a float
         Same(s =>
         {
             string time = s.Add("WorldTime");
@@ -60,7 +57,7 @@ internal static partial class PackageNodeTable
             s.Out("", scaled, "result");
         }, "WorldTimeFloat", "WorldTimeTenthFloat", "WorldTime10Float");
 
-        // The package's lerp holds t between the two ends.
+        // package lerp clamps t between the ends
         On("ValueLerp", s =>
         {
             if (s.Arg(0) is not { } type)
@@ -79,7 +76,7 @@ internal static partial class PackageNodeTable
             s.Out("", lerp, "result");
         });
 
-        // The package's repeat wraps into 0..length both ends included.
+        // package repeat wraps into 0..length, both ends included
         On("ValueRepeat", s =>
         {
             if (s.Arg(0) is not { } type)
@@ -96,7 +93,7 @@ internal static partial class PackageNodeTable
             s.Out("", repeat, "result");
         });
 
-        // The package's remainder by zero is 0, where ours would stop the call.
+        // package mod by zero is 0, ours would stop the call
         On("ValueMod", s =>
         {
             if (s.Arg(0) is not { } type)
@@ -129,7 +126,6 @@ internal static partial class PackageNodeTable
             s.Out("", result, "result");
         });
 
-        // The sum over the count.
         On("AvgMulti_Float", s =>
         {
             int count = s.Node.Refs("Operands").Count;
@@ -153,7 +149,7 @@ internal static partial class PackageNodeTable
             s.Out("", mean, "result");
         });
 
-        // A different entry each time it is read.
+        // a different entry every read
         On("PickRandomValue", s =>
         {
             if (s.Arg(0) is not { } type)
@@ -167,7 +163,7 @@ internal static partial class PackageNodeTable
                 s.OutConstant("", null);
                 return;
             }
-            string pick = s.Add("RandomInt", "int,int");
+            string pick = s.Add("RandomFloat", "int,int");
             s.Set(pick, "min", 0d);
             s.Set(pick, "max", (double)count);
             string select = s.Add("Select", type);
@@ -179,15 +175,18 @@ internal static partial class PackageNodeTable
             s.Out("", select, "result");
         });
 
-        // A loop's start runs ahead of it.
+        // the loop's start runs ahead of it
         Same(s =>
         {
             string loop = s.Add("For");
             s.In("Count", loop, "count");
             s.In("Reverse", loop, "reverse");
+            // the package's waiting loop is ours with its turns waiting, the plain one runs them back to back
+            if (s.Node.Class == "AsyncFor")
+                s.Set(loop, "waits", true);
             if (s.IsRead("Iteration"))
             {
-                // Kept, so a turn that waits still reads its own number afterwards.
+                // stored, so an iteration that waits still reads its own index afterwards
                 string turn = s.Add("StoredValue", "int");
                 string keep = s.Add("WriteValue", "int");
                 s.Set(keep, "var", turn);
@@ -208,11 +207,8 @@ internal static partial class PackageNodeTable
             s.Op("", first);
             s.Exit("LoopStart", first, "out0");
             s.Flow(first, "out1", loop);
-            if (s.Node.Class == "AsyncFor")
-                s.Problem("its turns waited on each other; here they run back to back");
         }, "For", "AsyncFor");
 
-        // A trigger collider is heard entering and leaving; a solid one colliding.
         Same(s =>
         {
             var collider = s.WorldOf("Collider") as Component;

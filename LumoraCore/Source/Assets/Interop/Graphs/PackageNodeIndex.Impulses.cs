@@ -8,30 +8,16 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Assets.Interop;
 
-// Where a send goes: under one slot of the package, everywhere, nowhere (the package stops the flow), or under a
-// slot worked out as it runs.
 internal enum ImpulseReach { Under, Everywhere, Nowhere, Unknown }
 
-// What a node sends to: a tag written out, none (blank or never set, which reaches nobody), or one worked out as
-// it runs.
 internal enum ImpulseTag { Named, Blank, Worked }
 
-// What a send passes over: nothing, receivers that are switched off, or that decided as it runs.
 internal enum ImpulseSkip { None, Off, Worked }
 
-// Who hears a send. The package walks the sender's target slot and everything under it depth first, each slot's
-// own receivers before its children's, children in child order: by order offset, then as stored. It runs every
-// receiver of the sender's exact kind and type listening for exactly its tag, each to its end before the next.
-// Node cards are never searched. A sender set to skip what is switched off passes over receivers on a slot that
-// is off and receivers that are disabled.
-//
-// The target is worked out from what feeds it: a slot named outright, through sources, relays and globals, a
-// global a drive in the graph aims, or the slot a named variable holds as the package stored it. A button with
-// no target, and the world root, reach everything; a node whose target is nothing reaches nobody and stops. A
-// target worked out as it runs reaches everything, and the sender says so. -xlinka
+// dispatch depth first with siblings ordered by OrderOffset then stored order
+// finish each matching receiver before the next and stop null node targets while absent button targets broadcast - xlinka
 internal sealed partial class PackageNodeIndex
 {
-    // Each node's place in the order the package stored them, for receivers on one slot.
     private readonly Dictionary<PackageNode, int> _stored = new();
     private readonly Dictionary<PackageNode, (ImpulseReach Reach, string? Slot)> _targets = new();
     private readonly Dictionary<(PackageNode, string), List<PackageNode>> _reached = new();
@@ -43,13 +29,13 @@ internal sealed partial class PackageNodeIndex
 
     public static bool IsImpulseSender(PackageNode node)
         => node.Class is "DynamicImpulseTrigger" or "DynamicImpulseTriggerWithValue" or "DynamicImpulseTriggerWithObject"
+            or "AsyncDynamicImpulseTrigger" or "AsyncDynamicImpulseTriggerWithValue" or "AsyncDynamicImpulseTriggerWithObject"
             || PackageNodeTable.IsButtonSender(node);
 
-    // Whether any send reaches a receiver. One nobody reaches never runs, and what reads its value reads nothing.
     public bool IsHeard(PackageNode receiver) => _heard.Contains(receiver);
 
-    // Every receiver any send of a node may run: for a tag worked out as it runs, every receiver under the target
-    // with a tag of its own, one of which it picks as it runs.
+    // every receiver any send of a node may run. for a run-time tag, every tagged receiver under the target, one gets
+    // picked at run time
     private List<PackageNode> Reached(PackageNode node)
     {
         var all = new List<PackageNode>();
@@ -82,7 +68,7 @@ internal sealed partial class PackageNodeIndex
         return (ImpulseTag.Worked, null);
     }
 
-    // A button keeps it as a setting, on by default for the plain one; a node reads it, off when unwired.
+    // buttons keep it as a setting, on by default for the plain one. nodes read it, off when unwired
     public ImpulseSkip SkipOf(PackageNode sender)
     {
         if (PackageNodeTable.IsButtonSender(sender))
@@ -116,8 +102,7 @@ internal sealed partial class PackageNodeIndex
         return target;
     }
 
-    // The receivers one send reaches, in the order the package runs them. A null tag takes every receiver with a
-    // tag of its own. A receiver that stays off is left out for a sender that skips what is switched off.
+    // null tag takes every tagged receiver. an off receiver is left out for a sender that skips switched-off ones
     public IReadOnlyList<PackageNode> ImpulseReceivers(PackageNode sender, string? tag)
     {
         var key = (sender, tag ?? "\u0000");
@@ -144,8 +129,8 @@ internal sealed partial class PackageNodeIndex
         return found;
     }
 
-    // The nearest slot that came across at or above one of the package's, and whether a slot on the way that did
-    // not come across was kept off: nothing here can turn that one on.
+    // nearest imported slot at or above a package slot
+    // offForGood = a non-imported slot on the way was off and nothing here can turn it on
     public Slot? LiveSlot(string slotId, out bool offForGood)
     {
         offForGood = false;
@@ -162,8 +147,8 @@ internal sealed partial class PackageNodeIndex
         return null;
     }
 
-    // The receiver class a sender reaches and its type. A button's value of a value type goes to receivers of
-    // values; its text or address, like any reference, to receivers of objects.
+    // receiver class and type a sender reaches. a buttons value-type value goes to value receivers, text or url
+    // to object receivers like any ref
     private static (string Class, string? Arg)? ReceiverKind(PackageNode sender)
     {
         string? arg = sender.Args.Count > 0 ? sender.Args[0] : null;
@@ -172,6 +157,9 @@ internal sealed partial class PackageNodeIndex
             "DynamicImpulseTrigger" or "ButtonDynamicImpulseTrigger" => ("DynamicImpulseReceiver", null),
             "DynamicImpulseTriggerWithValue" when arg != null => ("DynamicImpulseReceiverWithValue", arg),
             "DynamicImpulseTriggerWithObject" or "ButtonDynamicImpulseTriggerWithReference" when arg != null => ("DynamicImpulseReceiverWithObject", arg),
+            "AsyncDynamicImpulseTrigger" => ("AsyncDynamicImpulseReceiver", null),
+            "AsyncDynamicImpulseTriggerWithValue" when arg != null => ("AsyncDynamicImpulseReceiverWithValue", arg),
+            "AsyncDynamicImpulseTriggerWithObject" when arg != null => ("AsyncDynamicImpulseReceiverWithObject", arg),
             "ButtonDynamicImpulseTriggerWithValue" when arg != null
                 => (arg is "string" or "Uri" ? "DynamicImpulseReceiverWithObject" : "DynamicImpulseReceiverWithValue", arg),
             _ => null,
@@ -180,7 +168,7 @@ internal sealed partial class PackageNodeIndex
 
     private (ImpulseReach, string?) FindTarget(PackageNode sender)
     {
-        // A button's target the package had lost is no target at all.
+        // a button target the package already lost counts as no target
         if (PackageNodeTable.IsButtonSender(sender))
             return sender.Ref("Target") is { } named && Holds(named) ? (ImpulseReach.Under, named) : (ImpulseReach.Everywhere, null);
         string? id = sender.Ref("TargetHierarchy");
@@ -219,14 +207,13 @@ internal sealed partial class PackageNodeIndex
         return (ImpulseReach.Unknown, null);
     }
 
-    // The reference drive in the graph aiming a global reference node, if one does.
+    // ref drive in the graph aiming a global reference node, if any
     private PackageNode? DriveOf(PackageNode global)
         => global.Data.TryGetNode("Reference") is DataTreeDictionary member
             && (member.TryGetNode("ID") as DataTreeValue)?.Value is string memberId
             && DriverOf(memberId)?.Ref("Node") is { } driveId && Nodes.TryGetValue(driveId, out var drive) ? drive : null;
 
-    // The slot a named variable holds, read where the package reads it: the nearest space up from the reader that
-    // takes the name, and the variable of that name bound to that space.
+    // resolve the nearest parent variable space accepting this name before looking up the variable - xlinka
     private (ImpulseReach, string?) FromVariable(PackageNode reader)
     {
         if (ConstantText(reader.Ref("VariableName")) is not { } path || LiveSlot(reader.SlotId, out _) is not { } from)
@@ -280,7 +267,7 @@ internal sealed partial class PackageNodeIndex
         return _slotIds;
     }
 
-    // Whether a walk from the ancestor (the whole package when null) comes to the slot, no node card on the way.
+    // true if a walk from ancestor, whole package when null, reaches the slot without passing a node card
     private bool Searched(string slotId, string? ancestor)
     {
         string? at = slotId;
@@ -295,7 +282,7 @@ internal sealed partial class PackageNodeIndex
         return ancestor == null;
     }
 
-    // Disabled, or on a slot kept off that did not come across.
+    // disabled, or on a non-imported slot that was off
     private bool OffForGood(PackageNode receiver)
     {
         if (receiver.Value("Enabled") is false)
@@ -312,7 +299,6 @@ internal sealed partial class PackageNodeIndex
         return off;
     }
 
-    // Every receiver in the order a walk of the whole package meets them.
     private List<PackageNode> Receivers()
     {
         if (_receivers != null)
@@ -321,7 +307,8 @@ internal sealed partial class PackageNodeIndex
         _receivers = new List<PackageNode>();
         foreach (var node in Nodes.Values)
         {
-            if (node.Class is "DynamicImpulseReceiver" or "DynamicImpulseReceiverWithValue" or "DynamicImpulseReceiverWithObject")
+            if (node.Class is "DynamicImpulseReceiver" or "DynamicImpulseReceiverWithValue" or "DynamicImpulseReceiverWithObject"
+                or "AsyncDynamicImpulseReceiver" or "AsyncDynamicImpulseReceiverWithValue" or "AsyncDynamicImpulseReceiverWithObject")
                 _receivers.Add(node);
         }
         int Rank(PackageNode node) => ranks.TryGetValue(node.SlotId, out var rank) ? rank : int.MaxValue;
@@ -333,7 +320,7 @@ internal sealed partial class PackageNodeIndex
         return _receivers;
     }
 
-    // Every slot's place in a depth-first walk of the package in child order.
+    // each slot's rank in a depth-first walk of the package, child order
     private Dictionary<string, int> SlotRanks()
     {
         if (_slotRanks != null)
