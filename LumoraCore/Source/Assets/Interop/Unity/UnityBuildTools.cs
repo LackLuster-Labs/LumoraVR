@@ -7,12 +7,7 @@ using System.Runtime.CompilerServices;
 
 namespace Lumora.Core.Assets.Interop.Unity;
 
-// What the package's build-time tools would have done to the avatar at upload, gathered as its setup is read,
-// so the import can do it instead: VRCFury's merged controllers, upload-time actions, shape links, first person
-// keeps and constraint moves, and Modular Avatar's whole kit. Kept beside the candidate rather than on it.
-//
-// Modular Avatar ships no scripts in a package, only its components' saved fields, so each is told by its
-// script's id, which the tool never changes, and failing that by the fields only it saves. -xlinka
+// identify build-tool components by script id or unique fields when scripts are absent - xlinka
 public static class UnityBuildTools
 {
     public enum Ma
@@ -32,9 +27,7 @@ public static class UnityBuildTools
         public readonly List<UnityComponentRef> Icons = new();
         public readonly List<UnityComponentRef> GlobalColliders = new();
         public readonly List<(Ma Kind, UnityComponentRef Part)> ModularAvatar = new();
-        // Modular Avatar's menu items with their paths, worked out with the menu plan.
         public readonly List<UnityModularAvatarPlan.Item> Items = new();
-        // Icon images the toggles and set-icons name, by GUID, as the menu plan keeps them.
         public readonly Dictionary<string, (string File, string Extension)> IconFiles = new(StringComparer.OrdinalIgnoreCase);
         public bool Any => FullControllers.Count + UploadActions.Count + Deletions.Count + ShapeLinks.Count + FirstPerson.Count
             + Retargets.Count + Icons.Count + GlobalColliders.Count + ModularAvatar.Count > 0;
@@ -44,13 +37,12 @@ public static class UnityBuildTools
 
     public static Parts Of(UnityImportCandidate candidate) => Table.GetValue(candidate, _ => new Parts());
 
-    // Build-time tidying that changes nothing anyone sees here.
     private static readonly HashSet<string> Pointless = new(StringComparer.Ordinal)
     {
         "UnlimitedParameters", "AnchorOverrideFix", "AnchorOverrideFix2", "BoundingBoxFix", "BoundingBoxFix2", "TPSComponent",
     };
 
-    // A VRCFury feature the menu and switch code does not take.
+    // collects features the menu and switch code doesn't handle
     internal static bool Collect(UnityImportCandidate candidate, UnityComponentRef part)
     {
         if (Pointless.Contains(part.Feature))
@@ -89,7 +81,7 @@ public static class UnityBuildTools
 
     private const string GlobalColliderScript = "8028d33728ef49f5b9d44b564480aeff";
 
-    // A Modular Avatar component, or VRCFury's global collider (a script of its own, not a feature block).
+    // a Modular Avatar component, or the global collider which is its own script not a feature block
     internal static bool Collect(UnityImportCandidate candidate, UnityDocument d, UnityNodeRef node)
     {
         if (d.ClassId != 114)
@@ -108,8 +100,8 @@ public static class UnityBuildTools
         Ma? kind = Scripts.TryGetValue(script, out var known) ? known : ByFields(d);
         if (kind == null)
             return false;
-        // A switched-off Modular Avatar component does nothing at upload, except the reactive ones, which
-        // are only ever off to be switched on.
+        // a disabled Modular Avatar component does nothing at upload, except the reactive ones, which are only off so
+        // they can be switched on
         if (!enabled && kind is not (Ma.ObjectToggle or Ma.ShapeChanger))
             return true;
         part.Feature = kind.Value.ToString();
@@ -117,7 +109,7 @@ public static class UnityBuildTools
         return true;
     }
 
-    // Copies that left their scripts' ids behind: each component by the fields only it saves.
+    // copies lost script ids, so match each component by fields only it saves
     private static Ma? ByFields(UnityDocument d)
     {
         if (d["mergeTarget"] != null && d["prefix"] != null && d["suffix"] != null) return Ma.MergeArmature;

@@ -8,14 +8,7 @@ using System.Text.RegularExpressions;
 
 namespace Lumora.Core.Assets.Interop;
 
-// Text from a package names colours in its inline tags by a palette family and hue, which our text parser
-// does not know. Every string the import reads passes through here and those names become the hex
-// they stand for, so a rules board, a format string or a value a script writes all colour as authored.
-// Hex, plain names and anything else are left as they are.
-//
-// A size tag given as a bare number or in em is, in the package, a tenth of that number in the text's own
-// size units (a world text's units are a tenth of its size too); ours reads a bare number as the size
-// itself. The number is divided by ten here. Percentages mean the same on both sides. -xlinka
+// package size tag, bare or em, is a tenth of that number in text units ffs, ours reads it as the size so divide by 10 -xlinka
 internal static class PackageTextMarkup
 {
     private static readonly Dictionary<string, string> Palette = new(StringComparer.OrdinalIgnoreCase)

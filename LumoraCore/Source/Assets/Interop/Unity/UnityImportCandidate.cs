@@ -9,23 +9,12 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Assets.Interop.Unity;
 
-// One thing in a package that can be brought in: an avatar as a scene or prefab set it up, a prefab of
-// parts, or a model file on its own, with the materials, switched-off parts and avatar settings it carries.
-//
-// Real avatars live in scenes. A scene places a model and changes it by hashed object id, hangs outfits and
-// script prefabs off it (each of those placements with changes of its own), and adds its own objects and
-// scripts; all of that is read through UnityPrefabGraph. An unpacked prefab writes the whole hierarchy out
-// instead, renderers and all, and names its game objects after the model's nodes ("Hierarchy"). -xlinka
-// A transform the project referred to, in terms that survive into our import: an object inside a placed
-// model file (its hashed id, and which placement), a path below the model's root for an unpacked hierarchy,
-// the avatar's own root when that is not a model, or an object the project added under one of those, with
-// its own local pose in the project's (left-handed) space.
 public sealed class UnityNodeRef
 {
     public long ModelId;
-    // The same node under the other id a nested placement can give it (the top bit is lost on the way in).
+    // same node under the other id a nested placement can give it, top bit lost on the way in, cheers
     public long ModelIdAlt;
-    // The placed model the node is inside; null for the candidate's main model.
+    // null for the candidate's main model
     public UnityModelPart? Part;
     public bool IsImportRoot;
     public string? Path;
@@ -37,24 +26,22 @@ public sealed class UnityNodeRef
     public bool Active = true;
 }
 
-// A script component the importer knows how to carry: what it is, where it sits, and its saved fields.
 public sealed class UnityComponentRef
 {
-    public enum Kind { PhysBone, PhysBoneCollider, DynamicBone, DynamicBoneCollider, ArmatureLink, Toggle, Gestures, Constraint, Contact }
+    public enum Kind { PhysBone, PhysBoneCollider, DynamicBone, DynamicBoneCollider, ArmatureLink, Toggle, Gestures, Constraint, Contact, Station, Rig }
 
     public Kind Type;
     public long FileId;
     public UnityNodeRef Node = null!;
     public UnityDocument Doc = null!;
-    // VRCFury features keep their settings in a reference block, not on the document itself.
+    // feature settings live in a reference block, not on the document
     public UnityNode? Data;
-    // The VRCFury feature's name, or for a constraint which kind it is.
+    // feature name, or the constraint kind for a constraint
     public string Feature = "";
-    // Switched off in the project; built switched off, for a menu or clip to switch on.
+    // disabled in the project, built disabled for a menu or clip to turn on
     public bool Enabled = true;
 }
 
-// A mesh drawn by an object the project made rather than by a model file: a built-in shape or a mesh asset.
 public sealed class UnityMeshRef
 {
     public UnityNodeRef Node = null!;
@@ -62,15 +49,24 @@ public sealed class UnityMeshRef
     public long MeshFileId;
     public readonly List<string?> Materials = new();
     public bool Enabled = true;
+    // skinned only, bones by the meshs bone index, null for one the project lost, saved shape weights by channel, 0..100
+    public List<UnityNodeRef?>? Bones;
+    public List<float>? ShapeWeights;
+    // filled when the mesh is baked = skeleton bone names, channel names by index, surface count
+    public List<string>? BoneNames;
+    public List<string>? ShapeNames;
+    public int Surfaces = 1;
+    // first bone's bind pose scale, to line the mesh up with a skeleton in another unit
+    public float BindScale = 1f;
+
+    public bool Skinned => Bones != null;
 }
 
 public sealed class UnityImportCandidate
 {
     public enum Shape { Instance, Hierarchy }
 
-    // Where the list puts it: the scenes a creator ships to upload from, the older and work-in-progress
-    // scenes kept alongside, prefabs, and the bare model files.
-    public enum Listing { Scene, OlderScene, Prefab, ModelFile }
+    public enum Listing { World, Scene, OlderScene, Prefab, ModelFile }
 
     public string Name = "";
     public string SourcePath = "";
@@ -78,40 +74,51 @@ public sealed class UnityImportCandidate
     public Listing Section;
     public UnityPackageAsset Model = null!;
     public bool IsAvatar;
+    // active in the scene, the one the project shows, so it sorts first
+    public bool StartsOn = true;
+    // whole scene, imported by the world importer, not as one model
+    public bool IsWorld;
+    public UnityPackageAsset? WorldFile;
+    public int WorldWeight;
+    public int WorldObjects;
+    // has somewhere to stand like a spawn point or terrain. anything else gets one of our floors
+    public bool WorldHasGround;
     public float3? ViewPosition;
-    // The descriptor object's own scale. Its viewpoint is measured with it applied; the import leaves it off.
+    // descriptor object scale. the viewpoint is measured with it applied, the import leaves it off
     public float ViewRootScale = 1f;
     public int Renderers;
-    // The avatar root's own scale in the project; the import puts it on the model once everything is built.
+    // avatar root scale in the project, applied to the model once everything is built
     public float3 RootScale = float3.One;
-    // The avatar's root is an object of the project's own with the model below it, not the model itself.
+    // avatar root is a project object with the model under it, not the model itself
     public bool AuthoredRoot;
-    // The main model's own name in the project.
     public string ModelName = "";
+    // no model file, every object, bone and mesh is the projects own and Model is the file listing them
+    public bool OwnObjects;
+    // humanoid table from the animator's avatar asset, when there are no model settings to hold one
+    public UnityModelMeta? AvatarTable;
 
-    // Instance: renderer id inside the model -> material slot -> material GUID.
+    // Instance = renderer id inside the model -> material slot -> material GUID
     public readonly Dictionary<long, SortedDictionary<int, string>> MaterialsById = new();
-    // Hierarchy: renderer game object name -> material GUIDs by slot.
+    // Hierarchy = renderer game object name -> material GUIDs by slot
     public readonly Dictionary<string, List<string?>> MaterialsByName = new(StringComparer.Ordinal);
-    // Instance: game object or renderer id -> switched on.
+    // Instance = game object or renderer id -> switched on
     public readonly Dictionary<long, bool> ActiveById = new();
     public readonly Dictionary<long, bool> EnabledById = new();
-    // Instance: transform id -> the pose fields the placement changed ("m_LocalScale.x" -> 1).
+    // Instance = transform id -> the pose fields the placement changed, "m_LocalScale.x" -> 1
     public readonly Dictionary<long, Dictionary<string, float>> TransformOverrides = new();
-    // Instance: game object id -> the name the placement gave it; renderer id -> shape index -> weight 0..100.
+    // Instance = game object id -> the name the placement gave it, renderer id -> shape index -> weight 0..100
     public readonly Dictionary<long, string> NamesById = new();
     public readonly Dictionary<long, SortedDictionary<int, float>> ShapeWeights = new();
-    // Hierarchy: game object name -> switched on; renderer's game object name -> shape index -> weight 0..100.
+    // Hierarchy = game object name -> switched on, renderers game object name -> shape index -> weight 0..100
     public readonly Dictionary<string, bool> ActiveByName = new(StringComparer.Ordinal);
     public readonly Dictionary<string, SortedDictionary<int, float>> ShapeWeightsByName = new(StringComparer.Ordinal);
-    // The other model files placed inside it (outfits, eyes, props), each with its own overrides.
+    // other model files placed inside it like outfits, eyes, props, each with its own overrides
     public readonly List<UnityModelPart> Parts = new();
-    // Objects the project added, made whether or not anything points at them, parents first.
+    // made even when unreferenced, parents first
     public readonly List<UnityNodeRef> AddedObjects = new();
-    // Meshes on objects the project made: built-in shapes and mesh assets.
     public readonly List<UnityMeshRef> Meshes = new();
 
-    // Avatar parts: the descriptor's viseme mesh and shape names, and every bone chain and collider.
+    // avatar parts, descriptor viseme mesh and shape names, every bone chain and collider
     public UnityDocument? Descriptor;
     public UnityNodeRef? VisemeMesh;
     public readonly List<string> VisemeShapes = new();
@@ -121,24 +128,26 @@ public sealed class UnityImportCandidate
     public readonly List<UnityComponentRef> Toggles = new();
     public readonly List<UnityComponentRef> Gestures = new();
     public readonly List<UnityComponentRef> Constraints = new();
-    // Contact receivers: a zone that sets a parameter while something touches it.
+    // chain solvers, joint limits and solve orders of a creature rig, Feature is the kind
+    public readonly List<UnityComponentRef> RigParts = new();
+    // contact receivers, zones that set a parameter while touched
     public readonly List<UnityComponentRef> Contacts = new();
-    // Prefab-only objects still matter to animation paths, even when they have no mesh or script.
+    // seats on the avatar for other users to sit in
+    public readonly List<UnityComponentRef> Stations = new();
     public readonly Dictionary<string, UnityNodeRef> NodesByPath = new(StringComparer.Ordinal);
-    // Materials the toggles and gestures swap in, so they are converted along with the rest.
     public readonly HashSet<string> SwappedMaterials = new(StringComparer.OrdinalIgnoreCase);
-    // VRCFury features with nothing to become here, by feature name.
+    // features with no equivalent here, by feature name
     public readonly SortedDictionary<string, int> LeftBehind = new(StringComparer.Ordinal);
-    // What reading the setup ran into: placements of files the package does not have, and the like.
+    // setup read warnings, e.g. placements of files the package doesn't have
     public readonly List<string> Notes = new();
-    // Turns a transform reference from the project file into a node, for the fields inside the parts.
+    // transform ref from the project file to a node, for fields inside the parts
     public Func<long, UnityNodeRef?> ResolveTransform = _ => null;
-    // The same for a game object reference.
+    // same for a game object ref
     public Func<long, UnityNodeRef?> ResolveObject = _ => null;
-    // And for a component reference (a renderer): the object it sits on.
+    // and a component ref like a renderer to the object its on
     public Func<long, UnityNodeRef?> ResolveComponent = _ => null;
 
-    // A scene or prefab avatar is found from a light read; its setup is read in full only when it is picked.
+    // scene or prefab avatars are found from a light read, the full setup is only read when picked
     internal UnityPackageAsset? SetupFile;
     internal long SetupRoot;
     private bool _prepared = true;
@@ -147,7 +156,6 @@ public sealed class UnityImportCandidate
 
     public string Label => (IsAvatar ? "Avatar: " : "Model: ") + Name;
 
-    // The scene or prefab it comes from, by file name.
     public string SourceName => System.IO.Path.GetFileNameWithoutExtension(SourcePath);
 
     internal void AwaitPrepare(UnityPackageAsset file, long root)
@@ -157,7 +165,7 @@ public sealed class UnityImportCandidate
         _prepared = false;
     }
 
-    // Reads the whole setup of a scene or prefab avatar, once. Safe to call off the world thread.
+    // reads the full setup once. safe off the world thread
     public void Prepare(UnityPackageArchive archive)
     {
         if (_prepared || SetupFile == null)
@@ -228,18 +236,21 @@ public static class UnityCandidateFinder
                 notes?.Add($"{asset.Path}: could not be read ({ex.Message})");
             }
             if (graph != null)
+            {
                 UnitySceneCandidates.Find(graph, found);
+                UnityWorldCandidates.Find(graph, found);
+            }
 
-            // An unpacked hierarchy draws its own renderers; read the file the old way for those.
             var covered = new HashSet<long>();
             for (int i = before; i < found.Count; i++)
-                covered.Add(found[i].SetupRoot);
+                if (!found[i].IsWorld)
+                    covered.Add(found[i].SetupRoot);
             var docs = cache.Documents(asset);
             if (docs != null)
                 new FileReader(archive, asset, docs, found, notes, covered).Read();
         }
 
-        // Every model file, as itself.
+        // every model file as itself
         foreach (var asset in archive.ByGuid.Values)
         {
             if (asset.File == null || !ModelExtensions.Contains(asset.Extension))
@@ -254,25 +265,35 @@ public static class UnityCandidateFinder
             });
         }
 
+        // the scene whose avatar wears the biggest model is the one the package is for, a bundled tools demo scenes
+        // with their small sample bodies come after it. kept per file so one scenes avatars stay together -xlinka
+        var body = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in found)
+            if (c.IsAvatar && c.Model != null && IsModelFile(c.Model))
+                body[c.SourcePath] = System.Math.Max(body.GetValueOrDefault(c.SourcePath), c.Model.Size);
+
         return found
             .OrderBy(c => c.Section)
+            .ThenByDescending(c => c.WorldWeight)
             .ThenBy(c => UnitySceneCandidates.Rank(c.SourcePath))
             .ThenByDescending(c => UnitySceneCandidates.Version(c.SourcePath))
+            .ThenByDescending(c => body.GetValueOrDefault(c.SourcePath))
             .ThenBy(c => c.SourcePath, StringComparer.OrdinalIgnoreCase)
             .ThenByDescending(c => c.IsAvatar)
+            .ThenByDescending(c => c.StartsOn)
             .ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
 
     // ---- what a project's scripts become ----
 
-    // An avatar descriptor, by what it holds rather than which script it is: a viewpoint.
+    // descriptor detected by what it holds, a viewpoint, not by script id
     internal static bool IsDescriptor(UnityDocument d) => d.ClassId == MonoBehaviourClass && (d["ViewPosition"] != null || d["viewPosition"] != null);
 
     internal static float3? Vector(UnityNode? node)
         => node == null ? null : new float3(node["x"]?.Float() ?? 0f, node["y"]?.Float() ?? 0f, node["z"]?.Float() ?? 0f);
 
-    // The descriptor's lip sync: a viseme mesh and fifteen shape names in the usual order, both dialects.
+    // descriptor lip sync = a viseme mesh and 15 shape names in the usual order, both field spellings
     internal static void ReadVisemes(UnityImportCandidate candidate)
     {
         var descriptor = candidate.Descriptor;
@@ -289,8 +310,7 @@ public static class UnityCandidateFinder
             candidate.VisemeShapes.Add(item.Text ?? "");
     }
 
-    // One document on an object of the candidate's: a bone chain, collider, constraint, contact or VRCFury
-    // feature becomes a part of the candidate; anything else is not ours to carry.
+    // a bone chain, collider, constraint, contact, seat or feature document becomes a candidate part, anything else is dropped
     internal static void Classify(UnityImportCandidate candidate, UnityDocument d, UnityNodeRef node)
     {
         if (d.Stripped)
@@ -314,6 +334,18 @@ public static class UnityCandidateFinder
         if (VrcConstraintKind(d) is { } vrcKind)
         {
             candidate.Constraints.Add(new UnityComponentRef { Type = UnityComponentRef.Kind.Constraint, FileId = d.FileId, Node = node, Doc = d, Feature = vrcKind });
+            return;
+        }
+        if (UnityAvatarBuilder.RigPartKind(d, null) is { } rigKind)
+        {
+            candidate.RigParts.Add(new UnityComponentRef { Type = UnityComponentRef.Kind.Rig, FileId = d.FileId, Node = node, Doc = d, Feature = rigKind,
+                Enabled = (d["m_Enabled"]?.Int(1) ?? 1) != 0 });
+            return;
+        }
+        if (d["stationEnterPlayerLocation"] != null && d["PlayerMobility"] != null)
+        {
+            candidate.Stations.Add(new UnityComponentRef { Type = UnityComponentRef.Kind.Station, FileId = d.FileId, Node = node, Doc = d,
+                Enabled = (d["m_Enabled"]?.Int(1) ?? 1) != 0 });
             return;
         }
         if (d["receiverType"] != null && d["collisionTags"] != null && d["parameter"] != null)
@@ -341,14 +373,13 @@ public static class UnityCandidateFinder
             candidate.Colliders[d.FileId] = part;
     }
 
-    // Unity's own constraint classes, by class id.
     private static readonly Dictionary<int, string> ConstraintClasses = new()
     {
         [1773428102] = "Parent", [1818360608] = "Position", [1818360609] = "Rotation",
         [1818360610] = "Scale", [895512359] = "Aim", [1183024399] = "LookAt",
     };
 
-    // The avatar constraint scripts share one set of fields; each kind adds its own.
+    // avatar constraint scripts share one field set, each kind adds its own
     private static string? VrcConstraintKind(UnityDocument d)
     {
         if (d["GlobalWeight"] == null || d["Sources"] == null || d["IsActive"] == null)
@@ -366,7 +397,7 @@ public static class UnityCandidateFinder
         return "VrcParent";
     }
 
-    // A VRCFury component: its feature's name and settings, found by the content's reference id.
+    // feature component, name and settings, found by the contents reference id
     private static (string Name, UnityNode Data)? VrcFuryFeature(UnityDocument d)
     {
         var rid = d["content"]?["rid"]?.Text;
@@ -385,7 +416,7 @@ public static class UnityCandidateFinder
         return null;
     }
 
-    // Build-time tidying done by the package's own tools; nothing to carry and nothing lost.
+    // build-time cleanup features, nothing to carry and nothing lost
     private static readonly HashSet<string> BuildOnlyFeatures = new(StringComparer.Ordinal)
     {
         "DirectTreeOptimizer", "BlendshapeOptimizer", "MmdCompatibility", "FixWriteDefaults", "AnimatorLayerControlOptimizer",
@@ -415,7 +446,7 @@ public static class UnityCandidateFinder
                     foreach (var gesture in gestures.Items)
                         NoteMaterials(candidate, d, gesture["state"]);
                 return;
-            // Ours blinks on its own; only a blink that changes something else stays behind.
+            // ours blinks on its own, only a blink that changes something else stays behind
             case "Blinking" when !(data["state"]?["actions"] is UnitySeq { Items.Count: > 0 }):
                 return;
         }
@@ -435,13 +466,13 @@ public static class UnityCandidateFinder
         }
     }
 
-    // A game object tagged to stay in the editor: the build strips it and everything under it.
+    // EditorOnly objects are stripped at build with everything under them
     internal static bool IsEditorOnly(UnityDocument gameObject) => gameObject["m_TagString"]?.Text == "EditorOnly";
 
-    // A mesh filter and renderer on an object the project made: kept to be built where the object lands.
-    internal static void CollectMesh(UnityImportCandidate candidate, IEnumerable<UnityDocument> components, UnityNodeRef node)
+    // plain or skinned mesh on a project-made object, kept to build where the object lands
+    internal static void CollectMesh(UnityImportCandidate candidate, IEnumerable<UnityDocument> components, UnityNodeRef node, UnityPackageArchive archive)
     {
-        UnityDocument? filter = null, renderer = null;
+        UnityDocument? filter = null, renderer = null, skinned = null;
         foreach (var d in components)
         {
             if (d.Stripped)
@@ -450,6 +481,13 @@ public static class UnityCandidateFinder
                 filter = d;
             else if (d.ClassId == MeshRendererClass)
                 renderer = d;
+            else if (d.ClassId == SkinnedMeshRendererClass)
+                skinned = d;
+        }
+        if (skinned != null)
+        {
+            CollectSkinned(candidate, skinned, node, archive);
+            return;
         }
         var mesh = filter?["m_Mesh"]?.Ref ?? default;
         if (renderer == null || mesh.FileId == 0)
@@ -461,6 +499,76 @@ public static class UnityCandidateFinder
         candidate.Meshes.Add(made);
     }
 
+    // skinned renderer over a mesh asset. one over a model file's mesh comes with that model
+    // bones go by the renderer's own list, the asset's bone table only numbers them
+    private static void CollectSkinned(UnityImportCandidate candidate, UnityDocument renderer, UnityNodeRef node, UnityPackageArchive archive)
+    {
+        var mesh = renderer["m_Mesh"]?.Ref ?? default;
+        if (mesh.IsNull)
+            return;
+        var asset = archive.Find(mesh.Guid);
+        if (asset?.File == null)
+        {
+            candidate.Notes.Add($"'{node.Name}' draws a mesh that is not in the package.");
+            return;
+        }
+        if (IsModelFile(asset))
+            return;
+        var made = new UnityMeshRef
+        {
+            Node = node, MeshGuid = mesh.Guid, MeshFileId = mesh.FileId, Enabled = (renderer["m_Enabled"]?.Int(1) ?? 1) != 0,
+            Bones = new List<UnityNodeRef?>(),
+        };
+        if (renderer["m_Materials"] is UnitySeq materials)
+            foreach (var m in materials.Items)
+                made.Materials.Add(m.Ref.Guid);
+        if (renderer["m_Bones"] is UnitySeq bones)
+            foreach (var bone in bones.Items)
+                made.Bones.Add(bone.Ref.FileId != 0 ? candidate.ResolveTransform(bone.Ref.FileId) : null);
+        if (renderer["m_BlendShapeWeights"] is UnitySeq { Items.Count: > 0 } weights)
+        {
+            made.ShapeWeights = new List<float>(weights.Items.Count);
+            foreach (var weight in weights.Items)
+                made.ShapeWeights.Add(weight.Float());
+        }
+        candidate.Meshes.Add(made);
+    }
+
+    // model files take precedence over project mesh assets - xlinka
+    internal static (bool Own, bool Skinned) OwnDrawing(UnitySceneObject root, UnityPackageArchive archive)
+    {
+        bool drawn = false, skinned = false;
+        var stack = new Stack<UnitySceneObject>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var obj = stack.Pop();
+            if (obj.EditorOnly)
+                continue;
+            if (obj.Part != null)
+                return (false, false);
+            foreach (var child in obj.Children)
+                stack.Push(child);
+            bool hasRenderer = obj.Components.Any(c => c.ClassId == MeshRendererClass);
+            foreach (var d in obj.Components)
+            {
+                if (d.Stripped || !(d.ClassId == SkinnedMeshRendererClass || (d.ClassId == MeshFilterClass && hasRenderer)))
+                    continue;
+                var mesh = d["m_Mesh"]?.Ref ?? default;
+                if (mesh.IsNull)
+                    continue;
+                var asset = archive.Find(mesh.Guid);
+                if (asset?.File != null && IsModelFile(asset))
+                    return (false, false);
+                if (asset?.File == null && !UnityAddedMeshes.IsBuiltin(mesh.Guid))
+                    continue;
+                drawn = true;
+                skinned |= d.ClassId == SkinnedMeshRendererClass;
+            }
+        }
+        return (drawn, skinned);
+    }
+
     internal static void MarkAvatar(UnityImportCandidate candidate, UnityDocument descriptor, float rootScale)
     {
         candidate.IsAvatar = true;
@@ -470,10 +578,6 @@ public static class UnityCandidateFinder
         candidate.ViewRootScale = scale > 1e-4f ? scale : 1f;
     }
 
-    // An unpacked prefab: the whole hierarchy written out, renderers on game objects named after the model's
-    // nodes. The model is the file most of the renderers draw from. Every other model file the hierarchy draws
-    // from comes in as a part, rooted at the object its renderers and their root bones all hang under: an
-    // outfit dragged in whole and unpacked keeps its own top object and armature there.
     private sealed class FileReader
     {
         private readonly UnityPackageArchive _archive;
@@ -482,16 +586,16 @@ public static class UnityCandidateFinder
         private readonly List<UnityImportCandidate> _found;
         private readonly List<string>? _notes;
         private readonly Dictionary<long, UnityDocument> _byId = new();
-        // Transform id -> its game object id; game object id -> its transform id.
+        // Transform id -> its game object id, game object id -> its transform id
         private readonly Dictionary<long, long> _transformObject = new();
         private readonly Dictionary<long, long> _objectTransform = new();
-        // Game object id -> descriptor document on it.
+        // Game object id -> descriptor document on it
         private readonly Dictionary<long, UnityDocument> _descriptors = new();
-        // Game object id -> its other components.
+        // Game object id -> its other components
         private readonly Dictionary<long, List<UnityDocument>> _components = new();
-        // One node per transform, so everything that points at the same added object gets the same one.
+        // one node per transform, so every ref to the same added object gets the same node
         private readonly Dictionary<long, UnityNodeRef?> _nodes = new();
-        // The transform each extra model file is rooted at.
+        // transform id -> extra model file rooted there
         private readonly Dictionary<long, UnityModelPart> _partRoots = new();
 
         private readonly HashSet<long> _covered;
@@ -590,7 +694,7 @@ public static class UnityCandidateFinder
             return _byId.TryGetValue(go, out var obj) ? obj["m_Name"]?.Text ?? "" : "";
         }
 
-        // The part a transform sits in, and its path below the part's root ("" for the root itself).
+        // part a transform is in and its path under the part root, "" for the root
         private (UnityModelPart Part, string Path)? InPart(long transform)
         {
             var names = new List<string>();
@@ -608,8 +712,8 @@ public static class UnityCandidateFinder
             return null;
         }
 
-        // A path of names below the hierarchy's root, the way the model file's own nodes are named. Inside a
-        // part it is that model's node, by the id its path below the part's root gives it.
+        // name path under the hierarchy root, matching how the model file names its nodes. inside a part it's that
+        // model's node, by the id its path under the part root gives
         private UnityNodeRef? HierarchyNode(long transformId, long rootTransform)
         {
             if (_nodes.TryGetValue(transformId, out var known))
@@ -666,7 +770,6 @@ public static class UnityCandidateFinder
             return false;
         }
 
-        // The deepest transform every one of these hangs under.
         private long CommonAncestor(List<long> transforms)
         {
             List<long>? common = null;
@@ -698,7 +801,7 @@ public static class UnityCandidateFinder
                     continue;
                 if (_transformObject.TryGetValue(t, out long go) && go != 0)
                 {
-                    // Stripped out of every build, and everything under it with it.
+                    // EditorOnly, stripped from every build with everything under it
                     if (_byId.TryGetValue(go, out var obj) && IsEditorOnly(obj))
                         continue;
                     objects.Add(go);
@@ -743,7 +846,11 @@ public static class UnityCandidateFinder
                 .FirstOrDefault(a => a?.File != null && ModelExtensions.Contains(a.Extension));
             if (model == null)
             {
-                _notes?.Add($"{_file.Path}: '{candidate.Name}' draws meshes that are not in the package.");
+                // meshes the package carries and built-in shapes belong to the scene reader, this is for real
+                // absences
+                // a text label has a renderer and no mesh, that isnt a missing mesh
+                if (modelVotes.Count > 0 && modelVotes.Keys.All(k => _archive.Find(k)?.File == null && !UnityAddedMeshes.IsBuiltin(k)))
+                    _notes?.Add($"{_file.Path}: '{candidate.Name}' draws meshes that are not in the package.");
                 return;
             }
             candidate.Model = model;
@@ -788,8 +895,6 @@ public static class UnityCandidateFinder
             if (leftOut.Count > 0)
                 _notes?.Add($"{_file.Path}: '{candidate.Name}' also draws from {string.Join(", ", leftOut)} where the body's own objects are; that is left out.");
 
-            // Renderers: the main model's by name, a part's by the ids its paths give, and the rest (built-in
-            // shapes, mesh assets) made where they sit once the nodes are known.
             var madeMeshes = new List<long>();
             foreach (var (d, go, mesh) in renderers)
             {
@@ -800,8 +905,8 @@ public static class UnityCandidateFinder
                     foreach (var m in materials.Items)
                         list.Add(m.Ref.Guid);
                 bool enabled = (d["m_Enabled"]?.Int(1) ?? 1) != 0;
-                // Every weight the renderer was saved at, zeros too: they win over the file's own defaults.
-                // Weapons hidden behind "off" shapes at 100 showed in every hand without them.
+                // every saved renderer weight, zeros too, they override the files defaults. without them weapons
+                // hidden behind shapes at 100 show up in every bloody hand
                 SortedDictionary<int, float>? weights = null;
                 if (d.ClassId == SkinnedMeshRendererClass && d["m_BlendShapeWeights"] is UnitySeq saved && saved.Items.Count > 0)
                 {
@@ -811,7 +916,7 @@ public static class UnityCandidateFinder
                 }
                 var file = mesh != null ? _archive.Find(mesh) : null;
                 bool fromModel = file?.File != null && ModelExtensions.Contains(file.Extension);
-                if (!fromModel && d.ClassId == MeshRendererClass)
+                if (!fromModel && (d.ClassId == MeshRendererClass || file?.File != null))
                 {
                     madeMeshes.Add(go);
                     continue;
@@ -842,6 +947,11 @@ public static class UnityCandidateFinder
                     candidate.ActiveByName[name] = false;
             }
 
+            // only unique names may disable model objects or a helper named Head can hide the real head - xlinka
+            var named = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var go in objects)
+                if (_byId.TryGetValue(go, out var each) && each["m_Name"]?.Text is { } eachName)
+                    named[eachName] = named.GetValueOrDefault(eachName) + 1;
             foreach (var go in objects)
             {
                 if (!_byId.TryGetValue(go, out var obj))
@@ -854,7 +964,7 @@ public static class UnityCandidateFinder
                             foreach (bool withRoot in new[] { true, false })
                                 inside.Part.ActiveById[UnityModelMeta.GameObjectId(inside.Path, withRoot)] = false;
                     }
-                    else
+                    else if (named.GetValueOrDefault(obj["m_Name"]?.Text ?? "") <= 1)
                     {
                         candidate.ActiveByName[obj["m_Name"]?.Text ?? ""] = false;
                     }
@@ -887,6 +997,8 @@ public static class UnityCandidateFinder
                 if (!_objectTransform.TryGetValue(go, out long transform) || HierarchyNode(transform, rootTransformId) is not { } node)
                     continue;
                 candidate.NodesByPath.TryAdd(node.Part == null && node.Path != null ? node.Path : PathOf(transform, rootTransformId), node);
+                if (transform != rootTransformId)
+                    KeepPose(candidate, transform, rootTransformId);
             }
             ReadVisemes(candidate);
             foreach (var d in _docs)
@@ -898,9 +1010,29 @@ public static class UnityCandidateFinder
             }
             foreach (var go in madeMeshes)
                 if (ObjectNode(candidate, go) is { } node && _components.TryGetValue(go, out var components))
-                    CollectMesh(candidate, components, node);
+                    CollectMesh(candidate, components, node, _archive);
 
             _found.Add(candidate);
+        }
+
+        // an unpacked tree writes every objects pose and the model node takes it from there, not from the file. a
+        // project can move a whole armature this way with fuck all marking it as an override
+        private void KeepPose(UnityImportCandidate candidate, long transform, long rootTransform)
+        {
+            if (!_byId.TryGetValue(transform, out var doc) || doc.Stripped)
+                return;
+            var pose = LocalPose(doc);
+            var fields = new Dictionary<string, float>(StringComparer.Ordinal)
+            {
+                ["m_LocalPosition.x"] = pose.Position.x, ["m_LocalPosition.y"] = pose.Position.y, ["m_LocalPosition.z"] = pose.Position.z,
+                ["m_LocalRotation.x"] = pose.Rotation.x, ["m_LocalRotation.y"] = pose.Rotation.y,
+                ["m_LocalRotation.z"] = pose.Rotation.z, ["m_LocalRotation.w"] = pose.Rotation.w,
+                ["m_LocalScale.x"] = pose.Scale.x, ["m_LocalScale.y"] = pose.Scale.y, ["m_LocalScale.z"] = pose.Scale.z,
+            };
+            if (InPart(transform) is not { } inside)
+                candidate.TransformOverrides[UnityModelMeta.ObjectId("Transform", PathOf(transform, rootTransform), withRootLevel: true)] = fields;
+            else if (inside.Path.Length > 0)
+                inside.Part.TransformOverrides[UnityModelMeta.ObjectId("Transform", inside.Path, withRootLevel: true)] = fields;
         }
 
         private string PathOf(long transform, long rootTransform)

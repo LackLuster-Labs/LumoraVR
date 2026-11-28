@@ -38,27 +38,23 @@ public sealed class UnityImportResult
     public int Chains, ChainsSkipped, Colliders;
     public int Links, LinksSkipped;
     public int Toggles, Gestures, Constraints, Animations, AnimationControllers, Contacts;
+    // chain solvers and joint limits a creature rig came with
+    public int BodySolvers;
     public int Sliders;
-    // Model files placed inside the avatar besides its own: outfits, eye meshes, props.
+    public int Pads;
+    // extra model files placed inside the avatar, outfits, eye meshes, props
     public int Models;
-    // Meshes made for objects the project added: built-in shapes and mesh assets.
+    // meshes built for project-added objects, built-in shapes and mesh assets
     public int AddedMeshes;
-    // The components built from each Unity object's scripts (its bone chains and colliders), for clips that
-    // switch those scripts on and off.
     internal readonly Dictionary<Slot, List<Component>> Scripts = new();
     public readonly Dictionary<UnityShaderFamily, int> MaterialsByFamily = new();
     public readonly List<string> Notes = new();
     public int MaterialsConverted => MaterialsByFamily.Values.Sum();
 }
 
-// Brings one model out of a Unity package. The package's model file goes through the ordinary model
-// importer, so meshes, skeleton, rig and avatar setup are exactly what a dropped model gets; what this
-// adds is everything the Unity project knew about it: the materials its renderers were given (converted
-// to ours), and which parts the placement switched off. Textures are copied into the local database
-// before any of it touches the world, the same as a model's own textures. -xlinka
 public static class UnityPackageImporter
 {
-    private static readonly HashSet<string> ReadableImages = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly HashSet<string> ReadableImages = new(StringComparer.OrdinalIgnoreCase)
     {
         ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp", ".tif", ".tiff", ".psd", ".gif", ".dds", ".exr", ".hdr",
     };
@@ -86,7 +82,7 @@ public static class UnityPackageImporter
         return report;
     }
 
-    public static async Task<UnityImportResult> ImportAsync(UnityPackageReport report, UnityImportCandidate candidate, Slot target, bool asAvatar)
+    public static async Task<UnityImportResult> ImportAsync(UnityPackageReport report, UnityImportCandidate candidate, Slot target, bool asAvatar, int maxTextureSize = -1)
     {
         var result = new UnityImportResult();
         var archive = report.Archive;
@@ -99,15 +95,15 @@ public static class UnityPackageImporter
             result.FailureReason = $"{model.Path} is not in the package.";
             return result;
         }
-        if (!ModelImporter.IsSupportedFormat(model.File))
+        if (!candidate.OwnObjects && !ModelImporter.IsSupportedFormat(model.File))
         {
             result.FailureReason = $"{Path.GetExtension(model.File)} models cannot be imported.";
             return result;
         }
 
-        var meta = UnityModelMeta.Parse(model.Meta);
+        var meta = candidate.OwnObjects ? candidate.AvatarTable ?? new UnityModelMeta() : UnityModelMeta.Parse(model.Meta);
         var localDB = Engine.Current?.LocalDB;
-        // The menu first: the materials its switches put on have to be converted with the rest.
+        // menu first, materials its switches put on have to be converted with the rest
         UnityVrcPlan? vrc = null;
         if (asAvatar && candidate.Descriptor != null)
         {
@@ -153,7 +149,9 @@ public static class UnityPackageImporter
                 try { body.AssetUri = await StoreAnimator(body.Program).ConfigureAwait(false); }
                 catch (Exception ex) { result.Notes.Add($"{body.Name}: could not store body animation: {ex.Message}"); }
             }
-        var models = new List<(UnityPackageAsset Model, UnityModelMeta Meta)> { (model, meta) };
+        var models = new List<(UnityPackageAsset Model, UnityModelMeta Meta)>();
+        if (!candidate.OwnObjects)
+            models.Add((model, meta));
         foreach (var part in candidate.Parts)
             models.Add((part.Model, part.Meta));
         await UnityAvatarBuilder.StoreAudioAsync(archive, candidate, localDB).ConfigureAwait(false);
@@ -175,23 +173,25 @@ public static class UnityPackageImporter
         {
             IsAvatarImport = asAvatar,
             SetupIK = asAvatar,
-            // A project's scene keeps its own colliders and its own idea of what moves; an avatar is picked up
-            // whole.
-            Grabbable = asAvatar,
-            GenerateColliders = false,
+            // imports are grabbable whole, so something with no collider gets one to grab by. avatars keep the ones
+            // they came with
+            // scenery that should stay put comes in as a world
+            Grabbable = true,
+            GenerateColliders = !asAvatar,
             ImportAnimations = !asAvatar,
             ImportBones = true,
             Rescale = false,
-            // The size the project showed it at: the file's own unit when "Convert Units" was on, times the
-            // model's scale factor.
+            // size as shown in the project, the files unit when "Convert Units" was on, times the models scale factor
             UseFileUnits = meta.UseFileScale,
             Scale = meta.GlobalScale,
-            // Not centred on its meshes: an avatar's root is its floor and the middle of its body, and what the
-            // project hung off the model (colliders, contacts, a floor plane) is placed against that root. Mesh
-            // hanging below the feet in the bind pose had lifted the whole model, floor plane and all, by as much.
+            // not centred on its meshes, an avatars root is its floor and body centre, and what the project hung off
+            // the model like colliders, contacts or a floor plane is placed against that root
+            // centring would lift the whole bloody model, floor plane and all, by any mesh hanging below the feet in
+            // the bind pose
             Center = false,
             HumanBones = asAvatar && meta.HumanBones.Count > 0 ? meta.HumanoidMap() : null,
             MaterialOverride = matcher.Resolve,
+            BeforeRig = done => UnityAvatarBuilder.PoseNodes(candidate, done.RootSlot!, done.NodeRoot, meta),
             AfterBuild = done =>
             {
                 result.Root = done.RootSlot;
@@ -203,7 +203,9 @@ public static class UnityPackageImporter
         try
         {
             var handler = ImportHandlers.Model;
-            if (handler != null)
+            if (candidate.OwnObjects)
+                await OnWorld(target.World, () => result.Root = OwnRoot(candidate, target)).ConfigureAwait(false);
+            else if (handler != null)
                 await handler.ImportAsync(target, model.File, new ModelImportRequest { Settings = settings }).ConfigureAwait(false);
             else
             {
@@ -212,7 +214,10 @@ public static class UnityPackageImporter
                     result.FailureReason = imported.ErrorMessage;
             }
             if (result.Root is { IsDestroyed: false } root && result.FailureReason == null)
+            {
                 await AssembleAsync(candidate, root, nodeRoot, meta, plan, built, matcher, result, asAvatar, vrc, ClipFor, localDB, animatorUri, addedMeshes).ConfigureAwait(false);
+                await TextureSourceResizer.ResizeImportedAsync(root, maxTextureSize, result.Notes.Add).ConfigureAwait(false);
+            }
         }
         catch (Exception ex)
         {
@@ -228,9 +233,19 @@ public static class UnityPackageImporter
         return result;
     }
 
-    // The body is in: every other model placed in the avatar comes in where its placement hangs, the
-    // objects the project added are made, and then the avatar's own setup goes on over all of it. The
-    // avatar's root scale goes on last, so every length worked out above is in the model's own units.
+    // no model file makes the root, so this is the slot everything hangs from, grabbable whole like any import
+    private static Slot OwnRoot(UnityImportCandidate candidate, Slot target)
+    {
+        var grab = target.GetComponent<Grabbable>() ?? target.AttachComponent<Grabbable>();
+        grab.Scalable.Value = true;
+        if (target.GetComponent<ObjectRoot>() == null)
+            target.AttachComponent<ObjectRoot>();
+        return target.AddSlot(string.IsNullOrEmpty(candidate.Name) ? "Object" : candidate.Name);
+    }
+
+    // after the body, other placed models go in at their placements, project-added objects get created, then the
+    // avatar setup goes on over all of it
+    // root scale goes on last so every length worked out above is in the models own units
     private static async Task AssembleAsync(UnityImportCandidate candidate, Slot root, Slot? nodeRoot, UnityModelMeta meta, MaterialPlan plan,
         Dictionary<string, MaterialProvider> built, SurfaceMatcher matcher, UnityImportResult result, bool asAvatar, UnityVrcPlan? vrc,
         Func<string, UnityAnimationClip?> clipFor, LocalDB? localDB, Uri? animatorUri, Dictionary<UnityMeshRef, Uri> addedMeshes)
@@ -287,7 +302,13 @@ public static class UnityPackageImporter
         List<(SkinnedMeshRenderer Renderer, List<(string Name, string Shape, float Weight)> Shapes)>? weights = null;
         await OnWorld(world, () =>
         {
-            result.AddedMeshes = UnityAddedMeshes.Build(candidate, assembly, addedMeshes, guid => matcher.Material(root, guid));
+            // no model file so the objects are everything, create them all first in file order for the rig to read
+            if (candidate.OwnObjects)
+                foreach (var node in candidate.AddedObjects)
+                    assembly.Nodes.Resolve(node);
+            var skeleton = UnityAddedMeshes.BuildSkeleton(candidate, assembly, root, asAvatar, meta);
+            result.AddedMeshes = UnityAddedMeshes.Build(candidate, assembly, addedMeshes, guid => matcher.Material(root, guid), skeleton,
+                candidate.OwnObjects ? result : null, candidate.OwnObjects && !asAvatar);
             UnityAvatarBuilder.Complete(assembly);
             UnityAvatarBuilder.Apply(candidate, root, nodeRoot, meta, result, asAvatar,
                 guid => matcher.Material(root, guid), vrc, clipFor, localDB, animatorUri, assembly);
@@ -296,9 +317,10 @@ public static class UnityPackageImporter
             if (size.x > 1e-4f && size.y > 1e-4f && size.z > 1e-4f && float3.Distance(size, float3.One) > 1e-4f)
                 root.LocalScale.Value *= size;
             weights = UnityAvatarBuilder.ShapeWeights(assembly);
+            weights.AddRange(UnityAddedMeshes.ShapeWeights(candidate, assembly));
         }).ConfigureAwait(false);
 
-        // Shape weights wait for their meshes: a shape has no index until its mesh has loaded.
+        // a shape has no index until its mesh has loaded
         if (weights is { Count: > 0 } pending)
         {
             root.StartTask(async () =>
@@ -333,18 +355,18 @@ public static class UnityPackageImporter
         return done.Task;
     }
 
-    // Everything a surface might ask for, parsed and with its textures already in the local database.
-    private sealed class MaterialPlan
+    internal sealed class MaterialPlan
     {
         public readonly Dictionary<string, (UnityMaterialData Data, UnityShaderFamily Family, string? Shader)> Materials = new(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, string> GuidByName = new(StringComparer.Ordinal);
         public readonly Dictionary<string, UnityTextureRef> Textures = new(StringComparer.OrdinalIgnoreCase);
-        // Cube textures, each redrawn as a panorama our cubemaps read.
+        // cube textures, each redrawn as a panorama for our cubemaps
         public readonly Dictionary<string, Uri> Cubemaps = new(StringComparer.OrdinalIgnoreCase);
     }
 
-    private static async Task<MaterialPlan> PlanMaterialsAsync(UnityPackageArchive archive, UnityImportCandidate candidate,
-        List<(UnityPackageAsset Model, UnityModelMeta Meta)> models, LocalDB? localDB, UnityImportResult result)
+    internal static async Task<MaterialPlan> PlanMaterialsAsync(UnityPackageArchive archive, UnityImportCandidate candidate,
+        List<(UnityPackageAsset Model, UnityModelMeta Meta)> models, LocalDB? localDB, UnityImportResult result,
+        IEnumerable<(string Guid, bool Normal)>? extraTextures = null, bool world = false)
     {
         var plan = new MaterialPlan();
         var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -352,8 +374,6 @@ public static class UnityPackageImporter
         foreach (var (_, meta) in models)
             wanted.UnionWith(meta.MaterialRemap.Values);
 
-        // The project's own copies of the model's materials, for a surface nothing else names: Unity's
-        // older import wrote them as "<name>.mat" beside the model or in a Materials folder next to it.
         foreach (var (model, _) in models)
         {
             string folder = Path.GetDirectoryName(model.Path)?.Replace('\\', '/') ?? "";
@@ -381,58 +401,41 @@ public static class UnityPackageImporter
             var shader = UnityMaterialBuilder.ShaderName(data, archive, shaderNames);
             var family = UnityMaterialBuilder.Identify(data, shader);
             bool missing = shader == null && UnityMaterialBuilder.ShaderMissing(data, archive);
-            // Read off every material on the absent shader, not off this one's leftovers.
+            // identified from every material on the missing shader, not only this one's leftovers
             if (missing && UnityMaterialBuilder.IdentifyMissing(data, archive) is { } shared)
                 family = shared;
+            if (world)
+                family = UnityWorldMaterials.Family(data, shader, family);
             plan.Materials[guid] = (data, family, shader);
             plan.GuidByName.TryAdd(data.Name, guid);
-            // A family with its own marks is read right without its shader; the generic ones are guesses.
+            // families with their own marker properties read right without the shader, the generic ones are guesses
             if (family is UnityShaderFamily.Standard or UnityShaderFamily.StandardSpecular or UnityShaderFamily.Toon or UnityShaderFamily.Unknown
                 && missing)
                 guessed.Add(data.Name);
             foreach (var (tex, normal) in UnityMaterialBuilder.TexturesUsed(data, family))
                 textureWants[tex] = textureWants.GetValueOrDefault(tex) || normal;
+            if (world)
+                foreach (var (tex, normal) in UnityWorldMaterials.ExtraTextures(data, shader))
+                    textureWants[tex] = textureWants.GetValueOrDefault(tex) || normal;
             cubeWants.UnionWith(UnityMaterialBuilder.CubemapsUsed(data, family));
         }
+        if (extraTextures != null)
+            foreach (var (tex, normal) in extraTextures)
+                textureWants[tex] = textureWants.GetValueOrDefault(tex) || normal;
+        await Lumora.Core.Assets.Interop.Shaders.PackageShaderImport.PlanAsync(archive, plan.Materials.Values, localDB, result.Notes, textureWants, world)
+            .ConfigureAwait(false);
         if (guessed.Count > 0)
             result.Notes.Add("Shaders not in the package, these are drawn with a stand-in: " + string.Join(", ", guessed) + ".");
 
-        foreach (var (guid, normalUse) in textureWants)
+        using (var gate = new SemaphoreSlim(System.Math.Clamp(Environment.ProcessorCount / 2, 1, 6)))
         {
-            var asset = archive.Find(guid);
-            if (asset?.File == null)
+            var imports = new List<Task>(textureWants.Count);
+            foreach (var (guid, normalUse) in textureWants)
             {
-                if (UnityToonRamps.Known(guid) && await UnityToonRamps.ImportAsync(guid, localDB).ConfigureAwait(false) is { } ramp)
-                    plan.Textures[guid] = new UnityTextureRef(ramp, false, true, TextureWrapMode.Clamp, TextureWrapMode.Clamp, false);
-                continue;
+                await gate.WaitAsync().ConfigureAwait(false);
+                imports.Add(ImportTextureAsync(archive, guid, normalUse, plan, localDB, result).ContinueWith(_ => gate.Release(), TaskScheduler.Default));
             }
-            if (!ReadableImages.Contains(asset.Extension))
-            {
-                result.Notes.Add($"{Path.GetFileName(asset.Path)}: {asset.Extension} textures cannot be read yet, left off.");
-                continue;
-            }
-            var settings = TextureSettings(asset.Meta);
-            Uri? uri = null;
-            try
-            {
-                // A GIF is its first frame on a material; our picture path would otherwise load all of it as a frame sheet.
-                if (asset.Extension == ".gif")
-                    uri = await FirstFrameAsync(asset, localDB).ConfigureAwait(false);
-                if (uri == null && localDB != null)
-                {
-                    var local = await localDB.ImportLocalAssetAsync(asset.File, LocalDB.ImportLocation.Copy).ConfigureAwait(false);
-                    if (!string.IsNullOrEmpty(local))
-                        uri = new Uri(await TextureStorage.ForTransferAsync(localDB, local).ConfigureAwait(false));
-                }
-                uri ??= new Uri(asset.File);
-            }
-            catch (Exception ex)
-            {
-                result.Notes.Add($"{Path.GetFileName(asset.Path)}: {ex.Message}");
-                continue;
-            }
-            plan.Textures[guid] = new UnityTextureRef(uri, settings.Normal || normalUse, settings.Linear, settings.WrapU, settings.WrapV, settings.Mipmaps);
-            result.TexturesImported++;
+            await Task.WhenAll(imports).ConfigureAwait(false);
         }
 
         foreach (var guid in cubeWants)
@@ -452,6 +455,51 @@ public static class UnityPackageImporter
             }
         }
         return plan;
+    }
+
+    private static async Task ImportTextureAsync(UnityPackageArchive archive, string guid, bool normalUse, MaterialPlan plan, LocalDB? localDB, UnityImportResult result)
+    {
+        var asset = archive.Find(guid);
+        if (asset?.File == null)
+        {
+            if (UnityToonRamps.Known(guid) && await UnityToonRamps.ImportAsync(guid, localDB).ConfigureAwait(false) is { } ramp)
+                lock (plan)
+                    plan.Textures[guid] = new UnityTextureRef(ramp, false, true, TextureWrapMode.Clamp, TextureWrapMode.Clamp, false);
+            return;
+        }
+        if (!ReadableImages.Contains(asset.Extension))
+        {
+            lock (plan)
+                result.Notes.Add($"{Path.GetFileName(asset.Path)}: {asset.Extension} textures cannot be read yet, left off.");
+            return;
+        }
+        var settings = TextureSettings(asset.Meta);
+        Uri? uri = null;
+        try
+        {
+            // a GIF on a material is its first frame, our image path would otherwise load the whole thing as a frame sheet
+            if (asset.Extension == ".gif")
+                uri = await FirstFrameAsync(asset, localDB).ConfigureAwait(false);
+            if (uri == null && localDB != null)
+            {
+                var local = await localDB.ImportLocalAssetAsync(asset.File, LocalDB.ImportLocation.Copy).ConfigureAwait(false);
+                if (!string.IsNullOrEmpty(local))
+                    uri = new Uri(await TextureStorage.ForTransferAsync(localDB, local).ConfigureAwait(false));
+            }
+            uri ??= new Uri(asset.File);
+        }
+        catch (Exception ex)
+        {
+            lock (plan)
+                result.Notes.Add($"{Path.GetFileName(asset.Path)}: {ex.Message}");
+            return;
+        }
+        lock (plan)
+        {
+            plan.Textures[guid] = new UnityTextureRef(uri, settings.Normal || normalUse, settings.Linear, settings.WrapU, settings.WrapV, settings.Mipmaps,
+                Path.GetFileName(asset.Path));
+            result.TexturesImported++;
+        }
     }
 
     private static async Task<Uri?> FirstFrameAsync(UnityPackageAsset asset, LocalDB? localDB)
@@ -490,8 +538,7 @@ public static class UnityPackageImporter
         _ => TextureWrapMode.Repeat,
     };
 
-    // Answers the model importer's "which material does this surface get", and afterwards switches off
-    // what the placement had switched off. Runs on the world thread.
+    // world thread
     private sealed class SurfaceMatcher
     {
         private readonly Dictionary<long, SortedDictionary<int, string>> _materialsById;
@@ -502,7 +549,7 @@ public static class UnityPackageImporter
         private readonly UnityModelMeta _meta;
         private readonly MaterialPlan _plan;
         private readonly UnityImportResult _result;
-        // Shared by every model of one import, so a material the body and an outfit both wear is built once.
+        // shared by every model in one import, so a material the body and an outfit both use is built once
         private readonly Dictionary<string, MaterialProvider> _built;
         private Slot? _holder;
 
@@ -521,7 +568,7 @@ public static class UnityPackageImporter
             _built = built;
         }
 
-        // A converted material by GUID, for what the avatar swaps in later. Built once, beside the rest.
+        // converted material by guid, for later avatar swaps. built once, alongside the rest
         public MaterialProvider? Material(Slot model, string guid)
         {
             if (_built.TryGetValue(guid, out var material) && !material.IsDestroyed)
@@ -604,7 +651,7 @@ public static class UnityPackageImporter
                 bool off = _activeByName.TryGetValue(name, out bool on) && !on;
                 foreach (var path in paths)
                 {
-                    // A lone top node answers to the root's id, and the root is switched on the model slot.
+                    // lone top node maps to the roots id, the root switch is on the model slot
                     if (path.Length == 0)
                         continue;
                     foreach (bool withRoot in new[] { true, false })
@@ -640,10 +687,6 @@ public static class UnityPackageImporter
 
     }
 
-    // The paths Unity would know this slot by: names from below the model file's root node down to it,
-    // and, when that root holds a single node, the same without it (Unity folds a lone top node into the
-    // model's own root before naming anything). Assimp's pivot helper nodes are not in the project's
-    // hierarchy and are left out. Nothing when the slot is not one of the file's nodes.
     internal static IEnumerable<string> UnityPaths(Slot? nodeRoot, Slot node)
     {
         if (nodeRoot == null || ReferenceEquals(node, nodeRoot))
@@ -665,7 +708,7 @@ public static class UnityPackageImporter
             yield return string.Join('/', names.Skip(1));
     }
 
-    // The node root a slot of an import hangs under: the model slot's child on the way up.
+    // node root of an imported slot, the model slots child on the way up
     internal static Slot? NodeRootOf(Slot model, Slot node)
     {
         var current = node;
