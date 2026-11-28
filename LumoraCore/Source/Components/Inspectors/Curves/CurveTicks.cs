@@ -6,8 +6,6 @@ using System.Globalization;
 
 namespace Lumora.Core.Components;
 
-// Grid and label spacing for the curve graph: a round step (1, 2 or 5 times a power of ten) that puts
-// about the asked-for number of lines across the span, and numbers printed to that step's precision.
 public static class CurveTicks
 {
     public static float Step(float span, int target)
@@ -31,7 +29,7 @@ public static class CurveTicks
         return value.ToString("F" + decimals, CultureInfo.InvariantCulture);
     }
 
-    // A key's time or value in the key strip: enough places to see a nudge, none of the float noise.
+    // key time/value in the key strip, enough places to see a nudge, no float noise
     public static string Exact(float value)
     {
         if (MathF.Abs(value) < 1e-6f)

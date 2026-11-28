@@ -1,0 +1,109 @@
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+
+using System.Text.RegularExpressions;
+using Helio.UI;
+using Helio.UI.Layout;
+using Lumora.Core.Components.UI;
+using Lumora.Core.Localization;
+using Lumora.Core.Math;
+
+namespace Lumora.Core.Components;
+
+internal static class CardFace
+{
+    private const float Height = 48f;
+    private const float StartWidth = 120f;
+    private const float WordsLeft = 16f;
+    private const float WordsRight = 10f;
+    private const float SwatchSpace = 46f;
+    private const int MostCharacters = 40;
+
+    // a table line shows in each machine's language, a line too long for the card is cut once in English like any name
+    public static void Build(Slot slot, color accent, in LocaleText label, color? swatch = null)
+    {
+        var text = Build(slot, accent, LocaleManager.ResolveEnglish(in label), swatch);
+        if (label.IsKey && text.RichText.Value)
+            LocaleTextRegistry.Bind(text, in label);
+    }
+
+    public static Text Build(Slot slot, color accent, string label, color? swatch = null)
+    {
+        var rect = slot.AttachComponent<RectTransform>();
+        rect.AnchorMin.Value = new float2(0.5f, 0.5f);
+        rect.AnchorMax.Value = new float2(0.5f, 0.5f);
+        rect.OffsetMin.Value = new float2(-StartWidth * 0.5f, -Height * 0.5f);
+        rect.OffsetMax.Value = new float2(StartWidth * 0.5f, Height * 0.5f);
+
+        var canvas = slot.AttachComponent<Canvas>();
+        canvas.SizeCollider.Value = true;
+        // in userspace the dash and its panels draw past the depth buffer over anything world-kind so a card made
+        // there
+        // has to be an overlay itself or it hides behind the bloody panel it came from -xlinka
+        bool overlay = slot.World?.IsUserspace == true;
+        if (overlay)
+        {
+            canvas.Overlay.Value = true;
+            canvas.TakesBeamFirst = true;
+        }
+
+        slot.GetOrAttachComponent<UITheme>();
+
+        var layout = slot.AttachComponent<OverlappingLayout>();
+        layout.PaddingLeft.Value = WordsLeft;
+        layout.PaddingRight.Value = WordsRight + (swatch.HasValue ? SwatchSpace : 0f);
+        layout.HorizontalAlignment.Value = LayoutAlignment.Start;
+        var fit = slot.AttachComponent<ContentSizeFitter>();
+        fit.HorizontalFit.Value = SizeFit.PreferredSize;
+
+        var ui = new UIBuilder(slot);
+        InspectorUI.ApplyTheme(ui, slot);
+
+        var backing = ui.Panel(InspectorUI.HeaderColor);
+        backing.Slot.AttachComponent<IgnoreLayout>();
+        InspectorUI.FillParent(backing.RectTransform!);
+        // the backing writes depth like a panels does so held in front of a panel the rows drawn after it fall behind
+        // it
+        // instead of painting over it. behind one the panels own backing cuts it -xlinka
+        var depth = slot.AttachComponent<Lumora.Core.Assets.UIUnlitMaterial>();
+        depth.ZWrite.Value = Lumora.Core.Assets.ZWrite.On;
+        if (overlay)
+            depth.ZTest.Value = Lumora.Core.Assets.ZTest.Always;
+        backing.Material.Target = depth;
+
+        var bar = ui.Panel(accent);
+        bar.Slot.AttachComponent<IgnoreLayout>();
+        var barRect = bar.RectTransform!;
+        barRect.AnchorMin.Value = float2.Zero;
+        barRect.AnchorMax.Value = new float2(0f, 1f);
+        barRect.OffsetMin.Value = float2.Zero;
+        barRect.OffsetMax.Value = new float2(8f, 0f);
+
+        if (swatch is { } shown)
+        {
+            var chip = ui.Panel(shown);
+            chip.Slot.AttachComponent<IgnoreLayout>();
+            var chipRect = chip.RectTransform!;
+            chipRect.AnchorMin.Value = new float2(1f, 0.5f);
+            chipRect.AnchorMax.Value = new float2(1f, 0.5f);
+            chipRect.OffsetMin.Value = new float2(-46f, -17f);
+            chipRect.OffsetMax.Value = new float2(-12f, 17f);
+        }
+
+        var text = ui.Text(label, InspectorUI.FontSize + 2f, InspectorUI.TextColor);
+        text.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
+        text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
+        text.WordWrap.Value = false;
+        text.ClipToRect.Value = true;
+        // names and values on a card are user content with inline style tags. past the limit its cut as plain text
+        // cos a cut can land inside a tag
+        text.RichText.Value = true;
+        string plain = Regex.Replace(label, "<[^>]*>", string.Empty);
+        if (plain.Length > MostCharacters)
+        {
+            text.RichText.Value = false;
+            text.Content.Value = plain[..(MostCharacters - 3)] + "...";
+        }
+        return text;
+    }
+}

@@ -9,9 +9,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// The pointer side of the curve graph. Everything here runs on the machine of the user pressing: what
-// the press lands on decides the gesture, the gesture edits the panel's keys or its synced view, and the
-// release closes the edit into one undo step. Hover is kept local, it only changes what gets drawn.
 [ComponentCategory("Utility/Inspectors")]
 public sealed class CurveGraph : InteractionElement, IUIAxisActionReceiver
 {
@@ -54,7 +51,7 @@ public sealed class CurveGraph : InteractionElement, IUIAxisActionReceiver
         Panel = new SyncRef<CurveStudioPanel>(this);
     }
 
-    // Every direction of a drag means something here, so it never goes to a scrolling ancestor.
+    // every drag direction means something here, never pass it to a scrolling parent
     public override bool PassDragToParent(in float2 dragDelta) => false;
 
     public bool TryView(out CurveView view)
@@ -68,8 +65,7 @@ public sealed class CurveGraph : InteractionElement, IUIAxisActionReceiver
         return view.IsValid;
     }
 
-    // Where a key's tangent handles sit on screen: a fixed length along the slope, so a steep tangent
-    // stays as easy to grab as a flat one.
+    // tangent handles sit a fixed screen length along the slope so steep ones are as easy to grab as flat ones
     public static void HandlePoints(in CurveView view, CurveKeyRow row, int channel, out float2 inPoint, out float2 outPoint)
     {
         var key = view.Point(row.Time, row.Values[channel]);
@@ -108,7 +104,7 @@ public sealed class CurveGraph : InteractionElement, IUIAxisActionReceiver
         var rows = panel.Rows;
         bool editable = panel.CanEditKeys;
 
-        // The selected key's tangent handles come first: they sit on top of everything else.
+        // selected key's tangent handles first, they're drawn on top of everything
         int selected = panel.Key.Value;
         int active = panel.Channel.Value;
         if (editable && info != null && info.AllowSmooth && selected >= 0 && selected < rows.Count
@@ -137,7 +133,7 @@ public sealed class CurveGraph : InteractionElement, IUIAxisActionReceiver
             return;
         }
 
-        // Empty space. A second press here drops a key on the active channel; otherwise it pans.
+        // empty space, a double press drops a key on the active channel, else pan
         var now = DateTime.UtcNow;
         bool second = (now - _lastPress).TotalSeconds <= DoublePressSeconds && (point - _lastPressPoint).Length <= DoublePressDistance;
         _lastPress = now;
@@ -168,8 +164,7 @@ public sealed class CurveGraph : InteractionElement, IUIAxisActionReceiver
         _grabOffset = new float2(row.Time - view.Time(point.x), row.Values[channel] - view.Value(point.y));
     }
 
-    // The nearest key under the pointer, on the active channel first so overlapping channels never steal
-    // a press from the one being worked on.
+    // nearest key under the pointer, active channel first so overlapping channels never steal the press
     private static bool PickKey(CurveStudioPanel panel, in CurveView view, float2 point, out int key, out int channel)
     {
         key = -1;
@@ -241,7 +236,6 @@ public sealed class CurveGraph : InteractionElement, IUIAxisActionReceiver
         if (_gesture == Gesture.Key)
         {
             float time = panel.SnapTime(view.Time(point.x) + _grabOffset.x);
-            // Keys keep their order: a key dragged past its neighbour stops a hair short of it.
             float gap = System.Math.Max(1e-4f, (panel.Source?.SnapStep ?? 0.01f) * 0.5f);
             if (_dragKey > 0)
                 time = MathF.Max(time, rows[_dragKey - 1].Time + gap);
@@ -253,7 +247,7 @@ public sealed class CurveGraph : InteractionElement, IUIAxisActionReceiver
             return;
         }
 
-        // A tangent handle: the slope from the key to the pointer, the same on both sides.
+        // tangent handle, slope from the key to the pointer, same on both sides
         var key = view.Point(row.Time, row.Values[_dragChannel]);
         var d = point - key;
         if (_gesture == Gesture.InHandle)
@@ -306,8 +300,7 @@ public sealed class CurveGraph : InteractionElement, IUIAxisActionReceiver
 
     // WHEEL / STICK
 
-    // The wheel zooms time around the pointer, with shift the value axis. A stick's up-down zooms time
-    // and its left-right the value axis.
+    // wheel zooms time around the pointer, shift+wheel the value axis. stick up/down zooms time, left/right the value axis
     public bool ProcessAxis(in UIInteractionContext context, in float2 axis)
     {
         var panel = Panel.Target;
@@ -330,6 +323,4 @@ public sealed class CurveGraph : InteractionElement, IUIAxisActionReceiver
             new float2(v - (v - view.V0) * vf, v + (view.V1 - v) * vf));
         return true;
     }
-
-    public bool WantsAxis(in UIInteractionContext context) => true;
 }

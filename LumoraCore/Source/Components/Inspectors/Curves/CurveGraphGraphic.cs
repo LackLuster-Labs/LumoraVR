@@ -11,14 +11,6 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Core.Components;
 
-// Draws the curve graph: the grid, the clip's length, the ruler, every shown channel's curve, the keys,
-// the selected key's tangent handles and the playhead. One mesh in its own chunk, so a drag re-meshes
-// this and nothing else on the panel.
-//
-// Everything is read off the panel on the main thread in PrepareCompute (the keys, the curves sampled
-// across the visible span) and only turned into triangles on the worker, which never touches the world.
-// Every machine draws its own from its own copy of the keys, so the graph needs nothing synced beyond
-// the selection and the view. Geometry past the plot is left to the mask to clip. -xlinka
 [ComponentCategory("Utility/Inspectors")]
 public sealed class CurveGraphGraphic : Graphic
 {
@@ -32,8 +24,8 @@ public sealed class CurveGraphGraphic : Graphic
     private static readonly color ZeroColor = new(1f, 1f, 1f, 0.30f);
     private static readonly color TickColor = new(1f, 1f, 1f, 0.45f);
 
-    // Widths in canvas units. At the panel's half-millimetre unit a line under about 2.5 is less than a
-    // pixel from a metre back, and the grid simply faded out. -xlinka
+    // widths in canvas units. at the panels half-millimetre unit a line under ~2.5 is sub-pixel from a metre back and
+    // the grid just fades out -xlinka
     private const float GridWidth = 2.4f;
     private const float MajorWidth = 3.2f;
     private const float ZeroWidth = 4f;
@@ -131,7 +123,7 @@ public sealed class CurveGraphGraphic : Graphic
         int selected = panel.Key.Value;
         int samples = System.Math.Clamp((int)(_view.Plot.width / 4f), 32, 360);
 
-        // Inactive channels first so the active one draws on top.
+        // inactive channels first so the active one draws on top
         for (int pass = 0; pass < 2; pass++)
         {
             for (int c = 0; c < info.Channels.Length; c++)
@@ -203,7 +195,7 @@ public sealed class CurveGraphGraphic : Graphic
         var full = _view.Full;
         var plot = _view.Plot;
 
-        // Ruler strip, then the time outside the clip shaded.
+        // ruler strip, then shade the time outside the clip
         Quad(mesh, submesh, new float2(full.xMin, full.yMin), new float2(full.xMax, plot.yMin), RulerColor);
         float start = _view.X(0f);
         float end = _view.X(_fixedRange ? 1f : _duration);
@@ -212,7 +204,7 @@ public sealed class CurveGraphGraphic : Graphic
         if (end < plot.xMax)
             Quad(mesh, submesh, new float2(System.Math.Max(end, plot.xMin), plot.yMin), new float2(plot.xMax, plot.yMax), OutsideColor);
 
-        // Grid. Every fifth time line is heavier, the zero value line heavier still.
+        // grid, every fifth time line heavier, the zero value line heavier still
         foreach (float t in _timeTicks)
         {
             float x = _view.X(t);
@@ -268,7 +260,8 @@ public sealed class CurveGraphGraphic : Graphic
 
     private static color Lighten(color c) => new(MathF.Min(1f, c.r * 1.3f + 0.1f), MathF.Min(1f, c.g * 1.3f + 0.1f), MathF.Min(1f, c.b * 1.3f + 0.1f), 1f);
 
-    // GEOMETRY. Canvas space is Y-up; quads go in top-left, top-right, bottom-right, bottom-left.
+    // GEOMETRY
+    // canvas space is Y-up, quads go in top-left, top-right, bottom-right, bottom-left
 
     private static void Quad(PhosMesh mesh, PhosTriangleSubmesh submesh, float2 min, float2 max, in color tint)
     {
@@ -308,8 +301,8 @@ public sealed class CurveGraphGraphic : Graphic
         submesh.AddQuadAsTriangles(first, first + 1, first + 2, first + 3);
     }
 
-    // A connected ribbon: each point pushed out along the averaged normal, so segments share vertices and
-    // the line keeps its width round bends.
+    // connected ribbon, each point pushed out along the averaged normal so segments share vertices and the width
+    // holds round bends
     private static void Polyline(PhosMesh mesh, PhosTriangleSubmesh submesh, List<float2> points, float width, in color tint)
     {
         int n = points.Count;

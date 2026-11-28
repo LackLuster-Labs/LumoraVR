@@ -8,8 +8,7 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components;
 
-// A curve stored as (x, y) points: x along 0..1 (root to tip on a bone chain), y the multiplier there.
-// An empty list reads as 1 all the way along.
+// (x, y) points, x along 0..1 root to tip on a bone chain, y the multiplier there. empty reads as 1 everywhere
 public sealed class PointListCurveSource : FieldCurveSource
 {
     private readonly SyncFieldList<float2> _points;

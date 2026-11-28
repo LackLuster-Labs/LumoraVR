@@ -16,9 +16,9 @@ namespace Lumora.Core.Components;
 
 public static class InspectorUI
 {
-    // Metres per canvas unit for the inspector and every panel it opens. Was 0.0005, which put body text at
-    // 7.5 mm: crisp, but past arm's length on a desktop view it was too small to read. Neighbour offsets are
-    // in canvas units times this, so the layout grows with it. -xlinka
+    // metres per canvas unit for the inspector and every panel it opens
+    // 0.0005 puts body text at 7.5 mm, unreadable past arms length on desktop
+    // neighbour offsets are canvas units times this so the layout scales with it -xlinka
     public const float PanelScale = 0.00065f;
     public static readonly color TextColor = DashTheme.Text;
     public static readonly color MutedColor = new color(0.78f, 0.77f, 0.85f, 1f);
@@ -27,15 +27,14 @@ public static class InspectorUI
     // non-persistent only through an ancestor
     public static readonly color NonPersistentInheritedColor = new color(0.78f, 0.56f, 0.34f, 1f);
     public static readonly color DrivenColor = new color(0.85f, 0.45f, 0.9f, 1f);
-    // Linked but not driving (a hook/link holds the field without writing it) - reads cyan.
+    // linked but not driving, a hook/link holds the field without writing it
     public static readonly color LinkedColor = new color(0.38f, 0.78f, 0.85f, 1f);
-    // a member the editor can no longer resolve (destroyed or never wired)
     public static readonly color BrokenColor = new color(0.50f, 0.50f, 0.52f, 1f);
-    // Section headers/dividers in inspector panels.
+    // section headers and dividers
     public static readonly color CyanColor = new color(0.35f, 0.75f, 0.90f, 1f);
     public static readonly color RowColor = DashTheme.Field;
     public static readonly color HeaderColor = DashTheme.Surface;
-    // opaque near-black backing for the hierarchy and detail panes
+    // near-black backing for the hierarchy and detail panes
     public static readonly color PaneColor = new color(DashTheme.Panel.r, DashTheme.Panel.g, DashTheme.Panel.b, 0.75f);
     public static readonly color AccentColor = DashTheme.Accent;
     // row backing for the selected hierarchy entry
@@ -47,19 +46,12 @@ public static class InspectorUI
     public const float RowHeight = 34f;
     public const float FontSize = 17f;
 
-    // A member row left to right: chip, actions button, label, then the editor in what is left. A vector's
-    // fields split the editor with ColumnSpacing between them. Rows that have to line up with member rows
-    // (the axis legend, the reset buttons) take their lead from MemberLead, so they match at any width.
     public const float ChipWidth = 14f;
     public const float ActionsWidth = 20f;
     public const float LabelMinWidth = 150f;
     public const float LabelWidth = 190f;
     public const float ColumnSpacing = 4f;
 
-    // The name a member reads as on a card, a ref readout or a list row. A collection element has
-    // no name of its own (its member name is its type), so the owning worker gets first say through
-    // ICustomMemberNameSource (a blend shape weight names itself after the mesh's shape), then a
-    // list element falls back to "List[i]", then anything else to the member name. -xlinka
     public static string MemberDisplayName(ISyncMember member)
     {
         if (member is SyncElement element)
@@ -82,15 +74,9 @@ public static class InspectorUI
         return string.IsNullOrEmpty(member.Name) ? member.GetType().Name : member.Name!;
     }
 
-    // THE field-state color rule, one implementation for every editor and every widget in a member
-    // row: a member that is gone reads broken gray, a driven one the drive magenta, one that is
-    // merely linked (something holds it but nothing writes it) cyan, anything else the caller's
-    // normal color. Keep new editors on this instead of hand-rolling a tint, or the row's chip, its
-    // label and its value widget end up disagreeing about what state the field is in. -xlinka
     public static color FieldStateColor(IWorldElement? member, color? normal = null)
     {
-        // Broken means the MEMBER ITSELF is gone. A member kind that simply has no link machinery
-        // (a delegate, a bag) is normal, not broken.
+        // broken = the MEMBER ITSELF is gone. a kind with no link machinery like delegate or bag is normal not broken
         if (member == null || member.IsDestroyed)
             return BrokenColor;
         if (member is not ILinkable linkable)
@@ -102,20 +88,16 @@ public static class InspectorUI
         return normal ?? TextColor;
     }
 
-    // Paint a widget's backing with a field-state color.
-    // Helio buttons DRIVE their own Image.Tint from an interaction ColorDriver (normal/hover/pressed),
-    // so writing the tint directly is silently reverted on the driver's next pass - the base color has
-    // to be retuned on the DRIVER instead, which also re-derives the hover and pressed shades from it.
-    // A plain image (a text input backing) has no driver and takes the write. Anything tinting an
-    // inspector widget must go through here or it will look like it worked and then flicker back on
-    // the first hover. -xlinka
+    // Helio buttons drive Image.Tint from a ColorDriver so a direct write just gets reverted, retune the driver
+    // instead
+    // a plain image has no driver and takes the write -xlinka
     public static void ApplyStateTint(IField<color>? widgetTint, in color value)
     {
         if (widgetTint == null || widgetTint.IsDestroyed)
             return;
 
-        // The color field's parent is the graphic component, whose slot carries any interaction
-        // ColorDriver bound to it. Every Helio Button installs one on its own backing in OnAttach.
+        // the color field's parent is the graphic, its slot carries any ColorDriver bound to it
+        // every Helio Button adds one on its own backing in OnAttach
         var slot = ((widgetTint as SyncElement)?.Parent as Component)?.Slot;
         if (slot != null)
         {
@@ -130,7 +112,7 @@ public static class InspectorUI
         widgetTint.Value = value;
     }
 
-    // text without a font renders nothing - the first inspector shipped with invisible content this way
+    // text with no font renders fuck all and throws no error, so you get a blank inspector and no clue why
     public static Lumora.Core.Components.UI.UITheme? ApplyTheme(UIBuilder ui, Slot context)
     {
         ui.FontSize(FontSize).CornerRadius(DashTheme.RadiusControl);
@@ -176,8 +158,7 @@ public static class InspectorUI
         return input;
     }
 
-    // Returns the header ROW so a caller can hang a control off the right-hand end of it - the label
-    // takes the flexible width, so anything appended after lands hard right. -xlinka
+    // returns the header ROW. the label takes the flexible width so anything appended lands hard right -xlinka
     public static Slot SectionHeader(Slot parent, string label, Slot themeContext)
     {
         var row = FixedRow(parent, "Section", RowHeight, out var ui, themeContext);
@@ -197,6 +178,35 @@ public static class InspectorUI
         var rule = divider.AttachComponent<Image>();
         rule.Tint.Value = new color(CyanColor.r, CyanColor.g, CyanColor.b, 0.85f);
         return row;
+    }
+
+    public static Slot SectionHeader(Slot parent, in LocaleText label, Slot themeContext)
+    {
+        var row = SectionHeader(parent, string.Empty, themeContext);
+        LocaleTextRegistry.Bind(row.GetComponentInChildren<Text>(), in label);
+        return row;
+    }
+
+    // dark checker with the thumb over it, 2 in from the frame. the default checker is bright blue and pink and
+    // drowns every texture so the colours are set here
+    public static RawImage TextureWell(Slot frame)
+    {
+        var checker = frame.AttachComponent<Lumora.Core.Assets.CheckerTextureProvider>();
+        checker.ColorA.Value = new color(0.20f, 0.20f, 0.24f, 1f);
+        checker.ColorB.Value = new color(0.12f, 0.12f, 0.15f, 1f);
+        checker.CellSize.Value = 8;
+        Inset(frame.AddSlot("Checker")).AttachComponent<RawImage>().Texture.Target = checker;
+        return Inset(frame.AddSlot("Thumb")).AttachComponent<RawImage>();
+    }
+
+    private static Slot Inset(Slot slot)
+    {
+        var rect = slot.AttachComponent<RectTransform>();
+        rect.AnchorMin.Value = float2.Zero;
+        rect.AnchorMax.Value = float2.One;
+        rect.OffsetMin.Value = new float2(2f, 2f);
+        rect.OffsetMax.Value = new float2(-2f, -2f);
+        return slot;
     }
 
     // a bare RectTransform defaults to a 100x100 centered chunk
@@ -221,29 +231,37 @@ public static class InspectorUI
         layout.PaddingRight.Value = 4f;
         layout.ForceExpandHeight.Value = true;
         layout.ForceExpandWidth.Value = false;
-        // Own graphics chunk per row: a hover tint or text change re-tessellates ONE ROW's mesh
-        // instead of the whole panel - the difference between smooth and slideshow on busy panels.
+        // graphics chunk per row so a hover tint or text change re-tessellates ONE ROW not the whole panel
+        // busy panels turn into a bloody slideshow without it
         row.AttachComponent<GraphicChunkRoot>();
         rowUi = new UIBuilder(row);
         ApplyTheme(rowUi, themeContext);
         return row;
     }
 
-    // color coding: purple ref, blue field, green list, magenta driven. pressing it pops the
-    // member's reference card out of the panel when a pull source is wired; otherwise just the marker
+    // color coding = purple ref, blue field, green list, magenta driven, accent for a method
+    // press pops the members reference card out when a pull source is wired, else its just a marker
     public static void MemberChip(UIBuilder ui, color tint, ReferenceProxySource? pullSource)
+        => Chip(ui, tint, pullSource == null ? null : pullSource.OnPullPressed, pullSource?.GrabArea);
+
+    // same chip on a method row, its card makes a Call Method in the node tool
+    public static void MemberChip(UIBuilder ui, color tint, MethodProxySource pullSource)
+        => Chip(ui, tint, pullSource.OnPullPressed, pullSource.GrabArea);
+
+    private static void Chip(UIBuilder ui, color tint, Action<Button, UIInteractionContext>? pull, SyncRef<Slot>? grabArea)
     {
         ui.PushStyle();
         ui.MinWidth(ChipWidth);
         ui.PreferredWidth(ChipWidth);
         ui.FlexibleWidth(0f);
-        if (pullSource != null)
+        if (pull != null)
         {
             ui.PushStyle();
             ui.BackgroundColor(tint);
             var button = ui.Button("", null!);
-            button.SetAction(pullSource.OnPullPressed);
-            pullSource.GrabArea.Target = button.Slot;
+            button.SetAction(pull);
+            if (grabArea != null)
+                grabArea.Target = button.Slot;
             ui.PopStyle();
         }
         else
@@ -254,9 +272,19 @@ public static class InspectorUI
         ui.PopStyle();
     }
 
-    // The room a member row's chip, actions button and label take, with the label written in when given,
-    // so whatever comes next starts where a member row's editor does.
+    // reserves a member rows chip, actions button and label width, label filled if given, so the next thing lines up
+    // with a member rows editor
     public static void MemberLead(UIBuilder ui, string? label = null)
+    {
+        if (label == null)
+            Lead(ui, null);
+        else
+            Lead(ui, LocaleText.Plain(label));
+    }
+
+    public static void MemberLead(UIBuilder ui, in LocaleText label) => Lead(ui, label);
+
+    private static void Lead(UIBuilder ui, LocaleText? label)
     {
         Gap(ui, ChipWidth);
         Gap(ui, ActionsWidth);
@@ -264,13 +292,13 @@ public static class InspectorUI
         ui.MinWidth(LabelMinWidth);
         ui.PreferredWidth(LabelWidth);
         ui.FlexibleWidth(0f);
-        if (label == null)
+        if (label is not { } words)
         {
             ui.Empty("Label");
         }
         else
         {
-            var text = ui.Text(label, FontSize, MutedColor);
+            var text = ui.Text(in words, FontSize, MutedColor);
             FillParent(text.RectTransform!);
             text.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
             text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
@@ -288,7 +316,7 @@ public static class InspectorUI
         ui.PopStyle();
     }
 
-    // Columns that split a row's editor room the way a vector's fields do; nest out when done.
+    // splits a row's editor width like a vector's fields, nest out when done
     public static void Columns(UIBuilder ui, string name)
     {
         ui.PushStyle();
@@ -299,6 +327,14 @@ public static class InspectorUI
         layout.ForceExpandHeight.Value = true;
         ui.NestInto(columns);
         ui.PopStyle();
+    }
+
+    // a table line as the label, each machine reads its own language
+    public static Button RelayButton(UIBuilder ui, Component handler, string argument, in LocaleText label, float width)
+    {
+        var button = RelayButton(ui, handler, argument, string.Empty, width);
+        LocaleTextRegistry.Bind(button.Slot.GetComponentInChildren<Text>(), in label);
+        return button;
     }
 
     // synced argument routed to an IInspectorActionHandler, never closures

@@ -7,9 +7,7 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components;
 
-// A curve stored as two parallel lists, Times and Values (a particle size over lifetime, a trail's width
-// along its length). Only as many points as the shorter list holds are real; writing back keeps the two
-// the same length. An empty curve reads as 1.
+// Reads only paired Times/Values entries; writes restore equal lengths. Empty curves evaluate to 1.
 public sealed class PairedListCurveSource : FieldCurveSource
 {
     private readonly SyncFieldList<float> _times;

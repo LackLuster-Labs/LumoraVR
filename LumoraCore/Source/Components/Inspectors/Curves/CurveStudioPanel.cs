@@ -15,27 +15,13 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// Curve Studio: a spawned panel for editing curves, opened from an animation clip, an animator, or any
-// curve field in the inspector. Tracks down the left rail, the selected track's curves in the graph with
-// a time ruler underneath, and a key strip along the bottom for typing exact numbers.
-//
-// The graph is the editor. Press a key to select it and drag it, press empty space and drag to pan,
-// press twice on empty space to drop a key there, drag in the ruler to scrub. The wheel zooms time,
-// with shift the value axis; a stick does the same in VR. Smooth keys show tangent handles to aim.
-//
-// Who does what. Selection, the view and the playhead are synced fields here, so everyone looking at
-// the panel sees the same thing. The keys are not: every machine builds its own source from the same
-// target and draws from it, and only the machine whose user is pressing writes. A component curve
-// writes straight into its list as you drag; a clip previews on the dragger's machine and saves a new
-// clip on release (see ClipCurveSource). The labels and lists on the panel are synced UI, so only the
-// authority writes them. -xlinka
 [ComponentCategory("Utility/Inspectors")]
 public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
 {
     public readonly SyncRef<Component> Target;
-    // Empty for a clip; the curve field's name on the target otherwise.
+    // empty for a clip, else the curve field's name on the target
     public readonly Sync<string> Member;
-    // Holds a clip loaded on every machine the panel is open on, so they all have keys to draw.
+    // keeps the clip loaded on every machine with the panel open, so each has keys to draw
     public readonly AssetRef<AnimationAsset> Clip;
 
     public readonly Sync<int> Track;
@@ -89,7 +75,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
     public static readonly LocaleText TangentStep = LocaleText.Keyed("Curves.Undo.Tangent", "Key tangent");
     public static readonly LocaleText TypeStep = LocaleText.Keyed("Curves.Undo.Type", "Edit key");
 
-    // Per machine: the source this machine draws from, and the keys of the selected track.
+    // per machine, the source this machine draws from and the selected tracks keys
     private ICurveSource? _source;
     private Component? _sourceTarget;
     private string? _sourceMember;
@@ -103,7 +89,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
     private bool _fitPending = true;
     private bool _openedHere;
 
-    // Authority only: what the synced UI last showed.
+    // authority only, what the synced UI last showed
     private readonly Dictionary<int, Button> _trackButtons = new();
     private string _trackListSignature = "";
     private int _highlightedTrack = -1;
@@ -114,7 +100,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
     private string _statusSignature = "";
     private string _titleSignature = "";
 
-    // Per machine, for preview scrubbing.
+    // per machine, for preview scrubbing
     private readonly List<Animator> _previewAnimators = new();
     private double _previewScanTime = double.NegativeInfinity;
 
@@ -158,7 +144,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
 
     public ICurveSampler Sampler => _sampler;
 
-    // Bumps whenever something the graph draws changes on this machine.
+    // bumps when anything the graph draws changes on this machine
     public int LocalVersion => _localVersion;
 
     public CurveTrackInfo? Info
@@ -180,8 +166,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
 
     // SPAWN
 
-    // One panel per curve: asking again for the same one returns it where it is.
-    public static CurveStudioPanel? Open(Component target, string? member, float3 near)
+    public static CurveStudioPanel? Open(Component target, string? member)
     {
         var world = target?.World;
         if (target == null || target.IsDestroyed || world?.RootSlot == null)
@@ -195,27 +180,10 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
                 return existing;
         }
 
-        var head = world.LocalUser?.Root?.HeadSlot;
-        var position = near;
-        if (head != null)
-        {
-            var toward = head.GlobalPosition - near;
-            if (toward.LengthSquared > 1e-6f)
-                position = near + toward.Normalized * 0.25f + float3.Up * 0.05f;
-        }
-
         var slot = world.RootSlot.AddSlot("Curve Studio");
         slot.Persistent.Value = false;
         slot.Tag.Value = "Developer";
-        slot.GlobalPosition = position;
-        if (head != null)
-        {
-            var toViewer = head.GlobalPosition - position;
-            toViewer.y = 0f;
-            if (toViewer.LengthSquared > 1e-6f)
-                slot.GlobalRotation = floatQ.AxisAngleRad(float3.Up, MathF.Atan2(toViewer.x, toViewer.z));
-        }
-        slot.LocalScale.Value = float3.One * InspectorUI.PanelScale;
+        InspectorSpawnPose.PlaceInFront(slot, world, InspectorUI.PanelScale);
 
         var panel = slot.AttachComponent<CurveStudioPanel>();
         panel._openedHere = true;
@@ -231,7 +199,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         base.OnAttach();
         var theme = Slot.GetOrAttachComponent<UITheme>();
         var shell = Slot.GetOrAttachComponent<PanelShell>();
-        shell.Title.Value = "Curves";
+        shell.SetTitle(CurvesLocale.Title);
         shell.Size.Value = new float2(PanelWidth, PanelHeight);
         theme.ApplyTo(shell);
         shell.RebuildContent(BuildLayout);
@@ -253,6 +221,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
     public override void OnUpdate(float delta)
     {
         base.OnUpdate(delta);
+        using var keep = World?.IsAuthority == true ? World.DataModelPermissions?.EnterUiUpkeep(this) : null;
         if (World?.IsAuthority == true && Target.RawTarget is { IsDestroyed: true })
         {
             Slot.Destroy();
@@ -300,8 +269,6 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         _sampler = source.CreateSampler(track, _rows);
         _localVersion++;
 
-        // The machine that opened the panel frames the first track it sees, so two machines never fight
-        // over the opening view; after that a view only moves when somebody moves it.
         if (_fitPending && trackChanged && _openedHere)
         {
             _fitPending = false;
@@ -318,10 +285,44 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         return System.Math.Clamp(track, 0, count - 1);
     }
 
-    private void Report(string message)
+    private void Report(LocaleText message)
     {
-        if (!IsDestroyed && Status.Value != message)
-            Status.Value = message;
+        string packed = PackStatus(in message);
+        if (!IsDestroyed && Status.Value != packed)
+            Status.Value = packed;
+    }
+
+    private LocaleText ReadOnlyLine => _source == null ? LocaleText.Empty
+        : !_source.CanEdit ? _source.ReadOnlyReason
+        : Info is { Editable: false } info ? info.ReadOnlyReason
+        : LocaleText.Empty;
+
+    // Status carries the whole line, key english and arguments, so the authority binds it and every machine reads its
+    // own words whoever pressed. plain text has no separator and goes as it is
+    private const char StatusSeparator = '\u001f';
+
+    private static string PackStatus(in LocaleText line)
+    {
+        if (!line.IsKey)
+            return line.Fallback ?? "";
+        var packed = new System.Text.StringBuilder(line.Key).Append(StatusSeparator).Append(line.Fallback);
+        if (line.Args != null)
+        {
+            foreach (var arg in line.Args)
+                packed.Append(StatusSeparator).Append(arg is LocaleText nested ? nested.Resolve() : Convert.ToString(arg, CultureInfo.InvariantCulture));
+        }
+        return packed.ToString();
+    }
+
+    private static LocaleText UnpackStatus(string packed)
+    {
+        if (packed.IndexOf(StatusSeparator) < 0)
+            return LocaleText.Plain(packed);
+        var parts = packed.Split(StatusSeparator);
+        var args = new object[parts.Length - 2];
+        for (int i = 0; i < args.Length; i++)
+            args[i] = parts[i + 2];
+        return LocaleText.Keyed(parts[0], parts[1], args);
     }
 
     // GESTURES (the pressing machine)
@@ -358,12 +359,12 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
 
     public bool GestureActive => _gesture;
 
-    // A whole edit in one go: a button, a typed number.
+    // a whole edit at once, a button or a typed number
     public void ApplyEdit(List<CurveKeyRow> rows, LocaleText step)
     {
         if (!CanEditKeys)
         {
-            Report(_source?.ReadOnlyReason ?? "");
+            Report(ReadOnlyLine);
             return;
         }
         BeginGesture();
@@ -398,9 +399,8 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         return info.Whole ? MathF.Round(value) : value;
     }
 
-    // Inserts a key at this time (the curve's own value on every channel, then the given channel moved
-    // to the given value). A key already sitting on that time is reused instead of stacked. Returns its
-    // index in rows.
+    // key at this time with the curve's own value on every channel, then the given channel set to value
+    // a key already on that time is reused, not stacked. returns its index in rows
     public int InsertKey(List<CurveKeyRow> rows, float time, int channel, float? value)
     {
         var info = Info;
@@ -446,7 +446,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         row.RotationEdited = true;
     }
 
-    // Catmull-Rom slopes: through the neighbours, one-sided at the ends.
+    // Catmull-Rom slopes through the neighbours, one-sided at the ends
     public static void AutoTangents(List<CurveKeyRow> rows, int index)
     {
         var row = rows[index];
@@ -468,7 +468,6 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
 
     // VIEW
 
-    // Frames every key and the curve between them on the channels being shown, plus the clip's length.
     public void FitView()
     {
         var source = _source;
@@ -528,8 +527,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         SetView(new float2(t0 - timePad, t1 + timePad), new float2(v0 - valuePad, v1 + valuePad));
     }
 
-    // The key at or before this time on that channel, so a rotation's samples start on the same turn its
-    // keys are drawn on.
+    // so a rotation's samples start on the same turn its keys are drawn on
     public float SeedCarry(int channel, float time)
     {
         if (_rows.Count == 0 || channel < 0 || channel >= _rows[0].Channels)
@@ -567,7 +565,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
 
     // PREVIEW
 
-    // Scrubbing moves every animator playing this clip, wherever it is, so the model follows the ruler.
+    // scrubbing moves every animator playing this clip, wherever it is, so the model follows the ruler
     public void ScrubTo(float time)
     {
         time = ClampTime(time);
@@ -678,7 +676,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         FitView();
     }
 
-    // The channel that actually moves: a bone turning about Y should open on Y, not on a flat X.
+    // the channel that moves most, a bone turning about Y opens on Y not a flat X
     private int BusiestChannel()
     {
         int channels = Info?.Channels.Length ?? 0;
@@ -710,7 +708,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         int key = Key.Value;
         if (key < 0 || key >= _rows.Count)
         {
-            // Nothing selected: start from the key nearest the playhead.
+            // nothing selected so start from the key nearest the playhead
             key = direction > 0 ? CurveKeyRow.InsertIndex(_rows, Playhead.Value) : CurveKeyRow.InsertIndex(_rows, Playhead.Value) - 1;
             Key.Value = System.Math.Clamp(key, 0, _rows.Count - 1);
         }
@@ -726,7 +724,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
     {
         if (!CanEditKeys)
         {
-            Report(_source?.ReadOnlyReason ?? "");
+            Report(ReadOnlyLine);
             return;
         }
         var rows = CopyRows();
@@ -760,7 +758,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
             return;
         if (shape == KeyframeInterpolation.Cubic && !info.AllowSmooth)
         {
-            Report(info.Rotation ? "rotation keys blend straight or hold" : "this curve only blends straight");
+            Report(info.Rotation ? CurvesLocale.RotationShapes : CurvesLocale.StraightOnly);
             return;
         }
         if (shape != KeyframeInterpolation.Step && info.HoldOnly)
@@ -787,7 +785,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
             row.In[c] = 0f;
             row.Out[c] = 0f;
         }
-        // The segment arriving at a flattened key eases in too.
+        // the segment arriving at a flattened key eases in too
         if (key > 0 && rows[key - 1].Shape == KeyframeInterpolation.Linear)
         {
             rows[key - 1].Shape = KeyframeInterpolation.Cubic;
@@ -810,7 +808,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
             animator.Position = Playhead.Value;
         }
         if (_previewAnimators.Count == 0)
-            Report(Target.Target is AnimationProvider ? "no animator plays this clip" : "preview moves animators playing a clip");
+            Report(Target.Target is AnimationProvider ? CurvesLocale.NoAnimator : CurvesLocale.PreviewNeedsAnimator);
     }
 
     [SyncMethod]
@@ -876,14 +874,14 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
     private void BuildToolbar(Slot page)
     {
         InspectorUI.FixedRow(page, "Toolbar", 40f, out var bar, Slot);
-        Tool(bar, "fit", "Fit", 64f);
-        Tool(bar, "time-", "Time −", 84f);
-        Tool(bar, "time+", "Time +", 84f);
-        Tool(bar, "value-", "Value −", 90f);
-        Tool(bar, "value+", "Value +", 90f);
-        _snapButton.Target = Tool(bar, "snap", "Snap", 78f);
-        _soloButton.Target = Tool(bar, "solo", "Solo", 70f);
-        _previewButton.Target = Tool(bar, "preview", "Preview", 96f);
+        Tool(bar, "fit", CurvesLocale.Fit, 64f);
+        Tool(bar, "time-", CurvesLocale.TimeOut, 84f);
+        Tool(bar, "time+", CurvesLocale.TimeIn, 84f);
+        Tool(bar, "value-", CurvesLocale.ValueOut, 90f);
+        Tool(bar, "value+", CurvesLocale.ValueIn, 90f);
+        _snapButton.Target = Tool(bar, "snap", CurvesLocale.Snap, 78f);
+        _soloButton.Target = Tool(bar, "solo", CurvesLocale.Solo, 70f);
+        _previewButton.Target = Tool(bar, "preview", CurvesLocale.Preview, 96f);
 
         bar.PushStyle();
         bar.FlexibleWidth(1f);
@@ -897,11 +895,11 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         _statusText.Target = status;
     }
 
-    private Button Tool(UIBuilder ui, string action, string label, float width)
+    private Button Tool(UIBuilder ui, string action, in LocaleText label, float width)
     {
         ui.PushStyle();
         ui.BackgroundColor(ButtonFill);
-        var button = InspectorUI.RelayButton(ui, this, action, label, width);
+        var button = InspectorUI.RelayButton(ui, this, action, in label, width);
         ui.PopStyle();
         return button;
     }
@@ -935,7 +933,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         layout.ForceExpandWidth.Value = true;
         layout.ForceExpandHeight.Value = false;
 
-        InspectorUI.SectionHeader(rail, "TRACKS", Slot);
+        InspectorUI.SectionHeader(rail, CurvesLocale.Tracks, Slot);
 
         var host = rail.AddSlot("List");
         host.AttachComponent<RectTransform>();
@@ -1049,22 +1047,22 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
     {
         InspectorUI.FixedRow(page, "Key", 42f, out var strip, Slot);
 
-        Caption(strip, "KEY", 46f, InspectorUI.CyanColor);
+        Caption(strip, CurvesLocale.KeyCaption, 46f, InspectorUI.CyanColor);
         Tool(strip, "prev", "<", 40f);
         Tool(strip, "next", ">", 40f);
-        Caption(strip, "Time", 48f, InspectorUI.MutedColor);
+        Caption(strip, CurvesLocale.TimeCaption, 48f, InspectorUI.MutedColor);
         _timeInput.Target = Input(strip, "Time Input", 110f, OnTimeSubmitted);
-        Caption(strip, "Value", 54f, InspectorUI.MutedColor);
+        Caption(strip, CurvesLocale.ValueCaption, 54f, InspectorUI.MutedColor);
         _valueInput.Target = Input(strip, "Value Input", 124f, OnValueSubmitted);
-        _holdButton.Target = Tool(strip, "shape:0", "Hold", 66f);
-        _straightButton.Target = Tool(strip, "shape:1", "Straight", 92f);
-        _smoothButton.Target = Tool(strip, "shape:2", "Smooth", 86f);
-        Tool(strip, "flat", "Flat", 60f);
-        Tool(strip, "add", "Add key", 86f);
+        _holdButton.Target = Tool(strip, "shape:0", CurvesLocale.Hold, 66f);
+        _straightButton.Target = Tool(strip, "shape:1", CurvesLocale.Straight, 92f);
+        _smoothButton.Target = Tool(strip, "shape:2", CurvesLocale.Smooth, 86f);
+        Tool(strip, "flat", CurvesLocale.Flat, 60f);
+        Tool(strip, "add", CurvesLocale.AddKey, 86f);
 
         strip.PushStyle();
         strip.BackgroundColor(InspectorUI.DangerColor);
-        InspectorUI.RelayButton(strip, this, "delete", "Delete", 76f);
+        InspectorUI.RelayButton(strip, this, "delete", CurvesLocale.Delete, 76f);
         strip.PopStyle();
 
         strip.PushStyle();
@@ -1079,13 +1077,13 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         _keyLabel.Target = keyLabel;
     }
 
-    private static void Caption(UIBuilder ui, string label, float width, color tint)
+    private static void Caption(UIBuilder ui, in LocaleText label, float width, color tint)
     {
         ui.PushStyle();
         ui.MinWidth(width);
         ui.PreferredWidth(width);
         ui.FlexibleWidth(0f);
-        var text = ui.Text(label, InspectorUI.FontSize - 1f, tint);
+        var text = ui.Text(in label, InspectorUI.FontSize - 1f, tint);
         InspectorUI.FillParent(text.RectTransform!);
         text.HorizontalAlignment.Value = TextHorizontalAlignment.Right;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
@@ -1120,13 +1118,13 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
 
     private void RefreshTitle()
     {
-        string title = _source == null ? "Curves" : $"Curves · {_source.Title}";
-        if (title == _titleSignature)
+        var named = _source?.Title;
+        string signature = named is { } shown ? shown.Key ?? "|" + shown.Fallback : "";
+        if (signature == _titleSignature)
             return;
-        _titleSignature = title;
-        var shell = Slot.GetComponent<PanelShell>();
-        if (shell != null && shell.Title.Value != title)
-            shell.Title.Value = title;
+        _titleSignature = signature;
+        var title = named is { } source ? CurvesLocale.TitleOf(in source) : CurvesLocale.Title;
+        Slot.GetComponent<PanelShell>()?.SetTitle(in title);
     }
 
     private void RefreshTrackList()
@@ -1168,7 +1166,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         _trackButtons.Clear();
         if (tracks == null || tracks.Count == 0)
         {
-            Note(host, _source == null ? "nothing to show" : _source.IsReady ? "no tracks" : "loading...");
+            Note(host, _source == null ? CurvesLocale.NothingToShow : _source.IsReady ? CurvesLocale.NoTracks : CurvesLocale.Loading);
             host.GetComponent<ScrollContentSizer>()?.Invalidate();
             return;
         }
@@ -1202,16 +1200,16 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
             _trackButtons[i] = button;
         }
         if (tracks.Count > shown)
-            Note(host, $"{tracks.Count - shown} more tracks not listed");
+            Note(host, CurvesLocale.MoreTracks(tracks.Count - shown));
         host.GetComponent<ScrollContentSizer>()?.Invalidate();
     }
 
-    private void Note(Slot host, string text, color? tint = null, TextHorizontalAlignment alignment = TextHorizontalAlignment.Center)
+    private void Note(Slot host, in LocaleText text, color? tint = null, TextHorizontalAlignment alignment = TextHorizontalAlignment.Center)
     {
         InspectorUI.FixedRow(host, "Note", 26f, out var ui, Slot);
         ui.PushStyle();
         ui.FlexibleWidth(1f);
-        var label = ui.Text(text, InspectorUI.FontSize - 2f, tint ?? InspectorUI.MutedColor);
+        var label = ui.Text(in text, InspectorUI.FontSize - 2f, tint ?? InspectorUI.MutedColor);
         InspectorUI.FillParent(label.RectTransform!);
         label.HorizontalAlignment.Value = alignment;
         label.VerticalAlignment.Value = TextVerticalAlignment.Bottom;
@@ -1231,7 +1229,6 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
             return;
         _chipSignature = signature;
 
-        // The chips sit before the label; rebuild them in front of it.
         var label = _trackLabel.Target;
         foreach (var child in new List<Slot>(host.Children))
         {
@@ -1239,7 +1236,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
                 child.Destroy();
         }
         if (label != null && !label.IsDestroyed)
-            label.Content.Value = info == null ? "" : info.Label + (info.Editable ? "" : "  (read only)");
+            LocaleTextRegistry.Bind(label, info == null ? LocaleText.Empty : info.Editable ? LocaleText.Plain(info.Label) : CurvesLocale.ReadOnlyTrack(info.Label));
         if (info == null)
             return;
 
@@ -1252,7 +1249,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
             ui.PushStyle();
             ui.BackgroundColor(active ? tint : new color(tint.r * 0.35f, tint.g * 0.35f, tint.b * 0.35f, 1f));
             ui.TextColor(active ? new color(0.05f, 0.05f, 0.08f, 1f) : InspectorUI.TextColor);
-            var chip = InspectorUI.RelayButton(ui, this, $"chan:{c}", info.Channels[c], info.Channels[c].Length > 2 ? 72f : 44f);
+            var chip = InspectorUI.RelayButton(ui, this, $"chan:{c}", CurvesLocale.Channel(info.Channels[c]), info.Channels[c].Length > 2 ? 72f : 44f);
             ui.PopStyle();
             chip.Slot.OrderOffset.Value = c - 100;
         }
@@ -1327,7 +1324,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         int channel = info == null ? 0 : System.Math.Clamp(Channel.Value, 0, System.Math.Max(0, info.Channels.Length - 1));
         string time = has ? CurveTicks.Exact(_rows[key].Time) : "";
         string value = has && info!.Channels.Length > 0 ? CurveTicks.Exact(_rows[key].Values[channel]) : "";
-        string shape = has ? ShapeName(_rows[key].Shape) : "";
+        int shape = has ? (int)_rows[key].Shape : -1;
         string signature = $"{time}|{value}|{shape}|{key}|{_rows.Count}|{channel}";
         if (signature == _keySignature)
             return;
@@ -1338,17 +1335,16 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         var label = _keyLabel.Target;
         if (label != null && !label.IsDestroyed)
         {
-            string text = has ? $"{key + 1} of {_rows.Count} · {shape}" : _rows.Count == 0 ? "no keys · press twice in the graph to add one" : $"{_rows.Count} keys · press one to select it";
-            if (label.Content.Value != text)
-                label.Content.Value = text;
+            LocaleTextRegistry.Bind(label, has ? CurvesLocale.KeyOf(key + 1, _rows.Count, ShapeName(_rows[key].Shape))
+                : _rows.Count == 0 ? CurvesLocale.NoKeys : CurvesLocale.KeyCount(_rows.Count));
         }
     }
 
-    private static string ShapeName(KeyframeInterpolation shape) => shape switch
+    private static LocaleText ShapeName(KeyframeInterpolation shape) => shape switch
     {
-        KeyframeInterpolation.Step => "hold",
-        KeyframeInterpolation.Cubic => "smooth",
-        _ => "straight",
+        KeyframeInterpolation.Step => CurvesLocale.ShapeHold,
+        KeyframeInterpolation.Cubic => CurvesLocale.ShapeSmooth,
+        _ => CurvesLocale.ShapeStraight,
     };
 
     private static void SetInput(TextInput? input, string text)
@@ -1394,20 +1390,23 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
 
     private void RefreshStatus()
     {
-        string text = Status.Value ?? "";
-        if (string.IsNullOrEmpty(text) && _source != null && !_source.CanEdit)
-            text = _source.ReadOnlyReason;
-        else if (string.IsNullOrEmpty(text) && _source == null)
-            text = Target.Target == null ? "the curve is gone" : "this is not a curve";
-        if (text == _statusSignature)
+        string packed = Status.Value ?? "";
+        var line = LocaleText.Empty;
+        if (packed.Length == 0 && _source != null && !_source.CanEdit)
+            line = _source.ReadOnlyReason;
+        else if (packed.Length == 0 && _source == null)
+            line = Target.Target == null ? CurvesLocale.CurveGone : CurvesLocale.NotACurve;
+        // a packed line unpacks only when it changes, the fallback lines take no arguments so the key alone tells them apart
+        string signature = packed.Length > 0 ? packed : line.Key ?? line.Fallback ?? "";
+        if (signature == _statusSignature)
             return;
-        _statusSignature = text;
+        _statusSignature = signature;
         var label = _statusText.Target;
         if (label != null && !label.IsDestroyed)
-            label.Content.Value = text;
+            LocaleTextRegistry.Bind(label, packed.Length > 0 ? UnpackStatus(packed) : line);
     }
 
-    // Hit radius in canvas units for picking a key, also used to tell a fresh press from a drag.
+    // canvas units. also separates a fresh press from a drag
     public static float KeyPickRadius => 14f;
 
     public static float KeyMatch => KeyMatchPixels;

@@ -8,9 +8,7 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components;
 
-// Gradient stops (a value gradient, a curve driver, a blend shape curve): a position on 0..1 and a
-// value there, one channel per component of the value. The list is read sorted, so stops written in any
-// order come back in time order.
+// Positions are normalized 0-1, with one channel per value component. Reads are sorted by position, regardless of stored order.
 public sealed class GradientStopCurveSource<T> : FieldCurveSource
 {
     private readonly SyncList<GradientStop<T>> _stops;

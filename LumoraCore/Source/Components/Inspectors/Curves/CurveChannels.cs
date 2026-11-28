@@ -7,9 +7,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// A value split into the channels the curve editor draws, and put back together. Built once per type,
-// and the split and join never box, because the sampler runs them for every point of every curve
-// on every redraw.
+// split and join mustnt box, the sampler runs them per point, per curve, per redraw
 public static class CurveChannels<T>
 {
     private delegate void SplitFn(ref T value, float[] into);
@@ -151,7 +149,7 @@ public static class CurveChannels<T>
         }
         if (t == typeof(floatQ))
         {
-            // Degrees, in the order ToEuler reads them: x pitch, y yaw, z roll.
+            // degrees in ToEuler order, x pitch y yaw z roll
             return new Spec
             {
                 Labels = new[] { "X", "Y", "Z" },

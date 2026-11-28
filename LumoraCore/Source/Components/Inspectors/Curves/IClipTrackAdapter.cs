@@ -6,15 +6,13 @@ using Lumora.Core.Assets.Animation;
 
 namespace Lumora.Core.Components;
 
-// The typed half of reading and writing a clip track, behind a face the editor can hold without
-// knowing the value type.
 public interface IClipTrackAdapter
 {
     CurveTrackInfo Describe(AnimationTrack track);
 
     List<CurveKeyRow> Read(AnimationTrack track);
 
-    // A new track carrying the template's node, property and family, with these keys.
+    // new track with the template's node, property and family, and these keys
     AnimationTrack Build(AnimationTrack template, IReadOnlyList<CurveKeyRow> rows);
 
     ICurveSampler Sampler(AnimationTrack track);

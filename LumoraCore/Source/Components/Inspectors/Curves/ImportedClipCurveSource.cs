@@ -12,13 +12,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// The clips inside an imported avatar's animator program, opened as curves: a tail wag, an ear flick,
-// every moving curve of every clip with a length, grouped by clip. Member "clip:<name>" narrows it to one.
-//
-// View only for now. The program is one asset holding every layer's controller and clip as the package
-// wrote them, and changing one clip means writing that clip back into it and re-storing the program; that
-// is its own job. What is shown is exactly what plays: each curve is sampled the way the live animator
-// samples it, in our space (positions and rotations mirrored the way the import mirrors the bones). -xlinka
+// member "clip:<name>" narrows to one clip. view only, an edit means re-storing the one program asset
+// sampled in our space, mirrored the way the import mirrors bones -xlinka
 public sealed class ImportedClipCurveSource : ICurveSource
 {
     private enum Kind
@@ -63,7 +58,7 @@ public sealed class ImportedClipCurveSource : ICurveSource
         }
     }
 
-    public string Title => _clipName.Length > 0 ? _clipName : "Avatar animations";
+    public LocaleText Title => _clipName.Length > 0 ? LocaleText.Plain(_clipName) : CurvesLocale.AvatarAnimations;
 
     public bool IsAlive => !_animator.IsDestroyed;
 
@@ -80,7 +75,7 @@ public sealed class ImportedClipCurveSource : ICurveSource
 
     public bool CanEdit => false;
 
-    public string ReadOnlyReason => IsReady ? "imported avatar animations are view only for now" : "the avatar's animations are loading";
+    public LocaleText ReadOnlyReason => IsReady ? CurvesLocale.ImportedViewOnly : CurvesLocale.ImportedLoading;
 
     public IReadOnlyList<CurveTrackInfo> Tracks
     {
@@ -125,7 +120,7 @@ public sealed class ImportedClipCurveSource : ICurveSource
         }
         clips.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
 
-        // A clip merged twice (once per layer that plays it) lists once.
+        // a clip merged twice, once per layer that plays it, lists once
         var names = new HashSet<string>(StringComparer.Ordinal);
         float longest = 0f;
         foreach (var clip in clips)
@@ -162,9 +157,9 @@ public sealed class ImportedClipCurveSource : ICurveSource
             Channels = channels,
             Editable = false,
             Rotation = kind == Kind.Rotation,
-            // Slopes are drawn as handles where the curve has real ones per channel.
+            // slopes show as handles where the curve has real per-channel ones
             AllowSmooth = kind != Kind.Rotation,
-            ReadOnlyReason = "imported avatar animations are view only for now",
+            ReadOnlyReason = CurvesLocale.ImportedViewOnly,
         });
     }
 
@@ -237,21 +232,20 @@ public sealed class ImportedClipCurveSource : ICurveSource
     {
     }
 
-    public void Commit(int track, IReadOnlyList<CurveKeyRow> before, IReadOnlyList<CurveKeyRow> after, LocaleText step, Action<string> report)
+    public void Commit(int track, IReadOnlyList<CurveKeyRow> before, IReadOnlyList<CurveKeyRow> after, LocaleText step, Action<LocaleText> report)
         => report(ReadOnlyReason);
 
     public void Dispose()
     {
     }
 
-    // An infinite slope holds the key until the next one.
+    // an infinite slope holds the key until the next one
     private static KeyframeInterpolation ShapeOf(float outSlope)
         => float.IsFinite(outSlope) ? KeyframeInterpolation.Cubic : KeyframeInterpolation.Step;
 
     private static float Finite(float slope) => float.IsFinite(slope) ? slope : 0f;
 
-    // Into our space the way the import places the bones: positions and Euler angles about the mirrored
-    // axis flip, scale does not.
+    // into our space like the import places bones, positions and Euler angles about the mirrored axis flip, scale doesnt
     private static float3 Space(Kind kind, float3 v) => kind switch
     {
         Kind.Position => new float3(-v.x, v.y, v.z),

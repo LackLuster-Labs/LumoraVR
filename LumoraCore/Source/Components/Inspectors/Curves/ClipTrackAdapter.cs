@@ -9,9 +9,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// Reads one clip track into editor rows and builds a fresh track back from them. Edits never touch the
-// track they read: the clip is shared by everyone who requested it, so a changed key would show up in
-// every animator on this machine without ever reaching anyone else's. -xlinka
+// edits never touch the read track, the clip is shared so a changed key hits every local animator but reaches no peer -xlinka
 public sealed class ClipTrackAdapter<T> : IClipTrackAdapter
 {
     private static readonly int ChannelCount = CurveChannels<T>.Count;
@@ -29,13 +27,13 @@ public sealed class ClipTrackAdapter<T> : IClipTrackAdapter
             Whole = Kind is CurveValueKind.Whole or CurveValueKind.Flag,
             HoldOnly = discrete || Kind == CurveValueKind.Flag,
             AllowHold = true,
-            // Cubic rotation keys carry quaternion-space tangents nobody can aim by hand.
+            // cubic rotation keys have quaternion-space tangents, unaimable by hand
             AllowSmooth = !discrete && Kind is CurveValueKind.Scalar or CurveValueKind.Whole,
         };
         if (Kind == CurveValueKind.Text)
         {
             info.Editable = false;
-            info.ReadOnlyReason = "text keys have no curve to draw";
+            info.ReadOnlyReason = CurvesLocale.TextKeys;
         }
         return info;
     }
@@ -114,8 +112,8 @@ public sealed class ClipTrackAdapter<T> : IClipTrackAdapter
         return CurveChannels<T>.Join(row.Values);
     }
 
-    // Each key's Euler angles moved by whole turns to sit nearest the key before it, so a bone turning
-    // through 180 draws as one sweep instead of a jump to the other edge of the graph.
+    // shift each key's Euler angles by whole turns to sit nearest the previous key
+    // so a bone turning through 180 draws as one sweep, not a jump to the other edge of the graph
     private static void Unwrap(List<CurveKeyRow> rows)
     {
         for (int i = 1; i < rows.Count; i++)

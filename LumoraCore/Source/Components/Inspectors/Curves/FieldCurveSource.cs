@@ -9,10 +9,6 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
-// A curve that lives in a component's own fields: points on 0..1, straight lines between them, flat
-// past the ends. These are plain synced lists, so a drag writes straight through and everyone watches
-// the point move; the release makes the whole gesture one undo step that puts the list back. The list
-// is always written back sorted by time, which is how every one of these fields reads itself anyway.
 public abstract class FieldCurveSource : ICurveSource
 {
     protected readonly Component Owner;
@@ -37,7 +33,7 @@ public abstract class FieldCurveSource : ICurveSource
         };
     }
 
-    // What the field reads as with no points at all.
+    // value with no points at all
     protected abstract float EmptyValue { get; }
 
     protected abstract SyncElement ListElement { get; }
@@ -48,9 +44,8 @@ public abstract class FieldCurveSource : ICurveSource
 
     protected abstract long Hash();
 
-    public string Title => $"{OwnerName(Owner)} · {_member}";
+    public LocaleText Title => LocaleText.Plain($"{OwnerName(Owner)} · {_member}");
 
-    // The object it sits on reads better than the component type ("Tail Physbone", not "DynamicBoneChain").
     private static string OwnerName(Component owner)
     {
         string name = owner.Slot?.Name.Value ?? "";
@@ -82,7 +77,7 @@ public abstract class FieldCurveSource : ICurveSource
 
     public bool CanEdit => IsAlive && !ListElement.IsConfigLocked;
 
-    public string ReadOnlyReason => !IsAlive ? "the field is gone" : ListElement.IsConfigLocked ? "host-configured, edit it in Session" : "";
+    public LocaleText ReadOnlyReason => !IsAlive ? CurvesLocale.FieldGone : ListElement.IsConfigLocked ? CurvesLocale.FieldHostConfigured : LocaleText.Empty;
 
     public IReadOnlyList<CurveTrackInfo> Tracks => _tracks;
 
@@ -115,7 +110,7 @@ public abstract class FieldCurveSource : ICurveSource
         }
     }
 
-    public void Commit(int track, IReadOnlyList<CurveKeyRow> before, IReadOnlyList<CurveKeyRow> after, LocaleText step, Action<string> report)
+    public void Commit(int track, IReadOnlyList<CurveKeyRow> before, IReadOnlyList<CurveKeyRow> after, LocaleText step, Action<LocaleText> report)
     {
         if (!CanEdit)
         {
@@ -128,14 +123,13 @@ public abstract class FieldCurveSource : ICurveSource
         }
         catch (UnauthorizedAccessException)
         {
-            report("you may not change this field here");
+            report(CurvesLocale.FieldNotAllowed);
             return;
         }
         InspectorUndo.Record(Owner, new FieldCurveUndoBatch(this, before, after, step));
-        report("");
+        report(LocaleText.Empty);
     }
 
-    // For the undo step: false when the field is gone or refuses the write.
     internal bool Restore(IReadOnlyList<CurveKeyRow> rows)
     {
         if (!CanEdit)
@@ -147,7 +141,7 @@ public abstract class FieldCurveSource : ICurveSource
         }
         catch (UnauthorizedAccessException ex)
         {
-            LumoraLogger.Warn($"FieldCurveSource: undo on {Title} refused: {ex.Message}");
+            LumoraLogger.Warn($"FieldCurveSource: undo on {Title.Fallback} refused: {ex.Message}");
             return false;
         }
     }

@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// The grab action on a tab tears it off into its own inspector, already in the hand. A panel's only tab
-// declines, so gripping it moves the whole panel like any other spot on the frame.
+// The last tab cannot detach; grabbing it moves the whole panel.
 [ComponentCategory("Hidden")]
 public sealed class InspectorTabGrip : Component, IProxySource
 {

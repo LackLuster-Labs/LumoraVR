@@ -9,6 +9,6 @@ public enum CurveValueKind
     Whole,
     Flag,
     Rotation,
-    // No channels at all: text keys can be listed but not drawn.
+    // no channels at all so text keys can be listed but not drawn
     Text,
 }

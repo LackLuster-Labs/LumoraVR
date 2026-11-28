@@ -4,8 +4,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// One inspector tab's parked view. The panel's own Root/Selected/expansion fields ARE the live tab; this
-// only holds a tab's state while another one is showing.
+// parked state of a tab that isn't showing. the panel's own Root/Selected/expansion fields ARE the live tab
 [HideInInspector]
 [ComponentCategory("Hidden")]
 public sealed class InspectorTab : Component
@@ -18,7 +17,6 @@ public sealed class InspectorTab : Component
     public readonly Sync<float2> ComponentScroll = new();
     public readonly Sync<float> HierarchyWidth = new(SceneInspectorPanel.DefaultHierarchyWidth);
 
-    // A parked view, the same kind of state as the panel's live one.
     public override void OnAwake()
     {
         base.OnAwake();
