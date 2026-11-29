@@ -14,11 +14,7 @@ namespace Lumora.Godot.Debug;
 
 #nullable enable
 
-/// <summary>
-/// Sends log messages, performance data, and memory breakdowns
-/// to the debug console process via UDP on localhost.
-/// Fire-and-forget: if the console isn't running, packets are silently dropped.
-/// </summary>
+// fire and forget over localhost UDP, no console running means packets silently drop
 public class DebugUdpSender : IDisposable
 {
     private readonly UdpClient _client;
@@ -36,7 +32,7 @@ public class DebugUdpSender : IDisposable
 
     private void OnLog(Logger.LogLevel level, string timestamp, string message)
     {
-        // Sanitize pipes from message to not break protocol
+        // '|' is the field separator, a raw one breaks the packet
         var safeMsg = message.Replace('|', '/');
         Send($"{level}|{timestamp}|{safeMsg}");
     }
@@ -50,29 +46,19 @@ public class DebugUdpSender : IDisposable
             Send($"ERROR|{DateTime.Now:HH:mm:ss}|APPLICATION TERMINATING");
     }
 
-    /// <summary>
-    /// Send performance metrics to the debug console.
-    /// </summary>
     public void SendPerf(
         float fps, float frameTime, float renderTime, float physicsTime,
         string worldName, int slots, int components, int users,
         long gcMemBytes, long videoMemBytes, int godotObjects, int godotNodes)
     {
-        // worldName is the one user-authored string in this packet and was the only one going in raw.
-        // '|' is the field separator, so a world called "Bob | Test" shifted every field after it: slot
-        // count read the world name's tail, component count read the slot count, and so on down the
-        // line. The receiver only checks the field COUNT, so nothing rejected it - the tab just showed
-        // confident nonsense. -xlinka
+        // worldName is user-authored so sanitize it. a stray '|' shifts every later field and the receiver only
+        // checks the field COUNT so nothing rejects it -xlinka
         Send($"PERF|{fps:F1}|{frameTime:F2}|{renderTime:F2}|{physicsTime:F2}" +
              $"|{SanitizeField(worldName)}|{slots}|{components}|{users}" +
              $"|{gcMemBytes}|{videoMemBytes}|{godotObjects}|{godotNodes}");
     }
 
-    /// <summary>
-    /// Send memory breakdown to the debug console.
-    /// Format:
-    /// MEM|committedBytes|gcBytes|gen0|gen1|gen2|estimatedBytes|workingSetBytes|privateBytes|videoBytes|godotObjects|godotNodes|name:count:bytes,name:count:bytes,...
-    /// </summary>
+    // MEM|committedBytes|gcBytes|gen0|gen1|gen2|estimatedBytes|workingSetBytes|privateBytes|videoBytes|godotObjects|godotNodes|name:count:bytes,name:count:bytes,...
     public void SendMemory(
         long committedBytes,
         long gcBytes,
@@ -93,10 +79,7 @@ public class DebugUdpSender : IDisposable
             $"|{workingSetBytes}|{privateBytes}|{videoBytes}|{godotObjects}|{godotNodes}|{components}");
     }
 
-    /// <summary>
-    /// Send GPU/render-pipeline stats to the debug console (the "Render / GPU" tab).
-    /// Format: RNDR|drawCalls|primitives|objectsInFrame|textureMemBytes|bufferMemBytes|videoMemBytes
-    /// </summary>
+    // RNDR|drawCalls|primitives|objectsInFrame|textureMemBytes|bufferMemBytes|videoMemBytes
     public void SendRenderStats(
         long drawCalls, long primitives, long objectsInFrame,
         long textureMemBytes, long bufferMemBytes, long videoMemBytes)
@@ -104,10 +87,7 @@ public class DebugUdpSender : IDisposable
         Send($"RNDR|{drawCalls}|{primitives}|{objectsInFrame}|{textureMemBytes}|{bufferMemBytes}|{videoMemBytes}");
     }
 
-    /// <summary>
-    /// Send the latest-frame update profile, both by component type and by slot, for the profiler tab.
-    /// Format: PROF|name:ms:count,name:ms:count,...|name:ms:count,... (components segment | slots segment)
-    /// </summary>
+    // PROF|name:ms:count,name:ms:count,...|name:ms:count,... (components segment | slots segment)
     public void SendProfile(
         IEnumerable<(string name, double ms, int count)> byComponent,
         IEnumerable<(string name, double ms, int count)> bySlot)
@@ -119,16 +99,10 @@ public class DebugUdpSender : IDisposable
         Send($"PROF|{comps}|{slots}");
     }
 
-    /// <summary>
-    /// Send the networking snapshot to the debug console (the "Network" tab): session role/identity,
-    /// the sync traffic counters, and one row per live connection (user, transport, endpoint, ping,
-    /// encryption, bytes received).
-    /// Format:
-    /// NET|role|world|sessionId|visibility|syncRate|connCount|latencyMs|allEncrypted
-    ///    |sDeltas|rDeltas|sFulls|rFulls|sStreams|rStreams|sRaw|rRaw|corrections|processed|lastDeltaChanges
-    ///    |toProcess|toTransmit|incoming|pendingStreams|uploads|downloads|assetRequests|relays
-    ///    |name~transport~endpoint~ping~enc~recvBytes;name~...
-    /// </summary>
+    // NET|role|world|sessionId|visibility|syncRate|connCount|latencyMs|allEncrypted
+    // |sDeltas|rDeltas|sFulls|rFulls|sStreams|rStreams|sRaw|rRaw|corrections|processed|lastDeltaChanges
+    // |toProcess|toTransmit|incoming|pendingStreams|uploads|downloads|assetRequests|relays
+    // |name~transport~endpoint~ping~enc~recvBytes;name~...
     public void SendNetwork(
         string role, string worldName, string sessionId, string visibility,
         int syncRate, int connCount, int latencyMs, bool allEncrypted,
@@ -159,8 +133,8 @@ public class DebugUdpSender : IDisposable
             .Replace(',', ';');
     }
 
-    // Network rows use '~' (field) and ';' (row) separators on top of the '|' top-level delimiter, so
-    // strip all three from free-text fields (user names, endpoints) to keep the packet parseable.
+    // network rows split on '~' for fields and ';' for rows under the '|' delimiter so strip all three from free text
+    // like user names and endpoints
     private static string NetField(string value)
     {
         if (string.IsNullOrEmpty(value))
@@ -171,16 +145,6 @@ public class DebugUdpSender : IDisposable
             .Replace(';', ',');
     }
 
-    // One frame's full cost breakdown: the six world phases plus the late pass, alongside what the
-    // renderer charged for the same frame. This is the packet that answers "what is eating my frame",
-    // which nothing before it could - the world phases were computed every frame and thrown away, and
-    // the old PERF frame time was not a measurement at all, just 1000/fps off a rounded replicated
-    // value. Everything here is measured. -xlinka
-    //
-    // Draw calls arrive split by PASS (visible / shadow / canvas) because "12000 draw calls" and "9000
-    // of them are the shadow pass" are completely different problems with completely different fixes.
-    // Viewports arrive separately for the same reason: the dash, every mirror and every camera render
-    // the world again, and a single global number cannot say which one is doing it.
     public void SendFrame(in FramePacket f)
     {
         var sb = new StringBuilder(1024);
@@ -198,9 +162,6 @@ public class DebugUdpSender : IDisposable
         L(f.GpuTextureBytes); L(f.GpuBufferBytes); L(f.GpuTotalBytes);
         L(f.OrphanNodes); L(f.StaticMemBytes);
         L(f.PhysicsActiveObjects); L(f.PhysicsCollisionPairs); L(f.PhysicsIslands);
-        // Pipeline compilations are the shader-stutter tell: a nonzero count mid-session means the
-        // driver stopped to compile something, which reads as a hitch nothing else in the profile
-        // explains. Zero on a warm frame is the healthy answer.
         L(f.PipeCanvas); L(f.PipeMesh); L(f.PipeSurface); L(f.PipeDraw); L(f.PipeSpecialization);
         L(f.DriverAllocationCount); L(f.DriverTotalMemBytes);
 
@@ -230,8 +191,33 @@ public class DebugUdpSender : IDisposable
         sb.Append('|').Append(SanitizeField(f.PerfReport ?? string.Empty));
         N(f.ScriptsMs);
 
+        N(f.GodotAfterMs); N(f.GodotDrawMs); N(f.GodotBetweenMs); N(f.GodotPhysicsMs); N(f.GodotBeforeMs);
+        N(f.RunnerMs); N(f.OursGodotMs);
+        sb.Append('|');
+        first = true;
+        if (f.GodotSideCosts != null)
+        {
+            foreach (var entry in f.GodotSideCosts)
+            {
+                if (!first) sb.Append(',');
+                first = false;
+                sb.Append(SanitizeField(entry.Name)).Append(':')
+                  .Append(entry.Ms.ToString("F4", CultureInfo.InvariantCulture)).Append(':')
+                  .Append(entry.Count.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        for (int pass = 0; pass < GpuPassFields; pass++)
+            N(f.GpuPassMs != null && pass < f.GpuPassMs.Length ? f.GpuPassMs[pass] : -1.0);
+        N(f.OtherWorldsMs);
+
         Send(sb.ToString());
     }
+
+    // main view GPU ms by pass, prepass then shadows and opaque, sky, before transparent, transparent, post and 2d
+    public const int GpuPassFields = 6;
+    // fields after the godot side list, the passes then the other worlds
+    public const int FrameTailFields = GpuPassFields + 1;
 
     public readonly struct FrameViewport
     {
@@ -245,8 +231,6 @@ public class DebugUdpSender : IDisposable
         public double CpuMs { get; }
     }
 
-    // Grouped into a struct because the argument list had passed the point where a caller could get the
-    // order right by reading it.
     public struct FramePacket
     {
         public double CpuFrameMs;
@@ -261,11 +245,17 @@ public class DebugUdpSender : IDisposable
         public long PipeCanvas, PipeMesh, PipeSurface, PipeDraw, PipeSpecialization;
         public long DriverAllocationCount, DriverTotalMemBytes;
         public string? PerfReport;
+        // godots own frame stages with our hook code taken out, -1 when the stages didn't see the frame whole
+        public double GodotAfterMs, GodotDrawMs, GodotBetweenMs, GodotPhysicsMs, GodotBeforeMs;
+        public double RunnerMs, OursGodotMs;
+        public IEnumerable<(string Name, double Ms, int Count)>? GodotSideCosts;
         public IEnumerable<(string Name, double Ms, int Count)> HookCosts;
         public IEnumerable<FrameViewport> Viewports;
+        public double[]? GpuPassMs;
+        public double OtherWorldsMs;
     }
 
-    // UDP datagram ceiling with headroom. Anything past this cannot be delivered at all.
+    // UDP datagram ceiling with headroom, anything bigger can't be sent at all
     private const int MaxDatagramBytes = 65000;
 
     private void Send(string message)
@@ -279,13 +269,7 @@ public class DebugUdpSender : IDisposable
                 return;
             }
 
-            // An oversize packet used to vanish here with no trace at all, so a tab would quietly stop
-            // updating and the only symptom was stale numbers that still looked plausible. The list
-            // packets (MEM, PROF, NET) are the ones that can grow, and they grow exactly when a session
-            // gets big - which is when someone is most likely to be profiling it.
-            //
-            // A marker rather than a log call, because Send is what Logger.OnLogWritten calls: logging
-            // from in here would recurse straight back into itself. -xlinka
+            // marker not a log call, Send is what Logger.OnLogWritten calls so logging here would recurse -xlinka
             int split = message.IndexOf('|');
             string prefix = split > 0 ? message.Substring(0, split) : "?";
             var marker = Encoding.UTF8.GetBytes($"DROP|{prefix}|{bytes.Length}");

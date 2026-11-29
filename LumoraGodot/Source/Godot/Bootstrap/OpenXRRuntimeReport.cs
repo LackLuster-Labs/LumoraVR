@@ -10,20 +10,8 @@ using System.Text;
 
 namespace Lumora.Source.Godot.Bootstrap;
 
-// WHICH OpenXR runtime the loader is going to pick, and which ones are installed.
-//
-// A PC can have several runtimes side by side, and exactly one of them is active at a time. Only the
-// active one is asked whether a headset exists, so the whole of VR comes down to this one registry
-// value: if Virtual Desktop's runtime is active and you are streaming over Steam Link, the game asks
-// Virtual Desktop whether a headset is connected, it truthfully says no, and you land on the desktop
-// wondering why. The runtime name never reaches us through Godot either - the OpenXR module prints
-// it to stdout and the interface has no binding for it in this build - so when the session fails to
-// start, the log says "no headset" and nothing about the reason.
-//
-// This reads the same two places the OpenXR loader reads, in the loader's own order, and turns them
-// into something a person can act on. No registry package: the TFM is plain net9.0 so that would be
-// a dependency for a diagnostic, and reg.exe is on every Windows install and costs one process at
-// the moment VR has already failed. -xlinka
+// after VR fails, check the loaders runtime locations in priority order - xlinka
+// reg.exe avoids a Windows-specific target framework - xlinka
 public static class OpenXRRuntimeReport
 {
     private const string RegistryPath = @"SOFTWARE\Khronos\OpenXR\1";
@@ -52,8 +40,8 @@ public static class OpenXRRuntimeReport
 
     public static IReadOnlyList<string> AvailablePaths { get { Load(); return _availablePaths; } }
 
-    // Forget the cached read. The active runtime can be switched from SteamVR's settings while the
-    // game sits on the desktop waiting for a headset, and re-reading is what makes that recoverable.
+    // drops the cached read. the active runtime can be switched from SteamVR settings while we wait on the desktop
+    // for a headset, re-reading picks that up
     public static void Invalidate() => _cached = false;
 
     public static string Describe(string? jsonPath)
@@ -104,12 +92,12 @@ public static class OpenXRRuntimeReport
         return false;
     }
 
-    // Steam Link streams into SteamVR, and the OpenXR loader only ever asks the ONE active runtime. A PC that
-    // also has Virtual Desktop or the Meta app installed often has theirs active, so a person sitting in a
-    // headset streamed through SteamVR gets a truthful "no headset" and a desktop window. When that runtime
-    // has just said no and SteamVR's server is running, this points the loader at SteamVR for this process
-    // only (the loader reads XR_RUNTIME_JSON on every instance it creates); the machine's own setting is
-    // left as it is. A person who set XR_RUNTIME_JSON themselves is never overridden. -xlinka
+    // the loader only asks the ONE active runtime. a running SteamVR is what the user is in, Steam Link streams into
+    // it and overlays and its dashboard live in it
+    // so ask SteamVR first, a streaming apps own runtime grabs the headset the moment a session starts there and
+    // closes SteamVR, overlays and all, fucking rude
+    // point XR_RUNTIME_JSON at SteamVR for this process, the loader reads it per instance. machine setting untouched
+    // and a user-set XR_RUNTIME_JSON never gets overridden -xlinka
     public static bool SteerToRunningSteamVR()
     {
         if (!OperatingSystem.IsWindows())
@@ -129,12 +117,22 @@ public static class OpenXRRuntimeReport
         if (!running)
             return false;
         Environment.SetEnvironmentVariable("XR_RUNTIME_JSON", steamVr);
+        _steered = true;
         return true;
     }
 
-    // What to put in the log when OpenXR reported no headset. Names the runtime that was asked, and
-    // where a different installed runtime is the likely answer, says so in the words of the thing the
-    // person was trying to do.
+    private static bool _steered;
+
+    // SteamVR running with no headset of its own, back to the machines active runtime
+    public static bool Unsteer()
+    {
+        if (!_steered)
+            return false;
+        _steered = false;
+        Environment.SetEnvironmentVariable("XR_RUNTIME_JSON", null);
+        return true;
+    }
+
     public static string DiagnoseNoHeadset()
     {
         Load();
@@ -155,9 +153,6 @@ public static class OpenXRRuntimeReport
           .Append(", from ").Append(_activeSource)
           .Append(", and it reports no headset. ");
 
-        // A runtime that only ever serves its own streaming session is the single most common way to
-        // end up flat: it is active because it was used last, and it has nothing to say about the
-        // headset being used now.
         bool streamingRuntime = kind == RuntimeKind.VirtualDesktop;
         bool steamInstalled = IsInstalled(RuntimeKind.SteamVR);
 
@@ -172,6 +167,11 @@ public static class OpenXRRuntimeReport
             sb.Append("SteamVR is active, so the headset has to be connected to SteamVR before the game ")
               .Append("starts, or connect it now - VR is entered automatically when one appears. ");
         }
+        else if (kind == RuntimeKind.Pimax)
+        {
+            sb.Append("Pimax's runtime is active, so Pimax Play has to be running with the headset on before the game ")
+              .Append("starts, or connect it now - VR is entered automatically when one appears. ");
+        }
 
         if (_availablePaths.Count > 1)
             sb.Append("Installed runtimes: ").Append(string.Join(", ", DescribeAll())).Append(". ");
@@ -180,13 +180,8 @@ public static class OpenXRRuntimeReport
         return sb.ToString().TrimEnd();
     }
 
-    // WHAT WE READ IS THE PREFIX, NOT THE MACHINE.
-    //
-    // Under Proton the Khronos keys and the runtime JSON paths are whatever the prefix happens to
-    // have, which is usually nothing: the OpenXR loader on that side is handed its runtime through
-    // XR_RUNTIME_JSON instead, which is why that is read first and why an empty registry here is not
-    // the finding it would be on Windows. Say so rather than telling a Linux user to go and change a
-    // registry value that has no bearing on anything. -xlinka
+    // WHAT WE READ IS THE PREFIX, NOT THE MACHINE
+    // under Proton the loader gets its runtime through XR_RUNTIME_JSON so an empty registry here means fuck all -xlinka
     private static void AppendWineCaveat(StringBuilder sb)
     {
         if (!Lumora.Core.WinePlatform.IsWine)
@@ -217,8 +212,6 @@ public static class OpenXRRuntimeReport
         if (!OperatingSystem.IsWindows())
             return;
 
-        // The loader honours this above everything else, and launchers use it to pin a runtime for
-        // one process. If it is set and nobody remembers setting it, that IS the answer.
         var env = Environment.GetEnvironmentVariable("XR_RUNTIME_JSON");
         if (!string.IsNullOrWhiteSpace(env))
         {

@@ -9,10 +9,6 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot.Bootstrap;
 
-// Says so in the log when the action map this build carries is short of a profile. A runtime only gets
-// bindings for the profiles in the map, so a missing one is a controller whose sticks and buttons do
-// nothing, and nothing else shows it. The editor once dropped seven of them on a reload (see
-// addons/action_map_guard) and six builds shipped that way. One load of the map, off the main thread. -xlinka
 public static class OpenXRActionMapCheck
 {
     private static readonly string[] Expected =

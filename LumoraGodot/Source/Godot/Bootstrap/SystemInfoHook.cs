@@ -46,8 +46,7 @@ public partial class SystemInfoHook : Node
 
         CPUName = OS.GetProcessorName();
 
-        // Godot answers "Windows 10.0.x" inside a prefix, so a Steam Deck reports itself as a
-        // Windows PC everywhere this string is shown. Say what is really underneath.
+        // under Wine godot reports Windows 10.0.x so a Deck shows up as a fucking Windows PC wherever this string goes
         OSName = OS.GetName() + " " + OS.GetVersion();
         if (Lumora.Core.WinePlatform.IsWine)
             OSName += " [" + Lumora.Core.WinePlatform.Describe() + "]";
@@ -71,6 +70,7 @@ public partial class SystemInfoHook : Node
 
     public override void _Process(double delta)
     {
+        using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("SystemInfoHook");
         double currentTime = Time.GetTicksUsec() / 1000000.0;
         double frameDelta = currentTime - _lastFrameTime;
         _lastFrameTime = currentTime;
@@ -91,8 +91,7 @@ public partial class SystemInfoHook : Node
             _frameCount = 0;
         }
 
-        // GPU time (Godot 4.x doesn't expose direct GPU time easily)
-        // Approximate from frame time
+        // not GPU time, godot doesnt expose it here so its approximated from frame time
         GPUTimeMs = (float)(frameDelta * 1000.0);
     }
 

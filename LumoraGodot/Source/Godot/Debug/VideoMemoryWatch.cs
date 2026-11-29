@@ -8,18 +8,25 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Godot.Debug;
 
-// Where video memory went, said in the log whenever the total moves by Step or more: the renderer's texture
-// and buffer totals, the device allocator's own, and what in the scene holds geometry. An avatar arriving
-// took gigabytes that the texture uploads added up to a small part of, and the one total the frame report
-// carries says nothing about whose they are. Main thread, a look every couple of seconds; the scene walk
-// only happens when the total has moved. -xlinka
 internal static class VideoMemoryWatch
 {
-    private const long Step = 64L << 20;
+    // log only on a new high by this much, one line per real growth not every avatar coming and going
+    // the node walk below isnt free in a big world
+    private const long Step = 512L << 20;
     private const double IntervalSeconds = 2.0;
 
     private static double _timer;
-    private static long _lastTotal = -1;
+    private static long _highest = -1;
+
+    // read on the render thread and used a tick later. from main these getters wait on the render thread, 40-80 ms a
+    // fucking read with it separate, and the device refuses main-thread calls there anyway
+    private static readonly object Gate = new();
+    private static readonly Callable Read = Callable.From(ReadOnRenderThread);
+    private static int _queued;
+    private static bool _have;
+    private static bool _askedTotal;
+    private static long _total, _pipelines, _textures, _buffers;
+    private static string _device = string.Empty;
 
     public static void Tick(double delta, Node? root)
     {
@@ -28,22 +35,31 @@ internal static class VideoMemoryWatch
             return;
         _timer = 0;
 
-        long total = (long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.VideoMemUsed);
-        if (_lastTotal >= 0 && Math.Abs(total - _lastTotal) < Step)
-            return;
-        long before = _lastTotal;
-        _lastTotal = total;
+        if (System.Threading.Interlocked.CompareExchange(ref _queued, 1, 0) == 0)
+            RenderingServer.CallOnRenderThread(Read);
 
-        long textures = (long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TextureMemUsed);
-        long buffers = (long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.BufferMemUsed);
-        string device = string.Empty;
-        var rd = RenderingServer.GetRenderingDevice();
-        if (rd != null)
+        long total, pipelines, textures, buffers;
+        string device;
+        lock (Gate)
         {
-            device = $"; device textures {(long)rd.GetMemoryUsage(RenderingDevice.MemoryType.Textures) >> 20} MB, "
-                   + $"buffers {(long)rd.GetMemoryUsage(RenderingDevice.MemoryType.Buffers) >> 20} MB, "
-                   + $"total {(long)rd.GetMemoryUsage(RenderingDevice.MemoryType.Total) >> 20} MB";
+            if (!_have)
+                return;
+            total = _total;
+            pipelines = _pipelines;
+            textures = _textures;
+            buffers = _buffers;
+            device = _device;
         }
+
+        // renderer total includes the upload buffers, which live in system memory. the card itself only holds
+        // textures + buffers -xlinka
+        long card = textures + buffers;
+        Lumora.Core.MemoryWatch.NoteRenderer(total, pipelines, Lumora.Core.Assets.ShaderBuildStatus.Held);
+        Lumora.Core.MemoryWatch.NoteCard(card);
+        if (_highest >= 0 && card - _highest < Step)
+            return;
+        long before = _highest;
+        _highest = card;
 
         int instances = 0, skinned = 0, multimeshInstances = 0, particles = 0;
         long vertices = 0, shapeVertices = 0, biggestShapeVertices = 0;
@@ -86,9 +102,52 @@ internal static class VideoMemoryWatch
                 stack.Push(child);
         }
 
-        LumoraLogger.Log($"VideoMemoryWatch: {total >> 20} MB (was {(before < 0 ? "-" : (before >> 20).ToString())}): textures {textures >> 20} MB, "
-                       + $"buffers {buffers >> 20} MB{device}; {instances} mesh instances ({skinned} skinned) over {meshes.Count} meshes, "
+        long staging = System.Math.Max(0L, total - card);
+        LumoraLogger.Log($"VideoMemoryWatch: {card >> 20} MB on the card (was {(before < 0 ? "-" : (before >> 20).ToString())}): textures {textures >> 20} MB "
+                       + $"({Lumora.Godot.Hooks.TextureAssetHook.DescribeHeld()}), buffers {buffers >> 20} MB; {staging >> 20} MB more in upload buffers "
+                       + $"in system memory{device}; {instances} mesh instances ({skinned} skinned) over {meshes.Count} meshes, "
                        + $"{vertices} vertices, {shapeVertices} blend-shape vertices (most: {biggest}), "
                        + $"{multimeshInstances} multimesh instances, {particles} GPU particles");
+    }
+
+    private static void ReadOnRenderThread()
+    {
+        long total = (long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.VideoMemUsed);
+        long pipelines = (long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.PipelineCompilationsCanvas)
+            + (long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.PipelineCompilationsMesh)
+            + (long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.PipelineCompilationsSurface)
+            + (long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.PipelineCompilationsDraw)
+            + (long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.PipelineCompilationsSpecialization);
+        long textures = (long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TextureMemUsed);
+        long buffers = (long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.BufferMemUsed);
+        string device = string.Empty;
+        var rd = RenderingServer.GetRenderingDevice();
+        // card size, read once. the settings page shows session usage against it
+        if (!_askedTotal)
+        {
+            _askedTotal = true;
+            long card = GraphicsCardMemory.Total(rd);
+            if (card > 0)
+            {
+                Lumora.Core.MemoryWatch.NoteVideoTotal(card);
+                LumoraLogger.Log($"VideoMemoryWatch: the graphics card has {card >> 20} MB");
+            }
+        }
+        if (rd != null)
+        {
+            device = $"; device textures {(long)rd.GetMemoryUsage(RenderingDevice.MemoryType.Textures) >> 20} MB, "
+                   + $"buffers {(long)rd.GetMemoryUsage(RenderingDevice.MemoryType.Buffers) >> 20} MB, "
+                   + $"total {(long)rd.GetMemoryUsage(RenderingDevice.MemoryType.Total) >> 20} MB";
+        }
+        lock (Gate)
+        {
+            _total = total;
+            _pipelines = pipelines;
+            _textures = textures;
+            _buffers = buffers;
+            _device = device;
+            _have = true;
+        }
+        System.Threading.Interlocked.Exchange(ref _queued, 0);
     }
 }

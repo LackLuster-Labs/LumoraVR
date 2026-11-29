@@ -6,17 +6,28 @@ using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
 using DiscordRPC;
+using Lumora.Core.Localization;
 
 namespace Lumora.Source.Godot.Bootstrap;
 
-// Closed: a Private world. Its host's door only takes accounts on the host's invite book, and a Discord ask or
-// invite names a Discord user, never one of ours, so there is nothing to put on the book for it. The presence
-// carries no join secret for one, so Discord offers neither.
+// Closed = Private world, a Discord invite names a Discord user so theres nothing to put on the hosts invite book
+// no join secret so Discord offers neither
 public sealed record DiscordPresenceState(string SessionId, string Name, string Mode, int Users, int MaxUsers,
     bool Public, bool AllowJoin, bool Networked, IReadOnlyList<Uri> Addresses, bool Closed = false);
 
 public static class DiscordPresence
 {
+    public static readonly LocaleText InviteName = "Discord.Invite.Name".AsLocale("Discord invite");
+    private static readonly LocaleText Unnamed = "Discord.Presence.Unnamed".AsLocale("Unnamed world");
+    private static readonly LocaleText InUserspace = "Discord.Presence.InUserspace".AsLocale("In Userspace");
+    private static readonly LocaleText PublicWorld = "Discord.Presence.Public".AsLocale("Public world");
+    private static readonly LocaleText PrivateWorld = "People.Where.Private".AsLocale("In a private world");
+    private static readonly LocaleText Userspace = "Discord.Presence.Userspace".AsLocale("Userspace");
+
+    private static LocaleText WorldKind(bool isPublic, string mode) => isPublic
+        ? "Discord.Presence.PublicMode".AsLocale("Public world · {0, select, Social {Social} Event {Event} other {Builder}}", mode)
+        : "Discord.Presence.PrivateMode".AsLocale("Private world · {0, select, Social {Social} Event {Event} other {Builder}}", mode);
+
     public static RichPresence Build(DiscordPresenceState? world, DateTime started, string version)
     {
         bool isPublic = world is { Public: true, Networked: true };
@@ -28,15 +39,15 @@ public static class DiscordPresence
             identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
         var presence = new RichPresence
         {
-            Details = isPublic ? Text(string.IsNullOrWhiteSpace(world!.Name) ? "Unnamed world" : world.Name) : null,
-            State = world == null ? "In Userspace" : isPublic ? "Public world" : "In a private world",
+            Details = isPublic ? Text(string.IsNullOrWhiteSpace(world!.Name) ? Unnamed.Resolve() : world.Name) : null,
+            State = (world == null ? InUserspace : isPublic ? PublicWorld : PrivateWorld).Resolve(),
             Timestamps = new Timestamps(started),
             Assets = new Assets
             {
                 LargeImageKey = "lumoravr",
                 LargeImageText = Text("LumoraVR " + version),
                 SmallImageKey = isPublic ? "status_public" : "status_private",
-                SmallImageText = world == null ? "Userspace" : Text((isPublic ? "Public" : "Private") + " world · " + world.Mode),
+                SmallImageText = world == null ? Userspace.Resolve() : Text(WorldKind(isPublic, world.Mode).Resolve()),
             },
             Party = new Party
             {
@@ -50,7 +61,7 @@ public static class DiscordPresence
         return presence;
     }
 
-    // Discord limits these fields in UTF-8 bytes, not UTF-16 characters.
+    // discord limits these fields in UTF-8 bytes, not UTF-16 chars
     private static string Text(string value)
     {
         var result = new StringBuilder();

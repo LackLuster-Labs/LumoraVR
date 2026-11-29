@@ -8,16 +8,16 @@ using Godot;
 using Lumora.Core.Persistence;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
-// First autoload in the tree: pins the one data folder before anything can write to disk, then folds
-// the folders older builds scattered across the profile into it. Runs before the engine exists, so no
-// file is open yet and a folder move is a rename on the same volume. -xlinka
+// first autoload, pins the data folder before anything writes to disk then folds in the folders older builds
+// scattered all over the profile
+// runs before the engine exists so nothing is open yet and a folder move is a same-volume rename -xlinka
 public partial class PathResolverSetup : Node
 {
     public override void _EnterTree()
     {
         base._EnterTree();
-        // LUMORA_DATA_DIR points a run at a folder of its own: a second copy of the game on the same machine
-        // then has its own store, settings, sign-in and machine id, so it behaves like another computer.
+        // LUMORA_DATA_DIR gives a run its own folder, a second copy on the same machine gets its own store, settings,
+        // sign-in and machine id and acts like another computer
         var custom = System.Environment.GetEnvironmentVariable("LUMORA_DATA_DIR");
         bool own = !string.IsNullOrWhiteSpace(custom);
         string root = own ? custom!.Trim() : OS.GetUserDataDir();
@@ -44,7 +44,7 @@ public partial class PathResolverSetup : Node
     public override void _ExitTree()
     {
         Lumora.Source.Godot.Bootstrap.DiscordManager.StopLaunchRelay();
-        // Stopping writes the profile; the runtime does not reliably do it itself when the engine exits.
+        // stopping writes the profile cos .NET doesnt reliably write it on engine exit, ffs
         try { ProfileContext.StartProfileOptimization(null); } catch { }
         base._ExitTree();
     }
@@ -52,12 +52,7 @@ public partial class PathResolverSetup : Node
     private static AssemblyLoadContext ProfileContext
         => AssemblyLoadContext.GetLoadContext(typeof(PathResolverSetup).Assembly) ?? AssemblyLoadContext.Default;
 
-    // Every method a run compiles goes in a profile, and the next run compiles them on spare cores from here
-    // on, ahead of the code that needs them, so the first world opened stops paying for the JIT. The runtime
-    // skips the entries of an assembly that changed since. Our assemblies are loaded here as well: the
-    // background compiler gives up at the first one not loaded yet, which this early is most of them, and a
-    // world opened a few seconds in got nothing. Measured on the shader gallery opened 5 s after start, with
-    // the engine's warm-up: 692 ms to 326 ms, worst first frame 155 to 57; warm is 231. -xlinka
+    // our assemblies load here too, the background compiler just gives up at the first one not loaded yet, useless shit -xlinka
     private static void StartJitProfile()
     {
         try
@@ -88,7 +83,7 @@ public partial class PathResolverSetup : Node
             }
             catch (Exception)
             {
-                // Optional at runtime; it loads, or does not, when something first needs it.
+                // optional, loads or doesnt when something first needs it
             }
         }
     }
@@ -97,8 +92,7 @@ public partial class PathResolverSetup : Node
         => name.StartsWith("System", StringComparison.Ordinal) || name.StartsWith("Microsoft", StringComparison.Ordinal)
             || name.StartsWith("Godot", StringComparison.Ordinal) || name is "netstandard" or "mscorlib";
 
-    // Where earlier builds put things, per platform, in the order they must be folded: a folder nested
-    // inside another candidate goes first so its parent's pass does not carry it across as one entry.
+    // fold order, a folder nested inside another candidate goes first or its parents pass carries it as one entry
     private static IEnumerable<string> LegacyRoots(string root)
     {
         string godotDir = RuntimeInformation.IsOSPlatform(OSPlatform.Linux) ? "godot" : "Godot";
@@ -133,9 +127,9 @@ public partial class PathResolverSetup : Node
             notes.Add($"Data folder: folded '{source}' in ({moved} moved, {kept} left behind because the folder already had them)");
     }
 
-    // Move what the destination does not have; recurse into what it does; never overwrite. A file the
-    // destination already has stays where it was, so nothing this session opened gets pulled out from
-    // under it and nothing newer is replaced by something older.
+    // move what the destination lacks, recurse into what it has, never overwrite
+    // a file the destination already has stays put, so nothing this session opened gets yanked and nothing newer gets
+    // replaced by older
     private static void MergeDirectory(string source, string destination, ref int moved, ref int kept)
     {
         Directory.CreateDirectory(destination);

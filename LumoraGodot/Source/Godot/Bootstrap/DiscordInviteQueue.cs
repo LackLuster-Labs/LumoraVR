@@ -5,8 +5,8 @@ using System;
 
 namespace Lumora.Source.Godot.Bootstrap;
 
-// The latest clicked invite waits for startup/world loading. URI activation and RPC can both deliver
-// the same click; only one join should reach the loader. All calls are made on the main thread.
+// latest clicked invite waits out startup and world loading
+// URI activation and RPC can both deliver the same bloody click, only one join gets to reach the loader. main thread only
 public sealed class DiscordInviteQueue
 {
     private readonly Func<DateTime> _now;

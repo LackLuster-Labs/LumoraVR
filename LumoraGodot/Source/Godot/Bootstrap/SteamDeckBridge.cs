@@ -1,6 +1,5 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
-// Desktop only, like the rest of the Steam layer: see SteamManager for why it is compiled out on mobile.
 #if GODOT_PC
 
 using System;
@@ -13,17 +12,6 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot.Bootstrap;
 
-// Steam's half of a Deck: what Steam says this machine is, and Steam's on-screen keyboard for a text field
-// taken with a pad.
-//
-// The keyboard that floats over the game types ordinary key presses into the window, so a field takes them
-// down the same path a real keyboard's go, caret, selection, Enter and all, and nothing here touches the
-// text. It comes up when a field takes focus while the pad was the last thing pressed, on a Deck or in
-// Steam's big screen mode; the pad's click brings it back after it was put away; it goes when the field does.
-// Placed clear of the field: the chat box sits low on the left, so the keyboard goes high; anything else is
-// where the pointer is. Where the floating one is refused, Steam's full-screen keyboard is the fallback, and
-// its text replaces the field's when it is submitted, which counts as Enter. A headset has its own keyboard.
-// -xlinka
 public static class SteamDeckBridge
 {
     private static bool _ready;
@@ -37,9 +25,8 @@ public static class SteamDeckBridge
 
     public static void Initialize()
     {
-        // A headset is never a Deck and has its own keyboard, so none of this applies. It also has to stay
-        // out: the arm64 Steam library the Frame build carries comes from a newer SDK that dropped the
-        // "running on a Deck" call, and asking it would fail. -xlinka
+        // headset is never a Deck and has its own keyboard. must stay out, the Frame builds arm64 Steam library from
+        // a newer SDK dropped the Deck call and calling it fails, cheers Valve -xlinka
         if (HeadsetDeviceMode.IsSteamFrame)
         {
             SteamDeckPlatform.ReportStandaloneHeadset();
@@ -68,7 +55,7 @@ public static class SteamDeckBridge
     private static void ReportMode()
         => SteamDeckPlatform.ReportSteam(SteamUtils.IsSteamRunningOnSteamDeck(), SteamUtils.IsSteamInBigPictureMode());
 
-    // Once a frame after the engine update, so the focus it reads is this frame's.
+    // once a frame after the engine update so it reads this frame's focus
     public static void Tick(InputInterface? input, Viewport? viewport)
     {
         if (!_ready || input?.Actions == null)
@@ -102,9 +89,15 @@ public static class SteamDeckBridge
 
         bool fresh = !_wasFocused;
         _wasFocused = true;
-        if (_shown || !SteamDeckPlatform.InBigPicture || map.HintDevice != InputDeviceKind.Gamepad)
+        // a Deck has touch and trackpads but no keys so its fields always get the on-screen keyboard
+        // last device only decides on a TV where a real keyboard might exist. on a Deck the Enter that closes Steams
+        // keyboard can land after it closes and read as a real keyboard forever, for fucks sake
+        bool deck = SteamDeckPlatform.IsSteamDeck;
+        if (_shown || !SteamDeckPlatform.InBigPicture || (!deck && map.HintDevice != InputDeviceKind.Gamepad))
             return;
-        if (fresh || map.Menu.Click.Pressed)
+        // keyboard dismissed with the field still focused, pressing the field again with pad, touch or trackpad
+        // brings it back
+        if (fresh || map.Menu.Click.Pressed || (deck && map.Right.Primary.Pressed))
             Show(input, viewport);
     }
 
@@ -172,8 +165,8 @@ public static class SteamDeckBridge
             map.SteamKeyboardShown = false;
     }
 
-    // Steam calls back on the main thread from its callback pump, outside any world's update, so the text goes
-    // into the field from inside that field's own world.
+    // Steam calls back on main from its callback pump, outside any world update, so the text is written from inside
+    // the field's own world
     private static void OnModalDismissed(GamepadTextInputDismissed_t result)
     {
         var target = _modalTarget;
@@ -212,7 +205,7 @@ public static class SteamDeckBridge
             return;
         }
 
-        // A dash screen's own field, which takes typing a character at a time.
+        // dash screen field, takes typing one character at a time
         var dash = Lumora.Core.Components.UI.UserspaceDashboard.LocalInstance;
         if (dash == null || dash.IsDestroyed || dash.World == null)
             return;
@@ -228,7 +221,7 @@ public static class SteamDeckBridge
         });
     }
 
-    // The field's patch of the window in window pixels, so the keyboard comes up clear of it.
+    // field rect in window pixels so the keyboard opens clear of it
     private static void FieldRect(InputInterface input, Viewport? viewport, out int x, out int y, out int width, out int height)
     {
         var window = DisplayServer.WindowGetSize();

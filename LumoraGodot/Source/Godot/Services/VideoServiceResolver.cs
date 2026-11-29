@@ -5,7 +5,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -17,44 +16,57 @@ using Lumora.Core.Media;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 using NetHttpClient = System.Net.Http.HttpClient;
 using HttpCompletionOption = System.Net.Http.HttpCompletionOption;
+using HttpMethod = System.Net.Http.HttpMethod;
+using HttpRequestMessage = System.Net.Http.HttpRequestMessage;
 
 namespace Lumora.Source.Godot.Services;
 
-// Turns a service page (a video site URL) into a direct stream URL by asking yt-dlp. The core never
-// sees the process, the JSON or the format list; it asks for a stream and gets one back or a null it
-// can report as a failed load.
-//
-// The binary is looked for beside the executable first, so a packaged build can ship a known-good
-// copy, and only downloaded into user://tools when there is nothing there. Sites change constantly,
-// so the copy we own updates itself once per process - with a backup, because an interrupted update
-// leaves a truncated exe that would break playback for good. -xlinka
 public sealed class VideoServiceResolver : IVideoServiceResolver
 {
     private const int ProcessTimeoutMs = 60_000;
     private const long MinimumBinaryBytes = 1_000_000;
     private const string LogPrefix = "[yt-dlp]";
 
-    private const string WindowsReleaseUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
-    private const string LinuxReleaseUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux";
-    private const string DenoWindowsUrl = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip";
-    private const string DenoLinuxUrl = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip";
+    private const string VersionFile = "yt-dlp.version";
+    private const string NightlyReleases = "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases";
 
     private static readonly NetHttpClient Http = new() { Timeout = TimeSpan.FromMinutes(5) };
     private static readonly SemaphoreSlim BinaryGate = new(1, 1);
-    private static bool _updateAttempted;
+    private static string? _binary;
     private static string[]? _jsRuntimeArguments;
+
+    // picking a dub the stream doesnt carry rebuilds the master from the last answer, yt-dlp takes seconds to ask again.
+    // stream addresses outlive this by hours, live answers never get kept
+    private static readonly TimeSpan RecentFor = TimeSpan.FromMinutes(20);
+    private const int RecentMax = 8;
+    private static readonly Dictionary<string, (DateTime At, string Json)> Recent = new();
+
+    // every rendition in a master is one more playlist libVLC fetches before the first frame, about 0.3 s each,
+    // measured 0.65 s for one and 8.6 s for all 24 of a dubbed upload, which is fucking awful. so the original plus a
+    // couple asked for
+    private const int MaxMasterRenditions = 3;
 
     public async Task<VideoServiceResolution?> ResolveAsync(Uri url, VideoServiceRequest request, CancellationToken cancellationToken)
     {
         if (url == null)
             return null;
 
-        // Off the caller's thread for good: this waits on a child process for up to a minute and the
-        // world thread cannot afford a single frame of that.
+        // off the callers thread, this waits on a child process for up to a minute and the world thread cant afford
+        // one frame of that
         return await Task.Run(async () =>
         {
             try
             {
+                string key = url + "|" + request.Cookies;
+                string? kept = null;
+                lock (Recent)
+                {
+                    if (Recent.TryGetValue(key, out var recent) && DateTime.UtcNow - recent.At < RecentFor)
+                        kept = recent.Json;
+                }
+                if (kept != null)
+                    return Parse(kept, request);
+
                 string? binary = await EnsureBinaryAsync(cancellationToken).ConfigureAwait(false);
                 if (binary == null)
                     return null;
@@ -76,14 +88,15 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
                 var result = await RunAsync(binary, arguments, ProcessTimeoutMs, cancellationToken).ConfigureAwait(false);
                 if (result.ExitCode != 0 || result.StandardOutput.Length == 0)
                 {
-                    // yt-dlp's own last ERROR line is the message worth showing on the player: "could
-                    // not copy the Chrome cookie database" tells someone what to change, an exit code does not.
                     string reason = result.Error ?? $"yt-dlp exit {result.ExitCode}";
                     LumoraLogger.Warn($"{LogPrefix} could not resolve {url}: {reason}");
                     throw new InvalidOperationException(reason);
                 }
 
-                return Parse(result.StandardOutput, request);
+                var resolved = Parse(result.StandardOutput, request);
+                if (resolved != null && !resolved.IsLive)
+                    Remember(key, result.StandardOutput);
+                return resolved;
             }
             catch (OperationCanceledException)
             {
@@ -101,6 +114,19 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
         }, cancellationToken).ConfigureAwait(false);
     }
 
+    private static void Remember(string key, string json)
+    {
+        lock (Recent)
+        {
+            var now = DateTime.UtcNow;
+            foreach (var stale in Recent.Where(e => now - e.Value.At >= RecentFor).Select(e => e.Key).ToList())
+                Recent.Remove(stale);
+            while (Recent.Count >= RecentMax)
+                Recent.Remove(Recent.OrderBy(e => e.Value.At).First().Key);
+            Recent[key] = (now, json);
+        }
+    }
+
     // JSON
 
     private static VideoServiceResolution? Parse(string json, VideoServiceRequest request)
@@ -110,8 +136,8 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
 
         string? title = ReadString(root, "title");
         bool isLive = ReadBool(root, "is_live");
-        // The Twitch extractor builds its title from the channel name and a timestamp and keeps the
-        // real stream title in the description, so that is what a viewer expects to read.
+        // twitch extractor builds the title from channel name + timestamp and keeps the real stream title in the
+        // description, use that
         string? extractor = ReadString(root, "extractor_key") ?? ReadString(root, "extractor");
         if (extractor != null && extractor.Contains("twitch", StringComparison.OrdinalIgnoreCase))
         {
@@ -120,6 +146,7 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
                 title = description.Trim();
         }
 
+        var subtitles = ReadSubtitles(root);
         var formats = new List<FormatInfo>();
         if (root.TryGetProperty("formats", out var formatArray) && formatArray.ValueKind == JsonValueKind.Array)
         {
@@ -133,7 +160,6 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
 
         if (formats.Count == 0)
         {
-            // A single-stream extractor answers with the URL on the root object and no format list.
             string? direct = ReadString(root, "url");
             if (direct == null || !Uri.TryCreate(direct, UriKind.Absolute, out var directUri))
                 return null;
@@ -147,23 +173,22 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
                 ReadString(root, "acodec"),
                 ReadInt(root, "width"),
                 ReadInt(root, "height"),
-                isLive);
+                isLive,
+                Subtitles: subtitles);
         }
 
-        // HLS renditions are the first choice: one input carrying picture and sound on one clock, so a
-        // seek stays a seek. The service's own master playlist is NOT what gets opened, though. The
-        // decoder recognises HLS by scanning the first 512 bytes for a handful of tags, and a master
-        // that opens with a dozen 600-byte audio-track lines (YouTube, with its dubs) fails that scan
-        // and lands in the raw MPEG-PS demuxer as "garbage". So the chosen video rendition and its
-        // audio are written into a compact master of our own, which also pins the codec and size the
-        // way the ranking picked them instead of leaving that to the demuxer's bandwidth guess. -xlinka
+        // Prefer HLS with picture and audio sharing one clock. Write a compact master with pinned codec/size so HLS markers remain within the decoder's 512-byte sniff window. - xlinka
         if (!request.PreferAudioOnly)
         {
-            var master = WriteHlsMaster(formats, request, out var masterVideo, out var masterAudio);
-            if (master != null && masterVideo != null)
+            var plan = PlanHlsMaster(formats, request, ReadString(root, "language"));
+            var master = plan != null ? WriteHlsMaster(plan) : null;
+            if (master != null && plan != null)
             {
+                var masterVideo = plan.Video;
+                var masterAudio = plan.Audio.Count > 0 ? plan.Audio[0] : null;
                 LumoraLogger.Debug($"{LogPrefix} HLS {masterVideo.Id} ({masterVideo.Width}x{masterVideo.Height} {masterVideo.Vcodec})"
-                    + (masterAudio != null ? $" + audio {masterAudio.Id} ({masterAudio.Note})" : string.Empty) + $" for '{title}'");
+                    + (plan.Audio.Count > 0 ? $" + audio {string.Join(", ", plan.Audio.Select(a => $"{a.Id} ({a.Language ?? a.Note})"))}" : string.Empty)
+                    + (plan.Languages.Count > 1 ? $", {plan.Languages.Count} languages on offer" : string.Empty) + $" for '{title}'");
                 return new VideoServiceResolution(
                     master,
                     title,
@@ -173,7 +198,10 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
                     masterAudio?.Acodec ?? masterVideo.Acodec ?? "hls",
                     masterVideo.Width,
                     masterVideo.Height,
-                    isLive);
+                    isLive,
+                    OriginalLanguage: plan.Original,
+                    AudioLanguages: plan.Languages,
+                    Subtitles: subtitles);
             }
         }
 
@@ -181,9 +209,9 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
         if (picked == null || !Uri.TryCreate(picked.Url, UriKind.Absolute, out var streamUri))
             return null;
 
-        // Muxed renditions are what the ranking prefers, but a service that only splits (YouTube
-        // above 360p, and increasingly at 360p too) would otherwise play as a silent picture. The
-        // best audio-only rendition rides along as a second stream for the decoder to slave.
+        // ranking prefers muxed renditions but a service that only splits, YouTube above 360p and more and more at
+        // 360p too, would play as a silent picture
+        // the best audio-only rendition rides along as a second stream for the decoder to slave
         FormatInfo? audio = null;
         Uri? audioUri = null;
         if (picked.HasVideo && !picked.HasAudio)
@@ -210,7 +238,8 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
             picked.Width,
             picked.Height,
             isLive,
-            audioUri);
+            audioUri,
+            Subtitles: subtitles);
     }
 
     private static FormatInfo? ReadFormat(JsonElement element)
@@ -232,63 +261,119 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
             ReadString(element, "format_note"),
             ReadString(element, "ext"),
             ReadString(element, "protocol"),
-            ReadDouble(element, "tbr"));
+            ReadDouble(element, "tbr"),
+            ReadString(element, "language"));
     }
 
-    // One video rendition inside the caps (the ranking's pick among the HLS ones) and, when that
-    // rendition carries no sound of its own, one audio rendition as its audio group. The playlist
-    // URLs come from the service and expire with it, so the file is rewritten on every resolve and
-    // old ones are swept.
-    private static Uri? WriteHlsMaster(List<FormatInfo> formats, VideoServiceRequest request, out FormatInfo? video, out FormatInfo? audio)
-    {
-        video = null;
-        audio = null;
+    private sealed record HlsPlan(FormatInfo Video, List<FormatInfo> Audio, string? Original, List<string> Languages, string Text);
 
+    // the original first, then whatever the request asked for that the service has, one rendition each and the best
+    // of each. VERSION and STREAM-INF stay up top inside the 512 bytes libVLC sniffs, the long rendition lines go
+    // under them
+    private static HlsPlan? PlanHlsMaster(List<FormatInfo> formats, VideoServiceRequest request, string? spoken)
+    {
         var hls = formats.Where(f => f.IsHls).ToList();
         if (hls.Count == 0)
             return null;
 
-        video = PickAudioVideo(hls, request);
+        var video = PickAudioVideo(hls, request);
         if (video == null || !video.HasVideo || !Uri.TryCreate(video.Url, UriKind.Absolute, out _))
             return null;
 
+        var audio = new List<FormatInfo>();
+        var languages = new List<string>();
+        string? original = null;
         if (!video.HasAudio)
         {
-            FormatInfo? best = null;
+            // yt-dlp lists worst first so a tie keeps the later one
+            var best = new Dictionary<string, FormatInfo>(StringComparer.OrdinalIgnoreCase);
             foreach (var format in hls)
             {
                 if (format.HasVideo || !format.HasAudio || !Uri.TryCreate(format.Url, UriKind.Absolute, out _))
                     continue;
-                if (best == null || CompareAudio(format, best) > 0)
-                    best = format;
+                string key = format.Language ?? string.Empty;
+                if (!best.TryGetValue(key, out var held) || CompareAudio(format, held) >= 0)
+                    best[key] = format;
             }
-            if (best == null)
+            if (best.Count == 0)
                 return null;
-            audio = best;
+
+            var first = best.Values.FirstOrDefault(f => f.IsOriginal)
+                ?? (spoken != null ? best.Values.FirstOrDefault(f => SameBase(f.Language, spoken)) : null)
+                ?? best.Values.Aggregate((a, b) => CompareAudio(b, a) > 0 ? b : a);
+            audio.Add(first);
+            original = first.Language;
+
+            foreach (var wanted in request.AudioLanguages ?? Array.Empty<string>())
+            {
+                if (audio.Count >= MaxMasterRenditions || string.IsNullOrWhiteSpace(wanted))
+                    break;
+                var match = best.Values.FirstOrDefault(f => !audio.Contains(f) && string.Equals(f.Language, wanted, StringComparison.OrdinalIgnoreCase))
+                    ?? best.Values.FirstOrDefault(f => !audio.Contains(f) && SameBase(f.Language, wanted));
+                if (match != null)
+                    audio.Add(match);
+            }
+
+            foreach (var format in best.Values)
+            {
+                if (!string.IsNullOrEmpty(format.Language))
+                    languages.Add(format.Language!);
+            }
+            if (original != null && languages.Remove(original))
+                languages.Insert(0, original);
         }
 
         var text = new StringBuilder();
         text.Append("#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-INDEPENDENT-SEGMENTS\n");
 
-        string codecs = string.Join(",", new[] { video.Vcodec, audio?.Acodec ?? video.Acodec }
+        string codecs = string.Join(",", new[] { video.Vcodec, audio.Count > 0 ? audio[0].Acodec : video.Acodec }
             .Where(c => !string.IsNullOrEmpty(c) && !string.Equals(c, "none", StringComparison.OrdinalIgnoreCase)));
-
-        if (audio != null)
-        {
-            string name = (audio.Note ?? "audio").Replace("\"", string.Empty).Replace(",", " ");
-            text.Append("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"").Append(name)
-                .Append("\",DEFAULT=YES,AUTOSELECT=YES,URI=\"").Append(audio.Url).Append("\"\n");
-        }
-
         int bandwidth = (int)System.Math.Max(200_000, (video.Tbr > 0 ? video.Tbr : 5000) * 1000);
         text.Append("#EXT-X-STREAM-INF:BANDWIDTH=").Append(bandwidth)
             .Append(",RESOLUTION=").Append(video.Width).Append('x').Append(video.Height);
         if (codecs.Length > 0)
             text.Append(",CODECS=\"").Append(codecs).Append('"');
-        if (audio != null)
-            text.Append(",AUDIO=\"a\"");
+        if (audio.Count > 0)
+            text.Append(",AUDIO=\"").Append(MediaServices.HlsAudioGroup).Append('"');
         text.Append('\n').Append(video.Url).Append('\n');
 
+        // libVLC names a rendition "<group> <NAME>" and loses LANGUAGE, so NAME is the tag too
+        foreach (var rendition in audio)
+        {
+            string tag = TagFor(rendition.Language);
+            text.Append("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"").Append(MediaServices.HlsAudioGroup)
+                .Append("\",LANGUAGE=\"").Append(tag).Append("\",NAME=\"").Append(tag)
+                .Append("\",DEFAULT=").Append(ReferenceEquals(rendition, audio[0]) ? "YES" : "NO")
+                .Append(",AUTOSELECT=YES,URI=\"").Append(rendition.Url).Append("\"\n");
+        }
+
+        return new HlsPlan(video, audio, original, languages, text.ToString());
+    }
+
+    private static string TagFor(string? language)
+    {
+        if (string.IsNullOrWhiteSpace(language))
+            return "und";
+        var clean = new StringBuilder(language!.Length);
+        foreach (char c in language)
+        {
+            if (char.IsAsciiLetterOrDigit(c) || c == '-')
+                clean.Append(c);
+        }
+        return clean.Length >= 2 ? clean.ToString() : "und";
+    }
+
+    private static bool SameBase(string? a, string? b)
+    {
+        if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b))
+            return false;
+        int ai = a!.IndexOf('-');
+        int bi = b!.IndexOf('-');
+        return string.Equals(ai < 0 ? a : a.Substring(0, ai), bi < 0 ? b : b.Substring(0, bi), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static Uri? WriteHlsMaster(HlsPlan plan)
+    {
         try
         {
             string dir = ProjectSettings.GlobalizePath("user://Cache/hls");
@@ -296,19 +381,86 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
             SweepOldMasters(dir);
 
             string name;
+            string identity = plan.Video.Url + "|" + string.Join("|", plan.Audio.Select(a => a.Url));
             using (var sha = SHA1.Create())
-                name = Convert.ToHexString(sha.ComputeHash(Encoding.UTF8.GetBytes(video.Url))).Substring(0, 16).ToLowerInvariant();
+                name = Convert.ToHexString(sha.ComputeHash(Encoding.UTF8.GetBytes(identity))).Substring(0, 16).ToLowerInvariant();
             string path = Path.Combine(dir, name + ".m3u8");
-            File.WriteAllText(path, text.ToString(), new UTF8Encoding(false));
+            File.WriteAllText(path, plan.Text, new UTF8Encoding(false));
             return new Uri(path);
         }
         catch (Exception ex)
         {
             LumoraLogger.Warn($"{LogPrefix} could not write the HLS master: {ex.Message}");
-            video = null;
-            audio = null;
             return null;
         }
+    }
+
+    // CAPTIONS
+    // every caption a person wrote, plus the speech recognition of the spoken language. the service also machine
+    // translates that into about 150 languages and starts throwing 429s after a few fetches, so sod those
+    private static List<VideoSubtitleSource> ReadSubtitles(JsonElement root)
+    {
+        var result = new List<VideoSubtitleSource>();
+        if (root.TryGetProperty("subtitles", out var written) && written.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var language in written.EnumerateObject())
+            {
+                if (language.Name == "live_chat")
+                    continue;
+                var file = PickCaptionFile(language.Value);
+                if (file != null)
+                    result.Add(new VideoSubtitleSource(file.Value.Url, language.Name, file.Value.Name ?? language.Name, false));
+            }
+        }
+
+        if (root.TryGetProperty("automatic_captions", out var automatic) && automatic.ValueKind == JsonValueKind.Object)
+        {
+            string? spoken = ReadString(root, "language");
+            JsonProperty? pick = null;
+            foreach (var language in automatic.EnumerateObject())
+            {
+                if (language.Name.EndsWith("-orig", StringComparison.Ordinal))
+                {
+                    pick = language;
+                    break;
+                }
+                if (pick == null && spoken != null && string.Equals(language.Name, spoken, StringComparison.OrdinalIgnoreCase))
+                    pick = language;
+            }
+            if (pick is { } chosen)
+            {
+                string code = chosen.Name.EndsWith("-orig", StringComparison.Ordinal) ? chosen.Name.Substring(0, chosen.Name.Length - 5) : chosen.Name;
+                var file = PickCaptionFile(chosen.Value);
+                if (file != null)
+                    result.Add(new VideoSubtitleSource(file.Value.Url, code, file.Value.Name ?? code, true));
+            }
+        }
+        return result;
+    }
+
+    // srt first, libVLC's plain subtitle reader takes it cleanest, then vtt, then ttml. never the HLS caption
+    // playlists, libVLC 3 wont read those
+    private static (string Url, string? Name)? PickCaptionFile(JsonElement files)
+    {
+        if (files.ValueKind != JsonValueKind.Array)
+            return null;
+        foreach (var ext in new[] { "srt", "vtt", "ttml" })
+        {
+            foreach (var file in files.EnumerateArray())
+            {
+                string? url = ReadString(file, "url");
+                if (url == null || !string.Equals(ReadString(file, "ext"), ext, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (url.Contains("hls_timedtext_playlist", StringComparison.Ordinal)
+                    || (ReadString(file, "protocol")?.StartsWith("m3u8", StringComparison.OrdinalIgnoreCase) ?? false))
+                    continue;
+                if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
+                    || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+                    continue;
+                return (url, ReadString(file, "name"));
+            }
+        }
+        return null;
     }
 
     private static void SweepOldMasters(string dir)
@@ -330,8 +482,8 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
 
     // FORMAT RANKING
 
-    // Best audio: a codec the desktop decoder is certain about, then the highest sample rate. Nothing
-    // else about an audio-only pick matters to a world - it is going to come out of one emitter.
+    // best audio = a codec the desktop decoder is sure of, then the highest sample rate. nothing else matters, it
+    // comes out of one emitter
     private static FormatInfo? PickAudioOnly(List<FormatInfo> formats)
     {
         FormatInfo? best = null;
@@ -342,12 +494,11 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
             if (best == null || CompareAudio(format, best) > 0)
                 best = format;
         }
-        // A stream with no audio-only rendition at all still has to play something.
+        // a stream with no audio-only rendition still has to play something
         return best ?? PickAudioVideo(formats, new VideoServiceRequest(null, null, false, CookiesBrowser.None));
     }
 
-    // The "original" note marks the un-dubbed track on a service that offers machine dubs; every
-    // other language is a re-voice nobody asked for.
+    // the "original" note marks the un-dubbed track on a service with machine dubs, every other language is a re-voice
     private static int CompareAudio(FormatInfo a, FormatInfo b)
     {
         int original = (a.IsOriginal ? 1 : 0).CompareTo(b.IsOriginal ? 1 : 0);
@@ -359,11 +510,8 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
         return a.Asr.CompareTo(b.Asr);
     }
 
-    // Only renditions with a picture compete here; a sound-only track is the audio pick's business,
-    // and letting one in is how an "original" dub note outranks every video the service has. A muxed
-    // rendition beats a video-only one, an "original" note beats a re-encode, and after that it is
-    // the biggest picture that still fits the caps. Width-ascending order means an equal score keeps
-    // the later (larger) entry without a second sort. -xlinka
+    // sound-only tracks stay out or an "original" dub note would outrank every video
+    // width-ascending order so an equal score keeps the later larger entry without a second sort -xlinka
     private static FormatInfo? PickAudioVideo(List<FormatInfo> formats, VideoServiceRequest request)
     {
         int maxWidth = request.MaxWidth ?? (request.MaxHeight.HasValue ? int.MaxValue : 1920);
@@ -384,8 +532,7 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
                 best = format;
         }
 
-        // Everything the service offers is bigger than the caps, so take the least oversized one
-        // rather than refusing to play the video at all.
+        // everything is over the caps, take the least oversized one instead of refusing to play
         return best ?? smallest ?? formats.FirstOrDefault();
     }
 
@@ -419,35 +566,43 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
         return acodec!.StartsWith("mp4a", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
     }
 
-    // BINARY
+    // executables must stay outside the PCK, yt-dlp updates go in the user folder to survive store verification - xlinka
+    // check once per run for a newer nightly, Deno stays bundled - xlinka
 
     private static async Task<string?> EnsureBinaryAsync(CancellationToken cancellationToken)
     {
         await BinaryGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (_binary != null && File.Exists(_binary))
+                return _binary;
+
             string fileName = OperatingSystem.IsWindows() ? "yt-dlp.exe" : "yt-dlp";
-
-            string? shipped = ShippedPath(fileName);
-            if (shipped != null && File.Exists(shipped))
-                return shipped;
-
             string toolsDir = ProjectSettings.GlobalizePath("user://tools");
             string owned = Path.Combine(toolsDir, fileName);
+            string? shipped = ShippedPath(fileName);
+            string? shippedVersion = shipped != null ? ReadVersion(Path.GetDirectoryName(shipped)!) : null;
+            string? ownedVersion = File.Exists(owned) ? ReadVersion(toolsDir) : null;
 
-            if (!File.Exists(owned))
+            // left by builds from before the tools shipped, unknown version, and the one in tools/ is known
+            if (shipped != null && ownedVersion == null)
+                DeleteQuietly(owned);
+
+            bool useOwned = ownedVersion != null && (shippedVersion == null || IsNewer(ownedVersion, shippedVersion));
+            string? binary = useOwned ? owned : shipped ?? FindOnPath(fileName);
+            if (binary == null)
             {
-                if (!await DownloadAsync(toolsDir, owned, cancellationToken).ConfigureAwait(false))
-                    return null;
+                LumoraLogger.Warn($"{LogPrefix} {fileName} is not in this build's tools folder or on the PATH");
+                return null;
             }
 
-            if (!_updateAttempted)
-            {
-                _updateAttempted = true;
-                await UpdateAsync(owned, cancellationToken).ConfigureAwait(false);
-            }
+            string? version = useOwned ? ownedVersion : shippedVersion;
+            if (version != null && await UpdateIfNewerAsync(version, toolsDir, owned, cancellationToken).ConfigureAwait(false))
+                binary = owned;
 
-            return owned;
+            _binary = Runnable(binary, toolsDir);
+            LumoraLogger.Log($"{LogPrefix} using {_binary}");
+            return _binary;
         }
         finally
         {
@@ -455,12 +610,6 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
         }
     }
 
-    // yt-dlp cannot read YouTube without a JavaScript runtime any more: the player's signature
-    // challenge is solved by running its script, and without one the extractor is left with the few
-    // formats that need no signature, which in practice is one audio track. deno is the runtime it
-    // prefers, so deno lives beside yt-dlp the way yt-dlp itself does (shipped in RuntimeData, else
-    // fetched once into user://tools). A node or bun already on the machine is offered too, so a
-    // failed deno download does not take YouTube down with it. Decided once per process. -xlinka
     private static async Task<string[]> EnsureJsRuntimesAsync(CancellationToken cancellationToken)
     {
         if (_jsRuntimeArguments != null)
@@ -474,17 +623,16 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
 
             var runtimes = new List<string>();
             string denoName = OperatingSystem.IsWindows() ? "deno.exe" : "deno";
+            string toolsDir = ProjectSettings.GlobalizePath("user://tools");
 
             string? deno = ShippedPath(denoName);
-            if (deno == null || !File.Exists(deno))
-                deno = FindOnPath(denoName);
-            if (deno == null)
+            if (deno != null)
             {
-                string toolsDir = ProjectSettings.GlobalizePath("user://tools");
-                string owned = Path.Combine(toolsDir, denoName);
-                if (File.Exists(owned) || await DownloadDenoAsync(toolsDir, owned, cancellationToken).ConfigureAwait(false))
-                    deno = owned;
+                // 100 MB fetched by builds from before the tools shipped
+                DeleteQuietly(Path.Combine(toolsDir, denoName));
+                deno = Runnable(deno, toolsDir);
             }
+            deno ??= FindOnPath(denoName);
             if (deno != null)
                 runtimes.Add("deno:" + deno);
 
@@ -529,158 +677,176 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
         return null;
     }
 
-    private static async Task<bool> DownloadDenoAsync(string toolsDir, string target, CancellationToken cancellationToken)
-    {
-        string url = OperatingSystem.IsWindows() ? DenoWindowsUrl : DenoLinuxUrl;
-        string archivePath = target + ".zip.part";
-        try
-        {
-            Directory.CreateDirectory(toolsDir);
-            LumoraLogger.Log($"{LogPrefix} downloading {url}");
-
-            using (var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false))
-            {
-                response.EnsureSuccessStatusCode();
-                using var file = File.Create(archivePath);
-                await response.Content.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
-            }
-
-            string wanted = Path.GetFileName(target);
-            using (var archive = ZipFile.OpenRead(archivePath))
-            {
-                var entry = archive.Entries.FirstOrDefault(e => string.Equals(e.Name, wanted, StringComparison.OrdinalIgnoreCase));
-                if (entry == null)
-                {
-                    LumoraLogger.Warn($"{LogPrefix} {wanted} is not in the deno archive");
-                    return false;
-                }
-                string temp = target + ".part";
-                entry.ExtractToFile(temp, true);
-                File.Move(temp, target, true);
-            }
-            MakeExecutable(target);
-
-            LumoraLogger.Log($"{LogPrefix} installed {target} ({new FileInfo(target).Length} bytes)");
-            return true;
-        }
-        catch (Exception ex)
-        {
-            LumoraLogger.Warn($"{LogPrefix} deno download failed: {ex.Message}");
-            return false;
-        }
-        finally
-        {
-            try { if (File.Exists(archivePath)) File.Delete(archivePath); }
-            catch (Exception ex) { LumoraLogger.Debug($"{LogPrefix} archive cleanup failed: {ex.Message}"); }
-        }
-    }
-
     private static string? ShippedPath(string fileName)
     {
+        foreach (var root in ToolRoots())
+        {
+            string path = Path.Combine(root, "tools", fileName);
+            if (File.Exists(path))
+                return path;
+        }
+        return null;
+    }
+
+    // editor runs and exported runs resolve the assembly folder differently
+    private static IEnumerable<string> ToolRoots()
+    {
+        yield return AppContext.BaseDirectory;
+        string? assemblyDir = Path.GetDirectoryName(typeof(VideoServiceResolver).Assembly.Location);
+        if (!string.IsNullOrEmpty(assemblyDir))
+            yield return assemblyDir!;
+        string? exeDir = null;
+        try { exeDir = Path.GetDirectoryName(OS.GetExecutablePath()); }
+        catch (Exception ex) { LumoraLogger.Debug($"{LogPrefix} executable path unavailable: {ex.Message}"); }
+        if (string.IsNullOrEmpty(exeDir))
+            yield break;
+        yield return exeDir!;
+        foreach (var data in Directory.GetDirectories(exeDir!, "data_*"))
+            yield return data;
+    }
+
+    private static string? ReadVersion(string dir)
+    {
         try
         {
-            string? exeDir = Path.GetDirectoryName(OS.GetExecutablePath());
-            if (string.IsNullOrEmpty(exeDir))
-                return null;
-            return Path.Combine(exeDir!, "RuntimeData", fileName);
+            string path = Path.Combine(dir, VersionFile);
+            return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            LumoraLogger.Debug($"{LogPrefix} executable path unavailable: {ex.Message}");
             return null;
         }
     }
 
-    private static async Task<bool> DownloadAsync(string toolsDir, string target, CancellationToken cancellationToken)
+    // nightly tags are dated numbers like 2026.11.04.232659
+    private static bool IsNewer(string candidate, string than)
     {
-        string releaseUrl = OperatingSystem.IsWindows() ? WindowsReleaseUrl : LinuxReleaseUrl;
-        try
+        var a = candidate.Split('.');
+        var b = than.Split('.');
+        for (int i = 0; i < System.Math.Max(a.Length, b.Length); i++)
         {
-            Directory.CreateDirectory(toolsDir);
-            LumoraLogger.Log($"{LogPrefix} downloading {releaseUrl}");
-
-            using var response = await Http.GetAsync(releaseUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
-
-            // Written beside the target and moved into place, so a dropped connection can never leave
-            // a half-downloaded binary that every later run would try to execute.
-            string temp = target + ".part";
-            using (var file = File.Create(temp))
-            {
-                await response.Content.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
-            }
-            File.Move(temp, target, true);
-            MakeExecutable(target);
-
-            LumoraLogger.Log($"{LogPrefix} installed {target} ({new FileInfo(target).Length} bytes)");
-            return true;
+            long.TryParse(i < a.Length ? a[i] : "0", out long x);
+            long.TryParse(i < b.Length ? b[i] : "0", out long y);
+            if (x != y)
+                return x > y;
         }
-        catch (Exception ex)
-        {
-            LumoraLogger.Warn($"{LogPrefix} download failed: {ex.Message}");
-            return false;
-        }
+        return false;
     }
 
-    private static async Task UpdateAsync(string binary, CancellationToken cancellationToken)
+    private static string ReleaseAsset()
     {
-        string backup = binary + ".bak";
+        if (OperatingSystem.IsWindows())
+            return "yt-dlp.exe";
+        return System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64
+            ? "yt-dlp_linux_aarch64"
+            : "yt-dlp_linux";
+    }
+
+    // no API call so no rate limit, the latest-release page redirects to its tag. any failure keeps the current copy
+    private static async Task<bool> UpdateIfNewerAsync(string version, string toolsDir, string target, CancellationToken cancellationToken)
+    {
+        string temp = target + ".part";
         try
         {
-            File.Copy(binary, backup, true);
-            var result = await RunAsync(binary, new List<string> { "--update-to", "nightly" }, ProcessTimeoutMs, cancellationToken).ConfigureAwait(false);
-            LumoraLogger.Log($"{LogPrefix} update exit {result.ExitCode}");
+            string? tag;
+            using (var head = new HttpRequestMessage(HttpMethod.Head, NightlyReleases + "/latest"))
+            using (var latest = await Http.SendAsync(head, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false))
+                tag = latest.RequestMessage?.RequestUri?.Segments.LastOrDefault()?.Trim('/');
+            if (string.IsNullOrEmpty(tag) || !IsNewer(tag!, version))
+                return false;
 
-            long size = new FileInfo(binary).Length;
-            if (size < MinimumBinaryBytes)
+            LumoraLogger.Log($"{LogPrefix} {tag} is out and this copy is {version}, updating");
+            string asset = ReleaseAsset();
+            string files = $"{NightlyReleases}/download/{tag}/";
+            string sums = await Http.GetStringAsync(files + "SHA2-256SUMS", cancellationToken).ConfigureAwait(false);
+            string? wanted = sums.Split('\n').Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                .FirstOrDefault(parts => parts.Length >= 2 && parts[^1].TrimStart('*') == asset)?[0];
+            if (wanted == null)
             {
-                // An update that replaced the binary with something too small to be yt-dlp took the
-                // player's ability to watch anything with it; the backup is the only way back.
-                LumoraLogger.Warn($"{LogPrefix} update left a {size} byte binary, restoring the backup");
-                File.Copy(backup, binary, true);
-                MakeExecutable(binary);
+                LumoraLogger.Warn($"{LogPrefix} {tag} lists no checksum for {asset}, keeping {version}");
+                return false;
             }
+
+            Directory.CreateDirectory(toolsDir);
+            using (var response = await Http.GetAsync(files + asset, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false))
+            {
+                response.EnsureSuccessStatusCode();
+                using var file = File.Create(temp);
+                await response.Content.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
+            }
+
+            string got;
+            using (var written = File.OpenRead(temp))
+                got = Convert.ToHexString(await SHA256.HashDataAsync(written, cancellationToken).ConfigureAwait(false));
+            if (!string.Equals(got, wanted, StringComparison.OrdinalIgnoreCase) || new FileInfo(temp).Length < MinimumBinaryBytes)
+            {
+                LumoraLogger.Warn($"{LogPrefix} the {tag} download does not match its checksum, keeping {version}");
+                return false;
+            }
+
+            File.Move(temp, target, true);
+            File.WriteAllText(Path.Combine(toolsDir, VersionFile), tag);
+            MakeExecutable(target);
+            LumoraLogger.Log($"{LogPrefix} updated to {tag}");
+            return true;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            LumoraLogger.Warn($"{LogPrefix} update failed: {ex.Message}");
-            try
-            {
-                if (File.Exists(backup))
-                {
-                    File.Copy(backup, binary, true);
-                    MakeExecutable(binary);
-                }
-            }
-            catch (Exception restore)
-            {
-                LumoraLogger.Error($"{LogPrefix} could not restore the backup: {restore.Message}");
-            }
+            LumoraLogger.Warn($"{LogPrefix} update check failed, keeping {version}: {ex.Message}");
+            return false;
         }
         finally
         {
-            try { if (File.Exists(backup)) File.Delete(backup); }
-            catch (Exception ex) { LumoraLogger.Debug($"{LogPrefix} backup cleanup failed: {ex.Message}"); }
+            DeleteQuietly(temp);
         }
     }
 
-    private static void MakeExecutable(string path)
+    // a depot built on Windows has no exec bit on a linux tool, cheers, and the install might not be ours to change.
+    // then a copy in the users folder runs instead
+    private static string Runnable(string path, string toolsDir)
+    {
+        if (OperatingSystem.IsWindows() || (File.GetUnixFileMode(path) & UnixFileMode.UserExecute) != 0)
+            return path;
+        if (MakeExecutable(path))
+            return path;
+        Directory.CreateDirectory(toolsDir);
+        string copy = Path.Combine(toolsDir, "shipped-" + Path.GetFileName(path));
+        File.Copy(path, copy, true);
+        MakeExecutable(copy);
+        return copy;
+    }
+
+    private static bool MakeExecutable(string path)
     {
         if (OperatingSystem.IsWindows())
-            return;
+            return true;
         try
         {
             File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
                 | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
                 | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+            return true;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             LumoraLogger.Warn($"{LogPrefix} could not mark {path} executable: {ex.Message}");
+            return false;
         }
     }
 
-    // PROCESS
+    private static void DeleteQuietly(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LumoraLogger.Debug($"{LogPrefix} could not remove {path}: {ex.Message}");
+        }
+    }
+
 
     private readonly record struct ProcessResult(int ExitCode, string StandardOutput, string? Error);
 
@@ -698,6 +864,13 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
         };
         foreach (var argument in arguments)
             info.ArgumentList.Add(argument);
+        // steam starts the game with its overlay preloaded and its runtime's libraries first, a tool is its own
+        // program and gets neither
+        if (OperatingSystem.IsLinux())
+        {
+            info.Environment.Remove("LD_PRELOAD");
+            info.Environment.Remove("LD_LIBRARY_PATH");
+        }
 
         using var process = new Process { StartInfo = info, EnableRaisingEvents = true };
         var output = new StringBuilder();
@@ -712,9 +885,15 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
         {
             if (string.IsNullOrWhiteSpace(e.Data))
                 return;
-            LumoraLogger.Warn($"{LogPrefix} {e.Data}");
             if (e.Data.StartsWith("ERROR:", StringComparison.Ordinal))
+            {
+                LumoraLogger.Warn($"{LogPrefix} {e.Data}");
                 lastError = e.Data.Substring(6).Trim();
+            }
+            else
+            {
+                LumoraLogger.Debug($"{LogPrefix} {e.Data}");
+            }
         };
 
         process.Start();
@@ -779,17 +958,18 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
         string? Note,
         string? Ext,
         string? Protocol,
-        double Tbr)
+        double Tbr,
+        string? Language)
     {
         public bool HasVideo => !IsNone(Vcodec) && Width > 0;
-        // An HLS sound-only rendition is listed with its video codec as "none" and no audio codec at
-        // all, so an unknown codec on a picture-less HLS entry still means "this is the sound".
+        // an HLS sound-only rendition has video codec "none" and no audio codec, so an unknown codec on a
+        // picture-less HLS entry is the audio
         public bool HasAudio => Acodec != null
             ? !IsNone(Acodec)
             : IsHls && string.Equals(Vcodec, "none", StringComparison.OrdinalIgnoreCase);
         public bool IsOriginal => Note != null && Note.Contains("original", StringComparison.OrdinalIgnoreCase);
         public bool IsHls => Protocol != null && Protocol.StartsWith("m3u8", StringComparison.OrdinalIgnoreCase);
-        // A dynamic-range-compressed twin of a track; the plain one is the one to play.
+        // dynamic-range-compressed twin of a track, play the plain one
         public bool IsDrc => Id.EndsWith("-drc", StringComparison.OrdinalIgnoreCase)
             || (Note != null && Note.Contains("DRC", StringComparison.Ordinal));
 

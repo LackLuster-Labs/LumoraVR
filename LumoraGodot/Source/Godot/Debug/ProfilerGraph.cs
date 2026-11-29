@@ -9,11 +9,6 @@ namespace Lumora.Godot.Debug;
 
 #nullable enable
 
-/// <summary>
-/// Tracy-style frame-time strip: every frame is a vertical bar whose height is its frame time and whose colour is
-/// graded against the frame budget (green under 60fps, amber up to 30fps, red beyond). A reference line marks the
-/// target budget so spikes stand out at a glance. Feeds from the PERF telemetry's frame time. -xlinka
-/// </summary>
 public partial class ProfilerGraph : Control
 {
     private readonly List<float> _frameMs = new();
@@ -70,14 +65,13 @@ public partial class ProfilerGraph : Control
             Mathf.Max(1f, Size.X - pad * 2f),
             Mathf.Max(1f, Size.Y - pad * 2f));
 
-        // Vertical scale: at least 2x the budget so the target line sits mid-graph, but grow to fit spikes.
+        // vertical scale at least 2x budget so the target line sits mid-graph, grows to fit spikes
         float maxMs = Mathf.Max(TargetMs * 2f, 1f);
         foreach (var ms in _frameMs)
         {
             if (ms > maxMs) maxMs = ms;
         }
 
-        // Horizontal grid + ms labels
         for (int i = 0; i <= 4; i++)
         {
             float t = i / 4f;
@@ -85,7 +79,6 @@ public partial class ProfilerGraph : Control
             DrawLine(new Vector2(graph.Position.X, y), new Vector2(graph.End.X, y), GridColor, 1f);
         }
 
-        // Budget reference line
         float targetY = graph.End.Y - Mathf.Clamp(TargetMs / maxMs, 0f, 1f) * graph.Size.Y;
         DrawLine(new Vector2(graph.Position.X, targetY), new Vector2(graph.End.X, targetY), TargetLineColor, 1f);
 
@@ -94,7 +87,7 @@ public partial class ProfilerGraph : Control
             return;
         }
 
-        // One vertical bar per frame, newest on the right, coloured by how far over budget it ran.
+        // one bar per frame, newest on the right, coloured by how far over budget
         float barSlot = graph.Size.X / Mathf.Max(1, _frameMs.Count);
         float barWidth = Mathf.Max(1f, barSlot - 1f);
         float warnMs = TargetMs * 2f; // 30fps

@@ -13,25 +13,15 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot.Bootstrap;
 
-// Hot-swaps between Desktop and VR rendering/input modes at runtime (F8 in exported builds; on
-// launch it auto-detects a connected headset via OpenXR and starts in VR if one is found). From
-// the Godot Editor use Shift+F8 - the editor consumes bare F8/F9 as its own Stop/Pause shortcuts.
-// The manager owns the desktop overlay nodes (cursor / camera controller) and switches input
-// ownership when toggling; VR input flows through InputInterface drivers directly, no extra
-// provider node needed. Rendering follows a split-camera pattern: the desktop camera never has XR
-// enabled, the XR camera only drives VR, and mode changes are queued across frame boundaries so
-// queued frees and renderer state settle before another switch can start.
-// - xlinka
 public partial class XRModeManager : Node
 {
-    // SINGLETON
     public static XRModeManager Instance { get; private set; } = null!;
 
     // true = VR is now active, false = Desktop is now active
     public static event Action<bool> ModeChanged = null!;
 
-    // In VR: the XRCamera3D under XROrigin3D. In desktop: the regular mono Camera3D that
-    // LumoraEngineRunner resolved from %DesktopCamera and that we keep as _mainCamera.
+    // VR = the XRCamera3D under XROrigin3D. desktop = _mainCamera, the mono Camera3D LumoraEngineRunner resolved from
+    // %DesktopCamera
     public Camera3D CurrentCamera => IsVRActive ? _xrCamera : _mainCamera;
 
     // STATE
@@ -45,11 +35,10 @@ public partial class XRModeManager : Node
     private bool _xrAvailable = false;
     private bool _spectatorMirrorLogShown = false;
 
-    // Desktop VR mirror. The desktop camera follows the headset pose, which is a second render of the
-    // world. An XR viewport's texture cannot be drawn straight into the window (it is a two-layer
-    // array; the canvas shows black), so the second render stays, trimmed to what the window needs,
-    // and the desktop settings come back the moment VR ends. -xlinka
+    // XR viewport texture is a two-layer array, the canvas shows it black, bloody brilliant. the patched engine copies
+    // the left eye out for the window, see EyeMirror. a stock engine keeps this second render, trimmed -xlinka
     private bool _cheapMirrorApplied;
+    private Vector2 _mirrorSizeApplied;
     private Viewport.Scaling3DModeEnum _savedScalingMode;
     private float _savedScalingScale;
     private Viewport.Msaa _savedMsaa;
@@ -66,13 +55,13 @@ public partial class XRModeManager : Node
     private GodotVRDriver      _vrDriver = null!;
 
     // MANAGED INPUT NODES
-    // Desktop-only scene overlays; VR mode has no per-mode scene node since
-    // controller/head poses flow through InputInterface drivers. - xlinka
+    // desktop-only scene overlays. VR has no per-mode node, controller and head poses go through the InputInterface
+    // drivers -xlinka
     private DesktopInput             _desktopInput = null!;
     private DesktopCameraController  _desktopCamera = null!;
 
     // XR SCENE NODES
-    // Bootstrap.tscn defines the XR sub-tree up-front; we just hold refs.
+    // Bootstrap.tscn owns the XR sub-tree, these are refs
     private XROrigin3D _xrOrigin = null!;
     private XRCamera3D _xrCamera = null!;
     private Viewport   _xrViewport = null!;
@@ -95,7 +84,6 @@ public partial class XRModeManager : Node
         bool               startingInVR,
         bool               allowAutoVr = true)
     {
-        // --desktop is a decision, not a fallback: never drag someone into VR who asked to stay flat.
         _autoVrAllowed = allowAutoVr;
         _engine         = engine;
         _headOutput     = headOutput;
@@ -106,10 +94,9 @@ public partial class XRModeManager : Node
         Instance        = this;
         _xrAvailable    = startingInVR;
 
-        // Bind XR nodes from Bootstrap.tscn. They exist for the whole process
-        // lifetime now - no more runtime creation. Looking up via CurrentScene
-        // because XRModeManager is added at runtime and has no Owner, which
-        // makes `GetNode("%X")` from `this` fail.
+        // Bootstrap.tscn XR nodes live for the whole process
+        // look up via CurrentScene cos XRModeManager is added at runtime with no Owner so GetNode("%X") from this
+        // fails, classic godot
         var sceneRoot = GetTree()?.CurrentScene;
         _xrOrigin = sceneRoot?.GetNodeOrNull<XROrigin3D>("%XROrigin3D")!;
         _xrCamera = sceneRoot?.GetNodeOrNull<XRCamera3D>("%XRCamera3D")!;
@@ -119,14 +106,13 @@ public partial class XRModeManager : Node
         _headOutput?.NotifyVRActiveChanged(startingInVR);
         _headOutput?.SwitchOutputType(startingInVR ? HeadOutput.OutputType.VR : HeadOutput.OutputType.Screen);
 
-        // Desktop mode needs its scene overlay (cursor, raycast, camera controller).
-        // VR has nothing extra to spin up here. - xlinka
+        // desktop needs its scene overlay, cursor, raycast, camera controller, VR has nothing extra -xlinka
         if (!startingInVR)
             SetupDesktopInput();
 
         _initialized = true;
-        // Settings may have loaded before XR detection completed. Notify on the initial mode too,
-        // so desktop frame caps and vsync are released on a VR boot, not only after an F8 switch.
+        // settings can load before XR detection finishes. fire on the initial mode too so desktop frame caps and
+        // vsync get released on a VR boot, not only after F8
         ModeChanged?.Invoke(startingInVR);
 
         var keyHint = OS.HasFeature("editor") ? "Shift+F8 (editor)" : "F8";
@@ -141,9 +127,8 @@ public partial class XRModeManager : Node
     //  INPUT HANDLING
 
 
-    // _Input is kept ONLY as a diagnostic - if F8 ever reaches the event
-    // pipeline we log it. The actual toggle is driven from _Process polling
-    // below, which is robust against focused Controls eating the event.
+    // _Input is diagnostic ONLY, logs if F8 ever reaches the event pipeline
+    // the real toggle is the _Process polling below, focused Controls can't eat that
     public override void _Input(InputEvent @event)
     {
         if (@event is InputEventKey key && key.Pressed && !key.Echo &&
@@ -153,25 +138,20 @@ public partial class XRModeManager : Node
         }
     }
 
-    // On standalone (Quest, Pico, Focus 3, Steam Frame, ...) there is no meaningful desktop mode - the headset
-    // IS the screen - so F8 is disabled and gameplay code should avoid offering mode-swap UI here.
+    // standalone like Quest, Pico, Focus 3, Steam Frame has no desktop mode, the headset IS the screen
+    // F8 is off there so dont offer mode-swap UI
     public static bool IsStandalone => HeadsetDeviceMode.IsHeadset;
 
-    // Edge-triggered polling. Consults Godot's polled key state every frame.
-    // This survives any focused Control / GUI consumption that would have
-    // swallowed the F8 event before _Input or _UnhandledInput saw it.
-    // Disabled on standalone headsets - there's no keyboard and no desktop
-    // mode to switch to.
-    // - xlinka
+    // polled key state, a focused Control can swallow the F8 event before _Input or _UnhandledInput, bloody godot -xlinka
     private bool _f8WasDown;
     private bool _f9WasDown;
     public override void _Process(double delta)
     {
+        using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("XRModeManager");
         if (!_initialized) return;
         if (IsStandalone)
         {
-            // Linux headsets can start the app before their runtime is ready. They still need
-            // the automatic retry, even though desktop hotkeys and monitor mirroring do not apply.
+            // Linux headsets can start the app before the runtime is ready so automatic retry still needed, bloody annoying
             if (!IsVRActive)
                 WatchForHeadset(delta);
             return;
@@ -185,76 +165,136 @@ public partial class XRModeManager : Node
         }
         _f8WasDown = f8Down;
 
-        // F9: plug a headset in after the game is already running, then ask for VR.
-        //
-        // Deliberately NOT F8. F8 toggles, so pressing it while already in VR throws you back to the
-        // desktop - which is the opposite of what someone who just put a headset on wants, and easy to
-        // do by accident when you are wearing one and cannot see the keyboard. This one only ever moves
-        // toward VR. -xlinka
         bool f9Down = global::Godot.Input.IsKeyPressed(global::Godot.Key.F9);
         if (f9Down && !_f9WasDown)
             RetryVR();
         _f9WasDown = f9Down;
 
         if (IsVRActive)
+        {
             SyncDesktopMirrorCamera();
+            if (_cheapMirrorApplied && GetViewport() is { } window && window.GetVisibleRect().Size != _mirrorSizeApplied)
+            {
+                _mirrorSizeApplied = window.GetVisibleRect().Size;
+                ViewportQuality.ApplyDesktopMirrorDefaults(window);
+            }
+        }
         else
             WatchForHeadset(delta);
         UpdateMonitorView(IsVRActive);
     }
 
-    // A HEADSET THAT ARRIVES AFTER LAUNCH GETS PICKED UP WITHOUT A KEYBOARD.
-    //
-    // F9 already covers this, and F9 is useless in the one case that needs it most. Streaming over
-    // Steam Link or Virtual Desktop, the order is always: start the game, put the headset on,
-    // connect. By the time the link is up the person is inside a headset looking at nothing, with the
-    // keyboard on a desk they cannot see, and the only way back into VR is a key they cannot press.
-    // The same is true of starting SteamVR after the game, which is most of the time.
-    //
-    // Gated on a VR server process actually running, so a machine with no VR on it never probes at
-    // all and the log stays clean. Only ever enters VR from a session that was NOT up and just came
-    // up, so pressing F8 to sit on the desktop on purpose is never overruled. -xlinka
+    // Probe on a worker and initialize on main when a headset is found. Unknown probe results fall back to less frequent initialization attempts. - xlinka
+    // Automatic probing must not override an F8 switch. - xlinka
     private const float HeadsetProbeIntervalSeconds = 4f;
+    // a probe that cant ask falls back to Initialize() on main, spaced out up to this so a machine that never gets a
+    // headset doesnt stutter every four seconds for the whole run
+    private const float BlindProbeMaxSeconds = 30f;
     private float _headsetProbeTimer;
+    private float _blindProbeInterval = HeadsetProbeIntervalSeconds;
+    private int _probesSinceRuntimeRead;
+    private Task<OpenXRHeadsetProbe.Answer>? _headsetProbe;
     private bool _autoVrAllowed = true;
     private bool _autoVrFailureLogged;
-
-    private static readonly string[] VrServerProcessNames =
-    {
-        "vrserver",                  // SteamVR, including everything Steam Link streams into
-        "vrmonitor",
-        "VirtualDesktop.Streamer",
-        "OVRServer_x64",             // Oculus / Meta PC runtime
-        "monado-service",
-    };
 
     private void WatchForHeadset(double delta)
     {
         if (!_autoVrAllowed || _switching || _toggleQueued)
             return;
 
+        if (_headsetProbe != null)
+        {
+            if (!_headsetProbe.IsCompleted)
+                return;
+            var answer = _headsetProbe.IsCompletedSuccessfully ? _headsetProbe.Result : OpenXRHeadsetProbe.Answer.Unknown;
+            _headsetProbe = null;
+            if (answer is OpenXRHeadsetProbe.Answer.NoServer or OpenXRHeadsetProbe.Answer.NoHeadset)
+            {
+                _blindProbeInterval = HeadsetProbeIntervalSeconds;
+                return;
+            }
+            if (answer == OpenXRHeadsetProbe.Answer.Unknown)
+                _blindProbeInterval = System.Math.Min(_blindProbeInterval * 2f, BlindProbeMaxSeconds);
+            // a runtime can say headset and still fail godots Initialize, Virtual Desktop does with only its streamer
+            // up, and that was 40 ms on main every 4 s. a headset answer that failed spaces out like a blind probe
+            // till the answer changes -xlinka
+            if (!TryEnterVrAfterLaunch() && answer == OpenXRHeadsetProbe.Answer.Headset)
+                _blindProbeInterval = System.Math.Min(_blindProbeInterval * 2f, BlindProbeMaxSeconds);
+            return;
+        }
+
         _headsetProbeTimer += (float)delta;
         if (_headsetProbeTimer < HeadsetProbeIntervalSeconds)
             return;
-        _headsetProbeTimer = 0f;
 
         var xrInterface = XRServer.FindInterface("OpenXR");
         if (xrInterface == null || xrInterface.IsInitialized())
+        {
+            _headsetProbeTimer = 0f;
             return;
+        }
 
-        if (!IsStandalone && !AnyVrServerRunning())
+        // the runtime list is read on the worker too, reg.exe is a process start. every fourth probe re-reads it so a
+        // runtime switched in SteamVR settings while we wait gets asked
+        bool reread = ++_probesSinceRuntimeRead >= 4;
+        if (reread)
+            _probesSinceRuntimeRead = 0;
+        bool skipServerCheck = IsStandalone || Lumora.Core.WinePlatform.IsWine;
+        bool blind = _blindProbeInterval > HeadsetProbeIntervalSeconds;
+        if (blind && _headsetProbeTimer < _blindProbeInterval)
             return;
+        _headsetProbeTimer = 0f;
+        _headsetProbe = Task.Run(() =>
+        {
+            if (reread)
+                OpenXRRuntimeReport.Invalidate();
+            return OpenXRHeadsetProbe.Ask(ProbeCandidates(), skipServerCheck);
+        });
+    }
+
+    // worker thread. SteamVR first when it is running, the same order the steering below tries
+    private static System.Collections.Generic.List<string> ProbeCandidates()
+    {
+        var list = new System.Collections.Generic.List<string>();
+        var active = OpenXRRuntimeReport.ActivePath;
+        foreach (var path in OpenXRRuntimeReport.AvailablePaths)
+        {
+            if (OpenXRRuntimeReport.Classify(path) == OpenXRRuntimeReport.RuntimeKind.SteamVR
+                && !string.Equals(path, active, StringComparison.OrdinalIgnoreCase)
+                && System.Diagnostics.Process.GetProcessesByName("vrserver") is { Length: > 0 } servers)
+            {
+                foreach (var server in servers)
+                    server.Dispose();
+                list.Add(path);
+                break;
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(active))
+            list.Add(active);
+        return list;
+    }
+
+    private bool TryEnterVrAfterLaunch()
+    {
+        var xrInterface = XRServer.FindInterface("OpenXR");
+        if (xrInterface == null || xrInterface.IsInitialized())
+            return true;
 
         var openXRInterface = xrInterface as OpenXRInterface;
         ViewportQuality.ConfigureOpenXRBeforeInitialize(openXRInterface);
 
+        // join a running SteamVR first, same as at launch, so it doesn't get closed under the user
+        bool steered = OpenXRRuntimeReport.SteerToRunningSteamVR();
         bool ok;
         try { ok = xrInterface.Initialize(); }
         catch { ok = false; }
 
-        // SteamVR started after the game (a person who put the headset on and connected Steam Link
-        // later) while another runtime is active: ask SteamVR, as the launch does.
-        if (!ok && OpenXRRuntimeReport.SteerToRunningSteamVR())
+        if (!ok && steered && OpenXRRuntimeReport.Unsteer())
+        {
+            try { ok = xrInterface.Initialize(); }
+            catch { ok = false; }
+        }
+        else if (!ok && OpenXRRuntimeReport.SteerToRunningSteamVR())
         {
             LumoraLogger.Log("XRModeManager: the active OpenXR runtime has no headset but SteamVR is running; asking SteamVR instead");
             try { ok = xrInterface.Initialize(); }
@@ -269,44 +309,16 @@ public partial class XRModeManager : Node
                 LumoraLogger.Log("XRModeManager: a VR runtime is running but still reports no headset; " +
                                  "watching for one. " + OpenXRRuntimeReport.DiagnoseNoHeadset());
             }
-            return;
+            return false;
         }
 
-        // The active runtime can have been switched while we sat here, so the cached read goes.
+        // active runtime may have been switched while we waited, drop the cached read
         OpenXRRuntimeReport.Invalidate();
         _autoVrFailureLogged = false;
+        _blindProbeInterval = HeadsetProbeIntervalSeconds;
         LumoraLogger.Log("XRModeManager: a headset appeared after launch; entering VR.");
         SwitchToVR();
-    }
-
-    private static bool AnyVrServerRunning()
-    {
-        // INSIDE A PREFIX THIS QUESTION CANNOT BE ANSWERED. Process.GetProcessesByName sees the Wine
-        // process list, and SteamVR under Proton is a native Linux process that was never in it - so
-        // the gate reads "no VR anywhere" forever and the watch above never fires, which is exactly
-        // the audience most likely to need it. Probe unconditionally there and accept the cost: a
-        // failing Initialize() every four seconds against a runtime that is not there. -xlinka
-        if (Lumora.Core.WinePlatform.IsWine)
-            return true;
-
-        foreach (var name in VrServerProcessNames)
-        {
-            System.Diagnostics.Process[] found;
-            try { found = System.Diagnostics.Process.GetProcessesByName(name); }
-            catch { continue; }
-
-            try
-            {
-                if (found.Length > 0)
-                    return true;
-            }
-            finally
-            {
-                foreach (var process in found)
-                    process.Dispose();
-            }
-        }
-        return false;
+        return true;
     }
 
 
@@ -324,22 +336,13 @@ public partial class XRModeManager : Node
         QueueModeSwitch(false);
     }
 
-    // The OpenXR session is normally established at boot in LumoraEngineRunner.PhaseXRDetection.
-    // If it isn't (user launched in --desktop or the runtime came up late), this will attempt
-    // Initialize() once and bail cleanly back to desktop if that still fails.
+    // OpenXR session normally comes up at boot in LumoraEngineRunner.PhaseXRDetection
+    // if not, --desktop launch or a late runtime, this tries Initialize() once and drops back to desktop if it still fails
     public void SwitchToVR()
     {
         QueueModeSwitch(true);
     }
 
-    // Re-detect a headset that arrived after launch, and enter VR if one did. One-way: never leaves VR.
-    //
-    // Starting flat and plugging in later is a normal thing to do, and until now it meant restarting.
-    // It works because the OpenXR INSTANCE is created at boot even with nothing attached - only
-    // xrGetSystem fails, with XR_ERROR_FORM_FACTOR_UNAVAILABLE - so the interface object survives and
-    // can be initialised later once a device actually exists. Everything below it is the same recovery
-    // path F8 already uses, which catches a throwing Initialize() as well as a failing one, so the
-    // worst case is a log line and staying on the desktop. -xlinka
     public void RetryVR()
     {
         if (!_initialized)
@@ -485,7 +488,7 @@ public partial class XRModeManager : Node
             if (!_xrAvailable)
                 LumoraLogger.Debug("XRModeManager: OpenXR capability not established yet; checking runtime now.");
 
-            // Recovery path - session is normally already up from PhaseXRDetection.
+            // recovery path, the session is normally already up from PhaseXRDetection
             if (!xrInterface.IsInitialized())
             {
                 LumoraLogger.Debug("XRModeManager: OpenXR session not yet initialized; attempting Initialize()...");
@@ -550,7 +553,7 @@ public partial class XRModeManager : Node
         }
         catch
         {
-            // Nothing else useful to do here; the original switch failure was already logged.
+            // nothing to do, the switch failure is already logged
         }
     }
 
@@ -578,8 +581,8 @@ public partial class XRModeManager : Node
         {
             xrViewport ??= rootViewport;
             bool sessionActive = IsOpenXRSessionActive();
-            // Configure only when attaching a session. Reapplying quality setters to a live headset
-            // also recreates render buffers, even when the viewport remains stereo. -xlinka
+            // configure only when attaching a session. reapplying quality setters on a live headset recreates render
+            // buffers even if the viewport stays stereo, shit -xlinka
             if (sessionActive && (vrActive || xrViewport != rootViewport) && !xrViewport.UseXR)
                 ViewportQuality.ConfigureOpenXRAfterInitialize(
                     XRServer.FindInterface("OpenXR") as OpenXRInterface, xrViewport, LumoraLogger.Log);
@@ -672,14 +675,11 @@ public partial class XRModeManager : Node
         return _mainCamera.GetViewport() == _xrCamera.GetViewport();
     }
 
-    // Keep the desktop window on its own viewport. OpenXR owns the eye swapchains and may draw only
-    // part of them; attaching those directly exposed stale edge pixels and fought window resize updates.
-    // The existing desktop camera follows the head. A director feed is composited over it normally.
-    // On a desktop the feed fills the window too, except while the dash is open: that is where you work the
-    // camera from, and the pointer only means anything over your own view. -xlinka
+    // OpenXR may draw only part of the eye swapchains, attaching those shows stale edge pixels and fights resize, no
+    // fucking thanks -xlinka
     private MonitorPresentation? _monitorPresentation;
 
-    // The window shows a camera's feed instead of the view, this frame.
+    // true when the window shows a camera feed instead of the view this frame
     public static bool FeedOnWindow { get; private set; }
 
     private void UpdateMonitorView(bool vrActive)
@@ -692,8 +692,8 @@ public partial class XRModeManager : Node
 
         bool separate = _xrViewport is SubViewport && GodotObject.IsInstanceValid(_xrViewport) && !CamerasShareViewport();
         bool room = vrActive ? separate : Lumora.Core.Engine.Current?.InputInterface?.IsDashboardOpen != true;
-        // Only once the feed holds a picture drawn since it started filming: a camera that was off still shows its
-        // last one, and the window flashed that old shot for a few frames before the new one came. -xlinka
+        // only once the feed has a picture drawn since it started filming. a camera that was off still holds its last
+        // shot and the window would flash it for a few frames -xlinka
         var feed = room && !EyedropperArmed()
             && Lumora.Core.Photos.DesktopFeed.Shown?.Hook is Lumora.Godot.Hooks.RenderTextureHook { PictureCurrent: true } hook
             ? hook.FilmViewport
@@ -706,15 +706,37 @@ public partial class XRModeManager : Node
         }
         _monitorPresentation?.ShowFeed(showFeed ? feed!.GetTexture() : null);
         FeedOnWindow = showFeed;
-        // Drawing the feed only needs the canvas. Otherwise keep the spectator camera rendering the
-        // entire window every frame, including after F8, feed removal, resize and eyedropper use.
-        if (root.Disable3D != showFeed)
-            root.Disable3D = showFeed;
+
+        // in VR the window shows the headset's own left eye, copied by the engine after the eyes draw, instead of
+        // rendering the scene a second time from a camera on the head. the eyedropper keeps the window's own render,
+        // it reads the scene through it -xlinka
+        bool eye = vrActive && separate && !showFeed && !EyedropperArmed() && EyeMirror.Supported;
+        if (eye && _eyeMirror == null)
+        {
+            _eyeMirror = new EyeMirror { Name = "EyeMirror" };
+            AddChild(_eyeMirror);
+        }
+        if (eye)
+            _eyeMirror!.ShowFrom(_xrViewport, _xrCamera);
+        else
+            _eyeMirror?.Stop();
+        bool eyeShowing = _eyeMirror?.Showing == true;
+
+        // the feed and the eye only need the canvas. otherwise the spectator camera renders the whole window every
+        // frame, also after F8, feed removal, resize and eyedropper use
+        bool canvasOnly = showFeed || eyeShowing;
+        if (root.Disable3D != canvasOnly)
+            root.Disable3D = canvasOnly;
     }
+
+    private EyeMirror? _eyeMirror;
+
+    // the eyes' viewport, the window's own when they share one
+    public Viewport? HeadsetViewport => _xrViewport != null && GodotObject.IsInstanceValid(_xrViewport) ? _xrViewport : null;
 
     public override void _ExitTree()
     {
-        if (_monitorPresentation is { Visible: true } && GetTree()?.Root is { } root)
+        if ((_monitorPresentation is { Visible: true } || _eyeMirror?.Showing == true) && GetTree()?.Root is { } root)
             root.Disable3D = false;
         base._ExitTree();
     }
@@ -722,7 +744,7 @@ public partial class XRModeManager : Node
     private static bool EyedropperArmed()
         => Lumora.Core.Components.ColorPickerPanel.ActiveSampler is { IsSampling: true } panel && !panel.IsDestroyed;
 
-    // Preserve desktop preferences across mode changes; XR and its mirror own quality while active.
+    // desktop quality prefs survive mode changes, XR and its mirror own quality while active
     private void SetDesktopMirrorQuality(bool on)
     {
         var root = GetViewport();
@@ -739,8 +761,9 @@ public partial class XRModeManager : Node
             _savedScreenSpaceAA = root.ScreenSpaceAA;
             _savedTaa = root.UseTaa;
             ViewportQuality.ApplyDesktopMirrorDefaults(root);
+            _mirrorSizeApplied = root.GetVisibleRect().Size;
             _cheapMirrorApplied = true;
-            LumoraLogger.Debug("XRModeManager: desktop mirror at full resolution with 4x MSAA, while VR is active.");
+            LumoraLogger.Debug("XRModeManager: desktop mirror held to about 720p of pixels with 2x MSAA while VR is active.");
             return;
         }
 
@@ -821,7 +844,6 @@ public partial class XRModeManager : Node
     }
 
 
-    //  UTILITIES
 
 
     private static void FreeIfValid<T>(ref T node) where T : Node

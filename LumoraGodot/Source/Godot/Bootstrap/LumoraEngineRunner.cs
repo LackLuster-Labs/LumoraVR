@@ -73,7 +73,6 @@ public partial class LumoraEngineRunner : Node
 	private LocalDB _localDB = null!;
 	private InspectorInputHandler _inspectorInputHandler = null!;
 	private DebugUdpSender? _debugUdpSender;
-	private FrameTimeLog? _frameLog;
 	private readonly PhysicsStepPacer _stepPacer = new();
 
 	// STATE
@@ -88,10 +87,10 @@ public partial class LumoraEngineRunner : Node
 	private readonly List<Lumora.Core.UpdateManager.ProfileEntry> _profByTypeBuffer = new();
 	private readonly List<Lumora.Core.UpdateManager.ProfileEntry> _profBySlotBuffer = new();
 	private InitializationPhase _currentPhase = InitializationPhase.EnvironmentSetup;
-	// Auto: try to detect a headset on every launch; falls back to Desktop gracefully.
+	// Auto = detect a headset every launch, fall back to Desktop
 	private XrLaunchMode _xrLaunchMode = XrLaunchMode.Auto;
 
-	// XRModeManager handles F8 runtime switching between Desktop and VR.
+	// F8 switches Desktop/VR at runtime through XRModeManager
 	private XRModeManager _xrModeManager = null!;
 	private ThreadingMutex? _debugConsoleInstanceMutex;
 	private bool _ownsDebugConsoleLock;
@@ -107,33 +106,16 @@ public partial class LumoraEngineRunner : Node
 	private uint _eyesSkipFilmedAlone;
 	private Viewport _xrViewport = null!;
 
-	// Where the headset renders from. On a standalone headset XR goes on the ROOT viewport; on desktop
-	// the dedicated SubViewport stays so the monitor can show the DesktopCamera mirror while the
-	// headset shows the XR camera.
-	//
-	// Measured on a Pico 4, same scene, 1.3x eye bWWWWWWuffer: root viewport 13.3 ms GPU at a flat 72 fps;
-	// SubViewport 12.2 ms GPU at 62 fps. Less GPU work and fewer frames, because with the SubViewport
-	// the root window is still presented every frame and the Android surface cannot disable vsync
-	// ("V-Sync mode Disabled is not available" at boot), so the present blocks on the flat display
-	// instead of the headset. With XR on the root, the frame goes to OpenXR and that wait is gone.
-	// --xr-subviewport forces the other path on standalone, --xr-root forces this one on desktop. -xlinka
-	// Root viewport on standalone only. Tried on desktop 2026-09-16: the Virtual Desktop runtime
-	// refused the root viewport's swapchain ("Failed to get swapchain images", RUNTIME_FAILURE) and
-	// the headset went dark, while the SubViewport path has always worked there. An XR texture array
-	// cannot be assigned to a TextureRect either, so XRModeManager attaches the XR SubViewport to the
-	// window instead and OpenXR copies the left eye onto it; the window renders no world of its own. -xlinka
+	// standalone = XR on the ROOT viewport, desktop = SubViewport so the monitor shows the DesktopCamera mirror
+	// Pico 4 at 1.3x, root 13.3 ms GPU, flat 72 fps. SubViewport 12.2 ms, 62 fps, Android cant disable vsync so the root
+	// windows present blocks on the flat display, ffs. --xr-subviewport and --xr-root force either path
+	// desktop root = Virtual Desktop swapchain RUNTIME_FAILURE, dark headset. window shows the XR SubViewport's left eye -xlinka
 	private static bool UseRootViewportForXr
 		=> XRViewportLayout.UseRootViewport;
 	private bool _vrInitializedAtBoot;
 	private double _discordPresenceTimer;
 	private double _refreshRatePollTimer;
 
-	// Fallback for image formats the engine's own decoder cannot read - WebP above all, which imported
-	// avatars use constantly. Godot decodes it here and hands back straight RGBA rows in the same
-	// top-down order everything else uses.
-	// An animated WebP as a FrameSheet of composited frames. Each frame's bitstream is a still the decoder
-	// accepts; the canvas is carried between frames the way the file says (blend or replace, keep or clear), and
-	// only the frames the sheet keeps are read back off it.
 	private static Lumora.Core.Assets.FrameSheet? DecodeAnimatedWithGodot(byte[] encoded, int cap)
 	{
 		if (!Lumora.Core.Assets.WebpStill.TryExtractFrames(encoded, out int canvasWidth, out int canvasHeight, out var list) || list.Count == 0
@@ -191,15 +173,14 @@ public partial class LumoraEngineRunner : Node
 		if (error != Error.Ok)
 			return null;
 
-		// KTX and DDS arrive already block-compressed; the engine side wants bytes it can scan and
-		// resample, and Convert refuses a compressed source. Decompress needs the matching decoder in
-		// this build, so a failure here is a real "cannot read", not a crash.
+		// KTX and DDS come in block-compressed, the engine side needs scannable bytes and Convert flat out refuses a
+		// compressed source
+		// Decompress needs the matching decoder in this build, failure = unreadable not a crash
 		if (image.IsCompressed() && image.Decompress() != Error.Ok)
 			return null;
 
 		if (image.GetFormat() != Image.Format.Rgba8)
 			image.Convert(Image.Format.Rgba8);
-		// A DDS carries its mip chain; the caller wants the top level only and builds its own.
 		if (image.HasMipmaps())
 			image.ClearMipmaps();
 
@@ -208,11 +189,6 @@ public partial class LumoraEngineRunner : Node
 		return image.GetData();
 	}
 
-	// EXR only. The engine decodes Radiance itself; EXR needs the platform's reader, and that reader
-	// is bound in this Godot build but lives in a module that not every export template carries.
-	// A missing module comes back as an error from the load call, which is the honest outcome: the
-	// texture fails to load with a reason instead of tone-mapping to 8-bit behind the user's back.
-	// Output is RGBA half floats, 8 bytes per texel, top-down rows. -xlinka
 	private static byte[]? DecodeHdrImageWithGodot(byte[] encoded, out int width, out int height)
 	{
 		width = 0;
@@ -236,10 +212,6 @@ public partial class LumoraEngineRunner : Node
 		return image.GetData();
 	}
 
-	// A pushed warning carries a backtrace the platform builds by walking the managed stack with file and line
-	// lookups, on the thread that logged it. A guest arriving logged hundreds of them from the hooks in a few
-	// frames, and the backtraces were most of what those frames cost. Warnings print as plain lines; an error
-	// still pushes, backtrace and all. -xlinka
 	private void LogCallback(LumoraLogger.LogLevel level,String message){
 		switch(level){
 			case LumoraLogger.LogLevel.ERROR:
@@ -279,8 +251,7 @@ public partial class LumoraEngineRunner : Node
 		if (DiscordManager.ExitAfterHandoff)
 			return;
 		LumoraLogger.LogToGameEngine += LogCallback;
-		// --local-services talks to services on this machine, accounts on :5000 and assets on :5001, instead
-		// of the live ones. -xlinka
+		// --local-services = services on this machine, accounts on :5000, assets on :5001, not the live ones -xlinka
 		if (LaunchArgs.HasFlag("--local-services"))
 		{
 			Lumora.Nexus.Cloud.Cdn.ServiceConfig.UseEnvironment(Lumora.Nexus.Cloud.Cdn.ServiceEnvironment.Development);
@@ -291,17 +262,17 @@ public partial class LumoraEngineRunner : Node
 		Lumora.Core.Assets.TextureVariantStore.LosslessWebpEncoder = Lumora.Godot.Hooks.RenderTextureHook.EncodeLosslessWebp;
 		Lumora.Core.Assets.TextureVariantStore.AnimatedDecoder = DecodeAnimatedWithGodot;
 		Lumora.Core.Assets.TextureVariantStore.PlatformHdrDecoder = DecodeHdrImageWithGodot;
+		Lumora.Core.Assets.TextureSourceResizer.ExrEncoder = (pixels, width, height) =>
+		{
+			using var image = Image.CreateFromData(width, height, false, Image.Format.Rgbah, pixels);
+			return image.SaveExrToBuffer();
+		};
 		Lumora.Core.Networking.AssetFetcher.ResourcePackReader = Lumora.Godot.Helpers.ResourcePackReader.Read;
-		// Godot object picking logs in stereo and is not part of engine-side interaction. - xlinka
+		// bloody Godot object picking logs in stereo and isnt part of engine-side interaction anyway -xlinka
 		GetViewport().PhysicsObjectPicking = false;
 
-		// Every Node3D transform is written once per render frame from the engine update below
-		// (input -> world update -> slot flush -> camera), all before the frame renders. Physics
-		// interpolation assumes transforms only change on the fixed physics tick and smears every
-		// engine-driven node between stale tick snapshots while the camera, which opts out, stays
-		// crisp: hands, held objects, the avatar and the context menu all jittered under it. The
-		// project setting says the same, but the editor rewrites project.godot without comments and
-		// the last write folded that setting into a junk key, so the rule is enforced here. -xlinka
+		// transforms are written once per render frame and physics interpolation smears them between tick snapshots
+		// the editor rewrites project.godot and can fold the setting into a junk key, for fucks sake, so enforce it here -xlinka
 		GetTree().PhysicsInterpolation = false;
 
 #if GODOT_PC
@@ -310,7 +281,7 @@ public partial class LumoraEngineRunner : Node
 			GetTree().Quit();
 			return;
 		}
-		// Before the settings load: a Deck starts from its own defaults, and Steam's word on it is the best one.
+		// before the settings load, a Deck starts from its own defaults and Steam is the most reliable way to tell it's a Deck
 		SteamDeckBridge.Initialize();
 #endif
 
@@ -330,20 +301,22 @@ public partial class LumoraEngineRunner : Node
 
 		LumoraLogger.Log("LumoraEngineRunner: Starting engine bootstrap...");
 
+		if (!ProjectSettings.GetSetting("rendering/rendering_device/pipeline_cache/enable").AsBool())
+		{
+			string pipelineCacheFolder = ProjectSettings.GlobalizePath("user://vulkan");
+			System.Threading.Tasks.Task.Run(() => Lumora.Core.StalePipelineCache.Remove(pipelineCacheFolder));
+		}
+
 		if (HasCommandLineFlag(DebugFlag))
 		{
 			_debugUdpSender = new DebugUdpSender();
-			// Per-receiver input timing: the particle sim, cloth, dynamic bones and both IK solvers all
-			// run through that dispatch, and without this they are an unattributed lump inside the sync
-			// phase. Same opt-in gate as the update profiler. -xlinka
 			Lumora.Core.Input.InputInterface.ProfileReceivers = true;
-			// Per-slot/per-component update profiling carries a small per-frame cost, so only turn it on when the
-			// debug console is actually attached (--lumora-debug). Normal runs pay nothing. -xlinka
+			// per-slot/per-component update profiling costs a bit every frame so its only on with the debug console attached,
+			// --lumora-debug -xlinka
 			Lumora.Core.UpdateManager.ProfilingEnabled = true;
+			HookFrameStages();
 			LaunchDebugConsoleProcess();
 		}
-
-		_frameLog = FrameTimeLog.FromCommandLine();
 
 		InitializeLoadingScreen();
 
@@ -359,11 +332,6 @@ public partial class LumoraEngineRunner : Node
 		}
 	}
 
-	// One way to run this executable as a service instead of a client, meant for --headless:
-	//   --publish-builtins=<key>   push the build's own assets up by hash and write builtins.json
-	// The key is the service's worker key. It opens no world on its own; the engine's local home still
-	// comes up underneath, which costs little and keeps one startup path. Variants are made by whoever
-	// saves, never by a service, so there is no variant worker. -xlinka
 	private static string? ReadCommandLineValue(string flag) => LaunchArgs.ReadValue(flag);
 
 	private void StartServiceModes()
@@ -386,9 +354,8 @@ public partial class LumoraEngineRunner : Node
 		}
 	}
 
-	// A build with no display server is a service: it has no window, no speakers and usually no sound
-	// card at all. The flag is checked as well because the driver name is only meaningful once the
-	// display server is up. -xlinka
+	// no display server = a service, no window, no speakers, usually no sound card
+	// the flag gets checked too cos the driver name only means anything once the display server is up -xlinka
 	private static bool IsHeadless()
 	{
 		if (LaunchArgs.HasFlag("--headless"))
@@ -431,16 +398,10 @@ public partial class LumoraEngineRunner : Node
 	{
 		if (AndroidDeviceMode.IsPhone)
 			return XrLaunchMode.Desktop;
-		// On a standalone Android build (Quest, Pico, Vive Focus) there's no
-		// such thing as desktop mode - the device IS the screen. Force VR and
-		// ignore any conflicting --desktop / --xr-mode flag the user might
-		// have left in their preset.
-		// - xlinka
 		if (OS.HasFeature("android"))
 			return XrLaunchMode.Vr;
 
-		// Default to Auto so a headset is detected automatically unless the user
-		// explicitly passes --desktop / --xr-mode=off on the command line.
+		// Auto unless --desktop or --xr-mode=off is passed
 		var mode = XrLaunchMode.Auto;
 		var args = GetAllCommandLineArgs().ToArray();
 
@@ -560,7 +521,7 @@ public partial class LumoraEngineRunner : Node
 		}
 		catch
 		{
-			// Best effort only; if this check fails, allow launch.
+			// best effort, if the check fails allow the launch
 		}
 
 		return false;
@@ -625,7 +586,7 @@ public partial class LumoraEngineRunner : Node
 		{
 			LumoraLogger.Error($"LumoraEngineRunner: Initialization failed at phase {_currentPhase}: {ex.Message}");
 			LumoraLogger.Error($"Stack trace: {ex.StackTrace}");
-			_loadingScreen?.ShowError("Startup could not finish. Please restart Lumora.");
+			_loadingScreen?.ShowError(LoadingScreen.PhaseMessages.Failed);
 			DisplayServer.ScreenSetKeepOn(false);
 		}
 	}
@@ -635,11 +596,10 @@ public partial class LumoraEngineRunner : Node
 		LumoraLogger.Log("[Phase 1/6] Environment Setup");
 		_loadingScreen?.UpdatePhase(0);
 
-		// Leave vsync off but allow high framerates; mouse driver normalizes deltas to 60 Hz feel
+		// vsync off, uncapped fps. the mouse driver normalizes deltas to a 60 Hz feel
 		global::Godot.Engine.MaxFps = 0;
 		DisplayServer.WindowSetVsyncMode(DisplayServer.VSyncMode.Disabled);
 
-		// Prevent screen sleep
 		DisplayServer.ScreenSetKeepOn(true);
 
 		var args = GetAllCommandLineArgs().ToArray();
@@ -647,21 +607,12 @@ public partial class LumoraEngineRunner : Node
 		LogLaunchDiagnostics();
 		_xrLaunchMode = ResolveXrLaunchMode();
 		LumoraLogger.Log($"XR launch mode: {_xrLaunchMode}");
+		Lumora.Godot.Hooks.TextureStreaming.Configure(!LaunchArgs.HasFlag("--no-texture-streaming"));
 
 		await Task.Delay(150); // Artificial delay to show phase message
 	}
 
-	// THE POOL HAS TO BE BIG ENOUGH FOR AN IMPORT BEFORE THE IMPORT STARTS.
-	//
-	// .NET starts with as many worker threads as there are cores and then grows by roughly ONE PER
-	// SECOND under load. Importing an avatar asks for well over a hundred assets in the same instant,
-	// each wanting a thread for its load state machine and another for its decode, so the work sat in
-	// a queue and drained at the injection rate rather than at the speed of the machine. Raising the
-	// floor costs nothing when idle - these are threads the pool is allowed to create, not threads it
-	// creates now - and removes a stall that reads as "the textures never loaded".
-	//
-	// Measured before: 67 texture loads started, 34 reads finished, 13 reached the GPU in 44 seconds.
-	// -xlinka
+	// Raise the thread-pool floor before burst imports; slow worker injection otherwise delays hundreds of asset loads/decodes. The floor permits threads but does not create them while idle. - xlinka
 	private static void WidenThreadPoolForAssetBursts()
 	{
 		try
@@ -687,31 +638,26 @@ public partial class LumoraEngineRunner : Node
 		WidenThreadPoolForAssetBursts();
 		LumoraLogger.Log($"Runtime: .NET {System.Environment.Version}, OS={RuntimeInformation.OSDescription}, Arch={RuntimeInformation.ProcessArchitecture}, CPUs={System.Environment.ProcessorCount}");
 		LumoraLogger.Log($"Godot platform: {OS.GetName()}, model={SafeDiagnostic(OS.GetModelName)}");
-		// Every line above says Windows under Proton, and a bug report that says Windows when the
-		// machine is a Steam Deck wastes everybody's afternoon.
 		LumoraLogger.Log($"Host: {Lumora.Core.WinePlatform.Describe()}");
 
-		// WHEN THE CODE THAT IS ACTUALLY RUNNING WAS BUILT.
-		//
-		// Twice now a fix has been declared not to work off a log from a process that started before
-		// the build finished, and the only way to tell was to notice that a string added an hour ago
-		// was missing. The assemblies can say so themselves in one line. -xlinka
+		// WHEN THE CODE THAT IS ACTUALLY RUNNING WAS BUILT. -xlinka
 		LogAssemblyStamp("LumoraCore", typeof(Lumora.Core.Engine).Assembly);
 		LogAssemblyStamp("LumoraHooks", typeof(Lumora.Godot.Hooks.SlotHook).Assembly);
 		Lumora.Core.WinePlatform.LogOnce();
 		LumoraLogger.Log($"Display: window={DisplayServer.WindowGetSize()}, screen={DisplayServer.ScreenGetSize()}");
-		LumoraLogger.Log($"Renderer: {SafeDiagnostic(RenderingServer.GetVideoAdapterName)}");
+		// vendor, graphics api and card type too, a render bug that only one vendor sees cant be sorted from a bare card name
+		// -xlinka
+		LumoraLogger.Log($"Renderer: {SafeDiagnostic(RenderingServer.GetVideoAdapterName)} (vendor {SafeDiagnostic(RenderingServer.GetVideoAdapterVendor)}, "
+			+ $"{SafeDiagnostic(RenderingServer.GetCurrentRenderingDriverName)} {SafeDiagnostic(RenderingServer.GetVideoAdapterApiVersion)}, "
+			+ $"{SafeDiagnostic(() => RenderingServer.GetVideoAdapterType().ToString())})");
 	}
 
-	// The PE header's timestamp is what the compiler stamped in, which is the build, not a file copy.
-	// Deterministic builds put a content hash there instead; that is still a fingerprint that changes
-	// whenever the code does, so it answers the same question either way.
 	private static void LogAssemblyStamp(string name, Assembly assembly)
 	{
 		try
 		{
-			// Assembly.Location comes back EMPTY for anything loaded from a bundle or a byte array,
-			// which is how Godot loads these, so fall back to finding the file beside the app.
+			// Assembly.Location is EMPTY for anything loaded from a bundle or byte array, which is how godot loads these of
+			// course, so look for the file beside the app
 			var path = assembly.Location;
 			if (string.IsNullOrEmpty(path))
 			{
@@ -743,10 +689,6 @@ public partial class LumoraEngineRunner : Node
 		}
 	}
 
-	// Architecture: the root viewport is always the normal desktop window. The XR SubViewport
-	// owns the headset render path and XRModeManager keeps that viewport UseXR=true while the
-	// OpenXR session is alive. F8 swaps input and camera ownership; it does not tear down OpenXR.
-	// - xlinka
 	private async Task PhaseXRDetection()
 	{
 		LumoraLogger.Log("[Phase 2/6] XR Detection");
@@ -788,8 +730,16 @@ public partial class LumoraEngineRunner : Node
 		if (!xrInterface.IsInitialized())
 		{
 			LumoraLogger.Log("XR: OpenXR interface found but not initialized. Attempting Initialize()...");
+			bool steered = OpenXRRuntimeReport.SteerToRunningSteamVR();
+			if (steered)
+				LumoraLogger.Log($"XR: SteamVR is running, so VR goes through it rather than {OpenXRRuntimeReport.Describe(OpenXRRuntimeReport.ActivePath)}: SteamVR and its overlays stay up");
 			bool started = xrInterface.Initialize();
-			if (!started && OpenXRRuntimeReport.SteerToRunningSteamVR())
+			if (!started && steered && OpenXRRuntimeReport.Unsteer())
+			{
+				LumoraLogger.Log($"XR: SteamVR has no headset; asking {OpenXRRuntimeReport.Describe(OpenXRRuntimeReport.ActivePath)} instead");
+				started = xrInterface.Initialize();
+			}
+			else if (!started && OpenXRRuntimeReport.SteerToRunningSteamVR())
 			{
 				LumoraLogger.Log($"XR: {OpenXRRuntimeReport.Describe(OpenXRRuntimeReport.ActivePath)} has no headset but SteamVR is running (Steam Link streams through it); asking SteamVR instead");
 				started = xrInterface.Initialize();
@@ -804,14 +754,6 @@ public partial class LumoraEngineRunner : Node
 					return;
 				}
 
-				// Without an explicit VR request a failed init just means no headset is up, which is every
-				// desktop launch; only a requested VR session that cannot start is worth a warning.
-				//
-				// Either way it says WHICH runtime was asked. A PC with more than one runtime installed
-				// has exactly one active, and the game only ever talks to that one: streaming over Steam
-				// Link while Virtual Desktop's runtime is active gets a truthful "no headset" from a
-				// runtime that was never going to have one, and until now the log said only "no headset
-				// session" and left the person to guess. -xlinka
 				var diagnosis = OpenXRRuntimeReport.DiagnoseNoHeadset();
 				if (_xrLaunchMode == XrLaunchMode.Vr)
 					LumoraLogger.Warn($"XR: OpenXR Initialize() failed with VR mode requested - falling back to screen mode. {diagnosis}");
@@ -841,15 +783,6 @@ public partial class LumoraEngineRunner : Node
 		await Task.Delay(120);
 	}
 
-	// On a standalone headset, render the scene ONCE and skip the post passes.
-	//
-	// Measured on a Pico 4 at 1 fps: the XR viewport alone took 270 ms of GPU at 1504x1504 with glow
-	// on, and the frame was 800 ms. The rest was the ROOT viewport. On desktop it is the monitor
-	// mirror and earns its keep; on a standalone headset the device's flat display is never visible
-	// while the headset is worn, yet the desktop camera was still drawing the whole world into it every
-	// frame at full resolution. Disable3D leaves it as a 2D surface, which is what the runtime's own
-	// mirror wants anyway. Glow is a full-resolution multi-pass bloom chain on the mobile renderer and
-	// is decoration; off. -xlinka
 	private void TrimStandaloneRendering()
 	{
 		if (!HeadsetDeviceMode.IsHeadset)
@@ -878,12 +811,6 @@ public partial class LumoraEngineRunner : Node
 			: $"Standalone: root viewport 3D disabled (headset viewport is the only 3D render); glow disabled on {glowOff} environment(s)");
 	}
 
-	// The headset shows whatever the XR viewport renders from the moment UseXR flips on, and until now
-	// that was the bare bootstrap world: near-black for four more phases, indistinguishable from a hung
-	// process. The 2D LoadingScreen is a Control and OpenXR composites only the 3D viewport, so the
-	// loading screen grows a 3D twin here, driven by the same UpdatePhase calls. Camera comes from the
-	// XR viewport's current camera (what the headset actually renders from), with the scene's
-	// %XRCamera3D as the fallback. -xlinka
 	private void AttachVrLoadingEnvironment()
 	{
 		if (_loadingScreen == null || !GodotObject.IsInstanceValid(_loadingScreen))
@@ -972,9 +899,9 @@ public partial class LumoraEngineRunner : Node
 		else
 		{
 			LumoraLogger.Log($"OpenXR: Available refresh rates: {availableRates}");
-			// A standalone headset stops at 72. The Pico 4 offers 90, an 11.1 ms budget the 1.2x
-			// supersampled frame does not fit, and missing it means the compositor halves us to 45.
-			// 72 Hz is 13.9 ms, which fits with room; a steady 72 beats a 90 that keeps falling over. -xlinka
+			// standalone headsets cap at 72. Pico 4 offers 90 but thats an 11.1 ms budget the 1.2x supersampled frame doesnt
+			// fit and missing it halves us to 45
+			// 72 Hz is 13.9 ms and fits with room, a steady 72 beats a 90 that keeps falling on its arse -xlinka
 			float ceiling = HeadsetDeviceMode.IsHeadset ? StandaloneMaxRefreshRate : MaximumXrRefreshRate;
 			newRate = 0f;
 			foreach (float rate in availableRates)
@@ -1003,8 +930,6 @@ public partial class LumoraEngineRunner : Node
 		Lumora.Core.Engine.SetDisplayRefreshRate(CurrentDisplayRefreshRate());
 	}
 
-	// The rate frames are actually presented at: the headset's while it drives the frame, the window's
-	// monitor otherwise, 60 when neither will say.
 	private double CurrentDisplayRefreshRate()
 	{
 		bool xr = _xrViewport != null && GodotObject.IsInstanceValid(_xrViewport) && _xrViewport.UseXR;
@@ -1012,10 +937,48 @@ public partial class LumoraEngineRunner : Node
 		{
 			float xrRate = _openXRInterface.DisplayRefreshRate;
 			if (xrRate > 1f)
-				return xrRate;
+				return NoteDisplayRate(xrRate, "from the headset");
+			double periodMs = XrDisplayPeriodMs();
+			if (periodMs > 0.0)
+				return NoteDisplayRate(1000.0 / periodMs, "from the headsets frame timing");
 		}
 		float screenRate = DisplayServer.ScreenGetRefreshRate(DisplayServer.WindowGetCurrentScreen());
-		return screenRate > 1f ? screenRate : 60.0;
+		double rate = screenRate > 1f ? screenRate : 60.0;
+		// a runtime without the refresh rate extension tells us nothing, the monitors rate stands in for the headset
+		return NoteDisplayRate(rate, xr ? "the headset gives none, the monitors stands in" : "from the monitor");
+	}
+
+	private string? _displayRateSource;
+	private long _displayRateHz;
+	private OpenXRApiExtension? _xrApi;
+
+	// the period the runtime gave this frames wait, the panels own refresh. a runtime without the refresh rate extension
+	// still says it every frame. 0 when there is no running session
+	private double XrDisplayPeriodMs()
+	{
+		if (_openXRInterface == null || !GodotObject.IsInstanceValid(_openXRInterface) || !_openXRInterface.IsInitialized())
+			return 0.0;
+		_xrApi ??= new OpenXRApiExtension();
+		if (!_xrApi.IsRunning())
+			return 0.0;
+		long shown = _xrApi.GetPredictedDisplayTime();
+		long next = _xrApi.GetNextFrameTime();
+		long periodNs = next - shown;
+		// anything past half a second is a runtime that hasnt settled, nothing paces at 2 Hz
+		return shown > 0 && periodNs > 0 && periodNs < 500_000_000 ? periodNs / 1_000_000.0 : 0.0;
+	}
+
+	// once per change, a player log couldnt tell the headsets rate from the monitors -xlinka
+	private double NoteDisplayRate(double hz, string source)
+	{
+		long rounded = (long)System.Math.Round(hz);
+		if (rounded != _displayRateHz || !ReferenceEquals(source, _displayRateSource))
+		{
+			_displayRateHz = rounded;
+			_displayRateSource = source;
+			LumoraLogger.Log($"Display rate: {rounded} Hz, {source}");
+		}
+		return hz;
 	}
 
 	private void OnOpenXRVisibleState()
@@ -1043,7 +1006,7 @@ public partial class LumoraEngineRunner : Node
 
 	private void OnOpenXRPoseRecentered()
 	{
-		LumoraLogger.Log("OpenXR: pose recentered");
+		Lumora.Source.Godot.Input.Drivers.TrackerSpaceWatch.NoteRecenter();
 	}
 
 	private async Task PhaseHeadOutputCreation()
@@ -1051,9 +1014,8 @@ public partial class LumoraEngineRunner : Node
 		LumoraLogger.Log("[Phase 3/6] HeadOutput Creation");
 		_loadingScreen?.UpdatePhase(2);
 
-		// DesktopCamera lives under the root viewport and drives the desktop
-		// window. XRCamera3D is moved under XRViewport during PhaseXRDetection
-		// and drives the headset.
+		// DesktopCamera sits under the root viewport and drives the window
+		// XRCamera3D gets moved under XRViewport in PhaseXRDetection and drives the headset
 		_mainCamera = GetNodeOrNull<Camera3D>("%DesktopCamera");
 		if (_mainCamera == null)
 		{
@@ -1062,25 +1024,17 @@ public partial class LumoraEngineRunner : Node
 			GetViewport().AddChild(_mainCamera);
 		}
 
-		// The main view must not draw the hidden capture layer (the dash renders
-		// its UI there for an offscreen render-texture grab) or the overlay
-		// layer. Render-texture cameras opt those layers back in. - xlinka
-		// Also cull the free-cam indicator: third-person/free-cam now drive THIS camera, so its marker
-		// would otherwise sit right on the lens. It stays on its own layer for spectator/other views.
-		// The local head rides the same idea: LocalViewOverride moves the local avatar's head renderers
-		// onto LOCAL_HEAD_LAYER so these two cameras skip them, which is what lets the near plane sit at
-		// millimetres instead of being used as a head-remover. EYES_ONLY_LAYER is the mirror image and
-		// deliberately NOT in this mask: it carries the headless twin of a skinned body that only these
-		// two cameras are meant to draw; every other camera masks it off. -xlinka
+		// EYES_ONLY_LAYER deliberately not in this mask, it carries the headless body twin only these two cameras draw -xlinka
 		uint hiddenAndOverlay = (uint)(Lumora.Godot.Helpers.RenderHelper.HIDDEN_LAYER
 			| Lumora.Godot.Helpers.RenderHelper.OVERLAY_LAYER
 			| Lumora.Godot.Helpers.RenderHelper.FREECAM_INDICATOR_LAYER
 			| Lumora.Godot.Helpers.RenderHelper.LOCAL_HEAD_LAYER
 			| Lumora.Godot.Helpers.RenderHelper.OWN_NAMEPLATE_LAYER);
-		_mainCamera.CullMask &= ~hiddenAndOverlay;
+		// the hiding groups past bit twenty only show to the eyes if the eye masks hold those bits
+		_mainCamera.CullMask = Lumora.Godot.Helpers.RenderHelper.WithHidingBits(_mainCamera.CullMask & ~hiddenAndOverlay);
 		var xrCamera = GetNodeOrNull<Camera3D>("%XRCamera3D");
 		if (xrCamera != null)
-			xrCamera.CullMask &= ~hiddenAndOverlay;
+			xrCamera.CullMask = Lumora.Godot.Helpers.RenderHelper.WithHidingBits(xrCamera.CullMask & ~hiddenAndOverlay);
 		_xrEyeCamera = xrCamera;
 
 		_headOutput = new HeadOutput();
@@ -1089,12 +1043,9 @@ public partial class LumoraEngineRunner : Node
 
 		LumoraLogger.Log($"HeadOutput initialized with camera: {_mainCamera.Name}");
 
-		// Desktop draws the dash as a screen composite over this camera's output instead of on its
-		// world panel, so it cannot lag the view. Built once here and ticked from _Process; it
-		// decides on its own frame by frame whether to show, and hides itself outright in VR.
 		_dashOverlay = new Lumora.Source.Godot.UI.DashScreenOverlay { Name = "DashScreenOverlay" };
 		AddChild(_dashOverlay);
-		// The world's chat box goes over the window the same way, in the bottom left corner.
+		// chat box overlays the window the same way, bottom left
 		_chatOverlay = new Lumora.Source.Godot.UI.ChatBoxOverlay { Name = "ChatBoxOverlay" };
 		AddChild(_chatOverlay);
 
@@ -1126,9 +1077,8 @@ public partial class LumoraEngineRunner : Node
 				LumoraLogger.Debug("PhaseEngineCoreInit: Creating Engine instance...");
 			}
 
-			// Seal the local-encryption master key with the OS keystore (DPAPI on Windows; derived
-			// fallback on Linux/Android until their native keystores are wired). Must be set before
-			// anything touches the vault (engine init loads the local home / asset DB).
+			// DPAPI on Windows, derived fallback on Linux/Android. set before anything touches the bloody vault
+			// engine init loads the local home and asset DB
 			Lumora.Core.Persistence.LocalEncryption.Sealer = new PlatformSecretSealer();
 
 			_engine = new Lumora.Core.Engine
@@ -1136,19 +1086,16 @@ public partial class LumoraEngineRunner : Node
 				AutoHostLocalHome = this.AutoHostLocalHome,
 				AutoConnectLocalHome = this.AutoConnectLocalHome
 			};
-			// In an EXPORT res:// has no real on-disk directory, so GlobalizePath("res://") returns empty - which
-			// left every res:// asset (notably fonts -> no text) unresolvable. Fall back to the executable's folder
-			// as a stable, non-empty root; the actual bytes still load from the .pck via the VFS (ResourceLoader)
-			// in the asset hooks, so the root only needs to be a consistent prefix the hook can strip. -xlinka
+			// in an EXPORT GlobalizePath("res://") returns empty, cheers godot, so use the exe folder
+			// bytes still load from the .pck in the asset hooks, root only has to be a consistent prefix -xlinka
 			var resourceRoot = ProjectSettings.GlobalizePath("res://");
 			if (string.IsNullOrWhiteSpace(resourceRoot))
 			{
 				resourceRoot = System.IO.Path.GetDirectoryName(OS.GetExecutablePath()) ?? string.Empty;
 			}
-			// On Android the executable path is the literal "apk", whose directory is empty, so BOTH
-			// fallbacks came back blank and every res:// asset failed with "Resource root not set":
-			// no fonts, and Helio text without a font draws nothing. The root only has to be a stable
-			// prefix the hooks strip back off, so a synthetic folder under user data does the job. -xlinka
+			// Android executable path is the apk with an empty directory so both fallbacks are blank and every res:// asset
+			// fails, fucking great
+			// root only has to be a stable prefix the hooks strip so a synthetic folder under user data works -xlinka
 			if (string.IsNullOrWhiteSpace(resourceRoot))
 			{
 				resourceRoot = System.IO.Path.Combine(OS.GetUserDataDir(), "res");
@@ -1162,7 +1109,7 @@ public partial class LumoraEngineRunner : Node
 				LumoraLogger.Debug("PhaseEngineCoreInit: Engine instance created");
 			}
 
-			// hooks must be registered before engine init so slots get hooks when they're created
+			// hooks have to be registered before engine init so slots get hooks when theyre created
 			if (VerboseInit)
 			{
 				LumoraLogger.Debug("PhaseEngineCoreInit: Registering hooks...");
@@ -1174,9 +1121,9 @@ public partial class LumoraEngineRunner : Node
 				LumoraLogger.Debug("PhaseEngineCoreInit: Hooks registered");
 			}
 
-			// Register network transports BEFORE InitializeAsync: it auto-hosts the local home, which
-			// opens a listener - if no manager is registered yet that fails ("no network manager
-			// registered"). Steam is already initialized by now (early in _Ready). - xlinka
+			// BEFORE InitializeAsync cos it auto-hosts the local home and that listener shits itself with no manager
+			// registered
+			// Steam is already initialized here, early in _Ready -xlinka
 			RegisterNetworkManagers();
 
 			LumoraLogger.Debug("LumoraEngineRunner: Calling Engine.InitializeAsync()...");
@@ -1191,18 +1138,18 @@ public partial class LumoraEngineRunner : Node
 			}
 
 			var worldManagerHook = WorldManagerHook.Constructor();
-			// Hook set BEFORE Initialize() so existing worlds can find it.
+			// Hook set BEFORE Initialize() so existing worlds can find it
 			_engine.WorldManager.Hook = worldManagerHook;
 			worldManagerHook.Initialize(_engine.WorldManager, GetTree().Root);
 			LumoraLogger.Debug("LumoraEngineRunner: WorldManager hook initialized");
 
-			await Task.Delay(200); // Artificial delay to show phase message (longer for core init)
+			await Task.Delay(200); // artificial delay to show phase message, longer for core init
 		}
 		catch (Exception ex)
 		{
 			LumoraLogger.Error($"LumoraEngineRunner: Engine initialization failed: {ex.Message}");
 			LumoraLogger.Error($"Stack trace: {ex.StackTrace}");
-			throw; // Re-throw to be caught by StartInitialization
+			throw;
 		}
 	}
 
@@ -1211,52 +1158,48 @@ public partial class LumoraEngineRunner : Node
 		LumoraLogger.Log("[Phase 5/6] System Integration");
 		_loadingScreen?.UpdatePhase(4);
 
-		// Get InputInterface from Engine (it's already initialized in Engine.InitializeAsync)
+		// already initialized in Engine.InitializeAsync
 		_inputInterface = _engine.InputInterface;
-		_engine.AudioManager.Initialize(AudioMixer.GetMixer());
 
-		// A service page is not a stream URL, and only the platform layer can run the process that turns
-		// one into the other, so the core gets handed a resolver instead of owning one. -xlinka
+		// a service page isn't a stream URL and only the platform layer can run the process that resolves one, so core gets
+		// a resolver handed in -xlinka
 		Lumora.Core.Media.MediaServices.VideoServiceResolver = new Lumora.Source.Godot.Services.VideoServiceResolver();
 
-		// The mixer renders on its own thread and needs somewhere to push to. Without a display there
-		// is no device worth opening, so the simulator runs dry: time still advances, nothing is heard.
-		// -xlinka
+		Lumora.Core.Components.UI.HeightStep.NobodyToAsk = IsHeadless();
+
 		var audioOutput = IsHeadless() ? null : new GodotAudioDeviceOutput();
 		_engine.AudioSystem.Initialize(audioOutput);
 #if GODOT_PC
 		Lumora.Godot.Hooks.Video.LibVlcRuntime.WarmUp();
 #endif
 
-		// The microphone. Registered, not opened: the capture input only starts the device once
-		// something actually subscribes to it, which is the local user's voice stream deciding it is
-		// not muted. A service build has nothing to capture from and nobody to send it to.
 		if (!IsHeadless())
 		{
 			var audioInput = new GodotAudioDeviceInput();
 			_engine.AudioSystem.RegisterAudioInput(new Lumora.Core.Audio.AudioInput(audioInput));
 
-			// Every endpoint beside it, for streaming: outputs read back, the whole machine minus this
-			// program, every microphone. Godot captures one input and knows no loopbacks, so without
-			// these the stream picker could only ever offer the mic the voice is already on. Registered,
-			// not opened, same as the one above. -xlinka
 			if (OperatingSystem.IsWindows())
 			{
 				Lumora.Audio.Wasapi.WasapiEndpoints.Warn = message => Lumora.Core.Logging.Logger.Warn(message);
 				foreach (var endpoint in Lumora.Audio.Wasapi.WasapiEndpoints.Enumerate())
 					_engine.AudioSystem.RegisterAudioInput(new Lumora.Core.Audio.AudioInput(endpoint));
 			}
+			else if (OperatingSystem.IsLinux() && !Lumora.Core.Engine.IsMobilePlatform)
+			{
+				Lumora.Audio.Pulse.PulseEndpoints.Warn = message => Lumora.Core.Logging.Logger.Warn(message);
+				Lumora.Audio.Pulse.PulseEndpoints.Note = message => Lumora.Core.Logging.Logger.Log(message);
+				foreach (var endpoint in Lumora.Audio.Pulse.PulseEndpoints.Enumerate())
+					_engine.AudioSystem.RegisterAudioInput(new Lumora.Core.Audio.AudioInput(endpoint));
+			}
 
-			// Enumerates on construction, so the settings screen has a device list from the first time
-			// it is opened. Applying here is what makes a saved choice survive a relaunch, and it needs
-			// the settings read first: the applier node that normally does that is not built until the
-			// userspace phase, two phases after the mixer opens a device. Load is idempotent. -xlinka
+			// read settings first, the applier node isnt built till userspace phase which is two phases after the mixer opens
+			// a device -xlinka
 			_engine.AudioSystem.DevicePlatform = new GodotAudioDevicePlatform(audioInput, audioOutput);
 			Lumora.Core.EngineSettings.Load();
 			_engine.AudioSystem.ApplyDeviceSelection();
 		}
 
-		// Register Godot-specific builtin asset loader (reads from res:// using FileAccess)
+		// builtin assets read from res:// through FileAccess
 		Lumora.Nexus.Assets.BuiltinAssetHelper.PlatformLoader = (relativePath) =>
 		{
 			string resPath = $"res://{relativePath}";
@@ -1268,13 +1211,8 @@ public partial class LumoraEngineRunner : Node
 			return FileAccess.GetFileAsBytes(resPath);
 		};
 
-		// Register low-level input drivers (keyboard, mouse, VR tracking layer)
 		RegisterInputDrivers();
 
-		// Create the XR Mode Manager - owns Desktop/VR provider nodes and handles F8 hot-swap.
-		// `_vrInitializedAtBoot` is the source of truth for whether PhaseXRDetection
-		// successfully brought up the OpenXR session. XRModeManager owns the
-		// active mode's viewport UseXR flag from here.
 		_xrModeManager = new XRModeManager();
 		_xrModeManager.Name = "XRModeManager";
 		AddChild(_xrModeManager);
@@ -1288,10 +1226,9 @@ public partial class LumoraEngineRunner : Node
 			OS.RequestPermission("android.permission.RECORD_AUDIO");
 		}
 
-		// Mirrors and portals render from the eye the person is actually using, which only the mode
-		// manager knows across a desktop/VR switch.
 		Lumora.Core.Photos.PhotoEncoder.Platform = Lumora.Godot.Hooks.RenderTextureHook.Encode;
 		Lumora.Core.Photos.PhotoLibrary.PicturesDirectory = OS.GetSystemDir(OS.SystemDir.Pictures);
+		Lumora.Godot.Hooks.AvatarFallbackMaterial.WarmUp();
 		Lumora.Godot.Helpers.RenderHelper.ViewerCamera = () =>
 			_xrModeManager != null && GodotObject.IsInstanceValid(_xrModeManager)
 				? _xrModeManager.CurrentCamera
@@ -1300,8 +1237,7 @@ public partial class LumoraEngineRunner : Node
 		await Task.Delay(150); // Artificial delay to show phase message
 	}
 
-	// The desktop scene overlay (DesktopInput) is created by XRModeManager when desktop mode is
-	// active; VR mode has no extra scene node.
+	// XRModeManager creates the desktop scene overlay DesktopInput in desktop mode, VR mode has no extra scene node
 	private void RegisterInputDrivers()
 	{
 		_keyboardDriver = new GodotKeyboardDriver();
@@ -1314,6 +1250,7 @@ public partial class LumoraEngineRunner : Node
 		_gamepadDriver = new GodotGamepadDriver();
 		_inputInterface.RegisterGamepadDriver(_gamepadDriver);
 		_inputInterface.RegisterInputDriver(_gamepadDriver);
+		_inputInterface.RegisterInputDriver(new GodotPeripheralDriver());
 
 		_vrDriver = new GodotVRDriver();
 		_vrDriver.InitializeVR();
@@ -1321,19 +1258,20 @@ public partial class LumoraEngineRunner : Node
 		_inputInterface.RegisterVRDriver(_vrDriver);
 		_vrDriver.LogRuntimeDiagnostics();
 
-		// Vendor eye and lip tracking, when the machine has the runtime for it. Registered after the
-		// VR driver so its UpdateOrder puts it after the OpenXR gaze floor, which it replaces on the
-		// hardware that can do better. Costs nothing on a machine without it: the gate is a file
-		// check and the whole driver stays unregistered. -xlinka
+		// registered after the VR driver so its UpdateOrder runs after the OpenXR gaze floor it replaces -xlinka
 		if (SRanipalDriver.ShouldRegister())
 		{
 			_sranipalDriver = new SRanipalDriver();
 			_inputInterface.RegisterInputDriver(_sranipalDriver);
 		}
-		// Eyelids and face from a headset streamed through Steam Link. It opens its ports only once VR is
-		// on, so a flat session never holds them. -xlinka
 		if (SteamLinkFaceDriver.ShouldRegister())
 			_inputInterface.RegisterInputDriver(new SteamLinkFaceDriver());
+		if (BabbleFaceDriver.ShouldRegister())
+			_inputInterface.RegisterInputDriver(new BabbleFaceDriver());
+		if (FaceTrackerDetect.ShouldRegister())
+			_inputInterface.RegisterInputDriver(new FaceTrackerDetect());
+		if (ChatOscBridge.ShouldRegister())
+			_inputInterface.RegisterInputDriver(new ChatOscBridge());
 		LumoraLogger.Log($"Input drivers: keyboard={_keyboardDriver.GetType().Name}, mouse={_mouseDriver.GetType().Name}, gamepad={_gamepadDriver.ConnectedPadCount} pad(s), vr={_vrDriver.VRSystemName}, active={_vrDriver.IsVRActive}");
 
 		_localDB = new LocalDB();
@@ -1345,33 +1283,45 @@ public partial class LumoraEngineRunner : Node
 			_engine.LocalDB = _localDB;
 		}
 
-		// Clipboard TEXT, for the text fields. Separate service from the ClipboardImporter below, which
-		// handles the FILE/IMAGE side of the same clipboard and feeds the asset pipeline.
+		// clipboard TEXT for text fields. ClipboardImporter below is the FILE/IMAGE side and feeds the asset pipeline
 		_inputInterface.ClipboardText = new GodotClipboardText();
+#if GODOT_PC
+		// writes pictures to the clipboard cos godots clipboard can read an image but cant set one, ffs
+		if (OperatingSystem.IsWindows())
+			_inputInterface.ClipboardImage = new Lumora.Source.Godot.Input.WindowsClipboardPicture(new IntPtr(DisplayServer.WindowGetNativeHandle(DisplayServer.HandleType.WindowHandle)));
+		else if (OperatingSystem.IsLinux())
+			_inputInterface.ClipboardImage = new Lumora.Source.Godot.Input.LinuxClipboardPicture();
+#endif
 		if (GodotFileDialogs.Available)
-			_inputInterface.FileDialogs = new GodotFileDialogs();
+			_inputInterface.FileDialogs = new MainThreadFileDialogs(new GodotFileDialogs());
 
-		// What the view is showing at a world point, for the color picker's eyedropper.
+		// colour at a world point in the view, for the eyedropper
 		_inputInterface.ViewColorSampler = new GodotViewColorSampler(() => GetViewport()?.GetCamera3D() ?? _mainCamera);
 
-		// A JPEG of the same frame, for the session thumbnail a host publishes and the picture written
-		// beside a saved world.
-		_inputInterface.ViewCapture = new GodotViewCapture(GetViewport);
+		// World-only render for session and saved-world thumbnails, including while the dash is open.
+		_inputInterface.ViewCapture = new GodotViewCapture(this,
+			() => Lumora.Godot.Helpers.RenderHelper.ViewerCamera?.Invoke() ?? _mainCamera);
+
+		// a confirmed link opens in this machines browser, an intent on a phone
+		_inputInterface.Browser = new GodotBrowserOpener();
 
 		_clipboardImporter = new ClipboardImporter();
 		_clipboardImporter.Name = "ClipboardImporter";
 		AddChild(_clipboardImporter);
-		_clipboardImporter.Initialize(_localDB, null!, _mainCamera);
+		_clipboardImporter.Initialize(_localDB, _mainCamera);
 		_clipboardImporter.OnAssetImported += OnClipboardAssetImported;
 		LumoraLogger.Debug("ClipboardImporter: Created for paste handling");
 	}
 
-	// The OS clipboard's text, straight off DisplayServer. Wrapped in try/catch because the headless
-	// display server has no clipboard at all and throws rather than returning empty - a text field
-	// asking for a paste is not a reason to take the frame down with it. -xlinka
+	// try/catch cos the headless display server has no clipboard and throws instead of just returning empty, ffs -xlinka
+	// Win32 hands the clipboard round through the window, the world thread asks main
 	private sealed class GodotClipboardText : IClipboardText
 	{
-		public string GetText()
+		public string GetText() => WorldStepper.RunOnMain(ReadText);
+
+		public void SetText(string text) => WorldStepper.RunOnMain(() => WriteText(text));
+
+		private static string ReadText()
 		{
 			try
 			{
@@ -1384,7 +1334,7 @@ public partial class LumoraEngineRunner : Node
 			}
 		}
 
-		public void SetText(string text)
+		private static void WriteText(string text)
 		{
 			try
 			{
@@ -1397,17 +1347,25 @@ public partial class LumoraEngineRunner : Node
 		}
 	}
 
-	// The colour the local view is actually showing at a world point: project the point through the
-	// camera that is currently rendering, then read that pixel out of the viewport image. GetImage pulls
-	// the frame back off the GPU, which is a full pipeline stall - one per eyedropper click and never
-	// per frame, which is exactly how the picker uses it.
-	//
-	// Two things this cannot do anything about, both by nature of reading a COMPOSITED frame: whatever
-	// is drawn in front of the point is what comes back (the local pointer's own reticle sits right
-	// there, which is why this is the last resort behind the datamodel walk), and the alpha of a
-	// composited pixel says nothing about the surface's opacity, so it reports opaque. Headless, a
-	// point behind the eye, a point off screen and a refused readback all come back false rather than
-	// guessing. -xlinka
+	// ShellOpen off the main thread is asking for it, so it waits for the next idle frame there
+	private sealed class GodotBrowserOpener : IBrowserOpener
+	{
+		public bool Open(Uri address)
+		{
+			if (address == null || !address.IsAbsoluteUri || (address.Scheme != Uri.UriSchemeHttp && address.Scheme != Uri.UriSchemeHttps))
+				return false;
+			string text = address.AbsoluteUri;
+			string host = address.IdnHost;
+			Callable.From(() =>
+			{
+				var error = OS.ShellOpen(text);
+				if (error != Error.Ok)
+					LumoraLogger.Warn($"Browser: couldn't open {host}: {error}");
+			}).CallDeferred();
+			return true;
+		}
+	}
+
 	private sealed class GodotViewColorSampler : IViewColorSampler
 	{
 		private readonly Func<Camera3D?> _resolveCamera;
@@ -1417,7 +1375,16 @@ public partial class LumoraEngineRunner : Node
 			_resolveCamera = resolveCamera;
 		}
 
+		// a GPU readback, the world thread asks main
 		public bool TrySample(float3 worldPoint, out colorHDR color)
+		{
+			var sampled = colorHDR.White;
+			bool found = WorldStepper.RunOnMain(() => Sample(worldPoint, out sampled));
+			color = sampled;
+			return found;
+		}
+
+		private bool Sample(float3 worldPoint, out colorHDR color)
 		{
 			color = colorHDR.White;
 			try
@@ -1435,8 +1402,9 @@ public partial class LumoraEngineRunner : Node
 				}
 
 				var viewport = camera.GetViewport();
-				// In VR the window shows the headset's eye and renders no world of its own (XRModeManager),
-				// so its pixels are not the view; an armed eyedropper turns that render back on.
+				// in VR the window shows the headset eye and renders no world of its own, see XRModeManager, so its pixels arent
+				// the view
+				// an armed eyedropper turns that render back on
 				if (viewport == null || viewport.Disable3D)
 				{
 					return false;
@@ -1448,9 +1416,9 @@ public partial class LumoraEngineRunner : Node
 					return false;
 				}
 
-				// UnprojectPosition answers in the viewport's visible rect, which is not always the
-				// backbuffer's pixel size (3D render scaling, window content scale). Normalize through
-				// the rect and re-multiply by the image, or a scaled viewport samples the wrong pixel.
+				// UnprojectPosition returns visible-rect coords not backbuffer pixels, render scaling and content scale, cheers
+				// for that
+				// normalize through the rect or a scaled viewport samples the wrong pixel
 				var rect = viewport.GetVisibleRect();
 				if (rect.Size.X <= 0f || rect.Size.Y <= 0f)
 				{
@@ -1467,10 +1435,7 @@ public partial class LumoraEngineRunner : Node
 				int x = System.Math.Clamp((int)(u * image.GetWidth()), 0, image.GetWidth() - 1);
 				int y = System.Math.Clamp((int)(v * image.GetHeight()), 0, image.GetHeight() - 1);
 
-				// The laser's reticle is an additive quad ~10px across drawn exactly at the point being
-				// read, so the centre pixel of the composited frame is contaminated by the cursor itself.
-				// Average four pixels on a ring outside the reticle instead; any surface a pixel fallback
-				// is aimed at is far bigger than the 14px ring, and the centre is deliberately skipped.
+				// laser reticle, a ~10px additive quad, contaminates the centre pixel so average four pixels on a ring outside it
 				const int ring = 14;
 				float r = 0f, g = 0f, b = 0f;
 				int samples = 0;
@@ -1501,56 +1466,125 @@ public partial class LumoraEngineRunner : Node
 		}
 	}
 
-	// A picture of what the local view is showing, encoded small. Same viewport read as the colour
-	// sampler above (and the same caveat: it is the COMPOSITED frame, so whatever is drawn in front is
-	// in the shot), resized to the caller's box and JPEG encoded.
-	//
-	// The frame comes back in whatever format the renderer is running (HDR half-float on Forward+), and
-	// the JPEG encoder only takes 8-bit, so convert before encoding or every capture comes back empty.
-	// Headless and a refused readback both return false rather than handing back a blank image. -xlinka
 	private sealed class GodotViewCapture : IViewCapture
 	{
-		private readonly Func<Viewport?> _resolveViewport;
+		private readonly Node _host;
+		private readonly Func<Camera3D?> _resolveCamera;
+		private Task<byte[]?>? _pending;
+		private Lumora.Core.World? _captureWorld;
+		private int _width;
+		private int _height;
 
-		public GodotViewCapture(Func<Viewport?> resolveViewport)
+		public GodotViewCapture(Node host, Func<Camera3D?> resolveCamera)
 		{
-			_resolveViewport = resolveViewport;
+			_host = host;
+			_resolveCamera = resolveCamera;
 		}
 
 		public bool TryCapture(int width, int height, out byte[] jpeg)
 		{
+			var captured = Array.Empty<byte>();
+			bool ok = WorldStepper.RunOnMain(() => CollectOrStart(width, height, out captured));
+			jpeg = captured;
+			return ok;
+		}
+
+		private bool CollectOrStart(int width, int height, out byte[] jpeg)
+		{
 			jpeg = Array.Empty<byte>();
+			var world = Lumora.Core.Engine.Current?.WorldManager?.FocusedWorld;
+			if (world == null || world.IsDestroyed || world.IsLoading || width <= 0 || height <= 0)
+				return false;
+			if (_pending != null)
+			{
+				if (!_pending.IsCompleted)
+					return false;
+				var result = _pending.GetAwaiter().GetResult();
+				_pending = null;
+				if (ReferenceEquals(world, _captureWorld) && width == _width && height == _height
+					&& result is { Length: > 0 })
+				{
+					jpeg = result;
+					return true;
+				}
+			}
+			_captureWorld = world;
+			_width = width;
+			_height = height;
+			_pending = CaptureAsync(world, width, height);
+			return false;
+		}
+
+		private async Task<byte[]?> CaptureAsync(Lumora.Core.World world, int width, int height)
+		{
+			SubViewport? viewport = null;
 			try
 			{
-				var viewport = _resolveViewport();
-				if (viewport == null || !GodotObject.IsInstanceValid(viewport))
-					return false;
+				var source = _resolveCamera();
+				if (source == null || !GodotObject.IsInstanceValid(source) || !source.IsInsideTree()
+					|| !GodotObject.IsInstanceValid(_host) || !_host.IsInsideTree())
+					return null;
+				var tree = _host.GetTree();
+				viewport = new SubViewport
+				{
+					Name = "WorldThumbnail",
+					Size = new Vector2I(width, height),
+					World3D = source.GetWorld3D(),
+					GuiDisableInput = true,
+					RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
+					RenderTargetClearMode = SubViewport.ClearMode.Always,
+					Msaa3D = Viewport.Msaa.Msaa2X,
+				};
+				var camera = new Camera3D
+				{
+					Transform = source.GlobalTransform,
+					Projection = source.Projection,
+					Fov = source.Fov,
+					Size = source.Size,
+					KeepAspect = source.KeepAspect,
+					Near = source.Near,
+					Far = source.Far,
+					Environment = source.Environment,
+					Attributes = source.Attributes,
+					CullMask = source.CullMask & ~(uint)(Lumora.Godot.Helpers.RenderHelper.PRIVATE_LAYER
+						| Lumora.Godot.Helpers.RenderHelper.TEMP_LAYER | Lumora.Godot.Helpers.RenderHelper.HIDDEN_LAYER
+						| Lumora.Godot.Helpers.RenderHelper.OVERLAY_LAYER | Lumora.Godot.Helpers.RenderHelper.FREECAM_INDICATOR_LAYER),
+					Current = true,
+				};
+				viewport.AddChild(camera);
+				_host.AddChild(viewport);
 
-				var image = viewport.GetTexture()?.GetImage();
+				// Wait for this viewport to draw, not a previous composited window frame.
+				await _host.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+				await _host.ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+				if (world.IsDestroyed || !ReferenceEquals(world, Lumora.Core.Engine.Current?.WorldManager?.FocusedWorld)
+					|| !GodotObject.IsInstanceValid(viewport))
+					return null;
+
+				using var image = viewport.GetTexture()?.GetImage();
 				if (image == null || image.IsEmpty())
-					return false;
+					return null;
 
-				if (width > 0 && height > 0 && (image.GetWidth() != width || image.GetHeight() != height))
-					image.Resize(width, height, Image.Interpolation.Bilinear);
+				// Forward+ can return HDR data; JPEG requires an 8-bit image.
 				if (image.GetFormat() != Image.Format.Rgb8)
 					image.Convert(Image.Format.Rgb8);
 
 				var data = image.SaveJpgToBuffer(JpegQuality);
-				if (data == null || data.Length == 0)
-					return false;
-
-				jpeg = data;
-				return true;
+				return data is { Length: > 0 } ? data : null;
 			}
 			catch (Exception ex)
 			{
 				LumoraLogger.Warn($"ViewCapture: read failed: {ex.Message}");
-				return false;
+				return null;
+			}
+			finally
+			{
+				if (viewport != null && GodotObject.IsInstanceValid(viewport))
+					viewport.QueueFree();
 			}
 		}
 
-		// Thumbnails ride inside session announcements, so the bytes matter more than the last few
-		// percent of fidelity at 256x144.
+		// thumbnails ride inside session announcements, bytes matter more than the last few percent of quality at 256x144
 		private const float JpegQuality = 0.75f;
 	}
 
@@ -1573,6 +1607,7 @@ public partial class LumoraEngineRunner : Node
 			var dashboardToggle = new DashboardToggle();
 			dashboardToggle.Name = "DashboardToggle";
 			AddChild(dashboardToggle);
+			_dashboardToggle = dashboardToggle;
 			LumoraLogger.Debug("LumoraEngineRunner: DashboardToggle created");
 
 		}
@@ -1592,15 +1627,25 @@ public partial class LumoraEngineRunner : Node
 
 		_loadingScreen?.UpdatePhase(6);
 
+		// a service with no display has no view to keep smooth, its world stays on main
+		if (!IsHeadless())
+		{
+			_stepper = WorldThreadGlue.Create();
+			if (_stepper != null)
+				_viewClock.Attach(GetTree());
+			LumoraLogger.Log(_stepper != null
+				? "LumoraEngineRunner: world thread ready, a slow world frame no longer holds the view"
+				: "LumoraEngineRunner: this engine can't lend its main thread, every world frame stays on main");
+		}
+
 		_engineInitialized = true;
 
-		// Publishes a picture of the world you are hosting into its session metadata, so other people's
-		// world browsers show something other than a placeholder. Idle unless we are the authority.
-		AddChild(new Lumora.Source.Godot.Services.SessionThumbnailService { Name = "SessionThumbnails" });
+		_sessionThumbnails = new Lumora.Source.Godot.Services.SessionThumbnailService { Name = "SessionThumbnails" };
+		AddChild(_sessionThumbnails);
 
-		// Discord rich presence (fails soft if no app ID / Discord not running). _Process refreshes it.
-		// Keep invites pending through startup and other world loads. A repeat invite to an open world
-		// focuses that world instead of creating a second connection to the same session.
+		// discord rich presence, fails soft with no app ID or no Discord running. _Process refreshes it
+		// invites stay pending through startup and other world loads. a repeat invite to an open world focuses it, no
+		// second connection to the same session
 		DiscordManager.JoinRequested = uri =>
 		{
 			if (_engine?.WorldManager == null || _engine.WorldLoadingService?.IsLoading == true)
@@ -1613,35 +1658,41 @@ public partial class LumoraEngineRunner : Node
 					return true;
 				}
 			}
-			// The invite carries one address; the live listing has the rest (TCP through the node among them).
 			var addresses = DiscordJoinLink.Addresses(uri, LookUpSession);
 			if (addresses == null)
 				return false;
 			if (_engine.WorldLoadingService is { } loader)
 			{
-				if (loader.JoinSessionAsync("Discord invite", addresses, focusWhenReady: true) == null)
+				if (loader.JoinSessionAsync(DiscordPresence.InviteName.Resolve(), addresses, focusWhenReady: true) == null)
 					LumoraLogger.Warn($"Discord invite: join of {uri} not started, another join is still in progress");
 			}
 			else
-				_engine.JoinThroughLoader("Discord invite", uri);
+				_engine.JoinThroughLoader(DiscordPresence.InviteName.Resolve(), uri);
 			return true;
 		};
 		DiscordManager.Initialize();
 		DiscordManager.UpdatePresence(_engine.WorldManager?.FocusedWorld);
 
-		// What the settle gate and the shared load allowance read from this side.
+		// read by the settle gate and the shared load allowance
 		Lumora.Core.Engine.PlatformWorkPendingProvider = static () => MainThreadWork.Pending;
+		// whichever thread runs the world frame holds the main role, the renderer runs its queue for it right there
+		Lumora.Core.Engine.RendererQueueFlush = static () => RendererQueueProbe.Flush("a world's hooks");
 		Lumora.Core.Engine.SetDisplayRefreshRate(CurrentDisplayRefreshRate());
 
 		if (_clipboardImporter != null)
 		{
 			_clipboardImporter.SetEngine(_engine);
-			if (_engine?.WorldManager?.FocusedWorld != null)
-			{
-				_clipboardImporter.SetTargetSlot(_engine.WorldManager.FocusedWorld.RootSlot);
-			}
 			LumoraLogger.Debug("ClipboardImporter: Configured with engine reference");
 		}
+		// imports and the paste read the platform, a world frame on the world thread hands them to main
+		if (Lumora.Core.Components.Import.ImportHandlers.Image is { } image && image is not MainThreadImageImport)
+			Lumora.Core.Components.Import.ImportHandlers.Image = new MainThreadImageImport(image);
+		if (Lumora.Core.Components.Import.ImportHandlers.Model is { } model && model is not MainThreadModelImport)
+			Lumora.Core.Components.Import.ImportHandlers.Model = new MainThreadModelImport(model);
+		if (Lumora.Core.Components.Import.ImportHandlers.Video is { } video && video is not MainThreadVideoImport)
+			Lumora.Core.Components.Import.ImportHandlers.Video = new MainThreadVideoImport(video);
+		if (Lumora.Core.Components.Import.ImportHandlers.Clipboard is { } paste && paste is not MainThreadPaste)
+			Lumora.Core.Components.Import.ImportHandlers.Clipboard = new MainThreadPaste(paste);
 
 		// bound to the "I" key
 		_inspectorInputHandler = new InspectorInputHandler();
@@ -1650,7 +1701,6 @@ public partial class LumoraEngineRunner : Node
 		AddChild(_inspectorInputHandler);
 		LumoraLogger.Debug("InspectorInputHandler: Created for object inspection");
 
-		// Optional scene tree dump for deep diagnostics only.
 		if (DumpSceneTreeOnReady)
 		{
 			await Task.Delay(500); // Wait for everything to settle
@@ -1660,7 +1710,7 @@ public partial class LumoraEngineRunner : Node
 		DisplayServer.ScreenSetKeepOn(false);
 
 
-		await Task.Delay(450); // Let the final progress update settle before fading into the world.
+		await Task.Delay(450); // let the last progress update show before fading into the world
 
 		if (_loadingScreen != null && GodotObject.IsInstanceValid(_loadingScreen))
 		{
@@ -1669,12 +1719,6 @@ public partial class LumoraEngineRunner : Node
 			_loadingScreen = null!;
 		}
 
-		// Bootstrap.tscn carries a DirectionalLight3D for the loading phase and nothing ever turned it
-		// off, so every world rendered under a second sun: a fixed 45 degree white fill at half energy
-		// WITH shadows, on top of whatever sun the world authored. A fill from a direction the sky does
-		// not agree with is the definition of flat lighting, and its cascade was a whole extra shadow
-		// pass per frame that no world asked for. Worlds carry their own lights; the loading visuals
-		// are unshaded and never needed it. -xlinka
 		var bootstrapSun = GetNodeOrNull<DirectionalLight3D>("%DirectionalLight3D");
 		if (bootstrapSun != null && bootstrapSun.Visible)
 		{
@@ -1687,16 +1731,37 @@ public partial class LumoraEngineRunner : Node
 
 	public override void _Process(double delta)
 	{
+		Lumora.Core.Logging.MainThreadWatch.Beat();
 		if (!_engineInitialized || _shutdownRequested)
 			return;
+		Lumora.Godot.Debug.RenderQueueWatch.Tick();
 
-		// Wall time since the last frame began. Godot's delta stops at max_physics_steps_per_frame
-		// physics steps, 133 ms at the defaults, and a profiler that never sees past 133 ms hides
-		// every real stall. -xlinka
+		// wall time since the last frame began. godots delta caps at max_physics_steps_per_frame steps, 133 ms at defaults
+		// a profiler that cant see past 133 ms hides every real stall, fucking useless -xlinka
 		long frameStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		_wallFrameMs = _frameStartTs != 0 ? (frameStart - _frameStartTs) * 1000.0 / System.Diagnostics.Stopwatch.Frequency : delta * 1000.0;
 		_frameStartTs = frameStart;
-		double engineDelta = _stepPacer.BeginFrame(delta, _wallFrameMs / 1000.0);
+		if (Lumora.Godot.Hooks.GodotSideCost.Enabled)
+			CloseFrameStages(frameStart);
+		// a world frame still open on the world thread is half done, nothing below reads or pokes the engine till it ends
+		// and Godot draws this frame from the last finished state, the XR camera tracking the head on its own -xlinka
+		bool worldOpen = _stepper != null && _stepper.IsFrameOpen;
+		// the frame that just ended is whole now, wall time and our parts and its render all from the same frame
+		// sent from the tail it took the last frames wall time minus this frames parts so a script stall showed up a
+		// frame later as godot time, absolute bollocks -xlinka
+		if (!worldOpen)
+			SendDebugFrame(delta);
+		_worldAdvance += _stepPacer.BeginFrame(delta, _wallFrameMs / 1000.0);
+		_advanceFrames++;
+		// still last frames engine time here, the part of that wall the world had, and the wait before this frame
+		double idleMs = _viewClock.TakeIdleMs();
+		_decoupler.ViewFirst = HeadsetPacesView();
+		Lumora.Godot.Hooks.ViewLatch.On = _xrViewport != null && GodotObject.IsInstanceValid(_xrViewport) && _xrViewport.UseXR;
+		// Interpolate completed world frames together when view-first, decoupled or threaded. A world frame completed within one display frame lands immediately. - xlinka
+		Lumora.Godot.Hooks.ViewBlend.On = _decoupler.ViewFirst || _decoupler.Decoupled || _worldThreaded;
+		_decoupler.DisplayFrame(_wallFrameMs, ViewPeriodMs(), _hostEngineMs, idleMs);
+		if (_xrIsFocused)
+			Lumora.Source.Godot.Input.Drivers.TrackerSpaceWatch.Update(delta);
 
 		if (_inputInterface == null && !_missingInputInterfaceWarned)
 		{
@@ -1704,12 +1769,72 @@ public partial class LumoraEngineRunner : Node
 			LumoraLogger.Warn("LumoraEngineRunner: No InputInterface available in _Process");
 		}
 
+		double _hostMspt = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+		double hostPreMs;
+		bool worldFinished;
+		if (worldOpen)
+		{
+			Lumora.Godot.Debug.VideoMemoryWatch.Tick(delta, GetTree()?.Root);
+			Lumora.Godot.Hooks.TextureStreaming.Tick();
+			hostPreMs = (System.Diagnostics.Stopwatch.GetTimestamp() - frameStart) * _hostMspt;
+			_hostNetworkMs = 0.0;
+			long _engineTs = System.Diagnostics.Stopwatch.GetTimestamp();
+			// a probe frame lends the world nothing, its length is what the view holds alone, see FrameDecoupler
+			worldFinished = !_decoupler.Probing && ContinueWorldFrame();
+			_hostEngineMs = (System.Diagnostics.Stopwatch.GetTimestamp() - _engineTs) * _hostMspt;
+		}
+		else
+		{
+			hostPreMs = StartWorldFrame(delta, frameStart, out worldFinished);
+		}
+		KeepEyesOffFilmedAlone();
+
+		long _tailTs = System.Diagnostics.Stopwatch.GetTimestamp();
+		if (worldFinished)
+			LandWorldFrame(delta, true);
+		// spend the remaining world budget on the next frame instead of halving its rate after an overrun - xlinka
+		// at most one new start per display frame, with fresh input and within the view budget - xlinka
+		long _chainedTicks = 0;
+		if (worldOpen && worldFinished && ChainLandsSooner())
+		{
+			_chainedFrames++;
+			long _chainTs = System.Diagnostics.Stopwatch.GetTimestamp();
+			double engineBefore = _hostEngineMs, networkBefore = _hostNetworkMs;
+			StartWorldFrame(delta, _chainTs, out bool chainedFinished, _sliceEnds);
+			if (chainedFinished)
+				LandWorldFrame(delta, false);
+			_chainedTicks = System.Diagnostics.Stopwatch.GetTimestamp() - _chainTs;
+			// all of it ran inside the worlds share, it counts as the worlds, or the view takes it for its own part and
+			// the next shares shrink for nothing -xlinka
+			_hostEngineMs = engineBefore + _chainedTicks * _hostMspt;
+			_hostNetworkMs += networkBefore;
+		}
+		Lumora.Source.Godot.Rendering.CameraSanity.Check(GetViewport(), _xrViewport);
+		Lumora.Source.Godot.Rendering.PipelineMsaa.Follow(_xrViewport != null && GodotObject.IsInstanceValid(_xrViewport) && _xrViewport.UseXR ? _xrViewport : GetViewport());
+		// includes the telemetry send so the profiler counts its own cost, plus the platform polls before the network pump
+		_hostTailMs = hostPreMs + (System.Diagnostics.Stopwatch.GetTimestamp() - _tailTs - _chainedTicks) * _hostMspt;
+
+		if (Lumora.Godot.Hooks.GodotSideCost.Enabled)
+		{
+			_tsRunnerEnd = System.Diagnostics.Stopwatch.GetTimestamp();
+			_runnerMs = (_tsRunnerEnd - frameStart) * _hostMspt;
+			_stagePauseTicks = System.GC.GetTotalPauseDuration().Ticks;
+			Lumora.Godot.Hooks.GodotSideCost.EnterStage(Lumora.Godot.Hooks.GodotSideCost.Stage.After);
+		}
+	}
+
+	// the platform pumps, the network and a new world frame. deadline 0 = a slice of its own. returns the pumps time
+	private double StartWorldFrame(double delta, long frameStart, out bool worldFinished, long deadline = 0)
+	{
+		double _hostMspt = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+		long began = System.Diagnostics.Stopwatch.GetTimestamp();
+		_stepper?.DrainPosted();
 #if GODOT_PC
 		if (ShouldUseSteam())
 			SteamManager.RunCallbacks();
 #endif
 
-		// Pump invite callbacks every frame; publish changed session details once a second.
+		// invite callbacks pump every frame, changed session details publish once a second
 		long _discordTs = System.Diagnostics.Stopwatch.GetTimestamp();
 		DiscordManager.Poll();
 		_hostDiscordMs = (System.Diagnostics.Stopwatch.GetTimestamp() - _discordTs) * (1000.0 / System.Diagnostics.Stopwatch.Frequency);
@@ -1720,7 +1845,7 @@ public partial class LumoraEngineRunner : Node
 			DiscordManager.UpdatePresence(_engine?.WorldManager?.FocusedWorld);
 		}
 
-		// The headset can come and go and a window can move monitors, so the load allowance follows the rate.
+		// headset can come and go and the window can change monitors, so the load allowance follows the refresh rate
 		_refreshRatePollTimer += delta;
 		if (_refreshRatePollTimer >= 1.0)
 		{
@@ -1728,57 +1853,341 @@ public partial class LumoraEngineRunner : Node
 			Lumora.Core.Engine.SetDisplayRefreshRate(CurrentDisplayRefreshRate());
 		}
 
-		Lumora.Godot.Debug.VideoMemoryWatch.Tick(delta, GetTree()?.Root);
+		// once a display frame, a frame started in the rest of a share already had them this display frame
+		if (deadline == 0)
+		{
+			Lumora.Godot.Debug.VideoMemoryWatch.Tick(delta, GetTree()?.Root);
+			Lumora.Godot.Hooks.TextureStreaming.Tick();
+		}
 
-		// Pump every registered network manager (LNL + Steam if present). Status-
-		// changed callbacks fire during SteamManager.RunCallbacks() above, so
-		// dispatching transports after that ensures connection state transitions
-		// are observed in the same frame they occur. - xlinka
-		// The first clean capture put 33% of the frame in "unaccounted" even after the engine phases
-		// were instrumented, and engine input/coroutines/fixed/assets all came back at ~0. So the time
-		// is either OUR work here in _Process outside Engine.Update, or Godot's own frame. Splitting
-		// those two apart is the difference between a bug we can fix and a platform cost we cannot.
-		// -xlinka
+		// pump after SteamManager.RunCallbacks() cos status-changed callbacks fire there, so transitions show the same frame -xlinka
 		long _hostTs = System.Diagnostics.Stopwatch.GetTimestamp();
-		double _hostMspt = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+		double hostPreMs = (_hostTs - frameStart) * _hostMspt;
 
 		NetworkManagerRegistry.UpdateAll();
 		_hostNetworkMs = (System.Diagnostics.Stopwatch.GetTimestamp() - _hostTs) * _hostMspt;
 
-		// Run engine update loop (includes one input pass + world updates).
-		// Avoid a duplicate InputInterface.UpdateInputs call here.
 		long _engineTs = System.Diagnostics.Stopwatch.GetTimestamp();
-		_engine?.Update(engineDelta);
-		_engine?.LateUpdate(engineDelta);
+		double startCost = (_engineTs - began) * _hostMspt;
+		if (double.IsFinite(startCost))
+			_startCostMs += (startCost - _startCostMs) * 0.1;
+		worldFinished = !_decoupler.Probing && RunWorldFrame(deadline);
 		_hostEngineMs = (System.Diagnostics.Stopwatch.GetTimestamp() - _engineTs) * _hostMspt;
-		KeepEyesOffFilmedAlone();
+		return hostPreMs;
+	}
 
-		long _tailTs = System.Diagnostics.Stopwatch.GetTimestamp();
-		UpdateGodotMetrics(delta);
-		SendDebugFrame(delta);
-		SendDebugPerf(delta);
-		SendDebugMemory(delta);
-		SendDebugRenderProfile(delta);
-		SendDebugNetwork(delta);
+	// a world frame finished, everything that reads its finished state. telemetry once a display frame
+	private void LandWorldFrame(double delta, bool telemetry)
+	{
+		_stepper?.DrainPosted();
+		if (telemetry)
+		{
+			UpdateGodotMetrics(delta);
+			SendDebugPerf(delta);
+			SendDebugMemory(delta);
+			SendDebugRenderProfile(delta);
+			SendDebugNetwork(delta);
+		}
 
 		_headOutput?.UpdatePositioning(_engine);
+		// your tracked parts as this frame left them, the latch moves them on from here every view frame
+		// the origin, what rides with you and the latch bases all go over to this frame here in one step, nothing
+		// draws between them or the dash and the menu part from the view -xlinka
+		Lumora.Godot.Hooks.ViewBlend.Landed();
+		Lumora.Godot.Hooks.ViewLatch.Capture(_engine, _xrOrigin ??= GetNodeOrNull<Node3D>("%XROrigin3D"));
 		_dashOverlay?.Tick(_engine);
 		_chatOverlay?.Tick(_engine);
 #if GODOT_PC
 		if (ShouldUseSteam())
 			SteamDeckBridge.Tick(_inputInterface, GetViewport());
 #endif
-		Lumora.Source.Godot.Rendering.CameraSanity.Check(GetViewport(), _xrViewport);
-		Lumora.Source.Godot.Rendering.PipelineMsaa.Follow(_xrViewport != null && GodotObject.IsInstanceValid(_xrViewport) && _xrViewport.UseXR ? _xrViewport : GetViewport());
-		// Includes the telemetry send itself, so the profiler is honest about its own cost.
-		_hostTailMs = (System.Diagnostics.Stopwatch.GetTimestamp() - _tailTs) * _hostMspt;
-
-		_frameLog?.Record(this, delta, _hostNetworkMs, _hostEngineMs, _hostTailMs);
 	}
 
-	// A camera filming some objects alone draws them on a lent bit no other view draws, the eyes included: the
-	// objects keep their own bands for everyone, and one on the hidden band (a label staged for a camera) stays
-	// out of sight. The lent bits change as such cameras come and go, so the two eye masks follow them.
+	// a chained frame wants at least this much of the share left, under it the start costs more than it gets done
+	private const double ChainFloorMs = 1.0;
+	// when the slice the open world frame was resumed with runs out, 0 = none
+	private long _sliceEnds;
+	private long _chainedFrames;
+
+	// what the platform pumps and the input read cost before a world frame, smoothed
+	private double _startCostMs = 0.3;
+
+	// Chain only when view-first scheduling can finish a display frame sooner. Otherwise starting early merely samples input before the next frame's presses. - xlinka
+	private bool ChainLandsSooner()
+	{
+		if (!_decoupler.ViewFirst || _sliceEnds == 0 || !CanThreadWorld() || _decoupler.Probing)
+			return false;
+		double room = (_sliceEnds - System.Diagnostics.Stopwatch.GetTimestamp()) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+		if (room < ChainFloorMs)
+			return false;
+		room -= _startCostMs;
+		double work = _decoupler.LastWorldWorkMs, slice = _decoupler.SliceMs;
+		if (!(work > 0.0) || !(slice > 0.0) || !double.IsFinite(work) || !double.IsFinite(slice))
+			return false;
+		return System.Math.Ceiling(System.Math.Max(0.0, work - room) / slice) < System.Math.Ceiling(work / slice);
+	}
+
+	// THE WORLD FRAME AND THE VIEW. -xlinka
+	// a calm world runs here on main exactly as it always has. a frame at risk of running long, a load or a run of slow
+	// frames, goes to the world thread so it can park at a safe point and let the view draw on, see FrameDecoupler
+	private WorldStepper? _stepper;
+	private readonly FrameDecoupler _decoupler = new();
+	private readonly EngineNodeHold _nodeHold = new();
+	private double _worldAdvance;
+	private int _advanceFrames;
+	private double _worldFrameDelta;
+	// the last world frame ran where it can park
+	private bool _worldThreaded;
+	private Action? _worldFrame;
+	private Node? _dashboardToggle;
+	private Node? _sessionThumbnails;
+
+	private bool RunWorldFrame(long deadline = 0)
+	{
+		// one view frame since the last world frame is the old single advance untouched, more get the catch-up ceiling
+		double engineDelta = _advanceFrames <= 1 ? _worldAdvance : System.Math.Min(_worldAdvance, _stepPacer.MaxAdvance);
+		_worldAdvance = 0.0;
+		_advanceFrames = 0;
+		long started = System.Diagnostics.Stopwatch.GetTimestamp();
+		_decoupler.FrameStarted(started);
+		if (_stepper == null || _engine == null || !_decoupler.ShouldThread(CanThreadWorld(), WorldAtRisk()))
+		{
+			_worldThreaded = false;
+			// engine update already does one input pass, don't call InputInterface.UpdateInputs again here
+			Lumora.Godot.Hooks.ViewLatch.NoteInput();
+			_engine?.Update(engineDelta);
+			_engine?.LateUpdate(engineDelta);
+			_decoupler.FrameFinished(System.Diagnostics.Stopwatch.GetTimestamp());
+			return true;
+		}
+		// this frame can park, what it moves waits for it to land, see ViewBlend
+		_worldThreaded = true;
+		Lumora.Godot.Hooks.ViewBlend.On = true;
+		// the input snapshot, the drivers read the platform here on main and the frame reads what they wrote
+		Lumora.Godot.Hooks.ViewLatch.NoteInput();
+		_engine.CaptureInput(engineDelta);
+		_worldFrameDelta = engineDelta;
+		_sliceEnds = deadline != 0 ? deadline : _decoupler.StartDeadline(started);
+		_stepper.Begin(_worldFrame ??= RunEngineFrame, _sliceEnds);
+		var outcome = _stepper.Pump();
+		_decoupler.Lent((System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+		return SettleWorldFrame(outcome);
+	}
+
+	// world thread
+	private void RunEngineFrame()
+	{
+		_engine?.Update(_worldFrameDelta);
+		_engine?.LateUpdate(_worldFrameDelta);
+	}
+
+	private bool ContinueWorldFrame()
+	{
+		_decoupler.ViewFrameWhileOpen();
+		// from the resume to the end of the pump main has lent its role out and touches nothing
+		long resumed = System.Diagnostics.Stopwatch.GetTimestamp();
+		_sliceEnds = _decoupler.SliceDeadline(resumed);
+		_stepper!.Resume(_sliceEnds);
+		var outcome = _stepper.Pump();
+		_decoupler.Lent((System.Diagnostics.Stopwatch.GetTimestamp() - resumed) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+		return SettleWorldFrame(outcome);
+	}
+
+	private bool SettleWorldFrame(WorldStepper.Outcome outcome)
+	{
+		if (outcome == WorldStepper.Outcome.Parked)
+		{
+			_decoupler.Parked();
+			_nodeHold.Suspend(EngineFacingNodes());
+			return false;
+		}
+		_nodeHold.Restore();
+		_decoupler.FrameFinished(System.Diagnostics.Stopwatch.GetTimestamp());
+		return true;
+	}
+
+	// the world thread runs a frame holding godots main thread role, see WorldThreadGlue, so tree adds, physics
+	// queries, the render device and the loaders all take it for main. a phones touches cant sit out a parked frame
+	// and a hand over that ever went wrong keeps the world on main -xlinka
+	private bool CanThreadWorld()
+		=> _stepper is { Broken: false }
+		   && _engine?.State == Lumora.Core.EngineState.Running
+		   && !Lumora.Core.Engine.IsHandheld;
+
+	private bool WorldAtRisk()
+	{
+		var manager = _engine?.WorldManager;
+		if (manager == null)
+			return false;
+		if (manager.PendingFocusWorld != null || _engine!.WorldLoadingService?.IsLoading == true || manager.AnyWorldLoading())
+			return true;
+		var focused = manager.FocusedWorld;
+		return focused != null && !focused.IsDestroyed && focused.IsDrainingArrival;
+	}
+
+	private readonly ViewFrameClock _viewClock = new();
+	private Node3D? _xrOrigin;
+	private double _xrPeriodMs;
+	private int _xrPeriodIn;
+
+	// a headset with a running session paces the frame and the clock can see its wait, the view goes first then
+	private bool HeadsetPacesView()
+	{
+		if (_stepper == null || !_viewClock.Valid || _xrViewport == null || !GodotObject.IsInstanceValid(_xrViewport) || !_xrViewport.UseXR)
+			return false;
+		// the period read every few frames, a refresh change lands within a tenth of a second
+		if (--_xrPeriodIn <= 0)
+		{
+			_xrPeriodIn = 8;
+			_xrPeriodMs = XrDisplayPeriodMs();
+			if (_xrPeriodMs > 0.0 && _openXRInterface is { } xr && xr.DisplayRefreshRate <= 1f)
+				Lumora.Core.Engine.SetDisplayRefreshRate(1000.0 / _xrPeriodMs);
+		}
+		return _xrPeriodMs > 0.0;
+	}
+
+	// what the view should hold, the display rate or a lower frame cap
+	private static double ViewPeriodMs()
+	{
+		double period = Lumora.Core.Engine.DisplayFrameMs;
+		int cap = global::Godot.Engine.MaxFps;
+		return cap > 0 ? System.Math.Max(period, 1000.0 / cap) : period;
+	}
+
+	// see EngineNodeHold
+	private IEnumerable<Node?> EngineFacingNodes()
+	{
+		if (_xrModeManager != null && GodotObject.IsInstanceValid(_xrModeManager))
+		{
+			yield return _xrModeManager.GetNodeOrNull("DesktopInput");
+			yield return _xrModeManager.GetNodeOrNull("DesktopCameraController");
+		}
+		yield return _dashboardToggle;
+		yield return _sessionThumbnails;
+		yield return GetTree()?.Root?.GetNodeOrNull("AvatarPictures");
+	}
+
+	// shutdown never tears the engine down under a frame still open on the world thread
+	private void FinishWorldThread()
+	{
+		var stepper = _stepper;
+		if (stepper == null)
+			return;
+		stepper.Finish(10000);
+		_nodeHold.Restore();
+		stepper.Dispose();
+		_stepper = null;
+	}
+
+	// godots own frame in stages: nodes after ours and deferred calls, draw and present, the gap to the next frame, the
+	// physics step, nodes before ours. a stage reads as godots alone, our hook code inside it is taken out and listed
+	// with the renderer on its own thread post draw lands on main deferred a flush later and the split means nothing,
+	// so it stays off -xlinka
+	private int _mainThreadId;
+	private bool _stagesValid;
+	private long _tsRunnerEnd, _tsPreDraw, _tsPostDraw, _tsPhysics, _tsProcess;
+	private double _runnerMs;
+	private readonly double[] _stageMs = { -1, -1, -1, -1, -1 };
+
+	// main only meets a collector stop at its next managed call, and post draw and the pass stamps in the cameras
+	// render are ours, so a whole stop read as godot drawing. each stage hands its share to its own row -xlinka
+	private long _stagePauseTicks;
+
+	private void ChargeStagePause()
+	{
+		long pause = System.GC.GetTotalPauseDuration().Ticks;
+		long paused = pause - _stagePauseTicks;
+		_stagePauseTicks = pause;
+		if (paused > 0)
+			Lumora.Godot.Hooks.GodotSideCost.AddCollectorPause(paused / (double)System.TimeSpan.TicksPerMillisecond);
+	}
+
+	private void HookFrameStages()
+	{
+		_mainThreadId = System.Environment.CurrentManagedThreadId;
+		_stagesValid = !RenderThreadModel.Separate;
+		_stagePauseTicks = System.GC.GetTotalPauseDuration().Ticks;
+		Lumora.Godot.Hooks.GodotSideCost.Enabled = true;
+		var tree = GetTree();
+		tree.PhysicsFrame += OnStagePhysics;
+		tree.ProcessFrame += OnStageProcess;
+		RenderingServer.FramePreDraw += OnStagePreDraw;
+		RenderingServer.FramePostDraw += OnStagePostDraw;
+	}
+
+	private bool StageOnMain()
+	{
+		if (System.Environment.CurrentManagedThreadId == _mainThreadId)
+			return true;
+		_stagesValid = false;
+		return false;
+	}
+
+	// several physics steps can run in one frame, the stage starts at the first
+	private void OnStagePhysics()
+	{
+		if (!StageOnMain() || _tsPhysics != 0)
+			return;
+		_tsPhysics = System.Diagnostics.Stopwatch.GetTimestamp();
+		ChargeStagePause();
+		Lumora.Godot.Hooks.GodotSideCost.EnterStage(Lumora.Godot.Hooks.GodotSideCost.Stage.Physics);
+	}
+
+	private void OnStageProcess()
+	{
+		if (!StageOnMain())
+			return;
+		_tsProcess = System.Diagnostics.Stopwatch.GetTimestamp();
+		ChargeStagePause();
+		Lumora.Godot.Hooks.GodotSideCost.EnterStage(Lumora.Godot.Hooks.GodotSideCost.Stage.Before);
+	}
+
+	private void OnStagePreDraw()
+	{
+		if (!StageOnMain())
+			return;
+		_tsPreDraw = System.Diagnostics.Stopwatch.GetTimestamp();
+		ChargeStagePause();
+		Lumora.Godot.Hooks.GodotSideCost.EnterStage(Lumora.Godot.Hooks.GodotSideCost.Stage.Draw);
+	}
+
+	private void OnStagePostDraw()
+	{
+		if (!StageOnMain())
+			return;
+		_tsPostDraw = System.Diagnostics.Stopwatch.GetTimestamp();
+		ChargeStagePause();
+		Lumora.Godot.Hooks.GodotSideCost.EnterStage(Lumora.Godot.Hooks.GodotSideCost.Stage.Between);
+	}
+
+	// -1 for a frame the stages didn't see whole, a skipped draw or the first frame
+	private void CloseFrameStages(long frameStart)
+	{
+		bool whole = _stagesValid && _tsRunnerEnd != 0 && _tsPreDraw > _tsRunnerEnd && _tsPostDraw >= _tsPreDraw
+			&& _tsProcess >= _tsPostDraw && frameStart >= _tsProcess;
+		ChargeStagePause();
+		Lumora.Godot.Hooks.GodotSideCost.EndFrame();
+		if (whole)
+		{
+			double mspt = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+			long physicsStart = _tsPhysics > _tsPostDraw && _tsPhysics <= _tsProcess ? _tsPhysics : _tsProcess;
+			SetStage(Lumora.Godot.Hooks.GodotSideCost.Stage.After, (_tsPreDraw - _tsRunnerEnd) * mspt);
+			SetStage(Lumora.Godot.Hooks.GodotSideCost.Stage.Draw, (_tsPostDraw - _tsPreDraw) * mspt);
+			SetStage(Lumora.Godot.Hooks.GodotSideCost.Stage.Between, (physicsStart - _tsPostDraw) * mspt);
+			SetStage(Lumora.Godot.Hooks.GodotSideCost.Stage.Physics, (_tsProcess - physicsStart) * mspt);
+			SetStage(Lumora.Godot.Hooks.GodotSideCost.Stage.Before, (frameStart - _tsProcess) * mspt);
+		}
+		else
+		{
+			System.Array.Fill(_stageMs, -1.0);
+		}
+		_tsRunnerEnd = 0;
+		_tsPhysics = 0;
+	}
+
+	private void SetStage(Lumora.Godot.Hooks.GodotSideCost.Stage stage, double ms)
+		=> _stageMs[(int)stage] = System.Math.Max(0.0, ms - Lumora.Godot.Hooks.GodotSideCost.LastOursIn(stage));
+
 	private void KeepEyesOffFilmedAlone()
 	{
 		uint alone = Lumora.Godot.Helpers.RenderHelper.FilmedAloneBits;
@@ -1799,6 +2208,7 @@ public partial class LumoraEngineRunner : Node
 
 	public override void _Input(InputEvent @event)
 	{
+		using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("input events (runner)");
 		base._Input(@event);
 
 		if (!_engineInitialized)
@@ -1821,7 +2231,7 @@ public partial class LumoraEngineRunner : Node
 		_shutdownRequested = true;
 	}
 
-	// Defer the tree quit so it runs at a safe point rather than mid engine-update.
+	// tree quit is deferred so it runs at a safe point, not mid engine update
 	private void OnQuitRequested()
 	{
 		LumoraLogger.Log("LumoraEngineRunner: Quit requested; closing application");
@@ -1829,7 +2239,7 @@ public partial class LumoraEngineRunner : Node
 	}
 
 
-	// fewer, broader connectors; called before engine initialization
+	// fewer broader connectors, called before engine initialization
 	private void RegisterHooks()
 	{
 		LumoraLogger.Debug("Registering Godot hooks...");
@@ -1838,9 +2248,10 @@ public partial class LumoraEngineRunner : Node
 		LumoraLogger.Log("Hook registration complete");
 	}
 
+	// only the debug sends read these
 	private void UpdateGodotMetrics(double delta)
 	{
-		if (_engine?.WorldManager?.FocusedWorld == null) return;
+		if (_debugUdpSender == null || _engine?.WorldManager?.FocusedWorld == null) return;
 
 		var metrics = _engine.WorldManager.FocusedWorld.Metrics;
 		var perfMonitor = Performance.Singleton;
@@ -1852,7 +2263,7 @@ public partial class LumoraEngineRunner : Node
 		}
 		metrics.GodotFrameTimeMs = metrics.GodotFps > 0 ? 1000.0 / metrics.GodotFps : delta * 1000.0;
 
-		// Godot exposes this as CPU process time, not GPU render time.
+		// godot's TimeProcess is CPU process time, not GPU render time
 		metrics.RenderTimeMs = perfMonitor.GetMonitor(Performance.Monitor.TimeProcess) * 1000.0;
 		metrics.PhysicsTimeMs = perfMonitor.GetMonitor(Performance.Monitor.TimePhysicsProcess) * 1000.0;
 
@@ -1880,11 +2291,6 @@ public partial class LumoraEngineRunner : Node
 		var metrics = world.Metrics;
 		var fps = world.LocalUser?.FPS.Value ?? (float)global::Godot.Engine.GetFramesPerSecond();
 
-		// Frame time used to be 1000/fps, where fps is the REPLICATED LocalUser.FPS - a value rounded to
-		// a whole number and only written every 30 frames. So the profiler graph was drawing a derived,
-		// quantised, stale number and calling it a measurement: a frame time of 16.67 there could be
-		// anything from 16.1 to 17.2 ms, and a single 200 ms hitch never showed up at all. This is the
-		// frame's measured wall time. -xlinka
 		var frameTime = (float)_wallFrameMs;
 
 		_debugUdpSender.SendPerf(
@@ -1909,6 +2315,9 @@ public partial class LumoraEngineRunner : Node
 			return;
 		}
 
+		var world = _engine.WorldManager.FocusedWorld;
+		StepMemoryWalk(world);
+
 		_debugMemoryTimer += delta;
 		if (_debugMemoryTimer < DebugMemorySendIntervalSec)
 		{
@@ -1916,7 +2325,6 @@ public partial class LumoraEngineRunner : Node
 		}
 		_debugMemoryTimer = 0;
 
-		var world = _engine.WorldManager.FocusedWorld;
 		var metrics = world.Metrics;
 
 		var gcBytes = GC.GetTotalMemory(false);
@@ -1926,18 +2334,23 @@ public partial class LumoraEngineRunner : Node
 		long workingSetBytes = 0;
 		long privateBytes = 0;
 
-		try
+		// twice a second on the frame, the Process class walks the whole machine for this
+		if (!Lumora.Core.OwnProcessMemory.TryRead(out workingSetBytes, out privateBytes, out _))
 		{
-			using var process = Process.GetCurrentProcess();
-			workingSetBytes = process.WorkingSet64;
-			privateBytes = process.PrivateMemorySize64;
-		}
-		catch
-		{
-			// Ignore process metric failures in restricted environments.
+			try
+			{
+				using var process = Process.GetCurrentProcess();
+				workingSetBytes = process.WorkingSet64;
+				privateBytes = process.PrivateMemorySize64;
+			}
+			catch
+			{
+				// process metrics can fail in restricted environments, ignore
+			}
 		}
 
-		var breakdown = BuildComponentMemoryBreakdown(world.RootSlot);
+		var breakdown = _memoryBreakdown;
+		_memoryWalkWanted = true;
 		var estimatedBytes = breakdown.Sum(x => x.bytes);
 		var topComponents = breakdown
 			.OrderByDescending(x => x.bytes)
@@ -1959,16 +2372,15 @@ public partial class LumoraEngineRunner : Node
 			topComponents);
 	}
 
-	// Per-frame cost breakdown for the Frame tab. Sampled at the same rate as the other telemetry, but
-	// what it reports is the LAST frame in full rather than an average, so a spike stays a spike.
-	//
-	// ViewportSetMeasureRenderTime is enabled once and only under --Lumora-Debug: Godot has to fence the
-	// GPU to answer it, so it is not something to leave on for everyone. -xlinka
-	private readonly HashSet<Rid> _measuredViewports = new();
+	// ViewportSetMeasureRenderTime only under --Lumora-Debug cos Godot has to fence the GPU for it -xlinka
+	private readonly Dictionary<Rid, ViewportReadings> _viewportReadings = new();
+	private readonly HashSet<Rid> _viewportsSeen = new();
 	private readonly List<Lumora.Core.UpdateManager.ProfileEntry> _hookCostBuffer = new();
+	private readonly List<(string Name, double Ms, int Calls)> _godotSideBuffer = new();
 	private readonly List<SubViewport> _liveViewportBuffer = new();
 	private readonly List<DebugUdpSender.FrameViewport> _viewportStatsBuffer = new();
 	private readonly List<Lumora.Core.Input.InputInterface.ReceiverProfileEntry> _receiverProfileBuffer = new();
+	private readonly double[] _gpuPassBuffer = new double[ViewportReadings.PassCount];
 
 	private void SendDebugFrame(double delta)
 	{
@@ -1977,7 +2389,9 @@ public partial class LumoraEngineRunner : Node
 			return;
 		}
 
-		_debugFrameTimer += delta;
+		// wall time, godots delta stops at 133 ms so a stall only went out when the timer was already near due, about
+		// half of them never reached the profile -xlinka
+		_debugFrameTimer += System.Math.Max(delta, _wallFrameMs / 1000.0);
 		if (_debugFrameTimer < DebugPerfSendIntervalSec)
 		{
 			return;
@@ -1994,27 +2408,24 @@ public partial class LumoraEngineRunner : Node
 		double renderCpuMs = 0.0, renderGpuMs = 0.0;
 		long drawsVisible = 0, drawsShadow = 0, drawsCanvas = 0, objectsVisible = 0, objectsShadow = 0;
 
+		_viewportsSeen.Clear();
+		System.Array.Fill(_gpuPassBuffer, -1.0);
 		if (viewport.IsValid)
 		{
-			EnsureMeasured(viewport);
-			renderCpuMs = RenderingServer.ViewportGetMeasuredRenderTimeCpu(viewport);
-			renderGpuMs = RenderingServer.ViewportGetMeasuredRenderTimeGpu(viewport);
-
-			drawsVisible = RenderingServer.ViewportGetRenderInfo(viewport,
-				RenderingServer.ViewportRenderInfoType.Visible, RenderingServer.ViewportRenderInfo.DrawCallsInFrame);
-			drawsShadow = RenderingServer.ViewportGetRenderInfo(viewport,
-				RenderingServer.ViewportRenderInfoType.Shadow, RenderingServer.ViewportRenderInfo.DrawCallsInFrame);
-			drawsCanvas = RenderingServer.ViewportGetRenderInfo(viewport,
-				RenderingServer.ViewportRenderInfoType.Canvas, RenderingServer.ViewportRenderInfo.DrawCallsInFrame);
-			objectsVisible = RenderingServer.ViewportGetRenderInfo(viewport,
-				RenderingServer.ViewportRenderInfoType.Visible, RenderingServer.ViewportRenderInfo.ObjectsInFrame);
-			objectsShadow = RenderingServer.ViewportGetRenderInfo(viewport,
-				RenderingServer.ViewportRenderInfoType.Shadow, RenderingServer.ViewportRenderInfo.ObjectsInFrame);
+			var main = Readings(viewport);
+			main.Passes = true;
+			ViewportReadings.FollowCamera(GetViewport()?.GetCamera3D());
+			for (int pass = 0; pass < ViewportReadings.PassCount; pass++)
+				_gpuPassBuffer[pass] = main.PassMs(pass);
+			renderCpuMs = main.CpuMs;
+			renderGpuMs = main.GpuMs;
+			drawsVisible = main.DrawsVisible;
+			drawsShadow = main.DrawsShadow;
+			drawsCanvas = main.DrawsCanvas;
+			objectsVisible = main.ObjectsVisible;
+			objectsShadow = main.ObjectsShadow;
 		}
 
-		// Every offscreen viewport costed separately. The dash alone renders the world again, and so does
-		// every mirror and camera; a single global draw-call total can never say which of them is the
-		// expensive one. -xlinka
 		_liveViewportBuffer.Clear();
 		Lumora.Godot.Hooks.RenderTextureHook.CollectLiveViewports(_liveViewportBuffer);
 		_viewportStatsBuffer.Clear();
@@ -2025,22 +2436,23 @@ public partial class LumoraEngineRunner : Node
 			var rid = sub.GetViewportRid();
 			if (!rid.IsValid)
 				continue;
-			EnsureMeasured(rid);
-			long draws =
-				RenderingServer.ViewportGetRenderInfo(rid, RenderingServer.ViewportRenderInfoType.Visible, RenderingServer.ViewportRenderInfo.DrawCallsInFrame)
-				+ RenderingServer.ViewportGetRenderInfo(rid, RenderingServer.ViewportRenderInfoType.Shadow, RenderingServer.ViewportRenderInfo.DrawCallsInFrame)
-				+ RenderingServer.ViewportGetRenderInfo(rid, RenderingServer.ViewportRenderInfoType.Canvas, RenderingServer.ViewportRenderInfo.DrawCallsInFrame);
+			var readings = Readings(rid);
 			var size = sub.Size;
 			_viewportStatsBuffer.Add(new DebugUdpSender.FrameViewport(
 				$"{sub.Name} {size.X}x{size.Y}",
-				draws,
-				RenderingServer.ViewportGetMeasuredRenderTimeGpu(rid),
-				RenderingServer.ViewportGetMeasuredRenderTimeCpu(rid)));
+				readings.DrawsVisible + readings.DrawsShadow + readings.DrawsCanvas,
+				readings.GpuMs,
+				readings.CpuMs));
+		}
+		if (_viewportReadings.Count > _viewportsSeen.Count)
+		{
+			foreach (var rid in _viewportReadings.Keys.ToList())
+				if (!_viewportsSeen.Contains(rid))
+					_viewportReadings.Remove(rid);
 		}
 
-		// VMA's own accounting, which is closer to the truth than the RenderingInfo totals, plus the
-		// driver's one-frame report. Null on the Compatibility backend and under --headless, so all of it
-		// stays at zero rather than pretending.
+		// VMA's own accounting, closer to the truth than RenderingInfo totals, plus the drivers one-frame report
+		// device is null on Compatibility and under --headless so all of it stays zero there
 		long gpuTexture = 0, gpuBuffer = 0, gpuTotal = 0, driverAllocs = 0, driverMem = 0;
 		string perfReport = string.Empty;
 		var device = RenderingServer.GetRenderingDevice();
@@ -2061,8 +2473,25 @@ public partial class LumoraEngineRunner : Node
 			.Take(24)
 			.Select(e => (e.Name, e.Ms, e.Count));
 
+		Lumora.Godot.Hooks.GodotSideCost.CollectLast(_godotSideBuffer);
+		double oursGodot = 0.0;
+		foreach (var entry in _godotSideBuffer)
+			oursGodot += entry.Ms;
+		var topGodotSide = _godotSideBuffer
+			.OrderByDescending(e => e.Ms)
+			.Take(24)
+			.Select(e => (e.Name, e.Ms, e.Calls));
+
 		_debugUdpSender.SendFrame(new DebugUdpSender.FramePacket
 		{
+			GodotAfterMs = _stageMs[(int)Lumora.Godot.Hooks.GodotSideCost.Stage.After],
+			GodotDrawMs = _stageMs[(int)Lumora.Godot.Hooks.GodotSideCost.Stage.Draw],
+			GodotBetweenMs = _stageMs[(int)Lumora.Godot.Hooks.GodotSideCost.Stage.Between],
+			GodotPhysicsMs = _stageMs[(int)Lumora.Godot.Hooks.GodotSideCost.Stage.Physics],
+			GodotBeforeMs = _stageMs[(int)Lumora.Godot.Hooks.GodotSideCost.Stage.Before],
+			RunnerMs = _runnerMs,
+			OursGodotMs = oursGodot,
+			GodotSideCosts = topGodotSide,
 			HostNetworkMs = _hostNetworkMs,
 			HostEngineMs = _hostEngineMs,
 			HostTailMs = _hostTailMs,
@@ -2106,16 +2535,39 @@ public partial class LumoraEngineRunner : Node
 			PerfReport = perfReport,
 			HookCosts = topHooks,
 			Viewports = _viewportStatsBuffer,
+			GpuPassMs = _gpuPassBuffer,
+			OtherWorldsMs = OtherWorldsMs(world),
 		});
 
 		_pipelineBaselineTaken = true;
 	}
 
-	// The PipelineCompilations monitors are CUMULATIVE lifetime counters, not per-frame counts - the
-	// first real capture made that obvious: the series was monotonic and sat flat at 411 for the whole
-	// tail. Reporting the raw value meant the console would shout "411 shader compiles this frame"
-	// forever after the first one, which is worse than not reporting it. The delta is the actual signal:
-	// nonzero means the driver stopped to compile something THIS sample. -xlinka
+	// every world but the focused one, a world loading behind the one shown can take 60 ms of a frame while the
+	// focused worlds own numbers say 1 ms
+	private double OtherWorldsMs(World focused)
+	{
+		double ms = 0.0;
+		try
+		{
+			var worlds = _engine?.WorldManager?.Worlds;
+			if (worlds == null)
+				return 0.0;
+			for (int i = 0; i < worlds.Count; i++)
+			{
+				var other = worlds[i];
+				if (other != null && !ReferenceEquals(other, focused) && !other.IsDestroyed)
+					ms += other.LastFrameProfile.TotalMs;
+			}
+		}
+		catch (ArgumentOutOfRangeException)
+		{
+			// a world came or went mid read, the next sample has it
+		}
+		return ms;
+	}
+
+	// PipelineCompilations monitors are CUMULATIVE lifetime counters not per-frame, obviously
+	// report the delta, nonzero means the driver compiled something THIS sample -xlinka
 	private readonly long[] _lastPipelineCounts = new long[5];
 	private bool _pipelineBaselineTaken;
 
@@ -2124,18 +2576,23 @@ public partial class LumoraEngineRunner : Node
 		long current = (long)perf.GetMonitor(monitor);
 		long previous = _lastPipelineCounts[index];
 		_lastPipelineCounts[index] = current;
-		// First sample has no previous to subtract, and the startup compiles are not news.
+		// first sample has nothing to subtract and the startup compiles aren't news
 		if (!_pipelineBaselineTaken)
 			return 0;
 		return current > previous ? current - previous : 0;
 	}
 
-	// Measurement is per viewport and has to be switched on before it reports anything. It costs a GPU
-	// fence, so it is only ever enabled under --Lumora-Debug and only once per viewport.
-	private void EnsureMeasured(Rid viewport)
+	// per viewport, has to be switched on before it reports. costs a GPU fence so only under --Lumora-Debug and once per viewport
+	private ViewportReadings Readings(Rid viewport)
 	{
-		if (_measuredViewports.Add(viewport))
-			RenderingServer.ViewportSetMeasureRenderTime(viewport, true);
+		_viewportsSeen.Add(viewport);
+		if (!_viewportReadings.TryGetValue(viewport, out var readings))
+		{
+			readings = new ViewportReadings(viewport, counts: true);
+			_viewportReadings[viewport] = readings;
+		}
+		readings.Refresh();
+		return readings;
 	}
 
 	private void SendDebugRenderProfile(double delta)
@@ -2152,7 +2609,6 @@ public partial class LumoraEngineRunner : Node
 		}
 		_debugRenderProfileTimer = 0;
 
-		// GPU / render-pipeline stats straight from the renderer - this is the "Render / GPU" debug tab.
 		_debugUdpSender.SendRenderStats(
 			(long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TotalDrawCallsInFrame),
 			(long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TotalPrimitivesInFrame),
@@ -2161,7 +2617,7 @@ public partial class LumoraEngineRunner : Node
 			(long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.BufferMemUsed),
 			(long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.VideoMemUsed));
 
-		// Latest-frame update profile, by component type AND by slot, top entries by cost.
+		// latest frame update profile by component type AND by slot, top entries by cost
 		var updateManager = _engine.WorldManager.FocusedWorld.UpdateManager;
 		if (updateManager != null)
 		{
@@ -2169,9 +2625,6 @@ public partial class LumoraEngineRunner : Node
 			_profBySlotBuffer.Clear();
 			updateManager.CollectProfile(_profByTypeBuffer, _profBySlotBuffer);
 
-			// Input receivers are components too, and they are the expensive ones, so they belong in the
-			// same by-type list rather than a tab of their own. The "(input)" suffix matches the phase
-			// tagging the update profiler already uses.
 			_receiverProfileBuffer.Clear();
 			_engine.InputInterface?.CollectReceiverProfile(_receiverProfileBuffer);
 			foreach (var entry in _receiverProfileBuffer)
@@ -2207,7 +2660,7 @@ public partial class LumoraEngineRunner : Node
 		var world = _engine.WorldManager.FocusedWorld;
 		var session = world.Session;
 
-		// No session: send an offline snapshot so the Network tab reads "Local" with no traffic/rows.
+		// no session = offline snapshot so the Network tab shows "Local" with no traffic or rows
 		if (session == null || session.IsDisposed)
 		{
 			_debugUdpSender.SendNetwork(
@@ -2224,7 +2677,7 @@ public partial class LumoraEngineRunner : Node
 		var meta = session.Metadata;
 		var assets = session.AssetTransferer;
 
-		// Every mapped connection, plus the host connection on a client (it may not be user-mapped yet).
+		// every mapped connection plus the host connection on a client, might not be user-mapped yet
 		var allConns = conns.GetAllConnections();
 		var host = conns.HostConnection;
 		if (host != null && !allConns.Contains(host))
@@ -2259,7 +2712,7 @@ public partial class LumoraEngineRunner : Node
 			}
 		}
 
-		// Latency: the host connection's ping on a client; the authority is the host, so 0.
+		// client = host connection ping. authority is the host so 0
 		int latencyMs = world.IsAuthority ? 0 : (host?.Ping ?? -1);
 
 		_debugUdpSender.SendNetwork(
@@ -2284,50 +2737,73 @@ public partial class LumoraEngineRunner : Node
 			rows);
 	}
 
-	private static List<(string name, int count, long bytes)> BuildComponentMemoryBreakdown(Slot rootSlot)
-	{
-		var perType = new Dictionary<string, (int count, long bytes)>(StringComparer.Ordinal);
-		var stack = new Stack<Slot>();
-		stack.Push(rootSlot);
+	// slice the world walk so profiling does not hitch large worlds - xlinka
+	// wait for a send to consume each completed pass before starting another - xlinka
+	private const double MemoryWalkBudgetMs = 0.25;
+	private readonly Dictionary<Type, (int count, long bytes)> _memoryWalkTypes = new();
+	private readonly Stack<Slot> _memoryWalkStack = new();
+	private World? _memoryWalkWorld;
+	private bool _memoryWalkWanted = true;
+	private List<(string name, int count, long bytes)> _memoryBreakdown = new();
 
-		while (stack.Count > 0)
+	private void StepMemoryWalk(World world)
+	{
+		if (!ReferenceEquals(world, _memoryWalkWorld))
 		{
-			var slot = stack.Pop();
+			_memoryWalkWorld = world;
+			_memoryWalkStack.Clear();
+			_memoryWalkTypes.Clear();
+			_memoryBreakdown = new();
+			_memoryWalkWanted = true;
+		}
+		if (_memoryWalkStack.Count == 0)
+		{
+			if (!_memoryWalkWanted || world.RootSlot == null)
+				return;
+			_memoryWalkWanted = false;
+			_memoryWalkStack.Push(world.RootSlot);
+		}
+
+		long until = System.Diagnostics.Stopwatch.GetTimestamp()
+			+ (long)(MemoryWalkBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
+		int steps = 0;
+		while (_memoryWalkStack.Count > 0)
+		{
+			if ((++steps & 63) == 0 && System.Diagnostics.Stopwatch.GetTimestamp() >= until)
+				return;
+			var slot = _memoryWalkStack.Pop();
+			if (slot == null || slot.IsDestroyed)
+				continue;
 
 			foreach (var component in slot.Components)
 			{
 				if (component == null)
-				{
 					continue;
-				}
-
 				var type = component.GetType();
-				var typeName = type.Name;
 				var estimated = EstimateComponentMemory(type);
-
-				if (perType.TryGetValue(typeName, out var existing))
-				{
-					perType[typeName] = (existing.count + 1, existing.bytes + estimated);
-				}
-				else
-				{
-					perType[typeName] = (1, estimated);
-				}
+				_memoryWalkTypes[type] = _memoryWalkTypes.TryGetValue(type, out var existing)
+					? (existing.count + 1, existing.bytes + estimated)
+					: (1, estimated);
 			}
 
 			foreach (var child in slot.Children)
-			{
-				stack.Push(child);
-			}
+				_memoryWalkStack.Push(child);
 		}
 
-		var result = new List<(string name, int count, long bytes)>(perType.Count);
-		foreach (var entry in perType)
+		// keyed by type for the walk, rows are short names so two namespaces or generic arguments share one
+		var byName = new Dictionary<string, (int count, long bytes)>(_memoryWalkTypes.Count, StringComparer.Ordinal);
+		foreach (var entry in _memoryWalkTypes)
 		{
-			result.Add((entry.Key, entry.Value.count, entry.Value.bytes));
+			string name = entry.Key.Name;
+			byName[name] = byName.TryGetValue(name, out var named)
+				? (named.count + entry.Value.count, named.bytes + entry.Value.bytes)
+				: entry.Value;
 		}
-
-		return result;
+		var result = new List<(string name, int count, long bytes)>(byName.Count);
+		foreach (var entry in byName)
+			result.Add((entry.Key, entry.Value.count, entry.Value.bytes));
+		_memoryBreakdown = result;
+		_memoryWalkTypes.Clear();
 	}
 
 	private static long EstimateComponentMemory(Type type)
@@ -2439,13 +2915,16 @@ public partial class LumoraEngineRunner : Node
 			base._ExitTree();
 			return;
 		}
+		// before anything the frame might still use goes away
+		FinishWorldThread();
 		Lumora.Godot.Hooks.GpuTextureVariants.Shutdown();
 		Lumora.Godot.Hooks.ComputePhysics.Shutdown();
+		Lumora.Godot.Debug.RenderQueueWatch.Shutdown();
 		LumoraLogger.Log("LumoraEngineRunner: Shutting down...");
 		DisconnectOpenXREvents();
 
-		// Hand the eye and lip cameras back before anything else goes down. A module left open keeps
-		// the SRanipal service holding them and the next app to ask gets BUSY.
+		// before anything else goes down. an open module keeps the bloody SRanipal service holding the cameras and the next
+		// app gets BUSY
 		_sranipalDriver?.Shutdown();
 
 		if (_ownsDebugConsoleLock && _debugConsoleInstanceMutex != null)
@@ -2456,7 +2935,7 @@ public partial class LumoraEngineRunner : Node
 			}
 			catch
 			{
-				// No-op: lock may already be released during shutdown.
+				// lock may already be released during shutdown
 			}
 		}
 
@@ -2465,11 +2944,8 @@ public partial class LumoraEngineRunner : Node
 		_ownsDebugConsoleLock = false;
 
 		_debugUdpSender?.Dispose();
-		_frameLog?.Dispose();
-		_frameLog = null;
-		// Stop transports before the SteamAPI shuts down - the Steam manager
-		// frees its sockets/poll groups via SteamNetworkingSockets calls that
-		// need the API still up. - xlinka
+		// stop transports before SteamAPI shuts down, the Steam manager frees sockets and poll groups through
+		// SteamNetworkingSockets calls that need the bloody API up -xlinka
 		DiscordManager.Shutdown();
 		NetworkManagerRegistry.StopAll();
 		_engine?.Dispose();
@@ -2479,20 +2955,16 @@ public partial class LumoraEngineRunner : Node
 			SteamManager.Shutdown();
 #endif
 
-		// The console prints on the logger's thread; what is still queued goes out here, and nothing after
-		// this reaches a Godot that is going away. The log file still gets it. -xlinka
+		// console prints on the logger thread so flush whats queued here, nothing after this reaches a godot thats going
+		// away
+		// the log file still gets it -xlinka
 		LumoraLogger.FlushToGameEngine();
 		LumoraLogger.LogToGameEngine -= LogCallback;
+		LumoraLogger.Shutdown();
 
 		base._ExitTree();
 	}
 
-	// On for every desktop run, editor included, beside the direct transport: a host listens on both and
-	// a joiner outside its network gets in over Steam. Without the Steam client running, Init fails and the
-	// game carries on direct only. SteamAPI.Init also makes the client inject its overlay
-	// (gameoverlayrenderer64.dll), which crashed an editor session once (WER faulting module, 2026-09-16);
-	// --no-steam turns it off for a run if that comes back. -xlinka
-	// Asked every frame; the answer is fixed at launch.
 	private static bool? _useSteam;
 
 	private static bool ShouldUseSteam() => _useSteam ??= ResolveUseSteam();
@@ -2511,15 +2983,11 @@ public partial class LumoraEngineRunner : Node
 		return listing?.SessionUrls;
 	}
 
-	// Runs once after the engine is initialized so transports can publish
-	// session URIs the moment a host opens a listener. LNL is always
-	// registered; Steam is registered only when SteamAPI initialised
-	// successfully and SteamNetworkingSockets is available. - xlinka
 	private static void RegisterNetworkManagers()
 	{
 		var lnl = new LNLNetworkManager();
 		NetworkManagerRegistry.Register(lnl);
-		// TCP everywhere, for joiners whose network lets no UDP through; QUIC only where msquic is.
+		// TCP everywhere for joiners whose network blocks UDP, QUIC only where msquic exists
 		NetworkManagerRegistry.Register(new Lumora.Nexus.Transport.LNT.LNTNetworkManager());
 		if (Lumora.Nexus.Transport.LNQ.LNQSupport.IsAvailable)
 			NetworkManagerRegistry.Register(new Lumora.Nexus.Transport.LNQ.LNQNetworkManager());

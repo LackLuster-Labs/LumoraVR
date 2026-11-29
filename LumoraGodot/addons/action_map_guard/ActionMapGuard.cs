@@ -7,13 +7,14 @@ using Godot;
 
 namespace Lumora.Source.Godot.Editor;
 
-// The editor reloads a resource when its file changes on disk (a pull, an IDE save, another tool), and in
-// this engine build a reloaded OpenXR action map keeps only every second interaction profile: the reload
-// hands the map the fresh copy's own profile list, and taking each profile out of that copy shifts the list
-// under the loop. The map is marked edited too, so the next scene save (Ctrl+S, Save All, Save & Quit)
-// writes the halved map back. That is how Touch, WMR, HP, Samsung, Huawei, the Frame and the trackers left
-// the map in October. This sets the map again from the file, with copied lists, right after such a
-// reload. -xlinka
+// the editor reloads a resource when its file changes on disk, a pull, an IDE save, another tool, and in this godot
+// build
+// a reloaded OpenXR action map keeps only every second fucking interaction profile. the reload hands the map the
+// fresh copys own profile list
+// and taking each profile out of that copy shifts the list under the loop. absolute pain
+// the map gets marked edited too so the next scene save, Ctrl+S, Save All, Save & Quit, writes the halved map back
+// thats how Touch, WMR, HP, Samsung, Huawei, the Frame and the trackers left the map in October
+// this sets the map again from the file with copied lists right after such a reload -xlinka
 [Tool]
 public partial class ActionMapGuard : EditorPlugin
 {
@@ -37,7 +38,7 @@ public partial class ActionMapGuard : EditorPlugin
 
     private void OnResourcesReload(string[] resources)
     {
-        // Deferred, so it runs after the editor's own reload whichever handler is called first.
+        // deferred so it runs after the editor's own reload, whichever handler fires first
         if (Array.IndexOf(resources, MapPath) >= 0)
             Callable.From(Repair).CallDeferred();
     }
@@ -52,7 +53,7 @@ public partial class ActionMapGuard : EditorPlugin
             return;
 
         int kept = held.GetInteractionProfileCount();
-        // Both lists from the one load, so every binding points at an action in the map's own sets.
+        // both lists from the same load so every binding points at an action in the map's own sets
         held.ActionSets = file.ActionSets.Duplicate();
         held.InteractionProfiles = file.InteractionProfiles.Duplicate();
         GD.Print($"Action map guard: the editor's reload of {path} kept {kept} of {held.GetInteractionProfileCount()} interaction profiles; all of them are back.");

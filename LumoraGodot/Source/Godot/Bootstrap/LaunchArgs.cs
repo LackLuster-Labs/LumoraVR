@@ -7,9 +7,9 @@ using Godot;
 
 namespace Lumora.Source.Godot.Bootstrap;
 
-// Godot splits the command line at "--": engine args before it, user args after. A launch flag is
-// written on whichever side the operator happened to put it, so every lookup walks both. Read from Godot
-// once: the command line does not change, and some lookups run every frame. -xlinka
+// godot splits the command line at "--", engine args before and user args after. a flag can land on either side so
+// every lookup walks both, bloody annoying
+// read from godot once, the command line doesnt change and some lookups run every frame -xlinka
 public static class LaunchArgs
 {
     public const string DebugFlag = "--Lumora-Debug";
@@ -41,7 +41,7 @@ public static class LaunchArgs
         return false;
     }
 
-    // --flag=value. Null when the flag is absent; quotes around the value are stripped.
+    // --flag=value, null when absent, quotes around the value stripped
     public static string? ReadValue(string flag)
     {
         var prefix = flag + "=";

@@ -13,8 +13,6 @@ using System.Threading.Tasks;
 
 namespace Lumora.Source.Godot.Bootstrap;
 
-// One client owns a data directory. URI launches hand their activation to that client before opening
-// databases or starting the Lumora bootstrap. Separate LUMORA_DATA_DIR profiles can run independently.
 public sealed class DiscordLaunchRelay : IDisposable
 {
     private const int MaxMessageBytes = 4096;
@@ -29,8 +27,8 @@ public sealed class DiscordLaunchRelay : IDisposable
         _listen = Task.Run(() => ListenAsync(pipeName));
     }
 
-    // Null means an existing client acknowledged the handoff. A failed handoff throws: starting a
-    // second client against the same data directory would lose the invite and open the stores twice.
+    // null = an existing client acked the handoff
+    // a failed handoff throws, a second client on the same data directory would lose the invite and open the stores twice
     public static DiscordLaunchRelay? Start(string dataDirectory, string activation)
     {
         string directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataDirectory));
@@ -54,7 +52,7 @@ public sealed class DiscordLaunchRelay : IDisposable
         }
         catch
         {
-            // The previous process may have exited between the lock check and the pipe connection.
+            // previous process can exit between the lock check and the pipe connect
             file = TryLock();
             if (file != null)
                 return new DiscordLaunchRelay(file, pipe);

@@ -5,7 +5,7 @@ using Godot;
 
 namespace Lumora.Source.Godot.Bootstrap;
 
-// The phone APK has no XR loader. Headset presets retain their vendor-specific OpenXR runtime.
+// phone APK has no XR loader, headset presets keep their vendor OpenXR runtime
 public static class AndroidDeviceMode
 {
     public static bool IsPhone => OS.HasFeature("android") && OS.HasFeature("android_phone");

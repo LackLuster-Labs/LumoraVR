@@ -7,8 +7,8 @@ using Godot;
 
 namespace Lumora.Source.Godot.Bootstrap;
 
-// This describes the machine running Lumora, not a headset streaming from it. A Frame controller
-// profile (or SteamVR runtime name) alone says nothing about where rendering takes place.
+// the machine running Lumora, not a headset streaming from it. a Frame controller profile or SteamVR runtime name
+// alone doesnt tell you where rendering happens
 public static class HeadsetDeviceMode
 {
     private static bool? _steamFrame;
@@ -20,8 +20,9 @@ public static class HeadsetDeviceMode
         if (!OS.HasFeature("linux")) return false;
         if (OS.HasFeature("steam_frame") || LaunchArgs.HasFlag("--steam-frame")) return true;
         if (IsFrameModel(OS.GetModelName())) return true;
-        // Linux may report a generic model through Godot. These identify local hardware even when
-        // an x86_64 build is running under FEX; process architecture is not a device identifier.
+        // godot can report a generic model on Linux, fucking useless. these files identify local hardware even with
+        // an x86_64 build under FEX
+        // process architecture isnt a device identifier
         foreach (var path in new[] { "/sys/firmware/devicetree/base/model", "/proc/device-tree/model", "/sys/class/dmi/id/product_name" })
         {
             try
@@ -33,10 +34,9 @@ public static class HeadsetDeviceMode
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
-        // The board files above can be hidden inside Steam's runtime container, and Steam itself calls the Frame a
-        // Deck. Seen on a Frame 10-30: model GenericDevice, no Frame string in any of them, renderer "Turnip Adreno
-        // (TM) 750". A Deck is AMD, and the Frame is the only Steam machine that runs this Linux build on a
-        // Qualcomm GPU (through FEX), so the GPU answers when the board will not. -xlinka
+        // board files can hide in Steams runtime container and Steam calls the Frame a Deck, bloody brilliant. model
+        // reads GenericDevice
+        // Frame renderer is Turnip Adreno through FEX, Deck is AMD, only the Frame is Qualcomm so the GPU decides -xlinka
         return IsFrameGpu(RenderingServer.GetVideoAdapterVendor()) || IsFrameGpu(RenderingServer.GetVideoAdapterName());
     }
 

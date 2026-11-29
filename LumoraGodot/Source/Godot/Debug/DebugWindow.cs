@@ -15,17 +15,13 @@ namespace Lumora.Godot.Debug;
 
 #nullable enable
 
-/// <summary>
-/// Debug console scene root for the separate debug process.
-/// Receives logs and performance telemetry over UDP from the game process.
-/// </summary>
 public partial class DebugWindow : Control
 {
     private const int MaxLogEntries = 5000;
     private const float ConnectionTimeoutSec = 2.0f;
     private const int MaxMemorySnapshots = 120;
     private const double AutoSnapshotIntervalSec = 5.0;
-    // How close (in scrollbar units) to the very bottom still counts as "parked at the tail" for sticky autoscroll. -xlinka
+    // scrollbar units -xlinka
     private const float ScrollBottomEpsilon = 8.0f;
 
     private readonly List<LogEntry> _logEntries = new();
@@ -49,7 +45,7 @@ public partial class DebugWindow : Control
     private int _lastShownLogCount;
     private long _memoryPacketCount;
 
-    // UI - Logs tab
+    // UI: Logs tab
     private RichTextLabel? _logDisplay;
     private CheckButton? _filterLog;
     private CheckButton? _filterWarn;
@@ -59,7 +55,7 @@ public partial class DebugWindow : Control
     private Button? _clearBtn;
     private Label? _statusLabel;
 
-    // UI - Performance tab
+    // UI: Performance tab
     private Label? _fpsLabel;
     private Label? _frameTimeLabel;
     private Label? _renderTimeLabel;
@@ -73,7 +69,7 @@ public partial class DebugWindow : Control
     private Label? _objectsLabel;
     private Label? _nodesLabel;
 
-    // UI - Memory profiler tab
+    // UI: Memory profiler tab
     private Button? _captureSnapshotBtn;
     private Button? _clearSnapshotsBtn;
     private CheckButton? _autoSnapshotToggle;
@@ -94,7 +90,7 @@ public partial class DebugWindow : Control
     private RichTextLabel? _componentDetails;
     private MemoryHistoryGraph? _memoryGraph;
 
-    // UI - Render / GPU tab
+    // UI: Render / GPU tab
     private Label? _drawCallsValue;
     private Label? _primitivesValue;
     private Label? _renderObjectsValue;
@@ -102,7 +98,7 @@ public partial class DebugWindow : Control
     private Label? _bufferMemValue;
     private Label? _renderVideoMemValue;
 
-    // UI - Network tab
+    // UI: Network tab
     private Label? _netRoleValue;
     private Label? _netLatencyValue;
     private Label? _netWorldValue;
@@ -130,7 +126,7 @@ public partial class DebugWindow : Control
     private Label? _netStatusLabel;
     private long _netPacketCount;
 
-    // UI - Profiler tab
+    // UI: Profiler tab
     private ProfilerGraph? _profilerGraph;
     private Tree? _profComponentTree;
     private Tree? _profSlotTree;
@@ -234,7 +230,7 @@ public partial class DebugWindow : Control
         DisplayServer.WindowSetSize(new Vector2I(1060, 760));
         DisplayServer.WindowSetMinSize(new Vector2I(860, 620));
 
-        // Keep UI text at a stable pixel size even when the window is resized.
+        // keep UI text a stable pixel size across window resizes
         var window = GetWindow();
         if (window != null)
         {
@@ -498,7 +494,6 @@ public partial class DebugWindow : Control
         }
         catch
         {
-            // no-op
         }
 
         if (_listenerThread != null && _listenerThread.IsAlive)
@@ -623,8 +618,6 @@ public partial class DebugWindow : Control
                 HandleFramePacket(segments);
                 break;
             case "DROP":
-                // The sender could not fit a packet in a datagram. Say so loudly: the alternative is a
-                // tab that silently stops updating while its stale numbers still look believable.
                 AddLocalLog(LogLevel.WARN, segments.Length >= 3
                     ? $"Telemetry packet '{segments[1]}' dropped: {segments[2]} bytes exceeds the datagram limit. That tab is missing data."
                     : "Telemetry packet dropped: over the datagram limit.");
@@ -759,13 +752,12 @@ public partial class DebugWindow : Control
         SetLabel(_netProcessedValue, Count(parts[18]));
         SetLabel(_netLastDeltaValue, Count(parts[19]));
 
-        // Queues: amber when anything is backed up (a healthy session sits near zero).
+        // queues go amber when backed up, a healthy session sits near zero
         SetQueueLabel(_netToProcessValue, parts[20]);
         SetQueueLabel(_netToTransmitValue, parts[21]);
         SetQueueLabel(_netIncomingValue, parts[22]);
         SetQueueLabel(_netPendingStreamsValue, parts[23]);
 
-        // Asset transfers: green while active, dim when idle.
         SetActivityLabel(_netUploadsValue, parts[24]);
         SetActivityLabel(_netDownloadsValue, parts[25]);
         SetActivityLabel(_netAssetReqValue, parts[26]);
@@ -777,14 +769,14 @@ public partial class DebugWindow : Control
             $"{parts[1]} | Connections: {parts[6]} | Packets: {_netPacketCount:N0}");
     }
 
-    // A pending-queue depth: neutral at zero, amber when work is backing up.
+    // queue depth: neutral at zero, amber when backing up
     private static void SetQueueLabel(Label? label, string raw)
     {
         bool busy = TryInt(raw, out var n) && n > 0;
         SetLabel(label, Count(raw), busy ? new Color(1f, 0.85f, 0.3f) : new Color(0.85f, 0.85f, 0.9f));
     }
 
-    // An activity count (asset transfers): green when active, dim when idle.
+    // green when active, dim when idle
     private static void SetActivityLabel(Label? label, string raw)
     {
         bool active = TryInt(raw, out var n) && n > 0;
@@ -847,7 +839,7 @@ public partial class DebugWindow : Control
             new Color(0.4f, 0.9f, 0.5f);
     }
 
-    // Display helper for the integer traffic counters: thousands-separated, raw on parse failure.
+    // thousands-separated, raw string on parse failure
     private static string Count(string raw)
     {
         return TryLong(raw, out var v) ? v.ToString("N0", CultureInfo.InvariantCulture) : raw;
@@ -915,7 +907,7 @@ public partial class DebugWindow : Control
             row.SetText(1, $"{e.ms:F3} ms");
             row.SetText(2, $"{e.count:N0}");
 
-            // Hotter (more time) rows shade toward red, so the expensive component types / slots pop. -xlinka
+            // hotter rows shade toward red so the expensive components / slots pop -xlinka
             var intensity = Mathf.Clamp(e.ms / maxMs, 0f, 1f);
             var color = new Color(
                 Mathf.Lerp(0.7f, 1f, intensity),
@@ -999,10 +991,7 @@ public partial class DebugWindow : Control
         var search = _searchBox?.Text?.Trim() ?? string.Empty;
         var hasSearch = !string.IsNullOrEmpty(search);
 
-        // Sticky autoscroll: follow the tail only while the user is already parked at the bottom. The moment they
-        // scroll up to read, we hold their position; following resumes on its own once they scroll back down. There is
-        // no "Auto" toggle anymore - position is the source of truth. A full Clear()+rebuild resets the scrollbar, so
-        // we snapshot the intent (and the exact offset) up front and reapply it after the content is back. -xlinka
+        // Clear()+rebuild resets the bloody scrollbar so snapshot intent and exact offset up front and reapply after -xlinka
         var scrollBar = _logDisplay.GetVScrollBar();
         bool stickToBottom = scrollBar == null || scrollBar.MaxValue <= scrollBar.Page
             || scrollBar.Value + scrollBar.Page >= scrollBar.MaxValue - ScrollBottomEpsilon;
@@ -1066,9 +1055,9 @@ public partial class DebugWindow : Control
         }
         else if (scrollBar != null)
         {
-            // Reapply the held position deferred: right after a rebuild the scrollbar's MaxValue can still be stale, so
-            // setting Value inline would clamp and yank the view to the top. CallDeferred runs after the label
-            // re-lays-out, within this same frame (before draw), so there's no visible jump. -xlinka
+            // set Value deferred, right after a rebuild MaxValue can be stale and an inline set clamps and yanks the
+            // view to the top, fucking annoying
+            // CallDeferred runs after the label re-lays-out, same frame before draw, so no visible jump -xlinka
             var bar = scrollBar;
             var target = priorScroll;
             Callable.From(() => { if (GodotObject.IsInstanceValid(bar)) bar.Value = target; }).CallDeferred();

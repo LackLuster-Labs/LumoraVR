@@ -15,11 +15,11 @@ public static class SteamPhotoLibrary
 {
     private static Callback<ScreenshotReady_t>? _ready;
     private static Callback<ScreenshotRequested_t>? _requested;
-    private static readonly HashSet<ScreenshotHandle> Pending = new();
+    private static readonly Dictionary<ScreenshotHandle, Action<bool>?> Pending = new();
+    private static readonly Library Shared = new();
 
-    // Steam's own screenshot key is F12 out of the box, the photo key too. Left to itself Steam grabs the window
-    // on that press while the photo goes into its library as well: two shots for one press. Hooked, the key asks
-    // for a photo instead, and a press the photo keys already answer makes no second one. -xlinka
+    // Steams screenshot key defaults to F12, same as the photo key, so unhooked one press makes two bloody shots
+    // hooked the key requests a photo and a press the photo keys already handled makes no second one -xlinka
     public static void Initialize()
     {
         if (_ready != null)
@@ -28,10 +28,13 @@ public static class SteamPhotoLibrary
         _requested = Callback<ScreenshotRequested_t>.Create(OnRequested);
         SteamScreenshots.HookScreenshots(true);
         PhotoLibrary.PhotoTaken += OnPhoto;
+        PhotoLibrary.Screenshots = Shared;
     }
 
     public static void Shutdown()
     {
+        if (ReferenceEquals(PhotoLibrary.Screenshots, Shared))
+            PhotoLibrary.Screenshots = null;
         PhotoLibrary.PhotoTaken -= OnPhoto;
         if (_requested != null)
             SteamScreenshots.HookScreenshots(false);
@@ -45,27 +48,36 @@ public static class SteamPhotoLibrary
     private static void OnRequested(ScreenshotRequested_t request)
         => Lumora.Core.Components.HandViewfinder.AskForPhoto();
 
-    // Photo completion runs off-thread; keep Steam calls and callback bookkeeping on the game thread.
-    private static void OnPhoto(byte[] bytes, ImageEncoding encoding)
-        => Callable.From(() => Register(bytes, encoding)).CallDeferred();
+    private static void OnPhoto(byte[] bytes, ImageEncoding encoding) => Queue(bytes, encoding, null);
 
-    private static void Register(byte[] bytes, ImageEncoding encoding)
+    // photo completion runs off-thread, Steam calls and callback bookkeeping stay on main
+    private static void Queue(byte[] bytes, ImageEncoding encoding, Action<bool>? done)
+        => Callable.From(() => Register(bytes, encoding, done)).CallDeferred();
+
+    private static void Register(byte[] bytes, ImageEncoding encoding, Action<bool>? done)
     {
         if (!SteamManager.Initialized || _ready == null)
+        {
+            done?.Invoke(false);
             return;
+        }
         try
         {
             var (rgb, width, height) = DecodeRgb(bytes, encoding);
-            // WriteScreenshot accepts RGB, including photos encoded as WebP (which the file API rejects).
+            // WriteScreenshot takes raw RGB so WebP photos work too, the file API rejects them
             var handle = SteamScreenshots.WriteScreenshot(rgb, (uint)rgb.Length, width, height);
             if (handle == ScreenshotHandle.Invalid)
+            {
                 LumoraLogger.Warn("Photos: Steam rejected the screenshot");
+                done?.Invoke(false);
+            }
             else
-                Pending.Add(handle);
+                Pending[handle] = done;
         }
         catch (Exception ex)
         {
             LumoraLogger.Warn($"Photos: could not add Steam screenshot: {ex.Message}");
+            done?.Invoke(false);
         }
     }
 
@@ -86,12 +98,20 @@ public static class SteamPhotoLibrary
 
     private static void OnReady(ScreenshotReady_t result)
     {
-        if (!Pending.Remove(result.m_hLocal))
+        if (!Pending.Remove(result.m_hLocal, out var done))
             return;
-        if (result.m_eResult == EResult.k_EResultOK)
-            LumoraLogger.Log("Photos: added to Steam screenshots");
+        bool ok = result.m_eResult == EResult.k_EResultOK;
+        if (ok)
+            LumoraLogger.Debug("Photos: added to Steam screenshots");
         else
             LumoraLogger.Warn($"Photos: Steam screenshot save failed: {result.m_eResult}");
+        done?.Invoke(ok);
+    }
+
+    // held pictures go through the same queue as photos
+    private sealed class Library : IScreenshotLibrary
+    {
+        public void Add(byte[] image, ImageEncoding encoding, Action<bool>? done) => Queue(image, encoding, done);
     }
 }
 #endif

@@ -9,19 +9,12 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot.Rendering;
 
-// The renderer's shadow-caster culler intersects a camera's six frustum planes three at a time and
-// gives up on the frame (two engine errors per directional light, no camera named) when any triple is
-// near-parallel. Only three things get a camera there: a field of view within a hair of 180, a
-// viewport whose aspect has collapsed, or a global basis squashed towards singular by an ancestor.
-// This runs the culler's own test on every camera about to render, before the renderer does, names
-// the camera and its numbers once, and repairs what can be repaired from here: a clip pair or field
-// of view that is not a number passes the engine's own setters (NaN compares false against every
-// bound) and turns the whole projection to NaN. A squashed basis is reported together with the
-// ancestor that squashed it, since rewriting the camera's transform under a singular parent only
-// trades one bad frame for another. -xlinka
+// shadow-caster culler gives up on the frame when a frustum plane triple is near-parallel, fov near 180, collapsed
+// aspect or basis squashed by an ancestor
+// NaN clip or fov sails through the engines setters cos it compares false and turns the projection to NaN, fucking brilliant - xlinka
 public static class CameraSanity
 {
-    // The engine's CMP_EPSILON: what its three-plane intersection calls parallel.
+    // godot's CMP_EPSILON, what its three-plane intersection calls parallel
     private const float ParallelEpsilon = 1e-5f;
 
     private static readonly HashSet<string> _reported = new();
@@ -58,10 +51,10 @@ public static class CameraSanity
         }
     }
 
-    // A viewport's name is only read for a report: read every frame, it was a new string per viewport per frame.
+    // read the name only for a report, every frame it's a new string per viewport
     private static void CheckViewport(Viewport viewport, string? label)
     {
-        // A headset viewport's projection comes from the runtime, not from a Camera3D.
+        // headset viewport projection comes from the runtime, not a Camera3D
         if (viewport.UseXR)
             return;
         if (viewport is SubViewport sub && sub.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled)
@@ -117,9 +110,6 @@ public static class CameraSanity
                 $"CameraSanity: '{camera.Name}' rendering viewport '{label ?? viewport.Name}' would fail the renderer's frustum test: {problem}");
     }
 
-    // The culler's test in camera space. The planes come straight out of the projection the way the
-    // engine extracts them; a rigid camera transform cannot change whether two of them are parallel,
-    // and a non-rigid one is caught by the determinant check above.
     private static bool FrustumIntersects(Camera3D camera, Viewport viewport, out string why)
     {
         why = "";
@@ -151,8 +141,7 @@ public static class CameraSanity
         return length > 0f && float.IsFinite(length) ? v / length : Vector3.Zero;
     }
 
-    // Which ancestor collapsed the camera: the first node up the chain with a scale axis at or near
-    // zero, or a transform that is not a number.
+    // first ancestor up the chain with a scale axis at or near zero, or a non-number transform
     private static string DescribeAncestors(Node3D camera)
     {
         string trail = "";

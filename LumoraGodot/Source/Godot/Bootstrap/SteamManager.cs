@@ -1,9 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
-// Steam is a desktop-only transport. The Steamworks binding has no Android build, and a type that
-// merely MENTIONS a Steamworks type cannot be loaded there: the whole engine init failed on a Pico 4
-// with 'Could not load type of field SteamNetworkManager:_listenerMap', long before any runtime
-// 'is this Android' check could run. Compile the transport out on mobile entirely. -xlinka
+// compile out on mobile: no Steamworks on Android, a type merely mentioning a Steamworks type can't load
+// init fails with 'Could not load type of field SteamNetworkManager:_listenerMap' before any runtime check -xlinka
 #if GODOT_PC
 
 using System;
@@ -18,12 +16,6 @@ public static class SteamManager
 
     public static bool Initialized { get; private set; }
 
-    // Always true now; false would mean the caller has to quit (kept for a relaunch step, should one return).
-    //
-    // The app id goes in through the environment, the way the Steam client hands it to a game it launches,
-    // so a build started straight from its folder (the zips testers get) reaches Steam as well. A
-    // steam_appid.txt is only read from the working directory, which an export does not control, and the
-    // relaunch-through-Steam step that used to sit here closed every such build the moment it started. -xlinka
     public static bool Initialize()
     {
         try
