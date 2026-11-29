@@ -9,14 +9,6 @@ using Lumora.Core.Scripting;
 
 namespace Lumora.Core.Components.Scripting;
 
-// Where nodes write, drawn in the world: a line from the port that names the target to the target, an arrowhead
-// at its end and a bead on the target, one colour to a target so two nodes writing one thing read as one. A
-// field's line ends on its inspector row while a panel shows it, else on the field's object; a Write Value's
-// ends on its Stored Value's card.
-//
-// Local to whoever looks, and nothing is drawn or worked out while nothing is shown. What is shown is looked up
-// again twice a second or when the nodes asked about change; the lines are built again only when an end has
-// moved a millimetre. -xlinka
 [ComponentCategory("Hidden")]
 public sealed class ScriptWriteMarks : Component
 {
@@ -29,7 +21,7 @@ public sealed class ScriptWriteMarks : Component
     private const float Quantum = 0.001f;
 
     private readonly List<ScriptWriteTarget> _targets = new();
-    private readonly List<ScriptGraphSpace> _spaces = new();
+    private readonly List<NodeBoard> _spaces = new();
     private readonly List<ScriptGraphNode> _focus = new();
     private readonly Dictionary<IWorldElement, color> _colours = new();
     private readonly List<ScriptWireCurve> _curves = new();
@@ -45,12 +37,11 @@ public sealed class ScriptWriteMarks : Component
     private double _nextScan;
     private int _stamp;
 
-    // What is shown now, writer by writer.
     public IReadOnlyList<ScriptWriteTarget> Targets => _targets;
 
     public int LineCount => _shown ? _curves.Count : 0;
 
-    // The lines drawn last, three to a target: the line, then its arrowhead's two strokes.
+    // three per target, the line then the arrowheads two strokes
     public IReadOnlyList<ScriptWireCurve> Lines => _curves;
 
     public bool IsShown => _shown;
@@ -60,7 +51,7 @@ public sealed class ScriptWriteMarks : Component
     public static ScriptWriteMarks Make(World world)
         => world.RootSlot.AddLocalSlot("Script write marks").AttachComponent<ScriptWriteMarks>();
 
-    // Shows where every writer in every open script writes, or only the given nodes.
+    // draws write marks for every writer in every open script, or only the given nodes
     public void Show(bool all, IReadOnlyList<ScriptGraphNode> focus)
     {
         double now = World?.Time.TotalTime ?? 0.0;
@@ -118,10 +109,10 @@ public sealed class ScriptWriteMarks : Component
         _targets.Clear();
         if (_all)
         {
-            ScriptGraphSpace.GetAll(World, _spaces);
+            ScriptNodeGroups.AllBoards(World, _spaces);
             foreach (var space in _spaces)
             {
-                if (space.IsDestroyed || !space.IsShown || space.Kind.Value != GraphKind.Script)
+                if (space.IsDestroyed || !space.IsShown || space.Kind != GraphKind.Script)
                     continue;
                 foreach (var node in space.Nodes)
                     ScriptWriteTargets.Collect(node, _targets);
@@ -131,12 +122,10 @@ public sealed class ScriptWriteMarks : Component
         {
             foreach (var node in _focus)
             {
-                if (node is { IsDestroyed: false } && node.Space is { IsShown: true })
+                if (node is { IsDestroyed: false, IsShown: true })
                     ScriptWriteTargets.Collect(node, _targets);
             }
         }
-        // A target keeps its colour while it stays shown; new ones step round the wheel from the last. The rows
-        // showing a field are found here, and only their points looked up each frame.
         _rows.Clear();
         foreach (var target in _targets)
         {
@@ -151,7 +140,6 @@ public sealed class ScriptWriteMarks : Component
         }
     }
 
-    // Hues a golden turn apart, so the first few are as far apart as they can be and no two neighbours match.
     private static color Hue(int index)
     {
         float h = (index * 0.618034f + 0.08f) % 1f * 6f;
@@ -242,14 +230,14 @@ public sealed class ScriptWriteMarks : Component
             _beadSlot.ActiveSelf.Value = true;
     }
 
-    // The port on the writer's card that names the target, or the card's left edge by its header.
+    // the writer card's port naming the target, else the card's left edge by its header
     private static bool TryFrom(in ScriptWriteTarget target, out float3 point)
     {
         var node = target.Writer;
         point = default;
-        if (node.Space is not { IsShown: true } space)
+        if (!node.IsShown)
             return false;
-        if (space.View is { } view && view.TryPortPoint(node, target.PortKind, target.Port, out point))
+        if (node.Board?.View is { } view && view.TryPortPoint(node, target.PortKind, target.Port, out point))
             return true;
         point = node.Slot.LocalPointToGlobal(ScriptEditorStyle.CanvasToLocal(new float2(0f, -ScriptEditorStyle.HeaderHeight * 0.5f)));
         return true;
@@ -260,9 +248,9 @@ public sealed class ScriptWriteMarks : Component
         point = default;
         if (target is ScriptGraphNode stored)
         {
-            if (stored.Space is not { IsShown: true } space)
+            if (!stored.IsShown)
                 return false;
-            float width = (space.View?.CardOf(stored)?.Layout ?? ScriptCardLayout.For(stored, 0)).Width;
+            float width = (stored.Board?.View?.CardOf(stored)?.Layout ?? ScriptCardLayout.For(stored, 0)).Width;
             point = stored.Slot.LocalPointToGlobal(ScriptEditorStyle.CanvasToLocal(new float2(width * 0.5f, -ScriptEditorStyle.HeaderHeight * 0.5f)));
             return true;
         }

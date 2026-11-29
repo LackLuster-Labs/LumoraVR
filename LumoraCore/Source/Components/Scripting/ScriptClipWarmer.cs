@@ -5,12 +5,26 @@ using Lumora.Core.Assets;
 
 namespace Lumora.Core.Components.Scripting;
 
-// Keeps the clips a script is bound to loaded on every machine while the script may play them, so a
-// sound played once starts at its start rather than after a download. Put there by the authority and
-// never saved. -xlinka
+// added by the authority, never saved -xlinka
 [ComponentCategory("Hidden")]
 public sealed class ScriptClipWarmer : Component
 {
-    public readonly SyncRef<ScriptHost> Host = new();
     public readonly SyncAssetList<AudioClip> Clips = new();
+
+    // how many exist on this machine, a group with no clips skips looking for one when this is 0
+    private static int _live;
+
+    internal static int Live => System.Threading.Volatile.Read(ref _live);
+
+    public override void OnAwake()
+    {
+        base.OnAwake();
+        System.Threading.Interlocked.Increment(ref _live);
+    }
+
+    public override void OnDestroy()
+    {
+        System.Threading.Interlocked.Decrement(ref _live);
+        base.OnDestroy();
+    }
 }
