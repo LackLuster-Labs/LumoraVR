@@ -1,0 +1,47 @@
+about: skip ambient-occlusion taps beyond fadeout_to
+# keep blur edge data; indirect lighting still needs its taps because its alpha has no distance fade
+
+@@ file: servers/rendering/renderer_rd/shaders/effects/ssao.glsl
+@@ hunk: fade before the taps
+@@ in: void generate_SSAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, out float r_weight, const vec2 p_pos, int p_quality_level, bool p_adaptive_base) {
+@@ find
+	// Move center pixel slightly towards camera to avoid imprecision artifacts due to using of 16bit depth buffer.
+	pix_center_pos *= 0.99;
+@@ replace
+	// Move center pixel slightly towards camera to avoid imprecision artifacts due to using of 16bit depth buffer.
+	pix_center_pos *= 0.99;
+
+	// lumora: the distance fade the result gets at the end, worked out before the taps. past fadeout_to it is exactly 0
+	// and the occlusion comes out exactly 1 whatever the taps found, so those pixels skip them. edges still run -xlinka
+	float fade_out_distance = clamp(pix_center_pos.z * params.fade_out_mul + params.fade_out_add, 0.0, 1.0);
+	bool faded_out = !p_adaptive_base && fade_out_distance == 0.0;
+@@ end
+
+@@ hunk: no taps when faded out
+@@ in: void generate_SSAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, out float r_weight, const vec2 p_pos, int p_quality_level, bool p_adaptive_base) {
+@@ find
+	// standard, non-adaptive approach
+	if ((p_quality_level != 3) || p_adaptive_base) {
+@@ replace
+	// standard, non-adaptive approach
+	if (faded_out) {
+		// lumora: nothing to gather, see fade_out_distance -xlinka
+	} else if ((p_quality_level != 3) || p_adaptive_base) {
+@@ end
+
+@@ hunk: faded out result
+@@ in: void generate_SSAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, out float r_weight, const vec2 p_pos, int p_quality_level, bool p_adaptive_base) {
+@@ find
+	// calculate weighted average
+	float obscurance = obscurance_sum / weight_sum;
+
+	// calculate fadeout (1 close, gradient, 0 far)
+	float fade_out = clamp(pix_center_pos.z * params.fade_out_mul + params.fade_out_add, 0.0, 1.0);
+@@ replace
+	// calculate weighted average
+	// lumora: a faded out pixel gathered nothing and has no weight, the 0 fade below wipes its value either way -xlinka
+	float obscurance = faded_out ? 0.0 : obscurance_sum / weight_sum;
+
+	// calculate fadeout (1 close, gradient, 0 far)
+	float fade_out = fade_out_distance;
+@@ end

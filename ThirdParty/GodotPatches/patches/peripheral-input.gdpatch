@@ -1,0 +1,133 @@
+about: expose raw SDL joystick axes, buttons and hats
+# Input.get_joy_raw_state(device): instance_id, name, guid, type, axes, buttons, hats
+# indices and signs follow hardware; empty on disconnect, lost focus or unsupported backends
+# reuse open SDL devices without changing gamepad mappings
+
+@@ file: core/input/input.h
+@@ hunk: raw joystick feature
+@@ near: virtual int get_joy_num_touchpads() const { return 0; }
+@@ find
+		virtual int get_joy_num_touchpads() const { return 0; }
+@@ replace
+		virtual int get_joy_num_touchpads() const { return 0; }
+		virtual Dictionary get_joy_raw_state() const { return Dictionary(); }
+@@ end
+
+@@ hunk: raw joystick declaration
+@@ near: int get_joy_num_touchpads(int p_device) const;
+@@ find
+	int get_joy_num_touchpads(int p_device) const;
+@@ replace
+	int get_joy_num_touchpads(int p_device) const;
+	Dictionary get_joy_raw_state(int p_device) const;
+@@ end
+
+@@ file: core/input/input.cpp
+@@ hunk: raw joystick binding
+@@ near: ClassDB::bind_method(D_METHOD("get_joy_info", "device"), &Input::get_joy_info);
+@@ find
+	ClassDB::bind_method(D_METHOD("get_joy_info", "device"), &Input::get_joy_info);
+@@ replace
+	ClassDB::bind_method(D_METHOD("get_joy_info", "device"), &Input::get_joy_info);
+	ClassDB::bind_method(D_METHOD("get_joy_raw_state", "device"), &Input::get_joy_raw_state);
+@@ end
+
+@@ hunk: raw joystick access
+@@ near: int Input::get_joy_num_touchpads(int p_device) const {
+@@ find
+int Input::get_joy_num_touchpads(int p_device) const {
+	_THREAD_SAFE_METHOD_
+	const TouchpadInfo *touch = joy_touch.getptr(p_device);
+	if (touch == nullptr) {
+		return 0;
+	}
+	return touch->num_touchpads;
+}
+@@ replace
+int Input::get_joy_num_touchpads(int p_device) const {
+	_THREAD_SAFE_METHOD_
+	const TouchpadInfo *touch = joy_touch.getptr(p_device);
+	if (touch == nullptr) {
+		return 0;
+	}
+	return touch->num_touchpads;
+}
+
+Dictionary Input::get_joy_raw_state(int p_device) const {
+	_THREAD_SAFE_METHOD_
+	const Joypad *joypad = joy_names.getptr(p_device);
+	if (!joypad || !joypad->connected || !joypad->features || _should_ignore_joypad_events()) {
+		return Dictionary();
+	}
+	return joypad->features->get_joy_raw_state();
+}
+@@ end
+
+@@ file: drivers/sdl/joypad_sdl.h
+@@ hunk: SDL raw joystick declaration
+@@ near: virtual int get_joy_num_touchpads() const override;
+@@ find
+		virtual int get_joy_num_touchpads() const override;
+@@ replace
+		virtual int get_joy_num_touchpads() const override;
+		virtual Dictionary get_joy_raw_state() const override;
+@@ end
+
+@@ file: drivers/sdl/joypad_sdl.cpp
+@@ hunk: skip raw-only axes in the gamepad event path
+@@ in: void JoypadSDL::process_events() {
+@@ find
+				case SDL_EVENT_JOYSTICK_AXIS_MOTION:
+					SKIP_EVENT_FOR_GAMEPAD;
+@@ replace
+				case SDL_EVENT_JOYSTICK_AXIS_MOTION:
+					SKIP_EVENT_FOR_GAMEPAD;
+					if (sdl_event.jaxis.axis >= (int)JoyAxis::MAX) {
+						break; // Available through get_joy_raw_state, outside Godot's gamepad axis range.
+					}
+@@ end
+
+@@ hunk: SDL raw joystick snapshot
+@@ near: int JoypadSDL::Joypad::get_joy_num_touchpads() const {
+@@ find
+int JoypadSDL::Joypad::get_joy_num_touchpads() const {
+	return SDL_GetNumGamepadTouchpads(get_sdl_gamepad());
+}
+@@ replace
+int JoypadSDL::Joypad::get_joy_num_touchpads() const {
+	return SDL_GetNumGamepadTouchpads(get_sdl_gamepad());
+}
+
+Dictionary JoypadSDL::Joypad::get_joy_raw_state() const {
+	Dictionary state;
+	SDL_LockJoysticks();
+	SDL_Joystick *joystick = get_sdl_joystick();
+	if (joystick && SDL_JoystickConnected(joystick)) {
+		PackedFloat32Array axes;
+		PackedByteArray buttons;
+		PackedByteArray hats;
+		axes.resize(MAX(0, SDL_GetNumJoystickAxes(joystick)));
+		buttons.resize(MAX(0, SDL_GetNumJoystickButtons(joystick)));
+		hats.resize(MAX(0, SDL_GetNumJoystickHats(joystick)));
+		for (int axis = 0; axis < axes.size(); axis++) {
+			const int value = SDL_GetJoystickAxis(joystick, axis);
+			axes.set(axis, value / (value < 0 ? 32768.0f : 32767.0f));
+		}
+		for (int button = 0; button < buttons.size(); button++) {
+			buttons.set(button, SDL_GetJoystickButton(joystick, button) ? 1 : 0);
+		}
+		for (int hat = 0; hat < hats.size(); hat++) {
+			hats.set(hat, SDL_GetJoystickHat(joystick, hat));
+		}
+		state["instance_id"] = (int64_t)sdl_instance_idx;
+		state["name"] = String::utf8(SDL_GetJoystickName(joystick));
+		state["guid"] = guid;
+		state["type"] = (int)SDL_GetJoystickType(joystick);
+		state["axes"] = axes;
+		state["buttons"] = buttons;
+		state["hats"] = hats;
+	}
+	SDL_UnlockJoysticks();
+	return state;
+}
+@@ end

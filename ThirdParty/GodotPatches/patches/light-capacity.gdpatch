@@ -1,0 +1,112 @@
+about: grow visible light arrays before distance sorting
+# rendering/limits/cluster_builder/max_clustered_elements sets the initial capacity
+# requires light-cluster; the 16-bit cluster index limits each light type to 65535 per view
+
+@@ file: servers/rendering/renderer_rd/storage_rd/light_storage.h
+@@ hunk: growth declaration
+@@ in: class LightStorage : public RendererLightStorage {
+@@ find
+	uint32_t max_lights;
+	uint32_t omni_light_count = 0;
+@@ replace
+	uint32_t max_lights;
+	// lumora: the light arrays double past max_lights when a view holds more, up to the cluster's 16 bit index -xlinka
+	static constexpr uint32_t MAX_LIGHTS_BY_TYPE = 65535;
+	bool _grow_lights(uint32_t p_needed);
+	uint32_t omni_light_count = 0;
+@@ end
+
+@@ file: servers/rendering/renderer_rd/storage_rd/light_storage.cpp
+@@ hunk: growth
+@@ in: void LightStorage::set_max_lights(const uint32_t p_max_lights) {
+@@ find
+	max_directional_lights = RendererSceneRender::MAX_DIRECTIONAL_LIGHTS;
+	uint32_t directional_light_buffer_size = max_directional_lights * sizeof(DirectionalLightData);
+	directional_lights = memnew_arr(DirectionalLightData, max_directional_lights);
+	directional_light_buffer = RD::get_singleton()->uniform_buffer_create(directional_light_buffer_size);
+}
+@@ replace
+	max_directional_lights = RendererSceneRender::MAX_DIRECTIONAL_LIGHTS;
+	uint32_t directional_light_buffer_size = max_directional_lights * sizeof(DirectionalLightData);
+	directional_lights = memnew_arr(DirectionalLightData, max_directional_lights);
+	directional_light_buffer = RD::get_singleton()->uniform_buffer_create(directional_light_buffer_size);
+}
+
+bool LightStorage::_grow_lights(uint32_t p_needed) {
+	// lumora: stock dropped every omni, spot or area light past max_lights, in cull order. the sort arrays keep what this
+	// frame gathered so far, the data arrays and gpu buffers are filled after the sort so they start fresh. freeing a
+	// buffer frees the uniform sets made with it and the renderer makes its base set again from the getters -xlinka
+	if (p_needed > MAX_LIGHTS_BY_TYPE) {
+		WARN_PRINT_ONCE(vformat("More than %d lights of one type in view, the rest are not drawn.", MAX_LIGHTS_BY_TYPE));
+		return false;
+	}
+
+	uint32_t new_max = MIN(Math::next_power_of_2(p_needed), MAX_LIGHTS_BY_TYPE);
+
+	LightInstanceDepthSort **sorts[3] = { &omni_light_sort, &spot_light_sort, &area_light_sort };
+	const uint32_t counts[3] = { omni_light_count, spot_light_count, area_light_count };
+	for (int i = 0; i < 3; i++) {
+		LightInstanceDepthSort *grown = memnew_arr(LightInstanceDepthSort, new_max);
+		for (uint32_t j = 0; j < counts[i]; j++) {
+			grown[j] = (*sorts[i])[j];
+		}
+		memdelete_arr(*sorts[i]);
+		*sorts[i] = grown;
+	}
+
+	memdelete_arr(omni_lights);
+	memdelete_arr(spot_lights);
+	memdelete_arr(area_lights);
+	omni_lights = memnew_arr(LightData, new_max);
+	spot_lights = memnew_arr(LightData, new_max);
+	area_lights = memnew_arr(LightData, new_max);
+
+	RD::get_singleton()->free_rid(omni_light_buffer);
+	RD::get_singleton()->free_rid(spot_light_buffer);
+	RD::get_singleton()->free_rid(area_light_buffer);
+	uint32_t light_buffer_size = new_max * sizeof(LightData);
+	omni_light_buffer = RD::get_singleton()->storage_buffer_create(light_buffer_size);
+	spot_light_buffer = RD::get_singleton()->storage_buffer_create(light_buffer_size);
+	area_light_buffer = RD::get_singleton()->storage_buffer_create(light_buffer_size);
+
+	max_lights = new_max;
+	RendererSceneRenderRD::get_singleton()->base_uniforms_changed();
+	return true;
+}
+@@ end
+
+@@ hunk: omni grow
+@@ in: void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows) {
+@@ find
+				if (omni_light_count >= max_lights) {
+					continue;
+				}
+@@ replace
+				if (omni_light_count >= max_lights && !_grow_lights(omni_light_count + 1)) {
+					continue;
+				}
+@@ end
+
+@@ hunk: spot grow
+@@ in: void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows) {
+@@ find
+				if (spot_light_count >= max_lights) {
+					continue;
+				}
+@@ replace
+				if (spot_light_count >= max_lights && !_grow_lights(spot_light_count + 1)) {
+					continue;
+				}
+@@ end
+
+@@ hunk: area grow
+@@ in: void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows) {
+@@ find
+				if (area_light_count >= max_lights) {
+					continue;
+				}
+@@ replace
+				if (area_light_count >= max_lights && !_grow_lights(area_light_count + 1)) {
+					continue;
+				}
+@@ end

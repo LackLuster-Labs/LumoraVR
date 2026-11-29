@@ -1,0 +1,48 @@
+about: resize reflection probe atlases per scene
+# RenderingServer.scenario_set_reflection_atlas_size(scenario, reflection_size, reflection_count)
+# size must be positive and count 1..256; resizing redraws all probes on the next capture
+
+@@ file: servers/rendering/rendering_server.h | servers/rendering_server.h
+@@ hunk: server declaration
+@@ near: virtual void scenario_set_compositor(RID p_scenario, RID p_compositor) = 0;
+@@ find
+	virtual void scenario_set_compositor(RID p_scenario, RID p_compositor) = 0;
+@@ replace
+	virtual void scenario_set_compositor(RID p_scenario, RID p_compositor) = 0;
+	// lumora: lets the game fit a scene's reflection probe atlas to the probes it shows -xlinka
+	virtual void scenario_set_reflection_atlas_size(RID p_scenario, int p_reflection_size, int p_reflection_count) = 0;
+@@ end
+
+@@ file: servers/rendering/rendering_server_default.h
+@@ hunk: server call
+@@ near: FUNC2(scenario_set_compositor, RID, RID)
+@@ find
+	FUNC2(scenario_set_compositor, RID, RID)
+@@ replace
+	FUNC2(scenario_set_compositor, RID, RID)
+	FUNC3(scenario_set_reflection_atlas_size, RID, int, int)
+@@ end
+
+@@ file: servers/rendering/rendering_server.cpp | servers/rendering_server.cpp
+@@ hunk: server binding
+@@ near: ClassDB::bind_method(D_METHOD("scenario_set_compositor", "scenario", "compositor"), &RenderingServer::scenario_set_compositor);
+@@ find
+	ClassDB::bind_method(D_METHOD("scenario_set_compositor", "scenario", "compositor"), &RenderingServer::scenario_set_compositor);
+@@ replace
+	ClassDB::bind_method(D_METHOD("scenario_set_compositor", "scenario", "compositor"), &RenderingServer::scenario_set_compositor);
+	ClassDB::bind_method(D_METHOD("scenario_set_reflection_atlas_size", "scenario", "reflection_size", "reflection_count"), &RenderingServer::scenario_set_reflection_atlas_size);
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.cpp
+@@ hunk: refuse sizes out of range
+@@ in: void RendererSceneCull::scenario_set_reflection_atlas_size(RID p_scenario, int p_reflection_size, int p_reflection_count) {
+@@ find
+	ERR_FAIL_NULL(scenario);
+	RSG::light_storage->reflection_atlas_set_size(scenario->reflection_atlas, p_reflection_size, p_reflection_count);
+@@ replace
+	ERR_FAIL_NULL(scenario);
+	// lumora: scripts can call this so input out of range is an error and changes nothing -xlinka
+	ERR_FAIL_COND_MSG(p_reflection_size <= 0, vformat("Reflection atlas size must be above 0, got %d.", p_reflection_size));
+	ERR_FAIL_COND_MSG(p_reflection_count < 1 || p_reflection_count > 256, vformat("Reflection atlas count must be between 1 and 256, got %d.", p_reflection_count));
+	RSG::light_storage->reflection_atlas_set_size(scenario->reflection_atlas, p_reflection_size, p_reflection_count);
+@@ end

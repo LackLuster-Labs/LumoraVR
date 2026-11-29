@@ -1,0 +1,31 @@
+about: compile scene multiview variants when the first stereo frame starts
+# rendering/rendering_device/shaders/multiview_on_demand: bool, default false
+# effects retain multiview variants for desktop-to-VR switching
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
+@@ hunk: skip at start
+@@ in: void SceneShaderForwardClustered::init(const String p_defines) {
+@@ find
+		if (RendererCompositorRD::get_singleton()->is_xr_enabled()) {
+			shader.enable_group(SHADER_GROUP_MULTIVIEW);
+		}
+@@ replace
+		// rendering/rendering_device/shaders/multiview_on_demand: no multiview variants until a frame has two views
+		// (see RenderForwardClustered::_render_scene); they are most of a flat session's unused shader memory.
+		if (RendererCompositorRD::get_singleton()->is_xr_enabled() && !bool(GLOBAL_DEF("rendering/rendering_device/shaders/multiview_on_demand", false))) {
+			shader.enable_group(SHADER_GROUP_MULTIVIEW);
+		}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ hunk: build on first two-view frame
+@@ in: void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) {
+@@ find
+	bool is_multiview = rb->get_view_count() > 1;
+@@ replace
+	bool is_multiview = rb->get_view_count() > 1;
+	if (is_multiview && !scene_shader.is_multiview_shader_group_enabled()) {
+		// multiview_on_demand: the first frame with two views builds every scene shader's multiview variants
+		scene_shader.enable_multiview_shader_group();
+	}
+@@ end

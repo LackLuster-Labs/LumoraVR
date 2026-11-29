@@ -1,0 +1,212 @@
+about: defer expensive ubershaders in the window and VR
+# rendering/rendering_device/shaders/skip_ubershader_above_kb: int, 0 disables
+# captures keep their ubershaders; window and VR surfaces need a stand-in until ready
+# RenderingServer.instance_geometry_get_pipelines_ready(instance) reports whether a color draw
+# used every required pipeline since the last surface or material change
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h
+@@ hunk: shader flag
+@@ in: struct ShaderData : public RendererRD::MaterialStorage::ShaderData {
+@@ find
+		bool uses_point_size = false;
+@@ replace
+		bool uses_point_size = false;
+		bool skip_ubershader = false;
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
+@@ hunk: heavy by size
+@@ in: void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
+@@ find
+	code = p_code;
+	ubo_size = 0;
+@@ replace
+	code = p_code;
+	// Past rendering/rendering_device/shaders/skip_ubershader_above_kb of code a shader gets no ubershader: its
+	// ubershader pipelines are what stall a first draw for seconds, and its own pipelines are what it draws with.
+	const int skip_ubershader_above_kb = GLOBAL_DEF("rendering/rendering_device/shaders/skip_ubershader_above_kb", 0);
+	skip_ubershader = skip_ubershader_above_kb > 0 && p_code.length() > skip_ubershader_above_kb * 1024;
+	ubo_size = 0;
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
+@@ hunk: instance pipeline frames
+@@ in: class GeometryInstanceForwardClustered : public RenderGeometryInstanceBase {
+@@ find
+		uint32_t gi_offset_cache = 0;
+@@ replace
+		uint32_t gi_offset_cache = 0;
+		// The last frame a surface had to wait for its pipeline, the last frame one drew.
+		uint64_t pipelines_wait_frame = 0;
+		uint64_t pipelines_draw_frame = 0;
+		virtual bool get_pipelines_ready() const override { return pipelines_draw_frame > pipelines_wait_frame; }
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ hunk: draw without ubershader
+@@ in: void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element) {
+@@ find
+		const uint32_t ubershader_iterations = 2;
+@@ replace
+		const uint32_t ubershader_iterations = (shader->skip_ubershader && RendererSceneRender::skip_ubershader_in_view) ? 1 : 2;
+@@ end
+
+@@ hunk: note pipeline waits
+@@ in: void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element) {
+@@ find
+		if (pipeline_valid) {
+			if (!emulate_point_size) {
+@@ replace
+		// counted only in the views the game holds stand-ins for (other views fall back to the ubershader), and a draw
+		// counts only in a color pass: a body so far seen only through its shadow has not been drawn
+		if (RendererSceneRender::skip_ubershader_in_view) {
+			if (!pipeline_valid) {
+				surf->owner->pipelines_wait_frame = RSG::rasterizer->get_frame_number();
+			} else if (p_pass_mode == PASS_MODE_COLOR) {
+				surf->owner->pipelines_draw_frame = RSG::rasterizer->get_frame_number();
+			}
+		}
+
+		if (pipeline_valid) {
+			if (!emulate_point_size) {
+@@ end
+
+@@ hunk: readiness earned after a change
+@@ in: void RenderForwardClustered::GeometryInstanceForwardClustered::_mark_dirty() {
+@@ find
+	surface_caches = nullptr;
+@@ replace
+	surface_caches = nullptr;
+	// new surfaces or materials: not ready until a draw after this one has every pipeline
+	pipelines_wait_frame = 0;
+	pipelines_draw_frame = 0;
+@@ end
+
+@@ hunk: no ubershader precompile
+@@ in: void RenderForwardClustered::_mesh_compile_pipeline_for_surface(SceneShaderForwardClustered::ShaderData *p_shader, void *p_mesh_surface, bool p_ubershader, bool p_instanced_surface, {{RSNS}} p_source, SceneShaderForwardClustered::ShaderData::PipelineKey &r_pipeline_key, Vector<ShaderPipelinePair> *r_pipeline_pairs) {
+@@ subst: RSNS = RSE::PipelineSource | RS::PipelineSource
+@@ find
+	uint64_t input_mask = p_shader->get_vertex_input_mask(r_pipeline_key.version, r_pipeline_key.color_pass_flags, p_ubershader);
+@@ replace
+	if (p_ubershader && p_shader->skip_ubershader) {
+		return;
+	}
+	uint64_t input_mask = p_shader->get_vertex_input_mask(r_pipeline_key.version, r_pipeline_key.color_pass_flags, p_ubershader);
+@@ end
+
+@@ file: servers/rendering/renderer_scene_render.h
+@@ hunk: views that skip
+@@ in: class RendererSceneRender {
+@@ find
+	enum {
+		MAX_DIRECTIONAL_LIGHTS = 8,
+@@ replace
+	// Set while a view the game holds stand-ins for is drawn (the window, the eyes): only there do heavy shaders go
+	// without their ubershader. Every other view (pictures, mirrors, cameras, previews) draws them as stock does.
+	static inline bool skip_ubershader_in_view = false;
+
+	enum {
+		MAX_DIRECTIONAL_LIGHTS = 8,
+@@ end
+
+@@ file: servers/rendering/renderer_viewport.cpp
+@@ hunk: which views skip
+@@ in: void RendererViewport::_draw_3d(Viewport *p_viewport) {
+@@ subst: DSE = DisplayServerEnums | DisplayServer
+@@ find
+	float screen_mesh_lod_threshold = p_viewport->mesh_lod_threshold / float(p_viewport->size.width);
+@@ replace
+	float screen_mesh_lod_threshold = p_viewport->mesh_lod_threshold / float(p_viewport->size.width);
+	RendererSceneRender::skip_ubershader_in_view = p_viewport->use_xr || p_viewport->viewport_to_screen != {{DSE}}::INVALID_WINDOW_ID;
+@@ end
+
+@@ hunk: views skip only while drawn
+@@ in: void RendererViewport::_draw_3d(Viewport *p_viewport) {
+@@ find
+	RENDER_TIMESTAMP("< Render 3D Scene");
+@@ replace
+	RendererSceneRender::skip_ubershader_in_view = false;
+	RENDER_TIMESTAMP("< Render 3D Scene");
+@@ end
+
+@@ file: servers/rendering/renderer_geometry_instance.h
+@@ hunk: base readiness
+@@ in: class RenderGeometryInstance {
+@@ find
+	virtual void set_material_overlay(RID p_overlay) = 0;
+@@ replace
+	virtual void set_material_overlay(RID p_overlay) = 0;
+	virtual bool get_pipelines_ready() const { return true; }
+@@ end
+
+@@ file: servers/rendering/rendering_method.h
+@@ hunk: method readiness
+@@ near: virtual Variant instance_geometry_get_shader_parameter(RID p_instance, const StringName &p_parameter) const = 0;
+@@ find
+	virtual Variant instance_geometry_get_shader_parameter(RID p_instance, const StringName &p_parameter) const = 0;
+@@ replace
+	virtual Variant instance_geometry_get_shader_parameter(RID p_instance, const StringName &p_parameter) const = 0;
+	virtual bool instance_geometry_get_pipelines_ready(RID p_instance) const { return true; }
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.h
+@@ hunk: cull declaration
+@@ near: virtual Variant instance_geometry_get_shader_parameter(RID p_instance, const StringName &p_parameter) const;
+@@ find
+	virtual Variant instance_geometry_get_shader_parameter(RID p_instance, const StringName &p_parameter) const;
+@@ replace
+	virtual Variant instance_geometry_get_shader_parameter(RID p_instance, const StringName &p_parameter) const;
+	virtual bool instance_geometry_get_pipelines_ready(RID p_instance) const;
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.cpp
+@@ hunk: cull readiness
+@@ in: Variant RendererSceneCull::instance_geometry_get_shader_parameter(RID p_instance, const StringName &p_parameter) const {
+@@ subst: NS = RSE::INSTANCE_GEOMETRY_MASK | RS::INSTANCE_GEOMETRY_MASK
+@@ find
+	return instance->instance_uniforms.get(p_parameter);
+}
+@@ replace
+	return instance->instance_uniforms.get(p_parameter);
+}
+
+bool RendererSceneCull::instance_geometry_get_pipelines_ready(RID p_instance) const {
+	const Instance *instance = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL_V(instance, false);
+	if (instance->base_data == nullptr || !((1 << instance->base_type) & {{NS}})) {
+		return true;
+	}
+	const InstanceGeometryData *geom = static_cast<const InstanceGeometryData *>(instance->base_data);
+	return geom->geometry_instance == nullptr || geom->geometry_instance->get_pipelines_ready();
+}
+@@ end
+
+@@ file: servers/rendering/rendering_server.h | servers/rendering_server.h
+@@ hunk: server declaration
+@@ near: virtual Variant instance_geometry_get_shader_parameter(RID p_instance, const StringName &) const = 0;
+@@ find
+	virtual Variant instance_geometry_get_shader_parameter(RID p_instance, const StringName &) const = 0;
+@@ replace
+	virtual Variant instance_geometry_get_shader_parameter(RID p_instance, const StringName &) const = 0;
+	virtual bool instance_geometry_get_pipelines_ready(RID p_instance) const { return true; }
+@@ end
+
+@@ file: servers/rendering/rendering_server_default.h
+@@ hunk: server call
+@@ near: FUNC2RC(Variant, instance_geometry_get_shader_parameter, RID, const StringName &)
+@@ find
+	FUNC2RC(Variant, instance_geometry_get_shader_parameter, RID, const StringName &)
+@@ replace
+	FUNC2RC(Variant, instance_geometry_get_shader_parameter, RID, const StringName &)
+	FUNC1RC(bool, instance_geometry_get_pipelines_ready, RID)
+@@ end
+
+@@ file: servers/rendering/rendering_server.cpp | servers/rendering_server.cpp
+@@ hunk: server binding
+@@ near: ClassDB::bind_method(D_METHOD("instance_geometry_get_shader_parameter", "instance", "parameter"), &RenderingServer::instance_geometry_get_shader_parameter);
+@@ find
+	ClassDB::bind_method(D_METHOD("instance_geometry_get_shader_parameter", "instance", "parameter"), &RenderingServer::instance_geometry_get_shader_parameter);
+@@ replace
+	ClassDB::bind_method(D_METHOD("instance_geometry_get_shader_parameter", "instance", "parameter"), &RenderingServer::instance_geometry_get_shader_parameter);
+	ClassDB::bind_method(D_METHOD("instance_geometry_get_pipelines_ready", "instance"), &RenderingServer::instance_geometry_get_pipelines_ready);
+@@ end

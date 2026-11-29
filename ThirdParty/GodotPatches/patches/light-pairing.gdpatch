@@ -1,0 +1,55 @@
+about: skip unused light-to-mesh pairs in Forward+
+# keep pairs for shadows, projectors, nonzero soft size and per-object renderers
+# enabling shadows must rebuild the pairs
+
+@@ file: servers/rendering/renderer_scene_cull.h
+@@ hunk: light pairs flag
+@@ in: struct InstanceLightData : public InstanceBaseData {
+@@ find
+		bool uses_projector = false;
+		bool uses_softshadow = false;
+@@ replace
+		bool uses_projector = false;
+		bool uses_softshadow = false;
+		// lumora: false when nothing reads this light's geometry list, set in _update_instance -xlinka
+		bool pairs_geometry = true;
+@@ end
+
+@@ hunk: geometry skips unpaired lights
+@@ in: struct PairInstances {
+@@ find
+		_FORCE_INLINE_ bool operator()(void *p_data) {
+			Instance *p_instance = (Instance *)p_data;
+
+@@ replace
+		_FORCE_INLINE_ bool operator()(void *p_data) {
+			Instance *p_instance = (Instance *)p_data;
+
+			// lumora: a mesh meeting a light that keeps no geometry list leaves it out, the light's own pass leaves the
+			// mesh out too so both sides stay matched -xlinka
+			if (p_instance->base_type == RSE::INSTANCE_LIGHT && ((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && !static_cast<InstanceLightData *>(p_instance->base_data)->pairs_geometry) {
+				return false;
+			}
+
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.cpp
+@@ hunk: light pairs only when read
+@@ in: void RendererSceneCull::_update_instance(Instance *p_instance) const {
+@@ find
+	} else if (p_instance->base_type == RSE::INSTANCE_LIGHT) {
+		pair.pair_mask |= RSE::INSTANCE_GEOMETRY_MASK;
+		pair.bvh = &p_instance->scenario->indexers[Scenario::INDEXER_GEOMETRY];
+@@ replace
+	} else if (p_instance->base_type == RSE::INSTANCE_LIGHT) {
+		// lumora: forward+ shades lights from the cluster, a light's geometry list only serves its shadow (casters that
+		// move dirty it), its projector and soft shadow counts and the per object renderers. a light with none of those
+		// skips the geometry query, so moving it no longer re-pairs every mesh in its range. pairs it had go in the
+		// unpair below when this turns false, a shadow switched on comes back through here and pairs again -xlinka
+		InstanceLightData *light_data = static_cast<InstanceLightData *>(p_instance->base_data);
+		light_data->pairs_geometry = (geometry_instance_pair_mask & (1 << RSE::INSTANCE_LIGHT)) || light_data->uses_projector || light_data->uses_softshadow || RSG::light_storage->light_has_shadow(p_instance->base);
+		if (light_data->pairs_geometry) {
+			pair.pair_mask |= RSE::INSTANCE_GEOMETRY_MASK;
+			pair.bvh = &p_instance->scenario->indexers[Scenario::INDEXER_GEOMETRY];
+		}
+@@ end

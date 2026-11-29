@@ -1,0 +1,56 @@
+about: expose completed renderer pass timings at runtime
+# RenderingServer.set_frame_profiling_enabled(enable) controls timestamp collection
+# get_frame_profile_areas() returns [[name, gpu_msec, cpu_msec], ...] without waiting on the GPU
+# get_frame_profile_frame() identifies the completed frame, which can lag the current frame
+
+@@ file: servers/rendering/rendering_server.h | servers/rendering_server.h
+@@ hunk: profile for scripts
+@@ near: virtual void set_frame_profiling_enabled(bool p_enable) = 0;
+@@ find
+	virtual uint64_t get_frame_profile_frame() = 0;
+@@ replace
+	virtual uint64_t get_frame_profile_frame() = 0;
+	// lumora: the frame profile for scripts, one [name, gpu_msec, cpu_msec] per timestamp -xlinka
+	Array get_frame_profile_areas();
+@@ end
+
+@@ file: servers/rendering/rendering_server.cpp | servers/rendering_server.cpp
+@@ hunk: profile areas
+@@ near: Object::get_argument_options(p_function, p_idx, r_options);
+@@ find
+	Object::get_argument_options(p_function, p_idx, r_options);
+}
+#endif
+
+void RenderingServer::_bind_methods() {
+@@ replace
+	Object::get_argument_options(p_function, p_idx, r_options);
+}
+#endif
+
+Array RenderingServer::get_frame_profile_areas() {
+	Array result;
+	Vector<RenderingServerTypes::FrameProfileArea> areas = get_frame_profile();
+	for (const RenderingServerTypes::FrameProfileArea &area : areas) {
+		Array entry;
+		entry.push_back(area.name);
+		entry.push_back(area.gpu_msec);
+		entry.push_back(area.cpu_msec);
+		result.push_back(entry);
+	}
+	return result;
+}
+
+void RenderingServer::_bind_methods() {
+@@ end
+
+@@ hunk: profile binding
+@@ near: ClassDB::bind_method(D_METHOD("get_video_adapter_api_version"), &RenderingServer::get_video_adapter_api_version);
+@@ find
+	ClassDB::bind_method(D_METHOD("get_video_adapter_api_version"), &RenderingServer::get_video_adapter_api_version);
+@@ replace
+	ClassDB::bind_method(D_METHOD("get_video_adapter_api_version"), &RenderingServer::get_video_adapter_api_version);
+	ClassDB::bind_method(D_METHOD("set_frame_profiling_enabled", "enable"), &RenderingServer::set_frame_profiling_enabled);
+	ClassDB::bind_method(D_METHOD("get_frame_profile_areas"), &RenderingServer::get_frame_profile_areas);
+	ClassDB::bind_method(D_METHOD("get_frame_profile_frame"), &RenderingServer::get_frame_profile_frame);
+@@ end

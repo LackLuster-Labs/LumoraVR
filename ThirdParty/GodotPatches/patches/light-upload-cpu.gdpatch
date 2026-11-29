@@ -1,0 +1,96 @@
+about: cache light color conversion and avoid repeated exposure and shadow-atlas reads
+
+@@ file: servers/rendering/renderer_rd/storage_rd/light_storage.h
+@@ hunk: linear colour
+@@ in: struct Light {
+@@ find
+		Color color = Color(1, 1, 1, 1);
+@@ replace
+		Color color = Color(1, 1, 1, 1);
+		// lumora: color.srgb_to_linear(), kept by light_set_color so the upload does not redo it every frame -xlinka
+		Color linear_color = Color(1, 1, 1, 1).srgb_to_linear();
+@@ end
+
+@@ file: servers/rendering/renderer_rd/storage_rd/light_storage.cpp
+@@ hunk: keep linear colour
+@@ in: void LightStorage::light_set_color(RID p_light, const Color &p_color) {
+@@ find
+	light->color = p_color;
+@@ replace
+	light->color = p_color;
+	light->linear_color = p_color.srgb_to_linear();
+@@ end
+
+@@ hunk: frame number once
+@@ in: void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows) {
+@@ find
+	r_directional_light_soft_shadows = false;
+
+	for (int i = 0; i < (int)p_lights.size(); i++) {
+@@ replace
+	r_directional_light_soft_shadows = false;
+
+	// lumora: the same for every light this frame, asked once here instead of once a light -xlinka
+	const uint64_t frame_number = RSG::rasterizer->get_frame_number();
+	const bool use_exposure_normalization = p_render_data->camera_attributes.is_valid();
+	const float exposure_normalization = use_exposure_normalization ? RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes) : 1.0f;
+
+	for (int i = 0; i < (int)p_lights.size(); i++) {
+@@ end
+
+@@ hunk: directional linear colour
+@@ in: void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows) {
+@@ find
+				Color linear_col = light->color.srgb_to_linear();
+				light_data.color[0] = linear_col.r;
+@@ replace
+				Color linear_col = light->linear_color;
+				light_data.color[0] = linear_col.r;
+@@ end
+
+@@ hunk: pass stamp
+@@ in: void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows) {
+@@ find
+		light_instance->last_pass = RSG::rasterizer->get_frame_number();
+@@ replace
+		light_instance->last_pass = frame_number;
+@@ end
+
+@@ hunk: positional linear colour
+@@ in: void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows) {
+@@ find
+		float sign = light->negative ? -1 : 1;
+		Color linear_col = light->color.srgb_to_linear();
+@@ replace
+		float sign = light->negative ? -1 : 1;
+		Color linear_col = light->linear_color;
+@@ end
+
+@@ hunk: positional exposure once
+@@ in: void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows) {
+@@ find
+		if (p_render_data->camera_attributes.is_valid()) {
+			energy *= RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
+		}
+@@ replace
+		if (use_exposure_normalization) {
+			energy *= exposure_normalization;
+		}
+@@ end
+
+@@ hunk: shadow flag first
+@@ in: void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows) {
+@@ find
+		const bool needs_shadow =
+				p_using_shadows &&
+				owns_shadow_atlas(p_shadow_atlas) &&
+				shadow_atlas_owns_light_instance(p_shadow_atlas, light_instance->self) &&
+				light->shadow;
+@@ replace
+		// lumora: the light's own flag first, most lights have no shadow and now skip both atlas lookups -xlinka
+		const bool needs_shadow =
+				light->shadow &&
+				p_using_shadows &&
+				owns_shadow_atlas(p_shadow_atlas) &&
+				shadow_atlas_owns_light_instance(p_shadow_atlas, light_instance->self);
+@@ end
