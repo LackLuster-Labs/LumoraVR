@@ -6,24 +6,16 @@ using Godot;
 using Lumora.Core;
 using Lumora.Core.Assets;
 using Lumora.Core.Media;
+using Lumora.Godot.Helpers;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Godot.Hooks.Video;
 
-// A video is a texture. Everything downstream binds it through IGodotTexture exactly like a PNG,
-// and the only thing that makes it different is that the pixels arrive from a decoder instead of a
-// file. The hook owns the texture, picks the decoder, and is the ONE place on the main thread where
-// a decoded frame becomes a GPU upload.
-//
-// Threading: the core may call Load/UpdateState/SetVolume from the world thread, so everything that
-// touches Godot is deferred onto the main thread and the per-frame work happens in a process node's
-// _Process. Decoder threads never get near a Godot object; they publish through the backend's Tick,
-// which only ever runs here. -xlinka
+// the core can call Load/UpdateState/SetVolume from the world thread so anything touching godot defers to main
+// decoder threads never touch a godot object, publish through the backends Tick which only runs here -xlinka
 [ImplementableHook(typeof(VideoTexture))]
 public sealed partial class VideoTextureHook : AssetHook, IVideoTextureAssetHook, IGodotTexture, IVideoFrameTarget
 {
-    // A stream that has produced nothing at all by now is not buffering, it is broken, and a player
-    // staring at a blank panel deserves to be told which.
     private const double FirstFrameTimeoutSeconds = 20.0;
 
     private readonly object _requestSync = new();
@@ -31,14 +23,8 @@ public sealed partial class VideoTextureHook : AssetHook, IVideoTextureAssetHook
     private ImageTexture? _imageTexture;
     private Image? _image;
 
-    // A FRAME NOBODY CAN SEE STAYS ON THE DECODER.
-    //
-    // Every decoded frame went up to the video card, a 1080p frame at a time. A world with a screen in one room
-    // paid for it everywhere else in the building. A frame goes up only while a renderer showing the video is in
-    // front of the viewer, and a screen that is a small part of the view gets fewer of them: every decoded frame
-    // from FullRateShare up, then fewer in proportion to its size down to MinFramesPerSecond. The sound plays on
-    // regardless, and the next frame goes up the moment the screen is seen. The first frame always goes, so the
-    // texture is valid from the start. -xlinka
+    // UNSEEN FRAMES STAY ON THE DECODER
+    // first frame always goes up so the texture is valid from the start. sound plays regardless -xlinka
     private readonly TextureViewers _viewers = new();
     private const float FullRateShare = 0.5f;
     private const double FullRateFramesPerSecond = 60.0;
@@ -61,10 +47,9 @@ public sealed partial class VideoTextureHook : AssetHook, IVideoTextureAssetHook
     private float _wantSpeed = 1f;
     private float _volume = 1f;
     private int? _audioTrack;
+    private int? _subtitleTrack;
     private IVideoAudioSink? _sink;
 
-    // Kept so a material hook can ask how this video wants to be sampled. The ImageTexture itself
-    // has no wrap or filter state; sampling is decided by the material that binds it. -xlinka
     public VideoFilterMode Filter { get; private set; } = VideoFilterMode.Bilinear;
     public int AnisotropicLevel { get; private set; }
     public TextureWrapMode WrapU { get; private set; } = TextureWrapMode.Clamp;
@@ -81,17 +66,18 @@ public sealed partial class VideoTextureHook : AssetHook, IVideoTextureAssetHook
     public VideoStats Stats => _backend?.Stats ?? default;
 
     public event Action<VideoReadyInfo>? Ready;
+    public event Action<VideoTrackState>? TracksChanged;
     public event Action? TextureChanged;
     public event Action<string>? Failed;
 
-    private sealed record LoadRequest(string Source, string? AudioSource, string? ForceEngine, string? Mime, int? AudioTrackIndex, bool IsStream, bool IsLive, int MaxWidth, int MaxHeight);
+    private sealed record LoadRequest(string Source, string? AudioSource, string? ForceEngine, string? Mime, int? AudioTrackIndex, bool IsStream, bool IsLive, int MaxWidth, int MaxHeight, VideoSourceHints Hints);
 
-    public void Load(string source, string? audioSource, string? forceEngine, string? mime, int? audioTrackIndex, bool isStream, bool isLive, int maxWidth, int maxHeight)
+    public void Load(string source, string? audioSource, string? forceEngine, string? mime, int? audioTrackIndex, bool isStream, bool isLive, int maxWidth, int maxHeight, VideoSourceHints? hints)
     {
         lock (_requestSync)
         {
             _unloaded = false;
-            _pendingRequest = new LoadRequest(source ?? string.Empty, audioSource, forceEngine, mime, audioTrackIndex, isStream, isLive, maxWidth, maxHeight);
+            _pendingRequest = new LoadRequest(source ?? string.Empty, audioSource, forceEngine, mime, audioTrackIndex, isStream, isLive, maxWidth, maxHeight, hints ?? VideoSourceHints.None);
         }
         _audioTrack = audioTrackIndex;
         Callable.From(StartPendingLoad).CallDeferred();
@@ -118,6 +104,12 @@ public sealed partial class VideoTextureHook : AssetHook, IVideoTextureAssetHook
         _backend?.SetAudioTrack(index);
     }
 
+    public void SetSubtitleTrack(int? index)
+    {
+        _subtitleTrack = index;
+        _backend?.SetSubtitleTrack(index);
+    }
+
     public void SetAudioSink(IVideoAudioSink? sink)
     {
         _sink = sink;
@@ -132,16 +124,15 @@ public sealed partial class VideoTextureHook : AssetHook, IVideoTextureAssetHook
         WrapV = wrapV;
     }
 
-    // ITextureAssetHook: a provider may push a poster or a placeholder into the same texture the
-    // decoder writes to, which is how a video panel can show something before the first frame lands.
+    // ITextureAssetHook, a provider can push a poster or placeholder into the decoders texture so a panel shows
+    // something before the first frame
     public void UploadData(byte[] pixels, int width, int height, bool hasMipmaps)
     {
         if (pixels == null || pixels.Length == 0) return;
         Callable.From(() => BuildFromUpload(pixels, width, height)).CallDeferred();
     }
 
-    // Nothing to wait on: the first frame of a video is asynchronous by nature and the asset is
-    // usable (as an empty texture) the moment it exists.
+    // nothing to wait on, the asset is usable as an empty texture from creation
     public System.Threading.Tasks.Task WaitForUploadAsync() => System.Threading.Tasks.Task.CompletedTask;
 
     public void SetWrapMode(TextureWrapMode wrapU, TextureWrapMode wrapV)
@@ -198,8 +189,8 @@ public sealed partial class VideoTextureHook : AssetHook, IVideoTextureAssetHook
         LoadRequest? request;
         lock (_requestSync)
         {
-            // Unload can land between the request and this deferred call; starting a decoder for an
-            // asset that is already gone would leak the whole pipeline. -xlinka
+            // Unload can land between the request and this deferred call, a decoder started for a gone asset leaks
+            // the whole bloody pipeline -xlinka
             request = _unloaded ? null : _pendingRequest;
             _pendingRequest = null;
         }
@@ -211,6 +202,7 @@ public sealed partial class VideoTextureHook : AssetHook, IVideoTextureAssetHook
         {
             previous.Ready -= OnBackendReady;
             previous.Failed -= OnBackendFailed;
+            previous.TracksChanged -= OnBackendTracksChanged;
             previous.Stop();
             previous.Dispose();
         }
@@ -233,25 +225,18 @@ public sealed partial class VideoTextureHook : AssetHook, IVideoTextureAssetHook
 
         backend.Ready += OnBackendReady;
         backend.Failed += OnBackendFailed;
+        backend.TracksChanged += OnBackendTracksChanged;
         _backend = backend;
 
         backend.SetAudioSink(_sink);
         backend.SetVolume(_volume);
         backend.UpdateState(_wantPlay, _wantLoop, _wantPosition, _wantSpeed);
-        backend.Open(source, request.AudioSource, _audioTrack, request.IsStream, request.IsLive, request.MaxWidth, request.MaxHeight);
+        backend.Open(source, request.AudioSource, _audioTrack, _subtitleTrack, request.IsStream, request.IsLive, request.MaxWidth, request.MaxHeight, request.Hints);
     }
 
-    // Engine choice, in one place so the rule is readable:
-    //   .ogv/.ogg      -> the built-in Theora decoder, whatever was asked for
-    //   anything else  -> libVLC
-    //   libVLC missing -> Theora for an ogg, a named failure for everything else
-    // A forced "libVLC" beats the extension, because someone forcing it wants the reason when it is
-    // not there rather than a silent downgrade. -xlinka
-    //
-    // A video from the asset database (a local:// source) is sealed on disk and only ever opened through a
-    // decrypting stream. libVLC reads that stream; the built-in Theora decoder can only open a path, so a
-    // sealed one goes to libVLC whatever its container. Where there is no libVLC the store keeps Theora plain
-    // (LocalDB.KeepsTheoraPlain) and Theora is given its file.
+    // local:// is sealed and only opens through a decrypting stream. libVLC reads that, Theora needs a path, so
+    // libVLC
+    // no libVLC means the store keeps Theora plain (LocalDB.KeepsTheoraPlain) and Theora gets its file
     private IVideoDecoderBackend? CreateBackend(LoadRequest request, Node host, out string source)
     {
         source = request.Source;
@@ -306,8 +291,7 @@ public sealed partial class VideoTextureHook : AssetHook, IVideoTextureAssetHook
         if (global::Godot.Engine.GetMainLoop() is not SceneTree tree || tree.Root == null)
             return null;
 
-        // Parented to the scene tree root rather than to a world: an asset outlives any one world and
-        // a decoder that stops with a backgrounded world would desync the moment you looked away.
+        // under the scene tree root not a world, assets outlive worlds and a decoder stopped with a backgrounded world desyncs
         _processNode = new VideoProcessNode(this)
         {
             Name = "VideoDecoder",
@@ -354,14 +338,6 @@ public sealed partial class VideoTextureHook : AssetHook, IVideoTextureAssetHook
     }
 
     // COLOUR IS PUT BACK TOGETHER ON THE CARD.
-    //
-    // A decoder that hands over planes (LibVlcBackend) sends a byte and a half a pixel instead of four, as one
-    // one-byte texture: brightness rows, then colour rows with U on the left half and V on the right. A small
-    // viewport draws it into the colour picture every material samples, once for each new frame. Colour samples
-    // are clamped inside their own half so filtering never mixes U into V or brightness into colour. The matrix
-    // is BT.709 for pictures 720 rows and up and BT.601 below, the usual rule for video that does not say which;
-    // both studio range. The picture the viewport draws is read through an sRGB view like any colour texture, so
-    // materials see the same values as from an image. -xlinka
     private const string PlaneShaderCode = @"shader_type canvas_item;
 uniform sampler2D planes : filter_linear;
 uniform vec2 picture = vec2(1.0);
@@ -386,7 +362,7 @@ void fragment() {
     private static readonly StringName PictureParam = "picture";
     private static readonly StringName LumaLinesParam = "luma_lines";
     private static readonly StringName Bt709Param = "bt709";
-    // Passed instead of null: GodotSharp would make a temporary array for the call that nothing keeps alive.
+    // passed instead of null since GodotSharp makes a fucking temp array per call that nothing keeps alive
     private static readonly global::Godot.Collections.Array<byte[]> NoLayers = new();
     private static Shader? s_planeShader;
 
@@ -395,8 +371,8 @@ void fragment() {
     private ShaderMaterial? _converterMaterial;
     private Texture2D? _boundPlanes;
     private Texture2Drd? _planesView;
-    // The planes being shown. A backend's texture is ours to free once a newer one replaces it; one made here
-    // for main-thread uploads is updated in place.
+    // a backends texture is ours to free once a newer one replaces it, one made here for main-thread uploads gets
+    // updated in place
     private Rid _planesTexture;
     private bool _planesUpdatable;
     private int _planesWidth;
@@ -416,7 +392,7 @@ void fragment() {
         if (width <= 0 || height <= 0 || pitch <= 0 || lumaLines <= 0 || chromaLines <= 0
             || !EnsureConverter(width, height, pitch, lumaLines))
         {
-            device.FreeRid(texture);
+            RenderThread.Free(device, texture);
             return;
         }
 
@@ -427,7 +403,7 @@ void fragment() {
         _planesView.TextureRdRid = texture;
         BindPlanes(_planesView);
         if (previous.IsValid && previous != texture)
-            device.FreeRid(previous);
+            RenderThread.Free(device, previous);
         ShowPlanes(width, height);
     }
 
@@ -438,7 +414,6 @@ void fragment() {
         int rows = lumaLines + chromaLines;
         if (planes.Length < pitch * rows)
             return;
-        // A backend pacing itself already asked; this is for one that hands every frame over.
         if (_sawFirstFrame && ((IVideoFrameTarget)this).FrameInterval < 0.0)
             return;
 
@@ -473,7 +448,7 @@ void fragment() {
         _converterMaterial!.SetShaderParameter(PlanesParam, texture);
     }
 
-    // The uniforms only change with the picture's size, not every frame.
+    // uniforms only change with the picture size, not per frame
     private bool EnsureConverter(int width, int height, int pitch, int lumaLines)
     {
         if (_converter == null || !GodotObject.IsInstanceValid(_converter))
@@ -513,7 +488,7 @@ void fragment() {
         return true;
     }
 
-    // Main thread: the planes go into a texture of our own, in place.
+    // main thread, planes go into our own texture in place
     private void UploadPlanes(ReadOnlySpan<byte> planes, int pitch, int rows)
     {
         var device = RenderingServer.GetRenderingDevice();
@@ -521,7 +496,7 @@ void fragment() {
         {
             if (_planesUpdatable && _planesTexture.IsValid && _planesWidth == pitch && _planesHeight == rows)
             {
-                device.TextureUpdate(_planesTexture, 0, planes);
+                UpdateOnDevice(device, _planesTexture, planes);
                 return;
             }
             var format = new RDTextureFormat
@@ -538,7 +513,7 @@ void fragment() {
             GC.KeepAlive(NoLayers);
             if (!created.IsValid)
                 throw new InvalidOperationException("no device texture for the planes");
-            device.TextureUpdate(created, 0, planes);
+            UpdateOnDevice(device, created, planes);
             var previous = _planesTexture;
             _planesTexture = created;
             _planesUpdatable = true;
@@ -548,7 +523,7 @@ void fragment() {
             _planesView.TextureRdRid = created;
             BindPlanes(_planesView);
             if (previous.IsValid)
-                device.FreeRid(previous);
+                RenderThread.Free(device, previous);
             return;
         }
 
@@ -565,6 +540,39 @@ void fragment() {
         BindPlanes(_planesImageTexture);
     }
 
+    // the device only takes an update on the bloody render thread, so off it the planes get copied and sent there.
+    // into one buffer once the last send has landed, a fresh one if it hasnt
+    private byte[]? _sendBuffer;
+    private int _sendBusy;
+
+    private void UpdateOnDevice(RenderingDevice device, Rid texture, ReadOnlySpan<byte> planes)
+    {
+        if (RenderingServer.IsOnRenderThread())
+        {
+            device.TextureUpdate(texture, 0, planes);
+            return;
+        }
+        bool own = System.Threading.Interlocked.CompareExchange(ref _sendBusy, 1, 0) == 0;
+        byte[] buffer;
+        if (own)
+        {
+            if (_sendBuffer == null || _sendBuffer.Length != planes.Length)
+                _sendBuffer = new byte[planes.Length];
+            buffer = _sendBuffer;
+        }
+        else
+        {
+            buffer = new byte[planes.Length];
+        }
+        planes.CopyTo(buffer);
+        RenderingServer.CallOnRenderThread(Callable.From(() =>
+        {
+            device.TextureUpdate(texture, 0, buffer);
+            if (own)
+                System.Threading.Volatile.Write(ref _sendBusy, 0);
+        }));
+    }
+
     private static void FreePlanes(SubViewport? converter, Texture2Drd? view, Rid texture, ImageTexture? imageTexture)
     {
         if (converter != null && GodotObject.IsInstanceValid(converter))
@@ -575,7 +583,7 @@ void fragment() {
             view.Dispose();
         }
         if (texture.IsValid)
-            RenderingServer.GetRenderingDevice()?.FreeRid(texture);
+            RenderThread.Free(RenderingServer.GetRenderingDevice(), texture);
         imageTexture?.Dispose();
     }
 
@@ -588,11 +596,9 @@ void fragment() {
         Present(texture);
     }
 
-    // TextureChanged means "bind a different object", not "new pixels". Pixels go into the same
-    // ImageTexture in place, so a material that bound it once keeps seeing every frame. What a
-    // material cannot see on its own is the first frame turning a not-yet-valid texture into a valid
-    // one: Ready fires as soon as the decoder knows the size, before anything was decoded, and a
-    // material that bound at that moment is holding its white fallback until told to look again. -xlinka
+    // TextureChanged means bind a different object not new pixels, pixels go into the same ImageTexture in place
+    // first frame is the exception, Ready fires once the size is known before decode so a material bound then keeps
+    // its white fallback till notified -xlinka
     private void Present(Texture2D? texture)
     {
         bool changed = !ReferenceEquals(_presented, texture);
@@ -650,12 +656,18 @@ void fragment() {
 
     private void OnBackendFailed(string reason) => Failed?.Invoke(reason);
 
+    private void OnBackendTracksChanged(VideoTrackState state) => TracksChanged?.Invoke(state);
+
     private sealed partial class VideoProcessNode : Node
     {
         private readonly VideoTextureHook _hook;
         public VideoProcessNode(VideoTextureHook hook) => _hook = hook;
         public VideoProcessNode() => _hook = null!;
 
-        public override void _Process(double delta) => _hook?.Tick();
+        public override void _Process(double delta)
+        {
+            using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("VideoTextureHook");
+            _hook?.Tick();
+        }
     }
 }

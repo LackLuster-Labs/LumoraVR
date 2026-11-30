@@ -1,0 +1,419 @@
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+
+using System.Collections.Generic;
+using Godot;
+using Lumora.Core;
+
+namespace Lumora.Godot.Hooks;
+
+public static class SkyEnvironment
+{
+    // users post stack in one record so every environment gets the same write. AmbientOcclusion is 0..1 strength, 0 is off
+    public struct PostSettings
+    {
+        public float Bloom;
+        public float AmbientOcclusion;
+        public bool ScreenSpaceReflections;
+        public bool ScreenSpaceIndirectLighting;
+    }
+
+    // last ApplyPostSettings write so an environment built later, sky claim or camera, starts from the same stack and
+    // not the scene files
+    public static PostSettings CurrentPost { get; private set; } = new()
+    {
+        Bloom = 0.5f, AmbientOcclusion = 1f,
+    };
+
+    // loses to anything that carries a cubemap
+    public const int GradientPriority = 0;
+
+    // the core has already picked one per world
+    public const int SkyboxPriority = 100;
+
+    private sealed class Claim
+    {
+        public object Owner = null!;
+        public World World = null!;
+        public int Priority;
+        public long Sequence;
+        public global::Godot.Environment? Environment;
+    }
+
+    private static readonly List<Claim> _claims = new();
+    private static readonly object _lock = new();
+
+    // a worlds own ambient light, laid over whichever environment wins for that world
+    // the environments ambient is stashed while its applied and restored when it goes -xlinka
+    private sealed class AmbientClaim
+    {
+        public object Owner = null!;
+        public World World = null!;
+        public Color Light;
+    }
+
+    private sealed class KeptAmbient
+    {
+        public global::Godot.Environment.AmbientSource Source;
+        public Color Color;
+        public float Energy;
+        public float SkyContribution;
+    }
+
+    private static readonly List<AmbientClaim> _ambientClaims = new();
+    private static global::Godot.Environment? _ambientOn;
+    private static KeptAmbient? _keptAmbient;
+
+    private static WorldEnvironment _node = null!;
+    private static bool _ownsNode;
+    private static global::Godot.Environment _bootstrap = null!;
+    private static bool _bootstrapCaptured;
+    private static FocusManager _focus = null!;
+    private static long _sequence;
+
+    // for anything rendering the same sky through its own Environment, like an offscreen camera clearing to skybox
+    // null before the node exists or when the winning environment isnt sky-backed
+    public static Sky? CurrentSky
+    {
+        get
+        {
+            if (_node == null || !GodotObject.IsInstanceValid(_node))
+                return null;
+            var environment = _node.Environment;
+            if (environment == null || !GodotObject.IsInstanceValid(environment))
+                return null;
+            return environment.Sky;
+        }
+    }
+
+    public static global::Godot.Environment Bootstrap(Node anyNodeInTree)
+    {
+        EnsureNode(anyNodeInTree);
+        return _bootstrap;
+    }
+
+    // sky hooks duplicate the bootstrap and copies dont track it, so write a settings change to each
+    // every claim not only the winner, switching worlds must not reveal a stale environment -xlinka
+    private static bool _postApplied;
+
+    public static void ApplyPostSettings(in PostSettings settings, Node anyNodeInTree)
+    {
+        EnsureNode(anyNodeInTree);
+        CurrentPost = settings;
+        _postApplied = true;
+
+        if (_bootstrap != null && GodotObject.IsInstanceValid(_bootstrap))
+            WritePost(_bootstrap, in settings);
+
+        lock (_lock)
+        {
+            foreach (var claim in _claims)
+            {
+                if (claim.Environment != null && GodotObject.IsInstanceValid(claim.Environment))
+                    WritePost(claim.Environment, in settings);
+            }
+        }
+    }
+
+    public static void WritePost(global::Godot.Environment environment)
+        => WritePost(environment, CurrentPost);
+
+    private static void WritePost(global::Godot.Environment environment, in PostSettings settings)
+    {
+        // linear out, no curve and no adjustment pass, both cost every pixel of both eyes and a world sets its own
+        // grade
+        // a world environment with its own curve goes back to linear here too -xlinka
+        environment.TonemapMode = global::Godot.Environment.ToneMapper.Linear;
+        environment.TonemapExposure = 1f;
+        environment.TonemapWhite = 1f;
+        environment.AdjustmentEnabled = false;
+
+        // zero turns the pass off, glow costs its blur chain whether or not anything feeds it
+        // standalone always off, 270 ms GPU a frame at 1504x1504 on a Pico 4 with the bloom chain on, christ -xlinka
+        bool standalone = OS.HasFeature("android");
+        environment.GlowEnabled = !standalone && settings.Bloom > 0.001f;
+        environment.GlowIntensity = settings.Bloom;
+        // GlowBloom is the share of the WHOLE frame fed into glow, not only what clears the threshold, daft
+        // the scenes 0.05 lays a soft copy of every frame over itself, panel text and all
+        environment.GlowBloom = 0f;
+
+        // occlusion only darkens AMBIENT without LightAffect and a sunlit floor has almost none, default pass is
+        // invisible, useless
+        // Forward+ only, inert on the mobile renderer -xlinka
+        bool ao = !standalone && settings.AmbientOcclusion > 0.001f;
+        environment.SsaoEnabled = ao;
+        if (ao)
+        {
+            float strength = System.Math.Clamp(settings.AmbientOcclusion, 0f, 1f);
+            environment.SsaoRadius = 1f;
+            environment.SsaoIntensity = strength * 3f;
+            environment.SsaoPower = 1.5f;
+            environment.SsaoDetail = 0.5f;
+            environment.SsaoHorizon = 0.06f;
+            environment.SsaoSharpness = 0.98f;
+            environment.SsaoLightAffect = strength;
+            environment.SsaoAOChannelAffect = strength;
+        }
+
+        // SSIL at renderer defaults, 5 m radius and intensity 1, on/off only, godots docs treat it as a switch next
+        // to the occlusion
+        environment.SsilEnabled = !standalone && settings.ScreenSpaceIndirectLighting;
+
+        // SSR at renderer defaults, the setting is on/off
+        environment.SsrEnabled = !standalone && settings.ScreenSpaceReflections;
+    }
+
+    public static string DescribeRendering(Node anyNodeInTree)
+    {
+        var root = anyNodeInTree?.GetTree()?.Root;
+        var rendering = root?.World3D?.Environment;
+        var installed = _node != null && GodotObject.IsInstanceValid(_node) ? _node.Environment : null;
+        if (rendering == null)
+            return "rendering env=none";
+        string match = installed == null ? "no WorldEnvironment node"
+            : ReferenceEquals(rendering, installed) ? "matches WorldEnvironment"
+            : "DIFFERS from WorldEnvironment";
+        return $"rendering env={rendering.GetRid().Id} ({match}) tonemap={rendering.TonemapMode} "
+             + $"ssao={rendering.SsaoEnabled} (intensity {rendering.SsaoIntensity:0.##}, light {rendering.SsaoLightAffect:0.##}) "
+             + $"ssil={rendering.SsilEnabled} ssr={rendering.SsrEnabled} glow={rendering.GlowEnabled} adjust={rendering.AdjustmentEnabled} "
+             + $"method={RenderingServer.GetCurrentRenderingMethod()}";
+    }
+
+    // re-claiming with the same owner replaces its environment
+    public static void Claimed(object owner, World world, int priority, global::Godot.Environment environment, Node anyNodeInTree)
+    {
+        EnsureNode(anyNodeInTree);
+
+        // a claim from a bootstrap duplicate taken before settings ran carries the scene files stack, so stamp the
+        // live one on the way in, a few property writes
+        if (_postApplied && environment != null && GodotObject.IsInstanceValid(environment))
+            WritePost(environment, CurrentPost);
+
+        lock (_lock)
+        {
+            // the claimer just wrote its environment's ambient itself, so stash that
+            if (environment != null && ReferenceEquals(environment, _ambientOn))
+            {
+                _ambientOn = null;
+                _keptAmbient = null;
+            }
+
+            var existing = Find(owner);
+            if (existing != null)
+            {
+                existing.World = world;
+                existing.Priority = priority;
+                existing.Environment = environment;
+            }
+            else
+            {
+                _claims.Add(new Claim
+                {
+                    Owner = owner,
+                    World = world,
+                    Priority = priority,
+                    Environment = environment,
+                    Sequence = ++_sequence,
+                });
+            }
+        }
+
+        Resolve();
+    }
+
+    // safe to call for an owner that never claimed
+    public static void Released(object owner)
+    {
+        lock (_lock)
+        {
+            var existing = Find(owner);
+            if (existing == null)
+                return;
+            _claims.Remove(existing);
+        }
+
+        Resolve();
+    }
+
+    // called after any claim change and on every focus switch
+    public static void Resolve()
+    {
+        if (_node == null || !GodotObject.IsInstanceValid(_node))
+            return;
+
+        var focused = _focus?.FocusedWorld;
+        Claim? winner = null;
+
+        lock (_lock)
+        {
+            foreach (var claim in _claims)
+            {
+                if (claim.Environment == null || !GodotObject.IsInstanceValid(claim.Environment))
+                    continue;
+                if (focused != null && claim.World != focused)
+                    continue;
+                if (winner == null || Outranks(claim, winner))
+                    winner = claim;
+            }
+        }
+
+        var target = winner?.Environment ?? _bootstrap;
+        if (_node.Environment != target)
+            _node.Environment = target;
+        ApplyAmbient(target, focused);
+    }
+
+    // re-claiming with the same owner replaces its light, linear RGB
+    public static void AmbientClaimed(object owner, World world, in Color linearLight, Node anyNodeInTree)
+    {
+        EnsureNode(anyNodeInTree);
+        lock (_lock)
+        {
+            AmbientClaim? existing = null;
+            foreach (var claim in _ambientClaims)
+            {
+                if (ReferenceEquals(claim.Owner, owner))
+                    existing = claim;
+            }
+            if (existing == null)
+                _ambientClaims.Add(existing = new AmbientClaim { Owner = owner });
+            existing.World = world;
+            existing.Light = linearLight;
+        }
+        Resolve();
+    }
+
+    public static void AmbientReleased(object owner)
+    {
+        lock (_lock)
+        {
+            if (_ambientClaims.RemoveAll(claim => ReferenceEquals(claim.Owner, owner)) == 0)
+                return;
+        }
+        Resolve();
+    }
+
+    private static void ApplyAmbient(global::Godot.Environment? target, World? focused)
+    {
+        AmbientClaim? light = null;
+        lock (_lock)
+        {
+            foreach (var claim in _ambientClaims)
+            {
+                if (focused == null || claim.World == focused)
+                    light = claim;
+            }
+        }
+
+        // restore the ambient laid on another environment first
+        if (_ambientOn != null && (!ReferenceEquals(_ambientOn, target) || light == null))
+        {
+            if (GodotObject.IsInstanceValid(_ambientOn) && _keptAmbient != null)
+            {
+                _ambientOn.AmbientLightSource = _keptAmbient.Source;
+                _ambientOn.AmbientLightColor = _keptAmbient.Color;
+                _ambientOn.AmbientLightEnergy = _keptAmbient.Energy;
+                _ambientOn.AmbientLightSkyContribution = _keptAmbient.SkyContribution;
+            }
+            _ambientOn = null;
+            _keptAmbient = null;
+        }
+
+        if (light == null || target == null || !GodotObject.IsInstanceValid(target))
+            return;
+        if (_ambientOn == null)
+        {
+            _keptAmbient = new KeptAmbient
+            {
+                Source = target.AmbientLightSource,
+                Color = target.AmbientLightColor,
+                Energy = target.AmbientLightEnergy,
+                SkyContribution = target.AmbientLightSkyContribution,
+            };
+            _ambientOn = target;
+        }
+        // the colour property is read as sRGB but the light arrives linear, anything above 1 goes in energy
+        var linear = light.Light;
+        float peak = System.Math.Max(1f, System.Math.Max(linear.R, System.Math.Max(linear.G, linear.B)));
+        target.AmbientLightSource = global::Godot.Environment.AmbientSource.Color;
+        target.AmbientLightColor = new Color(linear.R / peak, linear.G / peak, linear.B / peak).LinearToSrgb();
+        target.AmbientLightEnergy = peak;
+    }
+
+    private static bool Outranks(Claim candidate, Claim current)
+    {
+        if (candidate.Priority != current.Priority)
+            return candidate.Priority > current.Priority;
+        // equal priority means two hooks of one kind in a world, the core should have resolved that already. newest
+        // wins so it settles, no oscillating
+        return candidate.Sequence > current.Sequence;
+    }
+
+    private static Claim? Find(object owner)
+    {
+        foreach (var claim in _claims)
+        {
+            if (ReferenceEquals(claim.Owner, owner))
+                return claim;
+        }
+        return null;
+    }
+
+    private static void EnsureNode(Node anyNodeInTree)
+    {
+        if (_node != null && GodotObject.IsInstanceValid(_node))
+        {
+            EnsureFocusHook();
+            return;
+        }
+
+        var tree = anyNodeInTree?.GetTree();
+        var root = tree?.Root;
+        if (root == null)
+            return;
+
+        _node = (root.FindChild("WorldEnvironment", true, false) as WorldEnvironment)!;
+        if (_node == null)
+        {
+            _node = new WorldEnvironment { Name = "WorldEnvironment" };
+            root.AddChild(_node);
+            _ownsNode = true;
+        }
+
+        if (!_bootstrapCaptured)
+        {
+            _bootstrapCaptured = true;
+            _bootstrap = _node.Environment;
+        }
+
+        EnsureFocusHook();
+    }
+
+    private static void EnsureFocusHook()
+    {
+        if (_focus != null)
+            return;
+        _focus = Lumora.Core.Engine.Current?.FocusManager!;
+        if (_focus != null)
+            _focus.OnFocusedWorldChanged += (_, _) => Resolve();
+    }
+
+    // freed here with the claim list, the creating hook cant see whether another hook still uses the node
+    public static void ReleaseNodeIfUnused()
+    {
+        lock (_lock)
+        {
+            if (_claims.Count > 0)
+                return;
+        }
+
+        if (!_ownsNode || _node == null || !GodotObject.IsInstanceValid(_node))
+            return;
+
+        _node.QueueFree();
+        _node = null!;
+        _ownsNode = false;
+        _bootstrapCaptured = false;
+        _bootstrap = null!;
+    }
+}

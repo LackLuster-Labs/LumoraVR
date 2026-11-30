@@ -4,6 +4,7 @@
 #if GODOT_PC
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using Godot;
 using LibVLCSharp.Shared;
@@ -11,10 +12,6 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Godot.Hooks.Video;
 
-// One process-wide libVLC. Core.Initialize loads the native library and must happen exactly once
-// before any LibVLCSharp type is touched, so everything goes through here and a failure is recorded
-// as a reason string instead of an exception - a machine without libVLC still has to run, it just
-// cannot play anything but Theora. -xlinka
 public static class LibVlcRuntime
 {
     private static readonly object _sync = new();
@@ -27,8 +24,6 @@ public static class LibVlcRuntime
 
     public static bool IsAvailable => Instance != null;
 
-    // Called at boot so the plugin scan and library load happen on a worker before anyone pastes a
-    // link; Instance stays lazy and thread-safe for everything else.
     public static void WarmUp()
     {
         System.Threading.Tasks.Task.Run(() =>
@@ -49,8 +44,7 @@ public static class LibVlcRuntime
                 _attempted = true;
                 try
                 {
-                    // Windows takes the directory of the natives we ship beside the assemblies. Linux loads
-                    // its bundle itself (LibVLCSharp refuses a directory there) and keeps nativeDir null.
+                    // LibVLCSharp just refuses a directory on Linux, so the bundle loads itself and nativeDir stays null
                     string? nativeDir = OperatingSystem.IsWindows() ? FindWindowsNativeDirectory() : null;
                     if (OperatingSystem.IsWindows() && nativeDir == null)
                     {
@@ -63,9 +57,9 @@ public static class LibVlcRuntime
 
                     LibVLCSharp.Shared.Core.Initialize(nativeDir);
 
-                    // Without plugins.dat every start scans and loads all hundred-odd plugin DLLs, which
-                    // is the multi-second stall the first video paste used to pay on the main thread.
-                    // libVLC only writes the cache when told to, so the first run does; later runs read it.
+                    // without plugins.dat every start scans and loads all hundred-odd plugin DLLs, a multi-second
+                    // fucking stall
+                    // libVLC only writes the cache when asked so the first run does and later runs read it
                     var args = new System.Collections.Generic.List<string>
                     {
                         "--intf=dummy",
@@ -73,28 +67,51 @@ public static class LibVlcRuntime
                         "--no-video-title-show",
                         "--no-snapshot-preview",
                         "--no-stats",
-                        "--verbose=1",
+                        "--verbose=0",
                     };
                     if (pluginDir != null && !File.Exists(Path.Combine(pluginDir, "plugins", "plugins.dat")))
                         args.Add("--reset-plugins-cache");
 
-                    _instance = new LibVLC(args.ToArray());
-
-                    // libVLC writes its own log file. Its managed Log event is not used on purpose: on
-                    // Windows LibVLCSharp renders every message (all levels, before any filter) by
-                    // pushing libVLC's va_list through msvcrt's vsprintf, and a format that path
-                    // mishandles becomes garbage the string marshaller reads off the end of - an
-                    // access violation inside the runtime, seconds into any fMP4 stream. -xlinka
+                    string? caDir = linuxBundle != null ? LinuxCaDirectory() : null;
+                    if (caDir != null)
+                    {
+                        args.Add("--gnutls-dir-trust=" + caDir);
+                        LumoraLogger.Log($"LibVlcRuntime: https video trusts the certificates in {caDir}");
+                    }
                     try
                     {
-                        // Beside the rest of this run's data: a run on a folder of its own (LUMORA_DATA_DIR) must not
-                        // write into the everyday install's logs.
+                        _instance = new LibVLC(args.ToArray());
+                    }
+                    catch (Exception ex) when (caDir != null)
+                    {
+                        // libVLC wont start at all on an option no loaded module knows, brilliant. no https beats no video
+                        LumoraLogger.Warn($"LibVlcRuntime: libVLC refused the certificate folder: {ex.Message}");
+                        args.RemoveAt(args.Count - 1);
+                        _instance = new LibVLC(args.ToArray());
+                    }
+
+                    // managed Log event unused on purpose, on Windows it shoves va_list through msvcrts vsprintf and
+                    // a mishandled format is an access violation inside the runtime. no thanks -xlinka
+                    try
+                    {
+                        // next to this runs data, a run with its own LUMORA_DATA_DIR must not write into the main installs logs
                         string logDir = Lumora.Core.Persistence.PathResolver.IsInitialized
                             ? Lumora.Core.Persistence.PathResolver.LogsPath
                             : ProjectSettings.GlobalizePath("user://logs");
                         Directory.CreateDirectory(logDir);
-                        LogFilePath = Path.Combine(logDir, "libvlc.log");
-                        _instance.SetLogFile(LogFilePath);
+                        string logFile = Path.Combine(logDir, "libvlc.log");
+                        // the file gets every message whatever --verbose says, megabytes of request headers a
+                        // session, and video links put the users IP into a log people pass around. great
+                        // debug runs only, an older runs copy is never kept -xlinka
+                        if (LumoraLogger.EnableDebug)
+                        {
+                            LogFilePath = logFile;
+                            _instance.SetLogFile(LogFilePath);
+                        }
+                        else
+                        {
+                            File.Delete(logFile);
+                        }
                     }
                     catch (Exception ex)
                     {
@@ -114,9 +131,9 @@ public static class LibVlcRuntime
         }
     }
 
-    // VideoLAN.LibVLC.Windows drops libvlc/<rid>/ into the build output, and a Godot Windows export
-    // copies that whole output into data_<name>_<arch>/ next to the .exe. Both layouts are searched
-    // because an editor run and an exported run resolve the assembly directory differently. -xlinka
+    // VideoLAN.LibVLC.Windows puts libvlc/<rid>/ in the build output, a godot windows export copies that output into
+    // data_<name>_<arch>/ next to the .exe
+    // search both, editor and exported runs resolve the assembly dir differently of course -xlinka
     private static string? FindWindowsNativeDirectory()
     {
         string rid = RuntimeInformation.ProcessArchitecture switch
@@ -143,12 +160,9 @@ public static class LibVlcRuntime
     private static nint _linuxLibvlc;
     private static bool _linuxResolverSet;
 
-    // The Linux export carries its own libVLC in libvlc/linux-x64 (tools/libvlc_linux.py) because SteamOS
-    // and most distros have none, or only libvlc.so.5 without the libvlc.so name LibVLCSharp's import
-    // asks for. Nothing there can lean on LD_LIBRARY_PATH, so every library is loaded by full path in
-    // lib/load-order.txt order, dependencies first; each later DT_NEEDED then matches an object already in
-    // the process by SONAME. With no bundle (an editor run) the distro's libvlc.so.5 is used. Returns the
-    // bundle directory, or null. -xlinka
+    // no LD_LIBRARY_PATH here so load bundled libraries by full path in lib/load-order.txt order, dependencies first,
+    // so each DT_NEEDED matches by SONAME. no bundle in an editor run means the distros libvlc.so.5. returns bundle
+    // dir or null -xlinka
     private static string? PrepareLinux()
     {
         string? bundle = FindLinuxBundle();
@@ -169,8 +183,8 @@ public static class LibVlcRuntime
                 }
                 catch (Exception ex)
                 {
-                    // Usually a desktop library the bundle expects from the system is absent; whatever
-                    // depends on it is lost, the rest still plays.
+                    // usually some desktop lib the bundle expects from the system is missing. whatever depends on it
+                    // is fucked, the rest still plays
                     if (++failed <= 5)
                         LumoraLogger.Warn($"LibVlcRuntime: bundled {soname} did not load: {ex.Message}");
                 }
@@ -195,6 +209,30 @@ public static class LibVlcRuntime
         return _linuxLibvlc;
     }
 
+    // the bundles TLS lib only ever reads this one file, a Debian path, ffs. distros that keep certs elsewhere fail
+    // every https video on the handshake. null when the file exists
+    private const string BundledCaFile = "/etc/ssl/certs/ca-certificates.crt";
+    private static readonly string[] CaDirectories =
+    {
+        "/etc/pki/tls/certs",
+        "/etc/pki/ca-trust/extracted/pem",
+        "/var/lib/ca-certificates/pem",
+        "/etc/ssl/certs",
+    };
+
+    private static string? LinuxCaDirectory()
+    {
+        if (File.Exists(BundledCaFile))
+            return null;
+        foreach (var dir in CaDirectories)
+        {
+            if (Directory.Exists(dir) && Directory.EnumerateFiles(dir).Any())
+                return dir;
+        }
+        LumoraLogger.Warn($"LibVlcRuntime: no certificates found on this machine; https video will not open");
+        return null;
+    }
+
     private static string? FindLinuxBundle()
     {
         foreach (var root in CandidateRoots())
@@ -211,8 +249,8 @@ public static class LibVlcRuntime
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int SetEnvFunction([MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string value, int overwrite);
 
-    // Environment.SetEnvironmentVariable only changes the runtime's own copy on Unix; libVLC reads the
-    // process environment with getenv, so this goes through libc.
+    // .NET's SetEnvironmentVariable only changes its own private copy on Unix, fucking useless here. libVLC reads
+    // getenv so go through libc setenv
     private static void SetNativeEnvironment(string name, string value)
     {
         if (NativeLibrary.TryLoad("libc.so.6", out var libc) && NativeLibrary.TryGetExport(libc, "setenv", out var setenv))

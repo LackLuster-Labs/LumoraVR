@@ -9,9 +9,6 @@ namespace Lumora.Godot.UI;
 
 #nullable enable
 
-/// <summary>
-/// Shared world-space placement helpers for in-world UI panels.
-/// </summary>
 public static class PanelPlacement
 {
     private const float MinDirectionLengthSquared = 0.0001f;
@@ -94,7 +91,7 @@ public static class PanelPlacement
             return;
         }
 
-        // In-world UI quads expose their visible/front side on local backward (-Z).
+        // in-world UI quads show their front on local -Z
         slot.GlobalRotation = floatQ.LookRotation(ToFloat3(forward.Normalized()), float3.Up);
     }
 

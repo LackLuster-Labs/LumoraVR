@@ -1,0 +1,146 @@
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Godot;
+using LumoraLogger = Lumora.Core.Logging.Logger;
+
+namespace Lumora.Godot.Hooks;
+
+// keep shipped shaders loaded, freeing one makes main wait for its queued pipelines which is a fucking pain - xlinka
+internal static class ShaderFiles
+{
+    private static readonly string[] Roots = { "res://Shaders", "res://Modules", "res://Assets" };
+    private const int AdoptPerFrame = 8;
+
+    private static readonly object Gate = new();
+    private static readonly Dictionary<string, Shader> Kept = new(StringComparer.Ordinal);
+    private static string[]? _shipped;
+    private static Task? _listing;
+    private static int _next;
+    private static bool _adopting;
+
+    // main thread only. files a builder drew off the main thread or that got used directly, their first draw already
+    // compiled them so a later material has nothing to wait for
+    private static readonly HashSet<string> Warm = new(StringComparer.Ordinal);
+
+    // loaded once and kept, null when there's no such file. used as is so its first draw compiles on the main thread
+    public static Shader? Load(string path)
+    {
+        var shader = Find(path);
+        if (shader != null)
+            Warm.Add(path);
+        return shader;
+    }
+
+    // false for a file that doesnt exist. otherwise warm is the shader once a builder drew it off the main thread,
+    // till then its null and ready gets the shader on the main thread later -xlinka
+    public static bool TryLoadWarm(string path, out Shader? warm, Action<Shader> ready)
+    {
+        warm = null;
+        var shader = Find(path);
+        if (shader == null)
+            return false;
+        if (Warm.Contains(path))
+        {
+            warm = shader;
+            return true;
+        }
+        CustomShaderCache.WarmFile(path, shader, warmed =>
+        {
+            Warm.Add(path);
+            ready(warmed);
+        });
+        return true;
+    }
+
+    public static void PreWarm(IEnumerable<string> paths)
+    {
+        foreach (var path in paths)
+            TryLoadWarm(path, out _, _ => { });
+    }
+
+    private static Shader? Find(string path)
+    {
+        lock (Gate)
+        {
+            if (Kept.TryGetValue(path, out var kept) && GodotObject.IsInstanceValid(kept))
+                return kept;
+        }
+        if (!ResourceLoader.Exists(path))
+            return null;
+        var shader = ResourceLoader.Load<Shader>(path);
+        if (shader == null)
+            return null;
+        lock (Gate)
+            Kept[path] = shader;
+        StartAdopting();
+        return shader;
+    }
+
+    private static void StartAdopting()
+    {
+        if (_adopting || global::Godot.Engine.GetMainLoop() is not SceneTree tree)
+            return;
+        _adopting = true;
+        _listing = Task.Run(List);
+        tree.ProcessFrame += Adopt;
+    }
+
+    private static void List()
+    {
+        var found = new List<string>();
+        foreach (var root in Roots)
+            Collect(root, found, 0);
+        _shipped = found.ToArray();
+    }
+
+    private static void Collect(string folder, List<string> found, int depth)
+    {
+        if (depth > 12)
+            return;
+        string[] entries;
+        try
+        {
+            entries = ResourceLoader.ListDirectory(folder);
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Warn($"ShaderFiles: could not list {folder}: {ex.Message}");
+            return;
+        }
+        foreach (var entry in entries)
+        {
+            if (entry.EndsWith('/'))
+                Collect(folder + "/" + entry.TrimEnd('/'), found, depth + 1);
+            else if (entry.EndsWith(".gdshader", StringComparison.OrdinalIgnoreCase))
+                found.Add(folder + "/" + entry);
+        }
+    }
+
+    private static void Adopt()
+    {
+        using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("ShaderFiles");
+        if (_listing is { IsCompleted: false })
+            return;
+        var shipped = _shipped;
+        if (shipped == null || shipped.Length == 0)
+            return;
+        for (int i = 0; i < AdoptPerFrame && i < shipped.Length; i++)
+        {
+            _next = (_next + 1) % shipped.Length;
+            string path = shipped[_next];
+            lock (Gate)
+            {
+                if (Kept.TryGetValue(path, out var kept) && GodotObject.IsInstanceValid(kept))
+                    continue;
+            }
+            if (!ResourceLoader.HasCached(path) || ResourceLoader.GetCachedRef(path) is not Shader loaded)
+                continue;
+            lock (Gate)
+                Kept[path] = loaded;
+        }
+    }
+}

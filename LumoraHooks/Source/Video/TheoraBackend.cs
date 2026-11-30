@@ -8,18 +8,19 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Godot.Hooks.Video;
 
-// The decoder that is always there. Theora ships inside the engine, so an .ogv plays on every
-// platform we build for, including the ones with no libVLC at all, and it is the only thing left
-// when libVLC fails to initialise.
-//
-// Its sound does NOT go through the audio sink: the player is a real audio source of its own and
-// mixes straight onto the "Music" bus. That means an .ogv is heard at the listener rather than at
-// the panel, which is the trade for having a decoder that needs no native library. -xlinka
+// Godot players output to buses. Capture each video on its own muted bus and route samples through our mixer; bus effects run before mute. - xlinka
 public sealed class TheoraBackend : IVideoDecoderBackend
 {
-    private const string AudioBus = "Music";
+    private const string BusPrefix = "LumoraVideo";
+    private const float CaptureSeconds = 0.5f;
+
+    private static int _busCount;
 
     private readonly Node _host;
+    private string _bus = string.Empty;
+    private AudioEffectCapture? _capture;
+    private IVideoAudioSink? _sink;
+    private float[] _samples = Array.Empty<float>();
 
     private VideoStreamPlayer? _player;
     private bool _readyRaised;
@@ -47,8 +48,14 @@ public sealed class TheoraBackend : IVideoDecoderBackend
 
     public event Action<VideoReadyInfo>? Ready;
     public event Action<string>? Failed;
+    // never raised, Godot's player lists no tracks and draws no subtitles so the player shows nothing to pick
+    public event Action<VideoTrackState>? TracksChanged
+    {
+        add { }
+        remove { }
+    }
 
-    public void Open(string source, string? audioSource, int? audioTrackIndex, bool isStream, bool isLive, int maxWidth, int maxHeight)
+    public void Open(string source, string? audioSource, int? audioTrackIndex, int? subtitleTrackIndex, bool isStream, bool isLive, int maxWidth, int maxHeight, VideoSourceHints hints)
     {
         _source = source ?? string.Empty;
 
@@ -66,12 +73,14 @@ public sealed class TheoraBackend : IVideoDecoderBackend
 
         try
         {
+            OpenBus();
             _player = new VideoStreamPlayer
             {
                 Name = "VideoTheora",
                 Visible = false,
                 Expand = false,
-                Bus = AudioBus,
+                Bus = _capture != null ? _bus : "Master",
+                VolumeDb = 0f,
                 ProcessMode = Node.ProcessModeEnum.Always,
                 Stream = new VideoStreamTheora { File = path },
             };
@@ -81,7 +90,8 @@ public sealed class TheoraBackend : IVideoDecoderBackend
             if (audioTrackIndex.HasValue)
                 _player.AudioTrack = audioTrackIndex.Value;
 
-            ApplyVolume();
+            ConfigureSink();
+            ApplyFlatVolume();
             _player.Play();
         }
         catch (Exception ex)
@@ -101,20 +111,108 @@ public sealed class TheoraBackend : IVideoDecoderBackend
     public void SetVolume(float volume)
     {
         _volume = volume;
-        ApplyVolume();
+        _sink?.SetVolume(volume);
+        ApplyFlatVolume();
     }
 
-    // Track selection is a property on the player and takes effect on the next buffer.
+    // only when no bus of its own could be made and the player plays straight to the master bus
+    private void ApplyFlatVolume()
+    {
+        if (_capture != null || _player == null || !GodotObject.IsInstanceValid(_player)) return;
+        _player.VolumeDb = _volume <= 0.0001f ? -80f : (float)(20.0 * System.Math.Log10(System.Math.Clamp(_volume, 0.0001f, 4f)));
+    }
+
+    // takes effect on the next buffer
     public void SetAudioTrack(int? index)
     {
         if (_player == null || index == null || !GodotObject.IsInstanceValid(_player)) return;
         _player.AudioTrack = index.Value;
     }
 
-    // Nothing to attach to: this decoder owns its own audio source. A world that wants the sound at
-    // the panel has to play the file through libVLC instead.
+    public void SetSubtitleTrack(int? index)
+    {
+    }
+
     public void SetAudioSink(IVideoAudioSink? sink)
     {
+        if (ReferenceEquals(sink, _sink))
+            return;
+        _sink?.Flush();
+        _sink = sink;
+        ConfigureSink();
+    }
+
+    private void ConfigureSink()
+    {
+        var sink = _sink;
+        if (sink == null)
+            return;
+        sink.Configure(2, (int)AudioServer.GetMixRate());
+        sink.SetVolume(_volume);
+    }
+
+    private void OpenBus()
+    {
+        if (_capture != null)
+            return;
+        try
+        {
+            _bus = $"{BusPrefix}{++_busCount}";
+            int index = AudioServer.BusCount;
+            AudioServer.AddBus(index);
+            AudioServer.SetBusName(index, _bus);
+            AudioServer.SetBusSend(index, "Master");
+            AudioServer.SetBusMute(index, true);
+            var capture = new AudioEffectCapture { BufferLength = CaptureSeconds };
+            AudioServer.AddBusEffect(index, capture);
+            _capture = capture;
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Warn($"TheoraBackend: no bus of its own ({ex.Message}), the sound plays flat on the master bus");
+            CloseBus();
+        }
+    }
+
+    private void CloseBus()
+    {
+        _capture = null;
+        if (_bus.Length == 0)
+            return;
+        int index = AudioServer.GetBusIndex(_bus);
+        if (index > 0)
+            AudioServer.RemoveBus(index);
+        _bus = string.Empty;
+    }
+
+    // main thread once a frame. what the bus heard since the last frame, stereo at the mix rate
+    private void PumpAudio()
+    {
+        var capture = _capture;
+        if (capture == null)
+            return;
+        int frames = capture.GetFramesAvailable();
+        if (frames <= 0)
+            return;
+        var buffer = capture.GetBuffer(frames);
+        var sink = _sink;
+        if (sink == null || buffer.Length == 0)
+            return;
+        int count = buffer.Length * 2;
+        if (_samples.Length < count)
+            _samples = new float[count];
+        for (int i = 0; i < buffer.Length; i++)
+        {
+            _samples[i * 2] = buffer[i].X;
+            _samples[i * 2 + 1] = buffer[i].Y;
+        }
+        sink.Push(new ReadOnlySpan<float>(_samples, 0, count));
+    }
+
+    private void DropAudio()
+    {
+        _capture?.ClearBuffer();
+        _sink?.Flush();
     }
 
     public void Tick(IVideoFrameTarget target)
@@ -144,6 +242,7 @@ public sealed class TheoraBackend : IVideoDecoderBackend
         }
 
         ApplyTransport(player);
+        PumpAudio();
     }
 
     private void ApplyTransport(VideoStreamPlayer player)
@@ -176,8 +275,6 @@ public sealed class TheoraBackend : IVideoDecoderBackend
         ChaseClock(player);
     }
 
-    // Theora seeks are keyframe-coarse and re-open the stream, so the dead band and the minimum
-    // interval matter more here than they do for libVLC, not less. -xlinka
     private void ChaseClock(VideoStreamPlayer player)
     {
         if (!_wantPlay || !player.IsPlaying())
@@ -199,18 +296,14 @@ public sealed class TheoraBackend : IVideoDecoderBackend
 
         _lastSeekSeconds = now;
         player.StreamPosition = _wantPosition;
-    }
-
-    private void ApplyVolume()
-    {
-        if (_player == null || !GodotObject.IsInstanceValid(_player)) return;
-        _player.VolumeDb = _volume <= 0.0001f ? -80f : (float)(20.0 * System.Math.Log10(System.Math.Clamp(_volume, 0.0001f, 4f)));
+        DropAudio();
     }
 
     private void OnFinished() => _finished = true;
 
     public void Stop()
     {
+        DropAudio();
         if (_player == null || !GodotObject.IsInstanceValid(_player)) return;
         _player.Stop();
     }
@@ -219,14 +312,19 @@ public sealed class TheoraBackend : IVideoDecoderBackend
     {
         var player = _player;
         _player = null;
-        if (player == null || !GodotObject.IsInstanceValid(player)) return;
-        player.Finished -= OnFinished;
-        player.Stop();
-        player.QueueFree();
+        DropAudio();
+        _sink = null;
+        if (player != null && GodotObject.IsInstanceValid(player))
+        {
+            player.Finished -= OnFinished;
+            player.Stop();
+            player.QueueFree();
+        }
+        CloseBus();
     }
 
-    // FileAccess understands res://, user:// and plain OS paths; a file:// URL has to be unwrapped
-    // first, and anything else is a network source this decoder cannot open.
+    // FileAccess takes res://, user:// and plain OS paths. unwrap file:// first, anything else is a network source
+    // Theora cant open
     private static string ResolvePath(string source)
     {
         if (string.IsNullOrEmpty(source))
