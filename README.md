@@ -1,39 +1,28 @@
-# Lumora VR Project Summary
-Lumora VR is a feature-rich Social VR Platform designed for mid-range PC users with VR capabilities built using Godot Engine and written in C#.
+# LumoraVR
 
-## Build requirements
+Social VR built on Godot and C#. Build avatars, worlds and gadgets together, or join a session to hang out.
 
-Use Godot **4.8 beta1 .NET**, its matching **4.8.beta1.mono export templates**, and .NET 10.
-The local Steam build script's `GODOT` path must point to that editor too. Updating the C# SDK
-alone does not update the native runtime shipped in an export. Godot 4.8 dev6/dev7 have a
-[Steam Deck controller regression](https://github.com/godotengine/godot/issues/123704) in Linux Gaming Mode.
+## Source
 
-## Editor Mode
-- Real-time collaborative environment for building and sharing Avatars, Worlds, and Gadgets.
-- Simplified interfaces for each asset category, focusing on essential features.
-- Specialized editors optimized for accessibility and efficiency.
-- Node-based and text-based scripting options for content creation.
+- `LumoraCore` contains the world, components, networking, assets and UI. It has no Godot dependency.
+- `LumoraGodot` is the application; `LumoraHooks` connects engine components to Godot.
+- The other `Lumora*` projects contain audio, maths, scripting, simulation and supporting services. Fluids have separate data and Godot projects.
+- `ThirdParty` holds dependencies and engine patches. `Locale` holds translations.
 
-## Social Mode
-- Optimized for social interaction, minimizing network overhead.
-- Enhanced security measures, restricting user actions where appropriate.
-- First-party implementation of all features, eliminating mod dependency.
+## Guides
 
-## Key Features
-- Simplified asset creation process.
-- Optimized networking for social interactions.
-- Enhanced security measures.
-- Node-based and text-based scripting options.
+- [Build and platform setup](docs/building.md)
+- [World building, lighting and peripheral inputs](docs/world-building.md)
+- [Writing a scripting node](docs/writing-nodes.md)
+- [Translations](docs/translations.md)
 
-## Support
-For questions or issues, please open an issue or make a PR.
-
+Report problems through issues. Contributions use the [pull request template](docs/pull_request_template.md) and [CLA](.github/CLA.md). The project's AI policy is in [AI.md](AI.md).
 
 ## Licence
 
 LumoraVR is source-available under the [LumoraVR Source Available License v3.0](./LICENSE.md).
 
-**Non-commercial use is free.** Build, fork, host community servers, experiment, share — as long as no money changes hands.
+**Non-commercial use is free.** Build, fork, host community servers, experiment, share, as long as no money changes hands.
 
 **Commercial use requires a paid licence.** Contact **legal@lumoravr.com**.
 
@@ -52,8 +41,8 @@ LumoraVR is source-available under the [LumoraVR Source Available License v3.0](
 - Training AI/ML models for commercial purposes.
 
 **Forks and modifications must:**
-- Use a different name — you may not call your fork "LumoraVR" or anything confusingly similar.
-- Include attribution — e.g. "Based on LumoraVR" in your readme or about screen.
+- Use a different name: you may not call your fork "LumoraVR" or anything confusingly similar.
+- Include attribution, e.g. "Based on LumoraVR" in your readme or about screen.
 - Not use the LumoraVR name, logo, or branding to promote or represent your project.
 
 **Contributions:** By submitting a pull request you grant LUMORAVR LTD a perpetual, royalty-free licence to use your contribution for any purpose, including commercially. You retain ownership subject to this licence. See [CLA](.github/CLA.md).

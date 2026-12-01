@@ -1,10 +1,10 @@
 # Third-Party Notices
 
-Third-party source code included in this repository, and the terms it is used under. Libraries pulled in as NuGet packages carry their own license files and are not listed here.
+Third-party source code included in this repository, and the terms it is used under. Libraries pulled in as NuGet packages carry their own license files and are not listed here, except Bouncy Castle at the end.
 
 ## Unidot humanoid conversion
 
-`UnityHumanoidTables.cs` and `UnityHumanoidPose.cs` in `LumoraCore/Source/Assets/Interop/Unity/` adapt the tables and humanoid conversion in [Unidot](https://github.com/V-Sekai/unidot_importer/tree/main/humanoid).
+[UnityHumanoidTables.cs](LumoraCore/Source/Assets/Interop/Unity/Avatars/UnityHumanoidTables.cs) and [UnityHumanoidPose.cs](LumoraCore/Source/Assets/Interop/Unity/Animation/UnityHumanoidPose.cs) adapt the tables and humanoid conversion in [Unidot](https://github.com/V-Sekai/unidot_importer/tree/main/humanoid).
 Copyright 2023-present Lyuma and contributors; Copyright 2022-2023 lox9973.
 These portions remain under the Apache License, Version 2.0; see [the full license](ThirdParty/Unidot-Apache-2.0.txt).
 Lumora's modifications port the conversion to C#, add sparse animation coverage, and sample it at runtime.
@@ -33,6 +33,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
+
+## Art-Net
+
+`LumoraCore/Source/Networking/ArtNet/` implements the Art-Net 4 protocol from its published specification, with no third-party code.
+Art-Net™ Designed by and Copyright Artistic Licence.
 
 ## RNNoise
 
@@ -75,7 +80,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## crunch
 
-`CrnTranscoder.cs` in `LumoraCore/Source/Assets/` is a C# port of the transcoding half of `crn_decomp.h` from crunch (https://github.com/Unity-Technologies/crunch), limited to BC1 and BC3. It is an altered version of the original and is used under the zlib license:
+[CrnTranscoder.cs](LumoraCore/Source/Assets/Images/Codecs/CrnTranscoder.cs) is a C# port of the transcoding half of `crn_decomp.h` from crunch (https://github.com/Unity-Technologies/crunch), limited to BC1 and BC3. It is an altered version of the original and is used under the zlib license:
 
 ```
 Copyright (c) 2010-2016 Richard Geldreich, Jr. and Binomial LLC
@@ -98,3 +103,61 @@ misrepresented as being the original software.
 
 3. This notice may not be removed or altered from any source distribution.
 ```
+
+## Poiyomi Toon Shader
+
+The shaders in `LumoraGodot/Shaders/Poiyomi/` and the shader generation in `LumoraCore/Source/Assets/Poiyomi/` derive from Poiyomi Toon Shader 10.0.24.
+Copyright (c) 2026 Poiyomi Labs.
+These portions remain under the MIT License; see [the full license](LumoraGodot/Shaders/Poiyomi/LICENSE.txt).
+Lumora's port to Godot and its changes are under the LumoraVR Source Available License.
+
+Poiyomi Toon Shader carries code from others, each under MIT, with its notice kept where the code sits: wraikny (`Core/PoiHelpers.gdshaderinc`), mmikk (`Core/PoiStochastic.gdshaderinc`), orels1 (`Modules/PoiReflections.gdshaderinc`), yoship1639's UniToon (`Modules/PoiNormalCorrect.gdshaderinc`), and Unity's `Skybox-Cubed.shader` (`Modules/PoiCubemap.gdshaderinc`).
+
+## Xiexe's Unity Shaders
+
+`LumoraGodot/Shaders/Xiexe_Core.gdshaderinc`, the `Mat_Xiexe` shaders and `XiexeToonMaterial.cs` derive from XSToon.
+Copyright (c) 2019 Xiexe.
+These portions remain under the MIT License; see [the full license](ThirdParty/Xiexe-MIT.txt).
+Lumora's port to Godot and its changes are under the LumoraVR Source Available License.
+
+## Unity built-in shaders
+
+`LumoraGodot/Shaders/PBS_Metallic_Core.gdshaderinc`, `PBS_Specular_Core.gdshaderinc`, `PBS_Specular_Light.gdshaderinc` and `Mat_PBS_Specular.gdshader` derive from Unity's built-in Standard shader.
+Copyright (c) 2016 Unity Technologies.
+These portions remain under the MIT License; see [the full license](ThirdParty/Unity-Built-in-Shaders-MIT.txt).
+Lumora's port to Godot and its changes are under the LumoraVR Source Available License.
+
+## LiteNetLib
+
+`ThirdParty/LiteNetLib/` is LiteNetLib 2.0.2 (https://github.com/RevenantX/LiteNetLib, commit 90595d2ee804aaafce8a59d748fa339c362abf47, the commit the 2.0.2 package was built from), built from source.
+Copyright (c) 2025 Ruslan Pyrch.
+It remains under the MIT License; see [the full license](ThirdParty/LiteNetLib/LICENSE.txt).
+Lumora's changes: a wider reliable window on the channels a manager names (`NetConstants.WideWindowSize`, `NetManager.WideChannels`) and its own `ProtocolId`.
+
+## Bouncy Castle
+
+`LumoraNexus/Source/Security/` uses the BouncyCastle.Cryptography 2.7.0 NuGet package (https://github.com/bcgit/bc-csharp, commit 4007498b13582d90ee1eda5d9920c324428b98b3) for P-256 keys and signatures in managed code, where the platform's crypto library has none. It is used unmodified, under the MIT License:
+
+```
+Copyright (c) 2000-2026 The Legion of the Bouncy Castle Inc. (https://www.bouncycastle.org).
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute,
+sub license, and/or sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions: The above copyright notice and this
+permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## FFmpeg
+
+Screen sharing (`LumoraCore/Source/Casting/`) encodes and decodes H.264 with FFmpeg (https://ffmpeg.org), loaded at run time from its own shared libraries in `data_*/ffmpeg` (`avcodec`, `avutil`, `swscale`, `swresample`). The build shipped is an LGPL build with no GPL parts and no libx264, the BtbN FFmpeg-Builds `lgpl-shared` build of the FFmpeg 8.1 release branch (https://github.com/BtbN/FFmpeg-Builds), pinned by name and SHA-256 in `ThirdParty/MediaDependencies/fetch.py`.
+FFmpeg is copyright the FFmpeg developers and is used unmodified under the GNU Lesser General Public License; the version and full text ship next to the libraries as `LICENSE-ffmpeg.txt`, and `SOURCE-ffmpeg.txt` names the exact build, its build scripts and the FFmpeg source it was built from.
+The libraries are plain files next to the game, never linked into it, so they can be swapped for any compatible build of the same major version.
+That build includes Cisco's OpenH264 (https://github.com/cisco/openh264), built from source, under the BSD 2-Clause License, as the software encoder used when no hardware encoder opens.
+LumoraCore reaches the libraries through the FFmpeg.AutoGen NuGet package, which carries its own MIT license.

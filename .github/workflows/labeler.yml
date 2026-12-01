@@ -11,10 +11,8 @@ jobs:
     runs-on: ubuntu-latest
 
     permissions:
-      # required for all workflows
       issues: write
 
-      # only required for workflows in private repositories
       actions: read
       contents: read
 

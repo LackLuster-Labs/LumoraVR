@@ -1,11 +1,5 @@
 name: Release Build
 
-# Manual-dispatch only. Builds Godot Mono release exports for Linux + Windows,
-# stamps a date-based version into the binaries, packages each platform into a
-# zip, and attaches them to a GitHub Release tagged v<version>.
-#
-# Version format: YYYY.MM.DD.<run_number> (e.g. 2026.05.07.142). Override with
-# the version_override input if you need a hotfix or custom version string.
 on:
   workflow_dispatch:
     inputs:
@@ -29,8 +23,9 @@ on:
         type: boolean
 
 env:
-  GODOT_VERSION: 4.7-dev4
-  DOTNET_VERSION: 10.0.x
+  GODOT_VERSION: 4.8-beta5
+  DOTNET_VERSION: 11.0.x
+  ANDROID_DOTNET_VERSION: 10.0.x
   SOLUTION_PATH: LumoraGodot/Lumora.sln
   GODOT_PROJECT_DIR: LumoraGodot
 
@@ -58,6 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      LUMORA_NATIVE_ROOT: ${{ runner.temp }}/lumora-native
     steps:
       - name: Checkout
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -116,13 +112,16 @@ jobs:
             -e "s/^application\\/product_version=.*/application\\/product_version=\"${VERSION}\"/" \
             export_presets.cfg
 
-      # One Linux build serves Linux desktops, PCVR and the Steam Frame (x86_64 runs there through FEX).
-      # It carries its own libVLC, checked here by loading every library and plugin on this runner.
+      - name: Prepare desktop media dependencies
+        run: |
+          python3 ThirdParty/MediaDependencies/fetch.py --rid linux-x64
+          python3 ThirdParty/MediaDependencies/fetch.py --rid linux-x64 --check
+
       - name: Bundle libVLC for Linux
         run: |
           set -euo pipefail
-          python3 tools/libvlc_linux.py
-          python3 tools/libvlc_linux.py --check
+          python3 ThirdParty/LibVlc/libvlc_linux.py
+          python3 ThirdParty/LibVlc/libvlc_linux.py --check
 
       - name: Build .NET solution
         run: |
@@ -142,8 +141,12 @@ jobs:
           set -euo pipefail
           mkdir -p ../build/linux
           godot --headless --export-release "Linux" ../build/linux/LumoraVR.x86_64
-          test -f ../build/linux/data_Lumora_linuxbsd_x86_64/libvlc/linux-x64/lib/libvlc.so.5
-          # Steam's app id beside the executable, for a build started straight from its folder.
+          DATA=../build/linux/data_Lumora_linuxbsd_x86_64
+          for FILE in libvlc/linux-x64/lib/libvlc.so.5 tools/yt-dlp tools/deno \
+            ffmpeg/libavcodec.so.62 ffmpeg/libavutil.so.60 ffmpeg/libswresample.so.6 ffmpeg/libswscale.so.9 \
+            tools/LICENSE-deno.md tools/LICENSE-yt-dlp.txt ffmpeg/LICENSE-ffmpeg.txt ffmpeg/SOURCE-ffmpeg.txt; do
+            test -s "$DATA/$FILE"
+          done
           cp steam_appid.txt ../build/linux/
           cp Launchers/Lumora-Frame.sh ../build/linux/
           chmod +x ../build/linux/Lumora-Frame.sh
@@ -167,6 +170,7 @@ jobs:
     runs-on: windows-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      LUMORA_NATIVE_ROOT: ${{ runner.temp }}/lumora-native
     steps:
       - name: Checkout
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -234,6 +238,13 @@ jobs:
           $content = $content -replace 'application/product_version=".*"', "application/product_version=""$env:VERSION"""
           Set-Content -Path $path -Value $content -NoNewline
 
+      - name: Prepare desktop media dependencies
+        run: |
+          python ThirdParty/MediaDependencies/fetch.py --rid win-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python ThirdParty/MediaDependencies/fetch.py --rid win-x64 --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build .NET solution
         run: |
           dotnet restore ${{ env.SOLUTION_PATH }}
@@ -243,12 +254,7 @@ jobs:
         working-directory: ${{ env.GODOT_PROJECT_DIR }}
         shell: pwsh
         run: |
-          # Godot 4.6.2 on Windows imports cleanly but then hangs (or
-          # segfaults) on shutdown after "Loading editor layout" - the
-          # actual work is done by the time it gets stuck. Run with a
-          # hard timeout and kill it once it overruns; the cache it
-          # generated up to that point is what --export-release needs.
-          # - xlinka
+          # some editor builds finish importing then hang on exit - xlinka
           $proc = Start-Process -FilePath $env:GODOT_EXE `
             -ArgumentList '--headless','--import' `
             -NoNewWindow -PassThru
@@ -270,7 +276,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
-          # Steam's app id beside the executable, for a build started straight from its folder.
+          $data = Get-ChildItem ..\build\windows -Directory -Filter 'data_*' | Select-Object -First 1
+          if (-not $data) { throw 'The export has no managed data directory.' }
+          foreach ($file in @('tools/yt-dlp.exe', 'tools/deno.exe', 'ffmpeg/avcodec-62.dll',
+            'ffmpeg/avutil-60.dll', 'ffmpeg/swresample-6.dll', 'ffmpeg/swscale-9.dll',
+            'tools/LICENSE-deno.md', 'tools/LICENSE-yt-dlp.txt', 'ffmpeg/LICENSE-ffmpeg.txt', 'ffmpeg/SOURCE-ffmpeg.txt')) {
+            $path = Join-Path $data.FullName $file
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) {
+              throw "Missing exported dependency: $file"
+            }
+          }
           Copy-Item steam_appid.txt ..\build\windows\
           Get-ChildItem ..\build\windows
 
@@ -285,31 +300,10 @@ jobs:
   build-android:
     needs: version
     runs-on: ubuntu-latest
-    # Godot's release-signing validator (has_valid_keystore_credentials)
-    # parses keytool stdout and rejects valid credentials on CI - it checks
-    # the first 14 bytes of output for "keytool error:" instead of the exit
-    # code. We sidestep it by flipping package/signed=false in the preset
-    # (Godot exports an unaligned/unsigned APK) and run apksigner ourselves
-    # with the release keystore decoded from secrets.
-    #
-    # Required GitHub Secrets:
-    #   ANDROID_RELEASE_KEYSTORE_B64       base64 of release.keystore
-    #                                       (base64 -w0 release.keystore)
-    #   ANDROID_RELEASE_KEYSTORE_PASSWORD  storepass
-    #   ANDROID_RELEASE_KEY_ALIAS          alias inside the keystore
-    #   ANDROID_RELEASE_KEY_PASSWORD       optional; defaults to storepass
-    #                                       if the alias was created with a
-    #                                       matching key password.
-    #
-    # Generate the keystore once locally:
-    #   keytool -genkey -v -keystore lumora-release.keystore -alias lumora \
-    #           -keyalg RSA -keysize 2048 -validity 10000
-    # - xlinka
+    # godots keytool-output check rejects valid CI credentials so sign separately - xlinka
     env:
       VERSION: ${{ needs.version.outputs.version }}
-      # Android NDK pinned to the version Godot 4.6 ships with. Bumping this
-      # has historically caused link-time crashes inside the OpenXR vendor
-      # loaders - keep in sync with Godot release notes when upgrading.
+      # must match the export template and OpenXR vendor libraries - xlinka
       ANDROID_NDK_VERSION: "23.2.8568313"
       ANDROID_BUILD_TOOLS_VERSION: "34.0.0"
       ANDROID_PLATFORM: "android-34"
@@ -323,7 +317,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@9a946fdbd5fb07b82b2f5a4466058b876ab72bb2 # v5.3.0
         with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
+          dotnet-version: ${{ env.ANDROID_DOTNET_VERSION }}
 
       - name: Setup JDK 17
         uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
@@ -357,12 +351,6 @@ jobs:
       - name: Configure Godot editor settings (SDK + JDK paths)
         run: |
           set -euo pipefail
-          # Godot's Android exporter reads tool paths from editor_settings-4.tres,
-          # which doesn't exist on a fresh CI runner. We write a minimal one with
-          # just the SDK + JDK pointers; everything else falls back to defaults.
-          # ANDROID_HOME is set by android-actions/setup-android, JAVA_HOME by
-          # actions/setup-java.
-          # - xlinka
           mkdir -p "$HOME/.config/godot"
           cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
@@ -420,12 +408,9 @@ jobs:
             echo "::add-mask::${KEY_PASSWORD}"
           fi
 
-          # Strip whitespace/newlines that paste-style secrets sometimes carry.
           printf '%s' "${KEYSTORE_B64}" | tr -d '\r\n ' | base64 -d > release.keystore
           echo "Decoded release.keystore: $(stat -c '%s bytes' release.keystore)"
 
-          # Storepass + alias sanity check. apksigner does a full check later,
-          # but failing here means we don't waste time on the export first.
           if ! keytool -list \
             -keystore release.keystore \
             -storepass "${KEYSTORE_PASSWORD}" \
@@ -438,10 +423,11 @@ jobs:
 
       - name: Build .NET solution
         run: |
-          dotnet restore "${SOLUTION_PATH}"
+          dotnet restore "${SOLUTION_PATH}" -p:GodotTargetPlatform=android
           dotnet build "${SOLUTION_PATH}" \
             --no-restore \
             --configuration ExportRelease \
+            -p:GodotTargetPlatform=android \
             -p:Version=${VERSION}
 
       - name: Godot import pass
@@ -452,19 +438,7 @@ jobs:
         working-directory: ${{ env.GODOT_PROJECT_DIR }}
         run: |
           set -euo pipefail
-          # The "official" route is `godot --headless --install-android-build-template`
-          # but that runs Godot in editor mode, which loads C# scripts via the
-          # editor's Debug-config assembly. We only build ExportRelease here,
-          # so the editor pass dies with "Cannot instantiate C# script".
-          #
-          # Editor mode also tries to spin up OpenXR (because xr/openxr/enabled
-          # is true in project.godot) and logs a noisy failure on Linux CI with
-          # no runtime installed. Avoiding the editor pass kills that too.
-          #
-          # Instead we extract android_source.zip directly. That zip ships
-          # inside the mono export templates and IS what install-android-build-
-          # template would have extracted - we just cut Godot out of the loop.
-          # - xlinka
+          # direct extraction avoids loading editor scripts and OpenXR - xlinka
           GV="${GODOT_VERSION}"
           TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/${GV/-/.}.mono"
           ANDROID_TEMPLATE_ZIP="${TEMPLATE_DIR}/android_source.zip"
@@ -476,32 +450,17 @@ jobs:
             exit 1
           fi
 
-          # Godot's --install-android-build-template extracts the zip into
-          # `android/build/` (not into `android/` itself). The zip's root
-          # contains the build files at top level. Extract there so paths
-          # line up with what gradle and the export preset expect.
           rm -rf android
           mkdir -p android/build
           unzip -q -o "${ANDROID_TEMPLATE_ZIP}" -d android/build/
           test -f android/build/build.gradle || { echo "Android build template extracted but build.gradle missing"; ls -laR android || true; exit 1; }
 
-          # The editor's --install-android-build-template also writes a
-          # version marker file. Without it, the gradle export step fails
-          # with: "Trying to build from a gradle built template, but no
-          # version info for it exists." Content must match Godot's
-          # VERSION_FULL_CONFIG (major.minor.patch.status[.module_config])
-          # for the running editor; we derive it from GODOT_VERSION.
-          # - xlinka
+          # the exporter checks both markers against VERSION_FULL_CONFIG - xlinka
           GODOT_VERSION_FULL_CONFIG="${GV/-/.}.mono"
           printf '%s' "${GODOT_VERSION_FULL_CONFIG}" > android/.build_version
           printf '%s' "${GODOT_VERSION_FULL_CONFIG}" > android/build/version.txt
 
-          # And the editor also drops .gdignore files so its filesystem
-          # scanner does not index the build template tree. Without these,
-          # the second Android export (Pico after Quest) sees the merged
-          # assets/resources Quest wrote, registers every OpenXR singleton
-          # twice, and creates .webp.import companions in res/mipmap-*/
-          # that gradle's resource merger then rejects. - xlinka
+          # otherwise the next export imports generated android files again - xlinka
           touch android/.gdignore android/build/.gdignore
           echo "Android build template installed at android/build/ (version: ${GODOT_VERSION_FULL_CONFIG})"
 
@@ -539,9 +498,6 @@ jobs:
           if [ -n "${KEY_PASSWORD:-}" ]; then
             echo "::add-mask::${KEY_PASSWORD}"
           fi
-          # apksigner reads --key-pass from --ks-pass when omitted; we always
-          # pass it explicitly so a keystore with a distinct key password
-          # works without any extra alignment step.
           KEY_PASS="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
 
           APKSIGNER="${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS_VERSION}/apksigner"
@@ -564,8 +520,6 @@ jobs:
             echo "::endgroup::"
           done
 
-      # Defence-in-depth: wipe the decoded keystore even if signing or
-      # later steps fail. The uploaded artifacts only need the APKs/zips.
       - name: Scrub Android signing credentials from workspace
         if: always()
         working-directory: ${{ env.GODOT_PROJECT_DIR }}

@@ -1,10 +1,10 @@
-# Godot 4+ specific ignores
+# Godot
 .godot/
 *.old
 *.old.*
 /android/
 
-# Jetbrains
+# Editors
 .idea/
 *.DotSettings.*
 *.vsidx
@@ -16,6 +16,6 @@
 /LumoraGodot/addons/godotopenxrvendors/.bin
 /LumoraGodot/android
 
-# Linux libVLC bundle and its package cache (python tools/libvlc_linux.py); the lock file is tracked
-/.natives
-/tools
+# Python
+__pycache__/
+*.pyc

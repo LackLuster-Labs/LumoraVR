@@ -11,14 +11,13 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Description>LumoraWarden - Host-authoritative permission policy: actions, roles, world-mode floor and the authorization algorithm. Leaf assembly, references nothing.</Description>
+    <Description>World permissions and authorization.</Description>
     <Company>Lumora Project</Company>
     <Product>LumoraWarden</Product>
     <Version>0.1.0</Version>
   </PropertyGroup>
 
-  <!-- Keep this list EMPTY. Warden sits below the engine so the policy is a dependency the engine
-       cannot skip; referencing the engine back would let the gate be edited from inside what it
-       gates. It sees the world only through the interfaces it declares. -xlinka -->
+  <!-- keep this list EMPTY. warden sits below the engine so the engine can't skip the policy, a reference back lets
+       the gate be edited from inside what it gates. it sees the world only through its own interfaces -xlinka -->
   <ItemGroup />
 </Project>

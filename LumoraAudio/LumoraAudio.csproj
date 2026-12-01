@@ -11,7 +11,7 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Description>LumoraAudio - The audio mixer: samples, buffers, spaces, listeners, outputs, spatialisation, DSP chains, device seams. Pure C#, no datamodel, no engine types, no platform. Depends only on LumoraMath.</Description>
+    <Description>Audio mixing, decoding, spatialisation and effects.</Description>
     <Company>Lumora Project</Company>
     <Product>LumoraAudio</Product>
     <Version>0.1.0</Version>

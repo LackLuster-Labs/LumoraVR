@@ -18,6 +18,7 @@ config/name="LumoraVR"
 run/main_scene="uid://c8sly288nngj4"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="LumoraVR"
+config/project_settings_override="user://render_thread.cfg"
 config/features=PackedStringArray("4.8", "C#", "Forward Plus")
 config/icon="res://Assets/Textures/lumoravricon.svg"
 
@@ -539,25 +540,32 @@ pointing/emulate_mouse_from_touch.android_phone=false
 jolt_physics_3d/simulation/penetration_slop=0.003
 jolt_physics_3d/simulation/speculative_contact_distance=0.02
 jolt_physics_3d/limits/temporary_memory_buffer_size=64
-jolt_physics_3d/limits/max_linear_velocity=8.0
-jolt_physics_3d/limits/max_angular_velocity=16.0
 jolt_physics_3d/limits/max_bodies=65536
 jolt_physics_3d/limits/max_body_pairs=262144
 jolt_physics_3d/limits/max_contact_constraints=131072
 jolt_physics_3d/limits/temporary_memory_buffer_size.android=32
-#TheenginewriteseveryNode3Dtransformonceperrenderframefromtheengine#updateinLumoraEngineRunner._Process(input->worldupdate->SlotHookflush->#camerapositioning,allbeforetheframerenders).Godot'sphysicsinterpolation#assumestransformsonlychangeonthefixedphysicstick,soitsmearsevery#engine-drivennodebetweenstaleticksnapshotswhilethecamera(whichoptsout)#stayscrisp--thatmismatchiswhatmadehands,heldobjects,theavatar,andthe#contextmenujitterwhilemovingeventhoughtheyarerigidchildrenoftheuser#root.Per-render-frametransformwritesandinterpolationaremutuallyexclusive#wedrivetransformseveryframe,sotheinterpolationlayerstaysoff.common/physics_interpolation=false
 
 [rendering]
 
 rendering_device/staging_buffer/block_size_kb=1024
 rendering_device/staging_buffer/texture_upload_region_size_px=256
+rendering_device/staging_buffer/trim_transfer_workers=true
+rendering_device/pipeline_cache/enable=false
+rendering_device/shaders/respv_parse_on_demand=true
+rendering_device/shaders/skip_ubershader_above_kb=0
+rendering_device/blend_shapes/sparse=true
 renderer/rendering_method.mobile="forward_plus"
+driver/threads/thread_model=1
 textures/vram_compression/import_etc2_astc=true
-reflections/reflection_atlas/reflection_count=256
 reflections/reflection_atlas/reflection_size=128
+reflections/reflection_atlas/reflection_count=256
 textures/default_filters/anisotropic_filtering_level=4
 anti_aliasing/quality/use_debanding=true
 mesh_lod/lod_change/threshold_pixels=2.0
+driver/threads/thread_model.android=1
+driver/threads/thread_model.steam_frame=1
+rendering_device/pipeline_cache/enable.android=true
+rendering_device/pipeline_cache/enable.steam_frame=true
 renderer/rendering_method.android="mobile"
 renderer/rendering_method.steam_frame="mobile"
 

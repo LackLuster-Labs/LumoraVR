@@ -21,19 +21,17 @@ jobs:
       - name: Check for .old.N files in PR diff
         id: check
         run: |
-          # Get all files added or modified in this PR
           git fetch origin ${{ github.base_ref }}
           CHANGED_FILES=$(git diff --name-only --diff-filter=ACMR origin/${{ github.base_ref }}...HEAD)
 
           echo "Changed files:"
           echo "$CHANGED_FILES"
 
-          # Filter for files matching .old or .old.<digits> (e.g. file.old, file.old.1, file.old.42)
           OLD_FILES=$(echo "$CHANGED_FILES" | grep -E '\.old(\.[0-9]+)?$' || true)
 
           if [ -n "$OLD_FILES" ]; then
             echo "found=true" >> $GITHUB_OUTPUT
-            # Use a delimiter to safely handle filenames with special chars
+            # filenames can contain newlines - xlinka
             EOF=$(dd if=/dev/urandom bs=15 count=1 status=none | base64)
             echo "files<<$EOF" >> $GITHUB_OUTPUT
             echo "$OLD_FILES" >> $GITHUB_OUTPUT

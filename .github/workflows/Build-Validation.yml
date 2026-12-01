@@ -1,11 +1,9 @@
 name: .NET Build Validation
-# runs on PRs targeting main - if this fails it's YOUR fault, fix your shit before opening a PR
 on:
   pull_request:
     branches:
       - main
 
-# needs write perms to slap labels on PRs, apparently this isn't obvious to github
 permissions:
   contents: read
   pull-requests: write
@@ -26,18 +24,15 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@9a946fdbd5fb07b82b2f5a4466058b876ab72bb2 # v5.3.0
       with:
-        # LumoraCore and LumoraCDN are net10.0 - net9 will NOT build them, learned this the hard way
-        # whoever changed the csproj targets without updating this workflow, i hate you
-        dotnet-version: '10.0.x'
+        dotnet-version: '11.0.x'
 
     - name: Restore dependencies
-      # continue-on-error so we can still slap the label on before dying
       run: dotnet restore LumoraGodot/Lumora.sln
       continue-on-error: true
 
     - name: Build solution
       id: build
-      # ExportRelease maps to Release for LumoraCore in the sln - don't touch this config name
+      # still need to report the failure on the PR - xlinka
       run: dotnet build LumoraGodot/Lumora.sln --no-restore --configuration ExportRelease
       continue-on-error: true
 
@@ -72,5 +67,5 @@ jobs:
     - name: Fail if build errors found
       if: steps.build.outcome == 'failure'
       run: |
-        echo "::error::Build failed. Fix your damn build errors before asking for a merge."
+        echo "::error::Build failed. See the build log for errors."
         exit 1
