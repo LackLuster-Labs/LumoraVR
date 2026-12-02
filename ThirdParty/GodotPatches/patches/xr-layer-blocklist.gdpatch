@@ -1,0 +1,153 @@
+about: every implicit OpenXR API layer loads as it would in any other app. --block-xr-layers=<pattern> keeps the layers it names out of this start only, an emergency switch and nothing more. xr/openxr/lumora_blocked_implicit_layers is still read and empty by default
+# implicit layers load into every OpenXR app, other software's facial and hand tracking layers among them. they load
+# here like everywhere else, nothing is blocked unless a launch option asks
+# Windows only, reads both hives and both registry views of SOFTWARE/Khronos/OpenXR/1/ApiLayers/Implicit, parses each
+# enabled manifest and logs one line per layer. a layer whose name or library file matches a --block-xr-layers pattern
+# (comma separated, wildcards, the option may repeat) or the project setting xr/openxr/lumora_blocked_implicit_layers
+# (empty unless a build puts something there) gets its disable_environment set to 1 with
+# SetEnvironmentVariableW, the call the loader's getenv reads. nothing outside this process changes
+
+@@ file: modules/openxr/openxr_api.h
+@@ hunk: blocklist declaration
+@@ near: 	void report_frame_loop_error(XrResult &r_last_error, XrResult p_result, const char *p_what);
+@@ find
+	void report_frame_loop_error(XrResult &r_last_error, XrResult p_result, const char *p_what);
+@@ replace
+	void report_frame_loop_error(XrResult &r_last_error, XrResult p_result, const char *p_what);
+	// lumora: lists the implicit API layers and keeps out the ones a launch option names, Windows only, see openxr_api.cpp - xlinka
+	static void lumora_filter_implicit_layers();
+@@ end
+
+
+@@ file: modules/openxr/openxr_api.cpp
+@@ hunk: filter before the loader looks
+@@ in: bool OpenXRAPI::initialize(const String &p_rendering_driver) {
+@@ find
+bool OpenXRAPI::initialize(const String &p_rendering_driver) {
+	ERR_FAIL_COND_V_MSG(instance != XR_NULL_HANDLE, false, "OpenXR instance was already created");
+
+	if (!openxr_loader_init()) {
+@@ replace
+bool OpenXRAPI::initialize(const String &p_rendering_driver) {
+	ERR_FAIL_COND_V_MSG(instance != XR_NULL_HANDLE, false, "OpenXR instance was already created");
+
+#ifdef WINDOWS_ENABLED
+	// lumora: before the loader first reads its layer list, see lumora_filter_implicit_layers at the end of this file - xlinka
+	lumora_filter_implicit_layers();
+#endif
+
+	if (!openxr_loader_init()) {
+@@ end
+
+@@ hunk: implicit layer list
+@@ in: OpenXRAPI::OpenXRAlphaBlendModeSupport OpenXRAPI::is_environment_blend_mode_alpha_blend_supported() {
+@@ find
+	return OPENXR_ALPHA_BLEND_MODE_SUPPORT_NONE;
+}
+@@ replace
+	return OPENXR_ALPHA_BLEND_MODE_SUPPORT_NONE;
+}
+
+#ifdef WINDOWS_ENABLED
+#include "core/io/file_access.h"
+#include "core/io/json.h"
+#include "core/os/os.h"
+
+#include <windows.h>
+
+// lumora: implicit OpenXR API layers load into every OpenXR app unasked and they load here too, a bug report needs
+// to know which ones were in, so each gets a line before the loader looks. --block-xr-layers=<pattern> keeps the
+// ones it names out of this start by setting their own disable variable in this process only, wildcards against
+// the layer name and its library file name. no pattern, nothing blocked. xr/openxr/lumora_blocked_implicit_layers
+// is read too and empty unless a build ships a pattern there. at the end of the file so windows.h
+// reaches nothing else here - xlinka
+static bool lumora_layer_blocked(const String &p_name, const String &p_library_file, const PackedStringArray &p_patterns, String &r_pattern) {
+	for (const String &pattern : p_patterns) {
+		if (!pattern.is_empty() && (p_name.matchn(pattern) || p_library_file.matchn(pattern))) {
+			r_pattern = pattern;
+			return true;
+		}
+	}
+	return false;
+}
+
+static void lumora_filter_implicit_layer(const String &p_manifest, const PackedStringArray &p_patterns) {
+	String text = FileAccess::get_file_as_string(p_manifest.replace("\\", "/"));
+	Variant parsed = text.is_empty() ? Variant() : JSON::parse_string(text);
+	if (parsed.get_type() != Variant::DICTIONARY) {
+		print_line(vformat("OpenXR: implicit layer %s, its manifest could not be read", p_manifest));
+		return;
+	}
+	Dictionary root = parsed;
+	Dictionary layer = root.get("api_layer", Dictionary());
+	String name = layer.get("name", p_manifest.get_file());
+	String library = String(layer.get("library_path", "")).get_file();
+	String disable = layer.get("disable_environment", "");
+	String pattern;
+	if (!lumora_layer_blocked(name, library, p_patterns, pattern)) {
+		print_line(vformat("OpenXR: implicit layer %s (%s) loads", name, library));
+	} else if (disable.is_empty()) {
+		print_line(vformat("OpenXR: implicit layer %s (%s) matches the block pattern %s but names no disable variable, it loads anyway", name, library, pattern));
+	} else {
+		SetEnvironmentVariableW((LPCWSTR)disable.utf16().get_data(), L"1");
+		print_line(vformat("OpenXR: implicit layer %s (%s) kept out of this start by the block pattern %s, %s=1 for this process only", name, library, pattern, disable));
+	}
+}
+
+static void lumora_read_block_option(const List<String> &p_args, PackedStringArray &r_patterns) {
+	const String option = "--block-xr-layers=";
+	for (const String &arg : p_args) {
+		if (!arg.begins_with(option)) {
+			continue;
+		}
+		for (const String &pattern : arg.substr(option.length()).split(",", false)) {
+			r_patterns.push_back(pattern.strip_edges());
+		}
+	}
+}
+
+void OpenXRAPI::lumora_filter_implicit_layers() {
+	PackedStringArray patterns = GLOBAL_DEF(PropertyInfo(Variant::PACKED_STRING_ARRAY, "xr/openxr/lumora_blocked_implicit_layers"), PackedStringArray());
+	lumora_read_block_option(OS::get_singleton()->get_cmdline_args(), patterns);
+	lumora_read_block_option(OS::get_singleton()->get_cmdline_user_args(), patterns);
+
+	// both hives and both registry views, as many places as a layer installer may have written to
+	const HKEY hives[] = { HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER };
+	const REGSAM views[] = { KEY_WOW64_64KEY, KEY_WOW64_32KEY };
+	Vector<String> seen;
+	for (HKEY hive : hives) {
+		for (REGSAM view : views) {
+			HKEY key = nullptr;
+			if (RegOpenKeyExW(hive, L"SOFTWARE\\Khronos\\OpenXR\\1\\ApiLayers\\Implicit", 0, KEY_QUERY_VALUE | view, &key) != ERROR_SUCCESS) {
+				continue;
+			}
+			for (DWORD index = 0;; index++) {
+				wchar_t value_name[1024];
+				DWORD name_size = 1023;
+				DWORD type = 0;
+				DWORD value = 1;
+				DWORD value_size = sizeof(value);
+				LONG result = RegEnumValueW(key, index, value_name, &name_size, nullptr, &type, (LPBYTE)&value, &value_size);
+				if (result == ERROR_NO_MORE_ITEMS) {
+					break;
+				}
+				if (result != ERROR_SUCCESS || type != REG_DWORD) {
+					continue;
+				}
+				String manifest = String::utf16((const char16_t *)value_name, (int)name_size);
+				if (seen.has(manifest.to_lower())) {
+					continue;
+				}
+				seen.push_back(manifest.to_lower());
+				if (value != 0) {
+					print_line(vformat("OpenXR: implicit layer %s off on this machine", manifest));
+					continue;
+				}
+				lumora_filter_implicit_layer(manifest, patterns);
+			}
+			RegCloseKey(key);
+		}
+	}
+}
+#endif
+@@ end

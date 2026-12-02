@@ -1,0 +1,20 @@
+about: texture arrays whose layers upload through several transfer workers get every worker waited on, not only the last one
+
+@@ file: servers/rendering/rendering_device.cpp
+@@ hunk: track every upload worker
+@@ near: const bool copy_pass = (pass == 1);
+@@ find
+		if (copy_pass) {
+			transfer_worker = _acquire_transfer_worker(staging_local_offset, required_align, staging_worker_offset);
+			texture->transfer_worker_index = transfer_worker->index;
+
+@@ replace
+		if (copy_pass) {
+			transfer_worker = _acquire_transfer_worker(staging_local_offset, required_align, staging_worker_offset);
+			// a texture tracks one worker, array layers left on another went unwaited by draws, readbacks and the free (garbage layers, copies into freed images), so that one is marked needed now - xlinka
+			if (texture->transfer_worker_index >= 0 && uint32_t(texture->transfer_worker_index) != transfer_worker->index) {
+				_check_transfer_worker_operation(texture->transfer_worker_index, texture->transfer_worker_operation);
+			}
+			texture->transfer_worker_index = transfer_worker->index;
+
+@@ end

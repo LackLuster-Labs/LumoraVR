@@ -1,0 +1,254 @@
+about: the C# binding swaps its handle under the mutex the dispose releases it with, and a dispose lets go of the handle before its reference, so a thread dropping the last engine reference while main disposes the object cannot free the handle twice
+# the reference callback swapped strong and weak handles with no lock while godotsharp_internal_refcounted_disposed
+# released the same handle under script_gchandle_release_mutex, with the render on its own thread that freed a handle
+# twice and handed its slot to something else (the 11-12 crashes). both swaps now hold that mutex and look again under it.
+# not language_bind_mutex: binding setup calls reference() while holding it
+# the dispose also read the binding after its unreference, when another thread (the renderer letting go of the image
+# a texture was updated from) could take the count to zero and delete the object and binding under it, so the handle
+# still went twice (v7r1 lasted 208 s of HandleRace, stock 5 s). it releases first now, while its own reference
+# keeps the object alive
+# the game reads dotnet/runtime/binding_race_fixed and only puts the render on its own thread when it is there
+# at quit the scene goes, then the C# language, and only then the rendering server syncs. the render thread was still
+# running the last frames' commands and dropped the images they held while the language tore the bindings down, so
+# a separate-thread quit died in a finalizer (0xC0000005 in GodotObject.Dispose, every HandleRace quit on v7r2). the
+# server syncs before the languages finish now
+# finalizers also run on their own thread all through the quit and touched native objects while finalize walked the
+# bindings with no lock, or after the servers were gone (stock v7p died the same way at quit in safe mode under
+# HandleRace's forced collections). once finalize starts they leave native objects alone, those leak at exit
+
+@@ file: modules/mono/csharp_script.cpp
+@@ hunk: lock the swap to strong
+@@ in: GDExtensionBool CSharpLanguage::_instance_binding_reference_callback(void *p_token, void *p_binding, GDExtensionBool p_reference) {
+@@ find
+		if (refcount > 1 && gchandle.is_weak()) { // The managed side also holds a reference, hence 1 instead of 0
+@@ replace
+		if (refcount > 1 && gchandle.is_weak()) { // The managed side also holds a reference, hence 1 instead of 0
+			// lumora: a dispose on another thread releases this handle under the release mutex, the swap takes it too and
+			// checks again under it, else both free the same handle - xlinka
+			MutexLock release_lock(get_singleton()->script_gchandle_release_mutex);
+			if (!script_binding.inited || gchandle.is_released() || !gchandle.is_weak() || rc_owner->get_reference_count() <= 1) {
+				return false;
+			}
+@@ end
+
+@@ file: modules/mono/csharp_script.cpp
+@@ hunk: lock the swap to weak
+@@ in: GDExtensionBool CSharpLanguage::_instance_binding_reference_callback(void *p_token, void *p_binding, GDExtensionBool p_reference) {
+@@ find
+		if (refcount == 1 && !gchandle.is_released() && !gchandle.is_weak()) { // The managed side also holds a reference, hence 1 instead of 0
+@@ replace
+		if (refcount == 1 && !gchandle.is_released() && !gchandle.is_weak()) { // The managed side also holds a reference, hence 1 instead of 0
+			// lumora: same mutex as the dispose, see the swap to strong above - xlinka
+			MutexLock release_lock(get_singleton()->script_gchandle_release_mutex);
+			if (!script_binding.inited || gchandle.is_released() || gchandle.is_weak() || rc_owner->get_reference_count() != 1) {
+				return refcount == 0;
+			}
+@@ end
+
+@@ file: modules/mono/glue/runtime_interop.cpp
+@@ hunk: release before the unreference
+@@ in: void godotsharp_internal_refcounted_disposed(Object *p_ptr, GCHandleIntPtr p_gchandle_to_free, bool p_is_finalizer) {
+@@ find
+	// Unsafe refcount decrement. The managed instance also counts as a reference.
+	// See: CSharpLanguage::alloc_instance_binding_data(Object *p_object)
+	CSharpLanguage::get_singleton()->pre_unsafe_unreference(rc);
+	if (rc->unreference()) {
+		memdelete(rc);
+	} else {
+		void *data = CSharpLanguage::get_existing_instance_binding(rc);
+
+		if (data) {
+			CSharpScriptBinding &script_binding = ((RBMap<Object *, CSharpScriptBinding>::Element *)data)->get();
+			if (script_binding.inited) {
+				if (!script_binding.gchandle.is_released()) {
+					if (rc->get_reference_count() == 1 && script_binding.gchandle.is_weak()) {
+						// The GCHandle is just swapped, so get the swapped handle to release
+						// See: CSharpLanguage::_instance_binding_reference_callback(void *p_token, void *p_binding, GDExtensionBool p_reference)
+						p_gchandle_to_free = script_binding.gchandle.get_intptr();
+					}
+					CSharpLanguage::release_binding_gchandle_thread_safe(p_gchandle_to_free, script_binding);
+				}
+			}
+		}
+	}
+@@ replace
+	// lumora: the handle goes before the reference. after the unreference another thread, the renderer letting go of
+	// the image a texture was updated from, can take the count to zero and delete the object and its binding while
+	// this still reads them, and both freed the handle. released first, nothing swaps it on the way down either - xlinka
+	void *data = CSharpLanguage::get_existing_instance_binding(rc);
+	if (data) {
+		CSharpScriptBinding &script_binding = ((RBMap<Object *, CSharpScriptBinding>::Element *)data)->get();
+		if (script_binding.inited && !script_binding.gchandle.is_released()) {
+			CSharpLanguage::release_binding_gchandle_thread_safe(p_gchandle_to_free, script_binding);
+		}
+	}
+
+	// Unsafe refcount decrement. The managed instance also counts as a reference.
+	// See: CSharpLanguage::alloc_instance_binding_data(Object *p_object)
+	CSharpLanguage::get_singleton()->pre_unsafe_unreference(rc);
+	if (rc->unreference()) {
+		memdelete(rc);
+	}
+@@ end
+
+@@ file: modules/mono/csharp_script.cpp
+@@ hunk: tell the game the fixes are in
+@@ in: void CSharpLanguage::init() {
+@@ find
+	GLOBAL_DEF("dotnet/project/assembly_name", "");
+@@ replace
+	GLOBAL_DEF("dotnet/project/assembly_name", "");
+	// lumora: the game checks this before it draws on a thread of its own, older builds free handles twice there - xlinka
+	GLOBAL_DEF_INTERNAL("dotnet/runtime/binding_race_fixed", true);
+@@ end
+
+@@ file: main/main.cpp
+@@ hunk: drain the render thread before the languages finish
+@@ in: void Main::cleanup(bool p_force) {
+@@ find
+	ScriptServer::finish_languages();
+@@ replace
+	// lumora: with the render on its own thread the last frames' commands still hold references, an image a texture
+	// was updated from, and drop them on that thread. drain it first, else they free C# bindings while the language
+	// below tears them down and the process dies on the way out - xlinka
+	if (rendering_server) {
+		RenderingServer::get_singleton()->sync();
+	}
+
+	ScriptServer::finish_languages();
+@@ end
+
+@@ file: modules/mono/csharp_script.h
+@@ hunk: finalizer gate
+@@ in: class CSharpLanguage : public ScriptLanguage {
+@@ find
+public:
+	static void *get_instance_binding(Object *p_object);
+@@ replace
+public:
+	// lumora: finalizers run on their own thread all through the quit. once finalize() starts they leave native objects
+	// alone (those leak at exit, nothing else) and finalize waits for the ones already inside - xlinka
+	static std::atomic<uint32_t> interop_inside;
+	static std::atomic<bool> interop_closed;
+	static bool interop_enter() {
+		interop_inside.fetch_add(1);
+		if (interop_closed.load()) {
+			interop_inside.fetch_sub(1);
+			return false;
+		}
+		return true;
+	}
+	static void interop_leave() { interop_inside.fetch_sub(1); }
+	struct InteropInside {
+		bool in;
+		InteropInside() :
+				in(interop_enter()) {}
+		~InteropInside() {
+			if (in) {
+				interop_leave();
+			}
+		}
+	};
+
+	static void *get_instance_binding(Object *p_object);
+@@ end
+
+@@ file: modules/mono/csharp_script.cpp
+@@ hunk: finalizer gate storage
+@@ near: CSharpLanguage *CSharpLanguage::singleton = nullptr;
+@@ find
+CSharpLanguage *CSharpLanguage::singleton = nullptr;
+@@ replace
+CSharpLanguage *CSharpLanguage::singleton = nullptr;
+std::atomic<uint32_t> CSharpLanguage::interop_inside{ 0 };
+std::atomic<bool> CSharpLanguage::interop_closed{ false };
+@@ end
+
+@@ file: modules/mono/csharp_script.cpp
+@@ hunk: close the finalizer gate
+@@ in: void CSharpLanguage::finalize() {
+@@ find
+	finalizing = true;
+@@ replace
+	// lumora: see interop_enter. from here finalizers leave native objects alone, the ones inside are waited for, two
+	// seconds at most so a stuck one cannot hang the quit - xlinka
+	interop_closed.store(true);
+	for (int i = 0; i < 20000 && interop_inside.load() > 0; i++) {
+		OS::get_singleton()->delay_usec(100);
+	}
+
+	finalizing = true;
+@@ end
+
+@@ file: modules/mono/glue/runtime_interop.cpp
+@@ hunk: gate the handle lookup
+@@ in: GCHandleIntPtr godotsharp_internal_object_get_associated_gchandle(Object *p_ptr) {
+@@ find
+#ifdef DEBUG_ENABLED
+	CRASH_COND(p_ptr == nullptr);
+#endif
+
+	if (p_ptr->get_script_instance()) {
+@@ replace
+#ifdef DEBUG_ENABLED
+	CRASH_COND(p_ptr == nullptr);
+#endif
+
+	// lumora: see CSharpLanguage::interop_enter - xlinka
+	CSharpLanguage::InteropInside inside;
+	if (!inside.in) {
+		return { nullptr };
+	}
+
+	if (p_ptr->get_script_instance()) {
+@@ end
+
+@@ file: modules/mono/glue/runtime_interop.cpp
+@@ hunk: gate the object dispose
+@@ in: void godotsharp_internal_object_disposed(Object *p_ptr, GCHandleIntPtr p_gchandle_to_free) {
+@@ find
+#ifdef DEBUG_ENABLED
+	CRASH_COND(p_ptr == nullptr);
+#endif
+
+	if (p_ptr->get_script_instance()) {
+@@ replace
+#ifdef DEBUG_ENABLED
+	CRASH_COND(p_ptr == nullptr);
+#endif
+
+	// lumora: see CSharpLanguage::interop_enter - xlinka
+	CSharpLanguage::InteropInside inside;
+	if (!inside.in) {
+		return;
+	}
+
+	if (p_ptr->get_script_instance()) {
+@@ end
+
+@@ file: modules/mono/glue/runtime_interop.cpp
+@@ hunk: gate the refcounted dispose
+@@ in: void godotsharp_internal_refcounted_disposed(Object *p_ptr, GCHandleIntPtr p_gchandle_to_free, bool p_is_finalizer) {
+@@ find
+#ifdef DEBUG_ENABLED
+	CRASH_COND(p_ptr == nullptr);
+	// This is only called with RefCounted derived classes
+	CRASH_COND(!Object::cast_to<RefCounted>(p_ptr));
+#endif
+
+	RefCounted *rc = static_cast<RefCounted *>(p_ptr);
+@@ replace
+#ifdef DEBUG_ENABLED
+	CRASH_COND(p_ptr == nullptr);
+	// This is only called with RefCounted derived classes
+	CRASH_COND(!Object::cast_to<RefCounted>(p_ptr));
+#endif
+
+	// lumora: see CSharpLanguage::interop_enter - xlinka
+	CSharpLanguage::InteropInside inside;
+	if (!inside.in) {
+		return;
+	}
+
+	RefCounted *rc = static_cast<RefCounted *>(p_ptr);
+@@ end

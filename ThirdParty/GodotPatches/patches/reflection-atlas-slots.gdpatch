@@ -1,0 +1,296 @@
+about: probes past the atlas count wait for a slot instead of rendering to slot -1, the least recently drawn probe gives its slot up, a probe is drawn only from a slot holding its own finished capture, and an update once probe renders one face a frame
+# stock picked no slot once every slot was owned (pass_min started at 0), rendered six faces to a null framebuffer and then indexed slot -1
+# a slot is never taken from a probe drawn last frame or still rendering, so probes past the count wait instead of evicting each other every frame
+
+@@ file: servers/rendering/renderer_rd/storage_rd/light_storage.h
+@@ hunk: capture finished flag
+@@ near: struct ReflectionProbeInstance {
+@@ find
+		bool dirty = true;
+		bool rendering = false;
+		int processing_layer = 1;
+@@ replace
+		bool dirty = true;
+		bool rendering = false;
+		int processing_layer = 1;
+		// its slot holds its own finished capture, until then it is not drawn - xlinka
+		bool filled = false;
+@@ end
+
+@@ file: servers/rendering/renderer_rd/storage_rd/light_storage.cpp
+@@ hunk: probe cluster takes the new size
+@@ near: void LightStorage::reflection_atlas_set_size(RID p_ref_atlas, int p_reflection_size, int p_reflection_count) {
+@@ find
+	if (ra->cluster_builder) {
+		// only if we're using our cluster
+		ra->cluster_builder->setup(Size2i(ra->size, ra->size), max_cluster_elements, RID(), RID(), RID());
+	}
+
+	ra->size = p_reflection_size;
+	ra->count = p_reflection_count;
+@@ replace
+	ra->size = p_reflection_size;
+	ra->count = p_reflection_count;
+
+	// the probe cluster takes the new size, it kept the old one and binned lights for the wrong face size - xlinka
+	if (ra->cluster_builder && ra->size > 0) {
+		// only if we're using our cluster
+		ra->cluster_builder->setup(Size2i(ra->size, ra->size), max_cluster_elements, RID(), RID(), RID());
+	}
+@@ end
+
+@@ hunk: release without a slot
+@@ near: void LightStorage::reflection_probe_release_atlas_index(RID p_instance) {
+@@ find
+	ERR_FAIL_INDEX(rpi->atlas_index, atlas->reflections.size());
+	atlas->reflections.write[rpi->atlas_index].owner = RID();
+@@ replace
+	// a probe that never got a slot still lets the atlas go, and a slot someone else owns is left alone - xlinka
+	if (rpi->atlas_index >= 0 && rpi->atlas_index < atlas->reflections.size() && atlas->reflections[rpi->atlas_index].owner == p_instance) {
+		atlas->reflections.write[rpi->atlas_index].owner = RID();
+	}
+@@ end
+
+@@ hunk: release empties the slot
+@@ near: void LightStorage::reflection_probe_release_atlas_index(RID p_instance) {
+@@ find
+	rpi->atlas_index = -1;
+	rpi->atlas = RID();
+@@ replace
+	rpi->atlas_index = -1;
+	rpi->atlas = RID();
+	rpi->filled = false;
+@@ end
+
+@@ hunk: drawn only from its own capture
+@@ near: bool LightStorage::reflection_probe_instance_has_reflection(RID p_instance) {
+@@ find
+	return rpi->atlas.is_valid();
+@@ replace
+	// a slot still holding someone else's capture or none at all drew the wrong reflection - xlinka
+	return rpi->atlas.is_valid() && rpi->atlas_index >= 0 && rpi->filled;
+@@ end
+
+@@ hunk: least recently drawn slot
+@@ near: atlas->render_buffers->configure_for_reflections(Size2i(atlas->size, atlas->size));
+@@ find
+		//find the one used last
+		if (rpi->atlas_index == -1) {
+			//everything is in use, find the one least used via LRU
+			uint64_t pass_min = 0;
+
+			for (int i = 0; i < atlas->reflections.size(); i++) {
+				ReflectionProbeInstance *rpi2 = reflection_probe_instance_owner.get_or_null(atlas->reflections[i].owner);
+				if (rpi2->last_pass < pass_min) {
+					pass_min = rpi2->last_pass;
+					rpi->atlas_index = i;
+				}
+			}
+		}
+	}
+
+	if (rpi->atlas_index != -1) { // should we fail if this is still -1 ?
+		atlas->reflections.write[rpi->atlas_index].owner = p_instance;
+	}
+@@ replace
+		// every slot taken, the least recently drawn probe gives its slot up, never one drawn last frame or still rendering - xlinka
+		if (rpi->atlas_index == -1) {
+			const uint64_t frame = RSG::rasterizer->get_frame_number();
+			uint64_t pass_min = UINT64_MAX;
+			int evict = -1;
+			for (int i = 0; i < atlas->reflections.size(); i++) {
+				ReflectionProbeInstance *rpi2 = reflection_probe_instance_owner.get_or_null(atlas->reflections[i].owner);
+				if (rpi2 == nullptr || rpi2->atlas != p_reflection_atlas || rpi2->atlas_index != i) {
+					// an owner that is gone or holds another slot leaves this one free - xlinka
+					atlas->reflections.write[i].owner = RID();
+					rpi->atlas_index = i;
+					evict = -1;
+					break;
+				}
+				if (rpi2->rendering || rpi2->last_pass + 1 >= frame) {
+					continue;
+				}
+				if (rpi2->last_pass < pass_min) {
+					pass_min = rpi2->last_pass;
+					evict = i;
+				}
+			}
+			if (evict != -1) {
+				reflection_probe_release_atlas_index(atlas->reflections[evict].owner);
+				rpi->atlas_index = evict;
+			}
+		}
+	}
+
+	// no slot to render into, the probe waits and is not drawn - xlinka
+	if (rpi->atlas_index == -1) {
+		RD::get_singleton()->draw_command_end_label();
+		return false;
+	}
+	atlas->reflections.write[rpi->atlas_index].owner = p_instance;
+@@ end
+
+@@ hunk: convert only into its own slot
+@@ near: bool LightStorage::reflection_probe_instance_end_render(RID p_instance, RID p_reflection_atlas) {
+@@ find
+	RD::get_singleton()->draw_command_begin_label("Convert reflection probe to octahedral");
+	copy_effects->copy_cubemap_to_octmap(atlas->color_buffer, atlas->reflections.write[rpi->atlas_index].data.layers[0].mipmaps[0].framebuffer, atlas->uv_border_size);
+@@ replace
+	// lost its slot while its faces rendered, nothing to convert into - xlinka
+	if (rpi->atlas != p_reflection_atlas || rpi->atlas_index < 0 || rpi->atlas_index >= atlas->reflections.size()) {
+		return false;
+	}
+
+	RD::get_singleton()->draw_command_begin_label("Convert reflection probe to octahedral");
+	copy_effects->copy_cubemap_to_octmap(atlas->color_buffer, atlas->reflections.write[rpi->atlas_index].data.layers[0].mipmaps[0].framebuffer, atlas->uv_border_size);
+@@ end
+
+@@ hunk: filter only its own slot
+@@ near: bool LightStorage::reflection_probe_instance_postprocess_step(RID p_instance) {
+@@ find
+	if (!atlas || rpi->atlas_index == -1) {
+@@ replace
+	if (!atlas || rpi->atlas_index < 0 || rpi->atlas_index >= atlas->reflections.size()) {
+@@ end
+
+@@ hunk: real time capture finished
+@@ near: bool LightStorage::reflection_probe_instance_postprocess_step(RID p_instance) {
+@@ find
+		atlas->reflections.write[rpi->atlas_index].data.create_reflection_fast_filter(false);
+		rpi->rendering = false;
+		rpi->processing_layer = 1;
+		return true;
+@@ replace
+		atlas->reflections.write[rpi->atlas_index].data.create_reflection_fast_filter(false);
+		rpi->rendering = false;
+		rpi->processing_layer = 1;
+		rpi->filled = true;
+		return true;
+@@ end
+
+@@ hunk: filtered capture finished
+@@ near: bool LightStorage::reflection_probe_instance_postprocess_step(RID p_instance) {
+@@ find
+	if (rpi->processing_layer == (int)atlas->reflections[rpi->atlas_index].data.layers[0].mipmaps.size()) {
+		rpi->rendering = false;
+		rpi->processing_layer = 1;
+		return true;
+@@ replace
+	if (rpi->processing_layer == (int)atlas->reflections[rpi->atlas_index].data.layers[0].mipmaps.size()) {
+		rpi->rendering = false;
+		rpi->processing_layer = 1;
+		rpi->filled = true;
+		return true;
+@@ end
+
+@@ hunk: no slot is not drawn
+@@ near: void LightStorage::update_reflection_probe_buffer(RenderDataRD *p_render_data, const PagedArray<RID> &p_reflections, const Transform3D &p_camera_inverse_transform, RID p_environment) {
+@@ find
+		ReflectionProbeInstance *rpi = reflection_probe_instance_owner.get_or_null(p_reflections[i]);
+		if (!rpi) {
+			continue;
+		}
+@@ replace
+		ReflectionProbeInstance *rpi = reflection_probe_instance_owner.get_or_null(p_reflections[i]);
+		// a probe without a slot read layer -1, another probe's capture - xlinka
+		if (!rpi || rpi->atlas_index < 0) {
+			continue;
+		}
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.cpp
+@@ hunk: a probe without a slot keeps no one waiting
+@@ near: void RendererSceneCull::render_probes() {
+@@ find
+					busy = true; // Do not render another one of this kind.
+@@ replace
+					// a probe that found no slot rendered nothing, the next one may go this frame - xlinka
+					busy = !done || RSG::light_storage->reflection_probe_has_atlas_index(ref_probe->self()->instance);
+@@ end
+
+@@ hunk: one face a frame
+@@ near: bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int p_step) {
+@@ find
+	if (p_step == 0) {
+		static const Vector3 view_normals[6] = {
+@@ replace
+	// an update once probe renders one face a frame, six faces of a big world in one frame held it for over 100 ms - xlinka
+	const bool face_a_frame = RSG::light_storage->reflection_probe_get_update_mode(p_instance->base) == RSE::REFLECTION_PROBE_UPDATE_ONCE;
+	const int face_steps = face_a_frame ? 6 : 1;
+
+	if (p_step < face_steps) {
+		static const Vector3 view_normals[6] = {
+@@ end
+
+@@ hunk: one face a frame keeps its far plane
+@@ near: bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int p_step) {
+@@ find
+		for (uint32_t face = 0; face < 6; face++) {
+			// Compute distance from origin offset to the actual view distance limit.
+@@ replace
+		// the far plane grows face by face as it always did, a face rendered on its own frame takes the same one - xlinka
+		const uint32_t first_face = face_a_frame ? uint32_t(p_step) : 0;
+		for (uint32_t face = 0; face < first_face; face++) {
+			Vector3 edge = view_normals[face] * probe_size / 2;
+			max_distance = MAX(max_distance, Math::abs(view_normals[face].dot(edge) - view_normals[face].dot(origin_offset)));
+		}
+		for (uint32_t face = first_face; face < (face_a_frame ? first_face + 1 : 6); face++) {
+			// Compute distance from origin offset to the actual view distance limit.
+@@ end
+
+@@ hunk: one face a frame converts after the last
+@@ near: bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int p_step) {
+@@ find
+		RSG::light_storage->reflection_probe_instance_end_render(reflection_probe->instance, scenario->reflection_atlas);
+	} else {
+@@ replace
+		if (p_step == face_steps - 1) {
+			RSG::light_storage->reflection_probe_instance_end_render(reflection_probe->instance, scenario->reflection_atlas);
+		}
+	} else {
+@@ end
+
+@@ hunk: an update always probe waits for open faces
+@@ near: void RendererSceneCull::render_probes() {
+@@ find
+	bool busy = false;
+
+	if (ref_probe) {
+@@ replace
+	bool busy = false;
+	// an update once probe's faces span six frames in its atlas's one cube, an update always probe waits till they are in so it never draws over them - xlinka
+	bool faces_open = false;
+	for (SelfList<InstanceReflectionProbeData> *open = ref_probe; open; open = open->next()) {
+		if (RSG::light_storage->reflection_probe_get_update_mode(open->self()->owner->base) == RSE::REFLECTION_PROBE_UPDATE_ONCE && open->self()->render_step > 0 && open->self()->render_step < 6) {
+			faces_open = true;
+		}
+	}
+
+	if (ref_probe) {
+@@ end
+
+@@ hunk: an update always probe waits for open faces 2
+@@ near: void RendererSceneCull::render_probes() {
+@@ find
+					} else {
+						ref_probe->self()->render_step++;
+					}
+@@ replace
+					} else {
+						ref_probe->self()->render_step++;
+						faces_open = faces_open || ref_probe->self()->render_step < 6;
+					}
+@@ end
+
+@@ hunk: an update always probe waits for open faces 3
+@@ near: void RendererSceneCull::render_probes() {
+@@ find
+				case RSE::REFLECTION_PROBE_UPDATE_ALWAYS: {
+					int step = 0;
+@@ replace
+				case RSE::REFLECTION_PROBE_UPDATE_ALWAYS: {
+					if (faces_open) {
+						break;
+					}
+					int step = 0;
+@@ end

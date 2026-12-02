@@ -1,0 +1,105 @@
+about: the atlas size search skips page sizes whose atlas would pass rendering/lightmapping/bake_performance/max_atlas_layers array layers and fails at the blit when none fits
+
+@@ file: modules/lightmapper_rd/register_types.cpp
+@@ hunk: max atlas layers setting
+@@ near: GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lightmapping/bake_quality/ultra_quality_probe_ray_count", PROPERTY_HINT_RANGE, "1,4096,1,or_greater"), 2048);
+@@ find
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lightmapping/bake_quality/ultra_quality_probe_ray_count", PROPERTY_HINT_RANGE, "1,4096,1,or_greater"), 2048);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lightmapping/bake_performance/max_rays_per_probe_pass", PROPERTY_HINT_RANGE, "1,256,1,or_greater"), 64);
+
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lightmapping/denoising/denoiser", PROPERTY_HINT_ENUM, "JNLM,OIDN"), 0);
+@@ replace
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lightmapping/bake_quality/ultra_quality_probe_ray_count", PROPERTY_HINT_RANGE, "1,4096,1,or_greater"), 2048);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lightmapping/bake_performance/max_rays_per_probe_pass", PROPERTY_HINT_RANGE, "1,256,1,or_greater"), 64);
+	// the most array layers one atlas may end up with, the game stores at most this many and 256 is the minimum every device has - xlinka
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lightmapping/bake_performance/max_atlas_layers", PROPERTY_HINT_RANGE, "1,2048,1,or_greater"), 256);
+
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lightmapping/denoising/denoiser", PROPERTY_HINT_ENUM, "JNLM,OIDN"), 0);
+@@ end
+
+@@ file: modules/lightmapper_rd/lightmapper_rd.h
+@@ hunk: slice cap member
+@@ near: uint32_t cluster = NODE_INTERNAL;
+@@ find
+
+	Vector<MeshInstance> mesh_instances;
+
+	Vector<Light> lights;
+@@ replace
+
+	Vector<MeshInstance> mesh_instances;
+	// the most slices the atlas search may pick, bake sets it from max_atlas_layers - xlinka
+	int max_atlas_slices = 256;
+
+	Vector<Light> lights;
+@@ end
+
+@@ file: modules/lightmapper_rd/lightmapper_rd.cpp
+@@ hunk: stop packing over the cap
+@@ near: int slices = 0;
+@@ find
+
+		while (source_sizes.size() > 0) {
+			Vector<Vector3i> offsets = Geometry2D::partial_pack_rects(source_sizes, atlas_size);
+			Vector<int> new_indices;
+@@ replace
+
+		while (source_sizes.size() > 0) {
+			// tiny rects tie on memory at every page size so the smallest page won with thousands of layers, a page over the cap stops packing and is never picked - xlinka
+			if (slices >= max_atlas_slices) {
+				slices = max_atlas_slices + 1;
+				break;
+			}
+			Vector<Vector3i> offsets = Geometry2D::partial_pack_rects(source_sizes, atlas_size);
+			Vector<int> new_indices;
+@@ end
+
+@@ hunk: skip pages over the cap
+@@ near: slices++;
+@@ find
+
+		int mem_used = atlas_size.x * atlas_size.y * slices;
+		if (mem_used < best_atlas_memory) {
+			best_atlas_size = atlas_size;
+			best_atlas_offsets = atlas_offsets;
+@@ replace
+
+		int mem_used = atlas_size.x * atlas_size.y * slices;
+		if (slices <= max_atlas_slices && mem_used < best_atlas_memory) {
+			best_atlas_size = atlas_size;
+			best_atlas_offsets = atlas_offsets;
+@@ end
+
+@@ hunk: fail when nothing fits
+@@ near: atlas_size.height *= 2;
+@@ find
+			atlas_size.height *= 2;
+		}
+	}
+	atlas_size = best_atlas_size;
+@@ replace
+			atlas_size.height *= 2;
+		}
+	}
+	if (best_atlas_memory == 0x7FFFFFFF) {
+		ERR_PRINT(vformat("Lightmap atlas needs more than %d slices at every page size up to %d (rendering/lightmapping/bake_performance/max_atlas_layers, four layers per slice when directional), raise max_texture_size or lower the texel density.", max_atlas_slices, atlas_size_limit));
+		return BAKE_ERROR_TEXTURE_EXCEEDS_MAX_SIZE;
+	}
+	atlas_size = best_atlas_size;
+@@ end
+
+@@ hunk: cap in layers
+@@ near: Vector<Ref<Image>> emission_images;
+@@ find
+
+	const int device_max_texture_size = rd->limit_get(RD::LIMIT_MAX_TEXTURE_SIZE_2D);
+	BakeError bake_error = _blit_meshes_into_atlas(p_max_texture_size, device_max_texture_size, p_denoiser_range, albedo_images, emission_images, bounds, atlas_size, atlas_slices, p_supersampling_factor, p_step_function, p_bake_userdata);
+	if (bake_error != BAKE_OK) {
+@@ replace
+
+	const int device_max_texture_size = rd->limit_get(RD::LIMIT_MAX_TEXTURE_SIZE_2D);
+	// the cap counts the layers the atlas ends up with, a directional one stores four per slice - xlinka
+	max_atlas_slices = MAX(1, int(GLOBAL_GET("rendering/lightmapping/bake_performance/max_atlas_layers")) / (p_bake_sh ? 4 : 1));
+	BakeError bake_error = _blit_meshes_into_atlas(p_max_texture_size, device_max_texture_size, p_denoiser_range, albedo_images, emission_images, bounds, atlas_size, atlas_slices, p_supersampling_factor, p_step_function, p_bake_userdata);
+	if (bake_error != BAKE_OK) {
+@@ end

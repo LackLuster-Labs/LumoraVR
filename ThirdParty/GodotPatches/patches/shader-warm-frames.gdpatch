@@ -1,0 +1,228 @@
+about: a compiled shader version answers valid without waiting for a group enabled later, a group enabled in background mode leaves existing versions pending for the bake's poll to start one worker each, and groups nothing waits on yet compile one worker each on at most a quarter of the workers
+
+@@ file: servers/rendering/renderer_rd/shader_rd.h
+@@ hunk: pending marker and task cap
+@@ near: void _initialize_version(Version *p_version);
+@@ find
+	void _initialize_version(Version *p_version);
+	void _clear_version(Version *p_version);
+	void _compile_version_start(Version *p_version, int p_group);
+	void _compile_version_end(Version *p_version, int p_group);
+	void _compile_ensure_finished(Version *p_version);
+@@ replace
+	void _initialize_version(Version *p_version);
+	void _clear_version(Version *p_version);
+	// p_tasks caps the workers one version's group takes, the background poll gives each version one - xlinka
+	void _compile_version_start(Version *p_version, int p_group, int p_tasks = -1, bool p_speculative = false);
+	// groups nothing waits on yet (lightmapped variants and the like) compile one worker each on at most a quarter of the workers - xlinka
+	SafeNumeric<int> speculative_running;
+	uint32_t speculative_groups = 0;
+	bool _speculative_room() const;
+	void _compile_version_groups(Version *p_version);
+	// a group enabled in background mode marks existing versions with this, the bake's poll or a first use starts them - xlinka
+	static constexpr WorkerThreadPool::GroupID GROUP_PENDING = -2;
+	bool group_compiles_in_background = false;
+	void _compile_version_end(Version *p_version, int p_group);
+	void _compile_ensure_finished(Version *p_version);
+@@ end
+
+@@ hunk: speculative compile data
+@@ near: struct CompileData {
+@@ find
+	struct CompileData {
+		Version *version;
+		int group = 0;
+	};
+@@ replace
+	struct CompileData {
+		Version *version;
+		int group = 0;
+		// started on the speculative lane, the group's last variant gives its slot back - xlinka
+		bool speculative = false;
+	};
+@@ end
+
+@@ hunk: background flag
+@@ near: void setup_raytracing(const char *p_raygen_code, const char *p_any_hit_code, const char *p_closest_hit_code, const char *p_miss_code, const char *p_intersection_code, const char *p_name);
+@@ find
+public:
+	RID version_create(bool p_embedded = true);
+
+	void version_set_code(RID p_version, const HashMap<String, String> &p_code, const String &p_uniforms, const String &p_vertex_globals, const String &p_fragment_globals, const Vector<String> &p_custom_defines);
+@@ replace
+public:
+	RID version_create(bool p_embedded = true);
+	// groups enabled while this is set only start as is_group_compiled lets them - xlinka
+	void set_group_compiles_in_background(bool p_enable) { group_compiles_in_background = p_enable; }
+	// groups in this mask start on the speculative lane when a version is made, or wait for the lane or a first use - xlinka
+	void set_speculative_groups(uint32_t p_groups) { speculative_groups = p_groups; }
+
+	void version_set_code(RID p_version, const HashMap<String, String> &p_code, const String &p_uniforms, const String &p_vertex_globals, const String &p_fragment_globals, const Vector<String> &p_custom_defines);
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shader_rd.cpp
+@@ hunk: lane slot per variant
+@@ near: void ShaderRD::_compile_variant(uint32_t p_variant, CompileData p_data) {
+@@ find
+void ShaderRD::_compile_variant(uint32_t p_variant, CompileData p_data) {
+	uint32_t variant = group_to_variant_map[p_data.group][p_variant];
+@@ replace
+void ShaderRD::_compile_variant(uint32_t p_variant, CompileData p_data) {
+	// a speculative group runs its variants in order on one worker, the last one gives the lane slot back however it returns - xlinka
+	struct LaneSlot {
+		SafeNumeric<int> *running = nullptr;
+		~LaneSlot() {
+			if (running != nullptr) {
+				running->decrement();
+			}
+		}
+	} lane_slot;
+	if (p_data.speculative && p_variant + 1 == group_to_variant_map[p_data.group].size()) {
+		lane_slot.running = &speculative_running;
+	}
+	uint32_t variant = group_to_variant_map[p_data.group][p_variant];
+@@ end
+
+@@ hunk: _compile_version_start tasks
+@@ near: // Try to compile all variants for a given group.
+@@ find
+// Try to compile all variants for a given group.
+// Will skip variants that are disabled.
+void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
+	if (!group_enabled[p_group]) {
+		return;
+@@ replace
+// Try to compile all variants for a given group.
+// Will skip variants that are disabled.
+void ShaderRD::_compile_version_start(Version *p_version, int p_group, int p_tasks, bool p_speculative) {
+	if (!group_enabled[p_group]) {
+		return;
+@@ end
+
+@@ hunk: _compile_version_start task cap
+@@ near: if (_load_from_cache(p_version, p_group)) {
+@@ find
+	compile_data.group = p_group;
+
+	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &ShaderRD::_compile_variant, compile_data, group_to_variant_map[p_group].size(), -1, true, SNAME("ShaderCompilation"));
+	p_version->group_compilation_tasks.write[p_group] = group_task;
+	p_version->group_loaded_from_cache.write[p_group] = false;
+}
+@@ replace
+	compile_data.group = p_group;
+	compile_data.speculative = p_speculative && p_tasks == 1 && !group_to_variant_map[p_group].is_empty();
+	if (compile_data.speculative) {
+		speculative_running.increment();
+	}
+
+	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &ShaderRD::_compile_variant, compile_data, group_to_variant_map[p_group].size(), p_tasks, true, SNAME("ShaderCompilation"));
+	p_version->group_compilation_tasks.write[p_group] = group_task;
+	p_version->group_loaded_from_cache.write[p_group] = false;
+}
+
+bool ShaderRD::_speculative_room() const {
+	return speculative_running.get() < MAX(1, WorkerThreadPool::get_singleton()->get_thread_count() / 4);
+}
+
+// every enabled group starts compiling, the speculative ones only while the lane has room, else they wait for it or a first use - xlinka
+void ShaderRD::_compile_version_groups(Version *p_version) {
+	for (int i = 0; i < group_enabled.size(); i++) {
+		if (!group_enabled[i]) {
+			_allocate_placeholders(p_version, i);
+			continue;
+		}
+		if (speculative_groups & (1u << i)) {
+			if (_speculative_room()) {
+				_compile_version_start(p_version, i, 1, true);
+			} else if (i < p_version->group_compilation_tasks.size()) {
+				p_version->group_compilation_tasks.write[i] = GROUP_PENDING;
+			}
+			continue;
+		}
+		_compile_version_start(p_version, i);
+	}
+}
+@@ end
+
+@@ hunk: _compile_version_end
+@@ near: if (p_version->group_compilation_tasks.size() <= p_group || p_version->group_compilation_tasks[p_group] == 0) {
+@@ find
+	if (p_version->group_compilation_tasks.size() <= p_group || p_version->group_compilation_tasks[p_group] == 0) {
+		return;
+	}
+	WorkerThreadPool::GroupID group_task = p_version->group_compilation_tasks[p_group];
+@@ replace
+	if (p_version->group_compilation_tasks.size() <= p_group || p_version->group_compilation_tasks[p_group] == 0) {
+		return;
+	}
+	// a pending group used before the poll reached it starts here and is waited for like any other - xlinka
+	if (p_version->group_compilation_tasks[p_group] == GROUP_PENDING) {
+		_compile_version_start(p_version, p_group);
+	}
+	WorkerThreadPool::GroupID group_task = p_version->group_compilation_tasks[p_group];
+@@ end
+
+@@ hunk: _compile_ensure_finished
+@@ near: // Wait for compilation of existing groups if necessary.
+@@ find
+	// Wait for compilation of existing groups if necessary.
+	for (int i = 0; i < group_enabled.size(); i++) {
+		_compile_version_end(p_version, i);
+	}
+@@ replace
+	// Wait for compilation of existing groups if necessary.
+	for (int i = 0; i < group_enabled.size(); i++) {
+		// a pending group never started, the version is being reset or freed so it is dropped - xlinka
+		if (i < p_version->group_compilation_tasks.size() && p_version->group_compilation_tasks[i] == GROUP_PENDING) {
+			p_version->group_compilation_tasks.write[i] = 0;
+			continue;
+		}
+		_compile_version_end(p_version, i);
+	}
+@@ end
+
+@@ hunk: version_is_valid
+@@ near: _compile_version_start(version, i);
+@@ find
+	}
+
+	_compile_ensure_finished(version);
+
+@@ replace
+	}
+
+	// a version that already compiled stays valid while a group enabled later compiles, waiting here held each geometry update behind every material queued at once - xlinka
+	if (version->valid) {
+		return true;
+	}
+
+	// a group still waiting for the poll is left waiting, dropped here it was never built and its variants drew nothing - xlinka
+	for (int i = 0; i < group_enabled.size(); i++) {
+		if (i < version->group_compilation_tasks.size() && version->group_compilation_tasks[i] == GROUP_PENDING) {
+			continue;
+		}
+		_compile_version_end(version, i);
+	}
+
+@@ end
+
+@@ hunk: enable_group
+@@ near: Version *version = version_owner.get_or_null(version_rid);
+@@ find
+		Version *version = version_owner.get_or_null(version_rid);
+		version->mutex->lock();
+		_compile_version_start(version, p_group);
+		version->mutex->unlock();
+	}
+@@ replace
+		Version *version = version_owner.get_or_null(version_rid);
+		version->mutex->lock();
+		// every version waits for the poll or the speculative lane, one never compiled too, else it took every worker at once - xlinka
+		if ((group_compiles_in_background || (speculative_groups & (1u << p_group))) && p_group < version->group_compilation_tasks.size()) {
+			version->group_compilation_tasks.write[p_group] = GROUP_PENDING;
+		} else {
+			_compile_version_start(version, p_group);
+		}
+		version->mutex->unlock();
+	}
+@@ end

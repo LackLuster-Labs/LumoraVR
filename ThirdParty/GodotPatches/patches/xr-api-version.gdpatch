@@ -1,0 +1,92 @@
+about: a runtime known to take OpenXR 1.0 only is asked for 1.0 straight away, so no API layer ever sees a refused 1.1 instance followed by a second one
+# the engine asks for OpenXR 1.1 first and falls back to 1.0 when the runtime refuses. on a 1.0 runtime that means the
+# loader loads every API layer, runs its instance creation, tears the runtime and every layer back out of the process
+# and loads them all again for the 1.0 try. a layer that keeps any process state across that (pinned library, a
+# tracking service client, a library it depends on) can start its real instance on stale state
+# the active runtime is the loader's own pick, XR_RUNTIME_JSON first and then ActiveRuntime under
+# HKLM/SOFTWARE/Khronos/OpenXR/1. SteamVR takes 1.0 only, its manifest is steamxr_win64.json and it names itself
+# SteamVR. a set xr/openxr/target_api_version still wins
+
+@@ file: modules/openxr/openxr_api.h
+@@ hunk: version check declaration
+@@ near: 	bool create_instance();
+@@ find
+	bool create_instance();
+@@ replace
+	bool create_instance();
+	// lumora: true when the active runtime is one known to refuse OpenXR 1.1, Windows only, see openxr_api.cpp - xlinka
+	static bool lumora_active_runtime_takes_1_0_only();
+@@ end
+
+
+@@ file: modules/openxr/openxr_api.cpp
+@@ hunk: ask a 1.0 runtime for 1.0
+@@ in: bool OpenXRAPI::create_instance() {
+@@ find
+	XrResult result = attempt_create_instance(init_version);
+	if (result == XR_ERROR_API_VERSION_UNSUPPORTED && init_version == XR_API_VERSION_1_1) {
+@@ replace
+#ifdef WINDOWS_ENABLED
+	// lumora: a refused 1.1 instance loads, starts and unloads every API layer once before the real one, see
+	// lumora_active_runtime_takes_1_0_only at the end of this file - xlinka
+	if (custom_version.is_empty() && init_version == XR_API_VERSION_1_1 && lumora_active_runtime_takes_1_0_only()) {
+		print_line("OpenXR: the active runtime takes OpenXR 1.0 only, asking for 1.0 straight away");
+		init_version = XR_API_VERSION_1_0;
+	}
+#endif
+
+	XrResult result = attempt_create_instance(init_version);
+	if (result == XR_ERROR_API_VERSION_UNSUPPORTED && init_version == XR_API_VERSION_1_1) {
+@@ end
+
+@@ hunk: active runtime check
+@@ near: void OpenXRAPI::set_emulate_environment_blend_mode_alpha_blend(bool p_enabled) {
+@@ find
+void OpenXRAPI::set_emulate_environment_blend_mode_alpha_blend(bool p_enabled) {
+	emulate_environment_blend_mode_alpha_blend = p_enabled;
+}
+@@ replace
+void OpenXRAPI::set_emulate_environment_blend_mode_alpha_blend(bool p_enabled) {
+	emulate_environment_blend_mode_alpha_blend = p_enabled;
+}
+
+#ifdef WINDOWS_ENABLED
+#include "core/io/file_access.h"
+#include "core/io/json.h"
+#include "core/os/os.h"
+
+#include <windows.h>
+
+// lumora: the loader's own runtime pick, XR_RUNTIME_JSON then ActiveRuntime in the machine hive. only a runtime
+// known to refuse 1.1 says yes, an unknown one keeps the 1.1 try and its fallback. near the end of the file so
+// windows.h reaches almost nothing else here - xlinka
+bool OpenXRAPI::lumora_active_runtime_takes_1_0_only() {
+	String manifest = OS::get_singleton()->get_environment("XR_RUNTIME_JSON");
+	if (manifest.is_empty()) {
+		HKEY key = nullptr;
+		if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1", 0, KEY_QUERY_VALUE, &key) == ERROR_SUCCESS) {
+			wchar_t value[2048] = {};
+			DWORD size = sizeof(value) - sizeof(wchar_t);
+			if (RegGetValueW(key, nullptr, L"ActiveRuntime", RRF_RT_REG_SZ, nullptr, value, &size) == ERROR_SUCCESS) {
+				manifest = String::utf16((const char16_t *)value);
+			}
+			RegCloseKey(key);
+		}
+	}
+	if (manifest.is_empty()) {
+		return false;
+	}
+	if (manifest.get_file().to_lower().begins_with("steamxr")) {
+		return true;
+	}
+	String text = FileAccess::get_file_as_string(manifest.replace("\\", "/"));
+	Variant parsed = text.is_empty() ? Variant() : JSON::parse_string(text);
+	if (parsed.get_type() != Variant::DICTIONARY) {
+		return false;
+	}
+	Dictionary root = parsed;
+	Dictionary runtime = root.get("runtime", Dictionary());
+	return String(runtime.get("name", "")).to_lower() == "steamvr";
+}
+#endif
+@@ end

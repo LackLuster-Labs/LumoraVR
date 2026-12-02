@@ -1,0 +1,3555 @@
+about: time every lightmap bake submission and size the next piece from it, walk grid cells as box trees nearest first, prepare bakes off the frame loop, receive only meshes, bounded probe tree builds, raster runs shared with the thin triangle fill
+
+@@ file: modules/lightmapper_rd/lightmapper_rd.cpp
+@@ hunk: files
+@@ near: #include "lightmapper_rd.h"
+@@ find
+#include "lightmapper_rd.h"
+
+#include "lm_blendseams.glsl.gen.h"
+#include "lm_compute.glsl.gen.h"
+@@ replace
+#include "lightmapper_rd.h"
+
+#include <cstring>
+
+#include "lm_blendseams.glsl.gen.h"
+#include "lm_compute.glsl.gen.h"
+@@ end
+
+@@ hunk: files 2
+@@ near: //uncomment this if you want to see textures from all the process saved
+@@ find
+//uncomment this if you want to see textures from all the process saved
+//#define DEBUG_TEXTURES
+
+void LightmapperRD::add_mesh(const MeshData &p_mesh) {
+@@ replace
+//uncomment this if you want to see textures from all the process saved
+//#define DEBUG_TEXTURES
+
+namespace {
+
+// the atlas in rects no wider than the current tile, in scan order. a rect wider than the tile splits in four, so the
+// tile can change between rects and every texel is still visited once - xlinka
+struct BakeRects {
+	LocalVector<Rect2i> todo;
+
+	BakeRects(const Size2i &p_size, int p_top) {
+		for (int y = ((p_size.y - 1) / p_top) * p_top; y >= 0; y -= p_top) {
+			for (int x = ((p_size.x - 1) / p_top) * p_top; x >= 0; x -= p_top) {
+				todo.push_back(Rect2i(x, y, MIN(p_top, p_size.x - x), MIN(p_top, p_size.y - y)));
+			}
+		}
+	}
+
+	bool next(int p_tile, Rect2i &r_rect) {
+		while (!todo.is_empty()) {
+			Rect2i r = todo[todo.size() - 1];
+			todo.resize(todo.size() - 1);
+			if (r.size.x <= p_tile && r.size.y <= p_tile) {
+				r_rect = r;
+				return true;
+			}
+			int w = r.size.x > p_tile ? (r.size.x + 1) / 2 : r.size.x;
+			int h = r.size.y > p_tile ? (r.size.y + 1) / 2 : r.size.y;
+			for (int y = r.position.y + ((r.size.y - 1) / h) * h; y >= r.position.y; y -= h) {
+				for (int x = r.position.x + ((r.size.x - 1) / w) * w; x >= r.position.x; x -= w) {
+					todo.push_back(Rect2i(x, y, MIN(w, r.position.x + r.size.x - x), MIN(h, r.position.y + r.size.y - y)));
+				}
+			}
+		}
+		return false;
+	}
+};
+
+// a piece this many texels wide keeps the device busy. smaller ones starve it, their lanes wait on memory and the time
+// stops shrinking with the area - xlinka
+constexpr double BAKE_FILL = 16384.0;
+
+// what one unit of work costs, per texel from pieces that fill the device, and a floor per unit from smaller ones, so a
+// piece takes about units * max(floor, texels * usec). both decay so one slow piece keeps the next few small. the peaks
+// forget far more slowly and size a run's first piece, as new texels can cost what the worst so far did. until a piece
+// fills the device the small ones stand in for the per texel cost, overstating it, and the first filling one replaces
+// that guess - xlinka
+struct BakeRate {
+	double usec = 0.0;
+	double peak = 0.0;
+	double floor = 0.0;
+	double floor_peak = 0.0;
+	bool filled = false;
+
+	void feed(uint64_t p_usec, double p_texels, double p_units) {
+		const double per_unit = double(p_usec) / MAX(p_units, 1.0);
+		const double per_texel = per_unit / MAX(p_texels, 1.0);
+		if (p_texels >= BAKE_FILL && !filled) {
+			usec = peak = per_texel;
+			filled = true;
+		} else if (p_texels >= BAKE_FILL || !filled) {
+			usec = MAX(per_texel, usec * 0.85);
+			peak = MAX(per_texel, peak * 0.99);
+		}
+		if (p_texels < BAKE_FILL) {
+			floor = MAX(per_unit, floor * 0.85);
+			floor_peak = MAX(per_unit, floor_peak * 0.99);
+		}
+	}
+
+	double unit(double p_texels, bool p_worst) const {
+		return MAX(p_worst ? floor_peak : floor, MAX(p_texels, 1.0) * (p_worst ? peak : usec));
+	}
+};
+
+// units for the next piece, never more than p_cap. a run's first piece fits a tenth of the budget at the worst cost
+// seen, later pieces fit half at the recent cost, growing at most twofold. nothing measured yet means p_unknown - xlinka
+uint32_t bake_next(const BakeRate &p_rate, double p_budget, double p_texels, uint32_t p_last, uint32_t p_cap, uint32_t p_unknown = 1) {
+	if (p_rate.usec <= 0.0) {
+		return CLAMP(p_unknown, 1u, MAX(p_cap, 1u));
+	}
+	double cap = MAX(p_last ? MIN(double(p_last) * 2.0, double(p_cap)) : double(p_cap), 1.0);
+	double fit = p_budget * (p_last ? 0.5 : 0.1) / p_rate.unit(p_texels, p_last == 0);
+	return uint32_t(CLAMP(Math::floor(MIN(fit, cap)), 1.0, cap));
+}
+
+// the next rect side from the slowest single unit on the last rect. a small rect starves the device, so its time stops
+// shrinking with its area and only measured times can say when to shrink. half when one unit took over half the budget,
+// twice while four times the area would still fit a quarter - xlinka
+int bake_tile(double p_unit_usec, double p_budget, int p_current, int p_top) {
+	if (p_unit_usec > p_budget * 0.5) {
+		return MAX(p_current / 2, 32);
+	}
+	if (p_unit_usec * 4.0 <= p_budget * 0.25) {
+		return MIN(p_current * 2, p_top);
+	}
+	return p_current;
+}
+
+// part p of a rect cut into p_split x p_split, for pieces too slow over the whole rect - xlinka
+Rect2i bake_part(const Rect2i &p_rect, int p_split, int p_part) {
+	const int w = Math::division_round_up(p_rect.size.x, p_split);
+	const int h = Math::division_round_up(p_rect.size.y, p_split);
+	Rect2i part(p_rect.position.x + (p_part % p_split) * w, p_rect.position.y + (p_part / p_split) * h, w, h);
+	return part.intersection(p_rect);
+}
+
+// how many parts a side to cut p_texels into so one unit at the worst per texel cost seen fits half the budget, never
+// into parts that would starve the device, cutting those would not make them faster. with nothing measured yet the
+// first pieces go out on the smallest parts that still fill it - xlinka
+int bake_split(const BakeRate &p_rate, double p_budget, double p_texels) {
+	const bool unknown = p_rate.peak <= 0.0;
+	int split = 1;
+	while (split < (unknown ? 4 : 8) && (unknown || p_rate.peak * p_texels / (split * split) > p_budget * 0.5) && p_texels / (4 * split * split) >= BAKE_FILL) {
+		split *= 2;
+	}
+	return split;
+}
+
+// a region's first piece starts its sums, its last one writes them out, PIECE_* in lm_compute.glsl - xlinka
+constexpr uint32_t PIECE_FIRST = 1;
+constexpr uint32_t PIECE_LAST = 2;
+
+} // namespace
+
+uint64_t LightmapperRD::Pacer::submit(const char *p_pass) {
+	uint64_t from = OS::get_singleton()->get_ticks_usec();
+	rd->submit();
+	rd->sync();
+	uint64_t took = OS::get_singleton()->get_ticks_usec() - from;
+	submissions++;
+	total_usec += took;
+	if (took > worst_usec) {
+		worst_usec = took;
+		worst_pass = p_pass;
+	}
+	Pass *pass = nullptr;
+	for (int i = 0; i < pass_count && !pass; i++) {
+		pass = strcmp(passes[i].name, p_pass) == 0 ? &passes[i] : nullptr;
+	}
+	if (!pass && pass_count < 12) {
+		pass = &passes[pass_count++];
+		pass->name = p_pass;
+	}
+	if (pass) {
+		pass->count++;
+		pass->worst_usec = MAX(pass->worst_usec, took);
+	}
+	return took;
+}
+
+void LightmapperRD::Pacer::over_budget(uint64_t p_usec, const String &p_what) const {
+	if (double(p_usec) > budget_usec) {
+		print_verbose(vformat("Lightmap bake piece over budget: %s took %.1f ms.", p_what, p_usec / 1000.0));
+	}
+}
+
+double LightmapperRD::Pacer::active(int p_slice, const Rect2i &p_rect) const {
+	if (p_slice < 0 || p_slice >= (int)coverage.size()) {
+		return double(p_rect.get_area());
+	}
+	const LocalVector<uint32_t> &sat = coverage[p_slice];
+	const int x0 = p_rect.position.x / 8;
+	const int y0 = p_rect.position.y / 8;
+	const int x1 = Math::division_round_up(p_rect.position.x + p_rect.size.x, 8);
+	const int y1 = Math::division_round_up(p_rect.position.y + p_rect.size.y, 8);
+	const int64_t sum = int64_t(sat[y1 * coverage_stride + x1]) - sat[y0 * coverage_stride + x1] - sat[y1 * coverage_stride + x0] + sat[y0 * coverage_stride + x0];
+	return double(MAX(sum, int64_t(0)));
+}
+
+String LightmapperRD::Pacer::summary() const {
+	String s;
+	for (int i = 0; i < pass_count; i++) {
+		s += vformat(" %s %d at most %.1f ms", String(passes[i].name), passes[i].count, passes[i].worst_usec / 1000.0);
+	}
+	return s;
+}
+
+void LightmapperRD::add_mesh(const MeshData &p_mesh) {
+@@ end
+
+@@ hunk: _plot_triangle_into_triangle_index_list
+@@ near: _plot_triangle_into_triangle_index_list(half_size, n, aabb, p_points, p_triangle_index, p_triangles_sort, p_grid_size);
+@@ find
+}
+
+void LightmapperRD::_sort_triangle_clusters(uint32_t p_cluster_size, uint32_t p_cluster_index, uint32_t p_index_start, uint32_t p_count, LocalVector<TriangleSort> &p_triangle_sort, LocalVector<ClusterAABB> &p_cluster_aabb) {
+	if (p_count == 0) {
+		return;
+@@ replace
+}
+
+// every range becomes a node of the cell's box tree, a leaf once it fits one cluster. nodes are depth first, so a node's
+// left child follows it and its right child sits at the left child's escape, the end of that subtree - xlinka
+void LightmapperRD::_sort_triangle_clusters(uint32_t p_cluster_size, uint32_t p_cluster_index, uint32_t p_index_start, uint32_t p_count, LocalVector<TriangleSort> &p_triangle_sort, LocalVector<ClusterAABB> &p_nodes) {
+	if (p_count == 0) {
+		return;
+@@ end
+
+@@ hunk: _sort_triangle_clusters
+@@ near: for (uint32_t i = 1; i < p_count; i++) {
+@@ find
+	for (uint32_t i = 1; i < p_count; i++) {
+		cluster_aabb.merge_with(p_triangle_sort[p_index_start + i].triangle_aabb);
+	}
+
+@@ replace
+	for (uint32_t i = 1; i < p_count; i++) {
+		cluster_aabb.merge_with(p_triangle_sort[p_index_start + i].triangle_aabb);
+	}
+
+	const uint32_t node_index = p_nodes.size();
+	{
+		ClusterAABB node;
+		Vector3 aabb_end = cluster_aabb.get_end();
+		node.min_bounds[0] = cluster_aabb.position.x;
+		node.min_bounds[1] = cluster_aabb.position.y;
+		node.min_bounds[2] = cluster_aabb.position.z;
+		node.max_bounds[0] = aabb_end.x;
+		node.max_bounds[1] = aabb_end.y;
+		node.max_bounds[2] = aabb_end.z;
+		p_nodes.push_back(node);
+	}
+
+@@ end
+
+@@ hunk: _sort_triangle_clusters 2
+@@ near: left_cluster_count = MAX(left_cluster_count, p_cluster_size);
+@@ find
+		left_cluster_count = MAX(left_cluster_count, p_cluster_size);
+		left_cluster_count = MIN(left_cluster_count, p_count);
+		_sort_triangle_clusters(p_cluster_size, p_cluster_index, p_index_start, left_cluster_count, p_triangle_sort, p_cluster_aabb);
+
+		if (left_cluster_count < p_count) {
+			uint32_t cluster_index_right = p_cluster_index + (left_cluster_count / p_cluster_size);
+			_sort_triangle_clusters(p_cluster_size, cluster_index_right, p_index_start + left_cluster_count, p_count - left_cluster_count, p_triangle_sort, p_cluster_aabb);
+		}
+	} else {
+		ClusterAABB &aabb = p_cluster_aabb[p_cluster_index];
+		Vector3 aabb_end = cluster_aabb.get_end();
+		aabb.min_bounds[0] = cluster_aabb.position.x;
+		aabb.min_bounds[1] = cluster_aabb.position.y;
+		aabb.min_bounds[2] = cluster_aabb.position.z;
+		aabb.max_bounds[0] = aabb_end.x;
+		aabb.max_bounds[1] = aabb_end.y;
+		aabb.max_bounds[2] = aabb_end.z;
+	}
+}
+
+@@ replace
+		left_cluster_count = MAX(left_cluster_count, p_cluster_size);
+		left_cluster_count = MIN(left_cluster_count, p_count);
+		_sort_triangle_clusters(p_cluster_size, p_cluster_index, p_index_start, left_cluster_count, p_triangle_sort, p_nodes);
+
+		if (left_cluster_count < p_count) {
+			uint32_t cluster_index_right = p_cluster_index + (left_cluster_count / p_cluster_size);
+			_sort_triangle_clusters(p_cluster_size, cluster_index_right, p_index_start + left_cluster_count, p_count - left_cluster_count, p_triangle_sort, p_nodes);
+		}
+	} else {
+		p_nodes[node_index].cluster = p_cluster_index;
+	}
+	p_nodes[node_index].escape = p_nodes.size();
+}
+
+@@ end
+
+@@ hunk: _blit_meshes_into_atlas
+@@ near: emission_images.write[mi.slice]->blit_rect(mi.data.emission_on_uv2, Rect2(Vector2i(), mi.data.emission_on_uv2->get_size()), mi.offset);
+@@ find
+}
+
+void LightmapperRD::_create_acceleration_structures(RenderingDevice *rd, Size2i atlas_size, int atlas_slices, AABB &bounds, int grid_size, uint32_t p_cluster_size, Vector<Probe> &p_probe_positions, GenerateProbes p_generate_probes, Vector<int> &slice_triangle_count, Vector<int> &slice_seam_count, RID &vertex_buffer, RID &triangle_buffer, RID &lights_buffer, RID &r_triangle_indices_buffer, RID &r_cluster_indices_buffer, RID &r_cluster_aabbs_buffer, RID &probe_positions_buffer, RID &grid_texture, RID &seams_buffer, BakeStepFunc p_step_function, void *p_bake_userdata) {
+	HashMap<Vertex, uint32_t, VertexHash> vertex_map;
+
+@@ replace
+}
+
+bool LightmapperRD::_create_acceleration_structures(RenderingDevice *rd, Size2i atlas_size, int atlas_slices, AABB &bounds, int grid_size, uint32_t p_cluster_size, Vector<Probe> &p_probe_positions, GenerateProbes p_generate_probes, Vector<int> &slice_triangle_count, Vector<int> &slice_seam_count, RID &vertex_buffer, RID &triangle_buffer, RID &lights_buffer, RID &r_triangle_indices_buffer, RID &r_cluster_indices_buffer, RID &r_cluster_aabbs_buffer, RID &probe_positions_buffer, RID &grid_texture, RID &seams_buffer, BakeStepFunc p_step_function, void *p_bake_userdata) {
+	HashMap<Vertex, uint32_t, VertexHash> vertex_map;
+
+@@ end
+
+@@ hunk: _create_acceleration_structures
+@@ near: bounds = AABB();
+@@ find
+		if (p_step_function) {
+			float p = float(m_i + 1) / MAX(1, mesh_instances.size()) * 0.1;
+			p_step_function(0.3 + p, vformat(RTR("Plotting mesh into acceleration structure %d/%d"), m_i + 1, mesh_instances.size()), p_bake_userdata, false);
+		}
+
+@@ replace
+		if (p_step_function) {
+			float p = float(m_i + 1) / MAX(1, mesh_instances.size()) * 0.1;
+			// nothing is on the device yet, so a cancel here only drops what the loop built - xlinka
+			if (p_step_function(0.3 + p, vformat(RTR("Plotting mesh into acceleration structure %d/%d"), m_i + 1, mesh_instances.size()), p_bake_userdata, false)) {
+				return false;
+			}
+		}
+
+@@ end
+
+@@ hunk: _create_acceleration_structures 2
+@@ near: t.cull_mode = RSG::material_storage->material_get_cull_mode(material);
+@@ find
+				t.cull_mode = RSG::material_storage->material_get_cull_mode(material);
+			}
+			t.pad1 = 0; //make valgrind not complain
+			triangles.push_back(t);
+			slice_triangle_count.write[t.slice]++;
+@@ replace
+				t.cull_mode = RSG::material_storage->material_get_cull_mode(material);
+			}
+			// the tracer never reads pad1, set it keeps a receive only triangle out of the grid - xlinka
+			t.pad1 = mi.data.receive_only ? 1.0 : 0.0;
+			triangles.push_back(t);
+			slice_triangle_count.write[t.slice]++;
+@@ end
+
+@@ hunk: _create_acceleration_structures 3
+@@ near: seams.sort();
+@@ find
+
+	if (p_step_function) {
+		p_step_function(0.4, RTR("Optimizing acceleration structure"), p_bake_userdata, true);
+	}
+
+@@ replace
+
+	if (p_step_function) {
+		if (p_step_function(0.4, RTR("Optimizing acceleration structure"), p_bake_userdata, true)) {
+			return false;
+		}
+	}
+
+@@ end
+
+@@ hunk: _create_acceleration_structures 4
+@@ near: for (uint32_t i = 0; i < triangles.size(); i++) {
+@@ find
+	for (uint32_t i = 0; i < triangles.size(); i++) {
+		const Triangle &t = triangles[i];
+		Vector3 face[3] = {
+			Vector3(vertex_array[t.indices[0]].position[0], vertex_array[t.indices[0]].position[1], vertex_array[t.indices[0]].position[2]),
+@@ replace
+	for (uint32_t i = 0; i < triangles.size(); i++) {
+		const Triangle &t = triangles[i];
+		if (t.pad1 != 0.0) {
+			continue;
+		}
+		Vector3 face[3] = {
+			Vector3(vertex_array[t.indices[0]].position[0], vertex_array[t.indices[0]].position[1], vertex_array[t.indices[0]].position[2]),
+@@ end
+
+@@ hunk: _create_acceleration_structures 5
+@@ near: Vector3(vertex_array[t.indices[2]].position[0], vertex_array[t.indices[2]].position[1], vertex_array[t.indices[2]].position[2])
+@@ find
+		};
+		_plot_triangle_into_triangle_index_list(grid_size, Vector3i(), bounds, face, i, triangle_sort, grid_size);
+	}
+	//sort it
+@@ replace
+		};
+		_plot_triangle_into_triangle_index_list(grid_size, Vector3i(), bounds, face, i, triangle_sort, grid_size);
+		if (p_step_function && (i & 0xFFFF) == 0xFFFF && p_step_function(0.4, RTR("Optimizing acceleration structure"), p_bake_userdata, false)) {
+			return false;
+		}
+	}
+	//sort it
+@@ end
+
+@@ hunk: _create_acceleration_structures 6
+@@ near: //   ensure the first half always fills the cluster.
+@@ find
+		//   ensure the first half always fills the cluster.
+
+		cluster_indices.resize(solid_cell_count * 2);
+		cluster_aabbs.resize(cluster_count);
+
+		uint32_t i = 0;
+		uint32_t cluster_index = 0;
+		uint32_t solid_cell_index = 0;
+		uint32_t *tiw = triangle_indices.ptrw();
+		while (i < triangle_sort.size()) {
+			cluster_indices[solid_cell_index * 2] = cluster_index;
+			cluster_indices[solid_cell_index * 2 + 1] = i;
+
+			uint32_t cell = triangle_sort[i].cell_index;
+			uint32_t triangle_count = giw[cell * 2];
+			uint32_t cell_cluster_count = (triangle_count + p_cluster_size - 1) / p_cluster_size;
+			_sort_triangle_clusters(p_cluster_size, cluster_index, i, triangle_count, triangle_sort, cluster_aabbs);
+
+			for (uint32_t j = 0; j < triangle_count; j++) {
+@@ replace
+		//   ensure the first half always fills the cluster.
+
+		// a cell's first entry is the root of its box tree, the second its first triangle - xlinka
+		cluster_indices.resize(solid_cell_count * 2);
+		cluster_aabbs.reserve(cluster_count * 2);
+
+		uint32_t i = 0;
+		uint32_t solid_cell_index = 0;
+		uint32_t *tiw = triangle_indices.ptrw();
+		while (i < triangle_sort.size()) {
+			cluster_indices[solid_cell_index * 2] = cluster_aabbs.size();
+			cluster_indices[solid_cell_index * 2 + 1] = i;
+
+			uint32_t cell = triangle_sort[i].cell_index;
+			uint32_t triangle_count = giw[cell * 2];
+			_sort_triangle_clusters(p_cluster_size, 0, i, triangle_count, triangle_sort, cluster_aabbs);
+
+			for (uint32_t j = 0; j < triangle_count; j++) {
+@@ end
+
+@@ hunk: _create_acceleration_structures 7
+@@ near: tiw[i + j] = triangle_sort[i + j].triangle_index;
+@@ find
+
+			i += triangle_count;
+			cluster_index += cell_cluster_count;
+			solid_cell_index++;
+		}
+@@ replace
+
+			i += triangle_count;
+			solid_cell_index++;
+		}
+@@ end
+
+@@ hunk: _create_acceleration_structures 8
+@@ near: grid_texture = rd->texture_create(tf, RD::TextureView(), texdata);
+@@ find
+		grid_texture = rd->texture_create(tf, RD::TextureView(), texdata);
+	}
+}
+
+void LightmapperRD::_raster_geometry(RenderingDevice *rd, Size2i atlas_size, int atlas_slices, int grid_size, AABB bounds, float p_bias, Vector<int> slice_triangle_count, RID position_tex, RID unocclude_tex, RID normal_tex, RID raster_depth_buffer, RID rasterize_shader, RID raster_base_uniform) {
+	Vector<RID> framebuffers;
+
+@@ replace
+		grid_texture = rd->texture_create(tf, RD::TextureView(), texdata);
+	}
+	return true;
+}
+
+void LightmapperRD::_raster_geometry(RenderingDevice *rd, Pacer &p_pacer, Size2i atlas_size, int atlas_slices, int grid_size, AABB bounds, float p_bias, Vector<int> slice_triangle_count, RID position_tex, RID unocclude_tex, RID normal_tex, RID raster_depth_buffer, RID rasterize_shader, RID rasterize_coverage_shader, RID rasterize_conservative_shader, RID raster_base_uniform) {
+	Vector<RID> framebuffers;
+
+@@ end
+
+@@ hunk: _raster_geometry
+@@ near: raster_pipeline_wire = rd->render_pipeline_create(rasterize_shader, rd->framebuffer_get_format(framebuffers[0]), RD::INVALID_FORMAT_ID, RD::RENDER_PRIMITIVE_TRIANGLES, rw, RD::PipelineMultisampleState(), ds, RD::PipelineColorBlendState::create_disabled(3), 0);
+@@ find
+
+	uint32_t triangle_offset = 0;
+	Vector<Color> clear_colors;
+	clear_colors.push_back(Color(0, 0, 0, 0));
+@@ replace
+
+	uint32_t triangle_offset = 0;
+	BakeRate raster_rate;
+	uint32_t last = 0;
+	Vector<Color> clear_colors;
+	clear_colors.push_back(Color(0, 0, 0, 0));
+@@ end
+
+@@ hunk: _raster_geometry 2
+@@ near: raster_push_constant.uv_offset[1] = -0.5f / float(atlas_size.y);
+@@ find
+		raster_push_constant.uv_offset[1] = -0.5f / float(atlas_size.y);
+
+		RD::DrawListID draw_list = rd->draw_list_begin(framebuffers[i], RD::DRAW_CLEAR_ALL, clear_colors, 1.0f, 0, Rect2(), RDD::BreadcrumbMarker::LIGHTMAPPER_PASS);
+		//draw opaque
+		rd->draw_list_bind_render_pipeline(draw_list, raster_pipeline);
+		rd->draw_list_bind_uniform_set(draw_list, raster_base_uniform, 0);
+		rd->draw_list_set_push_constant(draw_list, &raster_push_constant, sizeof(RasterPushConstant));
+		rd->draw_list_draw(draw_list, false, 1, slice_triangle_count[i] * 3);
+		//draw wire
+		rd->draw_list_bind_render_pipeline(draw_list, raster_pipeline_wire);
+		rd->draw_list_bind_uniform_set(draw_list, raster_base_uniform, 0);
+		rd->draw_list_set_push_constant(draw_list, &raster_push_constant, sizeof(RasterPushConstant));
+		rd->draw_list_draw(draw_list, false, 1, slice_triangle_count[i] * 3);
+
+		rd->draw_list_end();
+
+		triangle_offset += slice_triangle_count[i];
+@@ replace
+		raster_push_constant.uv_offset[1] = -0.5f / float(atlas_size.y);
+
+		// opaque, wire, both coverage counts and the thin fill, each in runs of triangles, the depth buffer is kept between
+		// runs so the first triangle to reach a texel still wins - xlinka
+		bool cleared = false;
+		for (int pass = 0; pass < 5; pass++) {
+			const uint32_t total = slice_triangle_count[i];
+			uint32_t done = 0;
+			while (done < total || !cleared) {
+				const uint32_t count = MIN(total - done, bake_next(raster_rate, p_pacer.budget_usec, BAKE_FILL, last, UINT32_MAX, 65536));
+				raster_push_constant.base_triangle = triangle_offset + done;
+				RD::DrawListID draw_list = rd->draw_list_begin(framebuffers[i], cleared ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_ALL, clear_colors, 1.0f, 0, Rect2(), RDD::BreadcrumbMarker::LIGHTMAPPER_PASS);
+				if (count > 0) {
+					rd->draw_list_bind_render_pipeline(draw_list, pass_pipelines[pass]);
+					rd->draw_list_bind_uniform_set(draw_list, raster_base_uniform, 0);
+					if (pass_sets[pass].is_valid()) {
+						rd->draw_list_bind_uniform_set(draw_list, pass_sets[pass], 1);
+					}
+					rd->draw_list_set_push_constant(draw_list, &raster_push_constant, sizeof(RasterPushConstant));
+					rd->draw_list_draw(draw_list, false, 1, count * 3);
+				}
+				rd->draw_list_end();
+				raster_rate.feed(p_pacer.submit("raster"), BAKE_FILL, count);
+				cleared = true;
+				done += count;
+				last = MAX(last, count);
+			}
+		}
+
+		triangle_offset += slice_triangle_count[i];
+@@ end
+
+@@ hunk: dilate_or_denoise_common_uniforms
+@@ near: return uniforms;
+@@ find
+}
+
+LightmapperRD::BakeError LightmapperRD::_dilate(RenderingDevice *rd, Ref<RDShaderFile> &compute_shader, RID &compute_base_uniform_set, PushConstant &push_constant, RID &source_light_tex, RID &dest_light_tex, const Size2i &atlas_size, int atlas_slices) {
+	Vector<RD::Uniform> uniforms = dilate_or_denoise_common_uniforms(source_light_tex, dest_light_tex);
+
+@@ replace
+}
+
+LightmapperRD::BakeError LightmapperRD::_dilate(RenderingDevice *rd, Pacer &p_pacer, Ref<RDShaderFile> &compute_shader, RID &compute_base_uniform_set, PushConstant &push_constant, RID &source_light_tex, RID &dest_light_tex, const Size2i &atlas_size, int atlas_slices) {
+	Vector<RD::Uniform> uniforms = dilate_or_denoise_common_uniforms(source_light_tex, dest_light_tex);
+
+@@ end
+
+@@ hunk: _dilate
+@@ near: RID dilate_uniform_set = rd->uniform_set_create(uniforms, compute_shader_dilate, 1);
+@@ find
+	RID dilate_uniform_set = rd->uniform_set_create(uniforms, compute_shader_dilate, 1);
+
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, compute_shader_dilate_pipeline);
+	rd->compute_list_bind_uniform_set(compute_list, compute_base_uniform_set, 0);
+	rd->compute_list_bind_uniform_set(compute_list, dilate_uniform_set, 1);
+	push_constant.region_ofs[0] = 0;
+	push_constant.region_ofs[1] = 0;
+	Vector3i group_size(Math::division_round_up(atlas_size.x, 8), Math::division_round_up(atlas_size.y, 8), 1); //restore group size
+
+	for (int i = 0; i < atlas_slices; i++) {
+		push_constant.atlas_slice = i;
+		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+		rd->compute_list_dispatch(compute_list, group_size.x, group_size.y, group_size.z);
+		//no barrier, let them run all together
+	}
+	rd->compute_list_end();
+	rd->free_rid(compute_shader_dilate);
+
+@@ replace
+	RID dilate_uniform_set = rd->uniform_set_create(uniforms, compute_shader_dilate, 1);
+
+	int tile = 64;
+	for (int i = 0; i < atlas_slices; i++) {
+		push_constant.atlas_slice = i;
+		BakeRects rects(atlas_size, p_pacer.top);
+		Rect2i r;
+		while (rects.next(tile, r)) {
+			RD::ComputeListID compute_list = rd->compute_list_begin();
+			rd->compute_list_bind_compute_pipeline(compute_list, compute_shader_dilate_pipeline);
+			rd->compute_list_bind_uniform_set(compute_list, compute_base_uniform_set, 0);
+			rd->compute_list_bind_uniform_set(compute_list, dilate_uniform_set, 1);
+			push_constant.region_ofs[0] = r.position.x;
+			push_constant.region_ofs[1] = r.position.y;
+			rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+			rd->compute_list_dispatch(compute_list, Math::division_round_up(r.size.x, 8), Math::division_round_up(r.size.y, 8), 1);
+			rd->compute_list_end();
+			tile = bake_tile(p_pacer.submit("dilate"), p_pacer.budget_usec, tile, p_pacer.top);
+		}
+	}
+	rd->free_rid(compute_shader_dilate);
+
+@@ end
+
+@@ hunk: _dilate 2
+@@ near: img->save_png("res://5_dilated_" + itos(i) + ".png");
+@@ find
+}
+
+LightmapperRD::BakeError LightmapperRD::_pack_l1(RenderingDevice *rd, Ref<RDShaderFile> &compute_shader, RID &compute_base_uniform_set, PushConstant &push_constant, RID &source_light_tex, RID &dest_light_tex, const Size2i &atlas_size, int atlas_slices) {
+	Vector<RD::Uniform> uniforms = dilate_or_denoise_common_uniforms(source_light_tex, dest_light_tex);
+
+@@ replace
+}
+
+LightmapperRD::BakeError LightmapperRD::_pack_l1(RenderingDevice *rd, Pacer &p_pacer, Ref<RDShaderFile> &compute_shader, RID &compute_base_uniform_set, PushConstant &push_constant, RID &source_light_tex, RID &dest_light_tex, const Size2i &atlas_size, int atlas_slices) {
+	Vector<RD::Uniform> uniforms = dilate_or_denoise_common_uniforms(source_light_tex, dest_light_tex);
+
+@@ end
+
+@@ hunk: _pack_l1
+@@ near: RID dilate_uniform_set = rd->uniform_set_create(uniforms, compute_shader_pack, 1);
+@@ find
+	RID dilate_uniform_set = rd->uniform_set_create(uniforms, compute_shader_pack, 1);
+
+	RD::ComputeListID compute_list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(compute_list, compute_shader_pack_pipeline);
+	rd->compute_list_bind_uniform_set(compute_list, compute_base_uniform_set, 0);
+	rd->compute_list_bind_uniform_set(compute_list, dilate_uniform_set, 1);
+	push_constant.region_ofs[0] = 0;
+	push_constant.region_ofs[1] = 0;
+	Vector3i group_size(Math::division_round_up(atlas_size.x, 8), Math::division_round_up(atlas_size.y, 8), 1); //restore group size
+
+	for (int i = 0; i < atlas_slices; i++) {
+		push_constant.atlas_slice = i;
+		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+		rd->compute_list_dispatch(compute_list, group_size.x, group_size.y, group_size.z);
+		//no barrier, let them run all together
+	}
+	rd->compute_list_end();
+	rd->free_rid(compute_shader_pack);
+
+@@ replace
+	RID dilate_uniform_set = rd->uniform_set_create(uniforms, compute_shader_pack, 1);
+
+	int tile = 64;
+	for (int i = 0; i < atlas_slices; i++) {
+		push_constant.atlas_slice = i;
+		BakeRects rects(atlas_size, p_pacer.top);
+		Rect2i r;
+		while (rects.next(tile, r)) {
+			RD::ComputeListID compute_list = rd->compute_list_begin();
+			rd->compute_list_bind_compute_pipeline(compute_list, compute_shader_pack_pipeline);
+			rd->compute_list_bind_uniform_set(compute_list, compute_base_uniform_set, 0);
+			rd->compute_list_bind_uniform_set(compute_list, dilate_uniform_set, 1);
+			push_constant.region_ofs[0] = r.position.x;
+			push_constant.region_ofs[1] = r.position.y;
+			rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+			rd->compute_list_dispatch(compute_list, Math::division_round_up(r.size.x, 8), Math::division_round_up(r.size.y, 8), 1);
+			rd->compute_list_end();
+			tile = bake_tile(p_pacer.submit("pack"), p_pacer.budget_usec, tile, p_pacer.top);
+		}
+	}
+	rd->free_rid(compute_shader_pack);
+
+@@ end
+
+@@ hunk: _denoise_oidn
+@@ near: da->remove(fname_norm_in);
+@@ find
+}
+
+LightmapperRD::BakeError LightmapperRD::_denoise(RenderingDevice *p_rd, Ref<RDShaderFile> &p_compute_shader, const RID &p_compute_base_uniform_set, PushConstant &p_push_constant, RID p_source_light_tex, RID p_source_normal_tex, RID p_dest_light_tex, RID p_unocclude_tex, float p_denoiser_strength, int p_denoiser_range, const Size2i &p_atlas_size, int p_atlas_slices, bool p_bake_sh, BakeStepFunc p_step_function, void *p_bake_userdata) {
+	RID denoise_params_buffer = p_rd->uniform_buffer_create(sizeof(DenoiseParams));
+	DenoiseParams denoise_params;
+@@ replace
+}
+
+LightmapperRD::BakeError LightmapperRD::_denoise(RenderingDevice *p_rd, Pacer &p_pacer, Ref<RDShaderFile> &p_compute_shader, const RID &p_compute_base_uniform_set, PushConstant &p_push_constant, RID p_source_light_tex, RID p_source_normal_tex, RID p_dest_light_tex, RID p_unocclude_tex, float p_denoiser_strength, int p_denoiser_range, const Size2i &p_atlas_size, int p_atlas_slices, bool p_bake_sh, BakeStepFunc p_step_function, void *p_bake_userdata) {
+	RID denoise_params_buffer = p_rd->uniform_buffer_create(sizeof(DenoiseParams));
+	DenoiseParams denoise_params;
+@@ end
+
+@@ hunk: _denoise
+@@ near: RID denoise_uniform_set = p_rd->uniform_set_create(uniforms, compute_shader_denoise, 1);
+@@ find
+	RID denoise_uniform_set = p_rd->uniform_set_create(uniforms, compute_shader_denoise, 1);
+
+	// We denoise in fixed size regions and synchronize execution to avoid GPU timeouts.
+	// We use a region with 1/4 the amount of pixels if we're denoising SH lightmaps, as
+	// all four of them are denoised in the shader in one dispatch.
+	const int user_region_size = Math::nearest_power_of_2_templated(int(GLOBAL_GET("rendering/lightmapping/bake_performance/region_size")));
+	const int max_region_size = p_bake_sh ? user_region_size / 2 : user_region_size;
+	int x_regions = Math::division_round_up(p_atlas_size.width, max_region_size);
+	int y_regions = Math::division_round_up(p_atlas_size.height, max_region_size);
+	for (int s = 0; s < p_atlas_slices; s++) {
+		p_push_constant.atlas_slice = s;
+
+		for (int i = 0; i < x_regions; i++) {
+			for (int j = 0; j < y_regions; j++) {
+				int x = i * max_region_size;
+				int y = j * max_region_size;
+				int w = MIN((i + 1) * max_region_size, p_atlas_size.width) - x;
+				int h = MIN((j + 1) * max_region_size, p_atlas_size.height) - y;
+				p_push_constant.region_ofs[0] = x;
+				p_push_constant.region_ofs[1] = y;
+
+				RD::ComputeListID compute_list = p_rd->compute_list_begin();
+@@ replace
+	RID denoise_uniform_set = p_rd->uniform_set_create(uniforms, compute_shader_denoise, 1);
+
+	// whole rects, cut into parts when one would take too long, with SH all four layers of a texel go in one dispatch - xlinka
+	BakeRate rate;
+	for (int s = 0; s < p_atlas_slices; s++) {
+		p_push_constant.atlas_slice = s;
+
+		BakeRects rects(p_atlas_size, p_pacer.top);
+		Rect2i r;
+		while (rects.next(p_pacer.top, r)) {
+			const double texels = MAX(p_pacer.active(s, r), 64.0);
+			const int split = bake_split(rate, p_pacer.budget_usec, texels);
+			for (int part_i = 0; part_i < split * split; part_i++) {
+				const Rect2i part = bake_part(r, split, part_i);
+				p_push_constant.region_ofs[0] = part.position.x;
+				p_push_constant.region_ofs[1] = part.position.y;
+
+				RD::ComputeListID compute_list = p_rd->compute_list_begin();
+@@ end
+
+@@ hunk: _denoise 2
+@@ near: p_rd->compute_list_bind_uniform_set(compute_list, denoise_uniform_set, 1);
+@@ find
+				p_rd->compute_list_bind_uniform_set(compute_list, denoise_uniform_set, 1);
+				p_rd->compute_list_set_push_constant(compute_list, &p_push_constant, sizeof(PushConstant));
+				p_rd->compute_list_dispatch(compute_list, Math::division_round_up(w, 8), Math::division_round_up(h, 8), 1);
+				p_rd->compute_list_end();
+
+				p_rd->submit();
+				p_rd->sync();
+			}
+		}
+@@ replace
+				p_rd->compute_list_bind_uniform_set(compute_list, denoise_uniform_set, 1);
+				p_rd->compute_list_set_push_constant(compute_list, &p_push_constant, sizeof(PushConstant));
+				p_rd->compute_list_dispatch(compute_list, Math::division_round_up(part.size.x, 8), Math::division_round_up(part.size.y, 8), 1);
+				p_rd->compute_list_end();
+
+				const uint64_t took = p_pacer.submit("denoise");
+				rate.feed(took, MAX(p_pacer.active(s, part), 64.0), 1);
+				p_pacer.over_budget(took, vformat("denoise on %dx%d at %d,%d", part.size.x, part.size.y, part.position.x, part.position.y));
+			}
+			if (p_step_function && p_step_function(0.8 + float(s) / p_atlas_slices * 0.1, vformat(RTR("Denoising %d%%"), s * 100 / p_atlas_slices), p_bake_userdata, false)) {
+				p_rd->free_rid(compute_shader_denoise);
+				p_rd->free_rid(denoise_params_buffer);
+				return BAKE_ERROR_USER_ABORTED;
+			}
+		}
+@@ end
+
+@@ hunk: bake
+@@ near: ERR_FAIL_NULL_V(rd, BAKE_ERROR_LIGHTMAP_CANT_PRE_BAKE_MESHES);
+@@ find
+	ERR_FAIL_NULL_V(rd, BAKE_ERROR_LIGHTMAP_CANT_PRE_BAKE_MESHES);
+
+	/* STEP 1: Fetch material textures and compute the bounds */
+
+@@ replace
+	ERR_FAIL_NULL_V(rd, BAKE_ERROR_LIGHTMAP_CANT_PRE_BAKE_MESHES);
+
+	Pacer pacer;
+	pacer.rd = rd;
+	pacer.budget_usec = 1000.0 * CLAMP(int(GLOBAL_GET("rendering/lightmapping/bake_performance/gpu_budget_per_submission_ms")), 5, 1000);
+	pacer.top = CLAMP(Math::nearest_power_of_2_templated(int(GLOBAL_GET("rendering/lightmapping/bake_performance/region_size"))), 8, 4096);
+
+	/* STEP 1: Fetch material textures and compute the bounds */
+
+@@ end
+
+@@ hunk: bake 2
+@@ near: if (bake_error != BAKE_OK) {
+@@ find
+		memdelete(rcd);
+		return bake_error;
+	}
+
+@@ replace
+		memdelete(rcd);
+		return bake_error;
+	}
+
+	{
+		// mesh rects grown by two texels, which holds everything the raster and its wire pass can touch - xlinka
+		const int bw = Math::division_round_up(atlas_size.x, 8);
+		const int bh = Math::division_round_up(atlas_size.y, 8);
+		pacer.coverage_stride = bw + 1;
+		pacer.coverage.resize(atlas_slices);
+		LocalVector<uint32_t> counts;
+		counts.resize(bw * bh);
+		for (int s = 0; s < atlas_slices; s++) {
+			memset(counts.ptr(), 0, counts.size() * sizeof(uint32_t));
+			for (int m_i = 0; m_i < mesh_instances.size(); m_i++) {
+				const MeshInstance &mi = mesh_instances[m_i];
+				if (mi.slice != s) {
+					continue;
+				}
+				Rect2i r = Rect2i(mi.offset, mi.data.albedo_on_uv2->get_size()).grow(2).intersection(Rect2i(Point2i(), atlas_size));
+				for (int by = r.position.y / 8; by * 8 < r.position.y + r.size.y; by++) {
+					for (int bx = r.position.x / 8; bx * 8 < r.position.x + r.size.x; bx++) {
+						Rect2i block = Rect2i(bx * 8, by * 8, 8, 8).intersection(r);
+						counts[by * bw + bx] += block.get_area();
+					}
+				}
+			}
+			LocalVector<uint32_t> &sat = pacer.coverage[s];
+			sat.resize((bw + 1) * (bh + 1));
+			memset(sat.ptr(), 0, sat.size() * sizeof(uint32_t));
+			for (int by = 0; by < bh; by++) {
+				for (int bx = 0; bx < bw; bx++) {
+					sat[(by + 1) * (bw + 1) + bx + 1] = MIN(counts[by * bw + bx], 64u) + sat[by * (bw + 1) + bx + 1] + sat[(by + 1) * (bw + 1) + bx] - sat[by * (bw + 1) + bx];
+				}
+			}
+		}
+	}
+
+	// world bounds of the meshes over each 8x8 block of each page, grown by two texels for what un-occluding may move.
+	// a light whose range misses a block leaves every texel in it untouched, so the direct pass skips it there - xlinka
+	LocalVector<LocalVector<AABB>> block_bounds;
+	block_bounds.resize(atlas_slices);
+	{
+		const int bw = Math::division_round_up(atlas_size.x, 8);
+		const int bh = Math::division_round_up(atlas_size.y, 8);
+		for (int s = 0; s < atlas_slices; s++) {
+			block_bounds[s].resize(bw * bh);
+		}
+		for (int m_i = 0; m_i < mesh_instances.size(); m_i++) {
+			const MeshInstance &mi = mesh_instances[m_i];
+			const Vector<Vector3> &points = mi.data.points;
+			if (points.is_empty()) {
+				continue;
+			}
+			AABB mesh_bounds(points[0], Vector3());
+			for (const Vector3 &p : points) {
+				mesh_bounds.expand_to(p);
+			}
+			const Size2i size = mi.data.albedo_on_uv2->get_size();
+			const float texel = mesh_bounds.get_longest_axis_size() / MAX(1, MIN(size.x, size.y));
+			mesh_bounds.grow_by(texel * 2.0 + 1.0);
+			Rect2i r = Rect2i(mi.offset, size).grow(2).intersection(Rect2i(Point2i(), atlas_size));
+			for (int by = r.position.y / 8; by * 8 < r.position.y + r.size.y; by++) {
+				for (int bx = r.position.x / 8; bx * 8 < r.position.x + r.size.x; bx++) {
+					AABB &b = block_bounds[mi.slice][by * bw + bx];
+					if (b.size == Vector3() && b.position == Vector3()) {
+						b = mesh_bounds;
+					} else {
+						b.merge_with(mesh_bounds);
+					}
+				}
+			}
+		}
+	}
+
+@@ end
+
+@@ hunk: bake 3
+@@ near: rd->free_rid(probe_positions_buffer);
+@@ find
+
+	const uint32_t cluster_size = 16;
+	_create_acceleration_structures(rd, atlas_size, atlas_slices, bounds, grid_size, cluster_size, probe_positions, p_generate_probes, slice_triangle_count, slice_seam_count, vertex_buffer, triangle_buffer, lights_buffer, triangle_indices_buffer, cluster_indices_buffer, cluster_aabbs_buffer, probe_positions_buffer, grid_texture, seams_buffer, p_step_function, p_bake_userdata);
+
+	// The index of the directional light used for shadowmasking.
+@@ replace
+
+	const uint32_t cluster_size = 16;
+	if (!_create_acceleration_structures(rd, atlas_size, atlas_slices, bounds, grid_size, cluster_size, probe_positions, p_generate_probes, slice_triangle_count, slice_seam_count, vertex_buffer, triangle_buffer, lights_buffer, triangle_indices_buffer, cluster_indices_buffer, cluster_aabbs_buffer, probe_positions_buffer, grid_texture, seams_buffer, p_step_function, p_bake_userdata)) {
+		FREE_TEXTURES
+		memdelete(rd);
+		memdelete(rcd);
+		return BAKE_ERROR_USER_ABORTED;
+	}
+
+	// The index of the directional light used for shadowmasking.
+@@ end
+
+@@ hunk: bake 4
+@@ near: tf.usage_bits = RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+@@ find
+		tf.usage_bits = RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+		tf.format = RD::DATA_FORMAT_D32_SFLOAT;
+		tf.is_discardable = true;
+
+		raster_depth_buffer = rd->texture_create(tf, RD::TextureView());
+	}
+
+	rd->submit();
+	rd->sync();
+
+	/* STEP 3: Raster the geometry to UV2 coords in the atlas textures GPU*/
+
+	_raster_geometry(rd, atlas_size, atlas_slices, grid_size, bounds, p_bias, slice_triangle_count, position_tex, unocclude_tex, normal_tex, raster_depth_buffer, rasterize_shader, raster_base_uniform);
+
+#ifdef DEBUG_TEXTURES
+@@ replace
+		tf.usage_bits = RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+		tf.format = RD::DATA_FORMAT_D32_SFLOAT;
+		// kept between the runs the raster and seam draws are split into - xlinka
+		tf.is_discardable = false;
+
+		raster_depth_buffer = rd->texture_create(tf, RD::TextureView());
+	}
+
+	pacer.submit("upload");
+
+	/* STEP 3: Raster the geometry to UV2 coords in the atlas textures GPU*/
+
+	_raster_geometry(rd, pacer, atlas_size, atlas_slices, grid_size, bounds, p_bias, slice_triangle_count, position_tex, unocclude_tex, normal_tex, raster_depth_buffer, rasterize_shader, rasterize_coverage_shader, rasterize_conservative_shader, raster_base_uniform);
+
+#ifdef DEBUG_TEXTURES
+@@ end
+
+@@ hunk: bake 5
+@@ near: RID compute_base_uniform_set = rd->uniform_set_create(base_uniforms, compute_shader_primary, 0);
+@@ find
+	RID compute_base_uniform_set = rd->uniform_set_create(base_uniforms, compute_shader_primary, 0);
+
+#define FREE_COMPUTE_RESOURCES \
+	rd->free_rid(compute_shader_unocclude); \
+	rd->free_rid(compute_shader_primary); \
+	rd->free_rid(compute_shader_secondary); \
+	rd->free_rid(compute_shader_light_probes);
+
+	Vector3i group_size(Math::division_round_up(atlas_size.x, 8), Math::division_round_up(atlas_size.y, 8), 1);
+	rd->submit();
+	rd->sync();
+
+	if (p_step_function) {
+@@ replace
+	RID compute_base_uniform_set = rd->uniform_set_create(base_uniforms, compute_shader_primary, 0);
+
+	// per texel sums of the region in work, carried between the pieces of the direct and bounce passes - xlinka
+	RID piece_state[5];
+	{
+		RD::TextureFormat sf;
+		sf.width = MIN(pacer.top, atlas_size.width);
+		sf.height = MIN(pacer.top, atlas_size.height);
+		sf.texture_type = RD::TEXTURE_TYPE_2D;
+		sf.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT;
+		sf.format = RD::DATA_FORMAT_R32G32B32A32_SFLOAT;
+		piece_state[0] = rd->texture_create(sf, RD::TextureView());
+		piece_state[1] = rd->texture_create(sf, RD::TextureView());
+		piece_state[2] = rd->texture_create(sf, RD::TextureView());
+		sf.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
+		sf.array_layers = 4;
+		piece_state[3] = rd->texture_create(sf, RD::TextureView());
+		sf.texture_type = RD::TEXTURE_TYPE_2D;
+		sf.array_layers = 1;
+		sf.format = RD::DATA_FORMAT_R32_UINT;
+		piece_state[4] = rd->texture_create(sf, RD::TextureView());
+	}
+	auto add_piece_state = [&piece_state](Vector<RD::Uniform> &r_uniforms) {
+		for (int i = 0; i < 5; i++) {
+			RD::Uniform u;
+			u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
+			u.binding = 7 + i;
+			u.append_id(piece_state[i]);
+			r_uniforms.push_back(u);
+		}
+	};
+
+#define FREE_COMPUTE_RESOURCES \
+	rd->free_rid(compute_shader_unocclude); \
+	rd->free_rid(compute_shader_primary); \
+	rd->free_rid(compute_shader_secondary); \
+	rd->free_rid(compute_shader_light_probes); \
+	for (int piece_i = 0; piece_i < 5; piece_i++) { \
+		rd->free_rid(piece_state[piece_i]); \
+	}
+
+	pacer.submit("setup");
+
+	if (p_step_function) {
+@@ end
+
+@@ hunk: bake 6
+@@ near: RID unocclude_uniform_set = rd->uniform_set_create(uniforms, compute_shader_unocclude, 1);
+@@ find
+		RID unocclude_uniform_set = rd->uniform_set_create(uniforms, compute_shader_unocclude, 1);
+
+		RD::ComputeListID compute_list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(compute_list, compute_shader_unocclude_pipeline);
+		rd->compute_list_bind_uniform_set(compute_list, compute_base_uniform_set, 0);
+		rd->compute_list_bind_uniform_set(compute_list, unocclude_uniform_set, 1);
+
+		for (int i = 0; i < atlas_slices; i++) {
+			push_constant.atlas_slice = i;
+			rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+			rd->compute_list_dispatch(compute_list, group_size.x, group_size.y, group_size.z);
+			//no barrier, let them run all together
+		}
+		rd->compute_list_end(); //done
+	}
+
+@@ replace
+		RID unocclude_uniform_set = rd->uniform_set_create(uniforms, compute_shader_unocclude, 1);
+
+		BakeRate rate;
+		for (int i = 0; i < atlas_slices; i++) {
+			push_constant.atlas_slice = i;
+			BakeRects rects(atlas_size, pacer.top);
+			Rect2i r;
+			while (rects.next(pacer.top, r)) {
+				const double texels = pacer.active(i, r);
+				if (texels == 0.0) {
+					continue;
+				}
+				const int split = bake_split(rate, pacer.budget_usec, texels);
+				for (int part_i = 0; part_i < split * split; part_i++) {
+					const Rect2i part = bake_part(r, split, part_i);
+					const double part_texels = pacer.active(i, part);
+					if (part_texels == 0.0) {
+						continue;
+					}
+					RD::ComputeListID compute_list = rd->compute_list_begin();
+					rd->compute_list_bind_compute_pipeline(compute_list, compute_shader_unocclude_pipeline);
+					rd->compute_list_bind_uniform_set(compute_list, compute_base_uniform_set, 0);
+					rd->compute_list_bind_uniform_set(compute_list, unocclude_uniform_set, 1);
+					push_constant.region_ofs[0] = part.position.x;
+					push_constant.region_ofs[1] = part.position.y;
+					rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+					rd->compute_list_dispatch(compute_list, Math::division_round_up(part.size.x, 8), Math::division_round_up(part.size.y, 8), 1);
+					rd->compute_list_end();
+					const uint64_t took = pacer.submit("unocclude");
+					rate.feed(took, part_texels, 1);
+					pacer.over_budget(took, vformat("unocclude on %dx%d at %d,%d", part.size.x, part.size.y, part.position.x, part.position.y));
+				}
+				if (p_step_function && p_step_function(0.49, RTR("Un-occluding geometry"), p_bake_userdata, false)) {
+					FREE_TEXTURES
+					FREE_BUFFERS
+					FREE_RASTER_RESOURCES
+					FREE_COMPUTE_RESOURCES
+					memdelete(rd);
+					memdelete(rcd);
+					return BAKE_ERROR_USER_ABORTED;
+				}
+			}
+		}
+	}
+
+@@ end
+
+@@ hunk: bake 7
+@@ near: if (p_step_function(0.5, RTR("Plot direct lighting"), p_bake_userdata, true)) {
+@@ find
+		}
+	}
+
+	const int max_region_size = Math::nearest_power_of_2_templated(int(GLOBAL_GET("rendering/lightmapping/bake_performance/region_size")));
+	const int x_regions = Math::division_round_up(atlas_size.width, max_region_size);
+	const int y_regions = Math::division_round_up(atlas_size.height, max_region_size);
+
+	// Set ray count to the quality used for direct light and bounces.
+@@ replace
+		}
+	}
+
+	// Set ray count to the quality used for direct light and bounces.
+@@ end
+
+@@ hunk: bake 8
+@@ near: u.append_id(shadowmask_tex);
+@@ find
+			}
+		}
+
+		RID light_uniform_set = rd->uniform_set_create(uniforms, compute_shader_primary, 1);
+
+		int count = 0;
+		for (int s = 0; s < atlas_slices; s++) {
+			push_constant.atlas_slice = s;
+
+			for (int i = 0; i < x_regions; i++) {
+				for (int j = 0; j < y_regions; j++) {
+					int x = i * max_region_size;
+					int y = j * max_region_size;
+					int w = MIN((i + 1) * max_region_size, atlas_size.width) - x;
+					int h = MIN((j + 1) * max_region_size, atlas_size.height) - y;
+
+					push_constant.region_ofs[0] = x;
+					push_constant.region_ofs[1] = y;
+
+					group_size = Vector3i(Math::division_round_up(w, 8), Math::division_round_up(h, 8), 1);
+					RD::ComputeListID compute_list = rd->compute_list_begin();
+					rd->compute_list_bind_compute_pipeline(compute_list, compute_shader_primary_pipeline);
+					rd->compute_list_bind_uniform_set(compute_list, compute_base_uniform_set, 0);
+					rd->compute_list_bind_uniform_set(compute_list, light_uniform_set, 1);
+					rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+					rd->compute_list_dispatch(compute_list, group_size.x, group_size.y, group_size.z);
+					rd->compute_list_end();
+
+					rd->submit();
+					rd->sync();
+
+					count++;
+					if (p_step_function) {
+						int total = (atlas_slices * x_regions * y_regions);
+						int percent = count * 100 / total;
+						float p = float(count) / total * 0.1;
+						if (p_step_function(0.5 + p, vformat(RTR("Plot direct lighting %d%%"), percent), p_bake_userdata, false)) {
+							FREE_TEXTURES
+							FREE_BUFFERS
+@@ replace
+			}
+		}
+		add_piece_state(uniforms);
+
+		RID light_uniform_set = rd->uniform_set_create(uniforms, compute_shader_primary, 1);
+
+		// a region takes one light at a time and a few of its sixteen texel samples per piece, more while pieces stay well
+		// inside the budget, each light keeps its own measured cost - xlinka
+		const uint32_t aa_samples = 16; // AA_SAMPLES in lm_compute.glsl
+		const uint32_t light_count = lights.size();
+		const uint32_t light_samples = aa_samples;
+		LocalVector<BakeRate> light_rates;
+		light_rates.resize(light_count + 1);
+		LocalVector<uint32_t> rect_lights;
+		LocalVector<double> light_texels;
+		light_texels.resize(light_count + 1);
+		const int block_stride = Math::division_round_up(atlas_size.x, 8);
+		// a light reaches a block when its range meets the block's bounds, area lights reach out by half their extent - xlinka
+		auto reaches = [&](const Light &p_light, const AABB &p_bounds) {
+			if (p_light.type == LIGHT_TYPE_DIRECTIONAL) {
+				return true;
+			}
+			Vector3 at(p_light.position[0], p_light.position[1], p_light.position[2]);
+			float range = p_light.range;
+			if (p_light.type == LIGHT_TYPE_AREA) {
+				range += 0.5 * (Vector3(p_light.area_width[0], p_light.area_width[1], p_light.area_width[2]).length() + Vector3(p_light.area_height[0], p_light.area_height[1], p_light.area_height[2]).length());
+			}
+			return at.clamp(p_bounds.position, p_bounds.get_end()).distance_to(at) <= range;
+		};
+		const double total = double(atlas_size.x) * double(atlas_size.y) * atlas_slices;
+		double done = 0.0;
+		for (int s = 0; s < atlas_slices; s++) {
+			push_constant.atlas_slice = s;
+			BakeRects rects(atlas_size, pacer.top);
+			Rect2i r;
+			while (rects.next(pacer.top, r)) {
+				const double texels = pacer.active(s, r);
+				if (texels == 0.0) {
+					done += r.get_area();
+					continue;
+				}
+				push_constant.state_ofs[0] = r.position.x;
+				push_constant.state_ofs[1] = r.position.y;
+				// pieces too slow over the whole rect go out in parts, the sums are per texel - xlinka
+				int split = 1;
+
+				// texels each light can reach in this rect, block by block. pieces are sized and costed by those, as a
+				// light's cost per texel only holds where it reaches - xlinka
+				for (uint32_t l = 0; l <= light_count; l++) {
+					light_texels[l] = 0.0;
+				}
+				for (int by = r.position.y / 8; by * 8 < r.position.y + r.size.y; by++) {
+					for (int bx = r.position.x / 8; bx * 8 < r.position.x + r.size.x; bx++) {
+						const AABB &b = block_bounds[s][by * block_stride + bx];
+						if (b.size == Vector3() && b.position == Vector3()) {
+							continue;
+						}
+						const double block_texels = pacer.active(s, Rect2i(bx * 8, by * 8, 8, 8));
+						for (uint32_t l = 0; l < light_count; l++) {
+							if (reaches(lights[l], b)) {
+								light_texels[l] += block_texels;
+							}
+						}
+					}
+				}
+				rect_lights.clear();
+				for (uint32_t l = 0; l < light_count; l++) {
+					if (light_texels[l] > 0.0) {
+						rect_lights.push_back(l);
+					}
+				}
+				if (rect_lights.is_empty()) {
+					// no light reaches, one piece that only writes the empty sums out - xlinka
+					rect_lights.push_back(light_count);
+					light_texels[light_count] = texels;
+				}
+
+				for (uint32_t li = 0; li < rect_lights.size(); li++) {
+					const uint32_t l = rect_lights[li];
+					const uint32_t samples = l < light_count ? light_samples : 1;
+					split = MAX(split, bake_split(light_rates[l], pacer.budget_usec, light_texels[l]));
+					uint32_t from = 0;
+					uint32_t last = 0;
+					while (from < samples) {
+						const uint32_t count = MIN(samples - from, bake_next(light_rates[l], pacer.budget_usec, light_texels[l] / (split * split), last, MIN(samples, 4u)));
+						push_constant.light_index = l;
+						push_constant.ray_from = from;
+						push_constant.ray_to = from + count;
+						push_constant.piece_flags = (li == 0 && from == 0 ? PIECE_FIRST : 0) | (li + 1 == rect_lights.size() && from + count == samples ? PIECE_LAST : 0);
+
+						bool over = false;
+						for (int part_i = 0; part_i < split * split; part_i++) {
+							const Rect2i part = bake_part(r, split, part_i);
+							const double part_texels = pacer.active(s, part);
+							if (part_texels == 0.0) {
+								continue;
+							}
+							push_constant.region_ofs[0] = part.position.x;
+							push_constant.region_ofs[1] = part.position.y;
+
+							RD::ComputeListID compute_list = rd->compute_list_begin();
+							rd->compute_list_bind_compute_pipeline(compute_list, compute_shader_primary_pipeline);
+							rd->compute_list_bind_uniform_set(compute_list, compute_base_uniform_set, 0);
+							rd->compute_list_bind_uniform_set(compute_list, light_uniform_set, 1);
+							rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+							rd->compute_list_dispatch(compute_list, Math::division_round_up(part.size.x, 8), Math::division_round_up(part.size.y, 8), 1);
+							rd->compute_list_end();
+
+							const uint64_t took = pacer.submit("direct");
+							const double reached = light_texels[l] * (part_texels / texels);
+							light_rates[l].feed(took, reached, count);
+							over = over || (double(took) > pacer.budget_usec && count == 1 && reached >= 4.0 * BAKE_FILL);
+							pacer.over_budget(took, vformat("direct light %d samples %d-%d on %dx%d at %d,%d (%d texels)", l, from, from + count, part.size.x, part.size.y, part.position.x, part.position.y, int(part_texels)));
+						}
+						if (over && split < 8) {
+							split *= 2;
+						}
+						from += count;
+						last = count;
+						if (p_step_function && p_step_function(0.5 + float(done / total) * 0.1, vformat(RTR("Plot direct lighting %d%%"), int(done * 100.0 / total)), p_bake_userdata, false)) {
+							FREE_TEXTURES
+							FREE_BUFFERS
+@@ end
+
+@@ hunk: bake 9
+@@ near: if (p_step_function && p_step_function(0.5 + float(done / total) * 0.1, vformat(RTR("Plot direct lighting %d%%"), int(done * 100.0 / total)), p_bake_userdata, false)) {
+@@ find
+					}
+				}
+			}
+		}
+@@ replace
+					}
+				}
+				done += r.get_area();
+			}
+		}
+@@ end
+
+@@ hunk: bake 10
+@@ near: u.append_id(light_dest_tex);
+@@ find
+			}
+		}
+
+		RID secondary_uniform_set;
+		secondary_uniform_set = rd->uniform_set_create(uniforms, compute_shader_secondary, 1);
+
+		const int max_rays = GLOBAL_GET("rendering/lightmapping/bake_performance/max_rays_per_pass");
+		int ray_iterations = Math::division_round_up((int32_t)push_constant.ray_count, max_rays);
+
+		if (p_step_function) {
+@@ replace
+			}
+		}
+		add_piece_state(uniforms);
+
+		RID secondary_uniform_set;
+		secondary_uniform_set = rd->uniform_set_create(uniforms, compute_shader_secondary, 1);
+
+		const int max_rays = GLOBAL_GET("rendering/lightmapping/bake_performance/max_rays_per_pass");
+		push_constant.rays_per_pass = MAX(max_rays, 1);
+
+		if (p_step_function) {
+@@ end
+
+@@ hunk: bake 11
+@@ near: if (p_step_function(0.6, RTR("Integrate indirect lighting"), p_bake_userdata, true)) {
+@@ find
+		}
+
+		int count = 0;
+		for (int s = 0; s < atlas_slices; s++) {
+			push_constant.atlas_slice = s;
+
+			for (int i = 0; i < x_regions; i++) {
+				for (int j = 0; j < y_regions; j++) {
+					int x = i * max_region_size;
+					int y = j * max_region_size;
+					int w = MIN((i + 1) * max_region_size, atlas_size.width) - x;
+					int h = MIN((j + 1) * max_region_size, atlas_size.height) - y;
+
+					push_constant.region_ofs[0] = x;
+					push_constant.region_ofs[1] = y;
+
+					group_size = Vector3i(Math::division_round_up(w, 8), Math::division_round_up(h, 8), 1);
+
+					for (int k = 0; k < ray_iterations; k++) {
+						RD::ComputeListID compute_list = rd->compute_list_begin();
+						rd->compute_list_bind_compute_pipeline(compute_list, compute_shader_secondary_pipeline);
+						rd->compute_list_bind_uniform_set(compute_list, compute_base_uniform_set, 0);
+						rd->compute_list_bind_uniform_set(compute_list, secondary_uniform_set, 1);
+
+						push_constant.ray_from = k * max_rays;
+						push_constant.ray_to = MIN((k + 1) * max_rays, int32_t(push_constant.ray_count));
+						rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+						rd->compute_list_dispatch(compute_list, group_size.x, group_size.y, group_size.z);
+
+						rd->compute_list_end();
+						rd->submit();
+						rd->sync();
+
+						count++;
+						if (p_step_function) {
+							int total = (atlas_slices * x_regions * y_regions * ray_iterations);
+							int percent = count * 100 / total;
+							float p = float(count) / total * 0.1;
+							if (p_step_function(0.6 + p, vformat(RTR("Integrate indirect lighting %d%%"), percent), p_bake_userdata, false)) {
+								FREE_TEXTURES
+								FREE_BUFFERS
+								FREE_RASTER_RESOURCES
+								FREE_COMPUTE_RESOURCES
+								memdelete(rd);
+								memdelete(rcd);
+								return BAKE_ERROR_USER_ABORTED;
+							}
+						}
+					}
+				}
+			}
+		}
+@@ replace
+		}
+
+		// rays in pieces sized from measured times. rays_per_pass of them still share one seed and one add, as in a
+		// whole pass - xlinka
+		BakeRate rate;
+		const double total = double(atlas_size.x) * double(atlas_size.y) * atlas_slices;
+		double done = 0.0;
+		for (int s = 0; s < atlas_slices; s++) {
+			push_constant.atlas_slice = s;
+			BakeRects rects(atlas_size, pacer.top);
+			Rect2i r;
+			while (rects.next(pacer.top, r)) {
+				const double texels = pacer.active(s, r);
+				if (texels == 0.0) {
+					done += r.get_area();
+					continue;
+				}
+				push_constant.state_ofs[0] = r.position.x;
+				push_constant.state_ofs[1] = r.position.y;
+				int split = bake_split(rate, pacer.budget_usec, texels);
+				uint32_t from = 0;
+				uint32_t last = 0;
+				while (from < push_constant.ray_count) {
+					const uint32_t count = MIN(push_constant.ray_count - from, bake_next(rate, pacer.budget_usec, texels / (split * split), last, push_constant.ray_count));
+					push_constant.ray_from = from;
+					push_constant.ray_to = from + count;
+
+					bool over = false;
+					for (int part_i = 0; part_i < split * split; part_i++) {
+						const Rect2i part = bake_part(r, split, part_i);
+						const double part_texels = pacer.active(s, part);
+						if (part_texels == 0.0) {
+							continue;
+						}
+						push_constant.region_ofs[0] = part.position.x;
+						push_constant.region_ofs[1] = part.position.y;
+
+						RD::ComputeListID compute_list = rd->compute_list_begin();
+						rd->compute_list_bind_compute_pipeline(compute_list, compute_shader_secondary_pipeline);
+						rd->compute_list_bind_uniform_set(compute_list, compute_base_uniform_set, 0);
+						rd->compute_list_bind_uniform_set(compute_list, secondary_uniform_set, 1);
+						rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+						rd->compute_list_dispatch(compute_list, Math::division_round_up(part.size.x, 8), Math::division_round_up(part.size.y, 8), 1);
+						rd->compute_list_end();
+
+						const uint64_t took = pacer.submit("bounce");
+						rate.feed(took, part_texels, count);
+						over = over || (double(took) > pacer.budget_usec && count == 1 && part_texels >= 4.0 * BAKE_FILL);
+						pacer.over_budget(took, vformat("bounce rays %d-%d on %dx%d at %d,%d (%d texels)", from, from + count, part.size.x, part.size.y, part.position.x, part.position.y, int(part_texels)));
+					}
+					if (over && split < 8) {
+						split *= 2;
+					}
+					from += count;
+					last = count;
+					if (p_step_function && p_step_function(0.6 + float(done / total) * 0.1, vformat(RTR("Integrate indirect lighting %d%%"), int(done * 100.0 / total)), p_bake_userdata, false)) {
+						FREE_TEXTURES
+						FREE_BUFFERS
+						FREE_RASTER_RESOURCES
+						FREE_COMPUTE_RESOURCES
+						memdelete(rd);
+						memdelete(rcd);
+						return BAKE_ERROR_USER_ABORTED;
+					}
+				}
+				done += r.get_area();
+			}
+		}
+@@ end
+
+@@ hunk: bake 12
+@@ near: if (probe_positions.size()) {
+@@ find
+	if (probe_positions.size()) {
+		light_probe_buffer = rd->storage_buffer_create(sizeof(float) * 4 * 9 * probe_positions.size());
+
+		if (p_step_function) {
+@@ replace
+	if (probe_positions.size()) {
+		light_probe_buffer = rd->storage_buffer_create(sizeof(float) * 4 * 9 * probe_positions.size());
+		// per probe the open pass's nine sums and its noise, ProbeSums in lm_compute.glsl - xlinka
+		RID probe_state_buffer = rd->storage_buffer_create(sizeof(float) * 4 * 10 * probe_positions.size());
+
+		if (p_step_function) {
+@@ end
+
+@@ hunk: bake 13
+@@ near: if (p_step_function(0.7, RTR("Baking light probes"), p_bake_userdata, true)) {
+@@ find
+				FREE_RASTER_RESOURCES
+				FREE_COMPUTE_RESOURCES
+				if (probe_positions.size() > 0) {
+					rd->free_rid(light_probe_buffer);
+				}
+				memdelete(rd);
+				memdelete(rcd);
+@@ replace
+				FREE_RASTER_RESOURCES
+				FREE_COMPUTE_RESOURCES
+				rd->free_rid(light_probe_buffer);
+				rd->free_rid(probe_state_buffer);
+				memdelete(rd);
+				memdelete(rcd);
+@@ end
+
+@@ hunk: bake 14
+@@ near: u.append_id(light_probe_buffer);
+@@ find
+				uniforms.push_back(u);
+			}
+		}
+		RID light_probe_uniform_set = rd->uniform_set_create(uniforms, compute_shader_light_probes, 1);
+@@ replace
+				uniforms.push_back(u);
+			}
+			{
+				RD::Uniform u;
+				u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
+				u.binding = 7;
+				u.append_id(probe_state_buffer);
+				uniforms.push_back(u);
+			}
+		}
+		RID light_probe_uniform_set = rd->uniform_set_create(uniforms, compute_shader_light_probes, 1);
+@@ end
+
+@@ hunk: bake 15
+@@ near: push_constant.probe_count = probe_positions.size();
+@@ find
+
+		int max_rays = GLOBAL_GET("rendering/lightmapping/bake_performance/max_rays_per_probe_pass");
+		int ray_iterations = Math::division_round_up((int32_t)push_constant.ray_count, max_rays);
+
+		for (int i = 0; i < ray_iterations; i++) {
+			RD::ComputeListID compute_list = rd->compute_list_begin();
+			rd->compute_list_bind_compute_pipeline(compute_list, compute_shader_light_probes_pipeline);
+			rd->compute_list_bind_uniform_set(compute_list, compute_base_uniform_set, 0);
+			rd->compute_list_bind_uniform_set(compute_list, light_probe_uniform_set, 1);
+
+			push_constant.ray_from = i * max_rays;
+			push_constant.ray_to = MIN((i + 1) * max_rays, int32_t(push_constant.ray_count));
+			rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+			rd->compute_list_dispatch(compute_list, Math::division_round_up((int)probe_positions.size(), 64), 1, 1);
+
+			rd->compute_list_end(); //done
+			rd->submit();
+			rd->sync();
+
+			if (p_step_function) {
+				int percent = i * 100 / ray_iterations;
+				float p = float(i) / ray_iterations * 0.1;
+				if (p_step_function(0.7 + p, vformat(RTR("Integrating light probes %d%%"), percent), p_bake_userdata, false)) {
+					FREE_TEXTURES
+					FREE_BUFFERS
+					FREE_RASTER_RESOURCES
+					FREE_COMPUTE_RESOURCES
+					if (probe_positions.size() > 0) {
+						rd->free_rid(light_probe_buffer);
+					}
+					memdelete(rd);
+					memdelete(rcd);
+					return BAKE_ERROR_USER_ABORTED;
+				}
+			}
+		}
+	}
+
+@@ replace
+
+		int max_rays = GLOBAL_GET("rendering/lightmapping/bake_performance/max_rays_per_probe_pass");
+		push_constant.rays_per_pass = MAX(max_rays, 1);
+
+		// runs of whole 64 probe groups, so a run's dispatch never reaches into the next run's probes - xlinka
+		BakeRate rate;
+		const uint32_t probe_total = probe_positions.size();
+		uint32_t run = 64;
+		uint32_t at = 0;
+		while (at < probe_total) {
+			const uint32_t probes = MIN(run, probe_total - at);
+			push_constant.region_ofs[0] = at;
+			push_constant.region_ofs[1] = 0;
+			uint32_t from = 0;
+			uint32_t last = 0;
+			while (from < push_constant.ray_count) {
+				const uint32_t count = MIN(push_constant.ray_count - from, bake_next(rate, pacer.budget_usec, probes, last, push_constant.ray_count));
+				push_constant.ray_from = from;
+				push_constant.ray_to = from + count;
+
+				RD::ComputeListID compute_list = rd->compute_list_begin();
+				rd->compute_list_bind_compute_pipeline(compute_list, compute_shader_light_probes_pipeline);
+				rd->compute_list_bind_uniform_set(compute_list, compute_base_uniform_set, 0);
+				rd->compute_list_bind_uniform_set(compute_list, light_probe_uniform_set, 1);
+				rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+				rd->compute_list_dispatch(compute_list, Math::division_round_up(probes, 64u), 1, 1);
+				rd->compute_list_end(); //done
+
+				const uint64_t took = pacer.submit("probes");
+				rate.feed(took, probes, count);
+				pacer.over_budget(took, vformat("probes %d-%d rays %d-%d", at, at + probes, from, from + count));
+				from += count;
+				last = count;
+				if (p_step_function) {
+					int percent = int((double(at) + double(probes) * from / push_constant.ray_count) * 100.0 / probe_total);
+					if (p_step_function(0.7 + percent * 0.001, vformat(RTR("Integrating light probes %d%%"), percent), p_bake_userdata, false)) {
+						FREE_TEXTURES
+						FREE_BUFFERS
+						FREE_RASTER_RESOURCES
+						FREE_COMPUTE_RESOURCES
+						rd->free_rid(light_probe_buffer);
+						rd->free_rid(probe_state_buffer);
+						memdelete(rd);
+						memdelete(rcd);
+						return BAKE_ERROR_USER_ABORTED;
+					}
+				}
+			}
+			at += probes;
+			double fit = rate.usec > 0.0 ? pacer.budget_usec * 0.25 / rate.unit(run, true) * run : 64.0;
+			run = CLAMP(uint32_t(MIN(fit, 1e9)) / 64 * 64, 64u, MAX(run * 2, 64u));
+		}
+		rd->free_rid(probe_state_buffer);
+	}
+
+@@ end
+
+@@ hunk: bake 16
+@@ near: /* DENOISE */
+@@ find
+	if (p_bake_sh) {
+		SWAP(light_accum_tex, light_accum_tex2);
+		BakeError error = _pack_l1(rd, compute_shader, compute_base_uniform_set, push_constant, light_accum_tex2, light_accum_tex, atlas_size, atlas_slices);
+		if (unlikely(error != BAKE_OK)) {
+			return error;
+		}
+@@ replace
+	if (p_bake_sh) {
+		SWAP(light_accum_tex, light_accum_tex2);
+		BakeError error = _pack_l1(rd, pacer, compute_shader, compute_base_uniform_set, push_constant, light_accum_tex2, light_accum_tex, atlas_size, atlas_slices);
+		if (unlikely(error != BAKE_OK)) {
+			FREE_TEXTURES
+			FREE_BUFFERS
+			FREE_RASTER_RESOURCES
+			FREE_COMPUTE_RESOURCES
+			if (probe_positions.size() > 0) {
+				rd->free_rid(light_probe_buffer);
+			}
+			memdelete(rd);
+			memdelete(rcd);
+			return error;
+		}
+@@ end
+
+@@ hunk: bake 17
+@@ near: error = _denoise_oidn(rd, light_accum_tex, normal_tex, light_accum_tex, atlas_size, atlas_slices, p_bake_sh, false, oidn_path);
+@@ find
+				// JNLM (built-in).
+				SWAP(light_accum_tex, light_accum_tex2);
+				error = _denoise(rd, compute_shader, compute_base_uniform_set, push_constant, light_accum_tex2, normal_tex, light_accum_tex, unocclude_tex, p_denoiser_strength, p_denoiser_range, atlas_size, atlas_slices, p_bake_sh, p_step_function, p_bake_userdata);
+			}
+			if (unlikely(error != BAKE_OK)) {
+				return error;
+			}
+@@ replace
+				// JNLM (built-in).
+				SWAP(light_accum_tex, light_accum_tex2);
+				error = _denoise(rd, pacer, compute_shader, compute_base_uniform_set, push_constant, light_accum_tex2, normal_tex, light_accum_tex, unocclude_tex, p_denoiser_strength, p_denoiser_range, atlas_size, atlas_slices, p_bake_sh, p_step_function, p_bake_userdata);
+			}
+			if (unlikely(error != BAKE_OK)) {
+				FREE_TEXTURES
+				FREE_BUFFERS
+				FREE_RASTER_RESOURCES
+				FREE_COMPUTE_RESOURCES
+				if (probe_positions.size() > 0) {
+					rd->free_rid(light_probe_buffer);
+				}
+				memdelete(rd);
+				memdelete(rcd);
+				return error;
+			}
+@@ end
+
+@@ hunk: bake 18
+@@ near: error = _denoise_oidn(rd, shadowmask_tex, normal_tex, shadowmask_tex, atlas_size, atlas_slices, false, true, oidn_path);
+@@ find
+				// JNLM (built-in).
+				SWAP(shadowmask_tex, shadowmask_tex2);
+				error = _denoise(rd, compute_shader, compute_base_uniform_set, push_constant, shadowmask_tex2, normal_tex, shadowmask_tex, unocclude_tex, p_denoiser_strength, p_denoiser_range, atlas_size, atlas_slices, false, p_step_function, p_bake_userdata);
+			}
+			if (unlikely(error != BAKE_OK)) {
+				return error;
+			}
+@@ replace
+				// JNLM (built-in).
+				SWAP(shadowmask_tex, shadowmask_tex2);
+				error = _denoise(rd, pacer, compute_shader, compute_base_uniform_set, push_constant, shadowmask_tex2, normal_tex, shadowmask_tex, unocclude_tex, p_denoiser_strength, p_denoiser_range, atlas_size, atlas_slices, false, p_step_function, p_bake_userdata);
+			}
+			if (unlikely(error != BAKE_OK)) {
+				FREE_TEXTURES
+				FREE_BUFFERS
+				FREE_RASTER_RESOURCES
+				FREE_COMPUTE_RESOURCES
+				if (probe_positions.size() > 0) {
+					rd->free_rid(light_probe_buffer);
+				}
+				memdelete(rd);
+				memdelete(rcd);
+				return error;
+			}
+@@ end
+
+@@ hunk: bake 19
+@@ near: /* DILATE */
+@@ find
+	{
+		SWAP(light_accum_tex, light_accum_tex2);
+		BakeError error = _dilate(rd, compute_shader, compute_base_uniform_set, push_constant, light_accum_tex2, light_accum_tex, atlas_size, atlas_slices * (p_bake_sh ? 4 : 1));
+		if (unlikely(error != BAKE_OK)) {
+			return error;
+		}
+
+		if (p_bake_shadowmask) {
+			SWAP(shadowmask_tex, shadowmask_tex2);
+			error = _dilate(rd, compute_shader, compute_base_uniform_set, push_constant, shadowmask_tex2, shadowmask_tex, atlas_size, atlas_slices);
+			if (unlikely(error != BAKE_OK)) {
+				return error;
+			}
+@@ replace
+	{
+		SWAP(light_accum_tex, light_accum_tex2);
+		BakeError error = _dilate(rd, pacer, compute_shader, compute_base_uniform_set, push_constant, light_accum_tex2, light_accum_tex, atlas_size, atlas_slices * (p_bake_sh ? 4 : 1));
+		if (unlikely(error != BAKE_OK)) {
+			FREE_TEXTURES
+			FREE_BUFFERS
+			FREE_RASTER_RESOURCES
+			FREE_COMPUTE_RESOURCES
+			if (probe_positions.size() > 0) {
+				rd->free_rid(light_probe_buffer);
+			}
+			memdelete(rd);
+			memdelete(rcd);
+			return error;
+		}
+
+		if (p_bake_shadowmask) {
+			SWAP(shadowmask_tex, shadowmask_tex2);
+			error = _dilate(rd, pacer, compute_shader, compute_base_uniform_set, push_constant, shadowmask_tex2, shadowmask_tex, atlas_size, atlas_slices);
+			if (unlikely(error != BAKE_OK)) {
+				FREE_TEXTURES
+				FREE_BUFFERS
+				FREE_RASTER_RESOURCES
+				FREE_COMPUTE_RESOURCES
+				if (probe_positions.size() > 0) {
+					rd->free_rid(light_probe_buffer);
+				}
+				memdelete(rd);
+				memdelete(rcd);
+				return error;
+			}
+@@ end
+
+@@ hunk: bake 20
+@@ near: uint32_t seam_offset = 0;
+@@ find
+		uint32_t seam_offset = 0;
+		uint32_t triangle_offset = 0;
+
+		for (int i = 0; i < atlas_slices; i++) {
+@@ replace
+		uint32_t seam_offset = 0;
+		uint32_t triangle_offset = 0;
+		BakeRate seam_rate;
+		uint32_t seam_last = 0;
+
+		for (int i = 0; i < atlas_slices; i++) {
+@@ end
+
+@@ hunk: bake 21
+@@ near: seams_push_constant.slice = uint32_t(i * subslices + k);
+@@ find
+				seams_push_constant.slice = uint32_t(i * subslices + k);
+				seams_push_constant.debug = debug;
+
+				// Store the current subslice in the breadcrumb.
+				RD::DrawListID draw_list = rd->draw_list_begin(framebuffers[i * subslices + k], RD::DRAW_CLEAR_DEPTH, Vector<Color>(), 1.0f, 0, Rect2(), RDD::BreadcrumbMarker::LIGHTMAPPER_PASS | seams_push_constant.slice);
+
+				rd->draw_list_bind_uniform_set(draw_list, raster_base_uniform, 0);
+				rd->draw_list_bind_uniform_set(draw_list, blendseams_raster_uniform, 1);
+
+				const int uv_offset_count = 9;
+@@ replace
+				seams_push_constant.slice = uint32_t(i * subslices + k);
+				seams_push_constant.debug = debug;
+
+				const int uv_offset_count = 9;
+@@ end
+
+@@ hunk: bake 22
+@@ near: Vector3(-1, 1, 0.1),
+@@ find
+				};
+
+				/* step 1 use lines to blend the edges */
+				{
+					seams_push_constant.base_index = seam_offset;
+					rd->draw_list_bind_render_pipeline(draw_list, blendseams_line_raster_pipeline);
+					seams_push_constant.uv_offset[0] = (uv_offsets[0].x - 0.5f) / float(atlas_size.width);
+					seams_push_constant.uv_offset[1] = (uv_offsets[0].y - 0.5f) / float(atlas_size.height);
+					seams_push_constant.blend = uv_offsets[0].z;
+
+					rd->draw_list_set_push_constant(draw_list, &seams_push_constant, sizeof(RasterSeamsPushConstant));
+					rd->draw_list_draw(draw_list, false, 1, slice_seam_count[i] * 4);
+				}
+
+				/* step 2 use triangles to mask the interior */
+
+				{
+					seams_push_constant.base_index = triangle_offset;
+					rd->draw_list_bind_render_pipeline(draw_list, blendseams_triangle_raster_pipeline);
+					seams_push_constant.blend = 0; //do not draw them, just fill the z-buffer so its used as a mask
+
+					rd->draw_list_set_push_constant(draw_list, &seams_push_constant, sizeof(RasterSeamsPushConstant));
+					rd->draw_list_draw(draw_list, false, 1, slice_triangle_count[i] * 3);
+				}
+				/* step 3 blend around the triangle */
+
+				rd->draw_list_bind_render_pipeline(draw_list, blendseams_line_raster_pipeline);
+
+				for (int j = 1; j < uv_offset_count; j++) {
+					seams_push_constant.base_index = seam_offset;
+					seams_push_constant.uv_offset[0] = (uv_offsets[j].x - 0.5f) / float(atlas_size.width);
+					seams_push_constant.uv_offset[1] = (uv_offsets[j].y - 0.5f) / float(atlas_size.height);
+					seams_push_constant.blend = uv_offsets[0].z;
+
+					rd->draw_list_set_push_constant(draw_list, &seams_push_constant, sizeof(RasterSeamsPushConstant));
+					rd->draw_list_draw(draw_list, false, 1, slice_seam_count[i] * 4);
+				}
+				rd->draw_list_end();
+			}
+			seam_offset += slice_seam_count[i];
+@@ replace
+				};
+
+				// the ten draws one list used to hold (the edges, the interior mask, then the edges around it).
+				// they go out in runs that fit the budget and the depth mask carries from run to run - xlinka
+				struct SeamDraw {
+					bool lines = true;
+					uint32_t base = 0;
+					uint32_t count = 0;
+					float uv_offset[2] = {};
+					float blend = 0.0;
+				};
+				SeamDraw draws[uv_offset_count + 1];
+				for (int j = 0; j < uv_offset_count; j++) {
+					SeamDraw &draw = draws[j == 0 ? 0 : j + 1];
+					draw.base = seam_offset;
+					draw.count = slice_seam_count[i] * 4;
+					draw.uv_offset[0] = (uv_offsets[j].x - 0.5f) / float(atlas_size.width);
+					draw.uv_offset[1] = (uv_offsets[j].y - 0.5f) / float(atlas_size.height);
+					draw.blend = uv_offsets[0].z;
+				}
+				// the mask keeps the first draw's offset and only fills the z-buffer - xlinka
+				draws[1] = draws[0];
+				draws[1].lines = false;
+				draws[1].base = triangle_offset;
+				draws[1].count = slice_triangle_count[i] * 3;
+				draws[1].blend = 0;
+
+				bool cleared = false;
+				bool open = false;
+				RD::DrawListID draw_list = 0;
+				uint32_t planned = 0;
+				uint32_t allowed = 0;
+				for (const SeamDraw &draw : draws) {
+					const uint32_t per_item = draw.lines ? 4 : 3;
+					uint32_t done = 0;
+					while (done < draw.count) {
+						if (!open) {
+							allowed = bake_next(seam_rate, pacer.budget_usec, BAKE_FILL, seam_last, UINT32_MAX, 1 << 18);
+							planned = 0;
+							// Store the current subslice in the breadcrumb.
+							draw_list = rd->draw_list_begin(framebuffers[i * subslices + k], cleared ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_DEPTH, Vector<Color>(), 1.0f, 0, Rect2(), RDD::BreadcrumbMarker::LIGHTMAPPER_PASS | seams_push_constant.slice);
+							rd->draw_list_bind_uniform_set(draw_list, raster_base_uniform, 0);
+							rd->draw_list_bind_uniform_set(draw_list, blendseams_raster_uniform, 1);
+							cleared = true;
+							open = true;
+						}
+						const uint32_t count = MIN((draw.count - done) / per_item, MAX(allowed - planned, 1u));
+						seams_push_constant.base_index = draw.base + done / per_item;
+						seams_push_constant.uv_offset[0] = draw.uv_offset[0];
+						seams_push_constant.uv_offset[1] = draw.uv_offset[1];
+						seams_push_constant.blend = draw.blend;
+						rd->draw_list_bind_render_pipeline(draw_list, draw.lines ? blendseams_line_raster_pipeline : blendseams_triangle_raster_pipeline);
+						rd->draw_list_set_push_constant(draw_list, &seams_push_constant, sizeof(RasterSeamsPushConstant));
+						rd->draw_list_draw(draw_list, false, 1, count * per_item);
+						done += count * per_item;
+						planned += count;
+						if (planned >= allowed) {
+							rd->draw_list_end();
+							seam_rate.feed(pacer.submit("seams"), BAKE_FILL, planned);
+							seam_last = MAX(seam_last, planned);
+							open = false;
+						}
+					}
+				}
+				if (open) {
+					rd->draw_list_end();
+					seam_rate.feed(pacer.submit("seams"), BAKE_FILL, planned);
+				}
+			}
+			seam_offset += slice_seam_count[i];
+@@ end
+
+@@ hunk: bake 23
+@@ near: img2->save_exr("res://6_lightprobes.exr", false);
+@@ find
+	FREE_COMPUTE_RESOURCES
+	FREE_BLENDSEAMS_RESOURCES
+
+	memdelete(rd);
+@@ replace
+	FREE_COMPUTE_RESOURCES
+	FREE_BLENDSEAMS_RESOURCES
+
+	print_line(vformat("Lightmap bake paced: %d submissions, worst %.1f ms (%s), %.1f s on the device, budget %.0f ms;%s", pacer.submissions, pacer.worst_usec / 1000.0, String(pacer.worst_pass), pacer.total_usec / 1000000.0, pacer.budget_usec / 1000.0, pacer.summary()));
+
+	memdelete(rd);
+@@ end
+
+@@ file: modules/lightmapper_rd/lightmapper_rd.h
+@@ hunk: LightmapperRD
+@@ near: return slice < p_triangle.slice;
+@@ find
+	};
+
+	struct ClusterAABB {
+		float min_bounds[3];
+		float pad0 = 0.0f;
+		float max_bounds[3];
+		float pad1 = 0.0f;
+	};
+
+@@ replace
+	};
+
+	// a node of a cell's box tree in depth first order, see trace_ray - xlinka
+	static constexpr uint32_t NODE_INTERNAL = 0xFFFFFFFF;
+	struct ClusterAABB {
+		float min_bounds[3];
+		uint32_t escape = 0;
+		float max_bounds[3];
+		uint32_t cluster = NODE_INTERNAL;
+	};
+
+@@ end
+
+@@ hunk: LightmapperRD 2
+@@ near: return p_a.triangle_aabb.get_center()[T] < p_b.triangle_aabb.get_center()[T];
+@@ find
+
+	void _plot_triangle_into_triangle_index_list(int p_size, const Vector3i &p_ofs, const AABB &p_bounds, const Vector3 p_points[3], uint32_t p_triangle_index, LocalVector<TriangleSort> &triangles, uint32_t p_grid_size);
+	void _sort_triangle_clusters(uint32_t p_cluster_size, uint32_t p_cluster_index, uint32_t p_index_start, uint32_t p_count, LocalVector<TriangleSort> &p_triangle_sort, LocalVector<ClusterAABB> &p_cluster_aabb);
+
+	struct RasterPushConstant {
+@@ replace
+
+	void _plot_triangle_into_triangle_index_list(int p_size, const Vector3i &p_ofs, const AABB &p_bounds, const Vector3 p_points[3], uint32_t p_triangle_index, LocalVector<TriangleSort> &triangles, uint32_t p_grid_size);
+	void _sort_triangle_clusters(uint32_t p_cluster_size, uint32_t p_cluster_index, uint32_t p_index_start, uint32_t p_count, LocalVector<TriangleSort> &p_triangle_sort, LocalVector<ClusterAABB> &p_nodes);
+
+	struct RasterPushConstant {
+@@ end
+
+@@ hunk: LightmapperRD 3
+@@ near: uint32_t probe_count = 0;
+@@ find
+		uint32_t probe_count = 0;
+		uint32_t denoiser_range = 0;
+	};
+
+@@ replace
+		uint32_t probe_count = 0;
+		uint32_t denoiser_range = 0;
+		uint32_t rays_per_pass = 1;
+		uint32_t light_index = 0;
+		uint32_t piece_flags = 0;
+		uint32_t pad = 0;
+		int32_t state_ofs[2] = {};
+		uint32_t pad2[2] = {};
+	};
+
+	// every submission is timed and the next piece sized from it, so no piece holds the device anywhere near the
+	// driver's watchdog - xlinka
+	struct Pacer {
+		struct Pass {
+			const char *name = "";
+			uint32_t count = 0;
+			uint64_t worst_usec = 0;
+		};
+		RenderingDevice *rd = nullptr;
+		double budget_usec = 100000.0;
+		int top = 512;
+		uint64_t worst_usec = 0;
+		uint64_t total_usec = 0;
+		uint32_t submissions = 0;
+		const char *worst_pass = "";
+		Pass passes[12];
+		int pass_count = 0;
+		// texels inside mesh rects per 8x8 block of each page, as summed area tables. pieces are sized by the texels
+		// that do work, and rects with none are skipped - xlinka
+		LocalVector<LocalVector<uint32_t>> coverage;
+		int coverage_stride = 0;
+		uint64_t submit(const char *p_pass);
+		void over_budget(uint64_t p_usec, const String &p_what) const;
+		String summary() const;
+		double active(int p_slice, const Rect2i &p_rect) const;
+	};
+
+@@ end
+
+@@ hunk: LightmapperRD 4
+@@ near: uint32_t pad;
+@@ find
+
+	BakeError _blit_meshes_into_atlas(int p_max_texture_size, int p_device_max_texture_size, int p_denoiser_range, Vector<Ref<Image>> &albedo_images, Vector<Ref<Image>> &emission_images, AABB &bounds, Size2i &atlas_size, int &atlas_slices, float p_supersampling_factor, BakeStepFunc p_step_function, void *p_bake_userdata);
+	void _create_acceleration_structures(RenderingDevice *rd, Size2i atlas_size, int atlas_slices, AABB &bounds, int grid_size, uint32_t p_cluster_size, Vector<Probe> &probe_positions, GenerateProbes p_generate_probes, Vector<int> &slice_triangle_count, Vector<int> &slice_seam_count, RID &vertex_buffer, RID &triangle_buffer, RID &lights_buffer, RID &r_triangle_indices_buffer, RID &r_cluster_indices_buffer, RID &r_cluster_aabbs_buffer, RID &probe_positions_buffer, RID &grid_texture, RID &seams_buffer, BakeStepFunc p_step_function, void *p_bake_userdata);
+	void _raster_geometry(RenderingDevice *rd, Size2i atlas_size, int atlas_slices, int grid_size, AABB bounds, float p_bias, Vector<int> slice_triangle_count, RID position_tex, RID unocclude_tex, RID normal_tex, RID raster_depth_buffer, RID rasterize_shader, RID raster_base_uniform);
+
+	BakeError _dilate(RenderingDevice *rd, Ref<RDShaderFile> &compute_shader, RID &compute_base_uniform_set, PushConstant &push_constant, RID &source_light_tex, RID &dest_light_tex, const Size2i &atlas_size, int atlas_slices);
+	BakeError _denoise(RenderingDevice *p_rd, Ref<RDShaderFile> &p_compute_shader, const RID &p_compute_base_uniform_set, PushConstant &p_push_constant, RID p_source_light_tex, RID p_source_normal_tex, RID p_dest_light_tex, RID p_unocclude_tex, float p_denoiser_strength, int p_denoiser_range, const Size2i &p_atlas_size, int p_atlas_slices, bool p_bake_sh, BakeStepFunc p_step_function, void *p_bake_userdata);
+	BakeError _pack_l1(RenderingDevice *rd, Ref<RDShaderFile> &compute_shader, RID &compute_base_uniform_set, PushConstant &push_constant, RID &source_light_tex, RID &dest_light_tex, const Size2i &atlas_size, int atlas_slices);
+
+	Error _store_pfm(RenderingDevice *p_rd, RID p_atlas_tex, int p_index, const Size2i &p_atlas_size, const String &p_name, bool p_shadowmask);
+@@ replace
+
+	BakeError _blit_meshes_into_atlas(int p_max_texture_size, int p_device_max_texture_size, int p_denoiser_range, Vector<Ref<Image>> &albedo_images, Vector<Ref<Image>> &emission_images, AABB &bounds, Size2i &atlas_size, int &atlas_slices, float p_supersampling_factor, BakeStepFunc p_step_function, void *p_bake_userdata);
+	bool _create_acceleration_structures(RenderingDevice *rd, Size2i atlas_size, int atlas_slices, AABB &bounds, int grid_size, uint32_t p_cluster_size, Vector<Probe> &probe_positions, GenerateProbes p_generate_probes, Vector<int> &slice_triangle_count, Vector<int> &slice_seam_count, RID &vertex_buffer, RID &triangle_buffer, RID &lights_buffer, RID &r_triangle_indices_buffer, RID &r_cluster_indices_buffer, RID &r_cluster_aabbs_buffer, RID &probe_positions_buffer, RID &grid_texture, RID &seams_buffer, BakeStepFunc p_step_function, void *p_bake_userdata);
+	void _raster_geometry(RenderingDevice *rd, Pacer &p_pacer, Size2i atlas_size, int atlas_slices, int grid_size, AABB bounds, float p_bias, Vector<int> slice_triangle_count, RID position_tex, RID unocclude_tex, RID normal_tex, RID raster_depth_buffer, RID rasterize_shader, RID rasterize_coverage_shader, RID rasterize_conservative_shader, RID raster_base_uniform);
+
+	BakeError _dilate(RenderingDevice *rd, Pacer &p_pacer, Ref<RDShaderFile> &compute_shader, RID &compute_base_uniform_set, PushConstant &push_constant, RID &source_light_tex, RID &dest_light_tex, const Size2i &atlas_size, int atlas_slices);
+	BakeError _denoise(RenderingDevice *p_rd, Pacer &p_pacer, Ref<RDShaderFile> &p_compute_shader, const RID &p_compute_base_uniform_set, PushConstant &p_push_constant, RID p_source_light_tex, RID p_source_normal_tex, RID p_dest_light_tex, RID p_unocclude_tex, float p_denoiser_strength, int p_denoiser_range, const Size2i &p_atlas_size, int p_atlas_slices, bool p_bake_sh, BakeStepFunc p_step_function, void *p_bake_userdata);
+	BakeError _pack_l1(RenderingDevice *rd, Pacer &p_pacer, Ref<RDShaderFile> &compute_shader, RID &compute_base_uniform_set, PushConstant &push_constant, RID &source_light_tex, RID &dest_light_tex, const Size2i &atlas_size, int atlas_slices);
+
+	Error _store_pfm(RenderingDevice *p_rd, RID p_atlas_tex, int p_index, const Size2i &p_atlas_size, const String &p_name, bool p_shadowmask);
+@@ end
+
+@@ file: modules/lightmapper_rd/lm_common_inc.glsl
+@@ hunk: Triangle
+@@ near: uint cull_mode;
+@@ find
+};
+
+struct ClusterAABB {
+	vec3 min_bounds;
+	uint pad0;
+	vec3 max_bounds;
+	uint pad1;
+};
+
+layout(set = 0, binding = 2, std430) restrict readonly buffer Triangles {
+@@ replace
+};
+
+// one node of a cell's box tree in depth first order. escape is the next node once this one is missed or done,
+// cluster is the leaf's triangle cluster in the cell or NODE_INTERNAL - xlinka
+struct ClusterAABB {
+	vec3 min_bounds;
+	uint escape;
+	vec3 max_bounds;
+	uint cluster;
+};
+
+#define NODE_INTERNAL 0xFFFFFFFFu
+
+layout(set = 0, binding = 2, std430) restrict readonly buffer Triangles {
+@@ end
+
+@@ file: modules/lightmapper_rd/lm_compute.glsl
+@@ hunk: layout
+@@ near: light_probes;
+@@ find
+layout(set = 1, binding = 1) uniform texture2DArray source_light;
+layout(set = 1, binding = 2) uniform texture2D environment;
+#endif
+
+@@ replace
+layout(set = 1, binding = 1) uniform texture2DArray source_light;
+layout(set = 1, binding = 2) uniform texture2D environment;
+
+// per probe, the open pass's nine sums and its noise - xlinka
+struct ProbeSums {
+	vec4 sh[9];
+	uint noise;
+	uint pad0;
+	uint pad1;
+	uint pad2;
+};
+
+layout(set = 1, binding = 7, std430) restrict buffer ProbeState {
+	ProbeSums data[];
+}
+probe_state;
+#endif
+
+@@ end
+
+@@ hunk: layout 2
+@@ near: layout(set = 1, binding = 3) uniform texture2DArray source_normal;
+@@ find
+layout(set = 1, binding = 3) uniform texture2DArray source_normal;
+layout(rgba16f, set = 1, binding = 4) uniform restrict image2DArray accum_light;
+
+#endif
+@@ replace
+layout(set = 1, binding = 3) uniform texture2DArray source_normal;
+layout(rgba16f, set = 1, binding = 4) uniform restrict image2DArray accum_light;
+
+// sums and noise carried between the pieces of one region, addressed from the region's corner - xlinka
+layout(rgba32f, set = 1, binding = 7) uniform restrict image2D piece_state_a;
+layout(rgba32f, set = 1, binding = 8) uniform restrict image2D piece_state_b;
+layout(rgba32f, set = 1, binding = 9) uniform restrict image2D piece_state_c;
+#ifdef USE_SH_LIGHTMAPS
+layout(rgba32f, set = 1, binding = 10) uniform restrict image2DArray piece_state_sh;
+#endif
+layout(r32ui, set = 1, binding = 11) uniform restrict uimage2D piece_noise;
+
+#endif
+@@ end
+
+@@ hunk: layout 3
+@@ near: uint probe_count;
+@@ find
+	uint probe_count;
+	uint denoiser_range;
+}
+params;
+
+//check it, but also return distance and barycentric coords (for uv lookup)
+@@ replace
+	uint probe_count;
+	uint denoiser_range;
+
+	uint rays_per_pass;
+	uint light_index;
+	uint piece_flags;
+	uint pad;
+
+	ivec2 state_ofs;
+	uint pad2;
+	uint pad3;
+}
+params;
+
+// a region's first piece starts its sums, its last one writes them out - xlinka
+#define PIECE_FIRST 1u
+#define PIECE_LAST 2u
+
+//check it, but also return distance and barycentric coords (for uv lookup)
+@@ end
+
+@@ hunk: ray_box_test
+@@ near: return max(tmin.x, max(tmin.y, tmin.z)) <= min(tmax.x, min(tmax.y, tmax.z));
+@@ find
+}
+
+#if CLUSTER_SIZE > 32
+#define CLUSTER_TRIANGLE_ITERATION
+#endif
+
+@@ replace
+}
+
+// a box whose entry lies past p_reach (plus slack for the bias and rounding) or that ends behind the start cannot hold a
+// hit nearer than p_reach - xlinka
+bool ray_box_reaches(vec3 p_from, vec3 p_inv_dir, vec3 p_box_min, vec3 p_box_max, float p_reach, float p_slack, out float r_enter) {
+	vec3 t0 = (p_box_min - p_from) * p_inv_dir;
+	vec3 t1 = (p_box_max - p_from) * p_inv_dir;
+	vec3 tmin = min(t0, t1), tmax = max(t0, t1);
+	float t_enter = max(tmin.x, max(tmin.y, tmin.z));
+	float t_exit = min(tmax.x, min(tmax.y, tmax.z));
+	r_enter = t_enter;
+	return t_enter <= t_exit && t_exit >= -p_slack && t_enter <= p_reach + p_slack;
+}
+
+// a left subtree always holds a power of two clusters and a right one at most half its parent, so a cell's tree is at
+// most 1 + log2(triangles / CLUSTER_SIZE) deep and one pending sibling per level fits here - xlinka
+#define NODE_STACK 32
+
+#if CLUSTER_SIZE > 32
+#error "a leaf's triangles are tested through a 32 bit mask"
+#endif
+
+@@ end
+
+@@ hunk: trace_ray
+@@ near: vec3 dir = normalize(rel);
+@@ find
+	vec3 dir = normalize(rel);
+	vec3 inv_dir = 1.0 / dir;
+
+	// Cell coordinates.
+@@ replace
+	vec3 dir = normalize(rel);
+	vec3 inv_dir = 1.0 / dir;
+	// a front face hit counts up to one bias nearer, and box and triangle distances round differently far from the origin - xlinka
+	float reach_slack = bake_params.bias + 1e-4 * (1.0 + length(p_from) + rel_len);
+
+	// Cell coordinates.
+@@ end
+
+@@ hunk: trace_ray 2
+@@ in: uint trace_ray(vec3 p_from, vec3 p_to, bool p_any_hit, out float r_distance, out vec3 r_normal, out uint r_triangle, out vec3 r_barycentric) {
+@@ find
+			uint hit = RAY_MISS;
+			float best_distance = 1e20;
+			uint cluster_start = cluster_indices.data[cell_data.y * 2];
+			uint cell_triangle_start = cluster_indices.data[cell_data.y * 2 + 1];
+			uint cluster_count = (triangle_count + CLUSTER_SIZE - 1) / CLUSTER_SIZE;
+			uint cluster_base_index = 0;
+			while (cluster_base_index < cluster_count) {
+				// To minimize divergence, all Ray-AABB tests on the clusters contained in the cell are performed
+				// before checking against the triangles. We do this 32 clusters at a time and store the intersected
+				// clusters on each bit of the 32-bit integer.
+				uint cluster_test_count = min(32, cluster_count - cluster_base_index);
+				uint cluster_hits = 0;
+				for (uint i = 0; i < cluster_test_count; i++) {
+					uint cluster_index = cluster_start + cluster_base_index + i;
+					ClusterAABB cluster_aabb = cluster_aabbs.data[cluster_index];
+					if (ray_box_test(p_from, inv_dir, cluster_aabb.min_bounds, cluster_aabb.max_bounds)) {
+						cluster_hits |= (1 << i);
+					}
+				}
+
+				// Check the triangles in any of the clusters that were intersected by toggling off the bits in the
+				// 32-bit integer counter until no bits are left.
+				while (cluster_hits > 0) {
+					uint cluster_index = findLSB(cluster_hits);
+					cluster_hits &= ~(1 << cluster_index);
+					cluster_index += cluster_base_index;
+
+					// Do the same divergence execution trick with triangles as well.
+					uint triangle_base_index = 0;
+#ifdef CLUSTER_TRIANGLE_ITERATION
+					while (triangle_base_index < triangle_count)
+#endif
+					{
+						uint triangle_start_index = cell_triangle_start + cluster_index * CLUSTER_SIZE + triangle_base_index;
+						uint triangle_test_count = min(CLUSTER_SIZE, triangle_count - triangle_base_index);
+						uint triangle_hits = 0;
+						for (uint i = 0; i < triangle_test_count; i++) {
+							uint triangle_index = triangle_indices.data[triangle_start_index + i];
+							if (ray_box_test(p_from, inv_dir, triangles.data[triangle_index].min_bounds, triangles.data[triangle_index].max_bounds)) {
+								triangle_hits |= (1 << i);
+							}
+						}
+
+						while (triangle_hits > 0) {
+							uint cluster_triangle_index = findLSB(triangle_hits);
+							triangle_hits &= ~(1 << cluster_triangle_index);
+							cluster_triangle_index += triangle_start_index;
+
+							uint triangle_index = triangle_indices.data[cluster_triangle_index];
+							Triangle triangle = triangles.data[triangle_index];
+
+							// Gather the triangle vertex positions.
+							vec3 vtx0 = vertices.data[triangle.indices.x].position;
+							vec3 vtx1 = vertices.data[triangle.indices.y].position;
+							vec3 vtx2 = vertices.data[triangle.indices.z].position;
+							vec3 normal = -normalize(cross((vtx0 - vtx1), (vtx0 - vtx2)));
+							bool backface = dot(normal, dir) >= 0.0;
+							float distance;
+							vec3 barycentric;
+							if (ray_hits_triangle(p_from, dir, rel_len, vtx0, vtx1, vtx2, distance, barycentric)) {
+								if (p_any_hit) {
+									// Return early if any hit was requested.
+									return RAY_ANY;
+								}
+								vec3 position = p_from + dir * distance;
+								vec3 hit_cell = (position - bake_params.to_cell_offset) * bake_params.to_cell_size;
+								if (icell != ivec3(hit_cell)) {
+									// It's possible for the ray to hit a triangle in a position outside the bounds of the cell
+									// if it's large enough to cover multiple ones. The hit must be ignored if this is the case.
+									continue;
+								}
+
+								if (!backface) {
+									// The case of meshes having both a front and back face in the same plane is more common than
+									// expected, so if this is a front-face, bias it closer to the ray origin, so it always wins
+									// over the back-face.
+									distance = max(bake_params.bias, distance - bake_params.bias);
+								}
+
+								if (distance < best_distance) {
+									switch (triangle.cull_mode) {
+										case CULL_DISABLED:
+											backface = false;
+											break;
+										case CULL_FRONT:
+											backface = !backface;
+											break;
+										case CULL_BACK: // Default behavior.
+											break;
+									}
+
+									hit = backface ? RAY_BACK : RAY_FRONT;
+									best_distance = distance;
+									r_distance = distance;
+									r_normal = normal;
+									r_triangle = triangle_index;
+									r_barycentric = barycentric;
+								}
+							}
+						}
+
+#ifdef CLUSTER_TRIANGLE_ITERATION
+						triangle_base_index += CLUSTER_SIZE;
+#endif
+					}
+				}
+
+				cluster_base_index += 32;
+			}
+
+@@ replace
+			uint hit = RAY_MISS;
+			float best_distance = 1e20;
+			// the cell's clusters as a box tree walked nearest child first. a box that only starts past the segment or past
+			// the best hit so far cannot hold a nearer triangle and is dropped with its subtree. equal distances go to the
+			// earlier triangle in cell order, the one the walk over every cluster in order kept - xlinka
+			uint best_order = 0xFFFFFFFFu;
+			uint cell_triangle_start = cluster_indices.data[cell_data.y * 2 + 1];
+			uint node = cluster_indices.data[cell_data.y * 2];
+			uint stack[NODE_STACK];
+			float stack_enter[NODE_STACK];
+			int stack_size = 0;
+			float enter;
+			bool live = ray_box_reaches(p_from, inv_dir, cluster_aabbs.data[node].min_bounds, cluster_aabbs.data[node].max_bounds, rel_len, reach_slack, enter);
+			while (live) {
+				uint cluster = cluster_aabbs.data[node].cluster;
+				if (cluster == NODE_INTERNAL) {
+					uint near_node = node + 1;
+					uint far_node = cluster_aabbs.data[near_node].escape;
+					float reach = min(best_distance, rel_len);
+					float near_enter;
+					float far_enter;
+					bool near_live = ray_box_reaches(p_from, inv_dir, cluster_aabbs.data[near_node].min_bounds, cluster_aabbs.data[near_node].max_bounds, reach, reach_slack, near_enter);
+					bool far_live = ray_box_reaches(p_from, inv_dir, cluster_aabbs.data[far_node].min_bounds, cluster_aabbs.data[far_node].max_bounds, reach, reach_slack, far_enter);
+					if (near_live && far_live) {
+						if (far_enter < near_enter) {
+							uint swap_node = near_node;
+							near_node = far_node;
+							far_node = swap_node;
+							float swap_enter = near_enter;
+							near_enter = far_enter;
+							far_enter = swap_enter;
+						}
+						stack[stack_size] = far_node;
+						stack_enter[stack_size] = far_enter;
+						stack_size++;
+						node = near_node;
+						continue;
+					}
+					if (near_live || far_live) {
+						node = near_live ? near_node : far_node;
+						continue;
+					}
+				} else {
+					// Do the same divergence execution trick with triangles as well.
+					uint triangle_start_index = cell_triangle_start + cluster * CLUSTER_SIZE;
+					uint triangle_test_count = min(CLUSTER_SIZE, triangle_count - cluster * CLUSTER_SIZE);
+					uint triangle_hits = 0;
+					for (uint i = 0; i < triangle_test_count; i++) {
+						uint triangle_index = triangle_indices.data[triangle_start_index + i];
+						if (ray_box_test(p_from, inv_dir, triangles.data[triangle_index].min_bounds, triangles.data[triangle_index].max_bounds)) {
+							triangle_hits |= (1 << i);
+						}
+					}
+
+					while (triangle_hits > 0) {
+						uint cluster_triangle_index = findLSB(triangle_hits);
+						triangle_hits &= ~(1 << cluster_triangle_index);
+						cluster_triangle_index += triangle_start_index;
+
+						uint triangle_index = triangle_indices.data[cluster_triangle_index];
+						Triangle triangle = triangles.data[triangle_index];
+
+						// Gather the triangle vertex positions.
+						vec3 vtx0 = vertices.data[triangle.indices.x].position;
+						vec3 vtx1 = vertices.data[triangle.indices.y].position;
+						vec3 vtx2 = vertices.data[triangle.indices.z].position;
+						vec3 normal = -normalize(cross((vtx0 - vtx1), (vtx0 - vtx2)));
+						bool backface = dot(normal, dir) >= 0.0;
+						float distance;
+						vec3 barycentric;
+						if (ray_hits_triangle(p_from, dir, rel_len, vtx0, vtx1, vtx2, distance, barycentric)) {
+							if (p_any_hit) {
+								// Return early if any hit was requested.
+								return RAY_ANY;
+							}
+							vec3 position = p_from + dir * distance;
+							vec3 hit_cell = (position - bake_params.to_cell_offset) * bake_params.to_cell_size;
+							if (icell != ivec3(hit_cell)) {
+								// It's possible for the ray to hit a triangle in a position outside the bounds of the cell
+								// if it's large enough to cover multiple ones. The hit must be ignored if this is the case.
+								continue;
+							}
+
+							if (!backface) {
+								// The case of meshes having both a front and back face in the same plane is more common than
+								// expected, so if this is a front-face, bias it closer to the ray origin, so it always wins
+								// over the back-face.
+								distance = max(bake_params.bias, distance - bake_params.bias);
+							}
+
+							uint order = cluster_triangle_index - cell_triangle_start;
+							if (distance < best_distance || (distance == best_distance && order < best_order)) {
+								switch (triangle.cull_mode) {
+									case CULL_DISABLED:
+										backface = false;
+										break;
+									case CULL_FRONT:
+										backface = !backface;
+										break;
+									case CULL_BACK: // Default behavior.
+										break;
+								}
+
+								hit = backface ? RAY_BACK : RAY_FRONT;
+								best_distance = distance;
+								best_order = order;
+								r_distance = distance;
+								r_normal = normal;
+								r_triangle = triangle_index;
+								r_barycentric = barycentric;
+							}
+						}
+					}
+				}
+
+				live = false;
+				while (stack_size > 0) {
+					stack_size--;
+					if (stack_enter[stack_size] <= min(best_distance, rel_len) + reach_slack) {
+						node = stack[stack_size];
+						live = true;
+						break;
+					}
+				}
+			}
+
+@@ end
+
+@@ hunk: get_vogel_disk
+@@ near: return vec2(cos(theta), sin(theta)) * r;
+@@ find
+}
+
+void trace_direct_light(vec3 p_position, vec3 p_normal, uint p_light_index, bool p_soft_shadowing, out vec3 r_light, out vec3 r_light_dir, inout uint r_noise, float p_texel_size, out float r_shadow) {
+	const float EPSILON = 0.00001;
+
+@@ replace
+}
+
+// soft shadowing takes the texel samples [p_sample_from, p_sample_to) and carries their sums in r_samples, so one light's
+// samples can be split across pieces, r_light and r_shadow are final once p_sample_to reaches AA_SAMPLES - xlinka
+void trace_direct_light(vec3 p_position, vec3 p_normal, uint p_light_index, bool p_soft_shadowing, uint p_sample_from, uint p_sample_to, inout vec4 r_samples, out vec3 r_light, out vec3 r_light_dir, inout uint r_noise, float p_texel_size, out float r_shadow) {
+	const float EPSILON = 0.00001;
+
+@@ end
+
+@@ hunk: trace_direct_light
+@@ near: vec3 light_to_point_bitan = normalize(cross(light_to_point, light_to_point_tan));
+@@ find
+		vec3 light_to_point_bitan = normalize(cross(light_to_point, light_to_point_tan));
+
+		float aa_power = 0.0;
+		for (uint i = 0; i < ray_count; i++) {
+			// Create a random sample within the texel.
+			vec2 disk_sample = (halton_map[i] - vec2(0.5)) * p_texel_size * light_data.shadow_blur;
+@@ replace
+		vec3 light_to_point_bitan = normalize(cross(light_to_point, light_to_point_tan));
+
+		float aa_power = r_samples.x;
+		penumbra_color = r_samples.yzw;
+		for (uint i = p_sample_from; i < p_sample_to; i++) {
+			// Create a random sample within the texel.
+			vec2 disk_sample = (halton_map[i] - vec2(0.5)) * p_texel_size * light_data.shadow_blur;
+@@ end
+
+@@ hunk: trace_direct_light 2
+@@ near: penumbra_color += light_color / float(power_accm);
+@@ find
+			penumbra_color += light_color / float(power_accm);
+		}
+		penumbra = aa_power / ray_count;
+		penumbra_color /= ray_count;
+@@ replace
+			penumbra_color += light_color / float(power_accm);
+		}
+		r_samples = vec4(aa_power, penumbra_color);
+		penumbra = aa_power / ray_count;
+		penumbra_color /= ray_count;
+@@ end
+
+@@ hunk: trace_indirect_light
+@@ near: vec3 prev_normal = ray_dir;
+@@ find
+				vec3 light_dir;
+				float shadow;
+				trace_direct_light(position, normal, i, false, light, light_dir, r_noise, p_texel_size, shadow);
+				direct_light += light * lights.data[i].indirect_energy;
+			}
+@@ replace
+				vec3 light_dir;
+				float shadow;
+				vec4 unused_samples = vec4(0.0);
+				trace_direct_light(position, normal, i, false, 0, 0, unused_samples, light, light_dir, r_noise, p_texel_size, shadow);
+				direct_light += light * lights.data[i].indirect_energy;
+			}
+@@ end
+
+@@ hunk: trace_indirect_light 2
+@@ near: if (albedo_alpha.a > 1.0) {
+@@ find
+				vec3 light_dir;
+				float shadow;
+				trace_direct_light(position, normal, i, false, light, light_dir, r_noise, p_texel_size, shadow);
+				direct_light += light * lights.data[i].indirect_energy;
+			}
+@@ replace
+				vec3 light_dir;
+				float shadow;
+				vec4 unused_samples = vec4(0.0);
+				trace_direct_light(position, normal, i, false, 0, 0, unused_samples, light, light_dir, r_noise, p_texel_size, shadow);
+				direct_light += light * lights.data[i].indirect_energy;
+			}
+@@ end
+
+@@ hunk: main
+@@ near: // Check if invocation is out of bounds.
+@@ find
+	// Check if invocation is out of bounds.
+#ifdef MODE_LIGHT_PROBES
+	int probe_index = int(gl_GlobalInvocationID.x);
+	if (probe_index >= params.probe_count) {
+		return;
+@@ replace
+	// Check if invocation is out of bounds.
+#ifdef MODE_LIGHT_PROBES
+	int probe_index = int(gl_GlobalInvocationID.x) + params.region_ofs.x;
+	if (probe_index >= params.probe_count) {
+		return;
+@@ end
+
+@@ hunk: main 2
+@@ near: float texel_size_world_space = distance(position, neighbor_position.xyz) * bake_params.supersampling_factor;
+@@ find
+	float texel_size_world_space = distance(position, neighbor_position.xyz) * bake_params.supersampling_factor;
+
+	vec3 light_for_texture = vec3(0.0);
+	vec3 light_for_bounces = vec3(0.0);
+
+#ifdef USE_SHADOWMASK
+	float shadowmask_value = 0.0f;
+#endif
+
+#ifdef USE_SH_LIGHTMAPS
+	vec4 sh_accum[4] = vec4[](
+			vec4(0.0, 0.0, 0.0, 1.0),
+			vec4(0.0, 0.0, 0.0, 1.0),
+			vec4(0.0, 0.0, 0.0, 1.0),
+			vec4(0.0, 0.0, 0.0, 1.0));
+#endif
+
+	// Use atlas position and a prime number as the seed.
+	uint noise = random_seed(ivec3(atlas_pos, 43573547));
+	for (uint i = 0; i < bake_params.light_count; i++) {
+		vec3 light;
+		vec3 light_dir;
+		float shadow;
+		trace_direct_light(position, normal, i, true, light, light_dir, noise, texel_size_world_space, shadow);
+
+		if (lights.data[i].static_bake) {
+			light_for_texture += light;
+
+#ifdef USE_SH_LIGHTMAPS
+			// For L0, light needs to be attenuated by dot(normal, light_dir) else it is oversaturated when sampled later.
+			// For L1, light can't be attenuated by dot(normal, light_dir) since when sampling later, the dot product is done.
+			// The output of trace_direct_light() is already attenuated by dot(normal, light_dir).
+			// So L0 and L1 has the following relationship: L1 = L0 / dot(normal, light_dir).
+
+			// For L1 packing to work, there needs to be a defined ratio (4) between L0 and L1 values.
+			// This ratio is achieved with two coefficients c_l0 and c_l1, and ensuring that
+			// 4 = (c_l0 * LO) / (c_l1 * L1)
+
+			// For direct lights to look right, its effective "energy" needs to be 1 since it is not being integrated
+			// unlike indirect lighting.
+			// This binds c_l0 and c_l1 to the following relationship: 1 = c_l0 + c_l1
+
+			float attenuation = dot(normal, light_dir);
+
+			if (attenuation <= 0.0001) {
+				continue;
+			}
+
+			float c_l0 = 1 / (1 + 4 * attenuation);
+			float c_l1 = 1 - c_l0;
+			float c[4] = float[](
+					c_l0, //l0
+					c_l1 / attenuation * light_dir.y, //l1n1
+					c_l1 / attenuation * light_dir.z, //l1n0
+					c_l1 / attenuation * light_dir.x //l1p1
+			);
+
+			for (uint j = 0; j < 4; j++) {
+				sh_accum[j].rgb += light * c[j] * bake_params.exposure_normalization;
+			}
+#endif
+		}
+
+		light_for_bounces += light * lights.data[i].indirect_energy;
+
+#ifdef USE_SHADOWMASK
+		if (lights.data[i].type == LIGHT_TYPE_DIRECTIONAL && i == bake_params.shadowmask_light_idx) {
+			shadowmask_value = max(shadowmask_value, shadow);
+		}
+#endif
+	}
+
+@@ replace
+	float texel_size_world_space = distance(position, neighbor_position.xyz) * bake_params.supersampling_factor;
+
+	// a piece takes the texel samples [ray_from, ray_to) of one light over the region or part of it. the sums wait in the
+	// piece state, addressed from the region's corner, until the region's last piece writes them out - xlinka
+	ivec2 state_pos = atlas_pos - params.state_ofs;
+	vec3 light_for_texture;
+	vec3 light_for_bounces;
+	uint noise;
+
+#ifdef USE_SHADOWMASK
+	float shadowmask_value;
+#endif
+
+#ifdef USE_SH_LIGHTMAPS
+	vec4 sh_accum[4];
+#endif
+
+	if ((params.piece_flags & PIECE_FIRST) != 0) {
+		light_for_texture = vec3(0.0);
+		light_for_bounces = vec3(0.0);
+		// Use atlas position and a prime number as the seed.
+		noise = random_seed(ivec3(atlas_pos, 43573547));
+#ifdef USE_SHADOWMASK
+		shadowmask_value = 0.0f;
+#endif
+#ifdef USE_SH_LIGHTMAPS
+		sh_accum = vec4[](
+				vec4(0.0, 0.0, 0.0, 1.0),
+				vec4(0.0, 0.0, 0.0, 1.0),
+				vec4(0.0, 0.0, 0.0, 1.0),
+				vec4(0.0, 0.0, 0.0, 1.0));
+#endif
+	} else {
+		vec4 state_a = imageLoad(piece_state_a, state_pos);
+		light_for_texture = state_a.rgb;
+		light_for_bounces = imageLoad(piece_state_b, state_pos).rgb;
+		noise = imageLoad(piece_noise, state_pos).r;
+#ifdef USE_SHADOWMASK
+		shadowmask_value = state_a.a;
+#endif
+#ifdef USE_SH_LIGHTMAPS
+		for (int j = 0; j < 4; j++) {
+			sh_accum[j] = imageLoad(piece_state_sh, ivec3(state_pos, j));
+		}
+#endif
+	}
+
+	uint i = params.light_index;
+	if (i < bake_params.light_count) {
+		vec4 samples = params.ray_from == 0 ? vec4(0.0) : imageLoad(piece_state_c, state_pos);
+		vec3 light;
+		vec3 light_dir;
+		float shadow;
+		trace_direct_light(position, normal, i, true, params.ray_from, params.ray_to, samples, light, light_dir, noise, texel_size_world_space, shadow);
+
+		if (params.ray_to < uint(AA_SAMPLES)) {
+			imageStore(piece_state_c, state_pos, samples);
+		} else {
+			// the light is done, the steps the one pass over every light took, where an unlit SH sample skipped the rest - xlinka
+			bool skipped = false;
+			if (lights.data[i].static_bake) {
+				light_for_texture += light;
+
+#ifdef USE_SH_LIGHTMAPS
+				// For L0, light needs to be attenuated by dot(normal, light_dir) else it is oversaturated when sampled later.
+				// For L1, light can't be attenuated by dot(normal, light_dir) since when sampling later, the dot product is done.
+				// The output of trace_direct_light() is already attenuated by dot(normal, light_dir).
+				// So L0 and L1 has the following relationship: L1 = L0 / dot(normal, light_dir).
+
+				// For L1 packing to work, there needs to be a defined ratio (4) between L0 and L1 values.
+				// This ratio is achieved with two coefficients c_l0 and c_l1, and ensuring that
+				// 4 = (c_l0 * LO) / (c_l1 * L1)
+
+				// For direct lights to look right, its effective "energy" needs to be 1 since it is not being integrated
+				// unlike indirect lighting.
+				// This binds c_l0 and c_l1 to the following relationship: 1 = c_l0 + c_l1
+
+				float attenuation = dot(normal, light_dir);
+
+				if (attenuation <= 0.0001) {
+					skipped = true;
+				} else {
+					float c_l0 = 1 / (1 + 4 * attenuation);
+					float c_l1 = 1 - c_l0;
+					float c[4] = float[](
+							c_l0, //l0
+							c_l1 / attenuation * light_dir.y, //l1n1
+							c_l1 / attenuation * light_dir.z, //l1n0
+							c_l1 / attenuation * light_dir.x //l1p1
+					);
+
+					for (uint j = 0; j < 4; j++) {
+						sh_accum[j].rgb += light * c[j] * bake_params.exposure_normalization;
+					}
+				}
+#endif
+			}
+
+			if (!skipped) {
+				light_for_bounces += light * lights.data[i].indirect_energy;
+
+#ifdef USE_SHADOWMASK
+				if (lights.data[i].type == LIGHT_TYPE_DIRECTIONAL && i == bake_params.shadowmask_light_idx) {
+					shadowmask_value = max(shadowmask_value, shadow);
+				}
+#endif
+			}
+		}
+	}
+
+	if ((params.piece_flags & PIECE_LAST) == 0) {
+#ifdef USE_SHADOWMASK
+		imageStore(piece_state_a, state_pos, vec4(light_for_texture, shadowmask_value));
+#else
+		imageStore(piece_state_a, state_pos, vec4(light_for_texture, 0.0));
+#endif
+		imageStore(piece_state_b, state_pos, vec4(light_for_bounces, 0.0));
+		imageStore(piece_noise, state_pos, uvec4(noise));
+#ifdef USE_SH_LIGHTMAPS
+		for (int j = 0; j < 4; j++) {
+			imageStore(piece_state_sh, ivec3(state_pos, j), sh_accum[j]);
+		}
+#endif
+		return;
+	}
+
+@@ end
+
+@@ hunk: main 3
+@@ near: #ifdef MODE_BOUNCE_LIGHT
+@@ find
+#ifdef MODE_BOUNCE_LIGHT
+
+#ifdef USE_SH_LIGHTMAPS
+	vec4 sh_accum[4] = vec4[](
+			vec4(0.0, 0.0, 0.0, 1.0),
+			vec4(0.0, 0.0, 0.0, 1.0),
+			vec4(0.0, 0.0, 0.0, 1.0),
+			vec4(0.0, 0.0, 0.0, 1.0));
+#else
+	vec3 light_accum = vec3(0.0);
+#endif
+
+	// Retrieve starting normal and position.
+	vec3 normal = texelFetch(sampler2DArray(source_normal, linear_sampler), ivec3(atlas_pos, params.atlas_slice), 0).xyz;
+@@ replace
+#ifdef MODE_BOUNCE_LIGHT
+
+	// Retrieve starting normal and position.
+	vec3 normal = texelFetch(sampler2DArray(source_normal, linear_sampler), ivec3(atlas_pos, params.atlas_slice), 0).xyz;
+@@ end
+
+@@ hunk: main 4
+@@ near: vec3 neighbor_position = texelFetch(sampler2DArray(source_position, linear_sampler), ivec3(atlas_pos + ivec2(neighbor_offset, 0), params.atlas_slice), 0).xyz;
+@@ find
+	vec3 neighbor_position = texelFetch(sampler2DArray(source_position, linear_sampler), ivec3(atlas_pos + ivec2(neighbor_offset, 0), params.atlas_slice), 0).xyz;
+	float texel_size_world_space = distance(position, neighbor_position);
+	uint noise = random_seed(ivec3(params.ray_from, atlas_pos));
+	for (uint i = params.ray_from; i < params.ray_to; i++) {
+		vec3 ray_dir = generate_ray_dir_from_normal(normal, noise);
+		vec3 light = trace_indirect_light(position, ray_dir, noise, texel_size_world_space);
+@@ replace
+	vec3 neighbor_position = texelFetch(sampler2DArray(source_position, linear_sampler), ivec3(atlas_pos + ivec2(neighbor_offset, 0), params.atlas_slice), 0).xyz;
+	float texel_size_world_space = distance(position, neighbor_position);
+
+	// rays come in passes of rays_per_pass that share one seed and reach the accumulation together. a piece may start
+	// or stop inside a pass, the open sums and noise then wait in the piece state - xlinka
+	ivec2 state_pos = atlas_pos - params.state_ofs;
+	uint noise = 0;
+
+#ifdef USE_SH_LIGHTMAPS
+	vec4 sh_accum[4] = vec4[](
+			vec4(0.0, 0.0, 0.0, 1.0),
+			vec4(0.0, 0.0, 0.0, 1.0),
+			vec4(0.0, 0.0, 0.0, 1.0),
+			vec4(0.0, 0.0, 0.0, 1.0));
+#else
+	vec3 light_accum = vec3(0.0);
+#endif
+
+	if (params.ray_from % params.rays_per_pass != 0) {
+		noise = imageLoad(piece_noise, state_pos).r;
+#ifdef USE_SH_LIGHTMAPS
+		for (int j = 0; j < 4; j++) {
+			sh_accum[j] = imageLoad(piece_state_sh, ivec3(state_pos, j));
+		}
+#else
+		light_accum = imageLoad(piece_state_a, state_pos).rgb;
+#endif
+	}
+
+	for (uint i = params.ray_from; i < params.ray_to; i++) {
+		if (i % params.rays_per_pass == 0) {
+			noise = random_seed(ivec3(i, atlas_pos));
+#ifdef USE_SH_LIGHTMAPS
+			sh_accum = vec4[](
+					vec4(0.0, 0.0, 0.0, 1.0),
+					vec4(0.0, 0.0, 0.0, 1.0),
+					vec4(0.0, 0.0, 0.0, 1.0),
+					vec4(0.0, 0.0, 0.0, 1.0));
+#else
+			light_accum = vec3(0.0);
+#endif
+		}
+
+		vec3 ray_dir = generate_ray_dir_from_normal(normal, noise);
+		vec3 light = trace_indirect_light(position, ray_dir, noise, texel_size_world_space);
+@@ end
+
+@@ hunk: main 5
+@@ near: light_accum += light;
+@@ find
+		light_accum += light;
+#endif
+	}
+
+	// Add the averaged result to the accumulated light texture.
+#ifdef USE_SH_LIGHTMAPS
+	for (int i = 0; i < 4; i++) {
+		vec4 accum = imageLoad(accum_light, ivec3(atlas_pos, params.atlas_slice * 4 + i));
+		accum.rgb += sh_accum[i].rgb / float(params.ray_count);
+		imageStore(accum_light, ivec3(atlas_pos, params.atlas_slice * 4 + i), accum);
+	}
+#else
+	vec4 accum = imageLoad(accum_light, ivec3(atlas_pos, params.atlas_slice));
+	accum.rgb += light_accum / float(params.ray_count);
+	imageStore(accum_light, ivec3(atlas_pos, params.atlas_slice), accum);
+#endif
+
+#endif
+@@ replace
+		light_accum += light;
+#endif
+
+		if ((i + 1) % params.rays_per_pass == 0 || i + 1 == params.ray_count) {
+			// Add the averaged result to the accumulated light texture.
+#ifdef USE_SH_LIGHTMAPS
+			for (int j = 0; j < 4; j++) {
+				vec4 accum = imageLoad(accum_light, ivec3(atlas_pos, params.atlas_slice * 4 + j));
+				accum.rgb += sh_accum[j].rgb / float(params.ray_count);
+				imageStore(accum_light, ivec3(atlas_pos, params.atlas_slice * 4 + j), accum);
+			}
+#else
+			vec4 accum = imageLoad(accum_light, ivec3(atlas_pos, params.atlas_slice));
+			accum.rgb += light_accum / float(params.ray_count);
+			imageStore(accum_light, ivec3(atlas_pos, params.atlas_slice), accum);
+#endif
+		}
+	}
+
+	if (params.ray_to % params.rays_per_pass != 0 && params.ray_to != params.ray_count) {
+		imageStore(piece_noise, state_pos, uvec4(noise));
+#ifdef USE_SH_LIGHTMAPS
+		for (int j = 0; j < 4; j++) {
+			imageStore(piece_state_sh, ivec3(state_pos, j), sh_accum[j]);
+		}
+#else
+		imageStore(piece_state_a, state_pos, vec4(light_accum, 0.0));
+#endif
+	}
+
+#endif
+@@ end
+
+@@ hunk: main 6
+@@ near: vec4(0.0));
+@@ find
+			vec4(0.0));
+
+	uint noise = random_seed(ivec3(params.ray_from, probe_index, 49502741 /* some prime */));
+	for (uint i = params.ray_from; i < params.ray_to; i++) {
+		vec3 ray_dir = generate_sphere_uniform_direction(noise);
+		vec3 light = trace_indirect_light(position, ray_dir, noise, 0.0);
+@@ replace
+			vec4(0.0));
+
+	// as with bounces, a pass of rays shares one seed and one store, and a piece may stop inside a pass - xlinka
+	uint noise = 0;
+	if (params.ray_from % params.rays_per_pass != 0) {
+		noise = probe_state.data[probe_index].noise;
+		for (uint j = 0; j < 9; j++) {
+			probe_sh_accum[j] = probe_state.data[probe_index].sh[j];
+		}
+	}
+
+	for (uint i = params.ray_from; i < params.ray_to; i++) {
+		if (i % params.rays_per_pass == 0) {
+			noise = random_seed(ivec3(i, probe_index, 49502741 /* some prime */));
+			for (uint j = 0; j < 9; j++) {
+				probe_sh_accum[j] = vec4(0.0);
+			}
+		}
+
+		vec3 ray_dir = generate_sphere_uniform_direction(noise);
+		vec3 light = trace_indirect_light(position, ray_dir, noise, 0.0);
+@@ end
+
+@@ hunk: main 7
+@@ near: probe_sh_accum[j].rgb += light * c[j];
+@@ find
+			probe_sh_accum[j].rgb += light * c[j];
+		}
+	}
+
+	if (params.ray_from > 0) {
+		for (uint j = 0; j < 9; j++) { //accum from existing
+			probe_sh_accum[j] += light_probes.data[probe_index * 9 + j];
+		}
+	}
+
+	if (params.ray_to == params.ray_count) {
+		for (uint j = 0; j < 9; j++) { //accum from existing
+			probe_sh_accum[j] *= 4.0 / float(params.ray_count);
+		}
+	}
+
+	for (uint j = 0; j < 9; j++) { //accum from existing
+		light_probes.data[probe_index * 9 + j] = probe_sh_accum[j];
+	}
+
+@@ replace
+			probe_sh_accum[j].rgb += light * c[j];
+		}
+
+		if ((i + 1) % params.rays_per_pass == 0 || i + 1 == params.ray_count) {
+			if (i + 1 > params.rays_per_pass) {
+				for (uint j = 0; j < 9; j++) { //accum from existing
+					probe_sh_accum[j] += light_probes.data[probe_index * 9 + j];
+				}
+			}
+
+			if (i + 1 == params.ray_count) {
+				for (uint j = 0; j < 9; j++) { //accum from existing
+					probe_sh_accum[j] *= 4.0 / float(params.ray_count);
+				}
+			}
+
+			for (uint j = 0; j < 9; j++) { //accum from existing
+				light_probes.data[probe_index * 9 + j] = probe_sh_accum[j];
+			}
+		}
+	}
+
+	if (params.ray_to % params.rays_per_pass != 0 && params.ray_to != params.ray_count) {
+		probe_state.data[probe_index].noise = noise;
+		for (uint j = 0; j < 9; j++) {
+			probe_state.data[probe_index].sh[j] = probe_sh_accum[j];
+		}
+	}
+
+@@ end
+
+@@ file: modules/lightmapper_rd/register_types.cpp
+@@ hunk: initialize_lightmapper_rd_module
+@@ near: GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lightmapping/bake_performance/region_size", PROPERTY_HINT_RANGE, "1,4096,1,or_greater"), 512);
+@@ find
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lightmapping/bake_performance/region_size", PROPERTY_HINT_RANGE, "1,4096,1,or_greater"), 512);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lightmapping/bake_performance/max_transparency_rays", PROPERTY_HINT_RANGE, "1,256,1,or_greater"), 8);
+
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lightmapping/bake_quality/low_quality_probe_ray_count", PROPERTY_HINT_RANGE, "1,4096,1,or_greater"), 64);
+@@ replace
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lightmapping/bake_performance/region_size", PROPERTY_HINT_RANGE, "1,4096,1,or_greater"), 512);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lightmapping/bake_performance/max_transparency_rays", PROPERTY_HINT_RANGE, "1,256,1,or_greater"), 8);
+	// the device time one bake submission aims for, pieces are sized from measured times, well clear of the watchdog - xlinka
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lightmapping/bake_performance/gpu_budget_per_submission_ms", PROPERTY_HINT_RANGE, "5,1000,1"), 100);
+
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lightmapping/bake_quality/low_quality_probe_ray_count", PROPERTY_HINT_RANGE, "1,4096,1,or_greater"), 64);
+@@ end
+
+@@ file: scene/3d/lightmap_gi.cpp
+@@ hunk: files
+@@ near: #include "core/object/class_db.h"
+@@ find
+#include "core/object/class_db.h"
+#include "core/object/object.h"
+#include "scene/3d/light_3d.h"
+#include "scene/3d/lightmap_probe.h"
+@@ replace
+#include "core/object/class_db.h"
+#include "core/object/object.h"
+#include "core/os/os.h"
+#include "scene/3d/light_3d.h"
+#include "scene/3d/lightmap_probe.h"
+@@ end
+
+@@ hunk: _find_meshes_and_lights
+@@ near: mf.subindex = -1;
+@@ find
+				mf.mesh = mesh;
+				mf.lightmap_scale = mi->get_lightmap_texel_scale();
+
+				Ref<Material> all_override = mi->get_material_override();
+@@ replace
+				mf.mesh = mesh;
+				mf.lightmap_scale = mi->get_lightmap_texel_scale();
+				// a mesh flagged this way receives light but never occludes or bounces it - xlinka
+				mf.receive_only = bool(mi->get_meta(SNAME("lightmap_receive_only"), false));
+
+				Ref<Material> all_override = mi->get_material_override();
+@@ end
+
+@@ hunk: _compute_bsp_tree
+@@ near: float best_plane_score = -1.0;
+@@ find
+	float best_plane_score = -1.0;
+
+	for (const int idx : p_simplex_indices) {
+		const BSPSimplex &s = p_simplices[idx];
+		for (int j = 0; j < 4; j++) {
+			uint32_t plane_index = s.planes[j];
+			if (planes_tested[plane_index] == node_index) {
+				continue; //tested this plane already
+			}
+
+			planes_tested[plane_index] = node_index;
+
+			static const int face_order[4][3] = {
+				{ 0, 1, 2 },
+				{ 0, 2, 3 },
+				{ 0, 1, 3 },
+				{ 1, 2, 3 }
+			};
+
+			// despite getting rid of plane duplicates, we should still use here the actual plane to avoid numerical error
+			// from thinking this same simplex is intersecting rather than on a side
+			Vector3 v0 = p_points[s.vertices[face_order[j][0]]];
+			Vector3 v1 = p_points[s.vertices[face_order[j][1]]];
+			Vector3 v2 = p_points[s.vertices[face_order[j][2]]];
+
+			Plane plane(v0, v1, v2);
+
+			//test with all the simplices
+			int over_count = 0;
+			int under_count = 0;
+
+			for (const int &index : p_simplex_indices) {
+				int side = _bsp_get_simplex_side(p_points, p_simplices, plane, index);
+				if (side == -2) {
+					continue; //this simplex is invalid, skip for now
+				} else if (side < 0) {
+					under_count++;
+				} else if (side > 0) {
+					over_count++;
+				}
+			}
+
+			if (under_count == 0 && over_count == 0) {
+				continue; //most likely precision issue with a flat simplex, do not try this plane
+			}
+
+			if (under_count > over_count) { //make sure under is always less than over, so we can compute the same ratio
+				SWAP(under_count, over_count);
+			}
+
+			float score = 0; //by default, score is 0 (worst)
+			if (over_count > 0) {
+				// Simplices that are intersected by the plane are moved into both the over
+				// and under subtrees which makes the entire tree deeper, so the best plane
+				// will have the least intersections while separating the simplices evenly.
+				float balance = float(under_count) / over_count;
+				float separation = float(over_count + under_count) / p_simplex_indices.size();
+				score = balance * separation * separation;
+			}
+
+			if (score > best_plane_score) {
+				best_plane = plane;
+				best_plane_score = score;
+			}
+		}
+	}
+@@ replace
+	float best_plane_score = -1.0;
+
+	// big nodes try the planes of a spread of their simplices first and test them all only when none of those splits.
+	// any valid split finds the same tetrahedron, so lookups do not change while the build stays near linear - xlinka
+	const uint32_t sample_step = MAX(1u, p_simplex_indices.size() / 16);
+	for (uint32_t step = sample_step;; step = 1) {
+		for (uint32_t si = 0; si < p_simplex_indices.size(); si += step) {
+			const int idx = p_simplex_indices[si];
+			const BSPSimplex &s = p_simplices[idx];
+			for (int j = 0; j < 4; j++) {
+				uint32_t plane_index = s.planes[j];
+				if (planes_tested[plane_index] == node_index) {
+					continue; //tested this plane already
+				}
+
+				planes_tested[plane_index] = node_index;
+
+				static const int face_order[4][3] = {
+					{ 0, 1, 2 },
+					{ 0, 2, 3 },
+					{ 0, 1, 3 },
+					{ 1, 2, 3 }
+				};
+
+				// despite getting rid of plane duplicates, we should still use here the actual plane to avoid numerical error
+				// from thinking this same simplex is intersecting rather than on a side
+				Vector3 v0 = p_points[s.vertices[face_order[j][0]]];
+				Vector3 v1 = p_points[s.vertices[face_order[j][1]]];
+				Vector3 v2 = p_points[s.vertices[face_order[j][2]]];
+
+				Plane plane(v0, v1, v2);
+
+				//test with all the simplices
+				int over_count = 0;
+				int under_count = 0;
+
+				for (const int &index : p_simplex_indices) {
+					int side = _bsp_get_simplex_side(p_points, p_simplices, plane, index);
+					if (side == -2) {
+						continue; //this simplex is invalid, skip for now
+					} else if (side < 0) {
+						under_count++;
+					} else if (side > 0) {
+						over_count++;
+					}
+				}
+
+				if (under_count == 0 && over_count == 0) {
+					continue; //most likely precision issue with a flat simplex, do not try this plane
+				}
+
+				if (under_count > over_count) { //make sure under is always less than over, so we can compute the same ratio
+					SWAP(under_count, over_count);
+				}
+
+				float score = 0; //by default, score is 0 (worst)
+				if (over_count > 0) {
+					// Simplices that are intersected by the plane are moved into both the over
+					// and under subtrees which makes the entire tree deeper, so the best plane
+					// will have the least intersections while separating the simplices evenly.
+					float balance = float(under_count) / over_count;
+					float separation = float(over_count + under_count) / p_simplex_indices.size();
+					score = balance * separation * separation;
+				}
+
+				if (score > best_plane_score) {
+					best_plane = plane;
+					best_plane_score = score;
+				}
+			}
+		}
+		if (best_plane_score > 0.0 || step == 1) {
+			break;
+		}
+	}
+@@ end
+
+@@ hunk: bake
+@@ near: // create mesh data for insert
+@@ find
+		// create mesh data for insert
+
+		//get the base material textures, help compute atlas size and bounds
+		for (int m_i = 0; m_i < meshes_found.size(); m_i++) {
+			if (p_bake_step) {
+				float p = (float)(m_i) / meshes_found.size();
+				p_bake_step(p * 0.1, vformat(RTR("Preparing geometry %d/%d"), m_i, meshes_found.size()), p_bake_userdata, false);
+			}
+
+@@ replace
+		// create mesh data for insert
+
+		// the material variants the uv2 renders draw with compile on worker threads while this thread waits, so the
+		// frame loop never stalls on them inside bake_render_uv2 - xlinka
+		RS::get_singleton()->bake_render_uv2_warm();
+		while (!RS::get_singleton()->bake_render_uv2_is_warm()) {
+			if (p_bake_step && p_bake_step(0.0, RTR("Compiling material shaders"), p_bake_userdata, false)) {
+				return BAKE_ERROR_USER_ABORTED;
+			}
+			OS::get_singleton()->delay_usec(10000);
+		}
+
+		// copies of a mesh with the same materials and lightmap size render the same material images and read back the
+		// same surfaces, so each is fetched once, both are round trips to the rendering thread - xlinka
+		HashMap<String, Pair<Ref<Image>, Ref<Image>>> uv2_images;
+		HashMap<RID, Vector<Array>> surface_arrays;
+
+		//get the base material textures, help compute atlas size and bounds
+		for (int m_i = 0; m_i < meshes_found.size(); m_i++) {
+			if (p_bake_step) {
+				float p = (float)(m_i) / meshes_found.size();
+				if (p_bake_step(p * 0.1, vformat(RTR("Preparing geometry %d/%d"), m_i, meshes_found.size()), p_bake_userdata, false)) {
+					return BAKE_ERROR_USER_ABORTED;
+				}
+			}
+
+@@ end
+
+@@ hunk: bake 2
+@@ near: TypedArray<RID> overrides;
+@@ find
+			TypedArray<RID> overrides;
+			overrides.resize(mf.overrides.size());
+			for (int i = 0; i < mf.overrides.size(); i++) {
+				if (mf.overrides[i].is_valid()) {
+					overrides[i] = mf.overrides[i]->get_rid();
+				}
+			}
+			TypedArray<Image> images = RS::get_singleton()->bake_render_uv2(mf.mesh->get_rid(), overrides, lightmap_size);
+
+			ERR_FAIL_COND_V(images.is_empty(), BAKE_ERROR_CANT_CREATE_IMAGE);
+
+			Ref<Image> albedo = images[RSE::BAKE_CHANNEL_ALBEDO_ALPHA];
+			Ref<Image> orm = images[RSE::BAKE_CHANNEL_ORM];
+
+			//multiply albedo by metal
+
+			Lightmapper::MeshData md;
+
+			{
+@@ replace
+			TypedArray<RID> overrides;
+			overrides.resize(mf.overrides.size());
+			String uv2_key = vformat("%d:%dx%d", int64_t(mf.mesh->get_rid().get_id()), lightmap_size.x, lightmap_size.y);
+			for (int i = 0; i < mf.overrides.size(); i++) {
+				if (mf.overrides[i].is_valid()) {
+					overrides[i] = mf.overrides[i]->get_rid();
+				}
+				uv2_key += vformat(":%d", int64_t(mf.overrides[i].is_valid() ? mf.overrides[i]->get_rid().get_id() : 0));
+			}
+
+			Lightmapper::MeshData md;
+			const Pair<Ref<Image>, Ref<Image>> *rendered = uv2_images.getptr(uv2_key);
+			if (rendered) {
+				md.albedo_on_uv2 = rendered->first;
+				md.emission_on_uv2 = rendered->second;
+			} else {
+				TypedArray<Image> images = RS::get_singleton()->bake_render_uv2(mf.mesh->get_rid(), overrides, lightmap_size);
+
+				ERR_FAIL_COND_V(images.is_empty(), BAKE_ERROR_CANT_CREATE_IMAGE);
+
+				Ref<Image> albedo = images[RSE::BAKE_CHANNEL_ALBEDO_ALPHA];
+				Ref<Image> orm = images[RSE::BAKE_CHANNEL_ORM];
+
+				//multiply albedo by metal
+
+				{
+					if (albedo->get_format() != Image::FORMAT_RGBA8) {
+						albedo->convert(Image::FORMAT_RGBA8);
+					}
+					if (orm->get_format() != Image::FORMAT_RGBA8) {
+						orm->convert(Image::FORMAT_RGBA8);
+					}
+					Vector<uint8_t> albedo_alpha = albedo->get_data();
+					Vector<uint8_t> orm_data = orm->get_data();
+
+					Vector<uint8_t> albedom;
+					uint32_t len = albedo_alpha.size();
+					albedom.resize(len);
+					const uint8_t *r_aa = albedo_alpha.ptr();
+					const uint8_t *r_orm = orm_data.ptr();
+					uint8_t *w_albedo = albedom.ptrw();
+
+					for (uint32_t i = 0; i < len; i += 4) {
+						w_albedo[i + 0] = uint8_t(CLAMP(float(r_aa[i + 0]) * (1.0 - float(r_orm[i + 2] / 255.0)), 0, 255));
+						w_albedo[i + 1] = uint8_t(CLAMP(float(r_aa[i + 1]) * (1.0 - float(r_orm[i + 2] / 255.0)), 0, 255));
+						w_albedo[i + 2] = uint8_t(CLAMP(float(r_aa[i + 2]) * (1.0 - float(r_orm[i + 2] / 255.0)), 0, 255));
+						w_albedo[i + 3] = r_aa[i + 3];
+					}
+
+					md.albedo_on_uv2.instantiate();
+					md.albedo_on_uv2->set_data(lightmap_size.width, lightmap_size.height, false, Image::FORMAT_RGBA8, albedom);
+				}
+
+				md.emission_on_uv2 = images[RSE::BAKE_CHANNEL_EMISSION];
+				if (md.emission_on_uv2->get_format() != Image::FORMAT_RGBAH) {
+					md.emission_on_uv2->convert(Image::FORMAT_RGBAH);
+				}
+				uv2_images.insert(uv2_key, Pair<Ref<Image>, Ref<Image>>(md.albedo_on_uv2, md.emission_on_uv2));
+			}
+
+			{
+@@ end
+
+@@ hunk: bake 3
+@@ near: md.userdata = d;
+@@ find
+				md.userdata = d;
+			}
+
+			{
+				if (albedo->get_format() != Image::FORMAT_RGBA8) {
+					albedo->convert(Image::FORMAT_RGBA8);
+				}
+				if (orm->get_format() != Image::FORMAT_RGBA8) {
+					orm->convert(Image::FORMAT_RGBA8);
+				}
+				Vector<uint8_t> albedo_alpha = albedo->get_data();
+				Vector<uint8_t> orm_data = orm->get_data();
+
+				Vector<uint8_t> albedom;
+				uint32_t len = albedo_alpha.size();
+				albedom.resize(len);
+				const uint8_t *r_aa = albedo_alpha.ptr();
+				const uint8_t *r_orm = orm_data.ptr();
+				uint8_t *w_albedo = albedom.ptrw();
+
+				for (uint32_t i = 0; i < len; i += 4) {
+					w_albedo[i + 0] = uint8_t(CLAMP(float(r_aa[i + 0]) * (1.0 - float(r_orm[i + 2] / 255.0)), 0, 255));
+					w_albedo[i + 1] = uint8_t(CLAMP(float(r_aa[i + 1]) * (1.0 - float(r_orm[i + 2] / 255.0)), 0, 255));
+					w_albedo[i + 2] = uint8_t(CLAMP(float(r_aa[i + 2]) * (1.0 - float(r_orm[i + 2] / 255.0)), 0, 255));
+					w_albedo[i + 3] = r_aa[i + 3];
+				}
+
+				md.albedo_on_uv2.instantiate();
+				md.albedo_on_uv2->set_data(lightmap_size.width, lightmap_size.height, false, Image::FORMAT_RGBA8, albedom);
+			}
+
+			md.emission_on_uv2 = images[RSE::BAKE_CHANNEL_EMISSION];
+			if (md.emission_on_uv2->get_format() != Image::FORMAT_RGBAH) {
+				md.emission_on_uv2->convert(Image::FORMAT_RGBAH);
+			}
+
+			//get geometry
+
+			Basis normal_xform = mf.xform.basis.inverse().transposed();
+
+			for (int i = 0; i < mf.mesh->get_surface_count(); i++) {
+				if (mf.mesh->surface_get_primitive_type(i) != Mesh::PRIMITIVE_TRIANGLES) {
+					continue;
+				}
+				Array a = mf.mesh->surface_get_arrays(i);
+				Ref<Material> mat = mf.mesh->surface_get_material(i);
+				RID mat_rid;
+@@ replace
+				md.userdata = d;
+			}
+			md.receive_only = mf.receive_only;
+
+			//get geometry
+
+			Basis normal_xform = mf.xform.basis.inverse().transposed();
+
+			const Vector<Array> *arrays = surface_arrays.getptr(mf.mesh->get_rid());
+			if (!arrays) {
+				Vector<Array> fetched;
+				for (int i = 0; i < mf.mesh->get_surface_count(); i++) {
+					fetched.push_back(mf.mesh->surface_get_primitive_type(i) == Mesh::PRIMITIVE_TRIANGLES ? mf.mesh->surface_get_arrays(i) : Array());
+				}
+				arrays = &surface_arrays.insert(mf.mesh->get_rid(), fetched)->value;
+			}
+
+			for (int i = 0; i < mf.mesh->get_surface_count(); i++) {
+				if (mf.mesh->surface_get_primitive_type(i) != Mesh::PRIMITIVE_TRIANGLES) {
+					continue;
+				}
+				Array a = (*arrays)[i];
+				Ref<Material> mat = mf.mesh->surface_get_material(i);
+				RID mat_rid;
+@@ end
+
+@@ file: scene/3d/lightmap_gi.h
+@@ hunk: LightmapGI
+@@ near: float lightmap_scale = 0.0;
+@@ find
+		float lightmap_scale = 0.0;
+		Vector<Ref<Material>> overrides;
+	};
+
+@@ replace
+		float lightmap_scale = 0.0;
+		Vector<Ref<Material>> overrides;
+		bool receive_only = false;
+	};
+
+@@ end
+
+@@ file: scene/3d/lightmapper.h
+@@ hunk: Lightmapper
+@@ near: Ref<Image> emission_on_uv2;
+@@ find
+		Ref<Image> emission_on_uv2;
+		Variant userdata;
+	};
+
+@@ replace
+		Ref<Image> emission_on_uv2;
+		Variant userdata;
+		// lit and given texels, but left out of what rays hit (lower detail levels under the one that casts) - xlinka
+		bool receive_only = false;
+	};
+
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
+@@ hunk: RenderForwardClustered
+@@ near: virtual void base_uniforms_changed() override;
+@@ find
+	virtual void base_uniforms_changed() override;
+
+	/* SDFGI UPDATE */
+
+@@ replace
+	virtual void base_uniforms_changed() override;
+
+	/* LIGHTMAP BAKE */
+
+	// the uv2 pass draws with the advanced variants, the bake thread's poll below starts their compiles, one worker each - xlinka
+	virtual void bake_render_uv2_warm() override {
+		scene_shader.shader.set_group_compiles_in_background(true);
+		scene_shader.enable_advanced_shader_group();
+		scene_shader.shader.set_group_compiles_in_background(false);
+	}
+	// the multiview group only exists with xr on, it is polled too or its versions would wait for their first use - xlinka
+	virtual bool bake_render_uv2_is_warm() override {
+		bool warm = scene_shader.shader.is_group_enabled(SceneShaderForwardClustered::SHADER_GROUP_ADVANCED) && scene_shader.shader.is_group_compiled(SceneShaderForwardClustered::SHADER_GROUP_ADVANCED);
+		if (scene_shader.shader.is_group_enabled(SceneShaderForwardClustered::SHADER_GROUP_ADVANCED_MULTIVIEW)) {
+			warm = scene_shader.shader.is_group_compiled(SceneShaderForwardClustered::SHADER_GROUP_ADVANCED_MULTIVIEW) && warm;
+		}
+		return warm;
+	}
+
+	/* SDFGI UPDATE */
+
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shader_rd.cpp
+@@ hunk: is_group_enabled
+@@ near: return group_enabled[p_group];
+@@ find
+}
+
+int64_t ShaderRD::get_group_count() const {
+	return group_enabled.size();
+@@ replace
+}
+
+// whether no version still compiles or waits to compile p_group, starting waiting ones as workers allow, any thread may
+// ask, versions_mutex keeps each version's mutex alive and the version's own mutex keeps its task from being waited on meanwhile - xlinka
+bool ShaderRD::is_group_compiled(int p_group, int p_max_ends) {
+	ERR_FAIL_INDEX_V(p_group, group_enabled.size(), false);
+	MutexLock lock(versions_mutex);
+	bool compiled = true;
+	int ends = 0;
+	int in_flight = 0;
+	LocalVector<RID> pending;
+	LocalVector<Mutex *> pending_mutexes;
+	for (const KeyValue<RID, Mutex *> &E : version_mutexes) {
+		MutexLock version_lock(*E.value);
+		Version *version = version_owner.get_or_null(E.key);
+		if (version == nullptr) {
+			continue;
+		}
+		for (int g = 0; g < version->group_compilation_tasks.size(); g++) {
+			WorkerThreadPool::GroupID task = version->group_compilation_tasks[g];
+			if (task == 0) {
+				continue;
+			}
+			if (task == GROUP_PENDING) {
+				if (g == p_group) {
+					compiled = false;
+					pending.push_back(E.key);
+					pending_mutexes.push_back(E.value);
+				}
+				continue;
+			}
+			if (!WorkerThreadPool::get_singleton()->is_group_task_completed(task)) {
+				compiled = compiled && g != p_group;
+				in_flight++;
+			} else if (g == p_group) {
+				// a finished group is taken in here, cache write included, not by the first frame that draws with it, p_max_ends caps the writes per call - xlinka
+				if (p_max_ends >= 0 && ends >= p_max_ends) {
+					compiled = false;
+				} else {
+					_compile_version_end(version, g);
+					ends++;
+				}
+			}
+		}
+	}
+	// one worker per version while the speculative lane has room, the frame's culling keeps the rest - xlinka
+	for (uint32_t i = 0; i < pending.size() && _speculative_room(); i++) {
+		MutexLock version_lock(*pending_mutexes[i]);
+		Version *version = version_owner.get_or_null(pending[i]);
+		if (version != nullptr && version->group_compilation_tasks.size() > p_group && version->group_compilation_tasks[p_group] == GROUP_PENDING) {
+			_compile_version_start(version, p_group, 1, true);
+			in_flight++;
+		}
+	}
+	return compiled;
+}
+
+int64_t ShaderRD::get_group_count() const {
+	return group_enabled.size();
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shader_rd.h
+@@ hunk: ShaderRD
+@@ near: void enable_group(int p_group);
+@@ find
+	void enable_group(int p_group);
+	bool is_group_enabled(int p_group) const;
+	int64_t get_group_count() const;
+	const LocalVector<int> &get_group_to_variants(int p_group) const;
+@@ replace
+	void enable_group(int p_group);
+	bool is_group_enabled(int p_group) const;
+	bool is_group_compiled(int p_group, int p_max_ends = -1);
+	int64_t get_group_count() const;
+	const LocalVector<int> &get_group_to_variants(int p_group) const;
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.h
+@@ hunk: RendererSceneCull
+@@ near: virtual void render_probes();
+@@ find
+
+	TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size);
+	PackedByteArray bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps);
+
+@@ replace
+
+	TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size);
+	virtual void bake_render_uv2_warm() override { scene_render->bake_render_uv2_warm(); }
+	virtual bool bake_render_uv2_is_warm() override { return scene_render->bake_render_uv2_is_warm(); }
+	PackedByteArray bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps);
+
+@@ end
+
+@@ file: servers/rendering/renderer_scene_render.h
+@@ hunk: RendererSceneRender
+@@ near: virtual void sub_surface_scattering_set_scale(float p_scale, float p_depth_scale) = 0;
+@@ find
+
+	virtual TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) = 0;
+
+	virtual PackedByteArray bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps) = 0;
+@@ replace
+
+	virtual TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) = 0;
+	virtual void bake_render_uv2_warm() {}
+	virtual bool bake_render_uv2_is_warm() { return true; }
+
+	virtual PackedByteArray bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps) = 0;
+@@ end
+
+@@ file: servers/rendering/rendering_method.h
+@@ hunk: RenderingMethod
+@@ near: virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) = 0;
+@@ find
+
+	virtual TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) = 0;
+	virtual PackedByteArray bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps) = 0;
+
+@@ replace
+
+	virtual TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) = 0;
+	virtual void bake_render_uv2_warm() {}
+	virtual bool bake_render_uv2_is_warm() { return true; }
+	virtual PackedByteArray bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps) = 0;
+
+@@ end
+
+@@ file: servers/rendering/rendering_server.h
+@@ hunk: RenderingServer
+@@ near: /* BAKE API */
+@@ find
+
+	virtual TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) = 0;
+	virtual PackedByteArray bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps) = 0;
+
+@@ replace
+
+	virtual TypedArray<Image> bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) = 0;
+	// starts compiling what bake_render_uv2 draws with, and tells from any thread when that is done, so a bake can wait
+	// for it on its own thread instead of the frame loop waiting inside bake_render_uv2 - xlinka
+	virtual void bake_render_uv2_warm() {}
+	virtual bool bake_render_uv2_is_warm() { return true; }
+	virtual PackedByteArray bake_render_area_light_atlas(const TypedArray<RID> &p_area_light_textures, const TypedArray<Rect2> &p_area_light_atlas_texture_rects, const Size2i &p_size, int p_mipmaps) = 0;
+
+@@ end
+
+@@ file: servers/rendering/rendering_server_default.h
+@@ hunk: RenderingServerDefault
+@@ near: FUNC2SC(instance_geometry_get_shader_parameter_list, RID, List<PropertyInfo> *)
+@@ find
+
+	FUNC3R(TypedArray<Image>, bake_render_uv2, RID, const TypedArray<RID> &, const Size2i &)
+	FUNC4R(PackedByteArray, bake_render_area_light_atlas, const TypedArray<RID> &, const TypedArray<Rect2> &, const Size2i &, int)
+
+@@ replace
+
+	FUNC3R(TypedArray<Image>, bake_render_uv2, RID, const TypedArray<RID> &, const Size2i &)
+	FUNC0S(bake_render_uv2_warm)
+	// read from the calling thread, never queued - xlinka
+	virtual bool bake_render_uv2_is_warm() override { return RSG::scene->bake_render_uv2_is_warm(); }
+	FUNC4R(PackedByteArray, bake_render_area_light_atlas, const TypedArray<RID> &, const TypedArray<Rect2> &, const Size2i &, int)
+
+@@ end

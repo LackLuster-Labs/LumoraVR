@@ -1,0 +1,957 @@
+about: a bake with a shadowmask also stores the sun's visibility at every light probe, and under an overlaying lightmap a static sun map fixed to the world draws the far sun shadow of the static lightmapped meshes so the real time cascades leave them out past the near ones while moving things keep casting at every distance
+# the visibility goes in the alpha of the first coefficient as 2 plus the visible part, probes baked without one (alpha 0) or imported ones (alpha 1) read as none
+# only a lightmap in replace mode hands it on, the scene shader then treats a probe lit mesh like a lightmapped one in replace mode
+# overlay leaves the mask alone (it holds one sun direction and leaks on thin meshes, it is not even read) and reads the static sun map instead, every receiver between where the static casters leave the cascades and the sun's own distance takes the lower of it and the real time shadow, one compare tap unless static_sun_map_soft
+# the map is drawn from the casters it stands in for once the sun and those casters held still for a few frames, while either moves it is not read and the casters stay in every cascade
+# a mesh bound to an overlaying lightmap draws only into the cascades ending within rendering/lights_and_shadows/directional_shadow/shadowmask_caster_distance (the first at least) while the map is current, the sun keeps its own distance and splits
+
+@@ file: modules/lightmapper_rd/lm_compute.glsl
+@@ hunk: probes keep the sun's visibility
+@@ near: probe_state.data[probe_index].noise = noise;
+@@ find
+#endif
+
+#ifdef MODE_DILATE
+@@ replace
+#ifdef USE_SHADOWMASK
+	// the sun's visibility at the probe once its last rays are in, 2 plus the visible part in the first coefficient's alpha, traced like a texel's shadowmask - xlinka
+	if (params.ray_to == params.ray_count) {
+		vec4 sun_samples = vec4(0.0);
+		vec3 sun_light;
+		vec3 sun_dir;
+		float sun_shadow;
+		uint sun_noise = random_seed(ivec3(probe_index, 7, 49502741));
+		trace_direct_light(position, -lights.data[bake_params.shadowmask_light_idx].direction, uint(bake_params.shadowmask_light_idx), true, 0, AA_SAMPLES, sun_samples, sun_light, sun_dir, sun_noise, 0.0, sun_shadow);
+		light_probes.data[probe_index * 9].a = 2.0 + clamp(sun_shadow, 0.0, 1.0);
+	}
+#endif
+
+#endif
+
+#ifdef MODE_DILATE
+@@ end
+
+@@ file: servers/rendering/renderer_rd/storage_rd/light_storage.cpp
+@@ hunk: the visibility is interpolated, not scaled
+@@ near: void LightStorage::lightmap_tap_sh_light(RID p_lightmap, const Vector3 &p_point, Color *r_sh) {
+@@ find
+	for (int i = 0; i < 4; i++) {
+		float c = CLAMP(barycentric[i], 0.0, 1.0);
+		for (int j = 0; j < 9; j++) {
+			r_sh[j] += sh_colors[i][j] * c;
+		}
+	}
+@@ replace
+	float weight = 0.0;
+	float visibility = 0.0;
+	for (int i = 0; i < 4; i++) {
+		float c = CLAMP(barycentric[i], 0.0, 1.0);
+		for (int j = 0; j < 9; j++) {
+			r_sh[j] += sh_colors[i][j] * c;
+		}
+		weight += c;
+		visibility += sh_colors[i][0].a * c;
+	}
+	// the sun's visibility a probe carries is a value, not light, a point outside its tetrahedron keeps it unscaled - xlinka
+	r_sh[0].a = weight > 0.0 ? visibility / weight : 0.0;
+@@ end
+
+@@ hunk: a new shadowmask mode reaches the probe lit and lightmapped meshes
+@@ near: void LightStorage::lightmap_set_shadowmask_mode(RID p_lightmap, RSE::ShadowmaskMode p_mode) {
+@@ find
+	lm->shadowmask_mode = p_mode;
+}
+@@ replace
+	// the meshes lit by its probes work their capture out again and its lightmapped meshes whether they still cast far, both follow the mode - xlinka
+	if (lm->shadowmask_mode != p_mode) {
+		lm->shadowmask_mode = p_mode;
+		lm->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
+	}
+}
+
+bool LightStorage::lightmap_shadowmask_covers_casters(RID p_lightmap) {
+	const Lightmap *lm = lightmap_owner.get_or_null(p_lightmap);
+	// an overlaying lightmap hands the far sun shadow of its meshes to the static sun map, which draws them itself - xlinka
+	return lm && lm->shadowmask_mode == RSE::SHADOWMASK_MODE_OVERLAY;
+}
+
+void LightStorage::light_instance_set_static_map(RID p_light_instance, bool p_enabled) {
+	LightInstance *light_instance = light_instance_owner.get_or_null(p_light_instance);
+	ERR_FAIL_NULL(light_instance);
+	light_instance->static_map_enabled = p_enabled;
+}
+
+RID LightStorage::light_instance_get_static_map_fb(RID p_light_instance) {
+	LightInstance *light_instance = light_instance_owner.get_or_null(p_light_instance);
+	ERR_FAIL_NULL_V(light_instance, RID());
+	const uint32_t size = (uint32_t)CLAMP((int)GLOBAL_GET_CACHED(int32_t, "rendering/lights_and_shadows/directional_shadow/static_sun_map_size"), 512, 16384);
+	if (light_instance->static_map_texture.is_null() || light_instance->static_map_size != size) {
+		if (light_instance->static_map_texture.is_valid()) {
+			RD::get_singleton()->free_rid(light_instance->static_map_texture);
+		}
+		// a depth texture of its own, 16 bits split the casters' depth range far finer than its texels - xlinka
+		RD::TextureFormat tf;
+		tf.format = RD::DATA_FORMAT_D16_UNORM;
+		tf.width = size;
+		tf.height = size;
+		tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+		light_instance->static_map_texture = RD::get_singleton()->texture_create(tf, RD::TextureView());
+		RD::get_singleton()->set_resource_name(light_instance->static_map_texture, "Static sun map");
+		Vector<RID> fb_textures;
+		fb_textures.push_back(light_instance->static_map_texture);
+		light_instance->static_map_fb = RD::get_singleton()->framebuffer_create(fb_textures);
+		light_instance->static_map_size = size;
+	}
+	return light_instance->static_map_fb;
+}
+@@ end
+
+@@ hunk: a new shadowmask reaches the lightmapped meshes
+@@ near: void LightStorage::lightmap_set_shadowmask_textures(RID p_lightmap, RID p_shadow) {
+@@ find
+	TextureStorage::Texture *t = texture_storage->get_texture(p_shadow);
+	lm->shadow_texture = p_shadow;
+@@ replace
+	TextureStorage::Texture *t = texture_storage->get_texture(p_shadow);
+	lm->shadow_texture = p_shadow;
+	// its lightmapped and probe lit meshes work out again whether the shadowmask holds their sun shadow - xlinka
+	lm->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
+@@ end
+
+@@ hunk: where static casters leave the cascades
+@@ near: light_data.fade_to = -light_data.shadow_split_offsets[limit];
+@@ find
+					light_data.fade_to = -light_data.shadow_split_offsets[limit];
+@@ replace
+					light_data.fade_to = -light_data.shadow_split_offsets[limit];
+					// the end of the cascades the scene cull still draws static lightmapped casters into, the same rule, a probe lit mesh takes its probes' visibility past it - xlinka
+					float casters_to = light_data.shadow_split_offsets[limit];
+					if (light->bake_mode == RSE::LIGHT_BAKE_DYNAMIC) {
+						const float caster_distance = GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/directional_shadow/shadowmask_caster_distance");
+						casters_to = light_data.shadow_split_offsets[0];
+						for (int j = 1; j <= limit && light_data.shadow_split_offsets[j] <= caster_distance; j++) {
+							casters_to = light_data.shadow_split_offsets[j];
+						}
+					}
+					light_data.shadowmask_casters_to = -casters_to;
+
+					// the static sun map, read only while it is drawn for this sun and its casters, the first such sun of a draw binds it - xlinka
+					light_data.static_map_enabled = 0;
+					if (light_instance->static_map_enabled && light_instance->static_map_texture.is_valid() && static_map_render_texture.is_null()) {
+						Projection static_correction;
+						static_correction.set_depth_correction(false, true, false);
+						Projection static_bias;
+						static_bias.set_light_bias();
+						const Transform3D static_modelview = (inverse_transform * light_instance->shadow_transform[4].transform).inverse();
+						const Projection static_mtx = static_bias * (static_correction * light_instance->shadow_transform[4].camera) * static_modelview;
+						RendererRD::MaterialStorage::store_camera(static_mtx, light_data.static_map_matrix);
+						const float static_texel = light_instance->shadow_transform[4].shadow_texel_size;
+						light_data.static_map_bias = light->param[RSE::LIGHT_PARAM_SHADOW_BIAS] * 10.0 * static_texel;
+						light_data.static_map_normal_bias = light->param[RSE::LIGHT_PARAM_SHADOW_NORMAL_BIAS] * static_texel;
+						light_data.static_map_pixel_size = 1.0 / float(MAX(1u, light_instance->static_map_size));
+						// 2 reads it through the soft shadow kernel, 1 with one hardware compare tap (the default, past ~21 m) - xlinka
+						light_data.static_map_enabled = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/static_sun_map_soft") ? 2 : 1;
+						static_map_render_texture = light_instance->static_map_texture;
+					}
+@@ end
+
+@@ hunk: no static sun map bound before a sun of this draw has one
+@@ in: void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows) {
+@@ find
+	Transform3D inverse_transform = p_camera_transform.affine_inverse();
+@@ replace
+	Transform3D inverse_transform = p_camera_transform.affine_inverse();
+	// no static sun map is bound until a sun of this draw has a current one - xlinka
+	static_map_render_texture = RID();
+@@ end
+
+@@ hunk: the static sun map goes with its light
+@@ near: void LightStorage::light_instance_free(RID p_light) {
+@@ find
+	light_instance_owner.free(p_light);
+}
+@@ replace
+	// the static sun map goes with its light, its framebuffer with it - xlinka
+	if (light_instance->static_map_texture.is_valid()) {
+		RD::get_singleton()->free_rid(light_instance->static_map_texture);
+	}
+	light_instance_owner.free(p_light);
+}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/storage_rd/light_storage.h
+@@ hunk: the directional light carries where static casters end
+@@ near: struct DirectionalLightData {
+@@ find
+		uint32_t sscs_index;
+		uint32_t pad;
+@@ replace
+		uint32_t sscs_index;
+		float shadowmask_casters_to; // where static lightmapped casters leave the cascades, negative like the fade - xlinka
+@@ end
+
+@@ hunk: the directional light carries its static sun map
+@@ near: struct DirectionalLightData {
+@@ find
+		float uv_scale4[2];
+	};
+@@ replace
+		float uv_scale4[2];
+		// the static sun map, from view space to its texels, its depth and normal offsets, one of its pixels, whether it is read - xlinka
+		float static_map_matrix[16];
+		float static_map_bias;
+		float static_map_normal_bias;
+		float static_map_pixel_size;
+		uint32_t static_map_enabled;
+	};
+@@ end
+
+@@ hunk: a light instance's static sun map
+@@ near: Rect2 directional_rect;
+@@ find
+		Rect2 directional_rect;
+@@ replace
+		Rect2 directional_rect;
+
+		// the static sun map, a depth texture of its own drawn when the sun and its static casters held still - xlinka
+		RID static_map_texture;
+		RID static_map_fb;
+		uint32_t static_map_size = 0;
+		bool static_map_enabled = false;
+@@ end
+
+@@ hunk: overlaying shadowmask test
+@@ near: virtual void lightmap_set_shadowmask_mode(RID p_lightmap, RSE::ShadowmaskMode p_mode) override;
+@@ find
+	virtual void lightmap_set_shadowmask_mode(RID p_lightmap, RSE::ShadowmaskMode p_mode) override;
+@@ replace
+	virtual void lightmap_set_shadowmask_mode(RID p_lightmap, RSE::ShadowmaskMode p_mode) override;
+	virtual bool lightmap_shadowmask_covers_casters(RID p_lightmap) override;
+
+	// the static sun map, drawn by the scene renderers into the light instance's own texture, bound once a frame for the sun that has one - xlinka
+	RID static_map_render_texture;
+	virtual bool light_instance_supports_static_map() const override { return true; }
+	virtual void light_instance_set_static_map(RID p_light_instance, bool p_enabled) override;
+	RID light_instance_get_static_map_fb(RID p_light_instance);
+	RID static_map_get_render_texture() const { return static_map_render_texture; }
+@@ end
+
+@@ file: servers/rendering/storage/light_storage.h
+@@ hunk: overlaying shadowmask test
+@@ near: virtual void lightmap_set_shadowmask_mode(RID p_lightmap, RSE::ShadowmaskMode p_mode) = 0;
+@@ find
+	virtual void lightmap_set_shadowmask_mode(RID p_lightmap, RSE::ShadowmaskMode p_mode) = 0;
+@@ replace
+	virtual void lightmap_set_shadowmask_mode(RID p_lightmap, RSE::ShadowmaskMode p_mode) = 0;
+	// true while the lightmap overlays, its meshes' far sun shadow then comes from the static sun map, a renderer without one says no - xlinka
+	virtual bool lightmap_shadowmask_covers_casters(RID p_lightmap) { return false; }
+	// a renderer that draws a static sun map for a directional light, and whether the one drawn is current - xlinka
+	virtual bool light_instance_supports_static_map() const { return false; }
+	virtual void light_instance_set_static_map(RID p_light_instance, bool p_enabled) {}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shaders/light_data_inc.glsl
+@@ hunk: the directional light carries where static casters end
+@@ near: struct DirectionalLightData {
+@@ find
+	uint sscs_index;
+	uint pad;
+@@ replace
+	uint sscs_index;
+	float shadowmask_casters_to; // where static lightmapped casters leave the cascades, negative like the fade - xlinka
+@@ end
+
+@@ hunk: the directional light carries its static sun map
+@@ near: struct DirectionalLightData {
+@@ find
+	vec2 uv_scale4;
+};
+@@ replace
+	vec2 uv_scale4;
+	mat4 static_map_matrix; // the static sun map from view space, its depth and normal offsets, one of its pixels, whether it is read - xlinka
+	float static_map_bias;
+	float static_map_normal_bias;
+	float static_map_pixel_size;
+	uint static_map_enabled;
+};
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.h
+@@ hunk: shadowmask caster flag
+@@ near: FLAG_IGNORE_ALL_CULLING = (1 << 24),
+@@ find
+			FLAG_IGNORE_ALL_CULLING = (1 << 24),
+@@ replace
+			FLAG_IGNORE_ALL_CULLING = (1 << 24),
+			// a mesh bound to an overlaying lightmap, the static sun map draws its far sun shadow and it draws only into the near cascades - xlinka
+			FLAG_SHADOWMASK_CASTER = (1 << 25),
+@@ end
+
+@@ hunk: near cascades per light
+@@ near: uint32_t caster_mask;
+@@ find
+			uint32_t caster_mask;
+@@ replace
+			uint32_t caster_mask;
+			uint32_t shadowmask_cascade_count; // the near cascades a shadowmask caster still draws into - xlinka
+			Instance *static_map_light; // the sun whose static sun map stands in for the far cascades' static casters - xlinka
+@@ end
+
+@@ hunk: shadowmask caster flag kept in step
+@@ near: _FORCE_INLINE_ void _update_instance_lightmap_captures(Instance *p_instance) const;
+@@ find
+	_FORCE_INLINE_ void _update_instance_lightmap_captures(Instance *p_instance) const;
+@@ replace
+	_FORCE_INLINE_ void _update_instance_lightmap_captures(Instance *p_instance) const;
+	// the static sun map's casters kept in step, whether it is current for a sun, and drawing it - xlinka
+	void _instance_update_shadowmask_caster(Instance *p_instance) const;
+	bool _static_map_ready(Instance *p_light, const Vector3 &p_dir);
+	void _static_map_queue(Instance *p_light, RendererSceneRender::RenderShadowData &r_shadow);
+@@ end
+
+@@ hunk: a sun's static sun map state
+@@ near: uint32_t max_sdfgi_cascade = 2;
+@@ find
+		uint32_t max_sdfgi_cascade = 2;
+@@ replace
+		uint32_t max_sdfgi_cascade = 2;
+
+		// the static sun map, the sun direction last seen, from which frame the sun and its casters held still, when it was drawn - xlinka
+		Vector3 static_map_seen_dir;
+		uint64_t static_map_frame = UINT64_MAX;
+		uint64_t static_map_quiet_from = 0;
+		uint64_t static_map_drawn_frame = 0;
+		uint32_t static_map_logged_casters = 0;
+		real_t static_map_logged_extent = 0.0;
+		bool static_map_drawn = false;
+		bool static_map_current = false;
+		bool static_map_want_draw = false;
+@@ end
+
+@@ hunk: a scenario's static sun map casters
+@@ near: PagedArray<InstanceData> instance_data;
+@@ find
+		PagedArray<InstanceData> instance_data;
+@@ replace
+		PagedArray<InstanceData> instance_data;
+		// how many meshes the static sun map draws, and the last frame one of them came, went or moved - xlinka
+		int32_t static_map_casters = 0;
+		uint64_t static_map_change_frame = 0;
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.cpp
+@@ hunk: a lightmap bound or unbound
+@@ near: void RendererSceneCull::instance_geometry_set_lightmap(RID p_instance, RID p_lightmap, const Rect2 &p_lightmap_uv_scale, int p_slice_index) {
+@@ find
+		lightmap_instance_rid = lightmap_data->instance;
+	}
+@@ replace
+		lightmap_instance_rid = lightmap_data->instance;
+	}
+
+	// whether its lightmap's shadowmask holds its sun shadow - xlinka
+	_instance_update_shadowmask_caster(instance);
+@@ end
+
+@@ hunk: a mesh joining a scenario
+@@ near: // dirty flags should not be set here, since no pairing has happened
+@@ find
+		if (p_instance->ignore_all_culling) {
+			idata.flags |= InstanceData::FLAG_IGNORE_ALL_CULLING;
+		}
+@@ replace
+		if (p_instance->ignore_all_culling) {
+			idata.flags |= InstanceData::FLAG_IGNORE_ALL_CULLING;
+		}
+		// a mesh bound to an overlaying lightmap is drawn into the static sun map and leaves the far cascades - xlinka
+		if (p_instance->lightmap && RSG::light_storage->lightmap_shadowmask_covers_casters(p_instance->lightmap->base)) {
+			idata.flags |= InstanceData::FLAG_SHADOWMASK_CASTER;
+			p_instance->scenario->static_map_casters++;
+			p_instance->scenario->static_map_change_frame = RSG::rasterizer->get_frame_number();
+		}
+@@ end
+
+@@ hunk: a lightmap's shadowmask or mode changed
+@@ near: //if this moved, update the captured objects
+@@ find
+		for (Instance *E : lightmap_data->geometries) {
+			Instance *geom = E;
+			_instance_queue_update(geom, true, false);
+		}
+@@ replace
+		for (Instance *E : lightmap_data->geometries) {
+			Instance *geom = E;
+			_instance_queue_update(geom, true, false);
+		}
+		// its lightmapped meshes work out again whether its shadowmask holds their sun shadow - xlinka
+		for (Instance *user : lightmap_data->users) {
+			_instance_update_shadowmask_caster(user);
+		}
+@@ end
+
+@@ hunk: only a probe lit mesh under a shadowmask hands the visibility on
+@@ near: void RendererSceneCull::_update_instance_lightmap_captures(Instance *p_instance) const {
+@@ find
+		RSG::light_storage->lightmap_tap_sh_light(lightmap->base, lm_pos, sh);
+@@ replace
+		RSG::light_storage->lightmap_tap_sh_light(lightmap->base, lm_pos, sh);
+		// the probes' sun visibility counts only where the lightmap's shadowmask replaces the far shadow, overlay takes it from the static sun map - xlinka
+		if (RSG::light_storage->lightmap_get_shadowmask_mode(lightmap->base) != RSE::SHADOWMASK_MODE_REPLACE) {
+			sh[0].a = 0.0;
+		}
+@@ end
+
+@@ hunk: near cascades for shadowmask casters
+@@ near: cull.shadows[p_shadow_index].cascade_count = splits;
+@@ find
+	cull.shadows[p_shadow_index].caster_mask = RSG::light_storage->light_get_shadow_caster_mask(p_instance->base);
+@@ replace
+	cull.shadows[p_shadow_index].caster_mask = RSG::light_storage->light_get_shadow_caster_mask(p_instance->base);
+	// a mesh bound to an overlaying lightmap only draws into the cascades ending within the caster distance, the first at least, the static sun map holds its sun shadow past them - xlinka
+	uint32_t shadowmask_cascades = splits;
+	if (RSG::light_storage->light_get_bake_mode(p_instance->base) == RSE::LIGHT_BAKE_DYNAMIC) {
+		const real_t caster_distance = GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/directional_shadow/shadowmask_caster_distance");
+		shadowmask_cascades = 1;
+		while (shadowmask_cascades < (uint32_t)splits && distances[shadowmask_cascades + 1] <= caster_distance) {
+			shadowmask_cascades++;
+		}
+	}
+	// the cut holds only while the static sun map is current for this sun and these casters, a renderer without one never cuts - xlinka
+	cull.shadows[p_shadow_index].static_map_light = nullptr;
+	if (shadowmask_cascades < (uint32_t)splits && p_instance->scenario && p_instance->scenario->static_map_casters > 0 && RSG::light_storage->light_instance_supports_static_map()) {
+		cull.shadows[p_shadow_index].static_map_light = p_instance;
+		if (!_static_map_ready(p_instance, light_transform.basis.get_column(Vector3::AXIS_Z).normalized())) {
+			shadowmask_cascades = splits;
+		}
+	} else {
+		shadowmask_cascades = splits;
+		RSG::light_storage->light_instance_set_static_map(light->instance, false);
+	}
+	cull.shadows[p_shadow_index].shadowmask_cascade_count = shadowmask_cascades;
+@@ end
+
+@@ hunk: casters go through the cascades they draw into
+@@ near: cull_result.geometry_instances.push_back(idata.instance_geometry);
+@@ find
+			for (uint32_t j = 0; j < cull_data.cull->shadow_count; j++) {
+				for (uint32_t k = 0; k < cull_data.cull->shadows[j].cascade_count; k++) {
+					if (!light_culler->cull_directional_light(cull_data.scenario->instance_aabbs[i], j, k)) { // pass the cascade index
+						continue;
+					}
+					if (IN_FRUSTUM(cull_data.cull->shadows[j].cascades[k].frustum) && VIS_CHECK) {
+						uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
+
+						const bool is_inactive_particle = (base_type == RSE::INSTANCE_PARTICLES) && RSG::particles_storage->particles_is_inactive(idata.base_rid);
+						if (((1 << base_type) & RSE::INSTANCE_GEOMETRY_MASK) && idata.flags & InstanceData::FLAG_CAST_SHADOWS && (LAYER_CHECK & cull_data.cull->shadows[j].caster_mask) && !is_inactive_particle) {
+							cull_result.directional_shadows[j].cascade_geometry_instances[k].push_back(idata.instance_geometry);
+							mesh_visible = true;
+						}
+					}
+				}
+			}
+@@ replace
+			// the caster test comes before the cascades rather than inside every one, a lightmapped caster under an overlaying shadowmask goes through the near ones only - xlinka
+			const uint32_t caster_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
+			const bool shadow_caster = cull_data.cull->shadow_count > 0 && ((1 << caster_type) & RSE::INSTANCE_GEOMETRY_MASK) && (idata.flags & InstanceData::FLAG_CAST_SHADOWS) && !(caster_type == RSE::INSTANCE_PARTICLES && RSG::particles_storage->particles_is_inactive(idata.base_rid));
+			for (uint32_t j = 0; shadow_caster && j < cull_data.cull->shadow_count; j++) {
+				if (!(LAYER_CHECK & cull_data.cull->shadows[j].caster_mask)) {
+					continue;
+				}
+				const uint32_t cascade_count = (idata.flags & InstanceData::FLAG_SHADOWMASK_CASTER) ? cull_data.cull->shadows[j].shadowmask_cascade_count : cull_data.cull->shadows[j].cascade_count;
+				for (uint32_t k = 0; k < cascade_count; k++) {
+					// the cascade's own frustum is the cheap test and throws out most, the light culler's planes only see what is left - xlinka
+					if (!IN_FRUSTUM(cull_data.cull->shadows[j].cascades[k].frustum)) {
+						continue;
+					}
+					if (!light_culler->cull_directional_light(cull_data.scenario->instance_aabbs[i], j, k)) { // pass the cascade index
+						continue;
+					}
+					if (VIS_CHECK) {
+						cull_result.directional_shadows[j].cascade_geometry_instances[k].push_back(idata.instance_geometry);
+						mesh_visible = true;
+					}
+				}
+			}
+@@ end
+
+@@ hunk: shadowmask caster distance setting
+@@ near: bool tighter_caster_culling = GLOBAL_DEF("rendering/lights_and_shadows/tighter_shadow_caster_culling", true);
+@@ find
+	light_culler->set_light_culling_active(tighter_caster_culling);
+}
+
+RendererSceneCull::~RendererSceneCull() {
+@@ replace
+	light_culler->set_light_culling_active(tighter_caster_culling);
+
+	// how far static lightmapped casters still draw into the sun's cascades once the static sun map stands in for them, 0 keeps them to the first - xlinka
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/directional_shadow/shadowmask_caster_distance", PROPERTY_HINT_RANGE, "0,500,0.1,or_greater,suffix:m"), 25.0);
+	// the static sun map's texels a side, and how many frames the sun and its casters hold still before it is drawn again - xlinka
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/static_sun_map_size", PROPERTY_HINT_RANGE, "512,16384,1"), 4096);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/static_sun_map_settle_frames", PROPERTY_HINT_RANGE, "1,240,1"), 8);
+	// the static sun map read through the soft shadow kernel instead of one hardware compare tap - xlinka
+	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/static_sun_map_soft", false);
+}
+
+void RendererSceneCull::_instance_update_shadowmask_caster(Instance *p_instance) const {
+	// set while the mesh's lightmap overlays, the static sun map then draws its far sun shadow and the far cascades leave it out - xlinka
+	if (p_instance->array_index == -1 || !p_instance->scenario) {
+		return;
+	}
+	uint32_t &flags = p_instance->scenario->instance_data[p_instance->array_index].flags;
+	const bool was = flags & InstanceData::FLAG_SHADOWMASK_CASTER;
+	const bool now = p_instance->lightmap && RSG::light_storage->lightmap_shadowmask_covers_casters(p_instance->lightmap->base);
+	if (was == now) {
+		return;
+	}
+	if (now) {
+		flags |= InstanceData::FLAG_SHADOWMASK_CASTER;
+		p_instance->scenario->static_map_casters++;
+	} else {
+		flags &= ~InstanceData::FLAG_SHADOWMASK_CASTER;
+		p_instance->scenario->static_map_casters--;
+	}
+	p_instance->scenario->static_map_change_frame = RSG::rasterizer->get_frame_number();
+}
+
+bool RendererSceneCull::_static_map_ready(Instance *p_light, const Vector3 &p_dir) {
+	// current only when drawn after the sun last turned and its casters last changed, a change waits the settle frames, then one redraw - xlinka
+	InstanceLightData *light = static_cast<InstanceLightData *>(p_light->base_data);
+	Scenario *scenario = p_light->scenario;
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	if (light->static_map_frame != frame) {
+		light->static_map_frame = frame;
+		if (!p_dir.is_equal_approx(light->static_map_seen_dir)) {
+			light->static_map_seen_dir = p_dir;
+			light->static_map_quiet_from = frame + 1;
+		}
+		if (scenario->static_map_change_frame >= light->static_map_quiet_from) {
+			light->static_map_quiet_from = scenario->static_map_change_frame + 1;
+		}
+		light->static_map_current = light->static_map_drawn && light->static_map_drawn_frame >= light->static_map_quiet_from;
+		light->static_map_want_draw = false;
+		if (!light->static_map_current) {
+			// a stale map is never read, the casters stay in every cascade meanwhile - xlinka
+			RSG::light_storage->light_instance_set_static_map(light->instance, false);
+			const uint64_t settle = (uint64_t)MAX(1, (int)GLOBAL_GET_CACHED(int32_t, "rendering/lights_and_shadows/directional_shadow/static_sun_map_settle_frames"));
+			light->static_map_want_draw = scenario->static_map_casters > 0 && frame >= light->static_map_quiet_from + settle;
+		}
+	}
+	return light->static_map_current;
+}
+
+void RendererSceneCull::_static_map_queue(Instance *p_light, RendererSceneRender::RenderShadowData &r_shadow) {
+	// every caster the far cascades leave out, all lods, drawn from a camera fixed to the world along the sun that holds them all - xlinka
+	InstanceLightData *light = static_cast<InstanceLightData *>(p_light->base_data);
+	Scenario *scenario = p_light->scenario;
+	light->static_map_want_draw = false;
+	r_shadow.instances.clear();
+	r_shadow.pass = -1;
+
+	Transform3D light_transform = p_light->transform;
+	light_transform.orthonormalize();
+	const Vector3 x_vec = light_transform.basis.get_column(Vector3::AXIS_X).normalized();
+	const Vector3 y_vec = light_transform.basis.get_column(Vector3::AXIS_Y).normalized();
+	const Vector3 z_vec = light_transform.basis.get_column(Vector3::AXIS_Z).normalized();
+	const uint32_t caster_mask = RSG::light_storage->light_get_shadow_caster_mask(p_light->base);
+
+	real_t x_min = 1e30, x_max = -1e30, y_min = 1e30, y_max = -1e30, z_min = 1e30, z_max = -1e30;
+	uint32_t casters = 0;
+	for (uint64_t i = 0; i < scenario->instance_data.size(); i++) {
+		const InstanceData &idata = scenario->instance_data[i];
+		const uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
+		if (!(idata.flags & InstanceData::FLAG_SHADOWMASK_CASTER) || !(idata.flags & InstanceData::FLAG_CAST_SHADOWS) || !((1 << base_type) & RSE::INSTANCE_GEOMETRY_MASK) || !(idata.layer_mask & caster_mask)) {
+			continue;
+		}
+		const AABB &aabb = idata.instance->transformed_aabb;
+		for (int c = 0; c < 8; c++) {
+			const Vector3 p = aabb.get_endpoint(c);
+			const real_t px = x_vec.dot(p);
+			const real_t py = y_vec.dot(p);
+			const real_t pz = z_vec.dot(p);
+			x_min = MIN(x_min, px);
+			x_max = MAX(x_max, px);
+			y_min = MIN(y_min, py);
+			y_max = MAX(y_max, py);
+			z_min = MIN(z_min, pz);
+			z_max = MAX(z_max, pz);
+		}
+		r_shadow.instances.push_back(idata.instance_geometry);
+		casters++;
+	}
+	if (casters == 0) {
+		r_shadow.instances.clear();
+		return;
+	}
+
+	const uint32_t size = (uint32_t)CLAMP((int)GLOBAL_GET_CACHED(int32_t, "rendering/lights_and_shadows/directional_shadow/static_sun_map_size"), 512, 16384);
+	const real_t margin = 1.0;
+	const real_t half_extent = MAX(x_max - x_min, y_max - y_min) * 0.5 + margin;
+	const real_t z_top = z_max + margin;
+	const real_t z_range = (z_top - z_min) + margin;
+	Projection ortho;
+	ortho.set_orthogonal(-half_extent, half_extent, -half_extent, half_extent, 0, z_range);
+	Transform3D ortho_transform;
+	ortho_transform.basis = light_transform.basis;
+	ortho_transform.origin = x_vec * ((x_min + x_max) * 0.5) + y_vec * ((y_min + y_max) * 0.5) + z_vec * z_top;
+	const real_t texel = half_extent * 2.0 / size;
+	RSG::light_storage->light_instance_set_shadow_transform(light->instance, ortho, ortho_transform, z_range, 0, 4, texel, z_range, 0, Vector2(1.0 / (half_extent * 2.0), 1.0 / (half_extent * 2.0)));
+	RSG::light_storage->light_instance_set_static_map(light->instance, true);
+
+	r_shadow.light = light->instance;
+	r_shadow.pass = 4;
+	light->static_map_drawn = true;
+	light->static_map_drawn_frame = RSG::rasterizer->get_frame_number();
+	if (casters != light->static_map_logged_casters || Math::abs(half_extent * 2.0 - light->static_map_logged_extent) > 1.0) {
+		light->static_map_logged_casters = casters;
+		light->static_map_logged_extent = half_extent * 2.0;
+		print_line(vformat("static sun map drawn, %d casters, %.0f m across, %.3f m a texel, %.0f m deep, %dx%d D16", casters, half_extent * 2.0, texel, z_range, size, size));
+	}
+}
+
+RendererSceneCull::~RendererSceneCull() {
+@@ end
+
+@@ hunk: a static sun map caster leaving the scenario
+@@ near: //replace this by last
+@@ find
+	//replace this by last
+@@ replace
+	//replace this by last
+	// a mesh the static sun map draws left, the map is drawn again once things hold still - xlinka
+	if (p_instance->scenario->instance_data[p_instance->array_index].flags & InstanceData::FLAG_SHADOWMASK_CASTER) {
+		p_instance->scenario->static_map_casters--;
+		p_instance->scenario->static_map_change_frame = RSG::rasterizer->get_frame_number();
+	}
+@@ end
+
+@@ hunk: a static sun map caster moving
+@@ near: p_instance->scenario->indexers[Scenario::INDEXER_VOLUMES].update(p_instance->indexer_id, bvh_aabb);
+@@ find
+		p_instance->scenario->instance_aabbs[p_instance->array_index] = InstanceBounds(p_instance->transformed_aabb);
+	}
+@@ replace
+		// a mesh the static sun map draws moved, the map is drawn again once it holds still - xlinka
+		if (p_instance->scenario->instance_data[p_instance->array_index].flags & InstanceData::FLAG_SHADOWMASK_CASTER) {
+			const InstanceBounds &was = p_instance->scenario->instance_aabbs[p_instance->array_index];
+			const InstanceBounds now(p_instance->transformed_aabb);
+			for (int k = 0; k < 6; k++) {
+				if (was.bounds[k] != now.bounds[k]) {
+					p_instance->scenario->static_map_change_frame = RSG::rasterizer->get_frame_number();
+					break;
+				}
+			}
+		}
+		p_instance->scenario->instance_aabbs[p_instance->array_index] = InstanceBounds(p_instance->transformed_aabb);
+	}
+@@ end
+
+@@ hunk: the static sun map is drawn with the sun's cascades
+@@ near: render_shadow_data[max_shadows_used].light = cull.shadows[i].light_instance;
+@@ find
+				max_shadows_used++;
+			}
+		}
+
+		// Positional Shadows
+@@ replace
+				max_shadows_used++;
+			}
+
+			// the static sun map is drawn in the first draw of a frame that has it waiting - xlinka
+			if (cull.shadows[i].static_map_light && max_shadows_used < MAX_UPDATE_SHADOWS && static_cast<InstanceLightData *>(cull.shadows[i].static_map_light->base_data)->static_map_want_draw) {
+				_static_map_queue(cull.shadows[i].static_map_light, render_shadow_data[max_shadows_used]);
+				if (render_shadow_data[max_shadows_used].pass == 4) {
+					max_shadows_used++;
+				}
+			}
+		}
+
+		// Positional Shadows
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
+@@ hunk: a probe lit mesh takes its probes' sun visibility
+@@ near: float shadowmask = 1.0;
+@@ find
+					shadowmask = textureLod(sampler2DArray(lightmap_textures[MAX_LIGHTMAP_TEXTURES + ofs], SAMPLER_LINEAR_CLAMP), uvw, 0.0).x;
+				}
+			}
+		}
+@@ replace
+					shadowmask = textureLod(sampler2DArray(lightmap_textures[MAX_LIGHTMAP_TEXTURES + ofs], SAMPLER_LINEAR_CLAMP), uvw, 0.0).x;
+				}
+			}
+		} else if (bool(instances.data[instance_index].flags & INSTANCE_FLAGS_USE_LIGHTMAP_CAPTURE)) {
+			// a probe lit mesh takes the sun's visibility its probes baked, past the real time shadow it keeps one like a lightmapped mesh in replace mode - xlinka
+			const float sun_visibility = lightmap_captures.data[instances.data[instance_index].gi_offset].sh[0].a;
+			if (sun_visibility >= 1.5) {
+				shadowmask_mode = LIGHTMAP_SHADOWMASK_MODE_REPLACE;
+				shadowmask = clamp(sun_visibility - 2.0, 0.0, 1.0);
+			}
+		}
+@@ end
+
+@@ hunk: overlay reads the static sun map
+@@ near: } else if (shadowmask_mode == LIGHTMAP_SHADOWMASK_MODE_OVERLAY) {
+@@ find
+						shadow = shadowmask * mix(shadow, 1.0, smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, vertex.z)); //done with negative values for performance
+					} else {
+#endif
+						shadow = mix(shadow, 1.0, smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, vertex.z)); //done with negative values for performance
+#ifdef USE_LIGHTMAP
+					}
+#endif
+
+#ifdef USE_VERTEX_LIGHTING
+@@ replace
+						// overlay leaves the mask alone, it holds one sun direction and leaks on thin meshes, the static sun map below takes the far static shadow - xlinka
+						shadow = mix(shadow, 1.0, smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, vertex.z)); //done with negative values for performance
+					} else {
+#endif
+						shadow = mix(shadow, 1.0, smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, vertex.z)); //done with negative values for performance
+#ifdef USE_LIGHTMAP
+					}
+#endif
+
+					// the static casters the far cascades left out come from the static sun map, every receiver between where they leave and the sun's own distance takes the lower of it and the real time shadow, fading out with the sun's shadow - xlinka
+					if (directional_lights.data[i].static_map_enabled != 0u && shadow > 0.0) {
+						const float static_weight = smoothstep(directional_lights.data[i].shadowmask_casters_to * 0.9, directional_lights.data[i].shadowmask_casters_to, vertex.z) * (1.0 - smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, vertex.z));
+						if (static_weight > 0.0) {
+							vec3 static_offset = base_normal_bias * directional_lights.data[i].static_map_normal_bias;
+							static_offset -= light_dir * dot(light_dir, static_offset);
+							static_offset += light_dir * directional_lights.data[i].static_map_bias;
+							vec4 static_coord = directional_lights.data[i].static_map_matrix * vec4(vertex + static_offset, 1.0);
+							static_coord /= static_coord.w;
+							if (all(greaterThan(static_coord.xy, vec2(0.0))) && all(lessThan(static_coord.xy, vec2(1.0)))) {
+								static_coord.z = clamp(static_coord.z, 0.00001, 1.0);
+								float static_shadow;
+								if (directional_lights.data[i].static_map_enabled == 2u) {
+									static_shadow = float(sample_directional_pcf_shadow(static_sun_map, vec2(directional_lights.data[i].static_map_pixel_size * directional_lights.data[i].soft_shadow_scale), static_coord, scene_data.taa_frame_count));
+								} else {
+									static_shadow = textureProj(sampler2DShadow(static_sun_map, shadow_sampler), vec4(static_coord.xy, static_coord.z, 1.0));
+								}
+								shadow = min(shadow, mix(1.0, static_shadow, static_weight));
+							}
+						}
+					}
+
+#ifdef USE_VERTEX_LIGHTING
+@@ end
+
+@@ hunk: overlay reads no mask
+@@ near: float shadowmask = 1.0;
+@@ find
+			if (shadowmask_mode != LIGHTMAP_SHADOWMASK_MODE_NONE) {
+@@ replace
+			// overlay leaves the mask unused, the static sun map stands in for it, so it is not read - xlinka
+			if (shadowmask_mode != LIGHTMAP_SHADOWMASK_MODE_NONE && shadowmask_mode != LIGHTMAP_SHADOWMASK_MODE_OVERLAY) {
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl
+@@ hunk: a probe lit mesh takes its probes' sun visibility
+@@ near: half shadowmask = half(1.0);
+@@ find
+					shadowmask = half(textureLod(sampler2DArray(lightmap_textures[MAX_LIGHTMAP_TEXTURES + ofs], SAMPLER_LINEAR_CLAMP), uvw, 0.0).x);
+				}
+			}
+		}
+@@ replace
+					shadowmask = half(textureLod(sampler2DArray(lightmap_textures[MAX_LIGHTMAP_TEXTURES + ofs], SAMPLER_LINEAR_CLAMP), uvw, 0.0).x);
+				}
+			}
+		} else if (bool(instances.data[draw_call.instance_index].flags & INSTANCE_FLAGS_USE_LIGHTMAP_CAPTURE)) {
+			// a probe lit mesh takes the sun's visibility its probes baked, past the real time shadow it keeps one like a lightmapped mesh in replace mode - xlinka
+			const float sun_visibility = lightmap_captures.data[instances.data[draw_call.instance_index].gi_offset].sh[0].a;
+			if (sun_visibility >= 1.5) {
+				shadowmask_mode = LIGHTMAP_SHADOWMASK_MODE_REPLACE;
+				shadowmask = half(clamp(sun_visibility - 2.0, 0.0, 1.0));
+			}
+		}
+@@ end
+
+@@ hunk: overlay reads the static sun map
+@@ near: } else if (shadowmask_mode == LIGHTMAP_SHADOWMASK_MODE_OVERLAY) {
+@@ find
+						shadow = shadowmask * mix(shadow, half(1.0), half(smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, vertex.z))); //done with negative values for performance
+					} else {
+#endif
+						shadow = mix(shadow, half(1.0), half(smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, vertex.z)));
+#ifdef USE_LIGHTMAP
+					}
+#endif
+
+#ifdef USE_VERTEX_LIGHTING
+@@ replace
+						// overlay leaves the mask alone, it holds one sun direction and leaks on thin meshes, the static sun map below takes the far static shadow - xlinka
+						shadow = mix(shadow, half(1.0), half(smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, vertex.z))); //done with negative values for performance
+					} else {
+#endif
+						shadow = mix(shadow, half(1.0), half(smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, vertex.z)));
+#ifdef USE_LIGHTMAP
+					}
+#endif
+
+					// the static casters the far cascades left out come from the static sun map, every receiver between where they leave and the sun's own distance takes the lower of it and the real time shadow, fading out with the sun's shadow - xlinka
+					if (directional_lights.data[i].static_map_enabled != 0u && shadow > half(0.0)) {
+						const float static_weight = smoothstep(directional_lights.data[i].shadowmask_casters_to * 0.9, directional_lights.data[i].shadowmask_casters_to, vertex.z) * (1.0 - smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, vertex.z));
+						if (static_weight > 0.0) {
+							vec3 static_offset = vec3(base_normal_bias) * directional_lights.data[i].static_map_normal_bias;
+							static_offset -= vec3(light_dir) * dot(vec3(light_dir), static_offset);
+							static_offset += vec3(light_dir) * directional_lights.data[i].static_map_bias;
+							vec4 static_coord = directional_lights.data[i].static_map_matrix * vec4(vertex + static_offset, 1.0);
+							static_coord /= static_coord.w;
+							if (all(greaterThan(static_coord.xy, vec2(0.0))) && all(lessThan(static_coord.xy, vec2(1.0)))) {
+								static_coord.z = clamp(static_coord.z, 0.00001, 1.0);
+								half static_shadow;
+								if (directional_lights.data[i].static_map_enabled == 2u) {
+									static_shadow = sample_directional_pcf_shadow(static_sun_map, vec2(directional_lights.data[i].static_map_pixel_size * directional_lights.data[i].soft_shadow_scale), static_coord, scene_data.taa_frame_count);
+								} else {
+									static_shadow = half(textureProj(sampler2DShadow(static_sun_map, shadow_sampler), vec4(static_coord.xy, static_coord.z, 1.0)));
+								}
+								shadow = min(shadow, mix(half(1.0), static_shadow, half(static_weight)));
+							}
+						}
+					}
+
+#ifdef USE_VERTEX_LIGHTING
+@@ end
+
+@@ hunk: overlay reads no mask
+@@ near: half shadowmask = half(1.0);
+@@ find
+			if (shadowmask_mode != LIGHTMAP_SHADOWMASK_MODE_NONE) {
+@@ replace
+			// overlay leaves the mask unused, the static sun map stands in for it, so it is not read - xlinka
+			if (shadowmask_mode != LIGHTMAP_SHADOWMASK_MODE_NONE && shadowmask_mode != LIGHTMAP_SHADOWMASK_MODE_OVERLAY) {
+@@ end
+
+@@ file: drivers/gles3/shaders/scene.glsl
+@@ hunk: overlay is the lower of the two
+@@ near: } else if (lightmap_shadowmask_mode == SHADOWMASK_MODE_OVERLAY) {
+@@ find
+			directional_shadow = shadowmask * mix(directional_shadow, 1.0, smoothstep(directional_shadows[directional_shadow_index].fade_from, directional_shadows[directional_shadow_index].fade_to, vertex.z));
+@@ replace
+			// the lower of the real time shadow and the mask, a static mesh in both never darkens twice - xlinka
+			directional_shadow = min(shadowmask, mix(directional_shadow, 1.0, smoothstep(directional_shadows[directional_shadow_index].fade_from, directional_shadows[directional_shadow_index].fade_to, vertex.z)));
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ hunk: the static sun map pass
+@@ near: void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, bool p_open_pass, bool p_close_pass, bool p_clear_region, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform) {
+@@ find
+	if (light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL) {
+		//set pssm stuff
+@@ replace
+	if (light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL && p_pass == 4) {
+		// the static sun map, a texture of its own fixed to the world, cleared and drawn whole with every lod at full detail - xlinka
+		_render_shadow_append(light_storage->light_instance_get_static_map_fb(p_light), p_instances, light_storage->light_instance_get_shadow_camera(p_light, 4), light_storage->light_instance_get_shadow_transform(p_light, 4), light_storage->light_get_param(base, RSE::LIGHT_PARAM_RANGE), 0, 0, reverse_cull_face, false, false, false, p_lod_distance_multiplier, 0.0, Rect2i(), true, true, true, true, p_render_info, p_viewport_size, p_main_cam_transform);
+		return;
+	}
+
+	if (light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL) {
+		//set pssm stuff
+@@ end
+
+@@ hunk: the static sun map bound for the draw
+@@ near: if (p_use_directional_shadow_atlas && RendererRD::LightStorage::get_singleton()->directional_shadow_get_texture().is_valid()) {
+@@ find
+		if (p_use_directional_shadow_atlas && RendererRD::LightStorage::get_singleton()->directional_shadow_get_texture().is_valid()) {
+			u.append_id(RendererRD::LightStorage::get_singleton()->directional_shadow_get_texture());
+		} else {
+			u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH));
+		}
+		uniforms.push_back(u);
+	}
+@@ replace
+		if (p_use_directional_shadow_atlas && RendererRD::LightStorage::get_singleton()->directional_shadow_get_texture().is_valid()) {
+			u.append_id(RendererRD::LightStorage::get_singleton()->directional_shadow_get_texture());
+		} else {
+			u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH));
+		}
+		uniforms.push_back(u);
+	}
+	{
+		// the static sun map of the sun this draw reads it for, a shadow pass reads none since it may be drawing it - xlinka
+		RD::Uniform u;
+		u.binding = 39;
+		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		const RID static_map = p_use_directional_shadow_atlas ? RendererRD::LightStorage::get_singleton()->static_map_get_render_texture() : RID();
+		u.append_id(static_map.is_valid() ? static_map : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH));
+		uniforms.push_back(u);
+	}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+@@ hunk: the static sun map pass
+@@ near: void RenderForwardMobile::_render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, bool p_open_pass, bool p_close_pass, bool p_clear_region, RenderingServerTypes::RenderInfo *p_render_info, const Transform3D &p_main_cam_transform) {
+@@ find
+	if (light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL) {
+		//set pssm stuff
+@@ replace
+	if (light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL && p_pass == 4) {
+		// the static sun map, a texture of its own fixed to the world, cleared and drawn whole with every lod at full detail - xlinka
+		_render_shadow_append(light_storage->light_instance_get_static_map_fb(p_light), p_instances, light_storage->light_instance_get_shadow_camera(p_light, 4), light_storage->light_instance_get_shadow_transform(p_light, 4), light_storage->light_get_param(base, RSE::LIGHT_PARAM_RANGE), 0, 0, false, false, false, p_lod_distance_multiplier, 0.0, Rect2i(), true, true, true, true, p_render_info, p_main_cam_transform);
+		return;
+	}
+
+	if (light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL) {
+		//set pssm stuff
+@@ end
+
+@@ hunk: the static sun map bound for the draw
+@@ near: if (p_use_directional_shadow_atlas && light_storage->directional_shadow_get_texture().is_valid()) {
+@@ find
+		if (p_use_directional_shadow_atlas && light_storage->directional_shadow_get_texture().is_valid()) {
+			u.append_id(light_storage->directional_shadow_get_texture());
+		} else {
+			u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH));
+		}
+		uniforms.push_back(u);
+	}
+@@ replace
+		if (p_use_directional_shadow_atlas && light_storage->directional_shadow_get_texture().is_valid()) {
+			u.append_id(light_storage->directional_shadow_get_texture());
+		} else {
+			u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH));
+		}
+		uniforms.push_back(u);
+	}
+	{
+		// the static sun map of the sun this draw reads it for, a shadow pass reads none since it may be drawing it - xlinka
+		RD::Uniform u;
+		u.binding = 26;
+		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		const RID static_map = p_use_directional_shadow_atlas ? light_storage->static_map_get_render_texture() : RID();
+		u.append_id(static_map.is_valid() ? static_map : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH));
+		uniforms.push_back(u);
+	}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered_inc.glsl
+@@ hunk: the static sun map
+@@ near: layout(set = 1, binding = 33) uniform texture3D volumetric_fog_texture;
+@@ find
+#endif // USE_MULTIVIEW
+
+#endif
+@@ replace
+#endif // USE_MULTIVIEW
+
+// the static sun map, the far static shadow the cascades leave out - xlinka
+layout(set = 1, binding = 39) uniform texture2D static_sun_map;
+
+#endif
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile_inc.glsl
+@@ hunk: the static sun map
+@@ near: layout(set = 1, binding = 5) uniform texture2D directional_shadow_atlas;
+@@ find
+layout(set = 1, binding = 5) uniform texture2D directional_shadow_atlas;
+@@ replace
+layout(set = 1, binding = 5) uniform texture2D directional_shadow_atlas;
+
+// the static sun map, the far static shadow the cascades leave out - xlinka
+layout(set = 1, binding = 26) uniform texture2D static_sun_map;
+@@ end

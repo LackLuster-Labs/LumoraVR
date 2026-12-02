@@ -1,0 +1,83 @@
+about: build macOS templates on Windows with LLVM and an extracted Apple SDK
+
+@@ file: platform/macos/detect.py
+@@ hunk: windows clang command rules
+@@ near: def get_name():
+@@ find
+def get_name():
+    return "macOS"
+@@ replace
+def get_name():
+    return "macOS"
+
+
+def get_tools(env: "SConsEnvironment"):
+    if os.name == "nt" and "APPLE_LLVM_CROSS" in os.environ:
+        # clang's SCons tool loads MSVC on Windows; these rules also handle .mm files - xlinka
+        env["CC"] = "clang"
+        env["CXX"] = "clang++"
+        return ["cc", "c++", "as", "ar", "link"]
+    return ["default"]
+@@ end
+
+@@ hunk: explicit apple toolchain inputs
+@@ near: ("MACOS_SDK_PATH", "Path to the macOS SDK", ""),
+@@ find
+        ("MACOS_SDK_PATH", "Path to the macOS SDK", ""),
+@@ replace
+        ("MACOS_SDK_PATH", "Path to the macOS SDK", ""),
+        ("apple_cxx_headers", "Path to the Apple toolchain's usr/include/c++/v1", ""),
+        ("apple_runtime", "Path to the Apple toolchain's libclang_rt.osx.a", ""),
+        ("apple_linker", "Path to the host ld64.lld executable", ""),
+@@ end
+
+@@ hunk: windows darwin cross toolchain
+@@ near: elif "APPLE_LLVM_CROSS" in os.environ:  # cross-compile from Linux with clang
+@@ find
+        env.Append(LINKFLAGS=["-isysroot", "$MACOS_SDK_PATH"])
+
+    else:  # regular native build
+@@ replace
+        env.Append(LINKFLAGS=["-isysroot", "$MACOS_SDK_PATH"])
+
+        if os.name == "nt":
+            from SCons.Subst import quote_spaces
+
+            for option in ("MACOS_SDK_PATH", "apple_cxx_headers", "apple_runtime", "apple_linker"):
+                if not env[option] or not os.path.exists(env[option]):
+                    raise RuntimeError("Windows macOS cross-build needs " + option)
+                env[option] = os.path.abspath(env[option]).replace("\\", "/")
+
+            env.Append(CXXFLAGS=["-nostdinc++", "-isystem", "$apple_cxx_headers", "-stdlib=libc++"])
+            env.Append(ASFLAGS=["-isysroot", "$MACOS_SDK_PATH", "-c"])
+            env.Append(LINKFLAGS=["--ld-path=$apple_linker", "-stdlib=libc++", "-Wl,-adhoc_codesign"])
+            # @available needs Apple's compiler runtime even with upstream clang - xlinka
+            env.Append(LIBS=[env.File(env["apple_runtime"])])
+            env["LINK"] = "$CXX"
+            env["SHLINK"] = "$CXX"
+            env["SHLINKFLAGS"] = ["$LINKFLAGS", "-dynamiclib"]
+            env["PROGSUFFIX"] = ""
+            env["OBJSUFFIX"] = ".o"
+            env["SHOBJSUFFIX"] = ".os"
+            env["LIBPREFIX"] = "lib"
+            env["LIBSUFFIX"] = ".a"
+            env["SHLIBPREFIX"] = "lib"
+            env["SHLIBSUFFIX"] = ".dylib"
+            env.use_windows_spawn_fix()
+            env["TEMPFILEARGESCFUNC"] = lambda arg: quote_spaces(arg).replace("\\", "/")
+            for command in ("CCCOM", "CXXCOM", "SHCCCOM", "SHCXXCOM", "ARCOM", "LINKCOM", "SHLINKCOM"):
+                env[command] = "${TEMPFILE('%s', '$%sSTR')}" % (env[command], command)
+
+    else:  # regular native build
+@@ end
+
+@@ file: SConstruct
+@@ hunk: darwin symbol stripping
+@@ near: env.AppendUnique(LINKFLAGS=[f"-ffile-prefix-map={project_path}=."])
+@@ find
+        if methods.is_apple_clang(env):
+            # Apple Clang, its linker doesn't like -s.
+@@ replace
+        if methods.is_apple_clang(env) or env["platform"] == "macos":
+            # Darwin linkers use -S/-x; -s is obsolete even with upstream clang - xlinka
+@@ end

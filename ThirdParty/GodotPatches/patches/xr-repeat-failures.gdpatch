@@ -1,0 +1,339 @@
+about: an OpenXR call the runtime refuses every frame prints once with a count and is tried again after a growing wait, an action space refused for a bad handle waits for new bindings or a new session
+# a player's runtime refused every action handle we made. 16 tracker role spaces were asked for again every frame
+# and both hands failed to locate every frame, 1600 log lines a second, 375 MB an hour
+# the first failure prints with what it was for, then at 10, 100, 1000 and on with the count, a different error prints
+# at once. a hand that works again says so
+# action spaces refused with XR_ERROR_HANDLE_INVALID are not asked for again until the interaction profile changes or
+# a new session starts, other failures and hand joint locates wait 16 ms, then twice as long each time, up to 8 s
+# sync failures go through the same report instead of an error with a backtrace every frame
+
+@@ file: modules/openxr/openxr_api.h
+@@ hunk: repeat and retry types
+@@ near: 	class OpenXRSwapChainInfo {
+@@ find
+		RID get_density_map();
+	};
+
+private:
+@@ replace
+		RID get_density_map();
+	};
+
+	// lumora: a failure the runtime repeats every frame prints its first time and then at 10, 100, 1000 and on, with
+	// the count. a player whose runtime refused every controller call logged 1600 lines a second - xlinka
+	struct RepeatFailure {
+		XrResult last = XR_SUCCESS;
+		uint64_t count = 0;
+	};
+	static void report_repeat_failure(RepeatFailure &r_report, XrResult p_result, const String &p_what);
+	static void report_repeat_recovered(RepeatFailure &r_report, const String &p_what);
+
+	// lumora: a call that keeps failing goes again after 16 ms, then twice as long each time, up to 8 s - xlinka
+	struct RetryWait {
+		uint32_t failures = 0;
+		uint64_t next_usec = 0;
+	};
+	static bool retry_due(const RetryWait &p_wait);
+	static void retry_failed(RetryWait &r_wait);
+
+private:
+@@ end
+
+@@ hunk: space epoch and reports
+@@ near: 	bool interaction_profile_changed = true; // If true we need to check for updates to our active_profile_rid.
+@@ find
+	bool interaction_profile_changed = true; // If true we need to check for updates to our active_profile_rid.
+@@ replace
+	bool interaction_profile_changed = true; // If true we need to check for updates to our active_profile_rid.
+	// lumora: moves on whenever the runtime may take action handles it refused before, a new session or a profile
+	// change. one report per call site, the trackers share it - xlinka
+	uint64_t action_space_epoch = 1;
+	RepeatFailure action_space_report;
+	RepeatFailure locate_space_report;
+	RepeatFailure action_state_report;
+	RepeatFailure sync_report;
+@@ end
+
+@@ hunk: action tracker waits
+@@ in: 	struct ActionTracker { // Links and action to a tracker
+@@ find
+		bool was_location_valid; // If true the last position we obtained was valid
+@@ replace
+		bool was_location_valid; // If true the last position we obtained was valid
+		// lumora: a refused space waits before its next try, one refused for a bad handle waits for the next
+		// epoch - xlinka
+		RetryWait space_wait;
+		uint64_t space_refused_epoch = 0;
+@@ end
+
+
+@@ file: modules/openxr/openxr_api.cpp
+@@ hunk: os include
+@@ near: #include "core/os/memory.h"
+@@ find
+#include "core/os/memory.h"
+@@ replace
+#include "core/os/memory.h"
+#include "core/os/os.h"
+@@ end
+
+@@ hunk: repeat and retry
+@@ near: void OpenXRAPI::report_frame_loop_error(XrResult &r_last_error, XrResult p_result, const char *p_what) {
+@@ find
+	print_error(vformat("OpenXR: %s [%s]. Repeats are only printed with --verbose.", p_what, get_error_string(p_result)));
+}
+@@ replace
+	print_error(vformat("OpenXR: %s [%s]. Repeats are only printed with --verbose.", p_what, get_error_string(p_result)));
+}
+
+// lumora: the first failure, a new error and every power of ten print, the count says how often it went - xlinka
+void OpenXRAPI::report_repeat_failure(RepeatFailure &r_report, XrResult p_result, const String &p_what) {
+	r_report.count++;
+	bool changed = p_result != r_report.last;
+	r_report.last = p_result;
+	uint64_t n = r_report.count;
+	while (n >= 10 && n % 10 == 0) {
+		n /= 10;
+	}
+	if (!changed && n != 1) {
+		return;
+	}
+	String error = singleton ? singleton->get_error_string(p_result) : itos(p_result);
+	if (r_report.count == 1) {
+		print_line("OpenXR: ", p_what, " [", error, "]. Repeats print at 10, 100, 1000 and on.");
+	} else {
+		print_line("OpenXR: ", p_what, " [", error, "], ", String::num_uint64(r_report.count), " times so far.");
+	}
+}
+
+void OpenXRAPI::report_repeat_recovered(RepeatFailure &r_report, const String &p_what) {
+	if (r_report.count == 0) {
+		return;
+	}
+	print_line("OpenXR: ", p_what, " works again after ", String::num_uint64(r_report.count), " failures.");
+	r_report = RepeatFailure();
+}
+
+bool OpenXRAPI::retry_due(const RetryWait &p_wait) {
+	return p_wait.failures == 0 || OS::get_singleton()->get_ticks_usec() >= p_wait.next_usec;
+}
+
+void OpenXRAPI::retry_failed(RetryWait &r_wait) {
+	r_wait.failures++;
+	uint32_t shift = MIN(r_wait.failures - 1, 9u);
+	r_wait.next_usec = OS::get_singleton()->get_ticks_usec() + (uint64_t(16000) << shift);
+}
+@@ end
+
+@@ hunk: action tracker fields
+@@ in: RID OpenXRAPI::action_create(RID p_action_set, const String &p_name, const String &p_localized_name, OpenXRAction::ActionType p_action_type, const Vector<RID> &p_trackers) {
+@@ find
+			ActionTracker action_tracker = {
+				p_trackers[i], // tracker
+				XR_NULL_HANDLE, // space
+				false // was_location_valid
+			};
+@@ replace
+			ActionTracker action_tracker = {
+				p_trackers[i], // tracker
+				XR_NULL_HANDLE, // space
+				false, // was_location_valid
+				RetryWait(), // space_wait
+				0 // space_refused_epoch
+			};
+@@ end
+
+@@ hunk: new session epoch
+@@ in: bool OpenXRAPI::create_session() {
+@@ find
+	set_object_name(XR_OBJECT_TYPE_SESSION, uint64_t(session), "Main Godot OpenXR Session");
+@@ replace
+	set_object_name(XR_OBJECT_TYPE_SESSION, uint64_t(session), "Main Godot OpenXR Session");
+	// lumora: a new session, spaces refused before get another try - xlinka
+	action_space_epoch++;
+@@ end
+
+@@ hunk: profile change epoch
+@@ in: 			case XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED: {
+@@ find
+					// Make sure we get our interaction profile change
+					interaction_profile_changed = true;
+@@ replace
+					// Make sure we get our interaction profile change
+					interaction_profile_changed = true;
+					// lumora: new bindings, spaces refused before get another try - xlinka
+					action_space_epoch++;
+@@ end
+
+@@ hunk: sync once
+@@ in: bool OpenXRAPI::sync_action_sets(const Vector<RID> &p_active_sets) {
+@@ find
+	if (XR_FAILED(result)) {
+		ERR_FAIL_V_MSG(false, "OpenXR: failed to sync active action sets! [" + get_error_string(result) + "]");
+	}
+@@ replace
+	if (XR_FAILED(result)) {
+		report_repeat_failure(sync_report, result, "failed to sync active action sets");
+		return false;
+	}
+@@ end
+
+@@ hunk: action boolean once
+@@ in: bool OpenXRAPI::get_action_bool(RID p_action, RID p_tracker) {
+@@ find
+		print_line("OpenXR: couldn't get action boolean! [", get_error_string(result), "]");
+@@ replace
+		report_repeat_failure(action_state_report, result, "couldn't get action boolean " + action->name + " on " + tracker->name);
+@@ end
+
+@@ hunk: action float once
+@@ in: float OpenXRAPI::get_action_float(RID p_action, RID p_tracker) {
+@@ find
+		print_line("OpenXR: couldn't get action float! [", get_error_string(result), "]");
+@@ replace
+		report_repeat_failure(action_state_report, result, "couldn't get action float " + action->name + " on " + tracker->name);
+@@ end
+
+@@ hunk: action vector2 once
+@@ in: Vector2 OpenXRAPI::get_action_vector2(RID p_action, RID p_tracker) {
+@@ find
+		print_line("OpenXR: couldn't get action vector2! [", get_error_string(result), "]");
+@@ replace
+		report_repeat_failure(action_state_report, result, "couldn't get action vector2 " + action->name + " on " + tracker->name);
+@@ end
+
+@@ hunk: action space once
+@@ in: XRPose::TrackingConfidence OpenXRAPI::get_action_pose(RID p_action, RID p_tracker, Transform3D &r_transform, Vector3 &r_linear_velocity, Vector3 &r_angular_velocity) {
+@@ find
+	if (action->trackers[index].space == XR_NULL_HANDLE) {
+		// if this is a pose we need to define spaces
+
+		XrActionSpaceCreateInfo action_space_info = {
+			XR_TYPE_ACTION_SPACE_CREATE_INFO, // type
+			nullptr, // next
+			action->handle, // action
+			tracker->toplevel_path, // subactionPath
+			{
+					{ 0.0, 0.0, 0.0, 1.0 }, // orientation
+					{ 0.0, 0.0, 0.0 } // position
+			} // poseInActionSpace
+		};
+
+		XrSpace space;
+		XrResult result = xrCreateActionSpace(session, &action_space_info, &space);
+		if (XR_FAILED(result)) {
+			print_line("OpenXR: couldn't create action space! [", get_error_string(result), "]");
+			return XRPose::XR_TRACKING_CONFIDENCE_NONE;
+		}
+
+		action->trackers.ptrw()[index].space = space;
+	}
+@@ replace
+	if (action->trackers[index].space == XR_NULL_HANDLE) {
+		// if this is a pose we need to define spaces
+		ActionTracker &action_tracker = action->trackers.ptrw()[index];
+
+		// lumora: a space the runtime refused is not asked for again every frame. a bad handle means the runtime
+		// or something between us and it does not know our action, asking again changes nothing until the
+		// bindings or the session do, anything else waits longer each time - xlinka
+		if (action_tracker.space_refused_epoch == action_space_epoch || !retry_due(action_tracker.space_wait)) {
+			return XRPose::XR_TRACKING_CONFIDENCE_NONE;
+		}
+
+		XrActionSpaceCreateInfo action_space_info = {
+			XR_TYPE_ACTION_SPACE_CREATE_INFO, // type
+			nullptr, // next
+			action->handle, // action
+			tracker->toplevel_path, // subactionPath
+			{
+					{ 0.0, 0.0, 0.0, 1.0 }, // orientation
+					{ 0.0, 0.0, 0.0 } // position
+			} // poseInActionSpace
+		};
+
+		XrSpace space;
+		XrResult result = xrCreateActionSpace(session, &action_space_info, &space);
+		if (XR_FAILED(result)) {
+			String what = "couldn't create action space for " + action->name + " on " + tracker->name;
+			if (result == XR_ERROR_HANDLE_INVALID) {
+				action_tracker.space_refused_epoch = action_space_epoch;
+				what += ", not asked again until the bindings or the session change";
+			}
+			report_repeat_failure(action_space_report, result, what);
+			retry_failed(action_tracker.space_wait);
+			return XRPose::XR_TRACKING_CONFIDENCE_NONE;
+		}
+
+		action_tracker.space = space;
+		action_tracker.space_wait = RetryWait();
+	}
+@@ end
+
+@@ hunk: locate space once
+@@ in: XRPose::TrackingConfidence OpenXRAPI::get_action_pose(RID p_action, RID p_tracker, Transform3D &r_transform, Vector3 &r_linear_velocity, Vector3 &r_angular_velocity) {
+@@ find
+		print_line("OpenXR: failed to locate space! [", get_error_string(result), "]");
+@@ replace
+		report_repeat_failure(locate_space_report, result, "failed to locate space for " + action->name + " on " + tracker->name);
+@@ end
+
+
+@@ file: modules/openxr/extensions/openxr_hand_tracking_extension.cpp
+@@ hunk: hand waits
+@@ near: OpenXRHandTrackingExtension *OpenXRHandTrackingExtension::singleton = nullptr;
+@@ find
+OpenXRHandTrackingExtension *OpenXRHandTrackingExtension::singleton = nullptr;
+@@ replace
+OpenXRHandTrackingExtension *OpenXRHandTrackingExtension::singleton = nullptr;
+
+// lumora: a hand the runtime will not locate is asked again after a growing wait and its failure prints once with a
+// count, both hands failed every frame for one player - xlinka
+static OpenXRAPI::RetryWait hand_locate_wait[OpenXRHandTrackingExtension::OPENXR_MAX_TRACKED_HANDS];
+static OpenXRAPI::RepeatFailure hand_locate_report[OpenXRHandTrackingExtension::OPENXR_MAX_TRACKED_HANDS];
+@@ end
+
+@@ hunk: hand wait reset
+@@ in: void OpenXRHandTrackingExtension::on_process() {
+@@ find
+				hand_trackers[i].is_initialized = true;
+@@ replace
+				hand_trackers[i].is_initialized = true;
+				hand_locate_wait[i] = OpenXRAPI::RetryWait();
+				hand_locate_report[i] = OpenXRAPI::RepeatFailure();
+@@ end
+
+@@ hunk: hand wait check
+@@ in: void OpenXRHandTrackingExtension::on_process() {
+@@ find
+		if (hand_trackers[i].is_initialized) {
+			Ref<XRHandTracker> godot_tracker = hand_trackers[i].godot_tracker;
+@@ replace
+		if (hand_trackers[i].is_initialized) {
+			Ref<XRHandTracker> godot_tracker = hand_trackers[i].godot_tracker;
+			if (!OpenXRAPI::retry_due(hand_locate_wait[i])) {
+				continue;
+			}
+@@ end
+
+@@ hunk: hand locate once
+@@ in: void OpenXRHandTrackingExtension::on_process() {
+@@ find
+				print_line("OpenXR: Failed to get tracking for hand", i, "[", OpenXRAPI::get_singleton()->get_error_string(result), "]");
+				godot_tracker->set_hand_tracking_source(XRHandTracker::HAND_TRACKING_SOURCE_UNKNOWN);
+				godot_tracker->set_has_tracking_data(false);
+				godot_tracker->invalidate_pose("default");
+				continue;
+			}
+@@ replace
+				OpenXRAPI::report_repeat_failure(hand_locate_report[i], result, "Failed to get tracking for hand " + itos(i));
+				OpenXRAPI::retry_failed(hand_locate_wait[i]);
+				godot_tracker->set_hand_tracking_source(XRHandTracker::HAND_TRACKING_SOURCE_UNKNOWN);
+				godot_tracker->set_has_tracking_data(false);
+				godot_tracker->invalidate_pose("default");
+				continue;
+			}
+			if (hand_locate_wait[i].failures > 0) {
+				OpenXRAPI::report_repeat_recovered(hand_locate_report[i], "Tracking for hand " + itos(i));
+				hand_locate_wait[i] = OpenXRAPI::RetryWait();
+			}
+@@ end

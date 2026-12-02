@@ -1,0 +1,109 @@
+about: the bake drops its cpu atlas pages once they are on the gpu, the per mesh world copies once the triangle buffers are built, and its gpu working set before the readback
+
+@@ file: modules/lightmapper_rd/lightmapper_rd.cpp
+@@ hunk: drop the cpu atlas pages
+@@ near: albedo_array_tex = rd->texture_create(tf, RD::TextureView(), albedo_data);
+@@ find
+
+		emission_array_tex = rd->texture_create(tf, RD::TextureView(), emission_data);
+
+		//this will be rastered to
+@@ replace
+
+		emission_array_tex = rd->texture_create(tf, RD::TextureView(), emission_data);
+		// the atlas pages live on the gpu now and nothing reads the cpu ones again, a whole world held them to the end - xlinka
+		albedo_images.clear();
+		emission_images.clear();
+
+		//this will be rastered to
+@@ end
+
+@@ hunk: drop the per mesh copies
+@@ near: shadowmask_lights_count, light_metadata[shadowmask_light_idx].name));
+@@ find
+							shadowmask_lights_count, light_metadata[shadowmask_light_idx].name));
+		}
+	}
+
+@@ replace
+							shadowmask_lights_count, light_metadata[shadowmask_light_idx].name));
+		}
+	}
+
+	// every triangle is in the gpu buffers now, the per mesh world copies are not read again - xlinka
+	for (int m_i = 0; m_i < mesh_instances.size(); m_i++) {
+		MeshInstance &mi = mesh_instances.write[m_i];
+		mi.data.points = Vector<Vector3>();
+		mi.data.normal = Vector<Vector3>();
+		mi.data.uv2 = Vector<Vector2>();
+	}
+
+@@ end
+
+@@ hunk: free the working set before the readback
+@@ near: img->save_exr("res://5_blendseams" + itos(i) + ".exr", false);
+@@ find
+#endif
+
+	if (p_step_function) {
+		p_step_function(0.9, RTR("Retrieving textures"), p_bake_userdata, true);
+@@ replace
+#endif
+
+	// the readback needs only the light pages and the probe sums, the rest of the working set goes first so the cpu copies never stack on it - xlinka
+	rd->free_rid(albedo_array_tex);
+	rd->free_rid(emission_array_tex);
+	rd->free_rid(normal_tex);
+	rd->free_rid(position_tex);
+	rd->free_rid(unocclude_tex);
+	rd->free_rid(light_source_tex);
+	rd->free_rid(light_accum_tex2);
+	rd->free_rid(light_environment_tex);
+	rd->free_rid(area_light_atlas_tex);
+	if (p_bake_shadowmask) {
+		rd->free_rid(shadowmask_tex2);
+	}
+	FREE_BUFFERS
+	FREE_RASTER_RESOURCES
+
+	if (p_step_function) {
+		p_step_function(0.9, RTR("Retrieving textures"), p_bake_userdata, true);
+@@ end
+
+@@ hunk: free the light pages after it
+@@ near: img2->save_exr("res://6_lightprobes.exr", false);
+@@ find
+	}
+
+	FREE_TEXTURES
+	FREE_BUFFERS
+	FREE_RASTER_RESOURCES
+	FREE_COMPUTE_RESOURCES
+	FREE_BLENDSEAMS_RESOURCES
+@@ replace
+	}
+
+	rd->free_rid(light_accum_tex);
+	if (p_bake_shadowmask) {
+		rd->free_rid(shadowmask_tex);
+	}
+	FREE_COMPUTE_RESOURCES
+	FREE_BLENDSEAMS_RESOURCES
+@@ end
+
+@@ file: scene/3d/lightmap_gi.cpp
+@@ hunk: lightmapper owns the mesh data
+@@ near: lightmapper->add_mesh(mesh_data[i]);
+@@ find
+			lightmapper->add_mesh(mesh_data[i]);
+		}
+		for (int i = 0; i < lights_found.size(); i++) {
+			Light3D *light = lights_found[i].light;
+@@ replace
+			lightmapper->add_mesh(mesh_data[i]);
+		}
+		// the lightmapper holds the only copies from here so it can let them go as it finishes with them - xlinka
+		mesh_data.clear();
+		for (int i = 0; i < lights_found.size(); i++) {
+			Light3D *light = lights_found[i].light;
+@@ end

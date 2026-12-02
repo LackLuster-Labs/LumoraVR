@@ -1,0 +1,116 @@
+about: a probe lit mesh whose capture reached its target is left alone each frame instead of being blended again and sent to the renderer, and a new capture value no longer rebuilds the mesh's surfaces
+# every visible probe lit mesh was re-blended under the cull lock and marked dirty every frame, so its surfaces were rebuilt each frame although it never moved
+# the capture is worked out again whenever it was before (the mesh moves, its probe point changes, its lightmap pairs, moves, installs or clears), then blends to it frame by frame as before
+
+@@ file: servers/rendering/renderer_scene_cull.h
+@@ hunk: settled capture
+@@ near: uint64_t last_frame_pass;
+@@ find
+		uint64_t last_frame_pass;
+@@ replace
+		uint64_t last_frame_pass;
+		// the blended capture equals its target, nothing to do each frame until a new target is worked out - xlinka
+		bool lightmap_capture_settled = false;
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.cpp
+@@ hunk: a new target unsettles the capture
+@@ near: void RendererSceneCull::_update_instance_lightmap_captures(Instance *p_instance) const {
+@@ find
+	p_instance->lightmap_target_sh.resize(9); //using SH
+@@ replace
+	p_instance->lightmap_target_sh.resize(9); //using SH
+	p_instance->lightmap_capture_settled = false;
+@@ end
+
+@@ hunk: a settled capture is left alone
+@@ near: idata.flags &= ~InstanceData::FLAG_GEOM_VOXEL_GI_DIRTY;
+@@ find
+					if ((idata.flags & InstanceData::FLAG_LIGHTMAP_CAPTURE) && idata.instance->last_frame_pass != frame_number && !idata.instance->lightmap_target_sh.is_empty() && !idata.instance->lightmap_sh.is_empty()) {
+						InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(idata.instance->base_data);
+						Color *sh = idata.instance->lightmap_sh.ptrw();
+						const Color *target_sh = idata.instance->lightmap_target_sh.ptr();
+						for (uint32_t j = 0; j < 9; j++) {
+							sh[j] = sh[j].lerp(target_sh[j], MIN(1.0, lightmap_probe_update_speed));
+						}
+						ERR_FAIL_NULL(geom->geometry_instance);
+						cull_data.cull->lock.lock();
+						geom->geometry_instance->set_lightmap_capture(sh);
+						cull_data.cull->lock.unlock();
+						idata.instance->last_frame_pass = frame_number;
+					}
+@@ replace
+					// a capture the blend no longer changes is settled, the same values are not blended and sent again every frame - xlinka
+					if ((idata.flags & InstanceData::FLAG_LIGHTMAP_CAPTURE) && !idata.instance->lightmap_capture_settled && idata.instance->last_frame_pass != frame_number && !idata.instance->lightmap_target_sh.is_empty() && !idata.instance->lightmap_sh.is_empty()) {
+						InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(idata.instance->base_data);
+						Color *sh = idata.instance->lightmap_sh.ptrw();
+						const Color *target_sh = idata.instance->lightmap_target_sh.ptr();
+						bool changed = false;
+						for (uint32_t j = 0; j < 9; j++) {
+							const Color blended = sh[j].lerp(target_sh[j], MIN(1.0, lightmap_probe_update_speed));
+							changed = changed || blended != sh[j];
+							sh[j] = blended;
+						}
+						ERR_FAIL_NULL(geom->geometry_instance);
+						if (changed) {
+							cull_data.cull->lock.lock();
+							geom->geometry_instance->set_lightmap_capture(sh);
+							cull_data.cull->lock.unlock();
+						} else {
+							idata.instance->lightmap_capture_settled = true;
+						}
+						idata.instance->last_frame_pass = frame_number;
+					}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ hunk: new capture values keep the surfaces
+@@ near: void RenderForwardClustered::GeometryInstanceForwardClustered::set_lightmap_capture(const Color *p_sh9) {
+@@ find
+	if (p_sh9) {
+		if (lightmap_sh == nullptr) {
+			lightmap_sh = RenderForwardClustered::get_singleton()->geometry_instance_lightmap_sh.alloc();
+		}
+
+		memcpy(lightmap_sh->sh, p_sh9, sizeof(Color) * 9);
+	} else {
+@@ replace
+	if (p_sh9) {
+		// the values are read when the instance data is filled each frame, only gaining the capture changes the surfaces - xlinka
+		const bool gained = lightmap_sh == nullptr;
+		if (gained) {
+			lightmap_sh = RenderForwardClustered::get_singleton()->geometry_instance_lightmap_sh.alloc();
+		}
+
+		memcpy(lightmap_sh->sh, p_sh9, sizeof(Color) * 9);
+		if (!gained) {
+			return;
+		}
+	} else {
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+@@ hunk: new capture values keep the surfaces
+@@ near: void RenderForwardMobile::GeometryInstanceForwardMobile::set_lightmap_capture(const Color *p_sh9) {
+@@ find
+	if (p_sh9) {
+		if (lightmap_sh == nullptr) {
+			lightmap_sh = RenderForwardMobile::get_singleton()->geometry_instance_lightmap_sh.alloc();
+		}
+
+		memcpy(lightmap_sh->sh, p_sh9, sizeof(Color) * 9);
+	} else {
+@@ replace
+	if (p_sh9) {
+		// the values are read when the instance data is filled each frame, only gaining the capture changes the surfaces - xlinka
+		const bool gained = lightmap_sh == nullptr;
+		if (gained) {
+			lightmap_sh = RenderForwardMobile::get_singleton()->geometry_instance_lightmap_sh.alloc();
+		}
+
+		memcpy(lightmap_sh->sh, p_sh9, sizeof(Color) * 9);
+		if (!gained) {
+			return;
+		}
+	} else {
+@@ end

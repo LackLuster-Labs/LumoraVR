@@ -12,6 +12,7 @@ PATCH_ORDER = (
     "sparse-blend-shapes.gdpatch",
     "reflection-atlas.gdpatch",
     "linux-cross-build.gdpatch",
+    "macos-cross-build.gdpatch",
     "main-thread-lending.gdpatch",
     "shape-prebuild.gdpatch",
     "cascade-blend.gdpatch",
@@ -25,6 +26,25 @@ PATCH_ORDER = (
     "xr-foveation.gdpatch",
     "peripheral-input.gdpatch",
     "runtime-lightmaps.gdpatch",
+    "lightmap-bake-pacing.gdpatch",
+    "lightmap-probe-point.gdpatch",
+    "lightmap-layer-cap.gdpatch",
+    "lightmap-thin-triangles.gdpatch",
+    "shader-warm-frames.gdpatch",
+    "transfer-worker-layers.gdpatch",
+    "lightmap-bake-memory.gdpatch",
+    "lightmap-pipeline-warm.gdpatch",
+    "bptc-templates.gdpatch",
+    "reflection-atlas-slots.gdpatch",
+    "render-compile-lanes.gdpatch",
+    "probe-capture-settle.gdpatch",
+    "shadowmask-probes.gdpatch",
+    "csharp-binding-race.gdpatch",
+    "ui-transparency-sort.gdpatch",
+    "mobile-screen-mips.gdpatch",
+    "wasapi-input-switch.gdpatch",
+    "pico-body-tracking.gdpatch",
+    "mobile-depth-prepass.gdpatch",
 )
 
 
@@ -34,20 +54,29 @@ class Hunk:
         self.anchor, self.block, self.find, self.replace, self.subst = None, True, None, None, []
 
 
+class NewFile:
+    def __init__(self, path):
+        self.files, self.name, self.content = [path], "create file", None
+
+
 def read_patch(path):
     hunks, about, cur, mode, buf, files = [], "", None, None, [], None
     for raw in open(path, encoding="utf-8").read().split("\n"):
-        if mode in ("find", "replace") and not raw.startswith("@@ "):
+        if mode in ("find", "replace", "content") and not raw.startswith("@@ "):
             buf.append(raw)
             continue
         if raw.startswith("@@ "):
             key, _, val = raw[3:].partition(":")
             key, val = key.strip(), val.strip()
-            if mode in ("find", "replace"):
+            if mode in ("find", "replace", "content"):
                 setattr(cur, mode, "\n".join(buf))
                 mode, buf = None, []
             if key == "file":
                 files = [f.strip() for f in val.split("|")]
+            elif key == "create":
+                cur = NewFile(val)
+                hunks.append(cur)
+                mode, buf = "content", []
             elif key == "hunk":
                 cur = Hunk(files, val)
                 hunks.append(cur)
@@ -65,7 +94,10 @@ def read_patch(path):
         elif raw.startswith("about:"):
             about = raw[6:].strip()
     for h in hunks:
-        assert h.files and h.anchor and h.find is not None and h.replace is not None, "%s: hunk %s incomplete" % (path, h.name)
+        if isinstance(h, NewFile):
+            assert h.files[0] and h.content, "%s: new file incomplete" % path
+        else:
+            assert h.files and h.anchor and h.find is not None and h.replace is not None, "%s: hunk %s incomplete" % (path, h.name)
     return about, hunks
 
 
@@ -102,6 +134,27 @@ def nearest(lines, text, first=0):
     return "nothing close"
 
 
+def spans(text, part, lo=0, hi=None):
+    hi = len(text) if hi is None else hi
+    out, i = [], text.find(part, lo, hi) if part else -1
+    while i != -1:
+        out.append(i)
+        i = text.find(part, i + 1, hi)
+    return out
+
+
+def applied_elsewhere(text, lines, a, b, find, replace):
+    # a hunk that put its text above the anchor starts before the region, so the region alone never shows it.
+    # already there = the whole replace text is in the file and every find under the anchor sits inside a copy
+    # of it, nothing left for the hunk to change - xlinka
+    copies = spans(text, replace)
+    if not copies:
+        return False
+    start = sum(len(l) + 1 for l in lines[:a])
+    end = start + len("\n".join(lines[a:b]))
+    return all(any(c <= p and p + len(find) <= c + len(replace) for c in copies) for p in spans(text, find, start, end))
+
+
 def apply_hunk(text, h):
     anchor, find, replace = h.anchor, h.find, h.replace
     for name, alts in h.subst:
@@ -121,6 +174,8 @@ def apply_hunk(text, h):
     seen = "\n".join(lines[a:b + max(0, grow) + 1])
     if replace in seen and (find not in replace or seen.count(find) == seen.count(replace)):
         return text, "ALREADY", ""
+    if applied_elsewhere(text, lines, a, b, find, replace):
+        return text, "ALREADY", ""
     body = "\n".join(lines[a:b])
     n = body.count(find)
     if n != 1:
@@ -139,11 +194,51 @@ def pick(root, files):
     return None
 
 
+def new_file_path(root, rel):
+    # existing parent junctions count too; a patch cannot create files outside its source tree - xlinka
+    parts = rel.replace("\\", "/").split("/")
+    if not rel or os.path.isabs(rel) or any(p in ("", ".", "..") or ":" in p for p in parts):
+        raise ValueError("unsafe new file path: %r" % rel)
+    base = os.path.realpath(root)
+    candidate = os.path.join(base, *parts)
+    if os.path.islink(candidate):
+        raise ValueError("new file path is a symlink: %r" % rel)
+    dest = os.path.realpath(candidate)
+    if os.path.commonpath((base, dest)) != base or dest == base:
+        raise ValueError("new file escapes source tree: %r" % rel)
+    parent = os.path.dirname(dest)
+    while parent != base:
+        if os.path.lexists(parent) and not os.path.isdir(parent):
+            raise ValueError("new file parent is not a directory: %r" % rel)
+        parent = os.path.dirname(parent)
+    return dest
+
+
 def run_patch(root, path, write):
     about, hunks = read_patch(path)
     name = os.path.splitext(os.path.basename(path))[0]
     texts, results, ok = {}, [], True
+    created = {}
     for h in hunks:
+        if isinstance(h, NewFile):
+            rel = h.files[0]
+            try:
+                dest = new_file_path(root, rel)
+                expected = h.content + "\n"
+                if rel in created:
+                    raise ValueError("duplicate new file: " + rel)
+                if os.path.lexists(dest):
+                    if not os.path.isfile(dest) or open(dest, encoding="utf-8").read() != expected:
+                        raise ValueError("existing file differs: " + rel)
+                    state = "ALREADY"
+                else:
+                    state = "APPLIED"
+                created[rel] = (expected, state == "APPLIED")
+                results.append((h, rel, state, ""))
+            except (OSError, UnicodeError, ValueError) as e:
+                results.append((h, rel, "FAILED", str(e)))
+                ok = False
+            continue
         rel = pick(root, h.files)
         if rel is None:
             results.append((h, None, "FAILED", "no file %s" % " | ".join(h.files)))
@@ -162,6 +257,14 @@ def run_patch(root, path, write):
     for h, rel, state, why in results:
         print("   %-8s %-34s %s%s" % (state, h.name, rel or h.files[0], ("  " + why) if why else ""))
     if ok and write:
+        for rel, (content, changed) in created.items():
+            if changed:
+                dest = new_file_path(root, rel)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                dest = new_file_path(root, rel)
+                # exclusive creation also refuses a file that appeared after validation - xlinka
+                with open(dest, "x", encoding="utf-8", newline="\n") as f:
+                    f.write(content)
         for rel, (text, crlf, changed) in texts.items():
             if changed:
                 data = text.replace("\n", "\r\n") if crlf else text

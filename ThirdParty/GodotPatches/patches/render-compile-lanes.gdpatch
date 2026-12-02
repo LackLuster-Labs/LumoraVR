@@ -1,0 +1,458 @@
+about: pipeline compiles run on a pool of their own beside the frame's workers and a thread that needs one before it starts builds it itself, a new scene material's advanced groups go on the speculative lane, and a scene material whose shader still compiles waits for a later frame instead of the render thread waiting for the compile
+# the frame's workers keep culling and the shader groups a draw needs, a cold world no longer queues them behind the driver's pipeline compiler
+# compile pool threads are half the worker count, at least two, ubershaders ahead of specialized pipelines, a loading thread waiting on its mesh's pipelines builds the ones not started itself
+
+@@ file: servers/rendering/renderer_rd/pipeline_hash_map_rd.h
+@@ hunk: compile pool
+@@ near: #define PRINT_PIPELINE_COMPILATION_KEYS 0
+@@ find
+#define PRINT_PIPELINE_COMPILATION_KEYS 0
+@@ replace
+#define PRINT_PIPELINE_COMPILATION_KEYS 0
+
+// pipeline compiles run on a pool of their own beside the frame's workers, culling and the shader groups a frame needs never queue behind the driver - xlinka
+struct PipelineCompilePoolRD {
+	static WorkerThreadPool *get();
+	static void finish();
+};
+@@ end
+
+@@ hunk: claimed compiles
+@@ near: HashMap<uint32_t, WorkerThreadPool::TaskID> compilation_tasks;
+@@ find
+	HashMap<uint32_t, WorkerThreadPool::TaskID> compilation_tasks;
+	Mutex local_mutex;
+@@ replace
+	HashMap<uint32_t, WorkerThreadPool::TaskID> compilation_tasks;
+	Mutex local_mutex;
+	// a compile is claimed by whoever starts it first, the queued task or a thread that needed it and built it itself - xlinka
+	RBSet<uint32_t> compilation_claimed;
+	HashMap<uint32_t, Key> compilation_keys;
+	LocalVector<WorkerThreadPool::TaskID> orphaned_tasks;
+
+	struct CompileJob {
+		Key key;
+		uint32_t hash = 0;
+	};
+
+	void _compile_job(CompileJob p_job) {
+		{
+			MutexLock local_lock(local_mutex);
+			if (compilation_claimed.has(p_job.hash)) {
+				return;
+			}
+			compilation_claimed.insert(p_job.hash);
+			compilation_keys.erase(p_job.hash);
+		}
+		(creation_object->*creation_function)(p_job.key);
+	}
+@@ end
+
+@@ hunk: wait for every task of the pool
+@@ near: void _wait_for_all_pipelines() {
+@@ find
+		{
+			MutexLock local_lock(local_mutex);
+			for (KeyValue<uint32_t, WorkerThreadPool::TaskID> key_value : compilation_tasks) {
+				tasks_to_wait.push_back(key_value.value);
+			}
+		}
+
+		for (WorkerThreadPool::TaskID task_id : tasks_to_wait) {
+			WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id);
+		}
+@@ replace
+		{
+			MutexLock local_lock(local_mutex);
+			// compiles still queued do nothing once they run, only the ones already building are waited for in full - xlinka
+			for (const KeyValue<uint32_t, Key> &E : compilation_keys) {
+				compilation_claimed.insert(E.key);
+			}
+			compilation_keys.clear();
+			for (KeyValue<uint32_t, WorkerThreadPool::TaskID> key_value : compilation_tasks) {
+				tasks_to_wait.push_back(key_value.value);
+			}
+			compilation_tasks.clear();
+			for (WorkerThreadPool::TaskID task_id : orphaned_tasks) {
+				tasks_to_wait.push_back(task_id);
+			}
+			orphaned_tasks.clear();
+		}
+
+		for (WorkerThreadPool::TaskID task_id : tasks_to_wait) {
+			PipelineCompilePoolRD::get()->wait_for_task_completion(task_id);
+		}
+@@ end
+
+@@ hunk: compiles queue on the compile pool
+@@ near: // Queue a background compilation task.
+@@ find
+		WorkerThreadPool::TaskID task_id = WorkerThreadPool::get_singleton()->add_template_task(creation_object, creation_function, p_key, p_high_priority, "PipelineCompilation");
+		compilation_tasks.insert(p_key_hash, task_id);
+@@ replace
+		// queued on the compile pool, ubershaders ahead of specialised ones, a thread that needs it before it starts builds it itself - xlinka
+		compilation_keys.insert(p_key_hash, p_key);
+		WorkerThreadPool::TaskID task_id = PipelineCompilePoolRD::get()->add_template_task(this, &PipelineHashMapRD::_compile_job, CompileJob{ p_key, p_key_hash }, p_high_priority, "PipelineCompilation");
+		compilation_tasks.insert(p_key_hash, task_id);
+		if (orphaned_tasks.size() > 64) {
+			for (int64_t i = int64_t(orphaned_tasks.size()) - 1; i >= 0; i--) {
+				if (PipelineCompilePoolRD::get()->is_task_completed(orphaned_tasks[i])) {
+					PipelineCompilePoolRD::get()->wait_for_task_completion(orphaned_tasks[i]);
+					orphaned_tasks.remove_at_unordered(i);
+				}
+			}
+		}
+@@ end
+
+@@ hunk: a waiting thread builds a compile not started yet
+@@ near: void wait_for_pipeline(uint32_t p_key_hash) {
+@@ find
+		WorkerThreadPool::TaskID task_id_to_wait = WorkerThreadPool::INVALID_TASK_ID;
+
+		{
+			MutexLock local_lock(local_mutex);
+			if (!compilation_set.has(p_key_hash)) {
+				// The pipeline was never submitted, we can't wait for it.
+				return;
+			}
+
+			HashMap<uint32_t, WorkerThreadPool::TaskID>::Iterator task_it = compilation_tasks.find(p_key_hash);
+			if (task_it != compilation_tasks.end()) {
+				// Wait for and remove the compilation task if it exists.
+				task_id_to_wait = task_it->value;
+				compilation_tasks.remove(task_it);
+			}
+		}
+
+		if (task_id_to_wait != WorkerThreadPool::INVALID_TASK_ID) {
+			WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id_to_wait);
+		}
+@@ replace
+		WorkerThreadPool::TaskID task_id_to_wait = WorkerThreadPool::INVALID_TASK_ID;
+		bool build_here = false;
+		Key key;
+
+		{
+			MutexLock local_lock(local_mutex);
+			if (!compilation_set.has(p_key_hash)) {
+				// The pipeline was never submitted, we can't wait for it.
+				return;
+			}
+
+			HashMap<uint32_t, WorkerThreadPool::TaskID>::Iterator task_it = compilation_tasks.find(p_key_hash);
+			typename HashMap<uint32_t, Key>::Iterator key_it = compilation_keys.find(p_key_hash);
+			if (key_it != compilation_keys.end() && !compilation_claimed.has(p_key_hash)) {
+				// not started yet, this thread builds it now instead of waiting behind the compiles queued before it - xlinka
+				key = key_it->value;
+				build_here = true;
+				compilation_claimed.insert(p_key_hash);
+				compilation_keys.remove(key_it);
+				if (task_it != compilation_tasks.end()) {
+					orphaned_tasks.push_back(task_it->value);
+					compilation_tasks.remove(task_it);
+				}
+			} else if (task_it != compilation_tasks.end()) {
+				// Wait for and remove the compilation task if it exists.
+				task_id_to_wait = task_it->value;
+				compilation_tasks.remove(task_it);
+			}
+		}
+
+		if (build_here) {
+			(creation_object->*creation_function)(key);
+		} else if (task_id_to_wait != WorkerThreadPool::INVALID_TASK_ID) {
+			PipelineCompilePoolRD::get()->wait_for_task_completion(task_id_to_wait);
+		}
+@@ end
+
+@@ hunk: a cleared map claims afresh
+@@ near: void clear_pipelines() {
+@@ find
+		hash_map.clear();
+		compilation_set.clear();
+@@ replace
+		hash_map.clear();
+		compilation_set.clear();
+		compilation_claimed.clear();
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shader_rd.h
+@@ hunk: base readiness
+@@ near: void version_set_compute_code(RID p_version, const HashMap<String, String> &p_code, const String &p_uniforms, const String &p_compute_globals, const Vector<String> &p_custom_defines);
+@@ find
+	void version_set_compute_code(RID p_version, const HashMap<String, String> &p_code, const String &p_uniforms, const String &p_compute_globals, const Vector<String> &p_custom_defines);
+@@ replace
+	void version_set_compute_code(RID p_version, const HashMap<String, String> &p_code, const String &p_uniforms, const String &p_compute_globals, const Vector<String> &p_custom_defines);
+	// whether the first group of p_version is built so asking for its base variants never waits, a version whose code was set again starts compiling here - xlinka
+	bool version_base_ready(RID p_version);
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shader_rd.cpp
+@@ hunk: the compile pool is declared with the pipeline map
+@@ near: #include "shader_rd.h"
+@@ find
+#include "shader_rd.h"
+@@ replace
+#include "shader_rd.h"
+#include "servers/rendering/renderer_rd/pipeline_hash_map_rd.h"
+@@ end
+
+@@ hunk: lane helpers
+@@ near: // Try to compile all variants for a given group.
+@@ find
+void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
+@@ replace
+static WorkerThreadPool *pipeline_compile_pool = nullptr;
+static BinaryMutex pipeline_compile_pool_mutex;
+
+WorkerThreadPool *PipelineCompilePoolRD::get() {
+	MutexLock lock(pipeline_compile_pool_mutex);
+	if (pipeline_compile_pool == nullptr) {
+		// half the frame's worker count, at least two, half of them free for ubershaders whatever specialised ones queue - xlinka
+		pipeline_compile_pool = memnew(WorkerThreadPool(false));
+		pipeline_compile_pool->init(MAX(2, WorkerThreadPool::get_singleton()->get_thread_count() / 2), 0.5);
+	}
+	return pipeline_compile_pool;
+}
+
+void PipelineCompilePoolRD::finish() {
+	MutexLock lock(pipeline_compile_pool_mutex);
+	if (pipeline_compile_pool != nullptr) {
+		pipeline_compile_pool->finish();
+		memdelete(pipeline_compile_pool);
+		pipeline_compile_pool = nullptr;
+	}
+}
+
+bool ShaderRD::version_base_ready(RID p_version) {
+	Version *version = version_owner.get_or_null(p_version);
+	if (version == nullptr) {
+		return true;
+	}
+	MutexLock lock(*version->mutex);
+	if (version->dirty) {
+		_initialize_version(version);
+		_compile_version_groups(version);
+	}
+	if (version->group_compilation_tasks.is_empty()) {
+		return true;
+	}
+	if (version->group_compilation_tasks[0] == GROUP_PENDING) {
+		_compile_version_start(version, 0);
+	}
+	WorkerThreadPool::GroupID task = version->group_compilation_tasks[0];
+	return task == 0 || WorkerThreadPool::get_singleton()->is_group_task_completed(task);
+}
+
+void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
+@@ end
+
+@@ hunk: a new version's groups honour the lane
+@@ near: void ShaderRD::_version_set(Version *p_version, const HashMap<String, String> &p_code, const Vector<String> &p_custom_defines) {
+@@ find
+	if (p_version->initialize_needed) {
+		_initialize_version(p_version);
+		for (int i = 0; i < group_enabled.size(); i++) {
+			if (!group_enabled[i]) {
+				_allocate_placeholders(p_version, i);
+				continue;
+			}
+			_compile_version_start(p_version, i);
+		}
+		p_version->initialize_needed = false;
+	}
+@@ replace
+	if (p_version->initialize_needed) {
+		_initialize_version(p_version);
+		_compile_version_groups(p_version);
+		p_version->initialize_needed = false;
+	}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/renderer_compositor_rd.cpp
+@@ hunk: the compile pool goes after the renderers
+@@ near: void RendererCompositorRD::finalize() {
+@@ find
+	blit.shader.version_free(blit.shader_version);
+	RD::get_singleton()->free_rid(blit.index_buffer);
+	RD::get_singleton()->free_rid(blit.sampler);
+}
+@@ replace
+	blit.shader.version_free(blit.shader_version);
+	RD::get_singleton()->free_rid(blit.index_buffer);
+	RD::get_singleton()->free_rid(blit.sampler);
+	// every pipeline map waited for its compiles when it went, the pool has nothing left - xlinka
+	PipelineCompilePoolRD::finish();
+}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
+@@ hunk: lightmapped groups take the lane
+@@ near: shader.initialize(shader_versions, p_defines, Vector<RD::PipelineImmutableSampler>(), dynamic_buffers);
+@@ find
+		shader.initialize(shader_versions, p_defines, Vector<RD::PipelineImmutableSampler>(), dynamic_buffers);
+@@ replace
+		shader.initialize(shader_versions, p_defines, Vector<RD::PipelineImmutableSampler>(), dynamic_buffers);
+		// a new material's advanced groups compile beside the frame, its base groups at once - xlinka
+		shader.set_speculative_groups((1u << SHADER_GROUP_ADVANCED) | (1u << SHADER_GROUP_ADVANCED_MULTIVIEW));
+@@ end
+
+@@ hunk: a material waits for its shader on a later frame
+@@ near: void SceneShaderForwardClustered::MaterialData::set_next_pass(RID p_pass) {
+@@ find
+bool SceneShaderForwardClustered::MaterialData::update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) {
+	if (shader_data->version.is_valid()) {
+@@ replace
+bool SceneShaderForwardClustered::MaterialData::update_ready() {
+	update_deferred = shader_data != nullptr && shader_data->version.is_valid() && !SceneShaderForwardClustered::singleton->shader.version_base_ready(shader_data->version);
+	return !update_deferred;
+}
+
+bool SceneShaderForwardClustered::MaterialData::update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) {
+	update_deferred = false;
+	if (shader_data->version.is_valid()) {
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h
+@@ hunk: deferred material
+@@ near: struct MaterialData : public RendererRD::MaterialStorage::MaterialData {
+@@ find
+		virtual bool update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty);
+		virtual ~MaterialData();
+	};
+
+	RendererRD::MaterialStorage::MaterialData *_create_material_func(ShaderData *p_shader);
+@@ replace
+		virtual bool update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty);
+		// set while its shader's base group still compiles, its surfaces are left out till a later frame - xlinka
+		bool update_deferred = false;
+		virtual bool update_ready() override;
+		virtual ~MaterialData();
+	};
+
+	RendererRD::MaterialStorage::MaterialData *_create_material_func(ShaderData *p_shader);
+@@ end
+
+@@ file: servers/rendering/renderer_rd/storage_rd/material_storage.h
+@@ hunk: material update readiness
+@@ near: struct MaterialData {
+@@ find
+		virtual bool update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) = 0;
+		virtual ~MaterialData();
+@@ replace
+		virtual bool update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) = 0;
+		// false while the shader it needs still compiles, the update is tried again next frame - xlinka
+		virtual bool update_ready() { return true; }
+		virtual ~MaterialData();
+@@ end
+
+@@ file: servers/rendering/renderer_rd/storage_rd/material_storage.cpp
+@@ hunk: a material whose shader still compiles is updated later
+@@ near: void MaterialStorage::_update_queued_materials() {
+@@ find
+	while (SelfList<Material> *E = copy.first()) {
+		Material *material = E->self();
+		copy.remove(E);
+		bool uniforms_changed = false;
+@@ replace
+	SelfList<Material>::List later;
+	while (SelfList<Material> *E = copy.first()) {
+		Material *material = E->self();
+		copy.remove(E);
+		// its shader still compiles on workers, the update waits for a later frame instead of this thread waiting for the compile - xlinka
+		if (material->data && !material->data->update_ready()) {
+			later.add(E);
+			continue;
+		}
+		bool uniforms_changed = false;
+@@ end
+
+@@ hunk: a material whose shader still compiles is updated later 2
+@@ near: void MaterialStorage::_update_queued_materials() {
+@@ find
+		if (uniforms_changed) {
+			//some implementations such as 3D renderer cache the material uniform set, so update is required
+			material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
+		}
+	}
+@@ replace
+		if (uniforms_changed) {
+			//some implementations such as 3D renderer cache the material uniform set, so update is required
+			material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
+		}
+	}
+	if (later.first()) {
+		MutexLock lock(material_update_list_mutex);
+		while (SelfList<Material> *E = later.first()) {
+			later.remove(E);
+			material_update_list.add(E);
+		}
+	}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
+@@ hunk: instances waiting for a material
+@@ near: SelfList<GeometryInstanceForwardClustered> dirty_list_element;
+@@ find
+		SelfList<GeometryInstanceForwardClustered> dirty_list_element;
+
+		GeometryInstanceForwardClustered() :
+				dirty_list_element(this) {}
+@@ replace
+		SelfList<GeometryInstanceForwardClustered> dirty_list_element;
+		// a surface left out while its material waits for its shader, the instance updates again next frame - xlinka
+		SelfList<GeometryInstanceForwardClustered> retry_list_element;
+
+		GeometryInstanceForwardClustered() :
+				dirty_list_element(this), retry_list_element(this) {}
+@@ end
+
+@@ hunk: instances waiting for a material 2
+@@ near: SelfList<GeometryInstanceForwardClustered>::List geometry_instance_dirty_list;
+@@ find
+	SelfList<GeometryInstanceForwardClustered>::List geometry_instance_dirty_list;
+@@ replace
+	SelfList<GeometryInstanceForwardClustered>::List geometry_instance_dirty_list;
+	SelfList<GeometryInstanceForwardClustered>::List geometry_instance_retry_list;
+	uint64_t geometry_instance_retry_frame = 0;
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ hunk: a surface waits for its material
+@@ near: void RenderForwardClustered::_geometry_instance_add_surface(GeometryInstanceForwardClustered *ginstance, uint32_t p_surface, RID p_material, RID p_mesh) {
+@@ find
+		material = static_cast<SceneShaderForwardClustered::MaterialData *>(material_storage->material_get_data(m_src, RendererRD::MaterialStorage::SHADER_TYPE_3D));
+		if (!material || !material->shader_data->is_valid()) {
+			material = nullptr;
+		}
+@@ replace
+		material = static_cast<SceneShaderForwardClustered::MaterialData *>(material_storage->material_get_data(m_src, RendererRD::MaterialStorage::SHADER_TYPE_3D));
+		// its shader still compiles beside the frame, the surface is left out till a later frame instead of this thread waiting for it - xlinka
+		if (material && material->update_deferred) {
+			if (!ginstance->retry_list_element.in_list()) {
+				geometry_instance_retry_list.add(&ginstance->retry_list_element);
+			}
+			return;
+		}
+		if (!material || !material->shader_data->is_valid()) {
+			material = nullptr;
+		}
+@@ end
+
+@@ hunk: waiting instances update again next frame
+@@ near: void RenderForwardClustered::_update_dirty_geometry_instances() {
+@@ find
+void RenderForwardClustered::_update_dirty_geometry_instances() {
+	while (geometry_instance_dirty_list.first()) {
+@@ replace
+void RenderForwardClustered::_update_dirty_geometry_instances() {
+	if (geometry_instance_retry_list.first() && geometry_instance_retry_frame != RSG::rasterizer->get_frame_number()) {
+		geometry_instance_retry_frame = RSG::rasterizer->get_frame_number();
+		while (geometry_instance_retry_list.first()) {
+			GeometryInstanceForwardClustered *ginstance = geometry_instance_retry_list.first()->self();
+			geometry_instance_retry_list.remove(&ginstance->retry_list_element);
+			ginstance->_mark_dirty();
+		}
+	}
+	while (geometry_instance_dirty_list.first()) {
+@@ end

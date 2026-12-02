@@ -1,0 +1,746 @@
+about: the pipelines lightmapped surfaces draw with compile a few at a time before the lightmap binds (lightmap_pipelines_warm on a scenario or one mesh, then lightmap_pipelines_pending until 0), so the first lit frame stops waiting on the driver, and lightmapped or probe lit surfaces draw plain till their lightmapped variant is built, taking static lights in real time meanwhile
+
+@@ file: servers/rendering/rendering_server.h
+@@ hunk: warm api
+@@ near: virtual void gi_set_use_half_resolution(bool p_enable) = 0;
+@@ find
+	virtual void gi_set_use_half_resolution(bool p_enable) = 0;
+
+	/* TESTING */
+@@ replace
+	virtual void gi_set_use_half_resolution(bool p_enable) = 0;
+
+	// what a scenario's lit meshes (or one mesh with its materials) draw with once a lightmap binds, compiled a few at a time over the next frames, pending counts what is left and reads from any thread - xlinka
+	virtual void lightmap_pipelines_warm(RID p_scenario) {}
+	virtual void lightmap_pipelines_warm_mesh(RID p_mesh, const TypedArray<RID> &p_material_overrides) {}
+	virtual int lightmap_pipelines_pending() { return 0; }
+
+	/* TESTING */
+@@ end
+
+@@ file: servers/rendering/rendering_server.cpp
+@@ hunk: warm bindings
+@@ near: ClassDB::bind_method(D_METHOD("gi_set_use_half_resolution", "half_resolution"), &RenderingServer::gi_set_use_half_resolution);
+@@ find
+	ClassDB::bind_method(D_METHOD("gi_set_use_half_resolution", "half_resolution"), &RenderingServer::gi_set_use_half_resolution);
+@@ replace
+	ClassDB::bind_method(D_METHOD("gi_set_use_half_resolution", "half_resolution"), &RenderingServer::gi_set_use_half_resolution);
+	ClassDB::bind_method(D_METHOD("lightmap_pipelines_warm", "scenario"), &RenderingServer::lightmap_pipelines_warm);
+	ClassDB::bind_method(D_METHOD("lightmap_pipelines_warm_mesh", "mesh", "material_overrides"), &RenderingServer::lightmap_pipelines_warm_mesh);
+	ClassDB::bind_method(D_METHOD("lightmap_pipelines_pending"), &RenderingServer::lightmap_pipelines_pending);
+@@ end
+
+@@ file: servers/rendering/rendering_server_default.h
+@@ hunk: warm queued
+@@ near: FUNC1(gi_set_use_half_resolution, bool)
+@@ find
+	FUNC1(gi_set_use_half_resolution, bool)
+
+#undef server_name
+#undef ServerName
+//from now on, calls forwarded to this singleton
+#define ServerName RendererCanvasCull
+@@ replace
+	FUNC1(gi_set_use_half_resolution, bool)
+	FUNC1(lightmap_pipelines_warm, RID)
+	FUNC2(lightmap_pipelines_warm_mesh, RID, const TypedArray<RID> &)
+	// read from the calling thread, never queued - xlinka
+	virtual int lightmap_pipelines_pending() override { return RSG::scene->lightmap_pipelines_pending(); }
+
+#undef server_name
+#undef ServerName
+//from now on, calls forwarded to this singleton
+#define ServerName RendererCanvasCull
+@@ end
+
+@@ file: servers/rendering/rendering_method.h
+@@ hunk: warm method
+@@ near: virtual Ref<RenderSceneBuffers> render_buffers_create() = 0;
+@@ find
+	virtual void gi_set_use_half_resolution(bool p_enable) = 0;
+
+	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) = 0;
+@@ replace
+	virtual void gi_set_use_half_resolution(bool p_enable) = 0;
+	virtual void lightmap_pipelines_warm(RID p_scenario) {}
+	virtual void lightmap_pipelines_warm_mesh(RID p_mesh, const TypedArray<RID> &p_material_overrides) {}
+	virtual int lightmap_pipelines_pending() { return 0; }
+
+	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) = 0;
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.h
+@@ hunk: warm pass
+@@ near: PASS1(gi_set_use_half_resolution, bool)
+@@ find
+	PASS1(gi_set_use_half_resolution, bool)
+@@ replace
+	PASS1(gi_set_use_half_resolution, bool)
+	virtual void lightmap_pipelines_warm(RID p_scenario) override;
+	virtual void lightmap_pipelines_warm_mesh(RID p_mesh, const TypedArray<RID> &p_material_overrides) override { scene_render->lightmap_pipelines_warm_mesh(p_mesh, p_material_overrides); }
+	virtual int lightmap_pipelines_pending() override { return scene_render->lightmap_pipelines_pending(); }
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.cpp
+@@ hunk: warm a scenario
+@@ near: void RendererSceneCull::update_dirty_instances() const {
+@@ find
+void RendererSceneCull::update() {
+	//optimize bvhs
+@@ replace
+// every mesh that takes baked light or probe light, with the materials it draws with, the copies are skipped further down - xlinka
+void RendererSceneCull::lightmap_pipelines_warm(RID p_scenario) {
+	Scenario *scenario = scenario_owner.get_or_null(p_scenario);
+	ERR_FAIL_NULL(scenario);
+	for (SelfList<Instance> *E = scenario->instances.first(); E; E = E->next()) {
+		Instance *instance = E->self();
+		if (instance->base_type != RSE::INSTANCE_MESH || instance->base.is_null() || !(instance->baked_light || instance->dynamic_gi)) {
+			continue;
+		}
+		int surfaces = RSG::mesh_storage->mesh_get_surface_count(instance->base);
+		TypedArray<RID> materials;
+		materials.resize(surfaces);
+		for (int i = 0; i < surfaces; i++) {
+			if (instance->material_override.is_valid()) {
+				materials[i] = instance->material_override;
+			} else if (i < instance->materials.size() && instance->materials[i].is_valid()) {
+				materials[i] = instance->materials[i];
+			}
+		}
+		scene_render->lightmap_pipelines_warm_mesh(instance->base, materials);
+	}
+}
+
+void RendererSceneCull::update() {
+	//optimize bvhs
+@@ end
+
+@@ file: servers/rendering/renderer_scene_render.h
+@@ hunk: warm hooks
+@@ near: virtual Ref<RenderSceneBuffers> render_buffers_create() = 0;
+@@ find
+	virtual Ref<RenderSceneBuffers> render_buffers_create() = 0;
+	virtual void gi_set_use_half_resolution(bool p_enable) = 0;
+@@ replace
+	virtual Ref<RenderSceneBuffers> render_buffers_create() = 0;
+	virtual void gi_set_use_half_resolution(bool p_enable) = 0;
+	virtual void lightmap_pipelines_warm_mesh(RID p_mesh, const TypedArray<RID> &p_material_overrides) {}
+	virtual int lightmap_pipelines_pending() { return 0; }
+@@ end
+
+@@ file: servers/rendering/renderer_rd/pipeline_hash_map_rd.h
+@@ hunk: compiling query
+@@ near: void compile_pipeline(const Key &p_key, uint32_t p_key_hash, RSE::PipelineSource p_source, bool p_high_priority) {
+@@ find
+	void wait_for_pipeline(uint32_t p_key_hash) {
+@@ replace
+	// whether a pipeline compile_pipeline asked for still compiles, without waiting, cleared maps count as not compiling - xlinka
+	bool is_pipeline_compiling(uint32_t p_key_hash) {
+		MutexLock local_lock(local_mutex);
+		if (!compilation_set.has(p_key_hash)) {
+			return false;
+		}
+		HashMap<uint32_t, WorkerThreadPool::TaskID>::Iterator task_it = compilation_tasks.find(p_key_hash);
+		return task_it != compilation_tasks.end() && !PipelineCompilePoolRD::get()->is_task_completed(task_it->value);
+	}
+
+	void wait_for_pipeline(uint32_t p_key_hash) {
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shader_rd.h
+@@ hunk: version groups state
+@@ near: bool version_is_valid(RID p_version);
+@@ find
+	bool version_is_valid(RID p_version);
+@@ replace
+	bool version_is_valid(RID p_version);
+	// 0 while a group of p_version compiles or waits (a waiting one is started when p_start), 1 when all are built, 2 when one was taken in just now (only when p_end) - xlinka
+	int version_groups_state(RID p_version, bool p_start, bool p_end);
+	// whether every group of p_version is built and taken in, so asking for its variants never waits - xlinka
+	bool version_groups_ready(RID p_version);
+	// whether asking for a variant of p_group would wait, the group still compiles or waits to be started - xlinka
+	bool version_group_busy(RID p_version, int p_group);
+	// whether p_group of p_version is built so asking for its variants never waits, a group still waiting is started on one worker - xlinka
+	bool version_group_ready_or_start(RID p_version, int p_group);
+	// cache files of groups taken in while this is set on the thread are written beside the frame, a slow disk held it for up to a second - xlinka
+	static thread_local bool cache_writes_beside;
+	struct CacheWrite {
+		String path;
+		PackedByteArray bytes;
+	};
+	static void _write_cache_file(void *p_data);
+	Mutex cache_writes_mutex;
+	LocalVector<WorkerThreadPool::TaskID> cache_writes;
+	void reap_cache_writes();
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shader_rd.cpp
+@@ hunk: version groups state
+@@ near: bool ShaderRD::version_is_valid(RID p_version) {
+@@ find
+bool ShaderRD::version_free(RID p_version) {
+@@ replace
+int ShaderRD::version_groups_state(RID p_version, bool p_start, bool p_end) {
+	Version *version = version_owner.get_or_null(p_version);
+	if (version == nullptr) {
+		return 1;
+	}
+	MutexLock lock(*version->mutex);
+	if (version->dirty) {
+		// new code compiles on its first use, as it always did - xlinka
+		return 1;
+	}
+	int state = 1;
+	for (int g = 0; g < version->group_compilation_tasks.size(); g++) {
+		WorkerThreadPool::GroupID task = version->group_compilation_tasks[g];
+		if (task == 0) {
+			continue;
+		}
+		if (task == GROUP_PENDING) {
+			if (p_start && _speculative_room()) {
+				_compile_version_start(version, g, 1, true);
+			}
+			state = 0;
+		} else if (!WorkerThreadPool::get_singleton()->is_group_task_completed(task) || !p_end || state == 2) {
+			state = 0;
+		} else {
+			const bool beside = cache_writes_beside;
+			cache_writes_beside = true;
+			_compile_version_end(version, g);
+			cache_writes_beside = beside;
+			state = state == 0 ? 0 : 2;
+		}
+	}
+	return state;
+}
+
+thread_local bool ShaderRD::cache_writes_beside = false;
+
+void ShaderRD::_write_cache_file(void *p_data) {
+	CacheWrite *write = static_cast<CacheWrite *>(p_data);
+	Ref<FileAccess> f = FileAccess::open(write->path, FileAccess::WRITE);
+	if (f.is_valid()) {
+		f->store_buffer(write->bytes);
+	}
+	memdelete(write);
+}
+
+// finished writes are waited on so the pool lets go of them - xlinka
+void ShaderRD::reap_cache_writes() {
+	MutexLock lock(cache_writes_mutex);
+	for (int64_t i = int64_t(cache_writes.size()) - 1; i >= 0; i--) {
+		if (WorkerThreadPool::get_singleton()->is_task_completed(cache_writes[i])) {
+			WorkerThreadPool::get_singleton()->wait_for_task_completion(cache_writes[i]);
+			cache_writes.remove_at_unordered(i);
+		}
+	}
+}
+
+bool ShaderRD::version_group_busy(RID p_version, int p_group) {
+	Version *version = version_owner.get_or_null(p_version);
+	if (version == nullptr) {
+		return false;
+	}
+	MutexLock lock(*version->mutex);
+	if (version->dirty) {
+		return true;
+	}
+	if (p_group >= version->group_compilation_tasks.size()) {
+		return false;
+	}
+	WorkerThreadPool::GroupID task = version->group_compilation_tasks[p_group];
+	return task == GROUP_PENDING || (task != 0 && !WorkerThreadPool::get_singleton()->is_group_task_completed(task));
+}
+
+bool ShaderRD::version_group_ready_or_start(RID p_version, int p_group) {
+	Version *version = version_owner.get_or_null(p_version);
+	if (version == nullptr) {
+		return false;
+	}
+	MutexLock lock(*version->mutex);
+	if (version->dirty) {
+		return false;
+	}
+	if (p_group >= version->group_compilation_tasks.size()) {
+		return true;
+	}
+	WorkerThreadPool::GroupID task = version->group_compilation_tasks[p_group];
+	if (task == GROUP_PENDING) {
+		if (_speculative_room()) {
+			_compile_version_start(version, p_group, 1, true);
+		}
+		return false;
+	}
+	return task == 0 || WorkerThreadPool::get_singleton()->is_group_task_completed(task);
+}
+
+bool ShaderRD::version_groups_ready(RID p_version) {
+	Version *version = version_owner.get_or_null(p_version);
+	if (version == nullptr) {
+		return true;
+	}
+	MutexLock lock(*version->mutex);
+	for (int g = 0; g < version->group_compilation_tasks.size(); g++) {
+		if (version->group_compilation_tasks[g] != 0) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool ShaderRD::version_free(RID p_version) {
+@@ end
+
+@@ hunk: cache write beside the frame
+@@ near: void ShaderRD::_save_to_cache(Version *p_version, int p_group) {
+@@ find
+	const String &path = _get_cache_file_path(p_version, p_group, api_safe_name, true);
+	Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+@@ replace
+	const String &path = _get_cache_file_path(p_version, p_group, api_safe_name, true);
+	if (cache_writes_beside) {
+		CacheWrite *write = memnew(CacheWrite);
+		write->path = path;
+		write->bytes = ShaderRD::save_shader_cache_bytes(group_to_variant_map[p_group], p_version->variant_data);
+		MutexLock lock(cache_writes_mutex);
+		cache_writes.push_back(WorkerThreadPool::get_singleton()->add_native_task(&ShaderRD::_write_cache_file, write, false, "ShaderCacheWrite"));
+		return;
+	}
+	Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
+@@ hunk: warm queue
+@@ near: virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) override;
+@@ find
+	virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) override;
+@@ replace
+	virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) override;
+
+	// lightmapped surfaces queued by lightmap_pipelines_warm, update() builds their shaders then their pipelines a few at a time - xlinka
+	struct LightmapWarmSurface {
+		RID mesh;
+		uint32_t surface = 0;
+		RID material;
+	};
+	struct LightmapWarmPipeline {
+		SceneShaderForwardClustered::ShaderData *shader = nullptr;
+		RID material;
+		uint32_t hash = 0;
+	};
+	LocalVector<LightmapWarmSurface> lightmap_warm_queue;
+	LocalVector<LightmapWarmPipeline> lightmap_warm_in_flight;
+	HashSet<uint64_t> lightmap_warm_seen;
+	SafeNumeric<int> lightmap_warm_pending;
+	bool lightmap_warm_tail = false;
+	// the dirty pass gets a few milliseconds a frame, however many times the frame renders - xlinka
+	uint64_t dirty_pipelines_frame = UINT64_MAX;
+	uint64_t dirty_pipelines_until = 0;
+	void _lightmap_pipelines_step();
+	GlobalPipelineData _pipelines_without_waiting(const GlobalPipelineData &p_global, SceneShaderForwardClustered::ShaderData *p_shader, SceneShaderForwardClustered::ShaderData *p_shadow, bool &r_base_busy);
+	virtual void lightmap_pipelines_warm_mesh(RID p_mesh, const TypedArray<RID> &p_material_overrides) override;
+	virtual int lightmap_pipelines_pending() override { return lightmap_warm_pending.get(); }
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ hunk: frame clock
+@@ near: #include "core/config/project_settings.h"
+@@ find
+#include "core/config/project_settings.h"
+@@ replace
+#include "core/config/project_settings.h"
+#include "core/os/os.h"
+@@ end
+
+@@ hunk: pace the warm every frame
+@@ near: void RenderForwardClustered::update() {
+@@ find
+void RenderForwardClustered::update() {
+	RendererSceneRenderRD::update();
+	_update_global_pipeline_data_requirements_from_project();
+	_update_global_pipeline_data_requirements_from_light_storage();
+}
+@@ replace
+void RenderForwardClustered::update() {
+	RendererSceneRenderRD::update();
+	_update_global_pipeline_data_requirements_from_project();
+	_update_global_pipeline_data_requirements_from_light_storage();
+	// cache files the warm wrote beside the frame are let go of once written - xlinka
+	scene_shader.shader.reap_cache_writes();
+	_lightmap_pipelines_step();
+}
+@@ end
+
+@@ hunk: warm queue and pacing
+@@ near: void RenderForwardClustered::mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) {
+@@ find
+uint32_t RenderForwardClustered::get_pipeline_compilations(RSE::PipelineSource p_source) {
+@@ replace
+void RenderForwardClustered::lightmap_pipelines_warm_mesh(RID p_mesh, const TypedArray<RID> &p_material_overrides) {
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	if (!mesh_storage->owns_mesh(p_mesh)) {
+		return;
+	}
+	uint32_t surface_count = 0;
+	const RID *materials = mesh_storage->mesh_get_surface_count_and_materials(p_mesh, surface_count);
+	for (uint32_t i = 0; i < surface_count; i++) {
+		RID material = i < uint32_t(p_material_overrides.size()) ? RID(p_material_overrides[i]) : RID();
+		if (material.is_null()) {
+			material = materials[i];
+		}
+		if (material.is_null()) {
+			continue;
+		}
+		// copies of a mesh with the same material go in once - xlinka
+		uint64_t key = (uint64_t(hash_murmur3_one_64(p_mesh.get_id(), hash_murmur3_one_32(i))) << 32) | hash_murmur3_one_64(material.get_id());
+		if (lightmap_warm_seen.has(key)) {
+			continue;
+		}
+		lightmap_warm_seen.insert(key);
+		lightmap_warm_queue.push_back({ p_mesh, i, material });
+	}
+	if (!lightmap_warm_queue.is_empty() && !scene_shader.is_advanced_shader_group_enabled(false)) {
+		// the lightmapped variants live in the advanced groups, enabled here they wait for the step below instead of all starting at once - xlinka
+		scene_shader.shader.set_group_compiles_in_background(true);
+		scene_shader.enable_advanced_shader_group();
+		scene_shader.shader.set_group_compiles_in_background(false);
+	}
+	lightmap_warm_pending.set(int(lightmap_warm_queue.size() + lightmap_warm_in_flight.size()));
+}
+
+// what can be asked for without waiting on a shader compile, nothing while a base group still compiles, the advanced variants (lightmaps, separate specular, motion vectors, voxel gi) once their group is built - xlinka
+RenderForwardClustered::GlobalPipelineData RenderForwardClustered::_pipelines_without_waiting(const GlobalPipelineData &p_global, SceneShaderForwardClustered::ShaderData *p_shader, SceneShaderForwardClustered::ShaderData *p_shadow, bool &r_base_busy) {
+	GlobalPipelineData global = p_global;
+	r_base_busy = false;
+	SceneShaderForwardClustered::ShaderData *shaders[2] = { p_shader, p_shadow };
+	for (SceneShaderForwardClustered::ShaderData *shader : shaders) {
+		if (shader == nullptr || !shader->version.is_valid()) {
+			continue;
+		}
+		if (scene_shader.shader.version_group_busy(shader->version, SceneShaderForwardClustered::SHADER_GROUP_BASE) || (global.use_multiview && scene_shader.shader.version_group_busy(shader->version, SceneShaderForwardClustered::SHADER_GROUP_MULTIVIEW))) {
+			r_base_busy = true;
+		}
+		if (scene_shader.shader.version_group_busy(shader->version, SceneShaderForwardClustered::SHADER_GROUP_ADVANCED) || (global.use_multiview && scene_shader.shader.version_group_busy(shader->version, SceneShaderForwardClustered::SHADER_GROUP_ADVANCED_MULTIVIEW))) {
+			global.use_lightmaps = false;
+			global.use_separate_specular = false;
+			global.use_motion_vectors = false;
+			global.use_voxelgi = false;
+		}
+	}
+	return global;
+}
+
+void RenderForwardClustered::_lightmap_pipelines_step() {
+	if (lightmap_warm_queue.is_empty() && lightmap_warm_in_flight.is_empty()) {
+		if (lightmap_warm_tail) {
+			// the versions the warm left waiting finish behind it on half the pool, one taken in per frame, its cache file written beside the frame - xlinka
+			const bool beside = ShaderRD::cache_writes_beside;
+			ShaderRD::cache_writes_beside = true;
+			bool compiled = scene_shader.shader.is_group_compiled(SceneShaderForwardClustered::SHADER_GROUP_ADVANCED, 1);
+			if (scene_shader.shader.is_group_enabled(SceneShaderForwardClustered::SHADER_GROUP_ADVANCED_MULTIVIEW)) {
+				compiled = scene_shader.shader.is_group_compiled(SceneShaderForwardClustered::SHADER_GROUP_ADVANCED_MULTIVIEW, 1) && compiled;
+			}
+			ShaderRD::cache_writes_beside = beside;
+			lightmap_warm_tail = !compiled;
+		}
+		return;
+	}
+	lightmap_warm_tail = true;
+	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+
+	for (int i = int(lightmap_warm_in_flight.size()) - 1; i >= 0; i--) {
+		const LightmapWarmPipeline &pipeline = lightmap_warm_in_flight[i];
+		SceneShaderForwardClustered::MaterialData *material = static_cast<SceneShaderForwardClustered::MaterialData *>(material_storage->material_get_data(pipeline.material, RendererRD::MaterialStorage::SHADER_TYPE_3D));
+		if (material == nullptr || material->shader_data != pipeline.shader || !pipeline.shader->pipeline_hash_map.is_pipeline_compiling(pipeline.hash)) {
+			lightmap_warm_in_flight.remove_at_unordered(i);
+		}
+	}
+
+	// half the pool at most for shaders and for pipelines, up to eight surfaces started and one group taken in per frame, so the frame's own work always finds a worker - xlinka
+	const int limit = MAX(1, WorkerThreadPool::get_singleton()->get_thread_count() / 2);
+	GlobalPipelineData global = global_pipeline_data_required;
+	global.use_lightmaps = true;
+	int shaders_busy = 0;
+	bool ended = false;
+	int surfaces_started = 0;
+	uint32_t i = 0;
+	uint32_t looked = 0;
+	while (i < lightmap_warm_queue.size() && looked < 64) {
+		looked++;
+		const LightmapWarmSurface entry = lightmap_warm_queue[i];
+		SceneShaderForwardClustered::MaterialData *material = static_cast<SceneShaderForwardClustered::MaterialData *>(material_storage->material_get_data(entry.material, RendererRD::MaterialStorage::SHADER_TYPE_3D));
+		if (!mesh_storage->owns_mesh(entry.mesh) || int(entry.surface) >= mesh_storage->mesh_get_surface_count(entry.mesh) || material == nullptr || material->shader_data == nullptr || !material->shader_data->version.is_valid()) {
+			lightmap_warm_queue.remove_at(i);
+			continue;
+		}
+		SceneShaderForwardClustered::ShaderData *shader = material->shader_data;
+		int state = scene_shader.shader.version_groups_state(shader->version, shaders_busy < limit, !ended);
+		if (state == 0) {
+			shaders_busy++;
+			i++;
+			continue;
+		}
+		ended = ended || state == 2;
+		if (surfaces_started >= 8 || int(lightmap_warm_in_flight.size()) >= limit) {
+			i++;
+			continue;
+		}
+		if (!shader->is_valid()) {
+			lightmap_warm_queue.remove_at(i);
+			continue;
+		}
+		void *mesh_surface = mesh_storage->mesh_get_surface(entry.mesh, entry.surface);
+		void *mesh_surface_shadow = mesh_surface;
+		SceneShaderForwardClustered::ShaderData *shader_shadow = shader;
+		RID shadow_material = entry.material;
+		if (shader->uses_shared_shadow_material()) {
+			SceneShaderForwardClustered::MaterialData *material_shadow = static_cast<SceneShaderForwardClustered::MaterialData *>(material_storage->material_get_data(scene_shader.default_material, RendererRD::MaterialStorage::SHADER_TYPE_3D));
+			if (material_shadow != nullptr) {
+				shader_shadow = material_shadow->shader_data;
+				shadow_material = scene_shader.default_material;
+				RID shadow_mesh = mesh_storage->mesh_get_shadow_mesh(entry.mesh);
+				if (shadow_mesh.is_valid()) {
+					mesh_surface_shadow = mesh_storage->mesh_get_surface(shadow_mesh, entry.surface);
+				}
+			}
+		}
+		SurfacePipelineData surface;
+		surface.mesh_surface = mesh_surface;
+		surface.mesh_surface_shadow = mesh_surface_shadow;
+		surface.shader = shader;
+		surface.shader_shadow = shader_shadow;
+		surface.instanced = mesh_storage->mesh_needs_instance(entry.mesh, true);
+		surface.uses_opaque = !shader->uses_alpha_pass();
+		surface.uses_transparent = shader->uses_alpha_pass();
+		surface.uses_depth = surface.uses_opaque || (surface.uses_transparent && shader->uses_depth_in_alpha_pass());
+		surface.can_use_lightmap = true;
+		Vector<ShaderPipelinePair> pairs;
+		_mesh_compile_pipelines_for_surface(surface, global, RSE::PIPELINE_SOURCE_MESH, &pairs);
+		for (const ShaderPipelinePair &pair : pairs) {
+			uint32_t hash = pair.second.hash();
+			if (pair.first->pipeline_hash_map.is_pipeline_compiling(hash)) {
+				lightmap_warm_in_flight.push_back({ pair.first, pair.first == shader ? entry.material : shadow_material, hash });
+			}
+		}
+		lightmap_warm_queue.remove_at(i);
+		surfaces_started++;
+	}
+	if (lightmap_warm_queue.is_empty() && lightmap_warm_in_flight.is_empty()) {
+		lightmap_warm_seen.clear();
+	}
+	lightmap_warm_pending.set(int(lightmap_warm_queue.size() + lightmap_warm_in_flight.size()));
+}
+
+uint32_t RenderForwardClustered::get_pipeline_compilations(RSE::PipelineSource p_source) {
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ hunk: requirement changes spread over frames
+@@ near: void RenderForwardClustered::_update_dirty_geometry_pipelines() {
+@@ find
+void RenderForwardClustered::_update_dirty_geometry_pipelines() {
+	if (global_pipeline_data_required.key != global_pipeline_data_compiled.key) {
+		// Go through the entire list of surfaces and compile pipelines for everything again.
+		for (GeometryInstanceSurfaceDataCache &surface_cache : geometry_surface_compilation_all_list) {
+			_mesh_generate_all_pipelines_for_surface_cache(&surface_cache, global_pipeline_data_required);
+
+			if (surface_cache.compilation_dirty_element.in_list()) {
+				// Remove any elements from the dirty list as they don't need to be processed again.
+				geometry_surface_compilation_dirty_list.remove(&surface_cache.compilation_dirty_element);
+			}
+		}
+
+		global_pipeline_data_compiled.key = global_pipeline_data_required.key;
+	} else {
+		// Compile pipelines only for the dirty list.
+		if (!geometry_surface_compilation_dirty_list.first()) {
+			return;
+		}
+
+		while (geometry_surface_compilation_dirty_list.first() != nullptr) {
+			GeometryInstanceSurfaceDataCache *surface_cache = geometry_surface_compilation_dirty_list.first()->self();
+			_mesh_generate_all_pipelines_for_surface_cache(surface_cache, global_pipeline_data_compiled);
+			surface_cache->compilation_dirty_element.remove_from_list();
+		}
+	}
+}
+@@ replace
+void RenderForwardClustered::_update_dirty_geometry_pipelines() {
+	if (global_pipeline_data_required.key != global_pipeline_data_compiled.key) {
+		// every surface goes back on the dirty list for the new requirements, a big world's first lightmapped frame walked all of them at once - xlinka
+		for (GeometryInstanceSurfaceDataCache &surface_cache : geometry_surface_compilation_all_list) {
+			if (!surface_cache.compilation_dirty_element.in_list()) {
+				geometry_surface_compilation_dirty_list.add(&surface_cache.compilation_dirty_element);
+			}
+		}
+
+		global_pipeline_data_compiled.key = global_pipeline_data_required.key;
+	}
+
+	// three milliseconds of it a frame however many passes the frame makes, a surface drawn first asks for its own pipeline like before - xlinka
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	if (frame != dirty_pipelines_frame) {
+		dirty_pipelines_frame = frame;
+		dirty_pipelines_until = OS::get_singleton()->get_ticks_usec() + 3000;
+	}
+	GeometryInstanceSurfaceDataCache *first_deferred = nullptr;
+	while (geometry_surface_compilation_dirty_list.first() != nullptr && OS::get_singleton()->get_ticks_usec() < dirty_pipelines_until) {
+		GeometryInstanceSurfaceDataCache *surface_cache = geometry_surface_compilation_dirty_list.first()->self();
+		if (surface_cache == first_deferred) {
+			break;
+		}
+		// a base group still compiling sends the surface to the back, asking for its variants here waited for that compile within this frame - xlinka
+		bool base_busy = false;
+		GlobalPipelineData global = _pipelines_without_waiting(global_pipeline_data_compiled, surface_cache->shader, surface_cache->shader_shadow, base_busy);
+		if (base_busy) {
+			surface_cache->compilation_dirty_element.remove_from_list();
+			geometry_surface_compilation_dirty_list.add_last(&surface_cache->compilation_dirty_element);
+			if (first_deferred == nullptr) {
+				first_deferred = surface_cache;
+			}
+			continue;
+		}
+		_mesh_generate_all_pipelines_for_surface_cache(surface_cache, global);
+		surface_cache->compilation_dirty_element.remove_from_list();
+	}
+}
+@@ end
+
+@@ hunk: mesh pipelines wait for no advanced group
+@@ near: void RenderForwardClustered::mesh_generate_pipelines(RID p_mesh, bool p_background_compilation) {
+@@ find
+		_mesh_compile_pipelines_for_surface(surface, global_pipeline_data_required, RSE::PIPELINE_SOURCE_MESH, &pipeline_pairs);
+@@ replace
+		// the plain pipelines always, the advanced ones once their group is built, the lightmap warm asks for those - xlinka
+		bool base_busy = false;
+		_mesh_compile_pipelines_for_surface(surface, _pipelines_without_waiting(global_pipeline_data_required, shader, shader_shadow, base_busy), RSE::PIPELINE_SOURCE_MESH, &pipeline_pairs);
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ hunk: lightmapped readiness once per shader
+@@ near: void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element) {
+@@ find
+	SceneShaderForwardClustered::ShaderData *prev_shader = nullptr;
+@@ replace
+	SceneShaderForwardClustered::ShaderData *prev_shader = nullptr;
+	// whether the last shader's lightmapped variants are built, asked once per shader since the list is sorted by shader - xlinka
+	SceneShaderForwardClustered::ShaderData *lit_checked_shader = nullptr;
+	bool lit_checked_ready = false;
+	// a lightmapped key found missing in this list, the next draws with it go straight to the plain variant - xlinka
+	SceneShaderForwardClustered::ShaderData *lit_missing_shader = nullptr;
+	uint32_t lit_missing_hash = 0;
+	uint32_t lit_first_hash = 0;
+@@ end
+
+@@ hunk: lightmapped draws never wait for their variant
+@@ near: pipeline_specialization.material_feedback = p_params->use_material_feedback && surf->material->material_feedback_rid.is_valid();
+@@ find
+		pipeline_key.color_pass_flags = 0;
+
+		switch (p_pass_mode) {
+			case PASS_MODE_COLOR: {
+				if (element_info.uses_lightmap) {
+					pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_LIGHTMAP;
+				} else {
+					pipeline_specialization.use_forward_gi = element_info.uses_forward_gi;
+				}
+@@ replace
+		pipeline_key.color_pass_flags = 0;
+		bool capture_lit = false;
+
+		switch (p_pass_mode) {
+			case PASS_MODE_COLOR: {
+				// a lightmapped or probe lit surface draws with the plain variant till its lightmapped one is built, its first lit frame waited for that compile on this thread - xlinka
+				capture_lit = element_info.uses_lightmap;
+				if (capture_lit && shader != lit_checked_shader) {
+					lit_checked_shader = shader;
+					// once built it stays built till the shader's code changes, so a lit frame takes no lock per shader - xlinka
+					const int lit_group = (p_color_pass_flags & COLOR_PASS_FLAG_MULTIVIEW) != 0 ? SceneShaderForwardClustered::SHADER_GROUP_ADVANCED_MULTIVIEW : SceneShaderForwardClustered::SHADER_GROUP_ADVANCED;
+					bool &lit_built = shader->lightmapped_built[lit_group == SceneShaderForwardClustered::SHADER_GROUP_ADVANCED ? 0 : 1];
+					lit_checked_ready = lit_built || scene_shader.shader.version_group_ready_or_start(shader->version, lit_group);
+					lit_built = lit_checked_ready && scene_shader.shader.is_group_enabled(lit_group);
+				}
+				if (capture_lit && lit_checked_ready) {
+					pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_LIGHTMAP;
+				} else {
+					capture_lit = false;
+					pipeline_specialization.use_forward_gi = element_info.uses_forward_gi;
+				}
+@@ end
+
+@@ hunk: lightmapped pipelines never waited for
+@@ near: RSE::PipelineSource pipeline_source = pipeline_key.ubershader ? RSE::PIPELINE_SOURCE_DRAW : RSE::PIPELINE_SOURCE_SPECIALIZATION;
+@@ find
+				pipeline_rd = shader->pipeline_hash_map.get_pipeline(pipeline_key, pipeline_hash, pipeline_key.ubershader, pipeline_source);
+
+				if (pipeline_rd.is_valid()) {
+					pipeline_valid = true;
+					prev_shader = shader;
+					prev_pipeline_hash = pipeline_hash;
+					break;
+				} else {
+					pipeline_key.ubershader++;
+				}
+@@ replace
+				// a lightmapped pipeline is asked for without waiting, till it is built the surface draws with the plain variant - xlinka
+				const bool known_missing = capture_lit && pipeline_key.ubershader == 0 && shader == lit_missing_shader && pipeline_hash == lit_missing_hash;
+				pipeline_rd = known_missing ? RID() : shader->pipeline_hash_map.get_pipeline(pipeline_key, pipeline_hash, pipeline_key.ubershader && !capture_lit, pipeline_source);
+
+				if (pipeline_rd.is_valid()) {
+					pipeline_valid = true;
+					prev_shader = shader;
+					prev_pipeline_hash = pipeline_hash;
+					break;
+				} else if (capture_lit && (pipeline_key.ubershader || known_missing)) {
+					if (!known_missing) {
+						lit_missing_shader = shader;
+						lit_missing_hash = lit_first_hash;
+					}
+					capture_lit = false;
+					pipeline_key.color_pass_flags &= ~SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_LIGHTMAP;
+					pipeline_specialization.use_forward_gi = element_info.uses_forward_gi;
+					pipeline_key.ubershader = 0;
+				} else {
+					if (capture_lit && pipeline_key.ubershader == 0) {
+						lit_first_hash = pipeline_hash;
+					}
+					pipeline_key.ubershader++;
+				}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered_inc.glsl
+@@ hunk: plain drawn lightmapped surfaces take static lights
+@@ near: #define INSTANCE_FLAGS_USE_LIGHTMAP_CAPTURE (1 << 7)
+@@ find
+#define INSTANCE_FLAGS_USE_LIGHTMAP (1 << 8)
+@@ replace
+// only the lightmapped variant reads the lightmap flag, a bound surface drawn plain while that variant compiles takes static lights in real time like an unbound one - xlinka
+#ifdef USE_LIGHTMAP
+#define INSTANCE_FLAGS_USE_LIGHTMAP (1 << 8)
+#else
+#define INSTANCE_FLAGS_USE_LIGHTMAP 0
+#endif
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h
+@@ hunk: lightmapped variants known built
+@@ near: PipelineHashMapRD<PipelineKey, ShaderData, void (ShaderData::*)(PipelineKey)> pipeline_hash_map;
+@@ find
+		PipelineHashMapRD<PipelineKey, ShaderData, void (ShaderData::*)(PipelineKey)> pipeline_hash_map;
+@@ replace
+		PipelineHashMapRD<PipelineKey, ShaderData, void (ShaderData::*)(PipelineKey)> pipeline_hash_map;
+		// its lightmapped group (flat, multiview) was found built, cleared when the code is set - xlinka
+		bool lightmapped_built[2] = { false, false };
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
+@@ hunk: new code is not known built
+@@ near: texture_uniforms = gen_code.texture_uniforms;
+@@ find
+	pipeline_hash_map.clear_pipelines();
+@@ replace
+	pipeline_hash_map.clear_pipelines();
+	lightmapped_built[0] = false;
+	lightmapped_built[1] = false;
+@@ end

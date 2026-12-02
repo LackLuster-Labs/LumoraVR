@@ -1,0 +1,271 @@
+about: sort world canvases at their shared position, keeping material and surface order inside each canvas instead of ahead of world transparency
+
+@@ file: servers/rendering/rendering_server.h
+@@ hunk: sort group api
+@@ near: virtual void instance_set_pivot_data(RID p_instance, float p_sorting_offset, bool p_use_aabb_center) = 0;
+@@ find
+	virtual void instance_set_pivot_data(RID p_instance, float p_sorting_offset, bool p_use_aabb_center) = 0;
+@@ replace
+	virtual void instance_set_pivot_data(RID p_instance, float p_sorting_offset, bool p_use_aabb_center) = 0;
+	virtual void instance_set_transparency_sort_group(RID p_instance, int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) = 0;
+@@ end
+
+@@ file: servers/rendering/rendering_server.cpp
+@@ hunk: sort group binding
+@@ near: ClassDB::bind_method(D_METHOD("instance_set_pivot_data", "instance", "sorting_offset", "use_aabb_center"), &RenderingServer::instance_set_pivot_data);
+@@ find
+	ClassDB::bind_method(D_METHOD("instance_set_pivot_data", "instance", "sorting_offset", "use_aabb_center"), &RenderingServer::instance_set_pivot_data);
+@@ replace
+	ClassDB::bind_method(D_METHOD("instance_set_pivot_data", "instance", "sorting_offset", "use_aabb_center"), &RenderingServer::instance_set_pivot_data);
+	ClassDB::bind_method(D_METHOD("instance_set_transparency_sort_group", "instance", "group_id", "world_origin", "local_order"), &RenderingServer::instance_set_transparency_sort_group);
+@@ end
+
+@@ file: servers/rendering/rendering_server_default.h
+@@ hunk: sort group queue
+@@ near: FUNC3(instance_set_pivot_data, RID, float, bool)
+@@ find
+	FUNC3(instance_set_pivot_data, RID, float, bool)
+@@ replace
+	FUNC3(instance_set_pivot_data, RID, float, bool)
+	FUNC4(instance_set_transparency_sort_group, RID, int64_t, const Vector3 &, int64_t)
+@@ end
+
+@@ file: servers/rendering/rendering_method.h
+@@ hunk: sort group method
+@@ near: virtual void instance_set_pivot_data(RID p_instance, float p_sorting_offset, bool p_use_aabb_center) = 0;
+@@ find
+	virtual void instance_set_pivot_data(RID p_instance, float p_sorting_offset, bool p_use_aabb_center) = 0;
+@@ replace
+	virtual void instance_set_pivot_data(RID p_instance, float p_sorting_offset, bool p_use_aabb_center) = 0;
+	virtual void instance_set_transparency_sort_group(RID p_instance, int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) = 0;
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.h
+@@ hunk: retained sort group
+@@ near: float sorting_offset = 0.0;
+@@ find
+		float sorting_offset = 0.0;
+		bool use_aabb_center = true;
+@@ replace
+		float sorting_offset = 0.0;
+		bool use_aabb_center = true;
+		int64_t transparency_sort_group = 0;
+		Vector3 transparency_sort_origin;
+		int64_t transparency_sort_order = 0;
+@@ end
+
+@@ hunk: sort group declaration
+@@ near: virtual void instance_set_pivot_data(RID p_instance, float p_sorting_offset, bool p_use_aabb_center);
+@@ find
+	virtual void instance_set_pivot_data(RID p_instance, float p_sorting_offset, bool p_use_aabb_center);
+@@ replace
+	virtual void instance_set_pivot_data(RID p_instance, float p_sorting_offset, bool p_use_aabb_center);
+	virtual void instance_set_transparency_sort_group(RID p_instance, int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order);
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.cpp
+@@ hunk: restore group on base replacement
+@@ near: geom->geometry_instance->set_pivot_data(instance->sorting_offset, instance->use_aabb_center);
+@@ find
+				geom->geometry_instance->set_pivot_data(instance->sorting_offset, instance->use_aabb_center);
+@@ replace
+				geom->geometry_instance->set_pivot_data(instance->sorting_offset, instance->use_aabb_center);
+				geom->geometry_instance->set_transparency_sort_group(instance->transparency_sort_group, instance->transparency_sort_origin, instance->transparency_sort_order);
+@@ end
+
+@@ hunk: sort group setter
+@@ near: void RendererSceneCull::instance_geometry_set_transparency(RID p_instance, float p_transparency) {
+@@ find
+void RendererSceneCull::instance_geometry_set_transparency(RID p_instance, float p_transparency) {
+@@ replace
+void RendererSceneCull::instance_set_transparency_sort_group(RID p_instance, int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) {
+	Instance *instance = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(instance);
+	ERR_FAIL_COND(p_group_id < 0 || !p_world_origin.is_finite());
+
+	instance->transparency_sort_group = p_group_id;
+	instance->transparency_sort_origin = p_group_id != 0 ? p_world_origin : Vector3();
+	instance->transparency_sort_order = p_group_id != 0 ? p_local_order : 0;
+	if ((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK && instance->base_data) {
+		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
+		ERR_FAIL_NULL(geom->geometry_instance);
+		geom->geometry_instance->set_transparency_sort_group(instance->transparency_sort_group, instance->transparency_sort_origin, instance->transparency_sort_order);
+	}
+}
+
+void RendererSceneCull::instance_geometry_set_transparency(RID p_instance, float p_transparency) {
+@@ end
+
+@@ file: servers/rendering/renderer_geometry_instance.h
+@@ hunk: geometry sort group api
+@@ near: virtual void set_pivot_data(float p_sorting_offset, bool p_use_aabb_center) = 0;
+@@ find
+	virtual void set_pivot_data(float p_sorting_offset, bool p_use_aabb_center) = 0;
+@@ replace
+	virtual void set_pivot_data(float p_sorting_offset, bool p_use_aabb_center) = 0;
+	virtual void set_transparency_sort_group(int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) = 0;
+@@ end
+
+@@ hunk: shared alpha sort key
+@@ near: // Base implementation of RenderGeometryInstance shared by internal renderers.
+@@ find
+// Base implementation of RenderGeometryInstance shared by internal renderers.
+@@ replace
+// compare the whole key every time; switching between group order and each surface's depth can form a cycle - xlinka
+struct GeometryTransparencySortKey {
+	uint32_t priority;
+	float depth;
+	int64_t group;
+	uint32_t material_priority;
+	int64_t local_order;
+	uint32_t surface;
+
+	_FORCE_INLINE_ bool operator<(const GeometryTransparencySortKey &p_other) const {
+		if (priority != p_other.priority) {
+			return priority < p_other.priority;
+		}
+		const float left_depth = Math::is_nan(depth) ? 0.0f : depth;
+		const float right_depth = Math::is_nan(p_other.depth) ? 0.0f : p_other.depth;
+		if (left_depth != right_depth) {
+			return left_depth > right_depth;
+		}
+		if (group != p_other.group) {
+			return group < p_other.group;
+		}
+		if (material_priority != p_other.material_priority) {
+			return material_priority < p_other.material_priority;
+		}
+		if (local_order != p_other.local_order) {
+			return local_order < p_other.local_order;
+		}
+		return surface < p_other.surface;
+	}
+};
+
+// Base implementation of RenderGeometryInstance shared by internal renderers.
+@@ end
+
+@@ hunk: geometry group state
+@@ near: float sorting_offset = 0.0;
+@@ find
+	float sorting_offset = 0.0;
+	bool use_aabb_center = true;
+@@ replace
+	float sorting_offset = 0.0;
+	bool use_aabb_center = true;
+	int64_t transparency_sort_group = 0;
+	Vector3 transparency_sort_origin;
+	int64_t transparency_sort_order = 0;
+	float transparency_sort_depth = 0.0f;
+
+	_FORCE_INLINE_ GeometryTransparencySortKey transparency_sort_key(uint32_t p_priority, uint32_t p_surface) const {
+		const bool grouped = transparency_sort_group != 0;
+		// native material priorities store -128..127 as 0..255, so ordinary priority zero is 128 - xlinka
+		return { grouped ? 128u : p_priority, grouped ? transparency_sort_depth : depth,
+			transparency_sort_group, p_priority, grouped ? transparency_sort_order : 0, p_surface };
+	}
+@@ end
+
+@@ hunk: geometry group setter declaration
+@@ near: virtual void set_pivot_data(float p_sorting_offset, bool p_use_aabb_center) override;
+@@ find
+	virtual void set_pivot_data(float p_sorting_offset, bool p_use_aabb_center) override;
+@@ replace
+	virtual void set_pivot_data(float p_sorting_offset, bool p_use_aabb_center) override;
+	virtual void set_transparency_sort_group(int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) override;
+@@ end
+
+@@ file: servers/rendering/renderer_geometry_instance.cpp
+@@ hunk: geometry group setter
+@@ near: void RenderGeometryInstanceBase::set_lod_bias(float p_lod_bias) {
+@@ find
+void RenderGeometryInstanceBase::set_lod_bias(float p_lod_bias) {
+@@ replace
+void RenderGeometryInstanceBase::set_transparency_sort_group(int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) {
+	transparency_sort_group = p_group_id;
+	transparency_sort_origin = p_world_origin;
+	transparency_sort_order = p_local_order;
+}
+
+void RenderGeometryInstanceBase::set_lod_bias(float p_lod_bias) {
+@@ end
+
+@@ file: servers/rendering/dummy/rasterizer_scene_dummy.h
+@@ hunk: dummy group setter
+@@ near: virtual void set_pivot_data(float p_sorting_offset, bool p_use_aabb_center) override {}
+@@ find
+		virtual void set_pivot_data(float p_sorting_offset, bool p_use_aabb_center) override {}
+@@ replace
+		virtual void set_pivot_data(float p_sorting_offset, bool p_use_aabb_center) override {}
+		virtual void set_transparency_sort_group(int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) override {}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
+@@ hunk: forward plus alpha order
+@@ in: struct SortByReverseDepthAndPriority {
+@@ find
+				return (A->sort.priority == B->sort.priority) ? (A->owner->depth > B->owner->depth) : (A->sort.priority < B->sort.priority);
+@@ replace
+				return A->owner->transparency_sort_key(A->sort.priority, A->surface_index) < B->owner->transparency_sort_key(B->sort.priority, B->surface_index);
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
+@@ hunk: mobile alpha order
+@@ in: struct SortByReverseDepthAndPriority {
+@@ find
+				return (A->sort.priority == B->sort.priority) ? (A->owner->depth > B->owner->depth) : (A->sort.priority < B->sort.priority);
+@@ replace
+				return A->owner->transparency_sort_key(A->sort.priority, A->surface_index) < B->owner->transparency_sort_key(B->sort.priority, B->surface_index);
+@@ end
+
+@@ file: drivers/gles3/rasterizer_scene_gles3.h
+@@ hunk: compatibility alpha order
+@@ in: struct SortByReverseDepthAndPriority {
+@@ find
+				return (A->sort.priority == B->sort.priority) ? (A->owner->depth > B->owner->depth) : (A->sort.priority < B->sort.priority);
+@@ replace
+				return A->owner->transparency_sort_key(A->sort.priority, A->surface_index) < B->owner->transparency_sort_key(B->sort.priority, B->surface_index);
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ hunk: forward plus group depth
+@@ near: uint32_t depth_layer = CLAMP(int(inst->depth * 16 / z_max), 0, 15);
+@@ find
+		uint32_t depth_layer = CLAMP(int(inst->depth * 16 / z_max), 0, 15);
+@@ replace
+		// group depth is only for alpha sorting; real geometry depth still drives shadows and opaque sorting - xlinka
+		if (inst->transparency_sort_group != 0) {
+			inst->transparency_sort_depth = p_render_data->scene_data->cam_orthogonal
+					? near_plane.distance_to(inst->transparency_sort_origin)
+					: p_render_data->scene_data->cam_transform.origin.distance_to(inst->transparency_sort_origin);
+		}
+		uint32_t depth_layer = CLAMP(int(inst->depth * 16 / z_max), 0, 15);
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+@@ hunk: mobile group depth
+@@ near: uint32_t depth_layer = CLAMP(int(inst->depth * 16 / z_max), 0, 15);
+@@ find
+		uint32_t depth_layer = CLAMP(int(inst->depth * 16 / z_max), 0, 15);
+@@ replace
+		if (inst->transparency_sort_group != 0) {
+			inst->transparency_sort_depth = p_render_data->scene_data->cam_orthogonal
+					? near_plane.distance_to(inst->transparency_sort_origin)
+					: p_render_data->scene_data->cam_transform.origin.distance_to(inst->transparency_sort_origin);
+		}
+		uint32_t depth_layer = CLAMP(int(inst->depth * 16 / z_max), 0, 15);
+@@ end
+
+@@ file: drivers/gles3/rasterizer_scene_gles3.cpp
+@@ hunk: compatibility group depth
+@@ near: uint32_t depth_layer = CLAMP(int(inst->depth * 16 / z_max), 0, 15);
+@@ find
+		uint32_t depth_layer = CLAMP(int(inst->depth * 16 / z_max), 0, 15);
+@@ replace
+		if (inst->transparency_sort_group != 0) {
+			inst->transparency_sort_depth = p_render_data->cam_orthogonal
+					? near_plane.distance_to(inst->transparency_sort_origin)
+					: p_render_data->cam_transform.origin.distance_to(inst->transparency_sort_origin);
+		}
+		uint32_t depth_layer = CLAMP(int(inst->depth * 16 / z_max), 0, 15);
+@@ end
