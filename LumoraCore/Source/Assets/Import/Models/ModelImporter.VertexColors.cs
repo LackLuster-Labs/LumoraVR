@@ -55,16 +55,16 @@ public static partial class ModelImporter
             Logger.Log($"ModelImporter: '{System.IO.Path.GetFileName(filePath)}' has no vertex colours; its materials stay as they are");
     }
 
-    private static MaterialProvider? WithVertexColors(PBS_Metallic pbs, ModelMaterialType type)
+    private static MaterialProvider? WithVertexColors(LitMaterial pbs, ModelMaterialType type)
     {
         switch (type)
         {
             case ModelMaterialType.Lit when pbs.Culling.Value == Culling.Back:
-                return Replace(pbs, pbs.Slot.AttachComponent<PBS_VertexColor>());
+                return Replace(pbs, pbs.Slot.AttachComponent<LitVertexColorMaterial>());
             case ModelMaterialType.Lit:
             case ModelMaterialType.DualSided:
             {
-                var twoSided = pbs.Slot.AttachComponent<PBS_TwoSided>();
+                var twoSided = pbs.Slot.AttachComponent<LitTwoSidedMaterial>();
                 Replace(pbs, twoSided);
                 twoSided.VertexColors.Value = VertexColorTarget.Albedo;
                 twoSided.Culling.Value = Culling.None;
@@ -73,9 +73,9 @@ public static partial class ModelImporter
             case ModelMaterialType.Specular:
             {
                 var specular = ConvertMaterial(pbs, type);
-                var twoSided = specular.Slot.AttachComponent<PBS_TwoSided>();
+                var twoSided = specular.Slot.AttachComponent<LitTwoSidedMaterial>();
                 Replace(specular, twoSided);
-                twoSided.Workflow.Value = PBSWorkflow.Specular;
+                twoSided.Workflow.Value = LitWorkflow.Specular;
                 twoSided.VertexColors.Value = VertexColorTarget.Albedo;
                 return twoSided;
             }
@@ -83,8 +83,8 @@ public static partial class ModelImporter
             case ModelMaterialType.ToonOutline:
             {
                 var toon = ConvertMaterial(pbs, type);
-                if (toon is XiexeToonMaterial xiexe)
-                    xiexe.UseVertexColors.Value = true;
+                if (toon is ToonExtendedMaterial xiexe)
+                    xiexe.UseVertexColor.Value = true;
                 return toon;
             }
             default:

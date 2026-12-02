@@ -28,7 +28,7 @@ public static class TextureSourceResizer
         cancel.ThrowIfCancellationRequested();
         var engine = Engine.Current ?? throw new InvalidOperationException("The engine is not running.");
         var db = engine.LocalDB ?? throw new InvalidOperationException("There is no local asset store.");
-        // Cloud originals may not be cached even when a smaller display variant is already loaded.
+        // the cloud original might not be cached even when a smaller display variant is already loaded
         var encoded = await ReadOriginalAsync(engine, db, source).WaitAsync(TimeSpan.FromMinutes(10), cancel).ConfigureAwait(false);
         if (encoded == null || encoded.Length == 0)
             throw new IOException("The original texture could not be read.");
@@ -161,7 +161,7 @@ public static class TextureSourceResizer
             if (root.IsDestroyed) return;
             foreach (var image in root.GetComponentsInChildren<ImageProvider>())
                 if (image.URL.Value is { } source && (include == null || include(image)))
-                    images.Add((image, image.URL, source, image.IsNormalMap.Value, false));
+                    images.Add((image, image.URL, source, image.TreatAsNormalMap.Value, false));
             foreach (var cube in root.GetComponentsInChildren<StaticCubemap>())
                 if (cube.URL.Value is { } source)
                     images.Add((cube, cube.URL, source, false, true));

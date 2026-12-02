@@ -5,29 +5,29 @@ namespace Lumora.Core.Assets;
 
 public enum MaterialType
 {
-    PBS_Metallic,
+    Lit,
 
     Unlit,
 
-    OverlayUnlit,
+    UnlitOverlay,
 
-    UI_Unlit,
+    UIUnlit,
 
-    UI_DualColor,
+    UIDualColor,
 
     // UI mask writer, writes the stencil ref where its usually invisible geometry rasterizes
     // so stencil-tested content clips to the masks exact shape. godot 4.5+ stencil_mode shader
-    UI_StencilWrite,
+    UIStencilWrite,
 
-    // like UI_Unlit but only draws where stencil == mask ref, written first by UI_StencilWrite
+    // like UIUnlit but only draws where stencil == mask ref, written first by UIStencilWrite
     // drawn after the writer through render priority
-    UI_StencilTest,
+    UIStencilTest,
 
-    UI_Text,
+    UIText,
 
-    // like UI_Text but only draws where stencil == mask ref, so text in a circle/rounded mask clips to the shape, not
+    // like UIText but only draws where stencil == mask ref, so text in a circle/rounded mask clips to the shape, not
     // the AABB
-    UI_TextStencil,
+    UITextStencil,
 
     // depth tested so world text hides behind geometry
     Text,
@@ -40,9 +40,9 @@ public enum MaterialType
 
     LocalHomeRising,
 
-    Blur,
+    ScreenBlur,
 
-    UI_ColorGradient,
+    UIColorGradient,
 
     // append only below this, serialized by ordinal so reordering or inserting repoints every saved fucking material
     // at another shader -xlinka
@@ -55,17 +55,17 @@ public enum MaterialType
     // outline is an inverted hull on the material's next pass
     FlatToon,
 
-    PBS_Triplanar,
+    LitTriplanar,
 
-    PBS_DualSided,
+    LitFrontBack,
 
-    PBS_VertexColor,
+    LitVertexColor,
 
-    FresnelLerp,
+    FresnelBlend,
 
-    // fresnel outline in the same late additive band as OverlayUnlit
+    // fresnel outline in the same late additive band as UnlitOverlay
     // picks its colour set from a depth buffer occlusion test, not the depth test
-    OverlayFresnel,
+    FresnelOverlay,
 
     // ramp toon. culling is a compile-time render_mode, cheers, so the hook swaps between 3 shader variants
     // outline hull rides on the materials next pass
@@ -76,20 +76,20 @@ public enum MaterialType
 
     // toon model from Xiexe's Unity Shaders (MIT, (c) 2019 Xiexe). separate from Toon on purpose: that one is our
     // simpler model and content depends on it
-    XiexeToon,
+    ToonExtended,
 
-    // specular-workflow PBS. metallic cant stand in, a specular map is a reflectance COLOUR not metalness and reading
+    // specular-workflow lit. metallic cant stand in, a specular map is a reflectance COLOUR not metalness and reading
     // one as the other inverts the surface
     // Ported from Unity's built-in Standard (Specular setup), MIT, (c) 2016 Unity Technologies.
-    PBS_Specular,
+    LitSpecular,
 
-    // albedo and emission each picked from FOUR colours by the masks RGBA, normalised by the channel total
-    // metallic map packs metalness in red and smoothness in ALPHA unlike every other PBS here, why not
-    PBS_ColorMask,
+    // base and glow each picked from FOUR colours by the masks RGBA, normalised by the channel total
+    // metallic map packs metalness in red and smoothness in ALPHA unlike every other lit kind here, why not
+    LitTintMask,
 
     // colour matrix over whats BEHIND the surface, tinted visors, night vision lenses
     // unlit and screen-reading so it goes late in the transparent band
-    ChannelMatrix,
+    ColorMatrix,
 
     // appended never inserted, these values are fucking positional -xlinka
     Fresnel,
@@ -98,13 +98,13 @@ public enum MaterialType
     // plane
     // so a fragment samples it at its own screen position not by UV. unlit cos the reflected world is already lit
     // -xlinka
-    Reflection,
+    Mirror,
 
     // native Poiyomi port. append only, material kinds are serialized by ordinal
     Poiyomi,
 
     // panorama or cubemap projected around the viewer or onto the surface, 360 photos, skies on a sphere
-    Projection360,
+    Panorama,
 
     // screen-reading filters over whats behind the surface. Refract bends it by a normal map, HSV shifts it
     // LUT grades it through a lookup texture, Threshold cuts it to two colours
@@ -114,27 +114,27 @@ public enum MaterialType
     Threshold,
 
     // box fog, thickest where the view ray crosses the most of it
-    FogBoxVolume,
+    BoxFog,
 
-    // PBS plus an effect. Slice cuts past slicing planes, Stencil masks, Displace moves by maps
-    // DistanceLerp blends two looks by distance to a point
-    PBS_Slice,
-    PBS_Stencil,
-    PBS_Displace,
-    PBS_DistanceLerp,
+    // lit plus an effect. Slice cuts past slicing planes, Stencil masks, Displace moves by maps
+    // Proximity blends two looks by distance to a point
+    LitSlice,
+    LitStencil,
+    LitDisplace,
+    LitProximity,
 
     // shell fur
-    Fur,
+    ShellFur,
 
     // on a Skybox it's the world background, on a mesh the same sky seen through it
-    GradientSky,
+    SkyGradient,
 
     AvatarArrival,
 
     NamedShader,
 
-    // specular dual sided, PBS_DualSided above is the metallic one
-    PBS_DualSidedSpecular,
+    // front and back looks, specular workflow, LitFrontBack above is the metallic one
+    LitFrontBackSpecular,
 }
 
 public enum AlphaMode

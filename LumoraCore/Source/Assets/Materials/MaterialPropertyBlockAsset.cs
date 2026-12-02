@@ -80,7 +80,7 @@ public class MaterialPropertyBlockAsset : DynamicImplementableAsset<IMaterialPro
             return null!;
         }
 
-        return Hook?.ApplyToMaterial(material.GodotMaterial, material.MaterialType) ?? material.GodotMaterial;
+        return Hook?.ApplyToMaterial(material.GodotMaterial, material.MaterialType, material.Version) ?? material.GodotMaterial;
     }
 
     public void AddRequest()

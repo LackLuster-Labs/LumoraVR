@@ -3,7 +3,7 @@
 
 namespace Lumora.Core.Assets;
 
-public readonly record struct PBSSurfaceVariant(
+public readonly record struct LitSurfaceVariant(
     string Body,
     bool Specular,
     BlendMode Blend,
@@ -11,4 +11,4 @@ public readonly record struct PBSSurfaceVariant(
     ZTest ZTest,
     Culling Culling,
     bool DepthOffset,
-    PBSSurfaceFeatures Features);
+    LitSurfaceFeatures Features);

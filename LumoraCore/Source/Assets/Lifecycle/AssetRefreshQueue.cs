@@ -91,7 +91,21 @@ internal sealed class AssetRefreshQueue
         {
             LumoraLogger.Error($"AssetRefreshQueue: a provider refresh threw: {ex}");
         }
-        _spentMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        double ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        _spentMs += ms;
+        if (ms >= SlowRefreshMs)
+            NoteSlow(refresh, ms);
+    }
+
+    // one refresh past the whole budget names its provider, the slow frame line only says the pump - xlinka
+    private const double SlowRefreshMs = 50.0;
+
+    private static void NoteSlow(Action refresh, double ms)
+    {
+        string who = refresh.Target is Component { Slot: { } slot } component
+            ? $"{component.GetType().Name} on '{slot.Name.Value}' under '{slot.Parent?.Name.Value}'"
+            : $"{refresh.Method.DeclaringType?.Name}.{refresh.Method.Name}";
+        LumoraLogger.Log($"AssetRefreshQueue: one refresh took {ms:F0} ms, {who}");
     }
 
     private void Pump()

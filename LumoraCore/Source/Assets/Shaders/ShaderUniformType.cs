@@ -12,5 +12,20 @@ public enum ShaderUniformType
     Int,
     Bool,
     Texture2D,
-    TextureCube
+    TextureCube,
+    // added at the end so saved numbers keep meaning the same type. int and bool vectors sit in the float4 lanes
+    // like Int and Bool do, Mat2 fills all four lanes, Mat3 and Mat4 keep their columns in Elements - xlinka
+    Int2,
+    Int3,
+    Int4,
+    UInt,
+    UInt2,
+    UInt3,
+    UInt4,
+    Bool2,
+    Bool3,
+    Bool4,
+    Mat2,
+    Mat3,
+    Mat4
 }

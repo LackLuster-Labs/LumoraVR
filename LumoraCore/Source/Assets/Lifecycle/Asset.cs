@@ -114,7 +114,7 @@ public abstract class Asset : IAsset
         CheckStatic();
         if (AssetURL != null)
         {
-            throw new Exception("Asset URL is already set!");
+            throw new Exception("This asset has its URL already");
         }
         AssetURL = assetUrl;
     }
@@ -125,7 +125,7 @@ public abstract class Asset : IAsset
     {
         if (AssetType != AssetType.Static)
         {
-            throw new Exception("Asset instance isn't Static");
+            throw new Exception("This asset is not a static one");
         }
     }
 
@@ -133,7 +133,7 @@ public abstract class Asset : IAsset
     {
         if (AssetType != AssetType.Dynamic)
         {
-            throw new Exception("Asset instance isn't dynamic");
+            throw new Exception("This asset is not a dynamic one");
         }
     }
 
@@ -154,7 +154,7 @@ public abstract class Asset : IAsset
         {
             if (LoadState > state)
             {
-                throw new Exception("Cannot revert load state to an earlier stage.");
+                throw new Exception("Load state only moves forward");
             }
             LoadState = state;
             OnLoadStateChanged();
@@ -256,7 +256,7 @@ public abstract class Asset : IAsset
             lockRequestLock.Enter(ref lockTaken);
             if (lockObject != writeLock)
             {
-                throw new InvalidOperationException($"Current writeLock and passed lockObject do not match! writeLock: {writeLock?.GetHashCode()}, lockObject: {lockObject?.GetHashCode()}");
+                throw new InvalidOperationException($"Write lock let go by {lockObject?.GetHashCode()} while {writeLock?.GetHashCode()} holds it");
             }
             writeLock = null!;
         }
@@ -279,7 +279,7 @@ public abstract class Asset : IAsset
             lockRequestLock.Enter(ref lockTaken);
             if (!readLocks.Remove(lockObject))
             {
-                throw new InvalidOperationException($"Given readLock isn't currently locking. lockObject: {lockObject?.GetHashCode()}, readLocks.Count: {readLocks.Count}");
+                throw new InvalidOperationException($"Read lock let go by {lockObject?.GetHashCode()}, which holds none of the {readLocks.Count} taken");
             }
             if (readLocks.Count == 0)
             {

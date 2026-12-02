@@ -112,6 +112,14 @@ public class MaterialAsset : DynamicImplementableAsset<IMaterialAssetHook>
         Version++;
     }
 
+    // what the named setters dont cover. int2/int3/int4, float2x2/float3x3/float4x4, flat float[] and int[] runs,
+    // colorHDR[] and TextureAsset[] for uniform arrays
+    public void SetUniform(string property, object value)
+    {
+        Hook?.SetUniform(property, value);
+        Version++;
+    }
+
     public void SetCustomShader(string shaderPath)
     {
         Hook?.SetCustomShader(shaderPath);

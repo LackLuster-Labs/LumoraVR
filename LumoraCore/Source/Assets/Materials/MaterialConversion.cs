@@ -14,18 +14,12 @@ public static class MaterialConversion
     // colour and texture are here for kinds with no shared Color and MainTexture
     private static readonly string[][] Roles =
     {
-        new[] { "AlbedoColor", "TintColor", "Color", "BaseColor", "MainColor" },
-        new[] { "AlbedoTexture", "Texture", "MainTexture", "BaseTexture" },
-        new[] { "TextureScale", "AlbedoTextureScale", "MainTextureScale" },
-        new[] { "TextureOffset", "AlbedoTextureOffset", "MainTextureOffset" },
-        new[] { "NormalMap", "NormalTexture" },
-        new[] { "NormalScale", "NormalStrength", "NormalIntensity" },
-        new[] { "EmissiveColor", "EmissionColor" },
-        new[] { "EmissiveMap", "EmissionMap", "EmissiveTexture" },
+        new[] { "BaseColor", "Tint", "Color", "MainColor" },
+        new[] { "BaseTexture", "GlyphAtlas", "MainTexture" },
     };
 
     // on every component, no material's look depends on them
-    private static readonly HashSet<string> Skipped = new(StringComparer.Ordinal) { "persistent", "Enabled", "updateOrder" };
+    private static readonly HashSet<string> Skipped = new(StringComparer.Ordinal) { "Persistent", "Enabled", "UpdateOrder" };
 
     private sealed class Member
     {

@@ -44,7 +44,7 @@ public class ModelImportSettings
 
     public float TargetHeight { get; set; } = 1.7f;
 
-    public bool ForceTpose { get; set; } = false;
+    public bool BindInTPose { get; set; } = false;
 
     public bool IsAvatarImport { get; set; } = false;
 
@@ -120,6 +120,7 @@ public class ModelImportResult
     public Slot RootSlot { get; set; } = null!;
     public SkeletonBuilder Skeleton { get; set; } = null!;
     public List<SkinnedMeshRenderer> SkinnedMeshes { get; set; } = new();
+    public readonly List<string> AmbiguousBones = new();
     public string LocalUri { get; set; } = null!;
 
     // source order, empty when the model has none
@@ -274,6 +275,7 @@ public static partial class ModelImporter
             var parts = MeshGrouping.Capture(scene);
             var boneNames = CollectBoneNames(scene);
             var nodeTree = CaptureNode(scene.RootNode);
+            var boneNodes = ResolveBoneNodes(scene, nodeTree, result.AmbiguousBones);
             var extras = settings.AssetsOnly ? null : SceneExtras.Capture(scene, settings, hint);
             float? declaredUnit = FileUnitScale(scene);
             result.FileUnitScale = declaredUnit ?? 1f;
@@ -459,6 +461,7 @@ public static partial class ModelImporter
             progress?.Report(new ImportProgress(ImportStage.Hierarchy, 0.64f));
             Slot modelSlot = null!;
             var nameToSlot = new Dictionary<string, Slot>();
+            var nodeSlots = new Dictionary<NodeData, Slot>();
             var meshNodeSlots = new List<(int[] units, Slot slot)>();
             AssetHome home = null!;
             await OnWorldAsync(world, () =>
@@ -477,7 +480,7 @@ public static partial class ModelImporter
                 }
                 if (baseScale != 1f)
                     modelSlot.LocalScale.Value = new float3(baseScale, baseScale, baseScale);
-                result.NodeRoot = BuildNodeSlots(nodeTree, modelSlot, nameToSlot, meshNodeSlots);
+                result.NodeRoot = BuildNodeSlots(nodeTree, modelSlot, nameToSlot, meshNodeSlots, nodeSlots);
             });
 
             // sourceUri only matters when nothing could be baked, then the source model gets decoded per mesh by index
@@ -498,7 +501,11 @@ public static partial class ModelImporter
             await OnWorldAsync(world, () =>
             {
                 settings.BeforeRig?.Invoke(result);
-                skelBuilder = BuildSkeletonAndRig(boneNames, modelSlot, nameToSlot, settings, result, humanBones);
+                var skeletonSlots = new Dictionary<string, Slot>(nameToSlot);
+                foreach (var (name, node) in boneNodes)
+                    if (nodeSlots.TryGetValue(node, out var slot))
+                        skeletonSlots[name] = slot;
+                skelBuilder = BuildSkeletonAndRig(boneNames, modelSlot, skeletonSlots, settings, result, humanBones);
             });
 
             progress?.Report(new ImportProgress(ImportStage.Meshes, 0.70f, 0, meshNodeSlots.Count));
@@ -897,8 +904,8 @@ public static partial class ModelImporter
                     }
                 }
             }
-            // T-pose before IK captures the rest pose or an A-pose model binds crooked as fuck. ForceTpose defaults off
-            if (settings.ForceTpose)
+            // T-pose before IK captures the rest pose or an A-pose model binds crooked as fuck. BindInTPose defaults off
+            if (settings.BindInTPose)
                 rig.MakeTPose();
 
             // aim the avatar root frame at the bodys front before references bake. equip resets the root to identity
@@ -1118,11 +1125,12 @@ public static partial class ModelImporter
     }
 
     private static Slot? BuildNodeSlots(NodeData? node, Slot parentSlot,
-        Dictionary<string, Slot> nameToSlot, List<(int[], Slot)> meshNodeSlots)
+        Dictionary<string, Slot> nameToSlot, List<(int[], Slot)> meshNodeSlots, Dictionary<NodeData, Slot>? nodeSlots = null)
     {
         if (node == null) return null;
 
         var slot = parentSlot.AddSlot(string.IsNullOrEmpty(node.Name) ? "Node" : node.Name);
+        nodeSlots?.Add(node, slot);
         if (node.HasTransform)
         {
             slot.LocalPosition.Value = node.Position;
@@ -1137,7 +1145,7 @@ public static partial class ModelImporter
         if (node.Children != null)
         {
             for (int i = 0; i < node.Children.Count; i++)
-                BuildNodeSlots(node.Children[i], slot, nameToSlot, meshNodeSlots);
+                BuildNodeSlots(node.Children[i], slot, nameToSlot, meshNodeSlots, nodeSlots);
         }
         return slot;
     }
@@ -1276,51 +1284,51 @@ public static partial class ModelImporter
             if (rm.VertexColored)
                 unlit.UseVertexColor.Value = true;
             if (settings.ImportAlbedoColor && rm.HasAlbedoColor)
-                unlit.TintColor.Value = rm.AlbedoColor;
+                unlit.BaseColor.Value = rm.AlbedoColor;
             if (rm.AlbedoUri != null)
             {
                 var tex = home.Texture(matSlot, rm.AlbedoUri, isNormal: false, noMips);
-                unlit.Texture.Target = tex;
-                var ac = unlit.TintColor.Value;
+                unlit.BaseTexture.Target = tex;
+                var ac = unlit.BaseColor.Value;
                 if (ac.r <= 0.001f && ac.g <= 0.001f && ac.b <= 0.001f)
-                    unlit.TintColor.Value = new colorHDR(1f, 1f, 1f, ac.a <= 0.001f ? 1f : ac.a);
+                    unlit.BaseColor.Value = new colorHDR(1f, 1f, 1f, ac.a <= 0.001f ? 1f : ac.a);
             }
             return unlit;
         }
 
-        var pbs = matSlot.AttachComponent<PBS_Metallic>();
+        var pbs = matSlot.AttachComponent<LitMaterial>();
         pbs.Culling.Value = cull;
 
-        if (settings.ImportAlbedoColor && rm.HasAlbedoColor) pbs.AlbedoColor.Value = rm.AlbedoColor;
-        if (settings.ImportEmissive && rm.HasEmissiveColor) pbs.EmissiveColor.Value = rm.EmissiveColor;
+        if (settings.ImportAlbedoColor && rm.HasAlbedoColor) pbs.BaseColor.Value = rm.AlbedoColor;
+        if (settings.ImportEmissive && rm.HasEmissiveColor) pbs.GlowColor.Value = rm.EmissiveColor;
 
         if (rm.AlbedoUri != null)
         {
-            pbs.AlbedoTexture.Target = home.Texture(matSlot, rm.AlbedoUri, isNormal: false, noMips);
+            pbs.BaseTexture.Target = home.Texture(matSlot, rm.AlbedoUri, isNormal: false, noMips);
             // base-color FACTOR ~0 with a base-color TEXTURE is legal glTF somehow, but the shader does texture *
             // factor = black mesh. force the tint white -xlinka
-            var ac = pbs.AlbedoColor.Value;
+            var ac = pbs.BaseColor.Value;
             if (ac.r <= 0.001f && ac.g <= 0.001f && ac.b <= 0.001f)
-                pbs.AlbedoColor.Value = new colorHDR(1f, 1f, 1f, ac.a <= 0.001f ? 1f : ac.a);
+                pbs.BaseColor.Value = new colorHDR(1f, 1f, 1f, ac.a <= 0.001f ? 1f : ac.a);
         }
 
         if (rm.NormalUri != null)
-            pbs.NormalMap.Target = home.Texture(matSlot, rm.NormalUri, isNormal: true, noMips);
+            pbs.NormalTexture.Target = home.Texture(matSlot, rm.NormalUri, isNormal: true, noMips);
 
         if (settings.ImportEmissive && rm.EmissiveUri != null)
         {
-            pbs.EmissiveMap.Target = home.Texture(matSlot, rm.EmissiveUri, isNormal: false, noMips);
+            pbs.GlowTexture.Target = home.Texture(matSlot, rm.EmissiveUri, isNormal: false, noMips);
             // same bloody trap as albedo, emissive map with a ~0 factor multiplies to nothing, force white -xlinka
-            var ec = pbs.EmissiveColor.Value;
+            var ec = pbs.GlowColor.Value;
             if (ec.r <= 0.001f && ec.g <= 0.001f && ec.b <= 0.001f)
-                pbs.EmissiveColor.Value = new colorHDR(1f, 1f, 1f, 1f);
+                pbs.GlowColor.Value = new colorHDR(1f, 1f, 1f, 1f);
         }
 
         if (rm.MetallicUri != null)
-            pbs.MetallicMap.Target = home.Texture(matSlot, rm.MetallicUri, isNormal: false, noMips);
+            pbs.MetallicTexture.Target = home.Texture(matSlot, rm.MetallicUri, isNormal: false, noMips);
 
         if (rm.OcclusionUri != null)
-            pbs.OcclusionMap.Target = home.Texture(matSlot, rm.OcclusionUri, isNormal: false, noMips);
+            pbs.OcclusionTexture.Target = home.Texture(matSlot, rm.OcclusionUri, isNormal: false, noMips);
 
         if (rm.VertexColored && WithVertexColors(pbs, type) is { } colored)
             return colored;
@@ -1329,23 +1337,23 @@ public static partial class ModelImporter
 
     private const float ImportOutlineMetres = 0.002f;
 
-    private static MaterialProvider ConvertMaterial(PBS_Metallic pbs, ModelMaterialType type)
+    private static MaterialProvider ConvertMaterial(LitMaterial pbs, ModelMaterialType type)
     {
         var slot = pbs.Slot;
         MaterialProvider? target = type switch
         {
-            ModelMaterialType.Specular => slot.AttachComponent<PBS_Specular>(),
-            ModelMaterialType.DualSided => slot.AttachComponent<PBS_MetallicDualSided>(),
-            ModelMaterialType.Triplanar => slot.AttachComponent<PBS_Triplanar>(),
-            ModelMaterialType.Toon or ModelMaterialType.ToonOutline => slot.AttachComponent<XiexeToonMaterial>(),
-            ModelMaterialType.Wireframe => slot.AttachComponent<WireframeMaterial>(),
+            ModelMaterialType.Specular => slot.AttachComponent<LitSpecularMaterial>(),
+            ModelMaterialType.DualSided => slot.AttachComponent<LitFrontBackMaterial>(),
+            ModelMaterialType.Triplanar => slot.AttachComponent<LitTriplanarMaterial>(),
+            ModelMaterialType.Toon or ModelMaterialType.ToonOutline => slot.AttachComponent<ToonExtendedMaterial>(),
+            ModelMaterialType.Wireframe => slot.AttachComponent<UnlitWireframeMaterial>(),
             _ => null,
         };
         if (target == null)
             return pbs;
 
         MaterialConversion.CopyProperties(pbs, target);
-        if (type == ModelMaterialType.ToonOutline && target is XiexeToonMaterial toon)
+        if (type == ModelMaterialType.ToonOutline && target is ToonExtendedMaterial toon)
         {
             toon.OutlineWidth.Value = ImportOutlineMetres;
             toon.OutlineColor.Value = new colorHDR(0f, 0f, 0f, 1f);
@@ -1411,7 +1419,7 @@ public static partial class ModelImporter
         }
 
         // skinned meshes skipped, geometry deforms and a static collider wouldnt track it
-        // solid to lasers, grabs, touches and physics objects, not characters. set CharacterCollider to block walking -xlinka
+        // solid to lasers, grabs, touches and physics objects, not characters. set CharacterSolid to block walking -xlinka
         if (settings.GenerateColliders)
         {
             if (settings.FitColliders && fit != null)
@@ -1421,7 +1429,7 @@ public static partial class ModelImporter
             }
             var collider = meshSlot.AttachComponent<MeshCollider>();
             collider.Mesh.Target = provider;
-            collider.CharacterCollider.Value = settings.SolidToPeople;
+            collider.CharacterSolid.Value = settings.SolidToPeople;
         }
     }
 

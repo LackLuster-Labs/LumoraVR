@@ -341,7 +341,7 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
 
         if (TextureMetadata.DetectHdr(bytes))
         {
-            await LoadHdrSourceAsync(bytes, descriptor, normalMap, baseUri).ConfigureAwait(false);
+            await LoadHdrSourceAsync(bytes, descriptor, normalMap, baseUri, sourceMeta).ConfigureAwait(false);
             return;
         }
 
@@ -479,22 +479,23 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
     // no ladder, preview rung or resolution cap, theyre RGBA8 mechanisms and an RGBA8 copy of a radiance map is
     // clipped
     // decode failure fails the load, the 8-bit fallback would put that shit clipped picture on screen -xlinka
-    private async Task LoadHdrSourceAsync(byte[] bytes, TextureVariantDescriptor descriptor, bool normalMap, string? baseUri)
+    private async Task LoadHdrSourceAsync(byte[] bytes, TextureVariantDescriptor descriptor, bool normalMap, string? baseUri,
+        TextureMetadata? sourceMeta)
     {
-        int width, height;
-        bool reduced;
+        int width, height, sourceWidth, sourceHeight;
         byte[]? half;
         try
         {
             var decoded = await DecodeOffThread(() =>
             {
                 var pixels = CappedImageDecoder.DecodeRgbaHalf(bytes, descriptor.MaxSize, out int w, out int h, out int sw, out int sh);
-                return (Pixels: pixels, Width: w, Height: h, Reduced: w != sw || h != sh);
+                return (Pixels: pixels, Width: w, Height: h, SourceWidth: sw, SourceHeight: sh);
             }).ConfigureAwait(false);
             half = decoded.Pixels;
             width = decoded.Width;
             height = decoded.Height;
-            reduced = decoded.Reduced;
+            sourceWidth = decoded.SourceWidth;
+            sourceHeight = decoded.SourceHeight;
         }
         catch (Exception ex)
         {
@@ -504,9 +505,10 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
 
         if (half == null || width <= 0 || height <= 0)
         {
-            FailLoad($"Failed to decode HDR image {AssetURL}: no HDR decoder for this format on this build");
+            FailLoad($"Failed to decode HDR image {AssetURL}: no pixels");
             return;
         }
+        bool reduced = width != sourceWidth || height != sourceHeight;
 
         int mipCount = descriptor.GenerateMipmaps ? TextureMetadata.FullMipCount(width, height) : 1;
         var metadata = TextureMetadata.AnalyzeHalf(
@@ -514,6 +516,11 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
             bytes.LongLength,
             TextureMetadata.ComputeGpuBytes(TextureFormatKind.RGBA16F, width, height, mipCount),
             normalMap);
+
+        // filed from this decode so the import's ladder worker finds it and never decodes the picture again
+        var db = Engine?.LocalDB;
+        if (sourceMeta == null && db != null && baseUri != null && TextureVariantStore.IsOwnedLocally(db, baseUri))
+            _ = TextureVariantStore.RecordAnalysisAsync(db, baseUri, metadata, sourceWidth, sourceHeight);
 
         if (!TryClaimRank(System.Math.Max(width, height)))
             return;

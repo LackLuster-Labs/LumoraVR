@@ -3,7 +3,7 @@
 
 namespace Lumora.Core.Assets;
 
-public enum PBSWorkflow
+public enum LitWorkflow
 {
     Metallic,
     Specular

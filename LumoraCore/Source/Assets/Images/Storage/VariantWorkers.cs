@@ -37,13 +37,24 @@ public static class VariantWorkers
     [ThreadStatic]
     private static bool _onWorker;
 
-    [ThreadStatic]
-    private static byte[]? _scratchA;
+    // payload, its fast pack, its filtered rows and the dense pack of those, each kept per worker while the queue has
+    // work - xlinka
+    private const int ScratchSlots = 4;
 
     [ThreadStatic]
-    private static byte[]? _scratchB;
+    private static byte[]?[]? _scratch;
 
     public static int Count => Engine.UseConstrainedResources ? 1 : System.Math.Clamp(Environment.ProcessorCount / 4, 1, 2);
+
+    // a job running or waiting, ladders are built after loads go quiet and churn large buffers all the while - xlinka
+    public static bool Busy
+    {
+        get
+        {
+            lock (_lock)
+                return _running > 0 || _urgent.Count > 0 || _background.Count > 0;
+        }
+    }
 
     public static Task Run(string label, Action<CancellationToken> work, bool urgent = false, CancellationToken ct = default)
     {
@@ -81,7 +92,7 @@ public static class VariantWorkers
     {
         if (!_onWorker)
             return new byte[length];
-        ref byte[]? slot = ref which == 0 ? ref _scratchA : ref _scratchB;
+        ref byte[]? slot = ref (_scratch ??= new byte[]?[ScratchSlots])[which];
         if (slot == null || slot.Length < length)
             slot = new byte[System.Math.Max(length, (int)System.Math.Min(int.MaxValue, (slot?.LongLength ?? 0) * 3 / 2))];
         return slot;
@@ -145,8 +156,7 @@ public static class VariantWorkers
             {
                 while (_urgent.Count == 0 && _background.Count == 0)
                 {
-                    _scratchA = null;
-                    _scratchB = null;
+                    _scratch = null;
                     Monitor.Wait(_lock);
                 }
                 job = _urgent.Count > 0 ? _urgent.Dequeue() : _background.Dequeue();

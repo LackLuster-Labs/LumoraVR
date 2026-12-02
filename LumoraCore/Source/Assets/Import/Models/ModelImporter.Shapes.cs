@@ -243,7 +243,7 @@ public static partial class ModelImporter
                     collider = box;
                     break;
             }
-            collider.CharacterCollider.Value = solidToPeople;
+            collider.CharacterSolid.Value = solidToPeople;
         }
     }
 }

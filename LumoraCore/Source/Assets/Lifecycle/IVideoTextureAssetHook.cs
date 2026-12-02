@@ -24,7 +24,7 @@ public interface IVideoTextureAssetHook : ITextureAssetHook
     void SetTextureProperties(VideoFilterMode filter, int anisotropicLevel, TextureWrapMode wrapU, TextureWrapMode wrapV);
 
     // seconds the decoder is ahead (+) or behind (-) the core's requested position, last frame
-    float CurrentClockError { get; }
+    float ClockDrift { get; }
 
     VideoStats Stats { get; }
 

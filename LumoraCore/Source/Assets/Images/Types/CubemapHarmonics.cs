@@ -59,6 +59,40 @@ public static class CubemapHarmonics
         return sum;
     }
 
+    // a sky drawn by a shader has no picture to read, so its light comes from the same function sampled on the same
+    // grid of face directions as a cubemap - xlinka
+    public static SphericalHarmonicsL2 Project(Func<float3, float3> radiance)
+    {
+        Span<float> basis = stackalloc float[SphericalHarmonicsL2.Count];
+        var sum = default(SphericalHarmonicsL2);
+        double weightTotal = 0;
+        float step = 2f / SamplesPerEdge;
+        for (int f = 0; f < 6; f++)
+        {
+            for (int y = 0; y < SamplesPerEdge; y++)
+            {
+                float t = (y + 0.5f) / SamplesPerEdge;
+                for (int x = 0; x < SamplesPerEdge; x++)
+                {
+                    float s = (x + 0.5f) / SamplesPerEdge;
+                    var ray = CubemapProjector.FaceDirection((CubemapFace)f, s, t);
+                    float length = ray.Length;
+                    float weight = step * step / (length * length * length);
+                    var direction = ray / length;
+                    var light = radiance(direction);
+                    SphericalHarmonics.Basis(direction, basis);
+                    for (int i = 0; i < SphericalHarmonicsL2.Count; i++)
+                        sum[i] += light * (basis[i] * weight);
+                    weightTotal += weight;
+                }
+            }
+        }
+        float normalize = (float)(4.0 * System.Math.PI / weightTotal);
+        for (int i = 0; i < SphericalHarmonicsL2.Count; i++)
+            sum[i] *= normalize;
+        return sum;
+    }
+
     // where a camera filming one face looks and which way is up on its picture, world axes like FaceDirection,
     // mirrored when the cameras picture runs right to left against the faces own pixels. a cameras right is
     // forward x up

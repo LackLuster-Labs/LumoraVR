@@ -99,7 +99,7 @@ public static partial class ModelImporter
             }
             var tex = material.AttachComponent<ImageProvider>();
             tex.URL.Value = uri;
-            if (isNormal) tex.IsNormalMap.Value = true;
+            if (isNormal) tex.TreatAsNormalMap.Value = true;
             if (noMips) tex.GenerateMipmaps.Value = false;
             _textures++;
             if (_share)

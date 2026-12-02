@@ -5,9 +5,9 @@ using System;
 
 namespace Lumora.Core.Assets;
 
-// each flag is one #define in the generated PBS surface body
+// each flag is one #define in the generated lit surface body
 [Flags]
-public enum PBSSurfaceFeatures
+public enum LitSurfaceFeatures
 {
     None = 0,
     Rim = 1 << 0,

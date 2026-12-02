@@ -178,6 +178,10 @@ public interface IMaterialAssetHook : IAssetHook
 
     void SetTexture(string property, TextureAsset texture);
 
+    // int2/int3/int4, float2x2/float3x3/float4x4, flat float[] and int[] runs, colorHDR[] and TextureAsset[] for
+    // uniform arrays, see CustomShaderMaterial
+    void SetUniform(string property, object value);
+
     void SetCustomShader(string shaderPath);
 
     void SetCustomShaderSource(string shaderSource);
@@ -259,7 +263,7 @@ public interface IMaterialPropertyBlockAssetHook : IAssetHook
     void SetTexture(string property, TextureAsset texture);
     void Clear();
     void ApplyChanges(Action callback);
-    object ApplyToMaterial(object baseMaterial, MaterialType materialType);
+    object ApplyToMaterial(object baseMaterial, MaterialType materialType, int materialVersion);
     bool IsValid { get; }
 }
 

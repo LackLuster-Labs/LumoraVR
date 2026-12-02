@@ -6,7 +6,7 @@ using System.Text;
 
 namespace Lumora.Core.Assets;
 
-public static class PBSSurfaceSource
+public static class LitSurfaceSource
 {
     public static BlendMode BlendFor(AlphaHandling alpha) => alpha switch
     {
@@ -18,11 +18,10 @@ public static class PBSSurfaceSource
     public static bool IsBlended(BlendMode blend) => blend is BlendMode.Alpha or BlendMode.Transparent
         or BlendMode.Additive or BlendMode.Multiply;
 
-    public static string Build(in PBSSurfaceVariant variant) => Build(variant, variant.Culling);
+    public static string Build(in LitSurfaceVariant variant) => Build(variant, variant.Culling);
 
-    // variant with culling overridden. a double-sided blended surface is two passes, back faces then front, so they
-    // never sort against each other
-    public static string Build(in PBSSurfaceVariant variant, Culling culling)
+    // a double sided blended surface is two passes, back faces then front, so they never sort against each other
+    public static string Build(in LitSurfaceVariant variant, Culling culling)
     {
         bool blended = IsBlended(variant.Blend);
         var sb = new StringBuilder(320);
@@ -46,7 +45,8 @@ public static class PBSSurfaceSource
         if (depth.Length > 0)
             sb.Append(", ").Append(depth);
 
-        // godot depth test is normal, inverted or off, thats it. Equal and NotEqual have no equivalent so keep the normal test
+        // of course godot only does normal, inverted or off for the depth test, Equal and NotEqual have no equivalent so
+        // they keep the normal test - xlinka
         string test = variant.ZTest switch
         {
             ZTest.Always or ZTest.Disabled => "depth_test_disabled",
@@ -71,18 +71,18 @@ public static class PBSSurfaceSource
             sb.Append("#define DEPTH_OFFSET\n");
 
         var features = variant.Features;
-        Define(sb, features, PBSSurfaceFeatures.Rim, "PBS_RIM");
-        Define(sb, features, PBSSurfaceFeatures.Intersect, "PBS_INTERSECT");
-        Define(sb, features, PBSSurfaceFeatures.VertexAlbedo, "PBS_VERTEX_ALBEDO");
-        Define(sb, features, PBSSurfaceFeatures.VertexEmissive, "PBS_VERTEX_EMISSIVE");
-        Define(sb, features, PBSSurfaceFeatures.VertexReflectance, "PBS_VERTEX_REFLECTANCE");
-        Define(sb, features, PBSSurfaceFeatures.Triplanar, "PBS_TRIPLANAR");
+        Define(sb, features, LitSurfaceFeatures.Rim, "PBS_RIM");
+        Define(sb, features, LitSurfaceFeatures.Intersect, "PBS_INTERSECT");
+        Define(sb, features, LitSurfaceFeatures.VertexAlbedo, "PBS_VERTEX_ALBEDO");
+        Define(sb, features, LitSurfaceFeatures.VertexEmissive, "PBS_VERTEX_EMISSIVE");
+        Define(sb, features, LitSurfaceFeatures.VertexReflectance, "PBS_VERTEX_REFLECTANCE");
+        Define(sb, features, LitSurfaceFeatures.Triplanar, "PBS_TRIPLANAR");
 
         sb.Append("#include \"res://Shaders/").Append(variant.Body).Append(".gdshaderinc\"\n");
         return sb.ToString();
     }
 
-    private static void Define(StringBuilder sb, PBSSurfaceFeatures features, PBSSurfaceFeatures feature, string name)
+    private static void Define(StringBuilder sb, LitSurfaceFeatures features, LitSurfaceFeatures feature, string name)
     {
         if ((features & feature) != 0)
             sb.Append("#define ").Append(name).Append('\n');

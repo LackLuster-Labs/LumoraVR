@@ -2,6 +2,8 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using Lumora.Core.Logging;
 
@@ -69,36 +71,111 @@ public static class CappedImageDecoder
         }
     }
 
-    // RGBA half floats, for float sources
+    private sealed record HalfPicture(byte[] Pixels, int Width, int Height, int SourceWidth, int SourceHeight);
+
+    private static readonly object _halfLock = new();
+    private static readonly Dictionary<string, Lazy<HalfPicture>> _halfRunning = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, WeakReference<HalfPicture>> _halfKept = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, string> _halfBroken = new(StringComparer.Ordinal);
+
+    // RGBA half floats, for float sources. the result is shared read-only between everything asking for the same picture
+    // at the same cap, so a texture load and the import's ladder worker decode once between them
+    // a picture that will not read throws InvalidDataException with its reason, the same reason every later time, never
+    // decoded again -xlinka
     public static byte[]? DecodeRgbaHalf(byte[] encoded, int cap, out int width, out int height, out int sourceWidth, out int sourceHeight)
     {
         width = height = sourceWidth = sourceHeight = 0;
-        if (cap <= 0 || !ImageHeader.TryProbe(encoded, out var container, out sourceWidth, out sourceHeight)
+        if (encoded == null || encoded.Length == 0)
+            return null;
+
+        string key = TextureGpuCache.SourceToken(encoded) + ":" + encoded.Length + ":" + System.Math.Max(0, cap);
+        Lazy<HalfPicture> job;
+        lock (_halfLock)
+        {
+            if (_halfBroken.TryGetValue(key, out var reason))
+                throw new InvalidDataException(reason);
+            if (_halfKept.TryGetValue(key, out var kept) && kept.TryGetTarget(out var known))
+                return Hand(known, out width, out height, out sourceWidth, out sourceHeight);
+            if (!_halfRunning.TryGetValue(key, out job!))
+                _halfRunning[key] = job = new Lazy<HalfPicture>(() => DecodeHalfOnce(encoded, cap), LazyThreadSafetyMode.ExecutionAndPublication);
+        }
+
+        HalfPicture picture;
+        try
+        {
+            picture = job.Value;
+        }
+        catch (Exception ex)
+        {
+            string reason = ex is InvalidDataException ? ex.Message : $"{ex.GetType().Name}: {ex.Message}";
+            lock (_halfLock)
+            {
+                _halfRunning.Remove(key);
+                if (_halfBroken.Count > 256)
+                    _halfBroken.Clear();
+                _halfBroken[key] = reason;
+            }
+            throw new InvalidDataException(reason, ex);
+        }
+
+        lock (_halfLock)
+        {
+            _halfRunning.Remove(key);
+            if (_halfKept.Count > 64)
+            {
+                var dead = new List<string>();
+                foreach (var (k, weak) in _halfKept)
+                    if (!weak.TryGetTarget(out _))
+                        dead.Add(k);
+                foreach (var k in dead)
+                    _halfKept.Remove(k);
+            }
+            _halfKept[key] = new WeakReference<HalfPicture>(picture);
+        }
+        return Hand(picture, out width, out height, out sourceWidth, out sourceHeight);
+    }
+
+    private static byte[] Hand(HalfPicture picture, out int width, out int height, out int sourceWidth, out int sourceHeight)
+    {
+        width = picture.Width;
+        height = picture.Height;
+        sourceWidth = picture.SourceWidth;
+        sourceHeight = picture.SourceHeight;
+        return picture.Pixels;
+    }
+
+    private static HalfPicture DecodeHalfOnce(byte[] encoded, int cap)
+    {
+        int width, height;
+        if (cap <= 0 || !ImageHeader.TryProbe(encoded, out var container, out int sourceWidth, out int sourceHeight)
             || System.Math.Max(sourceWidth, sourceHeight) <= cap)
         {
-            var plain = TextureVariantStore.DecodeRgbaHalf(encoded, out width, out height);
-            if (sourceWidth <= 0)
-            {
-                sourceWidth = width;
-                sourceHeight = height;
-            }
-            return plain != null && cap > 0 && System.Math.Max(width, height) > cap ? ShrinkHalf(plain, ref width, ref height, cap) : plain;
+            var plain = TextureVariantStore.DecodeRgbaHalf(encoded, out width, out height)
+                ?? throw new InvalidDataException("not a high dynamic range picture");
+            int sw = width, sh = height;
+            if (cap > 0 && System.Math.Max(width, height) > cap)
+                plain = ShrinkHalf(plain, ref width, ref height, cap);
+            return new HalfPicture(plain, width, height, sw, sh);
         }
 
         var (targetWidth, targetHeight) = BoxReducer.Fit(sourceWidth, sourceHeight, cap);
-        if (container == ImageContainer.Radiance && RadianceRowDecoder.DecodeReducedHalf(encoded, targetWidth, targetHeight) is { } streamed)
+        var streamed = container switch
         {
-            width = targetWidth;
-            height = targetHeight;
-            return streamed;
-        }
+            ImageContainer.Radiance => RadianceRowDecoder.DecodeReducedHalf(encoded, targetWidth, targetHeight),
+            ImageContainer.Exr => ExrDecoder.DecodeReducedHalf(encoded, targetWidth, targetHeight),
+            _ => null,
+        };
+        if (streamed != null)
+            return new HalfPicture(streamed, targetWidth, targetHeight, sourceWidth, sourceHeight);
 
         Whole(container);
         _wholeDecodes.Wait();
         try
         {
-            var whole = TextureVariantStore.DecodeRgbaHalf(encoded, out width, out height);
-            return whole == null ? null : ShrinkHalf(whole, ref width, ref height, cap);
+            var whole = TextureVariantStore.DecodeRgbaHalf(encoded, out width, out height)
+                ?? throw new InvalidDataException("not a high dynamic range picture");
+            whole = ShrinkHalf(whole, ref width, ref height, cap);
+            return new HalfPicture(whole, width, height, sourceWidth, sourceHeight);
         }
         finally
         {

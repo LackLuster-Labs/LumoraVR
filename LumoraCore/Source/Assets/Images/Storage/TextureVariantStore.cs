@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
@@ -93,56 +94,19 @@ public static class TextureVariantStore
     // optional lossless encoder, the upload path verifies its decoded pixels before using it -xlinka
     public static Func<byte[], int, int, byte[]?>? LosslessWebpEncoder { get; set; }
 
-    // same shape for float sources, returns RGBA half floats at 8 bytes per texel
-    // only EXR needs it, Radiance is decoded here. null = no EXR on this build -xlinka
-    public static PlatformImageDecoder? PlatformHdrDecoder { get; set; }
-
     // float sources never go through DecodeRgba, the 8-bit decoder silently fucking tone-maps Radiance
-    // Radiance uses the built-in float path, EXR is the platforms when present -xlinka
+    // both kinds are read here on every platform, a broken file throws InvalidDataException with the reason -xlinka
     public static byte[]? DecodeRgbaHalf(byte[] encoded, out int width, out int height)
     {
         width = 0;
         height = 0;
         if (encoded == null || encoded.Length == 0)
             return null;
-
-        bool exr = encoded.Length >= 4 && encoded[0] == 0x76 && encoded[1] == 0x2F && encoded[2] == 0x31 && encoded[3] == 0x01;
-        if (!exr)
-        {
-            using var stream = new MemoryStream(encoded);
-            var result = ImageResultFloat.FromStream(stream, ColorComponents.RedGreenBlueAlpha);
-            if (result?.Data == null || result.Width <= 0 || result.Height <= 0)
-                return null;
-            width = result.Width;
-            height = result.Height;
-            return PackHalf(result.Data, width, height);
-        }
-
-        var platform = PlatformHdrDecoder;
-        if (platform == null)
-            return null;
-        var pixels = platform(encoded, out width, out height);
-        return pixels != null && width > 0 && height > 0 ? pixels : null;
-    }
-
-    // float RGBA -> half RGBA, little-endian. NaN and inf clamped here, one shit texel poisons every mip below it
-    // once the chain is filtered -xlinka
-    public static byte[] PackHalf(float[] rgba, int width, int height)
-    {
-        long count = (long)width * height * 4;
-        var packed = new byte[count * 2];
-        for (long i = 0, o = 0; i < count && i < rgba.Length; i++, o += 2)
-        {
-            float v = rgba[i];
-            if (float.IsNaN(v))
-                v = 0f;
-            else if (float.IsInfinity(v))
-                v = v > 0 ? 65504f : -65504f;
-            ushort bits = BitConverter.HalfToUInt16Bits((Half)v);
-            packed[o] = (byte)bits;
-            packed[o + 1] = (byte)(bits >> 8);
-        }
-        return packed;
+        if (ExrDecoder.IsExr(encoded))
+            return ExrDecoder.DecodeHalf(encoded, out width, out height);
+        if (RadianceRowDecoder.IsRadiance(encoded))
+            return RadianceRowDecoder.DecodeHalf(encoded, out width, out height);
+        return null;
     }
 
     public static byte[]? DecodeRgba(byte[] encoded, out int width, out int height)
@@ -322,19 +286,31 @@ public static class TextureVariantStore
         ReadOnlySpan<byte> stored = lz4 ? scratch.AsSpan(0, written) : payload;
         ushort flags = lz4 ? FlagLz4 : (ushort)0;
 
-        using var filtered = new MemoryStream();
-        int offset = 0, w = width, h = height;
-        for (int level = 0; level < levelCount; level++)
+        // the filtered rows and the packed copy of them go in worker buffers kept from rung to rung, a growing stream and a fresh
+        // pack buffer were three rung sized arrays of garbage each - xlinka
+        long rows = 0;
+        for (int level = 0, rh = height; level < levelCount; level++, rh = System.Math.Max(1, rh >> 1))
+            rows += rh;
+        int filteredLength = checked(payload.Length + (int)rows);
+        var filteredBuffer = VariantWorkers.Scratch(2, filteredLength);
+        int filteredWritten;
+        using (var filtered = new MemoryStream(filteredBuffer, 0, filteredLength, writable: true))
         {
-            int size = checked(w * h * 4);
-            TextureRowFilter.Write(filtered, payload.Slice(offset, size), w, h);
-            offset += size;
-            w = System.Math.Max(1, w >> 1);
-            h = System.Math.Max(1, h >> 1);
+            int offset = 0, w = width, h = height;
+            for (int level = 0; level < levelCount; level++)
+            {
+                int size = checked(w * h * 4);
+                TextureRowFilter.Write(filtered, payload.Slice(offset, size), w, h);
+                offset += size;
+                w = System.Math.Max(1, w >> 1);
+                h = System.Math.Max(1, h >> 1);
+            }
+            filteredWritten = (int)filtered.Position;
         }
-        var predicted = filtered.GetBuffer().AsSpan(0, (int)filtered.Length);
-        var packed = new byte[BrotliEncoder.GetMaxCompressedLength(predicted.Length)];
-        if (BrotliEncoder.TryCompress(predicted, packed, out int packedLength, quality: 5, window: 22)
+        var predicted = filteredBuffer.AsSpan(0, filteredWritten);
+        int packedBound = BrotliEncoder.GetMaxCompressedLength(predicted.Length);
+        var packed = VariantWorkers.Scratch(3, packedBound);
+        if (BrotliEncoder.TryCompress(predicted, packed.AsSpan(0, packedBound), out int packedLength, quality: 5, window: 22)
             && packedLength < stored.Length)
         {
             stored = packed.AsSpan(0, packedLength);
@@ -409,63 +385,63 @@ public static class TextureVariantStore
             if (expected != plainLength || expected + rows > 256 * 1024 * 1024)
                 return null;
 
-            // read in place, copying the stored bytes first costs one more rung-sized array
+            // read in place, copying the stored bytes first costs one more rung-sized array. the levels are the only
+            // arrays kept, unpacking goes through a rented buffer straight into them - xlinka
             int storedAt = (int)ms.Position;
-            byte[] payload;
-            int payloadAt;
+            var levels = new byte[levelCount][];
+            int w = width, h = height;
+            for (int level = 0; level < levelCount; level++)
+            {
+                levels[level] = new byte[w * h * 4];
+                w = System.Math.Max(1, w >> 1);
+                h = System.Math.Max(1, h >> 1);
+            }
             if ((flags & FlagFilteredBrotli) != 0)
             {
-                var filtered = new byte[checked(plainLength + (int)rows)];
-                if (!BrotliDecoder.TryDecompress(blob.AsSpan(storedAt, storedLength), filtered, out int decoded)
-                    || decoded != filtered.Length)
-                    return null;
-                payload = new byte[plainLength];
-                int from = 0, into = 0;
-                mw = width;
-                mh = height;
-                for (int level = 0; level < levelCount; level++)
+                int filteredLength = checked(plainLength + (int)rows);
+                var filtered = ArrayPool<byte>.Shared.Rent(filteredLength);
+                try
                 {
-                    int size = checked(mw * mh * 4);
-                    int filteredSize = size + mh;
-                    if (!TextureRowFilter.Read(filtered.AsSpan(from, filteredSize), payload.AsSpan(into, size), mw, mh))
+                    if (!BrotliDecoder.TryDecompress(blob.AsSpan(storedAt, storedLength), filtered.AsSpan(0, filteredLength), out int decoded)
+                        || decoded != filteredLength)
                         return null;
-                    from += filteredSize;
-                    into += size;
-                    mw = System.Math.Max(1, mw >> 1);
-                    mh = System.Math.Max(1, mh >> 1);
+                    int from = 0;
+                    mw = width;
+                    mh = height;
+                    for (int level = 0; level < levelCount; level++)
+                    {
+                        int filteredSize = levels[level].Length + mh;
+                        if (!TextureRowFilter.Read(filtered.AsSpan(from, filteredSize), levels[level], mw, mh))
+                            return null;
+                        from += filteredSize;
+                        mw = System.Math.Max(1, mw >> 1);
+                        mh = System.Math.Max(1, mh >> 1);
+                    }
                 }
-                payloadAt = 0;
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(filtered);
+                }
             }
             else if ((flags & FlagLz4) != 0)
             {
-                payload = new byte[plainLength];
-                int decoded = LZ4Codec.Decode(blob.AsSpan(storedAt, storedLength), payload);
-                if (decoded != plainLength)
-                    return null;
-                payloadAt = 0;
+                var plain = ArrayPool<byte>.Shared.Rent(plainLength);
+                try
+                {
+                    if (LZ4Codec.Decode(blob.AsSpan(storedAt, storedLength), plain.AsSpan(0, plainLength)) != plainLength)
+                        return null;
+                    SplitLevels(plain, 0, levels);
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(plain);
+                }
             }
             else
             {
                 if (storedLength != plainLength)
                     return null;
-                payload = blob;
-                payloadAt = storedAt;
-            }
-
-            var levels = new byte[levelCount][];
-            int offset = 0;
-            int w = width, h = height;
-            for (int level = 0; level < levelCount; level++)
-            {
-                int size = w * h * 4;
-                if (offset + size > plainLength)
-                    return null;
-                var data = new byte[size];
-                Buffer.BlockCopy(payload, payloadAt + offset, data, 0, size);
-                levels[level] = data;
-                offset += size;
-                w = System.Math.Max(1, w >> 1);
-                h = System.Math.Max(1, h >> 1);
+                SplitLevels(blob, storedAt, levels);
             }
 
             return new TextureVariantData
@@ -481,6 +457,16 @@ public static class TextureVariantStore
         {
             Logger.Warn($"TextureVariantStore: malformed variant container ({ex.Message})");
             return null;
+        }
+    }
+
+    // levels laid back to back from at, each filled whole - xlinka
+    private static void SplitLevels(byte[] source, int at, byte[][] levels)
+    {
+        foreach (var level in levels)
+        {
+            Buffer.BlockCopy(source, at, level, 0, level.Length);
+            at += level.Length;
         }
     }
 
@@ -743,10 +729,20 @@ public static class TextureVariantStore
             // rungs are RGBA8 and an RGBA8 rung of a radiance map is just clipped shite
             if (TextureMetadata.DetectHdr(sourceBytes))
             {
+                // the texture's own load files the same sidecar from the decode it already did
+                var filed = TextureMetadata.ReadFrom(db.GetAssetMetadata(baseLocalUri));
+                var filedSidecar = GetMetadataUri(baseLocalUri);
+                if (filed is { IsHdr: true, Width: > 0 } && filedSidecar != null && db.Exists(filedSidecar))
+                    return filed;
                 byte[]? half;
                 try
                 {
                     half = CappedImageDecoder.DecodeRgbaHalf(sourceBytes, cap, out width, out height, out sourceWidth, out sourceHeight);
+                }
+                catch (InvalidDataException)
+                {
+                    // the texture's load reports why, once
+                    return null;
                 }
                 catch (Exception ex)
                 {

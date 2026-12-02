@@ -17,12 +17,12 @@ public sealed class VideoTexture : TextureAsset
     public int VideoWidth { get; private set; }
     public int VideoHeight { get; private set; }
     public bool HasAlpha { get; private set; }
-    public string PlaybackEngine { get; private set; } = string.Empty;
+    public string Backend { get; private set; } = string.Empty;
     public string? FailureReason { get; private set; }
     public IReadOnlyList<VideoAudioTrack> AudioTracks { get; private set; } = Array.Empty<VideoAudioTrack>();
     public VideoTrackState Tracks { get; private set; } = VideoTrackState.Empty;
 
-    public float CurrentClockError => _videoHook?.CurrentClockError ?? 0f;
+    public float ClockDrift => _videoHook?.ClockDrift ?? 0f;
     public VideoStats Stats => _videoHook?.Stats ?? default;
 
     // raised on the decoder thread, the provider marshals to the world before touching sync state
@@ -82,7 +82,7 @@ public sealed class VideoTexture : TextureAsset
         VideoWidth = info.Width;
         VideoHeight = info.Height;
         HasAlpha = info.HasAlpha;
-        PlaybackEngine = info.PlaybackEngine;
+        Backend = info.Backend;
         AudioTracks = info.AudioTracks ?? Array.Empty<VideoAudioTrack>();
         IsReady = true;
         Version++;

@@ -3,7 +3,7 @@
 
 namespace Lumora.Core.Assets;
 
-internal static class PBSEffectShaders
+internal static class LitEffectShaders
 {
     public static string[] Paths(string family)
     {

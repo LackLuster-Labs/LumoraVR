@@ -18,6 +18,11 @@ public static class ShaderSourceValidator
     public const int MaxNestedLoopProduct = 1024;
     // a material past its main pass, every one is another compile on every machine and another draw of the mesh
     public const int MaxExtraPasses = 31;
+    // every array entry is a float4 slot in the materials uniform block (a matrix one per column) and a synced value
+    // on the material, 1024 of them is the 16 KB block every renderer is sure to have
+    public const int MaxArraySlots = 1024;
+    // pictures bound through uniform arrays, each one is another texture binding on every machine
+    public const int MaxArrayTextures = 32;
 
     public sealed class Result
     {
@@ -28,6 +33,8 @@ public static class ShaderSourceValidator
         public int MaxLoopBoundSeen;
         public int TextureSampleCount;
         public int UniformCount;
+        public int ArraySlots;
+        public int ArrayTextures;
         public int SourceBytes;
         public string ShaderType = "";
     }
@@ -44,8 +51,6 @@ public static class ShaderSourceValidator
 
     private static readonly string[] ForbiddenTokens =
     {
-        "hint_screen_texture",
-        "hint_depth_texture",
         "hint_normal_roughness_texture",
         "SCREEN_TEXTURE",
         "DEPTH_TEXTURE",
@@ -89,7 +94,9 @@ public static class ShaderSourceValidator
         foreach (var token in ForbiddenTokens)
         {
             if (code.Contains(token, StringComparison.Ordinal))
-                result.Errors.Add($"'{token}' is not allowed (screen/depth capture)");
+                result.Errors.Add(token == "hint_normal_roughness_texture"
+                    ? "normal/roughness buffers are not supported by all renderers"
+                    : $"'{token}' was removed; declare a sampler2D with hint_screen_texture or hint_depth_texture");
         }
 
         if (WhileRegex.IsMatch(code))
@@ -106,6 +113,20 @@ public static class ShaderSourceValidator
         result.UniformCount = UniformRegex.Matches(code).Count;
         if (result.UniformCount > MaxUniforms)
             result.Errors.Add($"too many uniforms ({result.UniformCount}, max {MaxUniforms})");
+
+        foreach (var def in ShaderUniformParser.Parse(code))
+        {
+            if (def.ArraySize <= 0)
+                continue;
+            if (def.Type.IsTexture())
+                result.ArrayTextures += def.ArraySize;
+            else
+                result.ArraySlots += def.Type.Std140Slots(def.ArraySize);
+        }
+        if (result.ArraySlots > MaxArraySlots)
+            result.Errors.Add($"uniform arrays too large ({result.ArraySlots} slots, max {MaxArraySlots})");
+        if (result.ArrayTextures > MaxArrayTextures)
+            result.Errors.Add($"too many textures in uniform arrays ({result.ArrayTextures}, max {MaxArrayTextures})");
 
         return result;
     }
