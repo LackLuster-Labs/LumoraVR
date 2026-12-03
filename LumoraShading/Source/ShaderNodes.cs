@@ -58,6 +58,7 @@ public static class ShaderNodes
         ScriptTypes.RegisterEnum("shaderWrap", typeof(TextureWrap));
         ScriptTypes.RegisterEnum("shaderMix", typeof(MixMode));
         ScriptTypes.RegisterEnum("shaderCompare", typeof(CompareMode));
+        ScriptTypes.RegisterEnum("shaderRamp", typeof(RampBlend));
         if (ScriptTypes.TryGet("texture", out _))
             ScriptTypes.RegisterStandIn(typeof(ShaderTexture), "texture");
         else

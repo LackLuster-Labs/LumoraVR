@@ -2,7 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 // Portions from Xiexe's Unity Shaders (XSToon), Copyright (c) 2019 Xiexe, MIT: see THIRD_PARTY_NOTICES.md.
 // Culling is a compile-time render_mode in Godot 4: thin variant shaders differ only in that line
-// non-prepass depth write or bias: generated source over this body (XiexeToonMaterial), DEPTH_OFFSET for bias -xlinka
+// non-prepass depth write or bias: generated source over this body (ToonExtendedMaterial), DEPTH_OFFSET for bias -xlinka
 
 #include "res://Shaders/MeshUV.gdshaderinc"
 #include "res://Shaders/VertexColorSpace.gdshaderinc"
@@ -85,6 +85,7 @@ uniform float glossiness : hint_range(0.0, 1.0) = 0.5;
 uniform float reflectivity : hint_range(0.0, 1.0) = 0.0;
 uniform sampler2D metallic_gloss_map : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool use_metallic_gloss_map = false;
+uniform bool sliders_scale_map = false;
 uniform int metallic_gloss_map_profile = 0;
 
 // MATCAP / EMISSION / OCCLUSION
@@ -93,6 +94,17 @@ uniform bool use_matcap = false;
 uniform vec4 matcap_tint : source_color = vec4(1.0);
 uniform vec2 matcap_scale = vec2(1.0);
 uniform vec2 matcap_offset = vec2(0.0);
+// 0 additive, 1 multiply, 2 subtract, 3 emission
+uniform int matcap_blend = 0;
+uniform bool matcap_stabilize = true;
+uniform float matcap_strength = 1.0;
+uniform float matcap_albedo_tint : hint_range(0.0, 1.0) = 0.0;
+uniform sampler2D matcap_mask : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool use_matcap_mask = false;
+uniform int matcap_mask_profile = 0;
+uniform vec2 matcap_mask_scale = vec2(1.0);
+uniform vec2 matcap_mask_offset = vec2(0.0);
+uniform int matcap_mask_uv_set = 0;
 
 uniform sampler2D emission_map : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool use_emission_map = false;
@@ -103,8 +115,7 @@ uniform bool use_occlusion_map = false;
 uniform int occlusion_map_profile = 0;
 uniform vec4 occlusion_color : source_color = vec4(1.0);
 
-// SUBSURFACE
-// Skip black transmission colors to avoid the extra lighting work.
+// black transmission colours get skipped to save the extra lighting work
 uniform sampler2D thickness_map : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool use_thickness_map = false;
 uniform vec4 subsurface_color : source_color = vec4(0.0);
@@ -120,10 +131,25 @@ varying vec3 vertex_color;
 // read per pixel here and passed to light(), which has no UV sets
 varying float lit_thickness;
 varying float lit_ramp_row;
+varying vec3 lit_base_color;
+varying vec3 lit_diffuse_color;
+varying vec3 lit_matcap_add;
+varying float lit_metallic;
 
 vec2 map_coords(int set, vec2 scale, vec2 offset, vec2 uv0, vec2 uv1, vec4 uv34) {
 	vec2 uv = mesh_uv(set, uv0, uv1, uv34);
 	return maps_follow_albedo ? uv * main_texture_scale + main_texture_offset : uv * scale + offset;
+}
+
+vec2 stable_matcap_uv(vec3 normal, vec3 view_direction) {
+	vec3 up = vec3(0.0, 1.0, 0.0);
+	// world-up has no projection when looking straight down or up - xlinka
+	if (abs(dot(view_direction, up)) > 0.9999) {
+		up = vec3(0.0, 0.0, 1.0);
+	}
+	vec3 right = normalize(cross(up, view_direction));
+	up = cross(view_direction, right);
+	return vec2(dot(right, normal), dot(up, normal)) * 0.5 + 0.5;
 }
 
 void vertex() {
@@ -180,20 +206,51 @@ void fragment() {
 		emission *= texture(emission_map, at).rgb;
 	}
 
-	
-	if (use_matcap) {
-		vec3 cap = texture(matcap, (NORMAL.xy * 0.5 + 0.5) * matcap_scale + matcap_offset).rgb;
-		emission += cap * matcap_tint.rgb * matcap_tint.a;
-	}
-
 	float m = metallic;
 	float g = glossiness;
 	if (use_metallic_gloss_map) {
 		vec2 at = map_coords(metallic_uv_set, metallic_gloss_map_scale, metallic_gloss_map_offset, UV, UV2, lm_uv34);
 		vec4 packed = profile_data(texture(metallic_gloss_map, at), metallic_gloss_map_profile);
 		// metallic in R, smoothness in A, not the glTF packing
-		m = packed.r;
-		g = packed.a;
+		m = packed.r * (sliders_scale_map ? m : 1.0);
+		g = packed.a * (sliders_scale_map ? g : 1.0);
+	}
+
+	lit_base_color = base.rgb;
+	lit_metallic = m;
+	lit_diffuse_color = base.rgb * (1.0 - m);
+	lit_matcap_add = vec3(0.0);
+	bool lit_matcap = use_matcap && matcap_blend != 3;
+	if (use_matcap) {
+		vec2 cap_uv = normalize(NORMAL).xy * 0.5 + 0.5;
+		if (matcap_stabilize) {
+			vec3 world_normal = normalize(mat3(INV_VIEW_MATRIX) * NORMAL);
+			vec3 world_position = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+			// center-eye position keeps both eyes on the same lookup, independent of head roll - xlinka
+			vec3 view_delta = CAMERA_POSITION_WORLD - world_position;
+			vec3 view_direction = PROJECTION_MATRIX[3][3] > 0.5 || dot(view_delta, view_delta) < 0.000001
+				? normalize(INV_VIEW_MATRIX[2].xyz) : normalize(view_delta);
+			cap_uv = stable_matcap_uv(world_normal, view_direction);
+		}
+		cap_uv = cap_uv * matcap_scale + matcap_offset;
+		float cap_roughness = 1.0 - clamp(g, 0.0, 1.0);
+		cap_roughness *= 1.7 - 0.7 * cap_roughness;
+		vec3 cap = lit_matcap ? textureLod(matcap, cap_uv, (1.0 - cap_roughness) * 6.0).rgb
+			: texture(matcap, cap_uv).rgb;
+		cap *= matcap_tint.rgb;
+		cap *= mix(vec3(1.0), base.rgb, clamp(matcap_albedo_tint, 0.0, 1.0));
+		float strength = max(matcap_strength, 0.0) * matcap_tint.a;
+		if (use_matcap_mask) {
+			vec2 at = mesh_uv(matcap_mask_uv_set, UV, UV2, lm_uv34) * matcap_mask_scale + matcap_mask_offset;
+			strength *= profile_data(texture(matcap_mask, at), matcap_mask_profile).r;
+		}
+		if (matcap_blend == 3) {
+			emission += cap * strength;
+		} else if (matcap_blend == 1) {
+			lit_diffuse_color *= mix(vec3(1.0), cap, clamp(strength, 0.0, 1.0));
+		} else {
+			lit_matcap_add = cap * strength * (matcap_blend == 2 ? -1.0 : 1.0);
+		}
 	}
 
 	lit_thickness = 1.0;
@@ -209,12 +266,13 @@ void fragment() {
 		lit_ramp_row = 1.0 - texture(shadow_ramp_mask, at).r;
 	}
 
-	ALBEDO = base.rgb;
+	// ambient multiplies ALBEDO, the lit matcaps direct share gets added in light() - xlinka
+	ALBEDO = lit_matcap ? lit_diffuse_color + lit_matcap_add : base.rgb;
 	ALPHA = alpha_mode == 2 ? base.a : 1.0;
 	EMISSION = emission;
-	METALLIC = m;
+	METALLIC = lit_matcap ? 0.0 : m;
 	ROUGHNESS = clamp(1.0 - g, 0.0, 1.0);
-	SPECULAR = reflectivity;
+	SPECULAR = lit_matcap ? 0.0 : reflectivity;
 	AO = occlusion;
 
 #ifdef DEPTH_OFFSET
@@ -247,17 +305,16 @@ void light() {
 	if (rim_intensity > 0.0) {
 		float ri = svdn * pow(clamp(ndl, 0.0, 1.0), max(rim_threshold, 0.001) * 8.0);
 		ri = smoothstep(rim_range - rim_sharpness, rim_range + rim_sharpness, ri);
-		rim = ri * rim_intensity * rim_color.rgb * mix(vec3(1.0), ALBEDO, rim_albedo_tint);
+		rim = ri * rim_intensity * rim_color.rgb * mix(vec3(1.0), lit_base_color, rim_albedo_tint);
 		rim *= mix(1.0, ATTENUATION, rim_attenuation_effect);
 	}
 
-	// SHADOW-SIDE RIM
-// Tints diffuse rather than adding light.
+	// shadow side rim tints diffuse instead of adding light
 	vec3 shadow_rim = vec3(1.0);
 	if (shadow_rim_range > 0.0) {
 		float sri = svdn * pow(clamp(1.0 - ndl, 0.0, 1.0), max(shadow_rim_threshold, 0.001) * 2.0);
 		sri = smoothstep(shadow_rim_range - shadow_rim_sharpness, shadow_rim_range + shadow_rim_sharpness, sri);
-		shadow_rim = mix(vec3(1.0), shadow_rim_color.rgb * mix(vec3(1.0), ALBEDO, shadow_rim_albedo_tint), sri);
+		shadow_rim = mix(vec3(1.0), shadow_rim_color.rgb * mix(vec3(1.0), lit_base_color, shadow_rim_albedo_tint), sri);
 	}
 
 	// SUBSURFACE
@@ -267,11 +324,17 @@ void light() {
 		vec3 h = normalize(l + n * subsurface_distortion);
 		float vdh = pow(clamp(dot(v, -h), 0.0, 1.0), max(subsurface_power, 0.001));
 		sss = subsurface_color.rgb * vdh * lit_thickness * subsurface_scale
-		    * clamp(ATTENUATION * wrapped, 0.0, 1.0) * ALBEDO;
+		    * clamp(ATTENUATION * wrapped, 0.0, 1.0) * lit_base_color;
 	}
 
-	DIFFUSE_LIGHT += LIGHT_COLOR * shade * shadow_rim * ATTENUATION * (1.0 - METALLIC) / PI;
-	DIFFUSE_LIGHT += LIGHT_COLOR * (rim + sss) / PI;
+	if (use_matcap && matcap_blend != 3) {
+		// SPECULAR_LIGHT avoids multiplying this by the combined ambient albedo a second time - xlinka
+		vec3 direct = (lit_diffuse_color * shade + lit_matcap_add * 0.5) * shadow_rim * ATTENUATION;
+		SPECULAR_LIGHT += LIGHT_COLOR * (direct + lit_base_color * (rim + sss)) / PI;
+	} else {
+		DIFFUSE_LIGHT += LIGHT_COLOR * shade * shadow_rim * ATTENUATION * (1.0 - METALLIC) / PI;
+		DIFFUSE_LIGHT += LIGHT_COLOR * (rim + sss) / PI;
+	}
 
 	// SPECULAR
 	// GGX lobe sharpened toward a hard toon dot by specular_area, gives the flat toon highlight
@@ -284,6 +347,6 @@ void light() {
 		float ggx = d / max(PI * denom * denom, 0.0001);
 		float lobe = mix(smoothstep(0.5, 0.51, ggx), ggx, clamp(specular_area, 0.0, 1.0));
 		SPECULAR_LIGHT += LIGHT_COLOR * lobe * specular_intensity
-		                * mix(vec3(1.0), ALBEDO, METALLIC) * ATTENUATION / PI;
+		                * mix(vec3(1.0), lit_base_color, lit_metallic) * ATTENUATION / PI;
 	}
 }

@@ -1,6 +1,7 @@
 shader_type spatial;
 
-// Uniform names are GridSpaceGroundMaterial PascalCase converted to snake_case. Palette tint uses emission without ambient/specular.
+// uniform names are the GridSpaceGroundMaterial fields in snake_case
+// palette tint goes through emission with no ambient or specular
 render_mode cull_back, diffuse_lambert, specular_disabled, ambient_light_disabled;
 
 // SURFACE
@@ -47,13 +48,41 @@ void vertex()
     grid_uv = (world_space_grid ? world_pos.xz : UV) + grid_offset;
 }
 
-float grid_level(vec2 coord, float width_px, float soft_px, float fade_px)
+vec2 grid_profile_area(vec2 distance, vec2 half_width, vec2 softness)
 {
-    vec2 deriv = max(fwidth(coord), vec2(0.000001));
+    vec2 t = clamp((distance - half_width) / softness, vec2(0.0), vec2(1.0));
+    return min(distance, half_width) + softness * (t - t * t * t + 0.5 * t * t * t * t);
+}
+
+vec2 grid_integral(vec2 coord, vec2 half_width, vec2 softness)
+{
+    vec2 cell = floor(coord + 0.5);
+    vec2 local = coord - cell;
+    vec2 area = 2.0 * grid_profile_area(vec2(0.5), half_width, softness);
+    return cell * area + sign(local) * grid_profile_area(abs(local), half_width, softness);
+}
+
+float grid_level(vec2 coord, vec2 fragment_pixels, float width_px, float soft_px, float fade_px)
+{
+    vec2 dx = abs(dFdx(coord));
+    vec2 dy = abs(dFdy(coord));
+    // foveation spreads neighbouring invocations across several pixels - xlinka
+    // per real pixel and summed like fwidth, so a full rate pixel draws the line it did before foveation was handled.
+    // the thinner profile left flat screen lines faint and broken in the distance - xlinka
+    vec2 deriv = max(dx / fragment_pixels.x + dy / fragment_pixels.y, vec2(0.000001));
     vec2 dist = abs(fract(coord + 0.5) - 0.5);
     vec2 half_w = min(width_px * 0.5 * deriv, vec2(0.5));
     vec2 soft = soft_px * deriv;
     vec2 line = vec2(1.0) - smoothstep(half_w, half_w + soft, dist);
+    if (fragment_pixels.x > 1.0001 || fragment_pixels.y > 1.0001)
+    {
+        // averages coverage over the coarse block, a point sample loses thin lines - xlinka
+        vec2 span = max(dx + dy, vec2(0.000001));
+        vec2 center = fract(coord + 0.5) - 0.5;
+        vec2 coverage = (grid_integral(center + span * 0.5, half_w, soft)
+            - grid_integral(center - span * 0.5, half_w, soft)) / span;
+        line = mix(line, clamp(coverage, vec2(0.0), vec2(1.0)), step(deriv * 1.0001, span));
+    }
     vec2 cell_px = vec2(1.0) / deriv;
     vec2 vis = smoothstep(vec2(fade_px * 0.5), vec2(fade_px), cell_px);
     line *= vis;
@@ -67,8 +96,9 @@ void fragment()
     float haze = smoothstep(horizon_start, haze_end, cam_dist);
     float depth_t = smoothstep(0.0, haze_end, cam_dist);
 
-    float minor = grid_level(grid_uv / minor_scale, minor_line_width, line_softness, minor_fade_pixels);
-    float major = grid_level(grid_uv / major_scale, major_line_width, line_softness, major_fade_pixels);
+    vec2 fragment_pixels = max(abs(vec2(dFdx(FRAGCOORD.x), dFdy(FRAGCOORD.y))), vec2(1.0));
+    float minor = grid_level(grid_uv / minor_scale, fragment_pixels, minor_line_width, line_softness, minor_fade_pixels);
+    float major = grid_level(grid_uv / major_scale, fragment_pixels, major_line_width, line_softness, major_fade_pixels);
 
     vec3 surface = mix(base_near_color.rgb, base_far_color.rgb, depth_t);
     surface = mix(surface, minor_line_color.rgb, minor);

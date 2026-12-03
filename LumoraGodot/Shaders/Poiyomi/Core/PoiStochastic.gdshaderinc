@@ -65,7 +65,7 @@ float DeliotHeitzSampleWeight(vec2 uv, int k)
 
 #if defined(POI_STOCHASTIC_HEXTILE)
 // HexTiling: Slower, but histogram-preserving
-// SPDX-License-Idenfitier: MIT
+// SPDX-License-Identifier: MIT
 // Copyright (c) 2022 mmikk
 // https://github.com/mmikk/hextile-demo
 vec2 HextileMakeCenUV(vec2 vertex)
@@ -168,7 +168,7 @@ vec4 HextileBlendSamples(vec2 uv, vec4 c0, vec4 c1, vec4 c2)
 
 	Dw = mix(vec3(1.0), Dw, _StochasticHexFallOffContrast);
 	W = Dw * pow(W, vec3(_StochasticHexFallOffPower));
-	// Gain3 is omitted after observed slowdown and apparent hex-UV distortion.
+	// Gain3 left out, it slowed things down and seemed to warp the hex UVs
 
 	W /= (W.x + W.y + W.z);
 	return W.x * c0 + W.y * c1 + W.z * c2;
