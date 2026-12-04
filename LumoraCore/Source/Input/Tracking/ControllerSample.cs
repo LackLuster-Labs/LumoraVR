@@ -25,6 +25,15 @@ public struct ControllerSample
     public const ushort FaceButtons = 1 << 14;
     public const ushort ForceSensor = 1 << 15;
 
+    // the extra face buttons and the shoulder button of a split pad like the frame, in Extra since Flags is full
+    // - xlinka
+    public const ushort FaceLeft = 1 << 0;
+    public const ushort FaceLeftTouched = 1 << 1;
+    public const ushort FaceUp = 1 << 2;
+    public const ushort FaceUpTouched = 1 << 3;
+    public const ushort Shoulder = 1 << 4;
+    public const ushort ShoulderTouched = 1 << 5;
+
     public float Trigger;
     public float Grip;
     public float GripForce;
@@ -32,10 +41,13 @@ public struct ControllerSample
     public float2 Touchpad;
     public float Battery;
     public ushort Flags;
+    public ushort Extra;
 
     public static ControllerSample Rest => new() { Battery = -1f };
 
     public readonly bool Has(ushort flag) => (Flags & flag) != 0;
+
+    public readonly bool HasExtra(ushort flag) => (Extra & flag) != 0;
 
     public static ControllerSample Of(World world, bool right)
     {
@@ -61,6 +73,14 @@ public struct ControllerSample
         if (controller.HasFaceButtons) flags |= FaceButtons;
         if (controller.HasGripForce) flags |= ForceSensor;
 
+        ushort extra = 0;
+        if (controller.FaceLeftPressed) extra |= FaceLeft;
+        if (controller.FaceLeftTouched) extra |= FaceLeftTouched;
+        if (controller.FaceUpPressed) extra |= FaceUp;
+        if (controller.FaceUpTouched) extra |= FaceUpTouched;
+        if (controller.ShoulderPressed) extra |= Shoulder;
+        if (controller.ShoulderTouched) extra |= ShoulderTouched;
+
         float battery = controller.BatteryLevel;
         return new ControllerSample
         {
@@ -71,6 +91,7 @@ public struct ControllerSample
             Touchpad = new float2(controller.TouchpadPosition.X, controller.TouchpadPosition.Y),
             Battery = battery >= 0f && float.IsFinite(battery) ? System.Math.Min(battery, 1f) : -1f,
             Flags = flags,
+            Extra = extra,
         };
     }
 

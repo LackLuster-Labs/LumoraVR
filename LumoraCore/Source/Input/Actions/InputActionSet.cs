@@ -24,9 +24,6 @@ public sealed class InputActionSet
     // whole devices it takes from every lower set while asserting
     public IReadOnlyList<InputDeviceKind> TakesDevices { get; }
 
-    // sits over the menu for its other controls but a key that types still goes to the open dash's search
-    public bool TypingKeysYieldToMenu { get; internal set; }
-
     public bool Enabled { get; set; } = true;
 
     // recomputed by the evaluator before every pass

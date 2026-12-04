@@ -17,6 +17,8 @@ public interface IVRDriver
 {
     bool IsVRActive { get; }
 
+    bool IsPlatformDashboardOpen => false;
+
     void UpdateVRDevices(VRController leftController, VRController rightController, HeadDevice headDevice);
 
     string VRSystemName { get; }

@@ -48,6 +48,7 @@ public sealed class LocomotionActions : InputActionGroup
     public readonly DigitalAction Crouch;
     public readonly DigitalAction SlowWalk;
     public readonly DigitalAction ToggleMouseCapture;
+    public readonly DigitalAction FreeLook;
     public readonly AnalogAction ScaleUser;
     public readonly Analog2DAction LeftStick;
     public readonly Analog2DAction RightStick;
@@ -67,6 +68,7 @@ public sealed class LocomotionActions : InputActionGroup
         Crouch = Digital("Crouch", "Crouch", "Hold to crouch. A quick tap stays down until the next press.");
         SlowWalk = Digital("SlowWalk", "Slow Walk", "Toggles walking at a quarter of the pace. Sprint turns it off.");
         ToggleMouseCapture = Digital("ToggleMouseCapture", "Release Mouse", "Frees the cursor from mouse look.");
+        FreeLook = Digital("FreeLook", "Free Look", "Hold to turn your head and view on a screen while your body keeps facing the same way. Settings can make it a toggle.");
         ScaleUser = Analog("ScaleUser", "Resize Self", "Grow or shrink yourself.");
 
         LeftStick = Analog2D("LeftStick", "Left Stick (raw)", "Raw left-hand VR stick, used by aim gestures.");
@@ -97,6 +99,7 @@ public sealed class InteractionActions : InputActionGroup
     public readonly Analog2DAction HoldLook;
     public readonly Analog2DAction HoldAxis;
     public readonly Analog2DAction Pointer;
+    public readonly DigitalAction TouchScroll;
     public readonly Analog2DAction Stick;
     public readonly DigitalAction NextTool;
     public readonly DigitalAction PreviousTool;
@@ -118,6 +121,7 @@ public sealed class InteractionActions : InputActionGroup
         HoldLook = Analog2D("HoldLook", "Held Rotation", "Pointer motion applied to a carried object.");
         HoldAxis = Analog2D("HoldAxis", "Held Axis", "Stick axis for distance (Y) and twist (X).");
         Pointer = Analog2D("Pointer", "Pointer Scroll", "Scrolls whatever the laser is pointing at.");
+        TouchScroll = Digital("TouchScroll", "Touchpad Scroll", "Slide your finger on the touchpad to scroll UI.");
         Stick = Analog2D("Stick", "Menu Flick", "Deflect toward a context menu action, release to take it.");
         NextTool = Digital("NextTool", "Next Tool", "Takes out the next of the number-key tools, and puts it away after the last.");
         PreviousTool = Digital("PreviousTool", "Previous Tool", "Takes out the number-key tool before this one.");
@@ -179,6 +183,8 @@ public sealed class CameraActions : InputActionGroup
     public readonly DigitalAction Drag;
     public readonly DigitalAction Orbit;
     public readonly AnalogAction Zoom;
+    public readonly DigitalAction ZoomView;
+    public readonly AnalogAction ZoomAmount;
 
     public CameraActions(InputActionSet set) : base(set)
     {
@@ -196,6 +202,8 @@ public sealed class CameraActions : InputActionGroup
         Drag = Digital("Drag", "Camera Drag", "Hold to look with the free camera, pan a focused panel, or move the third-person shoulder.");
         Orbit = Digital("Orbit", "Camera Orbit", "Hold to swing the free camera round what it is focused on.");
         Zoom = Analog("Zoom", "Camera Zoom", "Nearer to or further from a focused panel, or the free camera's focus.");
+        ZoomView = Digital("ZoomView", "Zoom View", "Hold to look closer on a screen. Settings can make it a toggle.");
+        ZoomAmount = Analog("ZoomAmount", "Zoom Amount", "Closer or wider while the view is zoomed. Nothing else gets these controls meanwhile.");
     }
 }
 
@@ -205,8 +213,8 @@ public sealed class EditingActions : InputActionGroup
     public readonly DigitalAction Copy;
     public readonly DigitalAction Undo;
     public readonly DigitalAction Redo;
-    public readonly DigitalAction ToggleEditMode;
     public readonly DigitalAction DeleteHeld;
+    public readonly DigitalAction Inspect;
 
     public EditingActions(InputActionSet set) : base(set)
     {
@@ -214,8 +222,8 @@ public sealed class EditingActions : InputActionGroup
         Copy = Digital("Copy", "Copy", "Copy a held or selected object to the clipboard.");
         Undo = Digital("Undo", "Undo", "Undo the last edit; hold Shift to redo.");
         Redo = Digital("Redo", "Redo", "Redo the last undone edit.");
-        ToggleEditMode = Digital("ToggleEditMode", "Edit Mode", "Switch your edit mode: Edit Mode Only things answer you while it is on.");
         DeleteHeld = Digital("DeleteHeld", "Delete Held", "Deletes what the desktop hand is carrying. Undo brings it back.");
+        Inspect = Digital("Inspect", "Open Inspector", "Opens an inspector on what the dev tool has selected. With the node tool out, opens or closes its node browser.");
     }
 }
 
@@ -249,16 +257,16 @@ public sealed class ToolActions : InputActionGroup
 
     public ToolActions(InputActionSet set) : base(set)
     {
-        Glue = Digital("Glue", "Glue Tool");
+        Glue = Digital("Glue", "Glue Gun");
         PutAway = Digital("PutAway", "Put Tool Away");
         DevTool = Digital("DevTool", "Dev Tool");
         NodeGraph = Digital("NodeGraph", "Node Graph Tool");
-        Material = Digital("Material", "Material Tool");
-        Shape = Digital("Shape", "Shape Tool");
-        Light = Digital("Light", "Light Tool");
-        Microphone = Digital("Microphone", "Microphone Tool", "Records your voice into a clip.");
+        Material = Digital("Material", "Material Brush");
+        Shape = Digital("Shape", "Shape Maker");
+        Light = Digital("Light", "Light Placer");
+        Microphone = Digital("Microphone", "Voice Recorder", "Records your voice into a clip.");
         MeshCollider = Digital("MeshCollider", "Mesh Collider Tool");
-        Meter = Digital("Meter", "Meter Tool");
+        Meter = Digital("Meter", "Tape Measure");
         ByKey = new[] { Glue, PutAway, DevTool, NodeGraph, Material, Shape, Light, Microphone, MeshCollider, Meter };
     }
 }

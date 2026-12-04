@@ -317,6 +317,7 @@ public sealed class VRControllerSource : IInputSource
             InputControlCatalog.VRStickPress => _clickPad ? _padPress == PadPress.Centre : controller.ThumbstickPressed,
             InputControlCatalog.VRStickTouch => controller.ThumbstickTouched,
             InputControlCatalog.VRPadPress => controller.TouchpadPressed,
+            InputControlCatalog.VRPadTouch => controller.TouchpadTouched,
             InputControlCatalog.VRSelectPress => ReadSelectPress(controller),
             InputControlCatalog.VRMenuHold => controller.MenuHoldFired,
             InputControlCatalog.VRMenuTap => controller.MenuTapFired,
@@ -327,6 +328,12 @@ public sealed class VRControllerSource : IInputSource
     private bool ReadSelectPress(VRController controller)
         => SelectionUsesTouchpad(_input, _side) ? controller.TouchpadPressed
             : _clickPad ? _padPress == PadPress.Centre : controller.ThumbstickPressed;
+
+    internal ControlRef PhysicalControl(in ControlRef control)
+        => control.Control == InputControlCatalog.VRSelectPress
+            ? ControlRef.VR(control.Side, SelectionUsesTouchpad(_input, _side)
+                ? InputControlCatalog.VRPadPress : InputControlCatalog.VRStickPress)
+            : control;
 
     internal static bool SelectionUsesTouchpad(InputInterface input, Chirality side)
     {
@@ -387,7 +394,7 @@ public sealed class VRControllerSource : IInputSource
 
         foreach (var id in InputControlCatalog.ControlsFor(InputDeviceKind.VRController))
         {
-            if (id is InputControlCatalog.VRStick or InputControlCatalog.VRPad)
+            if (id is InputControlCatalog.VRStick or InputControlCatalog.VRPad or InputControlCatalog.VRPadTouch)
                 continue;
             var candidate = ControlRef.VR(_side, id);
             if (ReadDigital(candidate))

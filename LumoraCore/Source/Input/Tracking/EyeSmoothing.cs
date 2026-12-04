@@ -47,6 +47,9 @@ internal sealed class EyeSmoothing
             _shown.LeftFrown += (reading.LeftFrown - _shown.LeftFrown) * lids;
             _shown.RightFrown += (reading.RightFrown - _shown.RightFrown) * lids;
             _shown.PupilDilation = reading.PupilDilation;
+            _shown.FocusDistance = reading.FocusDistance > 0f && _shown.FocusDistance > 0f
+                ? _shown.FocusDistance + (reading.FocusDistance - _shown.FocusDistance) * gaze
+                : reading.FocusDistance;
         }
         _lastTicks = now;
 
@@ -63,6 +66,7 @@ internal sealed class EyeSmoothing
         head.RightEyeSqueeze = _shown.RightSqueeze;
         head.LeftEyeFrown = _shown.LeftFrown;
         head.RightEyeFrown = _shown.RightFrown;
+        head.EyeFocusDistance = _shown.FocusDistance;
     }
 
     // fraction of the way to the reading covered this frame, all of it at full speed

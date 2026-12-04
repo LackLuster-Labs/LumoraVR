@@ -43,8 +43,11 @@ public class VRController : InputDevice
 
     // squeeze sits above zero from just holding a force handle, press comes off force there, off value elsewhere
     // keep the gap between the two thresholds wide, it stops a resting hand chattering -xlinka
+    // stock press, grip pressure in settings moves it and the release keeps the same share of it -xlinka
     public const float GripPressThreshold = 0.45f;
     public const float GripReleaseThreshold = 0.28f;
+
+    public static float GripReleaseFor(float press) => press * (GripReleaseThreshold / GripPressThreshold);
 
     public float GripValue { get; set; }
     public float GripForce { get; set; }
@@ -113,7 +116,8 @@ public class VRController : InputDevice
     public void Advance(float deltaTime, VRController? otherHand)
     {
         float gripSource = HasGripForce ? GripForce : GripValue;
-        GripPressed = _grip.Update(gripSource, GripPressThreshold, GripReleaseThreshold);
+        float gripPress = EngineSettings.GripPressure;
+        GripPressed = _grip.Update(gripSource, gripPress, GripReleaseFor(gripPress));
 
         _trigger.Update(TriggerValue, TriggerClick, HasTriggerClick, !TriggerIsPinch, deltaTime);
 

@@ -133,6 +133,12 @@ public static class InputBindingDefaults
         {
             action.Bind(ControlRef.Key(Key.Escape));
         }
+        // alt is only a modifier in the camera chords and a chord owns its own key, so alt + F and alt + right still
+        // reach the camera -xlinka
+        else if (action == loco.FreeLook)
+        {
+            action.Bind(LeftAlt);
+        }
         else if (action == loco.Respawn)
         {
             // chord so it owns R while ctrl is down and never also fires the tool secondary
@@ -265,6 +271,10 @@ public static class InputBindingDefaults
                 action.Bind(ControlRef.Pad(Cat.PadDPadDown), target: BindingAxis.Y, scale: -1f);
             }
         }
+        else if (action == hand.TouchScroll)
+        {
+            action.Bind(ControlRef.VR(side, Cat.VRPadTouch));
+        }
         else if (action == hand.Stick)
         {
             action.Bind(ControlRef.VR(side, Cat.VRStick));
@@ -381,6 +391,15 @@ public static class InputBindingDefaults
             BindChord(action, ControlRef.Mouse(Cat.MouseRight), LeftAlt, RightAlt);
         else if (action == camera.Zoom)
             BindChord(action, ControlRef.Mouse(Cat.MouseWheel), LeftCtrl, RightCtrl);
+        // the X key sits between slow walk and crouch with nothing else on it, the thumb button lets one hand hold and
+        // scroll - xlinka
+        else if (action == camera.ZoomView)
+        {
+            action.Bind(ControlRef.Key(Key.X));
+            action.Bind(ControlRef.Mouse(Cat.MouseButton4));
+        }
+        else if (action == camera.ZoomAmount)
+            action.Bind(ControlRef.Mouse(Cat.MouseWheel));
     }
 
     private static void ApplyEditing(InputBindingMap map, InputAction action)
@@ -397,10 +416,10 @@ public static class InputBindingDefaults
             action.Bind(new InputBinding(key, modifiers: new[] { LeftCtrl }));
             action.Bind(new InputBinding(key, modifiers: new[] { RightCtrl }));
         }
-        else if (action == map.Editing.ToggleEditMode)
-            action.Bind(ControlRef.Key(Key.F2));
         else if (action == map.Editing.DeleteHeld)
             action.Bind(ControlRef.Key(Key.Delete));
+        else if (action == map.Editing.Inspect)
+            action.Bind(ControlRef.Key(Key.I));
     }
 
     // no headset or pad talk control, every button there already has a job. bindable from Controls

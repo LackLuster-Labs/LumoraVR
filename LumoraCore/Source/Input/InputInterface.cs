@@ -59,6 +59,7 @@ public class InputInterface : IDisposable
     // both step right after the action pass, both idle in a headset
     public StickLook StickLook { get; } = new StickLook();
     public PadCursor PadCursor { get; } = new PadCursor();
+    public DesktopViewZoom ViewZoom { get; } = new DesktopViewZoom();
 
     // VR devices, legacy compatibility
     public VRController LeftController { get; private set; } = null!;
@@ -79,6 +80,8 @@ public class InputInterface : IDisposable
     public float UserHeight { get; set; } = DEFAULT_USER_HEIGHT;
 
     public bool IsDashboardOpen { get; set; }
+
+    public bool IsPlatformDashboardOpen => _vrDrivers.Any(d => d.IsVRActive && d.IsPlatformDashboardOpen);
 
     public IClipboardText? ClipboardText { get; set; }
 
@@ -558,6 +561,9 @@ public class InputInterface : IDisposable
 
     #region Driver Registration
 
+    public IBodyTrackingDriver? GetBodyTrackingDriver(BodyTrackingSource source)
+        => _inputDrivers.OfType<IBodyTrackingDriver>().FirstOrDefault(driver => driver.Source == source);
+
     public void RegisterInputDriver(IInputDriver driver)
     {
         _inputDrivers.Add(driver);
@@ -799,11 +805,12 @@ public class InputInterface : IDisposable
         Actions?.Evaluate(deltaTime);
         Lumora.Core.Components.Interaction.DesktopAutoscroll.Step(this, deltaTime);
         StepPadLook(deltaTime);
+        ViewZoom.Step(this);
         RespawnOnKey();
         Management.WorldKeys.Step(Actions);
         Audio.MicTalk.Step(Actions);
 
-        // TrackedDevicePositioner updates slots in the before pass
+        // TrackedDeviceDriver updates slots in the before pass
         DispatchInputReceivers(before: true);
 
         DispatchInputReceivers(before: false);

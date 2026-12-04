@@ -60,10 +60,10 @@ public static class KeyboardLift
         var rect = field.GetComponent<RectTransform>();
         if (root == null || rect == null)
             return false;
-        var whole = root.LocalComputeRect;
+        var whole = root.ArrangedRect;
         if (!(whole.height > 0f))
             return false;
-        var shown = rect.LocalComputeRect;
+        var shown = rect.ArrangedRect;
         var scroll = canvas.ScrollOffsetOf(field);
         float wholeTop = whole.y + whole.height;
         top = (wholeTop - (shown.y + shown.height + scroll.y)) / whole.height;

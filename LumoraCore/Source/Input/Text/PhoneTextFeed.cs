@@ -16,6 +16,7 @@ public enum PhoneKey
     Enter,
     Left,
     Right,
+    ShiftEnter,
 }
 
 // phone Backspace counts UTF-16 units so consume surrogate-pair duplicates without deleting another character
@@ -105,13 +106,15 @@ public sealed class PhoneTextFeed
                     field.PressDelete();
                     break;
                 case PhoneKey.Enter:
-                    if (!field.Multiline.Value)
+                case PhoneKey.ShiftEnter:
+                    bool shift = key == PhoneKey.ShiftEnter;
+                    if (!field.BreaksLine(shift))
                     {
                         _showAgain = true;
-                        field.PressEnter();
+                        field.PressEnter(shift);
                         continue;
                     }
-                    field.PressEnter();
+                    field.PressEnter(shift);
                     break;
                 case PhoneKey.Left:
                     field.MoveCaretBy(-1);
@@ -150,6 +153,7 @@ public sealed class PhoneTextFeed
                     Owe(before, screen.FocusedField.Length);
                     break;
                 case PhoneKey.Enter:
+                case PhoneKey.ShiftEnter:
                     _showAgain = true;
                     dash.FeedEnter();
                     continue;

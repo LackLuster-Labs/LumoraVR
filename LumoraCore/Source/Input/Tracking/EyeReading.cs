@@ -20,6 +20,8 @@ public struct EyeReading
     public float RightSqueeze;
     public float LeftFrown;
     public float RightFrown;
+    // metres from between the eyes to what they look at, 0 when the source can't tell - xlinka
+    public float FocusDistance;
 
     public static EyeReading Open => new() { LeftOpenness = 1f, RightOpenness = 1f };
 }

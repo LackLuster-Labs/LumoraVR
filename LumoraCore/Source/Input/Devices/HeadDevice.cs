@@ -36,6 +36,9 @@ public class HeadDevice : InputDevice
 
     public float IPD { get; set; } = 0.063f; // metres, default 63mm
 
+    // metres to what the eyes look at when the source measures it, 0 otherwise
+    public float EyeFocusDistance { get; set; }
+
     public float TrackingConfidence { get; set; } = 1f;
 
     public bool HasEyeTracking { get; set; }
@@ -52,6 +55,7 @@ public class HeadDevice : InputDevice
     public const int RankHeadsetGaze = 1;
     public const int RankFaceTracker = 2;
     public const int RankEyeTracker = 3;
+    public const int RankExternalTracker = 4;
 
     public object? EyeOwner { get; private set; }
     private int _eyeRank;
@@ -102,6 +106,7 @@ public class HeadDevice : InputDevice
         RightEyeSqueeze = 0f;
         LeftEyeFrown = 0f;
         RightEyeFrown = 0f;
+        EyeFocusDistance = 0f;
     }
 
     // view forward is local -Z

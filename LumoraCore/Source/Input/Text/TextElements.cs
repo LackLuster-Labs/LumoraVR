@@ -30,4 +30,13 @@ internal static class TextElements
         => caret >= text.Length ? text.Length : Previous(text, caret + 1);
 
     public static string RemoveLast(string text) => text[..Previous(text, text.Length)];
+
+    // a name's first shown character, a whole emoji or accented letter, never half a surrogate pair. that half
+    // took down the canvas drawing it - xlinka
+    public static string First(string text)
+        => string.IsNullOrEmpty(text) ? string.Empty : StringInfo.GetNextTextElement(text, 0);
+
+    // at most max chars ending on a character boundary
+    public static string Cut(string text, int max)
+        => max <= 0 ? string.Empty : text.Length <= max ? text : text[..Floor(text, max)];
 }

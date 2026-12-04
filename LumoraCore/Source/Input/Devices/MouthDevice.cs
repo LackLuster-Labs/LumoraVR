@@ -96,6 +96,7 @@ public class MouthDevice : InputDevice
     // only the current source may clear mouth state with higher rank preempting and equal rank retaining first claim - xlinka
     public const int RankHeadsetRuntime = 1;
     public const int RankBabble = 2;
+    public const int RankExternalTracker = 3;
 
     public object? Owner { get; private set; }
     private int _rank;

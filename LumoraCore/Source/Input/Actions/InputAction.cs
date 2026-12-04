@@ -72,6 +72,16 @@ public abstract class InputAction
 
     public void ClearBindings() => _bindings.Clear();
 
+    internal bool RemoveBinding(InputBinding binding) => _bindings.Remove(binding);
+
+    internal bool HasBinding(InputBinding binding)
+    {
+        foreach (var existing in _bindings)
+            if (existing.Matches(binding))
+                return true;
+        return false;
+    }
+
     public void ClearBindings(InputDeviceKind device)
     {
         for (int i = _bindings.Count - 1; i >= 0; i--)

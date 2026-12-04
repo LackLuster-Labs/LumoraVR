@@ -130,6 +130,7 @@ public static class InputControlCatalog
     public const string VRStickTouch = "StickTouch";
     public const string VRPad = "Pad";
     public const string VRPadPress = "PadPress";
+    public const string VRPadTouch = "PadTouch";
 
     // menu buttons two jobs on a controller without a dash button, MenuHold fires once at full charge, MenuTap once
     // on release before the tap limit
@@ -171,7 +172,7 @@ public static class InputControlCatalog
     private static readonly string[] _vrControls =
     {
         VRTrigger, VRGrip, VRPrimary, VRSecondary, VRMenu, VRStick, VRStickPress, VRStickTouch,
-        VRPad, VRPadPress, VRMenuHold, VRMenuTap, VRSelectPress, VRFaceLeft, VRFaceUp, VRShoulder
+        VRPad, VRPadPress, VRPadTouch, VRMenuHold, VRMenuTap, VRSelectPress, VRFaceLeft, VRFaceUp, VRShoulder
     };
 
     // build both maps together. Field initializers run top to bottom and cross-calls can read the other map while null - xlinka
@@ -284,6 +285,7 @@ public static class InputControlCatalog
                     VRStickTouch => "Stick Touch",
                     VRPad => "Touchpad",
                     VRPadPress => "Touchpad Press",
+                    VRPadTouch => "Touchpad Touch",
                     VRSelectPress => "Stick / Index Touchpad Press",
                     VRMenuHold => "Menu (hold; press on WMR)",
                     VRMenuTap => "Menu (tap; pad press on WMR)",

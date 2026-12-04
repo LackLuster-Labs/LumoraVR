@@ -50,6 +50,28 @@ public sealed class InputBinding
         return this;
     }
 
+    internal bool Matches(InputBinding other)
+    {
+        if (Control != other.Control || Source != other.Source || Target != other.Target
+            || Scale != other.Scale || Modifiers.Count != other.Modifiers.Count)
+            return false;
+        foreach (var modifier in Modifiers)
+        {
+            bool found = false;
+            foreach (var candidate in other.Modifiers)
+            {
+                if (modifier == candidate)
+                {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
+                return false;
+        }
+        return true;
+    }
+
     public bool ModifiersSatisfied(IInputSource? sourceForControl, Func<ControlRef, IInputSource?> resolve)
     {
         for (int i = 0; i < Modifiers.Count; i++)
