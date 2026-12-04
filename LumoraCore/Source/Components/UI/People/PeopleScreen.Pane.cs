@@ -20,8 +20,14 @@ public sealed partial class PeopleScreen
     private const float TagHeight = 18f;
     private const float MoreWidth = 34f;
     private const float SwitchWidth = PeopleMetrics.SwitchSegment * 2f + 4f;
-    private const float NoteHeight = 28f;
-    private const float StatusHeight = 20f;
+    private const float ModeHeight = 16f;
+    private const float ModeSpill = 10f;
+    private const float BubbleTop = 8f;
+    private const float BubbleHeight = 22f;
+    // past the back button when the pane shows on its own
+    private const float BubbleLeftNarrow = 50f;
+    private const float BubbleLeftWide = 10f;
+    private const float RowGap = 12f;
 
     private PaneView _pane = PaneView.Empty;
     private string _personId = string.Empty;
@@ -51,18 +57,18 @@ public sealed partial class PeopleScreen
     private readonly PeopleTag[] _tags = new PeopleTag[TagCount];
     private Text? _clockText;
     private Text? _languagesText;
-    private RoundedPanel? _statusDot;
-    private RectTransform? _statusDotRect;
-    private Text? _statusText;
-    private RectTransform? _statusRect;
-    private Slot? _noteHost;
-    private TextInput? _note;
+    private Slot? _bubble;
+    private RectTransform? _bubbleRect;
+    private Text? _bubbleText;
+    private Text? _modeText;
     private Slot? _actions;
     private string _actionsSignature = string.Empty;
     private float _actionsWidth;
     private Slot? _switch;
     private SettingsChip? _tabProfile;
     private SettingsChip? _tabChat;
+    private Slot? _more;
+    private Slot? _rule;
 
     private Text? _titleText;
     private Text? _titleSub;
@@ -78,7 +84,7 @@ public sealed partial class PeopleScreen
         _bodyBar = DashScrollbar.OnRightEdge(_bodyArea, 0f, 0f, 0f);
         _bodyBar.Bind(_body.Scroll, SettingsUI.Rect(viewport), _body.ContentSlot == null ? null : SettingsUI.Rect(_body.ContentSlot), MarkDirty);
         if (_body.Scroll != null)
-            _body.Scroll.ScrollChanged += OnBodyScrolled;
+            _chatFollow = new ScrollFollow(_body.Scroll);
 
         BuildCompose(pane);
         BuildPersonHeader(pane);
@@ -90,7 +96,7 @@ public sealed partial class PeopleScreen
     private void BuildPersonHeader(Slot pane)
     {
         var header = SettingsUI.Fill(pane, "PersonHeader");
-        header.AttachComponent<GraphicChunkRoot>();
+        header.AttachComponent<DrawBatchRoot>();
         _personHeader = header;
 
         var bannerHost = SettingsUI.Child(header, "Banner", new float2(0f, 1f), new float2(1f, 1f),
@@ -100,12 +106,18 @@ public sealed partial class PeopleScreen
         _faceHost = SettingsUI.Child(header, "Face", new float2(0f, 1f), new float2(0f, 1f),
             new float2(PeopleMetrics.FaceLeft, -(PeopleMetrics.FaceTop + PeopleMetrics.FaceSize)),
             new float2(PeopleMetrics.FaceLeft + PeopleMetrics.FaceSize, -PeopleMetrics.FaceTop));
-        _faceHost.AttachComponent<GraphicChunkRoot>();
+        _faceHost.AttachComponent<DrawBatchRoot>();
         _face = PeopleAvatar.Build(_faceHost, _fonts.Strong, PeopleMetrics.FaceSize, PeopleMetrics.FaceRing, 0f, DashTheme.FontDisplay);
-        BuildReportPill(_faceHost);
+        BuildBubble(header);
+
+        // official status under the picture, where the report button used to leave a gap (issue 382)
+        float faceBottom = PeopleMetrics.FaceTop + PeopleMetrics.FaceSize;
+        _modeText = SettingsUI.Label(header, "Mode", _fonts.Medium, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Center,
+            new float2(0f, 1f), new float2(0f, 1f), new float2(PeopleMetrics.FaceLeft - ModeSpill, -(faceBottom + 2f + ModeHeight)),
+            new float2(PeopleMetrics.FaceLeft + PeopleMetrics.FaceSize + ModeSpill, -(faceBottom + 2f)), shrinkToFit: true);
 
         _backPlate = SettingsUI.Child(header, "Back", new float2(0f, 1f), new float2(0f, 1f), new float2(8f, -42f), new float2(42f, -8f));
-        _backPlate.AttachComponent<GraphicChunkRoot>();
+        _backPlate.AttachComponent<DrawBatchRoot>();
         IconButton(_backPlate, "back", DashTheme.GlassChrome, BackToList);
 
         _name = SettingsUI.Label(header, "Name", _fonts.Strong, DashTheme.FontTitle, DashTheme.Text, TextHorizontalAlignment.Left,
@@ -124,27 +136,38 @@ public sealed partial class PeopleScreen
         _languagesText = SettingsUI.Label(header, "Languages", _fonts.Medium, DashTheme.FontLabel, DashTheme.TextDim, TextHorizontalAlignment.Left,
             new float2(0f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
 
-        var dot = SettingsUI.Child(header, "StatusDot", new float2(0f, 1f), new float2(0f, 1f), float2.Zero, new float2(8f, 8f));
-        _statusDot = SettingsUI.Panel(dot, DashTheme.TextMuted, color.Transparent, 4f);
-        _statusDotRect = SettingsUI.Rect(dot);
-        _statusText = SettingsUI.Label(header, "Status", _fonts.Body, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
-            new float2(0f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
-        _statusRect = SettingsUI.Rect(_statusText.Slot);
-
-        _noteHost = SettingsUI.Child(header, "Note", new float2(0f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
-        _note = DashTextField.Attach(_noteHost, _fonts.Body, DashTheme.FontSmall, string.Empty, SocialLimits.NoteMax);
-        LocaleTextRegistry.Bind(_note.Placeholder, PeopleLocale.NoteHint);
-        _note.SubmitOnBlur.Value = true;
-        _note.EditingFinished += (_, text) => CommitNote(text);
+        // chat first and on the left, its the one people press most (issue 382)
+        _switch = SettingsUI.Child(header, "Switch", new float2(0f, 1f), new float2(0f, 1f), float2.Zero, float2.Zero);
+        SettingsUI.Panel(_switch, DashTheme.Field.WithAlpha(0.6f), DashTheme.Outline, DashTheme.RadiusControl + 1f);
+        _tabChat = Segment(_switch, "Chat", 0, () => PickTab(PersonTab.Chat));
+        _tabProfile = Segment(_switch, "Profile", 1, () => PickTab(PersonTab.Profile));
 
         _actions = SettingsUI.Child(header, "Actions", new float2(0f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
-        _actions.AttachComponent<GraphicChunkRoot>();
+        _actions.AttachComponent<DrawBatchRoot>();
 
-        _switch = SettingsUI.Child(header, "Switch", new float2(1f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
-        SettingsUI.Panel(_switch, DashTheme.Field.WithAlpha(0.6f), DashTheme.Outline, DashTheme.RadiusControl + 1f);
-        _tabProfile = Segment(_switch, "Profile", 0, () => SwitchTab(PersonTab.Profile));
-        _tabChat = Segment(_switch, "Chat", 1, () => SwitchTab(PersonTab.Chat));
+        _more = SettingsUI.Child(header, "More", new float2(1f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
+        IconButton(_more, "more", DashTheme.Surface, OpenMoreMenu, DashTheme.GlyphInk(ActionColour.Of(ActionColour.More)));
+
+        _rule = SettingsUI.Child(header, "Rule", new float2(0f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
+        _rule.AttachComponent<Image>().Tint.Value = DashTheme.OutlineStrong;
         header.ActiveSelf.Value = false;
+    }
+
+    // the line they set themselves, a bubble on the banner trailing two dots down to the face
+    private void BuildBubble(Slot header)
+    {
+        var bubble = SettingsUI.Child(header, "Bubble", new float2(0f, 1f), new float2(0f, 1f), float2.Zero, float2.Zero);
+        bubble.AttachComponent<DrawBatchRoot>();
+        SettingsUI.Panel(bubble, DashTheme.Panel.WithAlpha(0.92f), DashTheme.OutlineStrong, BubbleHeight * 0.5f);
+        _bubbleText = SettingsUI.Label(bubble, "Text", _fonts.Body, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Left,
+            float2.Zero, float2.One, new float2(10f, 0f), new float2(-10f, 0f), shrinkToFit: true);
+        var big = SettingsUI.Child(bubble, "Dot", float2.Zero, float2.Zero, new float2(14f, -10f), new float2(21f, -3f));
+        SettingsUI.Panel(big, DashTheme.Panel.WithAlpha(0.92f), DashTheme.OutlineStrong, 3.5f);
+        var small = SettingsUI.Child(bubble, "Dot2", float2.Zero, float2.Zero, new float2(20f, -17f), new float2(24f, -13f));
+        SettingsUI.Panel(small, DashTheme.Panel.WithAlpha(0.92f), DashTheme.OutlineStrong, 2f);
+        _bubble = bubble;
+        _bubbleRect = SettingsUI.Rect(bubble);
+        bubble.ActiveSelf.Value = false;
     }
 
     private SettingsChip Segment(Slot strip, string name, int index, Action onClick)
@@ -160,7 +183,7 @@ public sealed partial class PeopleScreen
     {
         var header = SettingsUI.Child(pane, "TitleHeader", new float2(0f, 1f), new float2(1f, 1f),
             new float2(0f, -PeopleMetrics.TitleHeight), float2.Zero);
-        header.AttachComponent<GraphicChunkRoot>();
+        header.AttachComponent<DrawBatchRoot>();
         _titleHeader = header;
         _titleBack = SettingsUI.Child(header, "Back", new float2(0f, 0.5f), new float2(0f, 0.5f), new float2(0f, -17f), new float2(34f, 17f));
         IconButton(_titleBack, "back", color.Transparent, BackFromTitle);
@@ -186,7 +209,7 @@ public sealed partial class PeopleScreen
         if (_dashboard != null)
             image.Texture.Target = _dashboard.IconProvider("friends");
         image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         image.Tint.Value = DashTheme.Accent;
         var title = SettingsUI.Label(column, "Title", _fonts.Medium, DashTheme.FontHeading, DashTheme.Text, TextHorizontalAlignment.Center,
             new float2(0f, 1f), new float2(1f, 1f), new float2(0f, -96f), new float2(0f, -68f), shrinkToFit: true);
@@ -205,15 +228,15 @@ public sealed partial class PeopleScreen
         _headerDirty = true;
     }
 
-    private void IconButton(Slot cell, string icon, in color rest, Action onClick)
+    private void IconButton(Slot cell, string icon, in color rest, Action onClick, color? ink = null)
     {
         var plate = SettingsUI.Panel(cell, rest, color.Transparent, DashTheme.RadiusControl);
         var button = cell.AttachComponent<Button>();
         button.Clicked += (_, _) => onClick();
-        var fill = button.AddColorDriver(plate.Color, rest, InteractionColorMode.Direct);
-        fill.NormalColor.Value = rest;
-        fill.HighlightColor.Value = DashTheme.GlassCardHover;
-        fill.PressedColor.Value = DashTheme.GlassCardPressed;
+        var fill = button.AddStateTint(plate.Color, rest, TintBlend.Replace);
+        fill.RestColor.Value = rest;
+        fill.HoverColor.Value = DashTheme.GlassCardHover;
+        fill.PushedColor.Value = DashTheme.GlassCardPressed;
         fill.DisabledColor.Value = rest;
         fill.Apply();
         var glyph = SettingsUI.Child(cell, "Glyph", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), new float2(-9f, -9f), new float2(9f, 9f));
@@ -221,8 +244,8 @@ public sealed partial class PeopleScreen
         if (_dashboard != null)
             image.Texture.Target = _dashboard.IconProvider(icon);
         image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
-        image.Tint.Value = DashTheme.Text;
+        image.HitTarget.Value = false;
+        image.Tint.Value = ink ?? DashTheme.Text;
     }
 
     // WHO IS ON SHOW
@@ -297,6 +320,9 @@ public sealed partial class PeopleScreen
         bool same = _pane == PaneView.Person && string.Equals(userId, _personId, StringComparison.Ordinal);
         bool self = string.Equals(userId, SelfId, StringComparison.Ordinal);
         if (self && tab == PersonTab.Chat)
+            tab = PersonTab.Profile;
+        // someone who is not a friend always opens on their profile (issue 381)
+        if (tab == PersonTab.Chat && Social is { IsReady: true } && RelationOf(userId) != SocialRelations.Friend)
             tab = PersonTab.Profile;
         if (!same)
         {
@@ -380,6 +406,22 @@ public sealed partial class PeopleScreen
         }
         BackToList();
     }
+
+    // a friend opens on the side last picked here, the list and nameplates read it back (issue 381)
+    private void PickTab(PersonTab tab)
+    {
+        if (_pane != PaneView.Person || tab is not (PersonTab.Chat or PersonTab.Profile))
+            return;
+        if (PeopleOpenOn.Chat != (tab == PersonTab.Chat))
+        {
+            PeopleOpenOn.Remember(tab == PersonTab.Chat);
+            _listDirty = true;
+        }
+        SwitchTab(tab);
+    }
+
+    private PersonTab OpenOn(string userId)
+        => PeopleOpenOn.Chat && RelationOf(userId) == SocialRelations.Friend ? PersonTab.Chat : PersonTab.Profile;
 
     private void SwitchTab(PersonTab tab)
     {
@@ -559,6 +601,8 @@ public sealed partial class PeopleScreen
         _headerHeight = PeopleMetrics.TitleHeight + 10f;
     }
 
+    // laid out top down from the banner. the action row and the rule line up with the profile cards under them, and
+    // a part with nothing to show takes no room, so a stranger or an offline friend leaves no gaps (issue 382) - xlinka
     private void BindPersonHeader()
     {
         var shown = Shown();
@@ -567,14 +611,22 @@ public sealed partial class PeopleScreen
         var tint = PeopleFormat.NameColor(shown?.NameColor);
         string relation = RelationOf(_personId, shown?.Relation);
         bool self = relation == SocialRelations.Self;
+        bool friend = relation == SocialRelations.Friend;
+        // chat is for friends, an unfriend or block while it was open goes back to the profile
+        if (_tab == PersonTab.Chat && !friend && social is { IsReady: true })
+            SetTab(PersonTab.Profile, force: true);
         var presence = self ? null : LivePresence(_personId);
-        string? mode = self ? (Social?.OwnStatusMode ?? shown?.StatusMode ?? StatusModes.Online) : presence?.Mode ?? (relation == SocialRelations.Friend ? StatusModes.Offline : null);
+        // only friends see presence, a stale copy from before an unfriend shows nothing
+        string? mode = self ? (social?.OwnStatusMode ?? shown?.StatusMode ?? StatusModes.Online)
+            : friend ? presence?.Mode ?? StatusModes.Offline : null;
+        float paneWidth = SettingsUI.Rect(_personPane!).ArrangedRect.width;
+        float inset = DashScrollbar.Width + ScrollbarGap;
 
         bool animate = shown?.AnimatedPictures == true;
         _banner!.Bind(_pictures, shown?.BannerHash, tint, animate);
         _face!.Bind(_pictures, shown?.AvatarHash, name, tint, mode, animate);
-        BindReportPill();
         PeopleShow.Set(_backPlate!, !_wide);
+        BindBubble(shown?.StatusText ?? string.Empty, paneWidth);
 
         ListingStyle.SetText(_name!, PeopleFormat.NameWithPronouns(name, shown?.Pronouns));
         _headerLink!.Bind(_tab == PersonTab.Chat ? _personId : null, tint);
@@ -583,7 +635,8 @@ public sealed partial class PeopleScreen
         string clockLine = clock == null ? string.Empty : PeopleLocale.TheirTime(clock).Resolve();
         ListingStyle.SetText(_clockText!, clockLine);
         PeopleShow.Set(_clockText!.Slot, clockLine.Length > 0);
-        float rightBand = clockLine.Length > 0 ? 160f : 14f;
+        SettingsUI.SetOffsets(SettingsUI.Rect(_clockText.Slot), new float2(-(inset + 136f), -98f), new float2(-inset, -80f));
+        float rightBand = clockLine.Length > 0 ? inset + 146f : inset;
         SettingsUI.SetOffsets(_nameRect!, new float2(PeopleMetrics.NameLeft, -104f), new float2(-rightBand, -80f));
 
         float x = PeopleMetrics.NameLeft;
@@ -606,155 +659,127 @@ public sealed partial class PeopleScreen
         string languages = PeopleFormat.LanguageCodes(shown?.Languages ?? (IReadOnlyList<string>)Array.Empty<string>());
         ListingStyle.SetText(_languagesText!, languages);
         PeopleShow.Set(_languagesText!.Slot, languages.Length > 0);
-        SettingsUI.SetOffsets(SettingsUI.Rect(_languagesText.Slot), new float2(x + (tag > 0 ? 4f : 0f), -(108f + TagHeight)), new float2(-14f, -108f));
+        SettingsUI.SetOffsets(SettingsUI.Rect(_languagesText.Slot), new float2(x + (tag > 0 ? 4f : 0f), -(108f + TagHeight)), new float2(-inset, -108f));
 
-        float y = MathF.Max(PeopleMetrics.FaceTop + PeopleMetrics.FaceSize, 108f + TagHeight) + 10f;
-        bool typing = relation == SocialRelations.Friend && IsTyping(_personId);
-        string status = typing ? TypingLine(mode) : StatusLine(shown, relation, presence, mode);
-        bool hasStatus = status.Length > 0;
-        PeopleShow.Set(_statusDot!.Slot, hasStatus && mode != null);
-        PeopleShow.Set(_statusText!.Slot, hasStatus);
-        if (hasStatus)
-        {
-            SettingsUI.SetFill(_statusDot, PeopleFormat.StatusColor(mode));
-            SettingsUI.SetOffsets(_statusDotRect!, new float2(PeopleMetrics.FaceLeft + 2f, -(y + 14f)), new float2(PeopleMetrics.FaceLeft + 10f, -(y + 6f)));
-            float textLeft = PeopleMetrics.FaceLeft + (mode != null ? 18f : 0f);
-            SettingsUI.SetOffsets(_statusRect!, new float2(textLeft, -(y + StatusHeight)), new float2(-14f, -y));
-            ListingStyle.SetText(_statusText, status);
-            ListingStyle.SetTextColor(_statusText, typing ? DashTheme.Accent : DashTheme.TextDim);
-            y += StatusHeight + 8f;
-        }
+        bool typing = friend && IsTyping(_personId);
+        string modeLine = typing ? PeopleLocale.ChatTyping.Resolve() : mode != null ? PeopleFormat.StatusLabel(mode) : string.Empty;
+        PeopleShow.Set(_modeText!.Slot, modeLine.Length > 0);
+        ListingStyle.SetText(_modeText, modeLine);
+        ListingStyle.SetTextColor(_modeText, typing ? DashTheme.Accent : DashTheme.TextDim);
 
-        bool note = !self && relation != SocialRelations.Blocked && social != null;
-        PeopleShow.Set(_noteHost!, note);
-        if (note)
-        {
-            SettingsUI.SetOffsets(SettingsUI.Rect(_noteHost!), new float2(PeopleMetrics.FaceLeft, -(y + NoteHeight)), new float2(-14f, -y));
-            if (!_note!.IsFocused)
-            {
-                string value = shown?.Note ?? social!.FindFriend(_personId)?.Note ?? string.Empty;
-                if (!string.Equals(_note.Text.Value, value, StringComparison.Ordinal))
-                    _note.Text.Value = value;
-            }
-            y += NoteHeight + 8f;
-        }
+        float faceBottom = PeopleMetrics.FaceTop + PeopleMetrics.FaceSize + (modeLine.Length > 0 ? ModeHeight + 2f : 0f);
+        float nameBottom = tag > 0 || languages.Length > 0 ? 108f + TagHeight : 104f;
+        float y = MathF.Max(faceBottom, nameBottom) + RowGap;
 
-        float paneWidth = SettingsUI.Rect(_personPane!).LocalComputeRect.width;
-        bool showSwitch = !self && _tab != PersonTab.Edit;
+        bool showSwitch = friend && _tab != PersonTab.Edit;
         RebuildActions(relation, presence, self);
-        // switch goes at the end of the action row when it fits, else on its own row
-        float room = paneWidth - PeopleMetrics.FaceLeft - 14f;
-        bool inline = showSwitch && _actionsWidth + SwitchWidth + MoreWidth + 2f * PeopleMetrics.PillGap <= room;
-        SettingsUI.SetOffsets(SettingsUI.Rect(_actions!), new float2(PeopleMetrics.FaceLeft, -(y + PeopleMetrics.ActionHeight)), new float2(-14f, -y));
+        float height = PeopleMetrics.ActionHeight;
+        float lead = showSwitch ? SwitchWidth + PeopleMetrics.PillGap : 0f;
+        float tail = MoreWidth + PeopleMetrics.PillGap;
+        // join and invite sit between the switch and the "...", a pane too narrow for them puts them on a row of their own
+        bool wrap = paneWidth > 1f && _actionsWidth > 0f && lead + _actionsWidth + tail > paneWidth - inset;
 
         PeopleShow.Set(_switch!, showSwitch);
         if (showSwitch)
         {
-            var switchRect = SettingsUI.Rect(_switch!);
-            if (inline)
-            {
-                SettingsUI.SetAnchors(switchRect, new float2(1f, 1f), new float2(1f, 1f));
-                float right = 14f + MoreWidth + PeopleMetrics.PillGap;
-                SettingsUI.SetOffsets(switchRect, new float2(-(right + SwitchWidth), -(y + PeopleMetrics.ActionHeight)), new float2(-right, -y));
-                y += PeopleMetrics.ActionHeight;
-            }
-            else
-            {
-                y += PeopleMetrics.ActionHeight + 8f;
-                SettingsUI.SetAnchors(switchRect, new float2(0f, 1f), new float2(0f, 1f));
-                SettingsUI.SetOffsets(switchRect, new float2(PeopleMetrics.FaceLeft, -(y + PeopleMetrics.ActionHeight)),
-                    new float2(PeopleMetrics.FaceLeft + SwitchWidth, -y));
-                y += PeopleMetrics.ActionHeight;
-            }
+            SettingsUI.SetOffsets(SettingsUI.Rect(_switch!), new float2(0f, -(y + height)), new float2(SwitchWidth, -y));
             int unread = social?.UnreadFrom(_personId) ?? 0;
-            GroupBand.PaintAction(_tabProfile!, PeopleLocale.TabProfile.Resolve(), true, false, _tab == PersonTab.Profile);
             GroupBand.PaintAction(_tabChat!, unread > 0 && _tab != PersonTab.Chat ? PeopleLocale.TabChatUnread(unread).Resolve()
                 : PeopleLocale.TabChat.Resolve(), true, false, _tab == PersonTab.Chat);
+            GroupBand.PaintAction(_tabProfile!, PeopleLocale.TabProfile.Resolve(), true, false, _tab == PersonTab.Profile);
+        }
+        SettingsUI.SetOffsets(SettingsUI.Rect(_more!), new float2(-(inset + MoreWidth), -(y + height)), new float2(-inset, -y));
+        if (wrap)
+        {
+            y += height + PeopleMetrics.PillGap;
+            SettingsUI.SetOffsets(SettingsUI.Rect(_actions!), new float2(0f, -(y + height)), new float2(-inset, -y));
         }
         else
         {
-            y += PeopleMetrics.ActionHeight;
+            SettingsUI.SetOffsets(SettingsUI.Rect(_actions!), new float2(lead, -(y + height)), new float2(-(inset + tail), -y));
         }
-        _headerHeight = y + 12f;
+        y += height + RowGap;
+
+        SettingsUI.SetOffsets(SettingsUI.Rect(_rule!), new float2(0f, -(y + 1f)), new float2(-inset, -y));
+        _headerHeight = y + 1f + 10f;
     }
 
-    private static string TypingLine(string? mode)
+    // one line, sized to its words up to most of the banner, gone when they set none
+    private void BindBubble(string said, float paneWidth)
     {
-        string label = PeopleFormat.IsOnline(mode) ? PeopleFormat.StatusLabel(mode) : string.Empty;
-        string typing = PeopleLocale.ChatTyping.Resolve();
-        return label.Length > 0 ? PeopleLocale.StatusPair(label, typing).Resolve() : typing;
+        said = said.Trim();
+        PeopleShow.Set(_bubble!, said.Length > 0);
+        if (said.Length == 0)
+            return;
+        float left = _wide ? BubbleLeftWide : BubbleLeftNarrow;
+        float room = MathF.Max(120f, (paneWidth - left - 14f) * 0.7f);
+        float width = MathF.Min(room, 22f + said.Length * DashTheme.FontSmall * 0.58f);
+        SettingsUI.SetOffsets(_bubbleRect!, new float2(left, -(BubbleTop + BubbleHeight)), new float2(left + width, -BubbleTop));
+        ListingStyle.SetText(_bubbleText!, said);
     }
 
-    private static string StatusLine(ProfileInfo? shown, string relation, PresenceInfo? presence, string? mode)
-    {
-        if (shown == null)
-            return string.Empty;
-        string label = mode != null ? PeopleFormat.StatusLabel(mode) : string.Empty;
-        string text = shown.StatusText ?? string.Empty;
-        if (relation == SocialRelations.Self)
-            return text.Length > 0 ? PeopleLocale.StatusPair(label, text).Resolve() : label;
-        if (relation != SocialRelations.Friend)
-            return text;
-        if (presence != null && !presence.IsOnline)
-            return PeopleFormat.WhereLine(presence);
-        if (presence != null && PeopleFormat.InWorld(presence))
-        {
-            string where = PeopleFormat.WhereLine(presence);
-            return text.Length > 0 ? PeopleLocale.StatusTriple(label, where, text).Resolve() : PeopleLocale.StatusPair(label, where).Resolve();
-        }
-        return text.Length > 0 ? PeopleLocale.StatusPair(label, text).Resolve() : label;
-    }
-
-    // closures are safe here, the header is never pooled
+    // closures are safe here, the header is never pooled. each action wears its own colour, red only for what takes
+    // something away
     private void RebuildActions(string relation, PresenceInfo? presence, bool self)
     {
         var strip = _actions;
         if (strip == null)
             return;
-        bool joinable = presence != null && presence.IsOnline && presence.Joinable && !string.IsNullOrEmpty(presence.SessionId);
+        bool showJoin = FriendJoinAccess.HasLocation(presence);
+        bool joinable = FriendJoinAccess.CanJoin(presence);
         var inviteTo = relation == SocialRelations.Friend ? InviteWorld(out _) : null;
         if (inviteTo != null && IsIn(inviteTo, _personId))
             inviteTo = null;
-        string signature = string.Join("|", relation, joinable, _tab, self, LocaleManager.CurrentLocale, InviteKey(), inviteTo != null);
+        // the person on show is part of it, two friends alike kept the first one's pills so an invite went to them (issue 360) - xlinka
+        string signature = string.Join("|", _personId, relation, showJoin, joinable, _tab, self, LocaleManager.CurrentLocale, InviteKey(), inviteTo != null);
         if (string.Equals(signature, _actionsSignature, StringComparison.Ordinal))
             return;
         _actionsSignature = signature;
         strip.DestroyChildren();
 
         float x = 0f;
-        void Pill(string slotName, LocaleText label, bool lit, bool danger, Action onClick)
+        SettingsChip Chip(string slotName, string text)
         {
-            string text = label.Resolve();
             float width = MathF.Max(84f, 26f + text.Length * 7.4f);
             var host = SettingsUI.Child(strip, slotName, float2.Zero, new float2(0f, 1f), new float2(x, 0f), new float2(x + width, 0f));
-            var chip = SettingsChip.Build(host, _fonts.Medium, DashTheme.FontSmall, DashTheme.RadiusControl);
+            x += width + PeopleMetrics.PillGap;
+            return SettingsChip.Build(host, _fonts.Medium, DashTheme.FontSmall, DashTheme.RadiusControl);
+        }
+        void Pill(string slotName, LocaleText label, int hue, Action onClick)
+        {
+            string text = label.Resolve();
+            var chip = Chip(slotName, text);
+            ListingStyle.SetText(chip.Text, text);
+            ActionColour.PaintChip(chip, hue);
+            chip.Button.Clicked += (_, _) => onClick();
+        }
+        void Plain(string slotName, LocaleText label, bool lit, bool danger, Action onClick)
+        {
+            string text = label.Resolve();
+            var chip = Chip(slotName, text);
             GroupBand.PaintAction(chip, text, true, danger, lit);
             chip.Button.Clicked += (_, _) => onClick();
-            x += width + PeopleMetrics.PillGap;
         }
         void State(string slotName, LocaleText label, color tint)
         {
             string text = label.Resolve();
-            float width = MathF.Max(84f, 26f + text.Length * 7.4f);
-            var host = SettingsUI.Child(strip, slotName, float2.Zero, new float2(0f, 1f), new float2(x, 0f), new float2(x + width, 0f));
-            var chip = SettingsChip.Build(host, _fonts.Medium, DashTheme.FontSmall, DashTheme.RadiusControl);
+            var chip = Chip(slotName, text);
             ListingStyle.SetText(chip.Text, text);
             var fill = tint.WithAlpha(0.14f);
             chip.SetPaint(fill, fill, color.Transparent, new color(tint.r + (1f - tint.r) * 0.3f, tint.g + (1f - tint.g) * 0.3f, tint.b + (1f - tint.b) * 0.3f, 1f));
             chip.SetInteractable(false);
-            x += width + PeopleMetrics.PillGap;
         }
 
         if (self)
         {
             if (_tab == PersonTab.Edit)
             {
-                Pill("Save", PeopleLocale.Save, true, false, SaveProfile);
-                Pill("CancelEdit", PeopleLocale.Cancel, false, false, CancelEdit);
+                Plain("Save", PeopleLocale.Save, true, false, SaveProfile);
+                Plain("CancelEdit", PeopleLocale.Cancel, false, false, CancelEdit);
             }
             else
             {
-                Pill("Edit", PeopleLocale.EditProfile, true, false, BeginEdit);
+                Pill("Edit", PeopleLocale.EditProfile, ActionColour.Profile, BeginEdit);
             }
         }
         else
@@ -763,35 +788,33 @@ public sealed partial class PeopleScreen
             {
                 case SocialRelations.Friend:
                     if (joinable)
-                        Pill("Join", PeopleLocale.Join, true, false, JoinPerson);
-                    Pill("Message", PeopleLocale.Message, !joinable, false, () => SwitchTab(PersonTab.Chat));
+                        Pill("Join", PeopleLocale.Join, ActionColour.Join, JoinPerson);
+                    else if (showJoin)
+                        State("Join", PeopleLocale.Join, DashTheme.TextDim);
                     if (inviteTo != null)
                     {
                         string person = _personId;
-                        Pill("Invite", InviteLocale.InviteTo(InviteWorldName(inviteTo)), false, false, () => InvitePerson(person));
+                        Pill("Invite", InviteLocale.InviteTo(InviteWorldName(inviteTo)), ActionColour.Invite, () => InvitePerson(person));
                     }
-                    State("Friends", PeopleLocale.Friends, DashTheme.Positive);
                     break;
                 case SocialRelations.RequestSent:
                     State("Requested", PeopleLocale.Requested, DashTheme.TextDim);
-                    Pill("CancelRequest", PeopleLocale.CancelRequest, false, false, CancelShownRequest);
+                    Plain("CancelRequest", PeopleLocale.CancelRequest, false, true, CancelShownRequest);
                     break;
                 case SocialRelations.RequestReceived:
-                    Pill("Accept", PeopleLocale.Accept, true, false, AcceptShownRequest);
-                    Pill("Decline", PeopleLocale.Decline, false, false, DeclineShownRequest);
+                    Pill("Accept", PeopleLocale.Accept, ActionColour.Friends, AcceptShownRequest);
+                    Plain("Decline", PeopleLocale.Decline, false, true, DeclineShownRequest);
                     break;
                 case SocialRelations.Blocked:
-                    Pill("Unblock", PeopleLocale.Unblock, false, false, () => Unblock(_personId));
+                    Pill("Unblock", PeopleLocale.Unblock, ActionColour.Unblock, () => Unblock(_personId));
                     break;
                 default:
-                    Pill("AddFriend", PeopleLocale.AddFriend, true, false, () => AddFriend(_personId));
+                    Pill("AddFriend", PeopleLocale.AddFriend, ActionColour.Friends, () => AddFriend(_personId));
                     break;
             }
         }
 
         _actionsWidth = MathF.Max(0f, x - PeopleMetrics.PillGap);
-        var more = SettingsUI.Child(strip, "More", new float2(1f, 0f), new float2(1f, 1f), new float2(-MoreWidth, 0f), float2.Zero);
-        IconButton(more, "more", DashTheme.Surface, OpenMoreMenu);
     }
 
     // THE BODY
@@ -844,10 +867,10 @@ public sealed partial class PeopleScreen
 
     private float BodyWidth()
     {
-        float width = _body?.Slot.GetComponent<RectTransform>()?.LocalComputeRect.width ?? 0f;
+        float width = _body?.Slot.GetComponent<RectTransform>()?.ArrangedRect.width ?? 0f;
         if (width > 40f)
             return width;
-        float pane = _personPane != null ? SettingsUI.Rect(_personPane).LocalComputeRect.width : 0f;
+        float pane = _personPane != null ? SettingsUI.Rect(_personPane).ArrangedRect.width : 0f;
         return pane > 40f ? pane - DashScrollbar.Width - ScrollbarGap : 480f;
     }
 
@@ -862,26 +885,47 @@ public sealed partial class PeopleScreen
         string relation = RelationOf(_personId, shown.Relation);
         bool self = relation == SocialRelations.Self;
 
-        _bodyItems.AddRoot(new ListingHeader("h.where", self ? PeopleLocale.SectionWhereSelf : PeopleLocale.SectionWhere));
-        _bodyItems.AddRoot(self ? SelfWhere() : WhereItem(relation, LivePresence(_personId)));
+        var where = self ? SelfWhere() : WhereItem(relation, LivePresence(_personId));
+        if (where.InWorld && !string.IsNullOrWhiteSpace(where.Title))
+        {
+            _bodyItems.AddRoot(new ListingHeader("h.where", self ? PeopleLocale.SectionWhereSelf : PeopleLocale.SectionWhere));
+            _bodyItems.AddRoot(where);
+        }
 
-        _bodyItems.AddRoot(new ListingHeader("h.about", PeopleLocale.SectionAbout));
-        var render = string.IsNullOrWhiteSpace(shown.Bio) ? BioRender.Empty : BioMarkdown.Render(shown.Bio, PeopleFormat.BioInks);
-        // a bio of nothing but characters the render drops reads as no bio
-        bool hasBio = render.Rich.Length > 0;
-        string bio = hasBio ? render.Rich : PeopleLocale.NoBio.Resolve();
-        _bodyItems.AddRoot(new PeopleProseItem("about")
+        // the private note lives in the profile under its own title, not in the top section (issue 382)
+        if (!self && relation != SocialRelations.Blocked && Social != null)
         {
-            Text = bio,
-            Rich = hasBio,
-            Muted = !hasBio,
-            Height = ProseHeight(hasBio ? render.Plain : bio, BodyWidth() - 28f, DashTheme.FontBody) + 20f,
-        });
-        if (render.Links.Count > 0)
+            string person = _personId;
+            _bodyItems.AddRoot(new ListingHeader("h.note", PeopleLocale.SectionNote));
+            _bodyItems.AddRoot(new PeopleNoteFieldItem("note." + person)
+            {
+                Placeholder = PeopleLocale.NoteHint.Resolve(),
+                MaxLength = SocialLimits.NoteMax,
+                Read = () => NoteOf(person),
+                Write = text => CommitNote(person, text),
+            });
+        }
+
+        var render =string.IsNullOrWhiteSpace(shown.Bio) ? BioRender.Empty : BioMarkdown.Render(shown.Bio, PeopleFormat.BioInks);
+        bool hasBio = !string.IsNullOrWhiteSpace(render.Plain);
+        if (hasBio || render.Links.Count > 0)
         {
-            var links = new PeopleLinksItem("about.links") { Width = BodyWidth() };
-            links.Links.AddRange(render.Links);
-            _bodyItems.AddRoot(links);
+            _bodyItems.AddRoot(new ListingHeader("h.about", PeopleLocale.SectionAbout));
+            if (hasBio)
+            {
+                _bodyItems.AddRoot(new PeopleProseItem("about")
+                {
+                    Text = render.Rich,
+                    Rich = true,
+                    Height = ProseHeight(render.Plain, BodyWidth() - 28f, DashTheme.FontBody) + 20f,
+                });
+            }
+            if (render.Links.Count > 0)
+            {
+                var links = new PeopleLinksItem("about.links") { Width = BodyWidth() };
+                links.Links.AddRange(render.Links);
+                _bodyItems.AddRoot(links);
+            }
         }
 
         // TODO - xlinka: verify button goes here once there's an age verification provider
@@ -969,7 +1013,9 @@ public sealed partial class PeopleScreen
             item.Initial = PeopleFormat.Initials(presence.WorldName!);
             item.Tint = WorldTint(presence.WorldName!);
             item.Line = PeopleFormat.StatusLabel(presence.Mode);
-            item.CanJoin = presence.Joinable && !string.IsNullOrEmpty(presence.SessionId);
+            // join lives in the top row only, the card keeps why it is closed (issue 382)
+            if (FriendJoinAccess.HasLocation(presence) && !FriendJoinAccess.CanJoin(presence))
+                item.Line = FriendJoinAccess.Reason(presence).Resolve();
             return item;
         }
         item.Title = PeopleFormat.StatusLabel(presence.Mode);
@@ -1124,7 +1170,7 @@ public sealed partial class PeopleScreen
                 if (person.Action == PeopleAction.OpenSelf)
                     OpenSelf();
                 else
-                    OpenPerson(person.UserId, PersonTab.Profile);
+                    OpenPerson(person.UserId, OpenOn(person.UserId));
                 break;
             case PeopleLinkItem link:
                 if (link.Action == PeopleAction.OpenRequests)
@@ -1133,9 +1179,6 @@ public sealed partial class PeopleScreen
                     OpenBlocked();
                 else if (link.Action == PeopleAction.OpenPatreon)
                     Lumora.Core.Components.Utility.WebLink.AskToOpen(PatreonPage, PeopleLocale.PatreonReason.Resolve());
-                break;
-            case PeopleWhereItem:
-                JoinPerson();
                 break;
             case PeopleGroupItem group:
                 OpenGroup(group.GroupId);
@@ -1351,25 +1394,34 @@ public sealed partial class PeopleScreen
             Run(s => s.UnblockAsync(userId));
     }
 
-    private void CommitNote(string text)
+    // the person comes with the field, a note typed for one never lands on whoever got picked next
+    private void CommitNote(string person, string text)
     {
-        string person = _personId;
-        if (person.Length == 0 || IsSelf)
+        if (person.Length == 0 || string.Equals(person, SelfId, StringComparison.Ordinal))
             return;
         string trimmed = (text ?? string.Empty).Trim();
-        string current = Shown()?.Note ?? Social?.FindFriend(person)?.Note ?? string.Empty;
-        if (string.Equals(trimmed, current, StringComparison.Ordinal))
+        if (string.Equals(trimmed, NoteOf(person), StringComparison.Ordinal))
             return;
         Run(s => s.SetNoteAsync(person, trimmed.Length == 0 ? null : trimmed), () => _profiles.Remove(person));
     }
 
-    private void JoinPerson()
-        => FriendJoin.Go(LivePresence(_personId), World, _dashboard ?? Dashboard.Of(Slot), JoinMissing);
-
-    private void JoinMissing()
+    private string NoteOf(string person)
     {
-        _paneError = PeopleLocale.JoinMissing.Resolve();
-        _paneDirty = true;
+        var profile = string.Equals(person, _personId, StringComparison.Ordinal) ? Shown()
+            : _profiles.TryGetValue(person, out var cached) ? cached : null;
+        return profile?.Note ?? Social?.FindFriend(person)?.Note ?? string.Empty;
+    }
+
+    private void JoinPerson()
+    {
+        string person = _personId;
+        FriendJoin.Go(LivePresence(person), World, _dashboard ?? Dashboard.Of(Slot), message =>
+        {
+            if (_personId != person)
+                return;
+            _paneError = message;
+            _paneDirty = true;
+        });
     }
 
     private void OpenGroup(string groupId)
@@ -1419,6 +1471,9 @@ public sealed partial class PeopleScreen
                 options.Add((PeopleLocale.Block, () => ConfirmBlock(person, name)));
                 break;
         }
+        // report sits here with block, quieter than a pill on the face (issue 288) - xlinka
+        if (relation != SocialRelations.Self && Reports.CanReport(person, SelfId))
+            options.Add((ReportLocale.Report, () => OpenReport(person)));
 
         var request = new ModalRequest
         {

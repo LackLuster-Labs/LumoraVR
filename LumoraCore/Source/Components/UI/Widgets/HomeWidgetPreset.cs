@@ -98,6 +98,15 @@ public abstract class HomeWidgetPreset : WidgetPreset
         return tile;
     }
 
+    // the action's own colour from ActionColour, the same here, on the desk and anywhere else it shows -xlinka
+    protected virtual color IconTint => DashTheme.Accent;
+
+    // flips something on and off, an icon only one gets a state bar under its glyph
+    protected virtual bool IsSwitch => false;
+
+    private RoundedPanel? _statePip;
+    private RectTransform? _statePipRect;
+
     protected Image IconOnlyGlyphAt(Slot root, string icon)
     {
         var slot = SettingsUI.Child(root, "Glyph", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
@@ -108,24 +117,48 @@ public abstract class HomeWidgetPreset : WidgetPreset
         var image = slot.AttachComponent<Image>();
         image.Texture.Target = picture;
         image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
-        image.Tint.Value = DashTheme.TextDim;
+        image.HitTarget.Value = false;
+        image.Tint.Value = DashTheme.GlyphInk(IconTint);
         IconGlyph = image;
+        if (IsSwitch)
+        {
+            var pip = SettingsUI.Child(root, "State", new float2(0.5f, 0f), new float2(0.5f, 0f), float2.Zero, float2.Zero);
+            _statePipRect = SettingsUI.Rect(pip);
+            _statePip = SettingsUI.Panel(pip, color.Transparent, color.Transparent, PipHeight * 0.5f);
+            _statePip.OutlineThickness.Value = 0f;
+        }
         return image;
     }
 
-    // rest = clear, hover = glass. on = faint accent under an accent glyph. unavailable = faded glyph that doesnt light
-    protected void PaintIcon(ColorDriver? driver, bool on, bool available)
+    private const float PipHeight = 3f;
+    private const float PipOff = 8f;
+    private const float PipOn = 14f;
+    private const float PipLift = 3f;
+
+    // rest = clear with the glyph in its hue, hover = glass. a switch that is on = its hue washed in under a white glyph
+    // and a long lit bar, off = a dimmer glyph over a short grey bar, so on and off read by brightness and length and
+    // not hue alone. unavailable = faded glyph that doesnt light
+    protected void PaintIcon(StateTint? driver, bool on, bool available)
     {
+        var tint = IconTint;
         if (!available)
             SetCardRamp(driver, color.Transparent, color.Transparent, color.Transparent);
         else if (on)
-            SetCardRamp(driver, DashTheme.AccentSoft, DashTheme.Accent.WithAlpha(0.26f), DashTheme.Accent.WithAlpha(0.34f));
+            SetCardRamp(driver, tint.WithAlpha(0.20f), tint.WithAlpha(0.28f), tint.WithAlpha(0.36f));
         else
             SetCardRamp(driver, color.Transparent, DashTheme.GlassCardHover, DashTheme.GlassCardPressed);
-        var ink = !available ? DashTheme.TextMuted.WithAlpha(0.5f) : on ? DashTheme.Accent : DashTheme.TextDim;
+        var ink = !available ? DashTheme.TextMuted.WithAlpha(0.5f)
+            : on ? DashTheme.Text
+            : IsSwitch ? color.Lerp(DashTheme.TextDim, DashTheme.GlyphInk(tint), 0.45f)
+            : DashTheme.GlyphInk(tint);
         if (IconGlyph != null && !IconGlyph.IsDestroyed && !IconGlyph.Tint.Value.Equals(ink))
             IconGlyph.Tint.Value = ink;
+        if (_statePip != null && !_statePip.IsDestroyed && _statePipRect != null)
+        {
+            float width = on ? PipOn : PipOff;
+            SettingsUI.SetOffsets(_statePipRect, new float2(-width * 0.5f, PipLift), new float2(width * 0.5f, PipLift + PipHeight));
+            SettingsUI.SetFill(_statePip, !available ? color.Transparent : on ? tint : DashTheme.TextMuted.WithAlpha(0.45f));
+        }
     }
 
     // sets the card's grid rows from height, bottom edge fixed so it grows and shrinks from the top. writes nothing
@@ -136,7 +169,7 @@ public abstract class HomeWidgetPreset : WidgetPreset
         var grid = Slot.GetComponentInParents<WidgetGrid>();
         if (widget == null || grid == null)
             return;
-        var rect = grid.RectTransform?.LocalComputeRect;
+        var rect = grid.RectTransform?.ArrangedRect;
         float pitch = grid.Pitch.y;
         if (rect == null || rect.Value.height <= 0f || pitch <= 1f)
             return;
@@ -187,31 +220,31 @@ public abstract class HomeWidgetPreset : WidgetPreset
         return button;
     }
 
-    // all four written, AddColorDriver's ramp lands any old where on near-black fills
+    // all four written, AddStateTint's ramp lands any old where on near-black fills
     // disabled = normal, a widget builds on an inactive slot so the first Apply paints disabled until hover -xlinka
-    protected ColorDriver? DriveCard(Button button, in color normal, in color hover, in color pressed)
+    protected StateTint? DriveCard(Button button, in color normal, in color hover, in color pressed)
     {
         var background = CardBackground;
         if (background == null)
             return null;
-        var driver = button.AddColorDriver(background.Tint, normal, InteractionColorMode.Direct);
+        var driver = button.AddStateTint(background.Tint, normal, TintBlend.Replace);
         SetCardRamp(driver, normal, hover, pressed);
         return driver;
     }
 
-    protected static void SetCardRamp(ColorDriver? driver, in color normal, in color hover, in color pressed)
+    protected static void SetCardRamp(StateTint? driver, in color normal, in color hover, in color pressed)
     {
         if (driver == null || driver.IsDestroyed)
             return;
-        driver.NormalColor.Value = normal;
-        driver.HighlightColor.Value = hover;
-        driver.PressedColor.Value = pressed;
+        driver.RestColor.Value = normal;
+        driver.HoverColor.Value = hover;
+        driver.PushedColor.Value = pressed;
         driver.DisabledColor.Value = normal;
         driver.Apply();
     }
 
     // dead in edit mode, child slots hit-test after the parent so a field button would nick the pickup drag -xlinka
-    protected static void GateForEdit(InteractionElement? element)
+    protected static void GateForEdit(PointerElement? element)
         => ListingStyle.SetInteractable(element, !WidgetPanel.EditMode);
 
     protected virtual float PollInterval => 0.25f;

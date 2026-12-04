@@ -38,6 +38,7 @@ internal enum GroupAction
     Create,
     CancelCreate,
     EvenShare,
+    InviteFriend,
 }
 
 internal static class GroupMetrics

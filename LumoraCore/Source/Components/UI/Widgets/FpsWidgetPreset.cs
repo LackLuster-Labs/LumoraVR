@@ -36,12 +36,12 @@ public sealed class FpsWidgetPreset : TextWidgetPreset
         lineRect.OffsetMin.Value = float2.Zero;
         lineRect.OffsetMax.Value = float2.Zero;
 
-        var recorder = lineSlot.AttachComponent<ValueGraphRecorder>();
+        var recorder = lineSlot.AttachComponent<ValuePlotter>();
         recorder.Source.Target = _metrics.FPS;
         // auto-fit to the recent window, a fixed range pins the line to the top edge above ~120 fps
         recorder.AutoRange.Value = true;
 
-        var graph = lineSlot.AttachComponent<LineGraphMesh>();
+        var graph = lineSlot.AttachComponent<LineGraph>();
         graph.Recorder.Target = recorder;
         graph.Color.Value = DashTheme.Accent;
         // fill under the line stays faint, AccentSoft at 0.18 reads as a solid purple block at this height
@@ -57,7 +57,7 @@ public sealed class FpsWidgetPreset : TextWidgetPreset
             rect.OffsetMin.Value = new float2(0f, GraphInsetY + GraphHeight);
 
         var metrics = _metrics ?? text.Slot.AttachComponent<PerformanceMetrics>();
-        var driver = text.Slot.AttachComponent<MultiValueTextFormatDriver>();
+        var driver = text.Slot.AttachComponent<ValuesToText>();
         driver.Format.Value = "{0:F0} FPS";
         driver.Sources.Add(metrics.FPS);
         driver.Target.Target = text.Content;

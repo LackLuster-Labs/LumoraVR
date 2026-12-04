@@ -6,7 +6,7 @@ using Lumora.Core.Input;
 namespace Lumora.Core.Components.UI;
 
 [ComponentCategory("UI/Context Menu")]
-public class ContextMenuPin : ContextMenuItemSource
+public class ContextMenuPin : ContextMenuOffer
 {
     public readonly SyncRef<ContextMenuEntry> Entry;
     public readonly Sync<ContextMenuHand> Side;

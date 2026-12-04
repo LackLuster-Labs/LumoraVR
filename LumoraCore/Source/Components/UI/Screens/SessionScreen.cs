@@ -7,6 +7,7 @@ using Helio.UI;
 using Helio.UI.Layout;
 using Helio.UI.Listing;
 using Lumora.Core.Assets;
+using Lumora.Core.Components.Chat;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Session;
@@ -22,7 +23,7 @@ public sealed class SessionScreen : WidgetScreen
     public const string KindProse = "sessionprose";
 
     private const float HeaderHeight = 36f;
-    private const int TabCount = 3;
+    private const int TabCount = 4;
     private const float TabWidth = 118f;
     private const float TabTrackPad = 3f;
     private const float HeaderChipWidth = 78f;
@@ -86,10 +87,14 @@ public sealed class SessionScreen : WidgetScreen
     private SessionInvitePicker? _invitePicker;
     private SettingsChip? _inviteButton;
     private int _currentTab;
+    private Slot? _chatPage;
+    private SessionChatPanel? _chatPanel;
 
     internal SessionInvitePicker? InvitePicker => _invitePicker;
 
     public SessionPermissionsPanel? PermissionsPanel => _permissionsPanel;
+
+    internal SessionChatPanel? ChatPanel => _chatPanel;
 
     private static World? FocusedWorld => Lumora.Core.Engine.Current?.WorldManager?.FocusedWorld;
 
@@ -100,6 +105,12 @@ public sealed class SessionScreen : WidgetScreen
         // per world since focus can move while the screen is closed
         RebuildForFocusedWorld();
         World.RunInUpdates(2, RefreshScrollbars);
+    }
+
+    protected override void OnHide()
+    {
+        _chatPanel?.Tick(0f, false);
+        base.OnHide();
     }
 
     public override void OnDestroy()
@@ -117,6 +128,8 @@ public sealed class SessionScreen : WidgetScreen
         // unhook config Changed handlers, or a dead screen rebinds rows on every host edit
         _permissionsPanel?.Detach();
         _permissionsPanel = null;
+        _chatPanel?.Detach();
+        _chatPanel = null;
         _previewCache?.Clear();
         base.OnDestroy();
     }
@@ -131,15 +144,16 @@ public sealed class SessionScreen : WidgetScreen
 
         FitHeader();
         if (_settingsView != null && _settingsPage != null && _settingsPage.ActiveSelf.Value
-            && _settingsFit.Update(SettingsUI.Rect(_settingsView.Slot).LocalComputeRect.width))
+            && _settingsFit.Update(SettingsUI.Rect(_settingsView.Slot).ArrangedRect.width))
             _settingsView.Refresh();
         if (_usersView != null && _usersPage != null && _usersPage.ActiveSelf.Value
-            && _usersFit.Update(SettingsUI.Rect(_usersView.Slot).LocalComputeRect.width))
+            && _usersFit.Update(SettingsUI.Rect(_usersView.Slot).ArrangedRect.width))
             _usersView.Refresh();
         RefreshScrollbars();
         if (_permissionsPage != null && _permissionsPage.ActiveSelf.Value)
             _permissionsPanel?.Tick(delta);
         _invitePicker?.Tick();
+        _chatPanel?.Tick(delta, _chatPage != null && _chatPage.ActiveSelf.Value);
 
         _accum += delta;
         if (_accum < RefreshInterval)
@@ -179,6 +193,7 @@ public sealed class SessionScreen : WidgetScreen
         RebuildSettings();
         RebuildUsers();
         _permissionsPanel?.OnLocaleChanged();
+        _chatPanel?.OnLocaleChanged();
         ApplyHeader();
         MarkDirty();
     }
@@ -191,6 +206,7 @@ public sealed class SessionScreen : WidgetScreen
         RebuildSettings();
         RebuildUsers();
         _permissionsPanel?.Bind(_world);
+        _chatPanel?.Bind(_world);
         if (_invitePicker?.IsShown == true)
             _invitePicker.Show(_world);
         MarkDirty();
@@ -236,8 +252,8 @@ public sealed class SessionScreen : WidgetScreen
         column.PaddingRight.Value = DashTheme.GapLarge;
         column.PaddingTop.Value = DashTheme.GapLarge;
         column.PaddingBottom.Value = 0f;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         var header = root.AddSlot("Header");
         header.AttachComponent<RectTransform>();
@@ -257,6 +273,7 @@ public sealed class SessionScreen : WidgetScreen
         var track = BuildTabTrack(headerInner);
         AddTab(track, contentHost, "Settings", SessionLocale.TabSettings, BuildSettingsPage);
         AddTab(track, contentHost, "Users", SessionLocale.TabUsers, BuildUsersPage);
+        AddTab(track, contentHost, "Chat", SessionLocale.TabChat, BuildChatPage);
         AddTab(track, contentHost, "Permissions", SessionLocale.TabPermissions, BuildPermissionsPage);
         _invitePicker = new SessionInvitePicker(_fonts, icon => _dashboard?.IconProvider(icon));
         _invitePicker.Build(SettingsUI.Fill(contentHost, "InviteHost", ContentLeft, SettingsMetrics.PanelInset, SettingsMetrics.PanelInset, 0f), MarkDirty);
@@ -327,8 +344,8 @@ public sealed class SessionScreen : WidgetScreen
         pageRect.OffsetMax.Value = float2.Zero;
         page.ActiveSelf.Value = false;
         var pageLayout = page.AttachComponent<VerticalLayout>();
-        pageLayout.ForceExpandWidth.Value = true;
-        pageLayout.ForceExpandHeight.Value = false;
+        pageLayout.StretchWidth.Value = true;
+        pageLayout.StretchHeight.Value = false;
 
         _tabs.Add(new Tab { Name = name, Label = label, Page = page, Chip = chip });
         buildPage(page);
@@ -349,7 +366,7 @@ public sealed class SessionScreen : WidgetScreen
     {
         if (_headerInner == null)
             return;
-        float width = SettingsUI.Rect(_headerInner).LocalComputeRect.width;
+        float width = SettingsUI.Rect(_headerInner).ArrangedRect.width;
         if (width <= 0f)
             return;
         int rows = width >= TabsWidth + TitleMinWidth + ChipsWidth + DashTheme.GapLarge * 2f ? 1 : 2;
@@ -488,6 +505,15 @@ public sealed class SessionScreen : WidgetScreen
         MarkDirty();
     }
 
+    // a joined or left notice lands on the Users tab - xlinka
+    public void ShowUsers()
+    {
+        _ = ContentSlot;
+        int users = _tabs.FindIndex(tab => tab.Name == "Users");
+        if (users >= 0)
+            SelectTab(users);
+    }
+
     private void SelectTab(int index)
     {
         _currentTab = index;
@@ -514,6 +540,7 @@ public sealed class SessionScreen : WidgetScreen
         _settingsBar?.Refresh();
         _usersBar?.Refresh();
         _permissionsPanel?.RefreshScrollbar();
+        _chatPanel?.RefreshScrollbar();
     }
 
     // same geometry as the Permissions tab so rows on all three tabs line up
@@ -528,6 +555,9 @@ public sealed class SessionScreen : WidgetScreen
 
         var viewport = SettingsUI.Fill(host, "Viewport", ContentLeft, SettingsMetrics.PanelInset, ContentRight, 0f);
         var view = ListingView.Attach(viewport, _style, templates, items);
+        // same as the Settings page, a drag-scroll starting on a toggle must not flip it - xlinka
+        if (view.Scroll != null)
+            view.Scroll.RowsActOnRelease.Value = true;
         bar = DashScrollbar.OnRightEdge(host, SettingsMetrics.PanelInset, 0f, SettingsMetrics.PanelInset);
         bar.Bind(view.Scroll, SettingsUI.Rect(viewport),
             view.ContentSlot == null ? null : SettingsUI.Rect(view.ContentSlot), MarkDirty);
@@ -642,8 +672,6 @@ public sealed class SessionScreen : WidgetScreen
             v => config.NetworkTickRate.Value = System.Math.Clamp((int)MathF.Round(v),
                 WorldSettings.MinTickRate, WorldSettings.MaxTickRate),
             v => SessionLocale.Hertz((int)MathF.Round(v)).Resolve());
-        AddToggle(world, "session.editmode", SessionLocale.EditMode, SessionLocale.NotActive,
-            () => config.EditMode.Value, v => config.EditMode.Value = v);
         AddToggle(world, "session.mobile", SessionLocale.MobileFriendly, SessionLocale.NotActive,
             () => config.MobileFriendly.Value, v => config.MobileFriendly.Value = v);
         AddToggle(world, "session.kickidle", SessionLocale.KickIdle, SessionLocale.NotActive,
@@ -657,7 +685,7 @@ public sealed class SessionScreen : WidgetScreen
             () => config.AssetCleanupInterval.Value, v => config.AssetCleanupInterval.Value = v, Duration);
 
         _settingsItems.AddRoot(new ListingHeader("h.saving", SessionLocale.SectionSaving));
-        // guests have nothing to save over but can still take a copy of the scene as it replicated
+        // only the host saves over, the host and co-hosts can take a copy of the scene as it replicated
         // not-allowed shows before any press, from the lookup. SettingsShapeChanged rebuilds this when it changes
         _settingsCopyState = Lumora.Core.PublishedWorldCopies.StateOf(world);
         bool mayCopy = _settingsCopyState == Lumora.Core.PublishedWorldCopies.State.Allowed;
@@ -679,14 +707,23 @@ public sealed class SessionScreen : WidgetScreen
             _settingsItems.AddRoot(new ListingLabel("save.changes", SessionLocale.SaveChanges,
                 () => SessionLocale.HostOnly.Resolve()));
         }
-        ListingAction? copy = null;
-        copy = new ListingAction("save.copy", SessionLocale.SaveCopy)
+        // a copy of the whole world is the host's and co-hosts', every role below sees why - xlinka
+        if (Lumora.Core.WorldSaveRights.MayCopy(world))
         {
-            ButtonLabel = mayCopy ? SessionLocale.SaveCopyButton : blocked,
-            Interactable = mayCopy,
-            Invoke = () => SaveWorldCopy(world, copy!),
-        };
-        _settingsItems.AddRoot(copy);
+            ListingAction? copy = null;
+            copy = new ListingAction("save.copy", SessionLocale.SaveCopy)
+            {
+                ButtonLabel = mayCopy ? SessionLocale.SaveCopyButton : blocked,
+                Interactable = mayCopy,
+                Invoke = () => SaveWorldCopy(world, copy!),
+            };
+            _settingsItems.AddRoot(copy);
+        }
+        else
+        {
+            _settingsItems.AddRoot(new ListingLabel("save.copy", SessionLocale.SaveCopy,
+                () => SessionLocale.CoHostOnly.Resolve()));
+        }
         if (_settingsCopyState == Lumora.Core.PublishedWorldCopies.State.Refused)
             AddSettingsNote("save.nocopy", Lumora.Core.PublishedWorldCopies.Refused);
         if (host && !Management.WorldManager.IsLocalHome(world)
@@ -1108,6 +1145,27 @@ public sealed class SessionScreen : WidgetScreen
         });
     }
 
+    // the same yes a request gets, asked here instead of in the popup so a stray click can't hand it out - xlinka
+    internal void LetEdit(User user)
+    {
+        var world = user.World;
+        if (user.IsLocal || world == null || world.IsDestroyed)
+            return;
+        string name = SessionPermissionsPanel.DisplayName(user);
+        ModalHost.Confirm(_usersPage, EditConsentLocale.PromptTitle(name),
+            EditConsentLocale.LetMessage(name, EditConsentDashboardPrompter.WorldName(world)), EditConsentLocale.Allow, () =>
+            {
+                if (user.IsDestroyed || world.IsDestroyed)
+                    return;
+                world.RunSynchronously(() =>
+                {
+                    if (!user.IsDestroyed)
+                        Networking.Session.SessionEditConsent.Grant(world, user);
+                });
+                _usersView?.RefreshValues();
+            }, destructive: false);
+    }
+
     internal void TakeBackEdits(User user)
     {
         var world = user.World;
@@ -1207,6 +1265,17 @@ public sealed class SessionScreen : WidgetScreen
                 MarkDirty();
             });
         });
+    }
+
+    // CHAT PAGE
+    // the worlds own chat, the same lines the chat box shows, so a headset has somewhere to read and write them - xlinka
+
+    private void BuildChatPage(Slot page)
+    {
+        _chatPage = page;
+        _chatPanel = new SessionChatPanel(_fonts);
+        _chatPanel.Attach(page, ContentLeft, ContentRight, () => World?.Time.TotalTime ?? 0.0, MarkDirty);
+        _chatPanel.Bind(_world);
     }
 
     // PERMISSIONS PAGE

@@ -109,7 +109,7 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
 
         if (!ShowMeter)
         {
-            ui.NestOut();
+            ui.Ascend();
             _stateKnown = false;
             Poll();
             return;
@@ -154,7 +154,7 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
         _peakLevel = 0f;
         _shownLevel = 0f;
         _shownPeak = 0f;
-        ui.NestOut();
+        ui.Ascend();
 
         // OnUpdate stops while inactive so closing the dash would leave the subscription held and the capture device open -xlinka
         Slot.ActiveChanged += OnSlotActiveChanged;
@@ -317,13 +317,13 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
         color normal = !allowed ? DashTheme.Field : on ? lit : DashTheme.GlassCard;
         color hover = !allowed ? DashTheme.Field : on ? Shade(lit, 0.08f) : DashTheme.GlassCardHover;
         color pressed = !allowed ? DashTheme.Field : on ? Shade(lit, -0.07f) : DashTheme.GlassCardPressed;
-        foreach (var driver in button.ColorDrivers)
+        foreach (var driver in button.StateTints)
         {
             if (driver == null || driver.IsDestroyed)
                 continue;
-            driver.NormalColor.SetValueSilently(normal);
-            driver.HighlightColor.SetValueSilently(hover);
-            driver.PressedColor.SetValueSilently(pressed);
+            driver.RestColor.SetValueSilently(normal);
+            driver.HoverColor.SetValueSilently(hover);
+            driver.PushedColor.SetValueSilently(pressed);
             driver.DisabledColor.SetValueSilently(DashTheme.Field);
             driver.Apply();
         }

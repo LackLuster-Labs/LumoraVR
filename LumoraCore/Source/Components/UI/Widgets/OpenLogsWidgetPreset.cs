@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.IO;
 using Lumora.Core.Localization;
 using Lumora.Core.Logging;
+using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
@@ -14,6 +15,7 @@ public sealed class OpenLogsWidgetPreset : ActionWidgetPreset
 {
     protected override string Title => "Widget.Logs.Title".AsLocale("Open logs folder").Resolve();
     protected override string? Icon => "files";
+    protected override color IconTint => ActionColour.Of(ActionColour.Logs);
     protected override string? Unavailable => Engine.IsMobilePlatform
         ? "Widget.Logs.DesktopOnly".AsLocale("Available on desktop").Resolve() : null;
 

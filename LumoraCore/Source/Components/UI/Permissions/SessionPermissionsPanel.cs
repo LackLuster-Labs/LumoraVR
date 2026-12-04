@@ -349,7 +349,7 @@ public sealed class SessionPermissionsPanel
             return;
 
         RefreshScrollbar();
-        if (_viewport != null && _fit.Update(_viewport.LocalComputeRect.width))
+        if (_viewport != null && _fit.Update(_viewport.ArrangedRect.width))
             _view.Refresh();
 
         if (_rebuildQueued)

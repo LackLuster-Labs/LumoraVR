@@ -82,7 +82,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         public RoundedPanel Panel = null!;
         public Text Text = null!;
         public Button Button = null!;
-        public ColorDriver? Driver;
+        public StateTint? Driver;
 
         public void SetRamp(in color normal, in color hover, in color pressed, in color textColor)
         {
@@ -160,6 +160,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
     // only the newest read draws, a late result cant paint over a fresher one
     private int _storageReads;
     private int _accountGeneration;
+    private AccountCard? _cardSeen;
 
     private static LumoraClient? Client => Engine.Current?.CDNClient;
 
@@ -244,6 +245,15 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
     // the top bar calls this too, a closed account popover gets no component updates
     internal void PollStorage()
     {
+        // a new card for the same account means the backend moved our supporter tier, reread so the chip follows
+        var card = Engine.Current?.LocalAccount;
+        if (!ReferenceEquals(card, _cardSeen))
+        {
+            bool sameAccount = _cardSeen != null && card != null && _cardSeen.AccountId == card.AccountId;
+            _cardSeen = card;
+            if (sameAccount && SignedIn && _profileKnown)
+                LoadProfile();
+        }
         PollEmailNotice();
         if (_ownFace?.Refresh(ProfileName) == true)
             Repaint();
@@ -291,7 +301,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         SettingsUI.Panel(clip, color.White, color.Transparent, half);
         var mask = clip.AttachComponent<Mask>();
         mask.StencilMasking.Value = true;
-        mask.ShowMaskGraphic.Value = false;
+        mask.ShowShape.Value = false;
 
         float headHalf = HeadSize * 0.5f;
         var head = SettingsUI.Child(clip, "Head", new float2(0.5f, 1f), new float2(0.5f, 1f),
@@ -379,7 +389,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             new float2(Pad, Pad), new float2(-StatusRightInset, Pad + 36f));
         _status.WordWrap.Value = true;
         _status.AutoSizeHorizontal.Value = _status.AutoSizeVertical.Value = true;
-        _status.AutoSizeMin.Value = 11f;
+        _status.AutoSizeFloor.Value = 11f;
         SetActive(_status.Slot, false);
     }
 
@@ -398,7 +408,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
     {
         text.WordWrap.Value = false;
         text.AutoSizeHorizontal.Value = true;
-        text.AutoSizeMin.Value = 12f;
+        text.AutoSizeFloor.Value = 12f;
     }
 
     private static Slot CheckIcon(Slot parent, color tint)
@@ -429,11 +439,11 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         backRect.OffsetMax.Value = float2.Zero;
         _dialogBackdrop.OrderOffset.Value = 9000L;
         // OverlayLevel 1 = render band above normal UI so the dim covers nav bar and header
-        _dialogBackdrop.AttachComponent<GraphicChunkRoot>().OverlayLevel = 1;
+        _dialogBackdrop.AttachComponent<DrawBatchRoot>().OverlayLevel = 1;
         _dialogBackdrop.AttachComponent<Button>().Clicked += (_, ctx) =>
         {
             // dismiss only on clicks OUTSIDE the panel, the full-screen backdrop catches field clicks too
-            var panelRect = _dialogPanel?.GetComponent<RectTransform>()?.LocalComputeRect;
+            var panelRect = _dialogPanel?.GetComponent<RectTransform>()?.ArrangedRect;
             if (panelRect.HasValue && panelRect.Value.Contains(ctx.PointIn(_dialogPanel)))
                 return;
             CloseSignInDialog();
@@ -447,7 +457,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         _dialogRect.AnchorMin.Value = new float2(0.5f, 0.5f);
         _dialogRect.AnchorMax.Value = new float2(0.5f, 0.5f);
         _dialogPanel.OrderOffset.Value = 10000L;
-        _dialogPanel.AttachComponent<GraphicChunkRoot>().OverlayLevel = 2;
+        _dialogPanel.AttachComponent<DrawBatchRoot>().OverlayLevel = 2;
         SettingsUI.Panel(_dialogPanel, DashTheme.Panel, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
         // eat panel background clicks so they don't fall through to the backdrop dismiss
         _dialogPanel.AttachComponent<Button>();
@@ -462,9 +472,9 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         var createText = Label(createLink, "Text", AccountFlowLocale.CreateLink.Resolve(), 14f, DashTheme.Accent,
             TextHorizontalAlignment.Right, float2.Zero, float2.One, float2.Zero, float2.Zero, SemiboldFont);
         var createButton = createLink.AttachComponent<Button>();
-        var createInk = createButton.AddColorDriver(createText.Color, DashTheme.Accent, InteractionColorMode.Direct);
-        createInk.HighlightColor.Value = DashTheme.AccentHover;
-        createInk.PressedColor.Value = DashTheme.AccentPressed;
+        var createInk = createButton.AddStateTint(createText.Color, DashTheme.Accent, TintBlend.Replace);
+        createInk.HoverColor.Value = DashTheme.AccentHover;
+        createInk.PushedColor.Value = DashTheme.AccentPressed;
         createButton.Clicked += (_, _) =>
         {
             if (!_busy)
@@ -500,9 +510,9 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         _codeLink = Label(codeLink, "Text", AccountCardLocale.UseCode.Resolve(), 14f, DashTheme.Accent,
             TextHorizontalAlignment.Right, float2.Zero, float2.One, float2.Zero, float2.Zero);
         var codeButton = codeLink.AttachComponent<Button>();
-        var ink = codeButton.AddColorDriver(_codeLink.Color, DashTheme.Accent, InteractionColorMode.Direct);
-        ink.HighlightColor.Value = DashTheme.AccentHover;
-        ink.PressedColor.Value = DashTheme.AccentPressed;
+        var ink = codeButton.AddStateTint(_codeLink.Color, DashTheme.Accent, TintBlend.Replace);
+        ink.HoverColor.Value = DashTheme.AccentHover;
+        ink.PushedColor.Value = DashTheme.AccentPressed;
         codeButton.Clicked += (_, _) =>
         {
             if (!_busy)
@@ -520,7 +530,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             new float2(DialogPad, -(TopsPlain[6] + StatusHeight)), new float2(-DialogPad, -TopsPlain[6]));
         _dialogStatus.WordWrap.Value = true;
         _dialogStatus.AutoSizeHorizontal.Value = _dialogStatus.AutoSizeVertical.Value = true;
-        _dialogStatus.AutoSizeMin.Value = 12f;
+        _dialogStatus.AutoSizeFloor.Value = 12f;
 
         _userField.Button.Clicked += (_, _) => SetFocus(Focus.Username);
         _passField.Button.Clicked += (_, _) => SetFocus(Focus.Password);
@@ -547,7 +557,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         };
         pill.Text = SettingsUI.FillLabel(slot, "Text", SemiboldFont, fontSize, DashTheme.Text);
         pill.Text.Content.Value = label;
-        pill.Driver = pill.Button.AddColorDriver(pill.Panel.Color, DashTheme.Surface, InteractionColorMode.Direct);
+        pill.Driver = pill.Button.AddStateTint(pill.Panel.Color, DashTheme.Surface, TintBlend.Replace);
         pill.Button.Clicked += (_, _) => onClick();
         return pill;
     }
@@ -564,7 +574,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             Panel = SettingsUI.Panel(entry, DashTheme.Field, DashTheme.Outline, DashTheme.RadiusControl),
             Button = entry.AttachComponent<Button>(),
         };
-        entry.AttachComponent<Mask>().ShowMaskGraphic.Value = true;
+        entry.AttachComponent<Mask>().ShowShape.Value = true;
         field.Text = Label(entry, "Text", string.Empty, 16f, DashTheme.TextMuted,
             TextHorizontalAlignment.Left, float2.Zero, new float2(1f, 1f),
             new float2(10f, 0f), new float2(-10f, 0f));

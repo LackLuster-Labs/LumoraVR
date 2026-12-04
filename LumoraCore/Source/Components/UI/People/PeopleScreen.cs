@@ -31,6 +31,7 @@ public sealed partial class PeopleScreen : WidgetScreen
     public const string KindVoiceMessage = "pplvoice";
     public const string KindActions = "pplactions";
     public const string KindField = "pplfield";
+    public const string KindNoteField = "pplnotefield";
     public const string KindSegment = "pplseg";
     public const string KindPicture = "pplpic";
     public const string KindLanguages = "ppllangs";
@@ -195,7 +196,19 @@ public sealed partial class PeopleScreen : WidgetScreen
             OpenReport(accountId);
             return;
         }
-        OpenPerson(accountId, view == PersonView.Chat ? PersonTab.Chat : PersonTab.Profile);
+        OpenPerson(accountId, view switch
+        {
+            PersonView.Chat => PersonTab.Chat,
+            PersonView.Last => OpenOn(accountId),
+            _ => PersonTab.Profile,
+        });
+    }
+
+    // the friends list, where a notice about several friends coming online lands - xlinka
+    public void ShowFriends()
+    {
+        _ = ContentSlot;
+        BackToList();
     }
 
     private void OnLocaleChanged()
@@ -313,7 +326,7 @@ public sealed partial class PeopleScreen : WidgetScreen
             _headerDirty = true;
         }
 
-        var rect = RectTransform?.LocalComputeRect ?? Slot.GetComponent<RectTransform>()?.LocalComputeRect;
+        var rect = RectTransform?.ArrangedRect ?? Slot.GetComponent<RectTransform>()?.ArrangedRect;
         if (rect.HasValue && rect.Value.width > 1f
             && (MathF.Abs(rect.Value.width - _laidWidth) > 0.5f || MathF.Abs(rect.Value.height - _laidHeight) > 0.5f))
         {
@@ -443,21 +456,22 @@ public sealed partial class PeopleScreen : WidgetScreen
         templates.MapKind(KindNote, note);
         templates.MapKind(KindPerson, new PeoplePersonTemplate(_fonts, _relay!, _pictures!));
         templates.MapKind(KindLink, new PeopleLinkTemplate(_fonts, _relay!));
-        templates.MapKind(KindWhere, new PeopleWhereTemplate(_fonts, _relay!));
+        templates.MapKind(KindWhere, new PeopleWhereTemplate(_fonts));
+        templates.MapKind(KindNoteField, new PeopleNoteFieldTemplate(_fonts));
         templates.MapKind(KindProse, new PeopleProseTemplate(_fonts));
         templates.MapKind(KindBadge, new PeopleBadgeTemplate(_fonts, _pictures!));
         templates.MapKind(KindGroup, new PeopleGroupTemplate(_fonts, _relay!, _pictures!));
         templates.MapKind(KindFact, new PeopleFactTemplate(_fonts));
         templates.MapKind(KindAnswer, new PeopleAnswerTemplate(_fonts, _relay!, _pictures!));
         templates.MapKind(KindDay, new PeopleDayTemplate(_fonts));
-        var more = _dashboard?.IconProvider("more");
-        templates.MapKind(KindMessage, new PeopleMessageTemplate(_fonts, _relay!, more));
+        var deleteIcon = _dashboard?.IconProvider("trash");
+        templates.MapKind(KindMessage, new PeopleMessageTemplate(_fonts, _relay!, deleteIcon));
         var typing = new PeopleTypingTemplate();
         _typingDots.Add(typing);
         templates.MapKind(KindTyping, typing);
-        templates.MapKind(KindItemMessage, new PeopleItemMessageTemplate(_fonts, _relay!, _pictures!, more, name => _dashboard?.IconProvider(name)));
-        templates.MapKind(KindInviteMessage, new PeopleInviteTemplate(_fonts, _relay!, _pictures!, more));
-        var voice = new PeopleVoiceTemplate(_fonts, _relay!, more, _dashboard?.IconProvider("media-play"));
+        templates.MapKind(KindItemMessage, new PeopleItemMessageTemplate(_fonts, _relay!, _pictures!, deleteIcon, name => _dashboard?.IconProvider(name)));
+        templates.MapKind(KindInviteMessage, new PeopleInviteTemplate(_fonts, _relay!, _pictures!, deleteIcon));
+        var voice = new PeopleVoiceTemplate(_fonts, _relay!, deleteIcon, _dashboard?.IconProvider("media-play"));
         _voiceTemplates.Add(voice);
         templates.MapKind(KindVoiceMessage, voice);
         templates.MapKind(KindActions, new PeopleActionsTemplate(_fonts, _relay!));
@@ -686,6 +700,7 @@ public sealed partial class PeopleScreen : WidgetScreen
             Unread = social.UnreadFrom(friend.UserId),
             Chip = AccountKinds.IsBot(friend.AccountKind) ? PeopleLocale.ChipBot.Resolve() : string.Empty,
             ChipTint = PeopleFormat.BotTint,
+            OpensChat = PeopleOpenOn.Chat,
             IsShown = IsShown,
         };
     }
@@ -771,7 +786,7 @@ public sealed partial class PeopleScreen : WidgetScreen
     {
         if (_listPane == null || _personPane == null || _divider == null)
             return;
-        float width = _laidWidth > 1f ? _laidWidth : (RectTransform?.LocalComputeRect.width ?? 0f);
+        float width = _laidWidth > 1f ? _laidWidth : (RectTransform?.ArrangedRect.width ?? 0f);
         _wide = width <= 1f || width >= PeopleMetrics.SplitMinWidth;
         float pad = PeopleMetrics.Pad;
         var listRect = SettingsUI.Rect(_listPane);
@@ -822,7 +837,7 @@ public sealed partial class PeopleScreen : WidgetScreen
         if (_dashboard != null)
             image.Texture.Target = _dashboard.IconProvider("friends");
         image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         image.Tint.Value = DashTheme.Accent;
 
         var title = SettingsUI.Label(column, "Title", _fonts.Strong, DashTheme.FontTitle, DashTheme.Text, TextHorizontalAlignment.Center,
@@ -837,10 +852,10 @@ public sealed partial class PeopleScreen : WidgetScreen
         var plate = SettingsUI.Panel(signIn, DashTheme.Accent, color.Transparent, DashTheme.RadiusControl);
         var button = signIn.AttachComponent<Button>();
         button.Clicked += (_, _) => SignInFromBar();
-        var fill = button.AddColorDriver(plate.Color, DashTheme.Accent, InteractionColorMode.Direct);
-        fill.NormalColor.Value = DashTheme.Accent;
-        fill.HighlightColor.Value = DashTheme.AccentHover;
-        fill.PressedColor.Value = DashTheme.AccentPressed;
+        var fill = button.AddStateTint(plate.Color, DashTheme.Accent, TintBlend.Replace);
+        fill.RestColor.Value = DashTheme.Accent;
+        fill.HoverColor.Value = DashTheme.AccentHover;
+        fill.PushedColor.Value = DashTheme.AccentPressed;
         fill.DisabledColor.Value = DashTheme.Accent;
         fill.Apply();
         var label = SettingsUI.FillLabel(signIn, "Text", _fonts.Medium, DashTheme.FontBody, OnFill(DashTheme.Accent), TextHorizontalAlignment.Center, true);

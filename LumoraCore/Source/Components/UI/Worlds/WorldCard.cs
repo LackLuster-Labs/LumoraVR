@@ -77,7 +77,7 @@ internal sealed class WorldCard
 
         Root = parent.AddSlot(name);
         Root.AttachComponent<RectTransform>();
-        Root.AttachComponent<GraphicChunkRoot>();
+        Root.AttachComponent<DrawBatchRoot>();
         BrowserParts.Size(Root, width, height);
         _frame = BrowserParts.Panel(Root, DashTheme.Surface, DashTheme.RadiusCard, DashTheme.Outline,
             FrameThickness);
@@ -137,18 +137,18 @@ internal sealed class WorldCard
         var wash = BrowserParts.Child(_art.Root, "Hover");
         var washImage = wash.AttachComponent<Image>();
         washImage.Tint.Value = color.Transparent;
-        var washDriver = button.AddColorDriver(washImage.Tint, color.Transparent, InteractionColorMode.Direct);
-        washDriver.HighlightColor.Value = new color(1f, 1f, 1f, 0.08f);
-        washDriver.PressedColor.Value = new color(1f, 1f, 1f, 0.14f);
+        var washDriver = button.AddStateTint(washImage.Tint, color.Transparent, TintBlend.Replace);
+        washDriver.HoverColor.Value = new color(1f, 1f, 1f, 0.08f);
+        washDriver.PushedColor.Value = new color(1f, 1f, 1f, 0.14f);
         washDriver.DisabledColor.Value = color.Transparent;
         _close = parts.AddButton(Root, "×", 26f, 26f, DashTheme.Field,
             DashTheme.Negative, DashTheme.NegativeHover, DashTheme.Negative,
             BrowserParts.Weight.Bold, () => _closeAction?.Invoke(), radius: 7f);
         _close.Root.Name.Value = "CloseWorld";
         _close.Text.Size.Value = 22f;
-        var closeText = _close.Button.AddColorDriver(_close.Text.Color, DashTheme.Negative, InteractionColorMode.Direct);
-        closeText.HighlightColor.Value = DashTheme.OnAccent;
-        closeText.PressedColor.Value = DashTheme.OnAccent;
+        var closeText = _close.Button.AddStateTint(_close.Text.Color, DashTheme.Negative, TintBlend.Replace);
+        closeText.HoverColor.Value = DashTheme.OnAccent;
+        closeText.PushedColor.Value = DashTheme.OnAccent;
         closeText.DisabledColor.Value = DashTheme.TextMuted;
         BrowserParts.PinTopCorner(_close.Root.GetComponent<RectTransform>()!, 8f, 26f, 26f, fromRight: true);
         _close.SetActive(false);

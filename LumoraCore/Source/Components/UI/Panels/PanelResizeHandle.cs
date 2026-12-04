@@ -5,9 +5,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Resize preserves the opposite corner and snaps near the standard size.
+// the opposite corner stays put and it snaps near the standard size
 [ComponentCategory("UI")]
-public sealed class PanelResizeHandle : InteractionElement
+public sealed class PanelResizeHandle : PointerElement
 {
     public readonly SyncRef<PanelShell> Panel = new();
     public readonly Sync<float2> Minimum = new(new float2(850, 650));

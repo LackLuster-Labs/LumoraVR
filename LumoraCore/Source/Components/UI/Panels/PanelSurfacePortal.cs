@@ -11,7 +11,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Maps quad plane hits to canvas coordinates, preserving pointer source and ID for all forwarded input.
+// quad plane hits to canvas coordinates, pointer source and ID carry through on everything forwarded
 [ComponentCategory("Hidden")]
 public sealed class PanelSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarget, ILaserSecondaryTarget, ITouchSurface
 {
@@ -19,10 +19,10 @@ public sealed class PanelSurfacePortal : Component, ILaserPointerTarget, ILaserA
 
     public int InteractionTargetPriority => 1000;
 
-    public InteractionDescription GetInteractionDescription(InteractionLaser laser)
+    public InteractionDescription GetInteractionDescription(InteractionBeam laser)
         => new() { Name = Surface?.Canvas?.HoveredTip(SourceOf(laser), laser.PointerId) ?? "Panel", Cursor = LaserCursor.Default };
 
-    public bool TryGetLaserDragPoint(InteractionLaser laser, in float3 rayOrigin, in float3 rayDirection, out float3 point)
+    public bool TryGetLaserDragPoint(InteractionBeam laser, in float3 rayOrigin, in float3 rayDirection, out float3 point)
         => TryProjectPlane(rayOrigin, rayDirection, out _, out point);
 
     private PanelSurface? Surface
@@ -35,10 +35,10 @@ public sealed class PanelSurfacePortal : Component, ILaserPointerTarget, ILaserA
         }
     }
 
-    private static UIInteractionSource SourceOf(InteractionLaser laser)
+    private static UIInteractionSource SourceOf(InteractionBeam laser)
         => laser?.ControllerSide.Value == Chirality.Left ? UIInteractionSource.VRLeft : UIInteractionSource.VRRight;
 
-    public bool TryGetLaserPointerHit(InteractionLaser laser, in float3 rayOrigin, in float3 rayDirection, float maxDistance, out LaserPointerHit hit)
+    public bool TryGetLaserPointerHit(InteractionBeam laser, in float3 rayOrigin, in float3 rayDirection, float maxDistance, out LaserPointerHit hit)
     {
         hit = default;
         if (Surface is not { Shown: true } || !TryProject(rayOrigin, rayDirection, out var local, out var world))
@@ -50,7 +50,7 @@ public sealed class PanelSurfacePortal : Component, ILaserPointerTarget, ILaserA
         return true;
     }
 
-    public void UpdateLaserPointer(InteractionLaser laser, int pointerId, in float3 rayOrigin, in float3 rayDirection, bool isPressed)
+    public void UpdateLaserPointer(InteractionBeam laser, int pointerId, in float3 rayOrigin, in float3 rayDirection, bool isPressed)
     {
         var surface = Surface;
         if (surface == null)
@@ -64,17 +64,17 @@ public sealed class PanelSurfacePortal : Component, ILaserPointerTarget, ILaserA
         surface.Point(SourceOf(laser), pointerId, surface.CanvasPointOf(local), isPressed, World?.LocalUser, (world - rayOrigin).Length);
     }
 
-    public void ClearLaserPointer(InteractionLaser laser, int pointerId)
+    public void ClearLaserPointer(InteractionBeam laser, int pointerId)
         => Surface?.ClearPoint(SourceOf(laser), pointerId, World?.LocalUser);
 
-    public bool ProcessLaserAxis(InteractionLaser laser, int pointerId, in float2 axis)
-        => Surface?.Canvas?.ProcessAxis(SourceOf(laser), pointerId, axis) == true;
+    public bool ProcessLaserAxis(InteractionBeam laser, int pointerId, in float2 axis)
+        => Surface?.Canvas?.HandleScroll(SourceOf(laser), pointerId, axis) == true;
 
-    public Helio.UI.ScrollRect? ScrollUnderLaser(InteractionLaser laser, int pointerId)
+    public Helio.UI.ScrollRect? ScrollUnderLaser(InteractionBeam laser, int pointerId)
         => Surface?.Canvas?.ScrollUnder(SourceOf(laser), pointerId);
 
-    public bool TriggerLaserSecondary(InteractionLaser laser, int pointerId)
-        => Surface?.Canvas?.TriggerSecondary(SourceOf(laser), pointerId) == true;
+    public bool TriggerLaserSecondary(InteractionBeam laser, int pointerId)
+        => Surface?.Canvas?.HandleSecondary(SourceOf(laser), pointerId) == true;
 
     public bool AcceptsPhysicalTouch => true;
 

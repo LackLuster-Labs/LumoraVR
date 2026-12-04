@@ -67,13 +67,13 @@ public sealed partial class InventoryScreen
         layout.PaddingRight.Value = 6f;
         layout.PaddingTop.Value = 6f;
         layout.PaddingBottom.Value = 6f;
-        layout.ForceExpandWidth.Value = false;
-        layout.ForceExpandHeight.Value = true;
+        layout.StretchWidth.Value = false;
+        layout.StretchHeight.Value = true;
         var ink = held ? DashTheme.Warning : DashTheme.Positive;
 
         var back = row.AddSlot("Back");
         BrowserParts.Fill(back.AttachComponent<RectTransform>());
-        back.AttachComponent<IgnoreLayout>();
+        back.AttachComponent<SkipLayout>();
         // opaque mixes, not translucent tints. the window is glass and a tint picks up the sky colour behind
         SettingsUI.Panel(back, Mix(DashTheme.Surface, ink, 0.10f), Mix(DashTheme.Surface, ink, 0.55f), DashTheme.RadiusControl);
 

@@ -48,6 +48,7 @@ public sealed class DashWorkspace : UIComponent
     private string? _lastSaved;
     private string? _lastPanels;
     private float2 _lastCanvas;
+    private Rect _lastDeskRect;
     private bool _lastVr;
 
     public IReadOnlyList<DashWindow> Windows => _windows;
@@ -107,17 +108,27 @@ public sealed class DashWorkspace : UIComponent
             ApplyPendingSizes(force: false);
 
         var canvas = _dash.Size.Value;
-        if (canvas != _lastCanvas)
+        var desk = _dash.DeskRect;
+        if (canvas != _lastCanvas || desk != _lastDeskRect)
         {
             bool first = _lastCanvas == float2.Zero;
             _lastCanvas = canvas;
+            _lastDeskRect = desk;
             if (!first)
+            {
                 RefitAll();
+                UpdateEdges();
+                _dash.SnapPicker?.Close();
+                _dash.ShowGuide(null);
+            }
         }
 
         for (int i = 0; i < _windows.Count; i++)
         {
             var window = _windows[i];
+            if (window.Moving && window.State == DashWindow.WindowState.Minimized &&
+                _dash.Dock?.PlateCenterOf(window) is { } plate)
+                window.RetargetMotion(plate - window.DrawnCenter);
             if (window.State == DashWindow.WindowState.Out && (window.Popped == null || window.Popped.IsDestroyed))
                 PanelGone(window);
         }
@@ -298,7 +309,7 @@ public sealed class DashWorkspace : UIComponent
         if (window.Screen != null && window.Body != null && ReferenceEquals(window.Screen.Slot.Parent, window.Body))
             window.Screen.HideScreen();
         window.SetShown(false);
-        window.CancelMotion();
+        window.StopMotion();
     }
 
     // an app still on a retiring panel comes back at once
@@ -1003,6 +1014,7 @@ public sealed class DashWorkspace : UIComponent
         if (_dash == null)
             return;
         _lastCanvas = _dash.Size.Value;
+        _lastDeskRect = _dash.DeskRect;
         string saved = PersistLayout ? Lumora.Core.Settings.ReadValue(LayoutKey, string.Empty) ?? string.Empty : string.Empty;
         if (saved.Length > 0 && Apply(saved))
             _lastSaved = saved;

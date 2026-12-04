@@ -131,7 +131,7 @@ public sealed class OverlayShaderWarmUp : Component
             var image = slot.AttachComponent<Image>();
             image.Texture.Target = provider;
             image.PreserveAspect.Value = true;
-            image.InteractionTarget.Value = false;
+            image.HitTarget.Value = false;
             image.Tint.Value = hidden;
         }
 
@@ -141,7 +141,7 @@ public sealed class OverlayShaderWarmUp : Component
         text.Font.Target = _font;
         text.Size.Value = 15f;
         text.Color.Value = hidden;
-        text.InteractionTarget.Value = false;
+        text.HitTarget.Value = false;
         text.Content.Value = "Undo Redo Inspector Laser 1/2";
     }
 

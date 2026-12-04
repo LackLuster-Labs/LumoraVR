@@ -150,7 +150,7 @@ public class WidgetGrid : UIComponent
             int fc = FixedColumns.Value, fr = FixedRows.Value;
             if (fc > 0 && fr > 0)
                 return (fc, fr);
-            var r = RectTransform?.LocalComputeRect;
+            var r = RectTransform?.ArrangedRect;
             if (r == null || r.Value.width <= 0f || r.Value.height <= 0f)
                 return (0, 0);
             var cell = CellSize.Value;
@@ -170,7 +170,7 @@ public class WidgetGrid : UIComponent
             var cell = CellSize.Value;
             if (fc <= 0 || fr <= 0)
                 return cell;
-            var r = RectTransform?.LocalComputeRect;
+            var r = RectTransform?.ArrangedRect;
             if (r == null || r.Value.width <= 0f || r.Value.height <= 0f)
                 return cell;
             var spacing = Spacing.Value;
@@ -190,7 +190,7 @@ public class WidgetGrid : UIComponent
         {
             if (!CenterContent.Value)
                 return float2.Zero;
-            var r = RectTransform?.LocalComputeRect;
+            var r = RectTransform?.ArrangedRect;
             if (r == null)
                 return float2.Zero;
             var (cols, rows) = GridSize;
@@ -244,7 +244,7 @@ public class WidgetGrid : UIComponent
     // layout space point from context.PointIn(Slot) to top-down pixels from the top-left
     public float2 TopDown(in float2 localPoint)
     {
-        var r = RectTransform?.LocalComputeRect ?? default;
+        var r = RectTransform?.ArrangedRect ?? default;
         return new float2(localPoint.x - r.xMin, r.yMax - localPoint.y);
     }
 
@@ -444,7 +444,7 @@ public class WidgetGrid : UIComponent
         if (presetType == null)
             return null;
 
-        var rect = widget.RectTransform?.LocalComputeRect ?? default;
+        var rect = widget.RectTransform?.ArrangedRect ?? default;
         var size = rect.Size;
         if (size.x <= 0f || size.y <= 0f)
             size = widget.PreferredSize.Value;
@@ -517,7 +517,7 @@ public class WidgetGrid : UIComponent
     public WidgetPreset? AddWidget(Type presetType, in GridRect cells)
     {
         var slot = Slot.AddSlot(presetType.Name);
-        slot.AttachComponent<GraphicChunkRoot>();
+        slot.AttachComponent<DrawBatchRoot>();
         if (slot.AttachComponent(presetType) is not WidgetPreset preset)
         {
             slot.Destroy();

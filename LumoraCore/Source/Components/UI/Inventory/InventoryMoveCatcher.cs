@@ -9,7 +9,7 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Components.UI;
 
 [ComponentCategory("Hidden")]
-public sealed class InventoryMoveCatcher : InteractionElement, IUIInteractionCapture
+public sealed class InventoryMoveCatcher : PointerElement, IUIInteractionCapture
 {
     public Action<UIInteractionContext>? Moved;
     public Action<UIInteractionContext>? Dropped;

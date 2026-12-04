@@ -11,7 +11,7 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI.Worlds;
 
-// Published-world mode locks restrict the host form to that mode.
+// a published worlds mode lock holds the host form to that mode
 internal sealed class HostAsPage
 {
     private const float LabelHeight = 18f;
@@ -79,7 +79,7 @@ internal sealed class HostAsPage
 
         Root = BrowserParts.Child(pages, "HostAs");
         var viewport = SettingsUI.Fill(Root, "Viewport", 0f, FooterHeight + DashTheme.Gap, DashScrollbar.Width + DashTheme.Gap, 0f);
-        viewport.AttachComponent<Mask>().ShowMaskGraphic.Value = false;
+        viewport.AttachComponent<Mask>().ShowShape.Value = false;
         var scroll = viewport.AttachComponent<ScrollRect>();
         scroll.ScrollSensitivity.Value = float2.One;
         var form = viewport.AddSlot("Form");
@@ -95,27 +95,27 @@ internal sealed class HostAsPage
         var column = form.AttachComponent<VerticalLayout>();
         column.Spacing.Value = DashTheme.Gap;
         column.PaddingRight.Value = 2f;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         var top = form.AddSlot("Top");
         top.AttachComponent<RectTransform>();
         BrowserParts.Height(top, TopHeight);
         var topLayout = top.AttachComponent<HorizontalLayout>();
         topLayout.Spacing.Value = DashTheme.GapLarge;
-        topLayout.ForceExpandWidth.Value = false;
-        topLayout.ForceExpandHeight.Value = true;
+        topLayout.StretchWidth.Value = false;
+        topLayout.StretchHeight.Value = true;
 
         var left = top.AddSlot("Picture");
         left.AttachComponent<RectTransform>();
         BrowserParts.Size(left, PictureWidth, TopHeight);
         var leftColumn = left.AttachComponent<VerticalLayout>();
         leftColumn.Spacing.Value = PillGap;
-        leftColumn.ForceExpandWidth.Value = true;
-        leftColumn.ForceExpandHeight.Value = false;
+        leftColumn.StretchWidth.Value = true;
+        leftColumn.StretchHeight.Value = false;
         var frame = left.AddSlot("Frame");
         frame.AttachComponent<RectTransform>();
-        frame.AttachComponent<GraphicChunkRoot>();
+        frame.AttachComponent<DrawBatchRoot>();
         BrowserParts.Height(frame, PictureHeight);
         BrowserParts.Panel(frame, DashTheme.Surface, DashTheme.RadiusCard, DashTheme.Outline, 2f);
         _art = new ArtBlock(parts, frame, DashTheme.RadiusCard - 2f, 64f, 2f);
@@ -129,12 +129,12 @@ internal sealed class HostAsPage
         BrowserParts.Flex(fields, 1f, 1f);
         var fieldColumn = fields.AttachComponent<VerticalLayout>();
         fieldColumn.Spacing.Value = PillGap;
-        fieldColumn.ForceExpandWidth.Value = true;
-        fieldColumn.ForceExpandHeight.Value = false;
+        fieldColumn.StretchWidth.Value = true;
+        fieldColumn.StretchHeight.Value = false;
         FormLabel(fields, LabelName);
         var nameRow = fields.AddSlot("Name");
         nameRow.AttachComponent<RectTransform>();
-        nameRow.AttachComponent<GraphicChunkRoot>();
+        nameRow.AttachComponent<DrawBatchRoot>();
         BrowserParts.Height(nameRow, DashTheme.ControlHeight);
         _name = DashTextField.Attach(nameRow, parts.Regular, DashTheme.FontBody, string.Empty, DashTextField.WorldNameLength);
 
@@ -144,8 +144,8 @@ internal sealed class HostAsPage
         BrowserParts.Height(modeRow, DashTheme.ControlHeight);
         var modeLayout = modeRow.AttachComponent<HorizontalLayout>();
         modeLayout.Spacing.Value = PillGap;
-        modeLayout.ForceExpandWidth.Value = false;
-        modeLayout.ForceExpandHeight.Value = false;
+        modeLayout.StretchWidth.Value = false;
+        modeLayout.StretchHeight.Value = false;
         foreach (WorldMode mode in Enum.GetValues<WorldMode>())
         {
             var captured = mode;
@@ -184,8 +184,8 @@ internal sealed class HostAsPage
         BrowserParts.Height(maxRow, DashTheme.ControlHeight);
         var maxLayout = maxRow.AttachComponent<HorizontalLayout>();
         maxLayout.Spacing.Value = DashTheme.Gap;
-        maxLayout.ForceExpandWidth.Value = false;
-        maxLayout.ForceExpandHeight.Value = true;
+        maxLayout.StretchWidth.Value = false;
+        maxLayout.StretchHeight.Value = true;
         var sliderBuilder = new UIBuilder(maxRow);
         sliderBuilder.Font(parts.Regular)
             .TextColor(DashTheme.Text)
@@ -217,8 +217,8 @@ internal sealed class HostAsPage
         BrowserParts.PinBottom(footer.AttachComponent<RectTransform>(), 0f, FooterHeight);
         var footerRow = footer.AttachComponent<HorizontalLayout>();
         footerRow.Spacing.Value = DashTheme.Gap;
-        footerRow.ForceExpandWidth.Value = false;
-        footerRow.ForceExpandHeight.Value = false;
+        footerRow.StretchWidth.Value = false;
+        footerRow.StretchHeight.Value = false;
         _host = parts.AddButton(footer, HostLabel.Resolve(), 150f, FooterHeight, DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed,
             DashTheme.OnAccent, BrowserParts.Weight.Semibold, HostPressed);
         _host.Text.Size.Value = DashTheme.FontBody;
@@ -309,7 +309,7 @@ internal sealed class HostAsPage
     // per frame for a picture finishing its load and the sizer following a window resize
     public void Tick()
     {
-        float width = _sizer.Slot.GetComponent<RectTransform>()?.LocalComputeRect.width ?? 0f;
+        float width = _sizer.Slot.GetComponent<RectTransform>()?.ArrangedRect.width ?? 0f;
         if (width > 0f && MathF.Abs(width - _width) > 0.5f)
         {
             _width = width;

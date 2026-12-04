@@ -7,6 +7,7 @@ using Helio.UI;
 using Helio.UI.Layout;
 using Lumora.Core.Components.Interaction;
 using Lumora.Core.Input;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Script;
 
@@ -45,9 +46,9 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
     private const int KeyboardSortingOrder = UserspaceRenderBands.KeyboardSortingOrder;
 
     // held caps brighter than the one-shot accent so the shift states can't be confused
-    private static readonly color ShiftHeldFill = new color(0.62f, 0.55f, 0.98f, 1f);
+    private static readonly color ShiftHeldFill = color.Lerp(DashTheme.Accent, DashTheme.Text, 0.25f);
     // key with nothing to do like Paste with no clipboard
-    private static readonly color KeyDisabledFill = new color(0.15f, 0.14f, 0.20f, 1f);
+    private static readonly color KeyDisabledFill = DashTheme.Field;
 
     public readonly Sync<bool> ShiftActive;
     // sticky, shift survives the next character
@@ -79,6 +80,9 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
     private Canvas? _canvas;
     private Grabbable? _grab;
     private bool _built;
+    private bool _builtInLayout;
+    private VrKey? _enterKey;
+    private bool? _enterSends;
     private KeyLook _shiftLook;
     private KeyLook _pasteLook;
     // set once a field has held focus since the panel came up, or a keyboard opened by hand with nothing focused
@@ -89,6 +93,10 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
     private bool _placed;
     private bool _userPlaced;
     private int _dockFrames;
+    // last placed by a field with a spot of its own, the next field without one goes back to the keyboard's spot
+    private bool _fieldPlaced;
+    private TextInput? _lastField;
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TextInput, IKeyboardPlacement> Placements = new();
     // World time of the last shift tap, for the double-tap window
     private double _lastShiftTap = double.NegativeInfinity;
 
@@ -103,6 +111,17 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
     public bool IsGrabbed => _grab is { IsDestroyed: false, IsGrabbed: true };
 
     public static bool WantsKeys => TextInput.Focused is { IsDestroyed: false } || DashFieldFocused();
+
+    // a field with a spot of its own for the panel, null hands it back to the keyboard's rule
+    public static void PlaceFor(TextInput field, IKeyboardPlacement? placement)
+    {
+        if (field == null)
+            return;
+        if (placement == null)
+            Placements.Remove(field);
+        else
+            Placements.AddOrUpdate(field, placement);
+    }
 
     // the focus poll has to run while the panel is off
     protected override bool CanRunUpdates => !IsDestroyed && Slot != null && !Slot.IsDestroyed;
@@ -183,6 +202,23 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
             _focusLostAt = double.NaN;
         }
 
+        // another field while the panel is up, its own spot if it has one, back to the keyboard's spot after a field
+        // that had one, otherwise it stays put as before
+        if (IsShown && focused is { IsDestroyed: false } && !ReferenceEquals(focused, _lastField))
+        {
+            _lastField = focused;
+            if (!IsGrabbed)
+            {
+                if (PlaceForField(focused))
+                    _dockFrames = DockSettleFrames;
+                else if (_fieldPlaced)
+                {
+                    Dock();
+                    _dockFrames = DockSettleFrames;
+                }
+            }
+        }
+
         if (IsShown)
             UpdatePreview(focused);
     }
@@ -216,11 +252,19 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
         }
 
         Slot.ActiveSelf.Value = true;
-        // keep a reachable placement, a keyboard left behind reopens near the user even if it was placed by hand
-        if (!IsGrabbed && (!_placed || !IsWithinReach()))
+        // keep a reachable placement, a keyboard left behind reopens near the user even if it was placed by hand. a
+        // field with a spot of its own puts it there instead
+        var field = TextInput.Focused;
+        _lastField = field;
+        if (!IsGrabbed)
         {
-            Dock();
-            _dockFrames = DockSettleFrames;
+            if (PlaceForField(field))
+                _dockFrames = DockSettleFrames;
+            else if (_fieldPlaced || !_placed || !IsWithinReach())
+            {
+                Dock();
+                _dockFrames = DockSettleFrames;
+            }
         }
         // the clipboard service is wired at startup, but a platform that hands one over late can arrive after the
         // panel was built
@@ -248,6 +292,9 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
     {
         _userPlaced = true;
         _dockFrames = 0;
+        _fieldPlaced = false;
+        if (TextInput.Focused is { IsDestroyed: false } field && Placements.TryGetValue(field, out var placement))
+            placement.KeyboardMoved(field);
         // grab releases any held key so repeat stops, nothing more gets typed and hands stay disarmed for poking
         // until
         // each tip leaves the panel
@@ -294,7 +341,29 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
         if (_dockFrames <= 0 || !IsShown || IsGrabbed)
             return;
         _dockFrames--;
-        Dock();
+        if (!(_fieldPlaced && PlaceForField(TextInput.Focused)))
+            Dock();
+    }
+
+    // true when the focused field put the panel somewhere of its own
+    private bool PlaceForField(TextInput? field)
+    {
+        if (field == null || field.IsDestroyed || Slot == null || Slot.IsDestroyed || !Placements.TryGetValue(field, out var placement))
+            return false;
+        var head = HeadSlot();
+        if (head == null)
+            return false;
+        bool reachable = _placed && IsWithinReach();
+        ApplyDefaultScale(head);
+        var scale = Slot.GlobalScale;
+        var size = new float2(VrKeyboardLayout.PanelWidth * MathF.Abs(scale.x), VrKeyboardLayout.PanelHeight * MathF.Abs(scale.y));
+        if (!placement.TryPlaceKeyboard(field, head, size, reachable, out var centre, out var rotation))
+            return false;
+        Slot.GlobalPosition = centre;
+        Slot.GlobalRotation = rotation;
+        _placed = true;
+        _fieldPlaced = true;
+        return true;
     }
 
     // dock in front of nearer panels so the keyboard cannot land behind the laser target - xlinka
@@ -303,6 +372,7 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
         if (Slot == null || Slot.IsDestroyed)
             return;
         _placed = true;
+        _fieldPlaced = false;
 
         var head = HeadSlot();
         if (head == null)
@@ -649,6 +719,16 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
 
     private void UpdatePreview(TextInput? input)
     {
+        if (_builtInLayout && _enterKey is { IsDestroyed: false } enter)
+        {
+            bool sends = input is { IsDestroyed: false } && input.Multiline.Value && input.SubmitOnEnter.Value;
+            if (_enterSends != sends)
+            {
+                _enterSends = sends;
+                var label = sends ? "Keyboard.Key.Send".AsLocale("Send") : "Keyboard.Key.Enter".AsLocale("Enter");
+                LocaleTextRegistry.Bind(enter.Label.Target, in label);
+            }
+        }
         var preview = _preview.Target;
         if (preview == null || preview.IsDestroyed)
             return;
@@ -661,7 +741,15 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
             if (input.Mask.Value && value.Length > 0)
                 value = new string('•', value.Length);
             int caret = System.Math.Clamp(input.CaretIndex, 0, value.Length);
-            next = value.Insert(caret, "|");
+            int start = System.Math.Max(0, caret - 60);
+            int end = System.Math.Min(value.Length, start + 120);
+            start = System.Math.Max(0, end - 120);
+            if (start > 0)
+                start = TextElements.Floor(value, start);
+            if (end < value.Length)
+                end = TextElements.Next(value, end - 1);
+            next = (start > 0 ? "..." : string.Empty) + value[start..end].Insert(caret - start, "|")
+                + (end < value.Length ? "..." : string.Empty);
         }
 
         // only on change, writing every frame re-tessellates the strip's chunk every frame
@@ -677,7 +765,9 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
             return;
         _built = true;
 
-        var design = Slot.GetComponent<KeyboardDesign>() ?? VrKeyboardLayout.Build(Slot);
+        var design = Slot.GetComponent<KeyboardDesign>();
+        _builtInLayout = design == null;
+        design ??= VrKeyboardLayout.Build(Slot);
         if (Slot.GetComponent<RectTransform>() == null)
             VrKeyboardLayout.Size(Slot.AttachComponent<RectTransform>());
 
@@ -695,7 +785,7 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
         _grab = Slot.GetOrAttachComponent<Grabbable>();
         _grab.AllowGrab.Value = true;
         _grab.Scalable.Value = true;
-        _grab.Receivable.Value = false;
+        _grab.Droppable.Value = false;
         _grab.KeepMomentum.Value = false;
         _grab.OnLocalGrabbed += OnGrabbed;
         _grab.OnLocalReleased += OnReleased;
@@ -712,6 +802,8 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
                 button.SetAction(key.OnPressed);
             }
             _keys.Add(key);
+            if (key.Role.Value == VrKeyRole.Enter && _enterKey == null)
+                _enterKey = key;
             if (key.Role.Value == VrKeyRole.Shift && _shiftKey.Target == null)
                 _shiftKey.Target = key;
             else if (key.Role.Value == VrKeyRole.Paste && _pasteKey.Target == null)
@@ -724,17 +816,17 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
 
     private readonly struct KeyLook
     {
-        private readonly ColorDriver? _driver;
+        private readonly StateTint? _driver;
         private readonly color _normal, _highlight, _pressed, _disabled;
         public readonly color Label;
 
-        private KeyLook(ColorDriver? driver, in color label)
+        private KeyLook(StateTint? driver, in color label)
         {
             _driver = driver;
             Label = label;
-            _normal = driver?.NormalColor.Value ?? default;
-            _highlight = driver?.HighlightColor.Value ?? default;
-            _pressed = driver?.PressedColor.Value ?? default;
+            _normal = driver?.RestColor.Value ?? default;
+            _highlight = driver?.HoverColor.Value ?? default;
+            _pressed = driver?.PushedColor.Value ?? default;
             _disabled = driver?.DisabledColor.Value ?? default;
         }
 
@@ -742,8 +834,8 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
         {
             if (key?.Slot == null || key.IsDestroyed)
                 return new KeyLook(null, InspectorUI.TextColor);
-            ColorDriver? found = null;
-            foreach (var driver in key.Slot.GetComponents<ColorDriver>())
+            StateTint? found = null;
+            foreach (var driver in key.Slot.GetComponents<StateTint>())
             {
                 if (driver.Target.Target != null)
                 {
@@ -764,9 +856,9 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
                 _driver.SetColors(fill);
                 return;
             }
-            Set(_driver.NormalColor, _normal);
-            Set(_driver.HighlightColor, _highlight);
-            Set(_driver.PressedColor, _pressed);
+            Set(_driver.RestColor, _normal);
+            Set(_driver.HoverColor, _highlight);
+            Set(_driver.PushedColor, _pressed);
             Set(_driver.DisabledColor, _disabled);
         }
 

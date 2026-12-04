@@ -43,6 +43,9 @@ public static class GroupsLocale
 
     public static readonly LocaleText Join = "Groups.Join".AsLocale("Join");
     public static readonly LocaleText RequestToJoin = "Groups.Request".AsLocale("Request");
+    public static readonly LocaleText RequestPending = "Groups.Request.Pending".AsLocale("Request pending");
+    public static readonly LocaleText RequestPendingNote =
+        "Groups.Request.PendingNote".AsLocale("Request sent. It is waiting for a moderator of the group to approve it.");
     public static readonly LocaleText Member = "Groups.Member".AsLocale("Member");
     public static readonly LocaleText Leave = "Groups.Leave".AsLocale("Leave");
     public static readonly LocaleText Represent = "Groups.Represent".AsLocale("Represent this group");
@@ -112,6 +115,9 @@ public static class GroupsLocale
     public static readonly LocaleText FieldColor = "Groups.Field.Color".AsLocale("Colour");
     public static readonly LocaleText FieldColorHint = "Groups.Field.ColorHint".AsLocale("#6F5FF0");
     public static readonly LocaleText FieldVisibility = "Groups.Field.Visibility".AsLocale("Who can join");
+    public static readonly LocaleText Mature = "Groups.Mature".AsLocale("18+");
+    public static readonly LocaleText MatureHint = "Groups.Mature.Hint".AsLocale("Only accounts marked 18+ can find, view or join this group.");
+    public static readonly LocaleText MatureUnavailable = "Groups.Mature.Unavailable".AsLocale("Your account must be marked 18+ to use this setting.");
     public static readonly LocaleText FieldWorldAccess = "Groups.Field.WorldAccess".AsLocale("Who can join its worlds");
     public static readonly LocaleText Save = "Groups.Save".AsLocale("Save");
     public static readonly LocaleText NothingToSave = "Groups.NothingToSave".AsLocale("Nothing changed.");
@@ -119,6 +125,12 @@ public static class GroupsLocale
     public static readonly LocaleText InviteById = "Groups.Invite.ById".AsLocale("Invite by user id");
     public static readonly LocaleText InviteHint = "Groups.Invite.Hint".AsLocale("U-...");
     public static readonly LocaleText Invite = "Groups.Invite".AsLocale("Invite");
+    public static readonly LocaleText InviteFriend = "Groups.Invite.Friend".AsLocale("Invite friend");
+    public static readonly LocaleText InviteSending = "Groups.Invite.Sending".AsLocale("Sending...");
+    public static readonly LocaleText InviteSent = "Groups.Invite.Sent".AsLocale("Invite sent");
+    public static readonly LocaleText NoFriendsToInvite = "Groups.Invite.NoFriends".AsLocale("No friends to invite. Friends already in this group or with a pending invite are hidden.");
+    public static LocaleText PickFriendFor(string group) => "Groups.Invite.PickFriend".AsLocale("Choose a friend to invite to {0}.", group);
+    public static LocaleText InvitedFriend(string friend, string group) => "Groups.Invite.SentTo".AsLocale("Invited {0} to {1}.", friend, group);
     public static readonly LocaleText Withdraw = "Groups.Withdraw".AsLocale("Withdraw");
     public static readonly LocaleText Approve = "Groups.Approve".AsLocale("Approve");
     public static readonly LocaleText Deny = "Groups.Deny".AsLocale("Deny");

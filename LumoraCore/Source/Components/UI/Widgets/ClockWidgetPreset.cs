@@ -11,7 +11,7 @@ public sealed class ClockWidgetPreset : TextWidgetPreset
 {
     protected override void SetupText(Text text)
     {
-        var driver = text.Slot.AttachComponent<CurrentDateTimeTextDriver>();
+        var driver = text.Slot.AttachComponent<ClockText>();
         driver.Format.Value = "HH:mm";
         driver.Target.DriveTarget(text.Content);
     }

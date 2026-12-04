@@ -24,7 +24,6 @@ public abstract class ActionWidgetPreset : HomeWidgetPreset
 
     // bundled icon name for the left tile, null for a plain card
     protected virtual string? Icon => null;
-    protected virtual color IconTint => DashTheme.Accent;
 
     protected abstract void Invoke();
 
@@ -33,7 +32,7 @@ public abstract class ActionWidgetPreset : HomeWidgetPreset
     private Text? _title;
     private Text? _hint;
     private Button? _button;
-    private ColorDriver? _driver;
+    private StateTint? _driver;
     private string? _lastHint;
     private string? _lastTitle;
     private bool _stateKnown;
@@ -73,7 +72,7 @@ public abstract class ActionWidgetPreset : HomeWidgetPreset
             TextHorizontalAlignment.Left, new float2(0f, 0f), new float2(0.62f, 1f),
             new float2(titleLeft, 0f), float2.Zero, SemiboldFont);
         _title.AutoSizeHorizontal.Value = true;
-        _title.AutoSizeMin.Value = 11f;
+        _title.AutoSizeFloor.Value = 11f;
 
         _hint = Label(root, "Hint", string.Empty, DashTheme.FontSmall, DashTheme.TextMuted,
             TextHorizontalAlignment.Right, new float2(0.62f, 0f), new float2(1f, 1f),
@@ -106,7 +105,7 @@ public abstract class ActionWidgetPreset : HomeWidgetPreset
 
     private void ApplyCompact()
     {
-        float width = Slot.GetComponent<RectTransform>()?.LocalComputeRect.width ?? 0f;
+        float width = Slot.GetComponent<RectTransform>()?.ArrangedRect.width ?? 0f;
         if (width <= 1f || _title == null || _title.IsDestroyed)
             return;
         bool compact = width < CompactWidth;

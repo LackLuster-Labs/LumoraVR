@@ -70,7 +70,7 @@ public sealed class UITheme : Component
         if (Font.Target == null && (_font == null || _font.IsDestroyed))
         {
             _font = Slot.FindChildOrAdd("ThemeFont").GetOrAttachComponent<FontProvider>();
-            _font.URL.Value = ImportDialog.DefaultFontUrl ?? DashTheme.FontSemibold;
+            _font.URL.Value = ImportPanel.DefaultFontUrl ?? DashTheme.FontSemibold;
             if (_font.FallbackURLs.Count == 0)
                 _font.FallbackURLs.Add(DashTheme.FontRegular);
         }

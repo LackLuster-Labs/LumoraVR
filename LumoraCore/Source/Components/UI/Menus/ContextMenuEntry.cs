@@ -22,6 +22,9 @@ public class ContextMenuEntry : Component
     // press opens a ring of the entries on this slot's children, or every one under it with Deep
     public readonly SyncRef<Slot> Opens;
     public readonly Sync<bool> Deep;
+    // the ring adds its own Back to the branch this opens. it already leaves it off when an entry in there goes back
+    // up, this is for a back the ring cant spot, a graph doing it say -xlinka
+    public readonly Sync<bool> ShowBack;
 
     public ContextMenuEntry()
     {
@@ -32,10 +35,12 @@ public class ContextMenuEntry : Component
         CloseOnPress = new Sync<bool>(this, false);
         Opens = new SyncRef<Slot>(this);
         Deep = new Sync<bool>(this, false);
+        ShowBack = new Sync<bool>(this, true);
     }
 
     // kept up to date by the ring while open
-    public ContextMenuItem ToMenuItem()
+    // content keeps the author's tint, untinted it gets a colour from its label like any other unnamed item
+    public virtual ContextMenuItem ToMenuItem()
     {
         var item = new ContextMenuItem { SafeMarkup = true, Group = ContextMenuGroup.Self };
         Show(item);
@@ -54,11 +59,13 @@ public class ContextMenuEntry : Component
         float[]? outline = tint.r >= 0.99f && tint.g >= 0.99f && tint.b >= 0.99f ? null : new[] { tint.r, tint.g, tint.b, 1f };
         bool enabled = Interactable.Value;
         var icon = Icon.Target;
-        bool opens = Opens.Target != null;
+        var target = Opens.Target;
+        bool opens = target != null;
         bool changed = item.Label != label || item.IsEnabled != enabled || !ReferenceEquals(item.IconAsset, icon)
-            || !SameColor(item.OutlineColor, outline) || item.OpensPage != opens;
+            || !SameColor(item.OutlineColor, outline) || item.OpensPage != opens || !ReferenceEquals(item.OpensKey, target);
         item.Label = label;
         item.OpensPage = opens;
+        item.OpensKey = target;
         item.OutlineColor = outline;
         item.IsEnabled = enabled;
         item.IconAsset = icon;
@@ -120,7 +127,7 @@ public class ContextMenuEntry : Component
         var root = Opens.Target;
         if (root == null || root.IsDestroyed)
             return null;
-        var page = new ContextMenuPage(Plain(Label.Value)) { Key = root };
+        var page = new ContextMenuPage(Plain(Label.Value)) { Key = root, ShowsBack = ShowBack.Value };
         var found = new List<ContextMenuEntry>();
         if (Deep.Value)
             Collect(root, found);

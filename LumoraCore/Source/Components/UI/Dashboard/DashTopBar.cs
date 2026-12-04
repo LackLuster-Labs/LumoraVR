@@ -78,6 +78,10 @@ public sealed class DashTopBar : UIComponent
         public bool Hovered;
         public color HoverFill = DashTheme.GlassCardHover;
         public color HoverInk = DashTheme.Text;
+        // the button's own colour, glyph ink at rest. null = plain grey
+        public color? Tone;
+        // a live state lit the way a switch that is on is, its colour washed in behind the glyph
+        public Func<bool> IsLit = () => false;
         public Func<bool> IsOpen = () => false;
         public Func<bool> IsLive = () => true;
     }
@@ -112,6 +116,7 @@ public sealed class DashTopBar : UIComponent
     private string? _statusShown;
     private string? _statusWordShown;
     private BarButton? _mic;
+    private bool _micLive;
     private Slot? _micMeter;
     private RectTransform? _micLevel;
     private RectTransform? _micPeak;
@@ -179,12 +184,13 @@ public sealed class DashTopBar : UIComponent
         rect.AnchorMax.Value = new float2(1f, 1f);
         rect.OffsetMin.Value = new float2(Dashboard.Outer, -(Dashboard.IslandTop + Height));
         rect.OffsetMax.Value = new float2(-Dashboard.Outer, -Dashboard.IslandTop);
-        Slot.AttachComponent<GraphicChunkRoot>();
+        Slot.AttachComponent<DrawBatchRoot>();
         SettingsUI.Panel(Slot, DashTheme.GlassChrome, DashTheme.OutlineStrong, Height * 0.5f);
 
         BuildProfile(dash);
         _mic = AddButton(dash, "Mic", "mic", new float2(0f, 0.5f), ToggleVoice);
         _mic.IsOpen = () => VoiceOpen;
+        _mic.IsLit = () => _micLive;
         _mic.Button.HoverEntered += _ => ShowOwnTip("mic", VoiceTip(), _mic.Slot);
         _mic.Button.HoverExited += _ => HideOwnTip("mic");
         BuildMicMeter();
@@ -206,11 +212,13 @@ public sealed class DashTopBar : UIComponent
 
         _more = AddButton(dash, "More", "more", new float2(1f, 0.5f), ToggleMore);
         _more.IsOpen = () => MoreOpen;
+        _more.Tone = ActionColour.Of(ActionColour.More);
         _more.Button.HoverEntered += _ => ShowOwnTip("more", "Dash.Bar.MoreTip".AsLocale("More tools").Resolve(), _more.Slot);
         _more.Button.HoverExited += _ => HideOwnTip("more");
         _leave = AddButton(dash, "Leave", "leave", new float2(1f, 0.5f), Leave);
         _leave.HoverFill = DashTheme.Negative.WithAlpha(0.16f);
         _leave.HoverInk = DashTheme.Negative;
+        _leave.Tone = ActionColour.Destroy;
         _leave.IsLive = () => _leaveLive;
         _leave.Button.HoverEntered += _ => ShowOwnTip("leave", "Dash.Bar.LeaveTip".AsLocale("Leave this world").Resolve(), _leave.Slot);
         _leave.Button.HoverExited += _ => HideOwnTip("leave");
@@ -277,7 +285,7 @@ public sealed class DashTopBar : UIComponent
     {
         _micMeter = SettingsUI.Child(Slot, "MicMeter", new float2(0f, 0.5f), new float2(0f, 0.5f),
             float2.Zero, new float2(MeterWidth, MeterHeight));
-        _micMeter.AttachComponent<GraphicChunkRoot>();
+        _micMeter.AttachComponent<DrawBatchRoot>();
         SettingsUI.Panel(_micMeter, DashTheme.MeterTrack, DashTheme.Outline, MeterHeight * 0.5f);
         var inner = SettingsUI.Child(_micMeter, "Inner", float2.Zero, float2.One,
             new float2(MeterPad, MeterPad), new float2(-MeterPad, -MeterPad));
@@ -295,7 +303,7 @@ public sealed class DashTopBar : UIComponent
     {
         _profile = SettingsUI.Child(Slot, "Profile", new float2(0f, 0.5f), new float2(0f, 0.5f),
             new float2(Pad, -Control * 0.5f), new float2(Pad + ProfileWidth, Control * 0.5f));
-        _profile.AttachComponent<GraphicChunkRoot>();
+        _profile.AttachComponent<DrawBatchRoot>();
         _profilePaint = SettingsUI.Panel(_profile, color.Transparent, color.Transparent, Control * 0.5f);
 
         var disc = SettingsUI.Child(_profile, "Disc", new float2(0f, 0.5f), new float2(0f, 0.5f),
@@ -313,8 +321,8 @@ public sealed class DashTopBar : UIComponent
         _profileGlyph = glyphSlot.AttachComponent<Image>();
         _profileGlyph.Texture.Target = dash.IconProvider("avatar");
         _profileGlyph.PreserveAspect.Value = true;
-        _profileGlyph.InteractionTarget.Value = false;
-        _profileGlyph.Tint.Value = DashTheme.TextDim;
+        _profileGlyph.HitTarget.Value = false;
+        _profileGlyph.Tint.Value = DashTheme.GlyphInk(ActionColour.Of(ActionColour.Profile));
         // inside the storage ring around the picture
         _profileFace = new PeopleOwnFace(disc, glyphSlot, dash.FontSemibold.Target ?? dash.Font.Target, Disc, DiscRing, 11f);
         var discDot = SettingsUI.Child(disc, "Dot", new float2(1f, 0f), new float2(1f, 0f),
@@ -350,7 +358,7 @@ public sealed class DashTopBar : UIComponent
     private BarButton AddButton(Dashboard dash, string name, string icon, in float2 anchor, Action press)
     {
         var slot = SettingsUI.Child(Slot, name, anchor, anchor, new float2(0f, -Control * 0.5f), new float2(Control, Control * 0.5f));
-        slot.AttachComponent<GraphicChunkRoot>();
+        slot.AttachComponent<DrawBatchRoot>();
         var entry = new BarButton { Slot = slot };
         entry.Plate = SettingsUI.Panel(slot, color.Transparent, color.Transparent, DashTheme.RadiusControl);
         var glyphSlot = SettingsUI.Child(slot, "Glyph", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
@@ -358,7 +366,7 @@ public sealed class DashTopBar : UIComponent
         entry.Glyph = glyphSlot.AttachComponent<Image>();
         entry.Glyph.Texture.Target = dash.IconProvider(icon);
         entry.Glyph.PreserveAspect.Value = true;
-        entry.Glyph.InteractionTarget.Value = false;
+        entry.Glyph.HitTarget.Value = false;
         entry.Glyph.Tint.Value = DashTheme.TextDim;
         entry.Button = slot.AttachComponent<RoundedButton>();
         entry.Button.HitOutset.Value = ToolGap * 0.5f;
@@ -368,15 +376,20 @@ public sealed class DashTopBar : UIComponent
         return entry;
     }
 
-    // clear at rest, glass on hover, faint accent while what it opens is open. a dead button never lights
+    // clear at rest with the glyph in its own colour, glass on hover, its colour washed in while lit or while what it
+    // opens is open. a dead button never lights
     private static void PaintButton(BarButton entry)
     {
         if (entry.Plate.IsDestroyed)
             return;
         bool open = entry.IsOpen();
         bool live = entry.IsLive();
-        var fill = !live ? color.Transparent : open ? DashTheme.AccentSoft : entry.Hovered ? entry.HoverFill : color.Transparent;
-        var ink = !live ? DashTheme.TextMuted.WithAlpha(0.5f) : open ? DashTheme.Accent : entry.Hovered ? entry.HoverInk : DashTheme.TextDim;
+        bool lit = live && entry.IsLit();
+        var hue = entry.Tone ?? DashTheme.Accent;
+        var rest = entry.Tone is { } tone ? DashTheme.GlyphInk(tone) : DashTheme.TextDim;
+        var fill = !live ? color.Transparent : open ? hue.WithAlpha(0.18f) : lit ? hue.WithAlpha(entry.Hovered ? 0.28f : 0.2f)
+            : entry.Hovered ? entry.HoverFill : color.Transparent;
+        var ink = !live ? DashTheme.TextMuted.WithAlpha(0.5f) : open || lit ? DashTheme.GlyphInk(hue) : entry.Hovered ? entry.HoverInk : rest;
         SettingsUI.SetFill(entry.Plate, fill);
         if (!entry.Glyph.Tint.Value.Equals(ink))
             entry.Glyph.Tint.Value = ink;
@@ -385,7 +398,7 @@ public sealed class DashTopBar : UIComponent
     private void AddTool<T>(string name) where T : HomeWidgetPreset, new()
     {
         var slot = SettingsUI.Child(Slot, name, new float2(1f, 0.5f), new float2(1f, 0.5f), float2.Zero, float2.Zero);
-        slot.AttachComponent<GraphicChunkRoot>();
+        slot.AttachComponent<DrawBatchRoot>();
         _tools.Add(MakeTool<T>(slot));
     }
 
@@ -405,7 +418,7 @@ public sealed class DashTopBar : UIComponent
         var rect = popover.AttachComponent<RectTransform>();
         rect.AnchorMin.Value = new float2(0f, 1f);
         rect.AnchorMax.Value = new float2(0f, 1f);
-        popover.AttachComponent<GraphicChunkRoot>().OverlayLevel = PopoverLevel;
+        popover.AttachComponent<DrawBatchRoot>().OverlayLevel = PopoverLevel;
         var panel = popover.AttachComponent<RoundedPanel>();
         panel.CornerRadius.Value = DashTheme.RadiusPanel;
         // solid, through glass the icons under the popover read as ghosts behind the text
@@ -414,14 +427,14 @@ public sealed class DashTopBar : UIComponent
         panel.OutlineThickness.Value = DashTheme.OutlineWidth;
         panel.Material.Target = dash.BackingMaterial!;
         // swallows presses so nothing under the popover gets one
-        popover.AttachComponent<InteractionElement>();
+        popover.AttachComponent<PointerElement>();
         popover.ActiveSelf.Value = false;
         return popover;
     }
 
     private static void LiftContent(Slot popover)
     {
-        foreach (var chunk in popover.GetComponentsInChildren<GraphicChunkRoot>(includeSelf: false))
+        foreach (var chunk in popover.GetComponentsInChildren<DrawBatchRoot>(includeSelf: false))
             chunk.OverlayLevel = PopoverContentLevel;
     }
 
@@ -476,7 +489,7 @@ public sealed class DashTopBar : UIComponent
             var row = SettingsUI.Child(popover, "Row" + i, new float2(0f, 1f), new float2(1f, 1f),
                 new float2(PopoverPad, -(PopoverPad + (i + 1) * MoreRow)), new float2(-PopoverPad, -(PopoverPad + i * MoreRow)));
             var host = SettingsUI.Child(row, "Tool", new float2(0f, 0.5f), new float2(0f, 0.5f), new float2(0f, -Control * 0.5f), new float2(Control, Control * 0.5f));
-            host.AttachComponent<GraphicChunkRoot>();
+            host.AttachComponent<DrawBatchRoot>();
             var twin = CopyTool(_tools[i], host);
             var name = SettingsUI.Label(row, "Name", dash.Font.Target, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Left,
                 float2.Zero, float2.One, new float2(Control + 10f, 0f), float2.Zero, shrinkToFit: true);
@@ -526,7 +539,7 @@ public sealed class DashTopBar : UIComponent
             var check = row.Check.AttachComponent<Image>();
             check.Texture.Target = dash.IconProvider("check");
             check.PreserveAspect.Value = true;
-            check.InteractionTarget.Value = false;
+            check.HitTarget.Value = false;
             check.Tint.Value = DashTheme.Accent;
             row.Check.ActiveSelf.Value = false;
             var button = slot.AttachComponent<RoundedButton>();
@@ -766,7 +779,7 @@ public sealed class DashTopBar : UIComponent
     {
         if (_dash == null)
             return;
-        var rect = slot.GetComponent<RectTransform>()?.LocalComputeRect;
+        var rect = slot.GetComponent<RectTransform>()?.ArrangedRect;
         if (rect == null)
             return;
         float center = rect.Value.x + rect.Value.width * 0.5f + _dash.Size.Value.x * 0.5f;
@@ -980,6 +993,10 @@ public sealed class DashTopBar : UIComponent
             return;
         var user = World?.LocalUser;
         bool muted = EngineSettings.MicrophoneMuted || user == null || user.ActiveVoiceMode == VoiceMode.Mute;
+        // live is on air, green washed in behind a green mic and the only green on the bar. muted is red with the slashed
+        // glyph and nothing lit -xlinka
+        _micLive = !muted;
+        _mic.Tone = muted ? ActionColour.Destroy : ActionColour.Of(ActionColour.MicLive);
         string icon = "mute";
         if (!muted)
         {
@@ -1051,7 +1068,7 @@ public sealed class DashTopBar : UIComponent
     private void BuildSharing(Dashboard dash)
     {
         _sharing = SettingsUI.Child(Slot, "Sharing", new float2(1f, 0.5f), new float2(1f, 0.5f), float2.Zero, float2.Zero);
-        _sharing.AttachComponent<GraphicChunkRoot>();
+        _sharing.AttachComponent<DrawBatchRoot>();
         _sharingPlate = SettingsUI.Panel(_sharing, DashTheme.Negative.WithAlpha(0.16f), color.Transparent, Control * 0.5f);
         var dot = SettingsUI.Child(_sharing, "Dot", new float2(0f, 0.5f), new float2(0f, 0.5f),
             new float2(StatusInset, -SharingDot * 0.5f), new float2(StatusInset + SharingDot, SharingDot * 0.5f));

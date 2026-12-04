@@ -80,8 +80,10 @@ public static class EditConsentNotices
         if (world == null || owner == null || world.IsDestroyed)
             return;
         string name = SessionPermissionsPanel.DisplayName(owner);
+        // a yes nobody asked for comes from their row, Let them edit me - xlinka
         if (state == EditAskState.Granted)
-            ToolNotice.Say(world, EditConsentLocale.YesTitle(name).Resolve(), EditConsentLocale.YesText(name).Resolve(), DashTheme.Positive);
+            ToolNotice.Say(world, (was == EditAskState.Pending ? EditConsentLocale.YesTitle(name) : EditConsentLocale.LetTitle(name)).Resolve(),
+                EditConsentLocale.YesText(name).Resolve(), DashTheme.Positive);
         else if (state == EditAskState.Denied)
             ToolNotice.Say(world, EditConsentLocale.NoTitle(name).Resolve(), EditConsentLocale.NoText.Resolve());
         else if (was == EditAskState.Granted)

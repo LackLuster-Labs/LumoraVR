@@ -74,9 +74,10 @@ public sealed partial class PeopleScreen
 
     // FROM A PROFILE
 
+    // a pill left over from someone shown before never sends, an invite only goes to whoever is on show - xlinka
     private void InvitePerson(string person)
     {
-        if (_inviting || string.IsNullOrEmpty(person))
+        if (_inviting || string.IsNullOrEmpty(person) || !string.Equals(person, _personId, StringComparison.Ordinal))
             return;
         var world = InviteWorld(out var right);
         if (world == null)
@@ -245,7 +246,7 @@ public sealed partial class PeopleScreen
 
     // focus it if open here, else join via the directory listing like a profile join
     // else the invite's addresses, for accounts the directory won't show the session to
-    private void JoinInvite(PeopleInviteMessageItem card)
+    private void JoinInvite(PeopleInviteMessageItem card, Action<string>? refused = null)
     {
         var invite = card.Message.Invite;
         if (invite == null || card.State != InviteCardState.Live)
@@ -257,14 +258,34 @@ public sealed partial class PeopleScreen
             manager?.FocusWorld(open);
             return;
         }
-        _paneError = null;
-        _paneNotice = InviteLocale.Joining(invite.WorldName).Resolve();
-        _paneDirty = true;
-        JoinInviteAsync(manager?.UserspaceWorld?.RootSlot?.GetComponent<SessionBrowser>(), invite);
+        if (refused == null)
+        {
+            _paneError = null;
+            _paneNotice = InviteLocale.Joining(invite.WorldName).Resolve();
+            _paneDirty = true;
+        }
+        JoinInviteAsync(manager?.UserspaceWorld?.RootSlot?.GetComponent<SessionBrowser>(), card.Message, refused);
     }
 
-    private async void JoinInviteAsync(SessionBrowser? browser, ChatInviteInfo invite)
+    // a notice's Join pill. the card's own checks and the same way in, a refusal comes back in the card's words for the
+    // notice to show - xlinka
+    internal void JoinFromNotice(ChatMessageInfo message, Action<string> refused)
     {
+        var social = Social;
+        if (message.Invite == null || social == null || social.SelfId != message.RecipientId || social.IsBlocked(message.SenderId))
+            return;
+        var card = InviteItem(message, false, string.Empty);
+        if (card.State != InviteCardState.Live)
+        {
+            refused((card.State == InviteCardState.Ended ? InviteLocale.CardEnded : InviteLocale.CardExpired).Resolve());
+            return;
+        }
+        JoinInvite(card, refused);
+    }
+
+    private async void JoinInviteAsync(SessionBrowser? browser, ChatMessageInfo message, Action<string>? refused)
+    {
+        var invite = message.Invite!;
         var world = World;
         SessionListEntry? entry = null;
         if (browser != null)
@@ -282,6 +303,18 @@ public sealed partial class PeopleScreen
         {
             if (IsDestroyed)
                 return;
+            if (refused != null)
+            {
+                var social = Social;
+                if (social == null || social.SelfId != message.RecipientId || social.IsBlocked(message.SenderId))
+                    return;
+                var current = InviteItem(message, false, string.Empty);
+                if (current.State != InviteCardState.Live)
+                {
+                    refused((current.State == InviteCardState.Ended ? InviteLocale.CardEnded : InviteLocale.CardExpired).Resolve());
+                    return;
+                }
+            }
             var dash = _dashboard ?? Dashboard.Of(Slot);
             if (entry != null && dash != null)
             {
@@ -298,6 +331,11 @@ public sealed partial class PeopleScreen
             var loader = Engine.Current?.WorldLoadingService;
             if (addresses.Count == 0 || loader == null || loader.JoinSessionAsync(invite.WorldName, addresses, focusWhenReady: true) == null)
             {
+                if (refused != null)
+                {
+                    refused(InviteLocale.JoinFailed.Resolve());
+                    return;
+                }
                 _paneNotice = null;
                 _paneError = InviteLocale.JoinFailed.Resolve();
                 _paneDirty = true;

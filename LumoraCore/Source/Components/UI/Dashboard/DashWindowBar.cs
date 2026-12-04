@@ -12,7 +12,7 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Components.UI;
 
 [ComponentCategory("Hidden")]
-public sealed class DashWindowBar : InteractionElement, IUIGrabbable
+public sealed class DashWindowBar : PointerElement, IUIGrabSource
 {
     // angles at beam distance, valid at any reach = drag start past the squeeze jolt, rest drift, rest time
     private const float DragAngle = 1.5f * MathF.PI / 180f;

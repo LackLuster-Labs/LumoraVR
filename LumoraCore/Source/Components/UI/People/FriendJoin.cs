@@ -9,12 +9,14 @@ namespace Lumora.Core.Components.UI;
 
 internal static class FriendJoin
 {
-    // missing runs on the update when the session is gone or not for this account
-    public static void Go(PresenceInfo? presence, World? from, Dashboard? dash, Action missing)
+    public static void Go(PresenceInfo? presence, World? from, Dashboard? dash, Action<string> missing)
     {
         string? session = presence?.SessionId;
-        if (presence == null || !presence.Joinable || string.IsNullOrEmpty(session))
+        if (!FriendJoinAccess.CanJoin(presence))
+        {
+            missing(FriendJoinAccess.Reason(presence).Resolve());
             return;
+        }
 
         var manager = Engine.Current?.WorldManager;
         if (manager != null)
@@ -34,13 +36,13 @@ internal static class FriendJoin
         var browser = manager?.UserspaceWorld?.RootSlot?.GetComponent<SessionBrowser>();
         if (browser == null)
         {
-            missing();
+            missing(PeopleLocale.JoinMissing.Resolve());
             return;
         }
         Find(browser, session!, from, dash, missing);
     }
 
-    private static async void Find(SessionBrowser browser, string session, World? from, Dashboard? dash, Action missing)
+    private static async void Find(SessionBrowser browser, string session, World? from, Dashboard? dash, Action<string> missing)
     {
         SessionListEntry? entry = null;
         try
@@ -51,11 +53,15 @@ internal static class FriendJoin
         {
             Lumora.Core.Logging.Logger.Warn($"FriendJoin: session lookup failed - {ex.Message}");
         }
-        from?.RunInUpdates(0, () =>
+        if (from == null || from.IsDestroyed)
+            return;
+        from.RunInUpdates(0, () =>
         {
-            if (entry == null || dash == null)
+            if (from.IsDestroyed)
+                return;
+            if (entry == null || dash == null || dash.IsDestroyed)
             {
-                missing();
+                missing(PeopleLocale.JoinMissing.Resolve());
                 return;
             }
             foreach (var screen in dash.Screens)
@@ -66,6 +72,7 @@ internal static class FriendJoin
                     return;
                 }
             }
+            missing(PeopleLocale.JoinMissing.Resolve());
         });
     }
 }

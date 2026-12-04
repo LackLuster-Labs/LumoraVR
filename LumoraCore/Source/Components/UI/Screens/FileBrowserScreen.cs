@@ -118,9 +118,22 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
     private static readonly LocaleText NewFolderCancel = "Files.Browser.Cancel".AsLocale("Cancel");
     private static readonly LocaleText NewFolderCreate = "Files.Browser.Create".AsLocale("Create");
     private static readonly LocaleText NameEmpty = "Files.Browser.NameEmpty".AsLocale("Name cannot be empty.");
-    private static readonly LocaleText NameLong = "Files.Browser.NameLong".AsLocale("Name is too long.");
+    private static readonly LocaleText NameLong = "Files.Browser.NameLong".AsLocale("That name is too long.");
     private static readonly LocaleText NameBad = "Files.Browser.NameBad".AsLocale("Name has invalid characters.");
     private static readonly LocaleText NameTaken = "Files.Browser.NameTaken".AsLocale("Folder already exists.");
+    private static readonly LocaleText AccessRefused = "Files.Browser.AccessRefused".AsLocale("Your phone hides its pictures, videos and music here until you allow Lumora to see them.");
+    private static readonly LocaleText AccessBlocked = "Files.Browser.AccessBlocked".AsLocale("Android won't ask again. Allow Lumora's photos, videos and music access in your phone's settings, under Apps.");
+    private static readonly LocaleText AccessAllow = "Files.Browser.AccessAllow".AsLocale("Allow access");
+    private static readonly LocaleText AccessSettings = "Files.Browser.AccessSettings".AsLocale("Open settings");
+
+    // a phone hides the files in its shared storage until the person allows it. the question goes up when a folder
+    // there opens, and a strip over the grid says when the answer was no, with the two ways to change it - xlinka
+    private const float AccessHeight = 46f;
+    private const float AccessChipWidth = 128f;
+    private Slot? _accessStrip;
+    private Text? _accessText;
+    private bool _accessCovered;
+    private StorageAccessState _accessState = StorageAccessState.Granted;
 
     private string _currentPath = string.Empty;
     private string? _selectedName;
@@ -259,10 +272,11 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         v.PaddingRight.Value = 12f;
         v.PaddingTop.Value = 12f;
         v.PaddingBottom.Value = 12f;
-        v.ForceExpandWidth.Value = true;
-        v.ForceExpandHeight.Value = false;
+        v.StretchWidth.Value = true;
+        v.StretchHeight.Value = false;
 
         BuildToolbar(root, font, rounded);
+        BuildAccessStrip(root, font);
         BuildViewport(root, font, rounded);
         BuildStatusLine(root, font);
         BuildNewFolderModal(root, font, rounded);
@@ -354,8 +368,8 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         strip.AttachComponent<RectTransform>();
         var h = strip.AttachComponent<HorizontalLayout>();
         h.Spacing.Value = ToolbarGap;
-        h.ForceExpandHeight.Value = true;
-        h.ForceExpandWidth.Value = false;
+        h.StretchHeight.Value = true;
+        h.StretchWidth.Value = false;
         return strip;
     }
 
@@ -363,7 +377,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
     {
         if (_toolbarRect == null)
             return;
-        float width = _toolbarRect.LocalComputeRect.width;
+        float width = _toolbarRect.ArrangedRect.width;
         if (width <= 0f)
             return;
         int rows = width >= UpWidth + ToolbarGap + PathMinWidth + ToolbarGap + ToolsWidth ? 1 : 2;
@@ -408,6 +422,64 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         }
     }
 
+    private void BuildAccessStrip(Slot root, IAssetProvider<FontSet>? font)
+    {
+        var strip = root.AddSlot("Access");
+        strip.AttachComponent<RectTransform>();
+        var le = strip.AttachComponent<LayoutElement>();
+        le.MinHeight.Value = AccessHeight;
+        le.PreferredHeight.Value = AccessHeight;
+        SettingsUI.Panel(strip, DashTheme.Surface, DashTheme.Warning, DashTheme.RadiusCard);
+        float chips = AccessChipWidth * 2f + ToolbarGap + 8f;
+        _accessText = SettingsUI.Label(strip, "Text", font, DashTheme.FontSmall, TextPrimary, TextHorizontalAlignment.Left,
+            float2.Zero, float2.One, new float2(12f, 2f), new float2(-(chips + 8f), -2f));
+        _accessText.WordWrap.Value = true;
+        AccessChip(strip, "Allow", font, AccessAllow, ActionColour.Files, chips, () => StorageAccess.Current?.Ask());
+        AccessChip(strip, "Settings", font, AccessSettings, ActionColour.Settings, AccessChipWidth + 8f,
+            () => StorageAccess.Current?.OpenSettings());
+        strip.ActiveSelf.Value = false;
+        _accessStrip = strip;
+    }
+
+    private static void AccessChip(Slot strip, string name, IAssetProvider<FontSet>? font, LocaleText label, int colour,
+        float right, Action press)
+    {
+        var host = SettingsUI.Child(strip, name, new float2(1f, 0.5f), new float2(1f, 0.5f),
+            new float2(-right, -15f), new float2(-right + AccessChipWidth, 15f));
+        var chip = SettingsChip.Build(host, font, DashTheme.FontSmall, DashTheme.RadiusControl);
+        chip.Text.Content.Value = label.Resolve();
+        ActionColour.PaintChip(chip, colour);
+        chip.Button.Clicked += (_, _) => press();
+    }
+
+    // asked at the folder that needs it, once a run, a no leaves the strip up with the way to ask again
+    private void AskForAccess(string path)
+    {
+        var access = StorageAccess.Current;
+        if (access != null && access.State == StorageAccessState.NotAsked && access.Covers(path))
+            access.Ask();
+    }
+
+    private void UpdateAccess()
+    {
+        var access = StorageAccess.Current;
+        bool covered = access != null && _currentPath.Length > 0 && access.Covers(_currentPath);
+        var state = covered ? access!.State : StorageAccessState.Granted;
+        if (covered == _accessCovered && state == _accessState)
+            return;
+        // a yes, here or in the settings page, lists the folder again with what it was hiding
+        bool allowed = covered && _accessCovered && state == StorageAccessState.Granted;
+        _accessCovered = covered;
+        _accessState = state;
+        bool show = state is StorageAccessState.Refused or StorageAccessState.Blocked;
+        if (_accessStrip is { IsDestroyed: false } && _accessStrip.ActiveSelf.Value != show)
+            _accessStrip.ActiveSelf.Value = show;
+        if (show && _accessText != null)
+            _accessText.Content.Value = (state == StorageAccessState.Blocked ? AccessBlocked : AccessRefused).Resolve();
+        if (allowed)
+            Refresh();
+    }
+
     private void BuildViewport(Slot root, IAssetProvider<FontSet>? font, RoundedRectTextureProvider? rounded)
     {
         // viewport + scrollbar side by side, handle drag sets the scroll directly
@@ -419,8 +491,8 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         areaLE.MinHeight.Value = 200f;
         var areaLayout = area.AttachComponent<HorizontalLayout>();
         areaLayout.Spacing.Value = 6f;
-        areaLayout.ForceExpandWidth.Value = false;
-        areaLayout.ForceExpandHeight.Value = true;
+        areaLayout.StretchWidth.Value = false;
+        areaLayout.StretchHeight.Value = true;
 
         BuildRail(area, font);
 
@@ -453,7 +525,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         _scroll.Content.Target = _contentRect;
 
         _waitSlot = SettingsUI.Child(viewport, "Wait", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), new float2(-210f, -28f), new float2(210f, 28f));
-        _waitSlot.AttachComponent<GraphicChunkRoot>().OverlayLevel = 1;
+        _waitSlot.AttachComponent<DrawBatchRoot>().OverlayLevel = 1;
         SettingsUI.Panel(_waitSlot, DashTheme.Panel, DashTheme.OutlineStrong, DashTheme.RadiusCard);
         _waitLabel = SettingsUI.FillLabel(_waitSlot, "Text", font, DashTheme.FontBody, TextPrimary, TextHorizontalAlignment.Center, shrinkToFit: true);
         _waitSlot.ActiveSelf.Value = false;
@@ -478,8 +550,8 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         _railScroll.RowsActOnRelease.Value = true;
         var layout = content.Slot.AttachComponent<VerticalLayout>();
         layout.Spacing.Value = 3f;
-        layout.ForceExpandHeight.Value = false;
-        layout.ForceExpandWidth.Value = true;
+        layout.StretchHeight.Value = false;
+        layout.StretchWidth.Value = true;
         _railContent = content.Slot;
     }
 
@@ -533,9 +605,9 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         var button = slot.AttachComponent<Button>();
         var path = place.Path;
         button.Clicked += (_, _) => GoTo(path, serverOnly: false);
-        var driver = button.AddColorDriver(plate.Color, fill, InteractionColorMode.Direct);
-        driver.HighlightColor.Value = DashTheme.SurfaceHover;
-        driver.PressedColor.Value = DashTheme.SurfacePressed;
+        var driver = button.AddStateTint(plate.Color, fill, TintBlend.Replace);
+        driver.HoverColor.Value = DashTheme.SurfaceHover;
+        driver.PushedColor.Value = DashTheme.SurfacePressed;
 
         bool dead = place.State == PlaceState.Unavailable;
         var badgeTint = dead ? DashTheme.TextMuted
@@ -660,7 +732,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         track.AttachComponent<RectTransform>();
         // own chunk, the handle moves every scroll frame and with no chunk boundary that layout change becomes
         // a full fucking canvas rebuild of the file grid -xlinka
-        track.AttachComponent<GraphicChunkRoot>();
+        track.AttachComponent<DrawBatchRoot>();
         var trackLE = track.AttachComponent<LayoutElement>();
         trackLE.MinWidth.Value = 16f;
         trackLE.PreferredWidth.Value = 16f;
@@ -696,8 +768,8 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
     {
         if (_scroll == null || _viewportRect == null || _contentRect == null)
             return;
-        float viewportHeight = _viewportRect.LocalComputeRect.height;
-        float contentHeight = _contentRect.LocalComputeRect.height;
+        float viewportHeight = _viewportRect.ArrangedRect.height;
+        float contentHeight = _contentRect.ArrangedRect.height;
         if (viewportHeight <= LaidOutViewportFloor || contentHeight <= 0f)
             return;
         float maxScroll = MathF.Max(0f, contentHeight - viewportHeight);
@@ -732,7 +804,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         if (_scroll == null || _scrollTrack == null || _scrollHandle == null
             || _viewportRect == null || _contentRect == null)
             return;
-        float viewportHeight = _viewportRect.LocalComputeRect.height;
+        float viewportHeight = _viewportRect.ArrangedRect.height;
         if (viewportHeight <= LaidOutViewportFloor)
         {
             if (_scrollHandleRetries++ < 30)
@@ -741,7 +813,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         }
         _scrollHandleRetries = 0;
 
-        float contentHeight = _contentRect.LocalComputeRect.height;
+        float contentHeight = _contentRect.ArrangedRect.height;
         if (contentHeight <= 0f)
         {
             if (_scrollHandleRetries++ < 30)
@@ -815,16 +887,16 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         t.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
         t.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         t.AutoSizeHorizontal.Value = true;
-        t.AutoSizeMin.Value = 10f;
+        t.AutoSizeFloor.Value = 10f;
         t.Ellipsis.Value = true;
         FillRect(t.RectTransform!, 0f, 0f, 0f, 0f);
         var btn = slot.AttachComponent<Button>();
         btn.Clicked += (_, _) => onClick();
         // DisabledColor too, the screen builds inactive and the drivers first Apply paints disabled grey and
         // never fucking revisits it -xlinka
-        var toolDriver = btn.AddColorDriver(img.Tint, ToolFill, InteractionColorMode.Direct);
-        toolDriver.HighlightColor.Value = DashTheme.SurfaceHover;
-        toolDriver.PressedColor.Value = DashTheme.SurfacePressed;
+        var toolDriver = btn.AddStateTint(img.Tint, ToolFill, TintBlend.Replace);
+        toolDriver.HoverColor.Value = DashTheme.SurfaceHover;
+        toolDriver.PushedColor.Value = DashTheme.SurfacePressed;
         toolDriver.DisabledColor.Value = ToolFill;
         toolDriver.Apply();
         return slot;
@@ -902,6 +974,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         _pendingTyped = typed;
         _pendingCommitted = false;
         Say(string.Empty, TextDim);
+        AskForAccess(path);
         _pending = FolderListing.Start(path, serverOnly, FileSources.Current);
     }
 
@@ -1236,6 +1309,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         while (_fromWorkers.TryDequeue(out var work))
             work();
         PumpListing();
+        UpdateAccess();
 
         _placesAge += delta;
         if (_placesAge >= PlacesEverySeconds)
@@ -1266,8 +1340,8 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         if (_contentSlot == null || _contentRect == null || _viewportRect == null || _scroll == null)
             return;
 
-        float viewportH = _viewportRect.LocalComputeRect.height;
-        float contentW = _contentRect.LocalComputeRect.width;
+        float viewportH = _viewportRect.ArrangedRect.height;
+        float contentW = _contentRect.ArrangedRect.width;
         if (viewportH <= LaidOutViewportFloor || contentW <= 0f)
         {
             // not laid out yet, no retry, OnUpdate re-drives every frame and binds when the rects come up
@@ -1582,7 +1656,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         if (world == null)
             return;
 
-        var kind = folder ? AssetClass.Folder : raw ? AssetClass.Unknown : AssetHelper.ClassifyName(path);
+        var kind = folder ? AssetKind.Folder : raw ? AssetKind.Unknown : AssetHelper.ClassifyName(path);
         // on that worlds own update, from this screens it races the sessions sync thread. the pose too, its wall check
         // casts into that worlds physics -xlinka
         world.RunSynchronously(() =>
@@ -1590,7 +1664,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
             if (world.IsDestroyed)
                 return;
             var (position, rotation) = ResolveSpawnPose(world);
-            UniversalImporter.Import(kind, new[] { path }, world, position, rotation);
+            ImportDispatcher.Import(kind, new[] { path }, world, position, rotation);
         });
     }
 
@@ -1674,13 +1748,13 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         modalRect.AnchorMax.Value = float2.One;
         modalRect.OffsetMin.Value = float2.Zero;
         modalRect.OffsetMax.Value = float2.Zero;
-        modal.AttachComponent<IgnoreLayout>();
+        modal.AttachComponent<SkipLayout>();
         modal.ActiveSelf.Value = false;
         _newFolderSlot = modal;
 
         var backdrop = modal.AttachComponent<Image>();
         backdrop.Tint.Value = new color(0f, 0f, 0f, 0.78f);
-        modal.AttachComponent<InteractionBlock>();
+        modal.AttachComponent<PointerBlocker>();
 
         var panel = modal.AddSlot("Panel");
         var panelRect = panel.AttachComponent<RectTransform>();
@@ -1706,8 +1780,8 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         layout.PaddingRight.Value = 18f;
         layout.PaddingTop.Value = 18f;
         layout.PaddingBottom.Value = 18f;
-        layout.ForceExpandWidth.Value = true;
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = false;
 
         AddDialogRow(panel, "Title", 26f, b =>
         {
@@ -1750,8 +1824,8 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         btnRowLE.PreferredHeight.Value = 40f;
         var bh = btnRow.AttachComponent<HorizontalLayout>();
         bh.Spacing.Value = 8f;
-        bh.ForceExpandWidth.Value = true;
-        bh.ForceExpandHeight.Value = true;
+        bh.StretchWidth.Value = true;
+        bh.StretchHeight.Value = true;
 
         AddToolButton(btnRow, NewFolderCancel, CloseNewFolderDialog, font, rounded, 0f);
         AddToolButton(btnRow, NewFolderCreate, ConfirmNewFolder, font, rounded, 0f);

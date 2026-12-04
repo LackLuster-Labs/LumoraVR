@@ -5,9 +5,8 @@ using System;
 
 namespace Lumora.Core.Components.UI;
 
-// PopulateContextMenu is called on every active source when opening the menu.
 [ComponentCategory("UI/Context Menu")]
-public class ContextMenuItemSource : Component
+public class ContextMenuOffer : Component
 {
     // higher priority sources run first so their items show first
     public readonly Sync<int> Priority = null!;
@@ -23,7 +22,7 @@ public class ContextMenuItemSource : Component
     public virtual string? SingleItemKey => null;
     public virtual bool KeepFirstSingleItem => false;
 
-    // runs every menu open, before showing. higher-priority sources' items are already in page.Items
-    // context has the pointer and the slot it aimed at, for things like "Equip Avatar"
+    // runs on every menu open before showing, higher priority sources items are already in page.Items
+    // context has the pointer and the slot it aimed at
     public virtual void PopulateContextMenu(ContextMenuPage page, ContextMenuContext context) { }
 }

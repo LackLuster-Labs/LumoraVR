@@ -14,7 +14,7 @@ public sealed class EditWidgetsWidgetPreset : ToggleWidgetPreset
 {
     protected override string Title => WidgetLocale.EditWidgets.Resolve();
     protected override string? Icon => "edit-widgets";
-    protected override color IconTint => DashTheme.Accent;
+    protected override color IconTint => ActionColour.Of(ActionColour.EditWidgets);
 
     protected override bool LiveInEditMode => true;
 

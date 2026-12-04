@@ -29,8 +29,7 @@ internal static class PeopleChatPaint
         => new color(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1f);
 }
 
-// the "..." beside a message. drawn while hovering the message or it, but takes presses even when hidden so a beam
-// moving over from the bubble never loses it half way -xlinka
+// stays clickable while hidden so moving the beam from the bubble doesnt lose the delete button - xlinka
 internal sealed class PeopleMessageMore
 {
     public const float Size = 28f;
@@ -66,7 +65,7 @@ internal sealed class PeopleMessageMore
         if (icon != null)
             glyph.Texture.Target = icon;
         glyph.PreserveAspect.Value = true;
-        glyph.InteractionTarget.Value = false;
+        glyph.HitTarget.Value = false;
         glyph.Tint.Value = color.Transparent;
 
         var more = new PeopleMessageMore(button, SettingsUI.Rect(slot), plate, glyph);

@@ -116,7 +116,7 @@ internal sealed class FriendElsewhereBand
             _faces = faces;
             Root = parent.AddSlot("Friend");
             Root.AttachComponent<RectTransform>();
-            Root.AttachComponent<GraphicChunkRoot>();
+            Root.AttachComponent<DrawBatchRoot>();
             BrowserParts.Size(Root, TileWidth, TileHeight);
             BrowserParts.Panel(Root, DashTheme.Surface, DashTheme.RadiusCard, DashTheme.Outline);
 
@@ -152,10 +152,11 @@ internal sealed class FriendElsewhereBand
         public void Apply(FriendInfo friend, int landed)
         {
             var presence = friend.Presence;
-            bool joinable = presence != null && presence.Joinable && !string.IsNullOrEmpty(presence.SessionId);
+            bool showJoin = FriendJoinAccess.HasLocation(presence);
+            bool joinable = FriendJoinAccess.CanJoin(presence);
             string where = PeopleFormat.WhereLine(presence);
             string key = new StringBuilder().Append(landed).Append('|').Append(friend.Username).Append('|').Append(friend.AvatarHash)
-                .Append('|').Append(presence?.Mode).Append('|').Append(where).Append('|').Append(joinable).ToString();
+                .Append('|').Append(presence?.Mode).Append('|').Append(where).Append('|').Append(showJoin).Append('|').Append(joinable).ToString();
             if (key == _key)
                 return;
             _key = key;
@@ -166,10 +167,11 @@ internal sealed class FriendElsewhereBand
             _link.Bind(friend.UserId, tint);
             BrowserParts.SetText(_line, where);
 
-            float right = joinable ? Inset + JoinWidth + 6f : Inset;
+            float right = showJoin ? Inset + JoinWidth + 6f : Inset;
             Pin(_nameRect, 32f, 22f, right);
             Pin(_lineRect, 12f, 18f, right);
-            _join.SetActive(joinable);
+            _join.SetActive(showJoin);
+            _join.SetEnabled(joinable);
         }
 
         private static void Pin(RectTransform rect, float y, float height, float right)

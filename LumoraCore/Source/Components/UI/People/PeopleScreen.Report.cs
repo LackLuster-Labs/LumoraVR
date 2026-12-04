@@ -18,8 +18,6 @@ namespace Lumora.Core.Components.UI;
 // view picture comes from a local camera that never sees the dash. both kinds get rewritten small before upload -xlinka
 public sealed partial class PeopleScreen
 {
-    private const float ReportPillHeight = 20f;
-
     private enum ReportStage { Form, Sending, Sent }
 
     private enum ReportPictureState { None, Taking, Getting, Ready, Failed }
@@ -35,9 +33,6 @@ public sealed partial class PeopleScreen
     }
 
     private Slot? _pictureHost;
-    private Slot? _reportPill;
-    private RectTransform? _reportPillRect;
-    private Text? _reportPillText;
 
     private string _reportFor = string.Empty;
     private ReportStage _reportStage;
@@ -63,54 +58,6 @@ public sealed partial class PeopleScreen
     private ReportCategoriesItem? _reportCategoryItem;
     private ReportPictureItem? _reportPictureItem;
     private ReportSendItem? _reportSendItem;
-
-    // THE BUTTON ON THE FACE
-
-    // across the bottom of the profile picture, own chunk so it draws over the face
-    private void BuildReportPill(Slot face)
-    {
-        var pill = SettingsUI.Child(face, "Report", new float2(0.5f, 0f), new float2(0.5f, 0f),
-            new float2(-36f, -ReportPillHeight * 0.5f), new float2(36f, ReportPillHeight * 0.5f));
-        pill.AttachComponent<GraphicChunkRoot>();
-        var plate = SettingsUI.Panel(pill, DashTheme.Panel, DashTheme.OutlineStrong, ReportPillHeight * 0.5f);
-        var button = pill.AttachComponent<Button>();
-        button.Clicked += (_, _) => OpenReport(_personId);
-        var hover = Blend(DashTheme.Panel, DashTheme.Negative, 0.3f);
-        var fill = button.AddColorDriver(plate.Color, DashTheme.Panel, InteractionColorMode.Direct);
-        fill.NormalColor.Value = DashTheme.Panel;
-        fill.HighlightColor.Value = hover;
-        fill.PressedColor.Value = Blend(DashTheme.Panel, DashTheme.Negative, 0.45f);
-        fill.DisabledColor.Value = DashTheme.Panel;
-        fill.Apply();
-        var glyph = SettingsUI.Child(pill, "Glyph", new float2(0f, 0.5f), new float2(0f, 0.5f), new float2(8f, -5.5f), new float2(19f, 5.5f));
-        var image = glyph.AttachComponent<Image>();
-        if (_dashboard != null)
-            image.Texture.Target = _dashboard.IconProvider("alert");
-        image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
-        image.Tint.Value = DashTheme.Warning;
-        _reportPillText = SettingsUI.Label(pill, "Text", _fonts.Medium, DashTheme.FontLabel, DashTheme.Text, TextHorizontalAlignment.Left,
-            float2.Zero, float2.One, new float2(23f, 0f), new float2(-7f, 0f));
-        _reportPillText.Ellipsis.Value = false;
-        _reportPill = pill;
-        _reportPillRect = SettingsUI.Rect(pill);
-        pill.ActiveSelf.Value = false;
-    }
-
-    private static color Blend(in color a, in color b, float t)
-        => new(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1f);
-
-    private void BindReportPill()
-    {
-        bool show = _pane == PaneView.Person && Reports.CanReport(_personId, SelfId);
-        PeopleShow.Set(_reportPill, show);
-        if (!show || _reportPillText == null || _reportPillRect == null)
-            return;
-        string label = ReportLocale.Report.Resolve();
-        ListingStyle.SetText(_reportPillText, label);
-        float half = MathF.Ceiling(30f + label.Length * DashTheme.FontLabel * 0.58f) * 0.5f;
-        SettingsUI.SetOffsets(_reportPillRect, new float2(-half, -ReportPillHeight * 0.5f), new float2(half, ReportPillHeight * 0.5f));
-    }
 
     // OPENING AND LEAVING
 

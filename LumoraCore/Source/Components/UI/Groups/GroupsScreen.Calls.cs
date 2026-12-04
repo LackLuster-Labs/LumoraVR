@@ -33,8 +33,14 @@ public sealed partial class GroupsScreen
     private List<GroupInviteInfo> _invites = new();
     private List<GroupBanInfo> _bans = new();
 
+    // groups asked to join this session and not answered yet, for a service that does not say so itself -xlinka
+    private readonly HashSet<string> _requested = new(StringComparer.Ordinal);
+    // the group a join or request call is out for, its pill waits on the answer
+    private string _joining = string.Empty;
+
     private string _createName = string.Empty;
     private string _createVisibility = "Public";
+    private bool _createMature;
     private string? _createError;
 
     private string _editName = string.Empty;
@@ -42,6 +48,7 @@ public sealed partial class GroupsScreen
     private string _editBio = string.Empty;
     private string _editColor = string.Empty;
     private string _editVisibility = "Public";
+    private bool _editMature;
     private World.WorldAccessLevel _editWorldAccess = SettingsCatalog.GroupJoinLevel.Default;
     private string? _editIcon;
     private string? _editBanner;
@@ -340,6 +347,9 @@ public sealed partial class GroupsScreen
             case GroupAction.Invite:
                 InviteTyped(target);
                 break;
+            case GroupAction.InviteFriend:
+                OpenFriendInvites();
+                break;
             case GroupAction.Save:
                 SaveEdits(target);
                 break;
@@ -459,32 +469,53 @@ public sealed partial class GroupsScreen
     private async void JoinGroup(string groupId, bool fromList)
     {
         var client = Client;
-        if (client == null || !client.IsAuthenticated || groupId.Length == 0)
+        if (client == null || !client.IsAuthenticated || groupId.Length == 0 || _joining.Length > 0)
             return;
 
+        _joining = groupId;
+        _headerDirty = true;
         var world = World;
         try
         {
             var result = await client.JoinGroup(groupId);
             OnUi(world, () =>
             {
+                _joining = string.Empty;
+                _headerDirty = true;
                 if (result.Failed)
                 {
                     SetError(result.Message, fromList);
                     return;
                 }
+                // a request already waiting answers the same as a new one
+                if (result.Data is { Requested: true, Joined: false })
+                    _requested.Add(groupId);
+                else
+                    _requested.Remove(groupId);
                 ClearError();
                 LoadList();
                 if (string.Equals(_groupId, groupId, StringComparison.Ordinal) && _pane == PaneView.Group)
+                {
+                    _paneDirty = true;
                     LoadGroup(groupId);
+                }
             });
         }
         catch (Exception ex)
         {
             var message = ex.Message;
-            OnUi(world, () => SetError(message, fromList));
+            OnUi(world, () =>
+            {
+                _joining = string.Empty;
+                _headerDirty = true;
+                SetError(message, fromList);
+            });
         }
     }
+
+    // the service says on the group page, an older one never does so this sessions own answer stands in
+    private bool RequestPending(GroupInfo group)
+        => !IsMember(group) && (group.MyRequestPending ?? _requested.Contains(group.Id));
 
     private void InviteTyped(string groupId)
     {
@@ -512,6 +543,7 @@ public sealed partial class GroupsScreen
             Description = _editBio != group.Description ? _editBio : null,
             Color = _editColor.Trim() != group.Color ? _editColor.Trim() : null,
             Visibility = _editVisibility != group.Visibility ? _editVisibility : null,
+            Mature = _editMature != group.Mature ? _editMature : null,
             DefaultJoinLevel = _editWorldAccess != HostForGroups.GroupDefault(group.DefaultJoinLevel)
                 ? _editWorldAccess.ToString()
                 : null,
@@ -775,6 +807,7 @@ public sealed partial class GroupsScreen
     {
         _pane = PaneView.Create;
         _createName = string.Empty;
+        _createMature = false;
         _createError = null;
         _narrowPane = true;
         _body?.ResetToTop();
@@ -818,7 +851,7 @@ public sealed partial class GroupsScreen
         string visibility = _createVisibility;
         try
         {
-            var result = await client.CreateGroup(name, string.Empty, visibility);
+            var result = await client.CreateGroup(name, string.Empty, visibility, _createMature);
             OnUi(world, () =>
             {
                 if (result.Success && result.Data != null)
@@ -856,6 +889,7 @@ public sealed partial class GroupsScreen
         _editBio = group.Description;
         _editColor = group.Color;
         _editVisibility = group.Visibility;
+        _editMature = group.Mature;
         _editWorldAccess = HostForGroups.GroupDefault(group.DefaultJoinLevel);
         _editIcon = group.IconHash;
         _editBanner = group.BannerHash;

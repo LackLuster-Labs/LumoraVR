@@ -68,8 +68,10 @@ public sealed class DashWindow : UIComponent
         public RoundedButton Button = null!;
         public RoundedPanel Plate = null!;
         public Image Glyph = null!;
-        public ColorDriver? Fill;
-        public ColorDriver? Ink;
+        public StateTint? Fill;
+        public StateTint? Ink;
+        // glyph at rest in the control's own colour, close is red as it takes the window away
+        public color Rest = DashTheme.TextDim;
     }
 
     private Dashboard? _dash;
@@ -162,7 +164,7 @@ public sealed class DashWindow : UIComponent
         _rect.AnchorMin.Value = new float2(0f, 1f);
         _rect.AnchorMax.Value = new float2(0f, 1f);
         _layer = Slot.AttachComponent<StackLayer>();
-        Slot.AttachComponent<GraphicChunkRoot>();
+        Slot.AttachComponent<DrawBatchRoot>();
 
         // backing writes depth and draws before all window content, highest window first, so covered parts of lower
         // windows are hidden not seen through
@@ -174,7 +176,7 @@ public sealed class DashWindow : UIComponent
         _backing.OutlineThickness.Value = DashTheme.OutlineWidth;
         _backing.Material.Target = dash.BackingMaterial!;
         // catches presses the window's controls miss, so nothing under the window gets one
-        Slot.AttachComponent<InteractionElement>();
+        Slot.AttachComponent<PointerElement>();
 
         BuildBar(dash);
         BuildBody();
@@ -188,7 +190,7 @@ public sealed class DashWindow : UIComponent
     {
         var bar = SettingsUI.Child(Slot, "Bar", new float2(0f, 1f), new float2(1f, 1f),
             new float2(0f, -BarHeight), float2.Zero);
-        bar.AttachComponent<GraphicChunkRoot>();
+        bar.AttachComponent<DrawBatchRoot>();
         bar.AttachComponent<DashWindowBar>().Window = this;
 
         var tile = SettingsUI.Child(bar, "Icon", new float2(0f, 0.5f), new float2(0f, 0.5f),
@@ -199,7 +201,7 @@ public sealed class DashWindow : UIComponent
         var image = glyph.AttachComponent<Image>();
         image.Texture.Target = dash.IconProvider(Icon);
         image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         image.Tint.Value = Tint;
 
         float buttons = BarPad + 4f * ButtonSize + 3f * ButtonGap;
@@ -207,13 +209,14 @@ public sealed class DashWindow : UIComponent
             TextHorizontalAlignment.Left, float2.Zero, float2.One, new float2(12f + IconTile + 10f, 0f),
             new float2(-(buttons + 8f), 0f), shrinkToFit: true);
         _title.Content.Value = Label;
-        _title.InteractionTarget.Value = false;
+        _title.HitTarget.Value = false;
 
         float right = BarPad;
         _close = AddControl(dash, bar, "Close", "close", CloseTip.Resolve(), right, DashTheme.Negative.WithAlpha(0.16f), DashTheme.Negative,
-            () => _workspace?.Close(this));
+            () => _workspace?.Close(this), DashTheme.GlyphInk(ActionColour.Destroy));
         right += ButtonSize + ButtonGap;
-        _fill = AddControl(dash, bar, "Fill", "maximize", FillTip.Resolve(), right, DashTheme.SurfaceHover, DashTheme.Text, PressFill);
+        _fill = AddControl(dash, bar, "Fill", "maximize", FillTip.Resolve(), right, DashTheme.SurfaceHover, DashTheme.Text, PressFill,
+            ActionColour.Pale(ActionColour.Fill));
         _fill.Button.HoverEntered += _ => _dash?.SnapPicker?.FillHover(this, true);
         _fill.Button.HoverExited += _ => _dash?.SnapPicker?.FillHover(this, false);
         // every press starts clean, a hold released off the button never hit its release here and would eat the next click
@@ -227,10 +230,10 @@ public sealed class DashWindow : UIComponent
         _fill.Button.Released += _ => _holdStart = -1;
         right += ButtonSize + ButtonGap;
         _min = AddControl(dash, bar, "Minimize", "minimize", "Dash.Window.Minimize".AsLocale("Minimize").Resolve(), right,
-            DashTheme.SurfaceHover, DashTheme.Text, () => _workspace?.Minimize(this));
+            DashTheme.SurfaceHover, DashTheme.Text, () => _workspace?.Minimize(this), ActionColour.Pale(ActionColour.Minimize));
         right += ButtonSize + ButtonGap;
         _pop = AddControl(dash, bar, "PopOut", "pop-out", "Dash.Window.PopOut".AsLocale("Pop out").Resolve(), right,
-            DashTheme.AccentSoft, DashTheme.Accent, () => _workspace?.PopOutFromBar(this));
+            DashTheme.AccentSoft, DashTheme.Accent, () => _workspace?.PopOutFromBar(this), ActionColour.Pale(ActionColour.PopOut));
     }
 
     private static readonly LocaleText CloseTip = "Dash.Window.Close".AsLocale("Close");
@@ -251,7 +254,7 @@ public sealed class DashWindow : UIComponent
     // a hold still down that brought the layouts up keeps its swallow for its release, any other clears it
     internal void LayoutsClosed()
     {
-        if (_fill == null || !_fill.Button.IsPressedNow)
+        if (_fill == null || !_fill.Button.PushedNow)
             _swallowClick = false;
     }
 
@@ -266,7 +269,7 @@ public sealed class DashWindow : UIComponent
     }
 
     private Control AddControl(Dashboard dash, Slot bar, string name, string icon, string tip, float right,
-        in color hoverFill, in color hoverInk, Action onClick)
+        in color hoverFill, in color hoverInk, Action onClick, color? rest = null)
     {
         float cellRight = right > BarPad ? right - ButtonGap * 0.5f : 0f;
         float cellLeft = right + ButtonSize + ButtonGap * 0.5f;
@@ -289,12 +292,13 @@ public sealed class DashWindow : UIComponent
         var glyph = glyphSlot.AttachComponent<Image>();
         glyph.Texture.Target = dash.IconProvider(icon);
         glyph.PreserveAspect.Value = true;
-        glyph.InteractionTarget.Value = false;
+        glyph.HitTarget.Value = false;
         glyph.Tint.Value = DashTheme.TextDim;
 
-        var control = new Control { Button = button, Plate = plate, Glyph = glyph };
-        control.Fill = button.AddColorDriver(plate.Color, color.Transparent, InteractionColorMode.Direct);
-        control.Ink = button.AddColorDriver(glyph.Tint, DashTheme.TextDim, InteractionColorMode.Direct);
+        var control = new Control { Button = button, Plate = plate, Glyph = glyph, Rest = rest ?? DashTheme.TextDim };
+        glyph.Tint.Value = control.Rest;
+        control.Fill = button.AddStateTint(plate.Color, color.Transparent, TintBlend.Replace);
+        control.Ink = button.AddStateTint(glyph.Tint, control.Rest, TintBlend.Replace);
         PaintControl(control, true, hoverFill, hoverInk);
         return control;
     }
@@ -306,17 +310,17 @@ public sealed class DashWindow : UIComponent
     {
         if (control.Fill is { IsDestroyed: false } fill)
         {
-            fill.NormalColor.Value = color.Transparent;
-            fill.HighlightColor.Value = hoverFill;
-            fill.PressedColor.Value = hoverFill.WithAlpha(MathF.Min(1f, hoverFill.a * 1.6f));
+            fill.RestColor.Value = color.Transparent;
+            fill.HoverColor.Value = hoverFill;
+            fill.PushedColor.Value = hoverFill.WithAlpha(MathF.Min(1f, hoverFill.a * 1.6f));
             fill.DisabledColor.Value = color.Transparent;
             fill.Apply();
         }
         if (control.Ink is { IsDestroyed: false } ink)
         {
-            ink.NormalColor.Value = DashTheme.TextDim;
-            ink.HighlightColor.Value = hoverInk;
-            ink.PressedColor.Value = hoverInk;
+            ink.RestColor.Value = control.Rest;
+            ink.HoverColor.Value = hoverInk;
+            ink.PushedColor.Value = hoverInk;
             ink.DisabledColor.Value = DashTheme.TextMuted.WithAlpha(0.45f);
             ink.Apply();
         }
@@ -335,8 +339,8 @@ public sealed class DashWindow : UIComponent
     {
         var grip = SettingsUI.Child(Slot, "Grip", new float2(1f, 0f), new float2(1f, 0f),
             new float2(-GripSize, 0f), new float2(0f, GripSize));
-        grip.AttachComponent<GraphicChunkRoot>();
-        var element = grip.AttachComponent<InteractionElement>();
+        grip.AttachComponent<DrawBatchRoot>();
+        var element = grip.AttachComponent<PointerElement>();
         element.Tip.Value = "Dash.Window.Resize".AsLocale("Resize").Resolve();
         element.Pressed += context =>
         {
@@ -351,7 +355,7 @@ public sealed class DashWindow : UIComponent
         var image = glyph.AttachComponent<Image>();
         image.Texture.Target = dash.IconProvider("resize");
         image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         image.Tint.Value = DashTheme.TextMuted;
     }
 
@@ -368,9 +372,9 @@ public sealed class DashWindow : UIComponent
                 _ => (float2.Zero, new float2(1f, 0f), float2.Zero, new float2(-GripSize, EdgeStrip)),
             };
             var slot = SettingsUI.Child(Slot, "Edge" + edge, min, max, offMin, offMax);
-            slot.AttachComponent<GraphicChunkRoot>();
+            slot.AttachComponent<DrawBatchRoot>();
             var paint = SettingsUI.Panel(slot, color.Transparent, color.Transparent, EdgeStrip * 0.5f);
-            var element = slot.AttachComponent<InteractionElement>();
+            var element = slot.AttachComponent<PointerElement>();
             element.HoverEntered += _ => SettingsUI.SetFill(paint, DashTheme.Accent.WithAlpha(0.45f));
             element.HoverExited += _ => SettingsUI.SetFill(paint, color.Transparent);
             element.Dragged += context => DragEdge(edge, context, false);
@@ -493,6 +497,20 @@ public sealed class DashWindow : UIComponent
         _scale = 1f;
         _shift = float2.Zero;
         ApplyLayer();
+    }
+
+    internal void RetargetMotion(in float2 shift)
+    {
+        if (Moving)
+            _toShift = shift;
+    }
+
+    // ends it where it stopped. a window just hidden still draws until the canvas drops its chunks a frame or two
+    // later, sent back to rest first it flashed full size after every minimise - xlinka
+    internal void StopMotion()
+    {
+        _motionStart = -1;
+        _motionDone = null;
     }
 
     public override void OnCommonUpdate()

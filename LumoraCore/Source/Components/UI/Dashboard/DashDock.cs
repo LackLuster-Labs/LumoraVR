@@ -20,7 +20,6 @@ public sealed class DashDock : UIComponent
     public const float Width = Plate + Pad * 2f;
     private const float Glyph = 24f;
     private const float PlateCorner = 15f;
-    private const float SeparatorSpace = 11f;
     private const float BadgeHeight = 18f;
     private const float BadgeDigit = 8f;
     private const int BadgeCap = 99;
@@ -40,38 +39,42 @@ public sealed class DashDock : UIComponent
         public Slot? Marker;
         public RoundedPanel? MarkerPaint;
         public string Name = string.Empty;
-        public float CenterY;
+        public Rect Bounds;
         public bool Hovered;
         public color Ink;
+        // the app's own hue, the same one its window title wears
+        public color Hue;
         public Slot? Badge;
         public Text? BadgeText;
         public int BadgeShown;
     }
 
     private readonly List<Entry> _entries = new();
+    private readonly List<Slot> _separators = new();
+    private int[] _groups = System.Array.Empty<int>();
+    private DashDockLayout? _layout;
+    private float2 _lastSize;
+    private EngineSettings.HotbarEdge _lastEdge;
+    private EngineSettings.HotbarAlignment _lastAlignment;
+    private float _lastSpacing;
     private Dashboard? _dash;
     private DashWorkspace? _workspace;
     private RectTransform? _rect;
     private int _builtCount = -1;
     private int _seenRevision = -1;
 
-    public float Height { get; private set; }
-
-    // centred on the desk, not the whole dash, or its top edge nearly touches the top bar
-    // offset of the desk's middle below the dash's
-    private const float DeskShift = (Dashboard.IslandTop + Dashboard.IslandHeight + Dashboard.DeskTopGap - Dashboard.Outer) * 0.5f;
-
-    // top edge, measured from the dash top
-    public float Top => (_dash?.Size.Value.y ?? 0f) * 0.5f - Height * 0.5f + DeskShift;
+    public Rect Bounds => _layout?.Bounds ?? Rect.Zero;
+    public float Height => Bounds.height;
+    public float Top => Bounds.y;
 
     internal void Bind(Dashboard dash, DashWorkspace workspace)
     {
         _dash = dash;
         _workspace = workspace;
         _rect = RectTransform ?? Slot.GetComponent<RectTransform>() ?? Slot.AttachComponent<RectTransform>();
-        _rect.AnchorMin.Value = new float2(0f, 0.5f);
-        _rect.AnchorMax.Value = new float2(0f, 0.5f);
-        Slot.AttachComponent<GraphicChunkRoot>();
+        _rect.AnchorMin.Value = new float2(0f, 1f);
+        _rect.AnchorMax.Value = new float2(0f, 1f);
+        Slot.AttachComponent<DrawBatchRoot>();
         SettingsUI.Panel(Slot, Ground, DashTheme.OutlineStrong, 22f);
     }
 
@@ -83,6 +86,7 @@ public sealed class DashDock : UIComponent
         int count = DockedCount();
         if (count != _builtCount)
             Rebuild();
+        ApplyLayout();
         if (_workspace.Revision != _seenRevision)
         {
             _seenRevision = _workspace.Revision;
@@ -141,11 +145,11 @@ public sealed class DashDock : UIComponent
                 entry.Marker.Destroy();
         }
         _entries.Clear();
-        foreach (var child in new List<Slot>(Slot.Children))
-        {
-            if (child.Name.Value == "Separator")
-                child.Destroy();
-        }
+        foreach (var separator in _separators)
+            if (!separator.IsDestroyed)
+                separator.Destroy();
+        _separators.Clear();
+        _dash!.ShowDockTip(null, Rect.Zero);
 
         var docked = new List<DashWindow>();
         foreach (var window in _workspace!.Windows)
@@ -156,52 +160,70 @@ public sealed class DashDock : UIComponent
         // by group, registration order inside a group
         docked.Sort((a, b) => a.DockGroup != b.DockGroup ? a.DockGroup.CompareTo(b.DockGroup) : IndexOf(a).CompareTo(IndexOf(b)));
 
-        // top-down from the dock top edge, sized after
-        float y = Pad;
-        var layout = new List<(Entry Entry, float Top)>();
-        var separators = new List<float>();
-        var workspacePlate = NewEntry(null, "Workspace", "workspace", DashTheme.TextDim);
-        layout.Add((workspacePlate, y));
-        y += Plate;
-        int group = int.MinValue;
-        foreach (var window in docked)
+        _groups = new int[docked.Count + 1];
+        _groups[0] = int.MinValue;
+        NewEntry(null, "Workspace", "workspace", ActionColour.Of(ActionColour.Workspace));
+        for (int i = 0; i < docked.Count; i++)
         {
-            if (window.DockGroup != group)
-            {
-                separators.Add(y + SeparatorSpace * 0.5f);
-                y += SeparatorSpace;
-                group = window.DockGroup;
-            }
-            else
-            {
-                y += Gap;
-            }
-            var ink = window.Screen?.NavLabelColor ?? DashTheme.Text;
-            if (window.Screen is not ExitScreen)
-                ink = DashTheme.Text;
-            var entry = NewEntry(window, window.Label, window.Icon, window.Placeholder ? DashTheme.TextMuted : ink);
-            layout.Add((entry, y));
-            y += Plate;
+            var window = docked[i];
+            _groups[i + 1] = window.DockGroup;
+            NewEntry(window, window.Label, window.Icon, window.Placeholder ? DashTheme.TextMuted : window.Tint);
         }
-        y += Pad;
-        Height = y;
-        SettingsUI.SetOffsets(_rect!, new float2(Dashboard.Outer, -y * 0.5f - DeskShift), new float2(Dashboard.Outer + Width, y * 0.5f - DeskShift));
+        ApplyLayout(true);
+    }
 
-        foreach (var (entry, top) in layout)
+    private void ApplyLayout(bool force = false)
+    {
+        if (_dash == null || _rect == null || _entries.Count == 0)
+            return;
+        var size = _dash.Size.Value;
+        var edge = EngineSettings.HotbarPosition;
+        var alignment = EngineSettings.HotbarAlign;
+        float spacing = EngineSettings.HotbarSpacing;
+        if (!force && _layout != null && size == _lastSize && edge == _lastEdge &&
+            alignment == _lastAlignment && spacing == _lastSpacing)
+            return;
+        _lastSize = size;
+        _lastEdge = edge;
+        _lastAlignment = alignment;
+        _lastSpacing = spacing;
+        _layout = DashDockLayout.Calculate(size, edge, alignment, spacing, _groups);
+        var bounds = _layout.Bounds;
+        SettingsUI.SetOffsets(_rect, new float2(bounds.x, -bounds.yMax), new float2(bounds.xMax, -bounds.y));
+        for (int i = 0; i < _entries.Count; i++)
         {
-            Place(entry.Slot, Pad, top, Plate, Plate, y);
-            entry.CenterY = top + Plate * 0.5f;
-            if (entry.Marker != null)
-                Place(entry.Marker, 1f, top + Plate * 0.5f - 9f, 4f, 18f, y);
+            var entry = _entries[i];
+            var plate = _layout.Plates[i];
+            Place(entry.Slot, plate.x, plate.y, plate.width, plate.height);
+            entry.Bounds = new Rect(bounds.Position + plate.Position, plate.Size);
+            entry.Plate.CornerRadius.Value = PlateCorner * _layout.Scale;
+            entry.Button.HitOutset.Value = spacing * _layout.Scale * 0.5f;
+            float glyph = Glyph * _layout.Scale * 0.5f;
+            SettingsUI.SetOffsets(SettingsUI.Rect(entry.Glyph.Slot), new float2(-glyph, -glyph), new float2(glyph, glyph));
         }
-        foreach (float line in separators)
+        while (_separators.Count < _layout.SeparatorCenters.Length)
         {
-            var separator = SettingsUI.Child(Slot, "Separator", new float2(0f, 1f), new float2(0f, 1f),
-                new float2(Pad + 6f, -(line + 0.5f)), new float2(Pad + Plate - 6f, -(line - 0.5f)));
+            var separator = Slot.AddSlot("Separator");
+            separator.AttachComponent<RectTransform>();
             var image = separator.AttachComponent<Image>();
             image.Tint.Value = DashTheme.OutlineStrong;
-            image.InteractionTarget.Value = false;
+            image.HitTarget.Value = false;
+            _separators.Add(separator);
         }
+        float lineLength = (Plate - 12f) * _layout.Scale;
+        float lineStart = (Width - lineLength) * 0.5f;
+        for (int i = 0; i < _separators.Count; i++)
+        {
+            float line = _layout.SeparatorCenters[i];
+            if (_layout.Vertical)
+                Place(_separators[i], lineStart, line - 0.5f, lineLength, 1f);
+            else
+                Place(_separators[i], line - 0.5f, lineStart, 1f, lineLength);
+        }
+        _dash.ShowDockTip(null, Rect.Zero);
+        foreach (var entry in _entries)
+            if (entry.Hovered)
+                _dash.ShowDockTip(TipFor(entry, _dash), entry.Bounds, entry.Window == null ? 520f : 260f);
         _seenRevision = -1;
     }
 
@@ -216,7 +238,7 @@ public sealed class DashDock : UIComponent
         return 0;
     }
 
-    private static void Place(Slot slot, float left, float top, float width, float height, float total)
+    private static void Place(Slot slot, float left, float top, float width, float height)
     {
         var rect = SettingsUI.Rect(slot);
         rect.AnchorMin.Value = new float2(0f, 1f);
@@ -224,11 +246,12 @@ public sealed class DashDock : UIComponent
         SettingsUI.SetOffsets(rect, new float2(left, -(top + height)), new float2(left + width, -top));
     }
 
-    private Entry NewEntry(DashWindow? window, string name, string icon, in color ink)
+    private Entry NewEntry(DashWindow? window, string name, string icon, in color hue)
     {
+        var ink = DashTheme.GlyphInk(hue);
         var slot = Slot.AddSlot(name);
         slot.AttachComponent<RectTransform>();
-        slot.AttachComponent<GraphicChunkRoot>();
+        slot.AttachComponent<DrawBatchRoot>();
         var plate = slot.AttachComponent<RoundedPanel>();
         plate.CornerRadius.Value = PlateCorner;
         plate.Color.Value = PlateRest;
@@ -242,10 +265,10 @@ public sealed class DashDock : UIComponent
         var glyph = glyphSlot.AttachComponent<Image>();
         glyph.Texture.Target = _dash!.IconProvider(icon);
         glyph.PreserveAspect.Value = true;
-        glyph.InteractionTarget.Value = false;
+        glyph.HitTarget.Value = false;
         glyph.Tint.Value = ink;
 
-        var entry = new Entry { Window = window, Slot = slot, Plate = plate, Glyph = glyph, Button = button, Name = name, Ink = ink };
+        var entry = new Entry { Window = window, Slot = slot, Plate = plate, Glyph = glyph, Button = button, Name = name, Ink = ink, Hue = hue };
         if (window != null)
         {
             entry.Marker = Slot.AddSlot(name + " Marker");
@@ -294,7 +317,7 @@ public sealed class DashDock : UIComponent
                 message = "Dash.Dock.CopyFailed".AsLocale("Could not copy: {0}", version);
             }
         }
-        _dash.ShowTip(message.Resolve(), Top + entry.CenterY, 520f);
+        _dash.ShowDockTip(message.Resolve(), entry.Bounds, 520f);
     }
 
     private void SetHover(Entry entry, bool hovered)
@@ -305,11 +328,11 @@ public sealed class DashDock : UIComponent
             return;
         if (hovered)
         {
-            _dash.ShowTip(TipFor(entry, _dash), Top + entry.CenterY, entry.Window == null ? 520f : 260f);
+            _dash.ShowDockTip(TipFor(entry, _dash), entry.Bounds, entry.Window == null ? 520f : 260f);
         }
         else
         {
-            _dash.ShowTip(null, 0f);
+            _dash.ShowDockTip(null, Rect.Zero);
         }
     }
 
@@ -338,9 +361,13 @@ public sealed class DashDock : UIComponent
             return;
         var window = entry.Window;
         bool focused = window != null && ReferenceEquals(_workspace?.Focused, window);
-        var fill = entry.Hovered ? PlateHover : PlateRest;
-        var edge = entry.Hovered || focused ? DashTheme.Accent.WithAlpha(entry.Hovered ? 0.9f : 0.6f) : Hairline;
-        SettingsUI.SetPaint(entry.Plate, fill, edge, entry.Hovered || focused ? 1.5f : 1f);
+        bool open = window != null && window.State == DashWindow.WindowState.Open;
+        // washed in the app's colour with a rim of it at rest, more while its window is open, full rim on hover or focus
+        var hue = entry.Hue;
+        var fill = entry.Hovered ? color.Lerp(PlateHover, hue.WithAlpha(PlateHover.a), 0.24f)
+            : color.Lerp(PlateRest, hue.WithAlpha(PlateRest.a), open ? 0.2f : 0.12f);
+        var edge = entry.Hovered || focused ? hue.WithAlpha(entry.Hovered ? 0.95f : 0.8f) : hue.WithAlpha(open ? 0.65f : 0.45f);
+        SettingsUI.SetPaint(entry.Plate, fill, edge, entry.Hovered || focused ? 1.5f : 1.25f);
 
         if (entry.Marker == null || entry.MarkerPaint == null || window == null)
             return;
@@ -349,24 +376,40 @@ public sealed class DashDock : UIComponent
         ListingStyle.SetActive(entry.Marker, show);
         if (!show)
             return;
-        var rect = SettingsUI.Rect(entry.Marker);
-        float top = entry.CenterY;
+        float scale = _layout?.Scale ?? 1f;
+        bool outInRoom = state == DashWindow.WindowState.Out;
+        float thickness = (outInRoom ? 7f : 4f) * scale;
+        float length = (outInRoom ? 7f : state == DashWindow.WindowState.Open ? 18f : 6f) * scale;
+        float inset = outInRoom ? 0f : scale;
+        var center = entry.Bounds.Center - Bounds.Position;
+        switch (_lastEdge)
+        {
+            case EngineSettings.HotbarEdge.Right:
+                Place(entry.Marker, Width - inset - thickness, center.y - length * 0.5f, thickness, length);
+                break;
+            case EngineSettings.HotbarEdge.Top:
+                Place(entry.Marker, center.x - length * 0.5f, inset, length, thickness);
+                break;
+            case EngineSettings.HotbarEdge.Bottom:
+                Place(entry.Marker, center.x - length * 0.5f, Width - inset - thickness, length, thickness);
+                break;
+            default:
+                Place(entry.Marker, inset, center.y - length * 0.5f, thickness, length);
+                break;
+        }
         switch (state)
         {
             case DashWindow.WindowState.Open:
-                SettingsUI.SetOffsets(rect, new float2(1f, -(top + 9f)), new float2(5f, -(top - 9f)));
-                SettingsUI.SetPaint(entry.MarkerPaint, DashTheme.Accent, color.Transparent, 0f);
-                entry.MarkerPaint.CornerRadius.Value = 2f;
+                SettingsUI.SetPaint(entry.MarkerPaint, entry.Hue, color.Transparent, 0f);
+                entry.MarkerPaint.CornerRadius.Value = 2f * scale;
                 break;
             case DashWindow.WindowState.Minimized:
-                SettingsUI.SetOffsets(rect, new float2(1f, -(top + 3f)), new float2(5f, -(top - 3f)));
                 SettingsUI.SetPaint(entry.MarkerPaint, DashTheme.TextDim, color.Transparent, 0f);
-                entry.MarkerPaint.CornerRadius.Value = 2f;
+                entry.MarkerPaint.CornerRadius.Value = 2f * scale;
                 break;
             default:
-                SettingsUI.SetOffsets(rect, new float2(0f, -(top + 3.5f)), new float2(7f, -(top - 3.5f)));
-                SettingsUI.SetPaint(entry.MarkerPaint, color.Transparent, DashTheme.Accent, 1.5f);
-                entry.MarkerPaint.CornerRadius.Value = 3.5f;
+                SettingsUI.SetPaint(entry.MarkerPaint, color.Transparent, entry.Hue, 1.5f * scale);
+                entry.MarkerPaint.CornerRadius.Value = 3.5f * scale;
                 break;
         }
     }
@@ -374,14 +417,12 @@ public sealed class DashDock : UIComponent
     // canvas units from the canvas centre, y up. where the window shrinks down to
     public float2? PlateCenterOf(DashWindow window)
     {
+        ApplyLayout();
         foreach (var entry in _entries)
         {
             if (!ReferenceEquals(entry.Window, window))
                 continue;
-            var rect = entry.Slot.GetComponent<RectTransform>();
-            if (rect == null || rect.LocalComputeRect.width <= 0f)
-                return null;
-            return rect.LocalComputeRect.Center;
+            return _dash?.CanvasPoint(entry.Bounds.Center);
         }
         return null;
     }

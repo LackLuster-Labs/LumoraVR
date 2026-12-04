@@ -240,9 +240,9 @@ internal sealed class GroupMemberTemplate : ListingRowTemplate
             new float2(UsedWidth + 8f, -12f), new float2(-(ValueWidth + 8f), 12f));
         builder.PushStyle();
         builder.ForegroundColor(DashTheme.Accent);
-        builder.NestInto(sliderHost);
+        builder.DescendInto(sliderHost);
         var slider = builder.Slider(0f, 0f, 1f, null, DashTheme.Field);
-        builder.NestOut();
+        builder.Ascend();
         builder.PopStyle();
         var sliderRect = SettingsUI.Rect(slider.Slot);
         SettingsUI.SetAnchors(sliderRect, float2.Zero, float2.One);

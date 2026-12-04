@@ -199,12 +199,12 @@ internal sealed class ReportPictureTemplate : ListingRowTemplate
         if (_cameraIcon != null)
             glyph.Texture.Target = _cameraIcon;
         glyph.PreserveAspect.Value = true;
-        glyph.InteractionTarget.Value = false;
+        glyph.HitTarget.Value = false;
         glyph.Tint.Value = DashTheme.TextMuted;
         var imageSlot = SettingsUI.Child(well, "Image", float2.Zero, float2.One, new float2(2f, 2f), new float2(-2f, -2f));
         var image = imageSlot.AttachComponent<RawImage>();
         image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         imageSlot.ActiveSelf.Value = false;
 
         var status = SettingsUI.Label(row, "Status", _fonts.Body, DashTheme.FontSmall, DashTheme.TextMuted, TextHorizontalAlignment.Left,
@@ -367,7 +367,7 @@ internal sealed class ReportThanksTemplate : ListingRowTemplate
         if (_checkIcon != null)
             glyph.Texture.Target = _checkIcon;
         glyph.PreserveAspect.Value = true;
-        glyph.InteractionTarget.Value = false;
+        glyph.HitTarget.Value = false;
         glyph.Tint.Value = DashTheme.Positive;
 
         float left = inset + disc + 14f;

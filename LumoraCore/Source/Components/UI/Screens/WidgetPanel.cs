@@ -76,7 +76,7 @@ public sealed class WidgetPanel : Component
         _grab = Slot.GetComponent<Grabbable>() ?? Slot.AttachComponent<Grabbable>();
         _grab.AllowGrab.Value = true;
         _grab.Scalable.Value = true;
-        _grab.Receivable.Value = false;
+        _grab.Droppable.Value = false;
         _grab.InteractionPriority.Value = GrabIdlePriority;
 
         _bodySlot = Slot.FindChild("Body", recursive: false) ?? Slot.AddSlot("Body");
@@ -121,10 +121,10 @@ public sealed class WidgetPanel : Component
         {
             var fontSlot = Slot.AddSlot("WidgetFont");
             _fontProvider = fontSlot.AttachComponent<FontProvider>();
-            if (ImportDialog.DefaultFontUrl != null)
+            if (ImportPanel.DefaultFontUrl != null)
             {
-                _fontProvider.URL.Value = ImportDialog.DefaultFontUrl;
-                _fontProvider.FallbackURLs.Add(ImportDialog.DefaultFontUrl);
+                _fontProvider.URL.Value = ImportPanel.DefaultFontUrl;
+                _fontProvider.FallbackURLs.Add(ImportPanel.DefaultFontUrl);
             }
         }
 

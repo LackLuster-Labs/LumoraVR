@@ -28,6 +28,9 @@ internal sealed class InventoryCard
 
     // teal for anything shared out by this account or shared in to it
     public static readonly color ShareInk = DashTheme.IconTeal;
+
+    // shares waiting on a yes and the shared with me folder they land in - xlinka
+    public static color IncomingInk => ActionColour.Of(ActionColour.Incoming);
     private const float ShareChipWidth = 58f;
 
     // built-in library is gold with coloured spines and the orb on its flap, so it never looks like your folder or a shared one
@@ -58,7 +61,7 @@ internal sealed class InventoryCard
     private readonly Chip _shareChip;
     private FolderPaint _folderPaint = FolderPaint.Own;
     private readonly Image _wash;
-    private readonly ColorDriver _washDriver;
+    private readonly StateTint _washDriver;
     private readonly Button _button;
     private readonly int _nameBudget;
     private readonly int _metaBudget;
@@ -73,7 +76,7 @@ internal sealed class InventoryCard
         Rect = Root.AttachComponent<RectTransform>();
         Rect.AnchorMin.Value = new float2(0f, 1f);
         Rect.AnchorMax.Value = new float2(0f, 1f);
-        Root.AttachComponent<GraphicChunkRoot>();
+        Root.AttachComponent<DrawBatchRoot>();
         _frame = BrowserParts.Panel(Root, DashTheme.Surface, DashTheme.RadiusCard, DashTheme.Outline, FrameThickness);
 
         _button = Root.AttachComponent<Button>();
@@ -177,16 +180,16 @@ internal sealed class InventoryCard
         var wash = BrowserParts.Child(artFrame, "Hover");
         _wash = wash.AttachComponent<Image>();
         _wash.Tint.Value = color.Transparent;
-        _washDriver = _button.AddColorDriver(_wash.Tint, color.Transparent, InteractionColorMode.Direct);
-        _washDriver.HighlightColor.Value = new color(1f, 1f, 1f, 0.08f);
-        _washDriver.PressedColor.Value = new color(1f, 1f, 1f, 0.14f);
+        _washDriver = _button.AddStateTint(_wash.Tint, color.Transparent, TintBlend.Replace);
+        _washDriver.HoverColor.Value = new color(1f, 1f, 1f, 0.08f);
+        _washDriver.PushedColor.Value = new color(1f, 1f, 1f, 0.14f);
         _washDriver.DisabledColor.Value = color.Transparent;
     }
 
     private static color Blend(in color c, float alpha) => new color(c.r, c.g, c.b, alpha);
 
     // Shelf = folder inside the library, plain gold
-    private enum FolderPaint { Own, Shared, Library, Shelf }
+    private enum FolderPaint { Own, Shared, Library, Shelf, Incoming }
 
     // x from the art's middle, height in units above the flap's top
     private static void Spine(Slot parent, float x, float height, in color tint)
@@ -220,7 +223,7 @@ internal sealed class InventoryCard
             _art.SetPlaceholder(null, entry.Name);
         _library = entry.IsLibrary;
         PaintFolder(_library ? FolderPaint.Library : entry.IsLink ? FolderPaint.Shared
-            : entry.OwnerId == Inventory.LibraryId ? FolderPaint.Shelf : FolderPaint.Own);
+            : entry.OwnerId == Inventory.LibraryId ? FolderPaint.Shelf : Inventory.IsSharedFolder(entry) ? FolderPaint.Incoming : FolderPaint.Own);
 
         bool broken = !folder && entry.IsBroken;
         BrowserParts.SetActive(_brokenScrim, broken);
@@ -252,7 +255,7 @@ internal sealed class InventoryCard
             : entry.IsLink ? (entry.LinkAccess == InventoryAccess.None ? DashTheme.Warning : ShareInk) : DashTheme.TextDim);
 
         string? share = _library ? InventoryLibraryLocale.Badge.Resolve()
-            : entry.IsLink ? (entry.IsKeptLink ? InventoryScreenLocale.BadgeLink : InventoryScreenLocale.BadgeShared).Resolve()
+            : entry.IsLink ? (entry.IsKeptLink && entry.Link!.SharedBy == null ? InventoryScreenLocale.BadgeLink : InventoryScreenLocale.BadgeShared).Resolve()
             : entry.IsPublic ? InventoryScreenLocale.BadgePublic.Resolve()
             : entry.ShareCount > 0 ? InventoryScreenLocale.BadgeShared.Resolve()
             : null;
@@ -305,6 +308,7 @@ internal sealed class InventoryCard
         {
             FolderPaint.Library or FolderPaint.Shelf => Blend(LibraryInk, 0.55f),
             FolderPaint.Shared => Blend(ShareInk, 0.5f),
+            FolderPaint.Incoming => Blend(IncomingInk, 0.5f),
             _ => Blend(DashTheme.Accent, 0.62f),
         };
         BrowserParts.SetColor(_folderBack.Color, deep);
@@ -313,6 +317,7 @@ internal sealed class InventoryCard
         {
             FolderPaint.Library or FolderPaint.Shelf => Blend(LibraryInk, 0.94f),
             FolderPaint.Shared => Blend(ShareInk, 0.82f),
+            FolderPaint.Incoming => Blend(IncomingInk, 0.82f),
             _ => Blend(DashTheme.AccentHover, 0.92f),
         });
         BrowserParts.SetActive(_libraryGlow, library);
@@ -346,7 +351,7 @@ internal sealed class InventoryCard
 
     public bool Contains(in float2 point, in float2 scrollOffset)
     {
-        var r = Rect.LocalComputeRect;
+        var r = Rect.ArrangedRect;
         float px = point.x - scrollOffset.x;
         float py = point.y - scrollOffset.y;
         return Active && px >= r.x && px <= r.x + r.width && py >= r.y && py <= r.y + r.height;

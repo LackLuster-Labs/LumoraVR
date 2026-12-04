@@ -31,12 +31,20 @@ public class ContextMenuSystem : Component
     private const float PlateReach = 30f;
     private const float PlateGap = 3f;
     private const float IconSize = 24f;
-    // ring grows only when plates need room, up to RingMax. past that the page splits into windows
+    // ring grows only when plates need room. past the most a page holds, a setting, the page splits into windows
+    // RingMax is the stock ring of ten that the size settings measure against - xlinka
     private const float RingMin = HubRadius + 8f + PlateReach;
     private const float RingMax = 104f;
     private const float OuterGap = 5f;
     private const float OuterThickness = 18f;
     private const float OuterLength = 48f;
+    private const float BackLength = 66f;
+    // toggle switch and choice dot on a plate's bottom edge
+    private const float SwitchWidth = 16f;
+    private const float SwitchHeight = 6f;
+    private const float SwitchKnob = 4f;
+    private const float ChoiceDot = 6f;
+    private const float PipY = -19f;
     // pointer can go this far past the outermost control before the menu closes
     private const float EdgeMargin = 30f;
     private const float EdgeMin = 150f;
@@ -46,18 +54,14 @@ public class ContextMenuSystem : Component
     // plates stagger in over this fraction of the open animation
     private const float Stagger = 0.35f;
     private const float FocusArc = 28f;
-    // value dial, see ContextMenuDial. track round the hub filled from the lower left, handle at the value, tick
-    // every
-    // tenth outside
-    // pointer turns it anywhere past DialFollow out to the edge, inside that it rests
-    private const float DialTrackInner = 60f;
-    private const float DialTrackOuter = 80f;
-    private const float DialFillInset = 3f;
-    private const float DialHandle = 11f;
-    private const float DialTickInner = 84f;
-    private const float DialTickOuter = 88f;
+    // the menu follows past the hub, the reusable control owns the dial geometry - xlinka
     private const float DialFollow = HubRadius + 6f;
     private const float DialReach = 112f;
+    // back pill in the gap under the track, straight down, clear of the end labels
+    private const float DialGap = ContextMenuDial.Start - (360f - ContextMenuDial.Sweep) * 0.5f;
+    private const float DialBackInner = 94f;
+    // a stick pushed this near straight down counts as aiming at it
+    private const float DialGapAim = (360f - ContextMenuDial.Sweep) * 0.5f - 4f;
     // track along a value plate's bottom edge
     private const float ValueBar = 22f;
     // pad for a two or four way item, see ContextMenuPad. square the dot gets dragged on while pressed, stays where
@@ -71,6 +75,8 @@ public class ContextMenuSystem : Component
     // presses this far off the frame still take the dot, to the edge
     private const float PadGrab = 6f;
     private const float PadBackRadius = 12f;
+    // seconds the stick has to push down against the bottom edge before it goes back
+    private const float PadBackHold = 0.6f;
     private const float PadBackAt = PadHalf + 44f;
     private const float PadReach = PadBackAt + PadBackRadius;
     // full stick moves the dot this much of an axis per second, it stays where it stops
@@ -82,12 +88,30 @@ public class ContextMenuSystem : Component
     // VR, how far past the summoning pointer the ring opens
     // a hand carrying something on its beam reads this to keep the load behind the ring -xlinka
     public const float OpenDistance = 0.075f;
-    // headset ring opens at the hand about a palm across, largest ring 0.17 m wide at user scale
+    // headset ring opens at the hand about a palm across, the stock ring of ten 0.17 m wide at user scale and size 1
     // full size is a quarter metre plus that close to the face -xlinka
     private const float HeadsetRingScale = 0.085f / ((RingMax + PlateSize * 0.5f) * CanvasScale);
     private const double SlowBuildMs = 50.0;
+    // a screen ring at size 1 is drawn for this lens, the stock 75 degree view. any other lens scales it by the slope
+    // so it keeps one size on the screen - xlinka
+    private static readonly float ReferenceSlope = MathF.Tan(75f * 0.5f * (MathF.PI / 180f));
 
-    private static readonly int PrimaryLimit = LargestRing();
+    // the person's own ring is the one on the Context Menu slot their user was built with. one added anywhere else
+    // under them, on the avatar say, is just a component, it never takes over their rings and Destroy questions and it
+    // comes off like any other. the own one stays, without it nothing could ask before destroying - xlinka
+    public const string MenuSlotName = "Context Menu";
+
+    public static ContextMenuSystem? Of(Slot? userRoot)
+    {
+        if (userRoot == null || userRoot.IsDestroyed)
+            return null;
+        if (userRoot.FindChild(MenuSlotName, recursive: false)?.GetComponent<ContextMenuSystem>() is { IsDestroyed: false } own)
+            return own;
+        return OwnParts.Component<ContextMenuSystem>(userRoot);
+    }
+
+    public bool IsPersonsMenu => Slot is { IsDestroyed: false } slot && slot.Name.Value == MenuSlotName && OwnParts.IsBody(slot.Parent)
+        && ReferenceEquals(slot.GetComponent<ContextMenuSystem>(), this);
 
     public readonly Sync<bool> IsOpen = null!;
 
@@ -139,8 +163,13 @@ public class ContextMenuSystem : Component
     // current pad, when the page is a pad
     private BuiltPad? _pad;
 
-    private readonly ContextMenuItem _previousWindow = new() { Label = ContextMenuText.Previous.Resolve(), IconPath = "back", OnPressed = _ => { } };
-    private readonly ContextMenuItem _nextWindow = new() { Label = ContextMenuText.Next.Resolve(), IconPath = "forward", OnPressed = _ => { } };
+    private readonly ContextMenuItem _previousWindow = new() { Label = ContextMenuText.Previous.Resolve(), IconPath = "back", Colour = ActionColour.Previous, OnPressed = _ => { } };
+    private readonly ContextMenuItem _nextWindow = new() { Label = ContextMenuText.Next.Resolve(), IconPath = "forward", Colour = ActionColour.Next, OnPressed = _ => { } };
+    // every page the ring went into gets this on the outer row at twelve, where undo sits on the root. the hub went
+    // back too but nobody found it and a stick flick could never reach it, so people got stuck in submenus -xlinka
+    private readonly ContextMenuItem _back = new() { Label = ContextMenuText.Back.Resolve(), IconPath = "back", Colour = ActionColour.Back, OnPressed = _ => { } };
+    // colour each item shows with on the window up now, worked out once per layout
+    private readonly Dictionary<ContextMenuItem, color> _colours = new();
 
     public void Toggle(ContextMenuContext? context = null)
     {
@@ -148,7 +177,7 @@ public class ContextMenuSystem : Component
         else Open(context);
     }
 
-    // collects items from RootContextMenuItem and ContextMenuItemSource components under this
+    // collects items from ContextMenuRootEntry and ContextMenuOffer components under this
     // slot's user hierarchy
     public void Open(ContextMenuContext? context = null)
     {
@@ -340,7 +369,11 @@ public class ContextMenuSystem : Component
         if (button == null)
             PulseHand(TouchHaptics.Click);
 
-        if (ReferenceEquals(item, _previousWindow) || ReferenceEquals(item, _nextWindow))
+        if (ReferenceEquals(item, _back))
+        {
+            PopPage();
+        }
+        else if (ReferenceEquals(item, _previousWindow) || ReferenceEquals(item, _nextWindow))
         {
             TurnWindow(ReferenceEquals(item, _nextWindow) ? 1 : -1);
         }
@@ -502,7 +535,8 @@ public class ContextMenuSystem : Component
             bool enabled = item.IsEnabled;
             if (!item.Refresh(item))
                 continue;
-            if (item.IsEnabled != enabled || built.HasIcon != HasIcon(item) || (!built.Outer && (built.Branch != null) != LeadsOn(item)))
+            if (item.IsEnabled != enabled || built.HasIcon != HasIcon(item) || (!built.Outer && (built.Branch != null) != LeadsOn(item))
+                || (!built.Outer && (built.Switch != (item.IsToggle && !item.IsChoice) || built.Choice != (item.IsToggle && item.IsChoice))))
             {
                 remake = true;
                 continue;
@@ -513,8 +547,7 @@ public class ContextMenuSystem : Component
                 built.Label.RichText.Value = built.Rich;
                 built.Label.Content.Value = built.Content;
             }
-            built.Accent = ItemAccent(item);
-            built.Tinted = item.OutlineColor != null;
+            built.Accent = ColourOf(item);
             if (built.Icon != null && item.IconAsset != null && !ReferenceEquals(built.Icon.Texture.Target, item.IconAsset))
                 built.Icon.Texture.Target = item.IconAsset;
         }
@@ -624,11 +657,12 @@ public class ContextMenuSystem : Component
         {
             var built = _builtItems[i];
             bool hover = !_closing && built.Item.IsEnabled && built.Button != null && !built.Button.IsDestroyed
-                && (built.Button.IsHovering.Value || ReferenceEquals(built.Item, _flickItem));
+                && (built.Button.Hovered.Value || ReferenceEquals(built.Item, _flickItem));
             if (hover)
                 hovered = built;
             built.Hovered = hover;
             built.Hover = MoveTowards(built.Hover, hover ? 1f : 0f, delta * AnimationRate * 1.5f);
+            built.On = MoveTowards(built.On, built.Item.IsToggle && built.Item.IsToggled ? 1f : 0f, delta * AnimationRate * 2f);
             ApplyItem(built, Appear(i, count, shown));
         }
         UpdateCenter(hovered, shown, delta);
@@ -652,36 +686,56 @@ public class ContextMenuSystem : Component
         var item = built.Item;
         bool enabled = item.IsEnabled;
         bool actionable = built.Button != null && !built.Button.IsDestroyed;
-        bool pressed = actionable && built.Button!.IsPressed.Value;
-        bool on = item.IsToggle && item.IsToggled;
+        bool pressed = actionable && built.Button!.Pushed.Value;
+        bool switchable = item.IsToggle;
+        float lit = switchable ? Smoother(built.On) : 0f;
         float hover = Smoother(built.Hover);
+        var tone = built.Accent;
 
         color ground, edge;
         float edgeWidth;
+        // greyed out still keeps a hint of its colour, so it reads as that action switched off and not as no colour
         if (!enabled)
         {
             ground = Faded(PlateRest, 0.45f);
-            edge = Faded(Hairline, 0.5f);
+            edge = tone.WithAlpha(0.22f);
             edgeWidth = 1f;
         }
         else if (!actionable)
         {
             ground = color.Transparent;
-            edge = Hairline;
+            edge = tone.WithAlpha(0.35f);
             edgeWidth = 1f;
         }
         else
         {
-            ground = color.Lerp(built.Outer ? OuterRest : PlateRest, PlateHover, hover);
-            if (on)
-                ground = color.Lerp(ground, built.Accent, 0.14f);
+            // a plate sits washed in its colour with a rim of it. toggles rest lightly washed and light right up
+            // while on, so on and off differ in brightness, rim and switch, never in colour
+            float wash = switchable ? OffWash + (ToggleWash - OffWash) * lit : RestWash;
+            ground = color.Lerp(built.Outer ? OuterRest : PlateRest, tone, wash);
+            ground = color.Lerp(ground, color.Lerp(PlateHover, tone, HoverWash + 0.2f * lit), hover);
             if (pressed)
-                ground = PlatePressed;
-            var rest = built.Tinted ? built.Accent : Hairline;
-            edge = color.Lerp(rest, built.Accent, hover);
-            edgeWidth = built.Tinted || hover > 0.5f ? 1.5f : 1f;
+                ground = color.Lerp(PlatePressed, tone, 0.3f);
+            var calm = switchable ? tone.WithAlpha(0.4f + 0.6f * lit) : tone.WithAlpha(0.75f);
+            edge = color.Lerp(calm, tone, hover);
+            edgeWidth = 1.25f + 0.5f * MathF.Max(hover, lit);
         }
-        var ink = !enabled ? Faded(DashTheme.TextMuted, 0.7f) : !actionable ? DashTheme.TextDim : DashTheme.Text;
+        var ink = !enabled ? Faded(DashTheme.TextMuted, 0.7f) : !actionable ? DashTheme.TextDim
+            : switchable ? color.Lerp(DashTheme.TextDim, DashTheme.Text, MathF.Max(lit, hover)) : DashTheme.Text;
+        // glyphs carry the colour, words stay near white for contrast
+        var glyph = !enabled ? Faded(color.Lerp(DashTheme.TextMuted, tone, 0.35f), 0.7f)
+            : actionable && !switchable ? color.Lerp(DashTheme.GlyphInk(tone), DashTheme.Text, hover)
+            : ink;
+        var pip = tone;
+        // a colour swatch is the colour itself, ink flips dark on a light one and the chosen one gets a bright rim
+        if (item.Swatch && enabled && actionable && item.FillColor is { Length: >= 3 } paint)
+        {
+            var swatch = new color(paint[0], paint[1], paint[2], 1f).ToLinear();
+            ground = pressed ? color.Lerp(swatch, PlatePressed, 0.35f) : color.Lerp(swatch, DashTheme.Text, 0.2f * hover);
+            edge = color.Lerp(Hairline, DashTheme.Text, MathF.Max(hover, lit));
+            edgeWidth = 1f + MathF.Max(hover, lit);
+            ink = glyph = pip = WidgetScreen.OnFill(swatch);
+        }
 
         if (built.Plate != null)
         {
@@ -700,11 +754,20 @@ public class ContextMenuSystem : Component
             built.Arc.OutlineThickness.Value = edgeWidth;
         }
         if (built.Icon != null)
-            built.Icon.Tint.Value = Faded(ink, appear);
+            built.Icon.Tint.Value = Faded(glyph, appear);
         if (built.Label != null)
             built.Label.Color.Value = Faded(ink, appear);
         if (built.Status != null)
-            built.Status.Color.Value = Faded(on ? built.Accent : Faded(DashTheme.TextMuted, 0.5f), appear);
+        {
+            float shown = appear * (enabled ? 1f : 0.5f);
+            built.Status.Color.Value = Faded(pip, shown * lit);
+            built.Status.OutlineColor.Value = Faded(color.Lerp(Faded(DashTheme.TextMuted, 0.9f), pip, lit), shown);
+        }
+        if (built.Knob != null && built.KnobRect != null)
+        {
+            CenterRect(built.KnobRect, new float2(KnobX(lit), PipY), new float2(SwitchKnob, SwitchKnob));
+            built.Knob.Color.Value = Faded(color.Lerp(DashTheme.TextMuted, DashTheme.Text, lit), appear * (enabled ? 1f : 0.5f));
+        }
         if (built.ValueFill != null && built.ValueFillRect != null && item.ReadValue != null)
         {
             float value = ContextMenuDial.Clamp01(item.ReadValue());
@@ -721,7 +784,7 @@ public class ContextMenuSystem : Component
             built.PadSpot.Color.Value = Faded(at.x != 0f || at.y != 0f ? built.Accent : Faded(DashTheme.TextMuted, 0.8f), appear);
         }
         if (built.Branch != null)
-            built.Branch.Tint.Value = Faded(DashTheme.TextDim, appear * (enabled ? 0.85f : 0.4f));
+            built.Branch.Tint.Value = Faded(DashTheme.GlyphInk(tone), appear * (enabled ? 0.85f : 0.4f));
     }
 
     private void UpdateCenter(BuiltItem? hovered, float shown, float delta)
@@ -730,8 +793,8 @@ public class ContextMenuSystem : Component
         if (center == null || center.Disc.IsDestroyed)
             return;
         bool own = hovered == null && !_closing && !center.Button.IsDestroyed;
-        bool hubHover = own && center.Button.IsHovering.Value;
-        bool hubPress = hubHover && center.Button.IsPressed.Value;
+        bool hubHover = own && center.Button.Hovered.Value;
+        bool hubPress = hubHover && center.Button.Pushed.Value;
         center.Disc.Tint.Value = Faded(hubPress ? PlatePressed : hubHover ? PlateHover : HubRest, shown);
         center.Disc.OutlineColor.Value = Faded(hubHover ? DashTheme.Accent : Hairline, shown);
         center.Rail.Tint.Value = Faded(RailColor, shown);
@@ -751,9 +814,11 @@ public class ContextMenuSystem : Component
                 detail = center.PreviousText;
             else if (ReferenceEquals(item, _nextWindow))
                 detail = center.NextText;
+            else if (ReferenceEquals(item, _back))
+                detail = center.BackText;
             else if (item.IsToggle)
             {
-                detail = ContextMenuText.Cached(item.IsToggled ? ContextMenuText.On : ContextMenuText.Off);
+                detail = ContextMenuText.Cached(item.IsToggled ? ContextMenuText.On : item.IsChoice ? ContextMenuText.Select : ContextMenuText.Off);
                 lit = item.IsToggled;
             }
             else if (item.IsValue)
@@ -806,14 +871,95 @@ public class ContextMenuSystem : Component
     // dial track is fully opaque, the few percent a plate lets through tints the dark ground with a bright sky behind
     private static readonly color TrackGround = new(PlateRest.r, PlateRest.g, PlateRest.b, 1f);
 
-    private static color ItemAccent(ContextMenuItem item)
+    // how much of its colour a plate takes at rest, under the pointer, and a toggle while off and while on
+    private const float RestWash = 0.22f;
+    private const float HoverWash = 0.32f;
+    private const float OffWash = 0.1f;
+    private const float ToggleWash = 0.45f;
+
+    // red for destructive, an author's own tint as tinted, else the colour this window worked out for it
+    public color ColourOf(ContextMenuItem item)
     {
-        if (item.OutlineColor is { Length: >= 3 } outline)
-            return new color(outline[0], outline[1], outline[2], 1f);
-        var fill = item.FillColor;
-        if (fill != null && fill.Length >= 3 && fill[0] > 0.3f && fill[0] > fill[1] * 1.6f)
-            return DashTheme.Negative;
-        return DashTheme.Accent;
+        if (item.Destructive)
+            return ActionColour.Destroy;
+        if (AuthorTint(item) is { } tint)
+            return tint;
+        if (_colours.TryGetValue(item, out var worked))
+            return worked;
+        return ActionColour.Of(item.Colour ?? ActionColour.FromName(ContextMenuEntry.Plain(item.Label)));
+    }
+
+    // a grey or white tint is no colour, it gets one like an untinted item
+    private static color? AuthorTint(ContextMenuItem item)
+    {
+        if (item.OutlineColor is not { Length: >= 3 } outline)
+            return null;
+        var tint = new color(outline[0], outline[1], outline[2], 1f);
+        return ActionColour.TrySlot(tint, out _, out _) ? tint : null;
+    }
+
+    // every item shown on this window gets a colour no other one on it has. named actions go first and keep the one
+    // assigned unless another named one already took it, the rest start from one picked by the label and move to the
+    // free colour furthest from those taken. an author's tint is never moved, only kept clear of -xlinka
+    private void ResolveColours(List<ContextMenuItem> shown)
+    {
+        _colours.Clear();
+        var taken = new List<int>();
+        foreach (var item in shown)
+        {
+            if (!item.Destructive && AuthorTint(item) is { } tint && ActionColour.TrySlot(tint, out int own, out bool red) && !red)
+                taken.Add(own);
+        }
+        for (int pass = 0; pass < 2; pass++)
+        {
+            foreach (var item in shown)
+            {
+                if (item.Destructive || item.Swatch || AuthorTint(item) != null || (item.Colour != null) != (pass == 0))
+                    continue;
+                int slot = FreeSlot(item.Colour ?? ActionColour.FromName(ContextMenuEntry.Plain(item.Label)), taken, pass == 0);
+                taken.Add(slot);
+                _colours[item] = ActionColour.Of(slot);
+            }
+        }
+    }
+
+    // a named colour stays put while free. otherwise the free colour furthest from every taken one, nearest the wanted
+    // one on a tie. with all twelve taken, the least used
+    private static int FreeSlot(int wanted, List<int> taken, bool named)
+    {
+        if (named && !taken.Contains(wanted))
+            return wanted;
+        int best = -1, bestApart = -1, bestNear = int.MaxValue;
+        for (int slot = 0; slot < ActionColour.Count; slot++)
+        {
+            if (taken.Contains(slot))
+                continue;
+            int apart = int.MaxValue;
+            foreach (int t in taken)
+                apart = System.Math.Min(apart, System.Math.Abs(slot - t));
+            int near = System.Math.Abs(slot - wanted);
+            if (!named && apart >= 2 && slot == wanted)
+                return slot;
+            if (apart > bestApart || apart == bestApart && near < bestNear)
+            {
+                best = slot;
+                bestApart = apart;
+                bestNear = near;
+            }
+        }
+        if (best >= 0)
+            return best;
+        int least = wanted, leastUsed = int.MaxValue;
+        for (int slot = 0; slot < ActionColour.Count; slot++)
+        {
+            int used = taken.FindAll(t => t == slot).Count;
+            if (used < leastUsed)
+            {
+                least = slot;
+                leastUsed = used;
+            }
+        }
+        return least;
     }
 
     // confirm menu opens on primary, left/trigger, also the select button. ignore selection till that press
@@ -904,7 +1050,7 @@ public class ContextMenuSystem : Component
         // CAST ray, under an external camera the exposed ray is re-anchored at the hand
         // and crosses this plane elsewhere, often behind it, slamming the bloody menu shut -xlinka
         float3 origin, direction;
-        var laser = rayOrigin.GetComponent<Interaction.InteractionLaser>();
+        var laser = rayOrigin.GetComponent<Interaction.InteractionBeam>();
         var input = Engine.Current?.InputInterface;
         if (input?.IsVRActive == false && input.CursorFree && input.DesktopCursorRayValid
             && TryDesktopView(out var viewPosition, out var viewRotation))
@@ -970,12 +1116,38 @@ public class ContextMenuSystem : Component
             float magnitude = MathF.Sqrt(push.x * push.x + push.y * push.y);
             if (magnitude >= FlickEngageThreshold)
             {
-                dial.Turning = dial.Stick.IsArmed;
-                wanted = dial.Stick.Point(ContextMenuDial.AngleAt(push.x, push.y));
+                float angle = ContextMenuDial.AngleAt(push.x, push.y);
+                // pushed from rest straight into the gap is aiming at the back pill there and turns nothing, let go to
+                // take it. a stick already going round that runs into the gap still stops at the end like before -xlinka
+                bool inGap = ContextMenuDial.Wrap(angle - DialGap + 180f) - 180f is > -DialGapAim and < DialGapAim;
+                if (inGap && (dial.StickFresh || dial.AimingBack))
+                {
+                    dial.AimingBack = true;
+                    _flickItem = _back;
+                }
+                else
+                {
+                    if (dial.AimingBack)
+                    {
+                        dial.AimingBack = false;
+                        _flickItem = null;
+                    }
+                    dial.StickFresh = false;
+                    dial.Turning = dial.Stick.IsArmed;
+                    wanted = dial.Stick.Point(angle);
+                }
             }
             else if (magnitude <= FlickReleaseThreshold)
             {
+                if (dial.AimingBack)
+                {
+                    dial.AimingBack = false;
+                    _flickItem = null;
+                    Select(_back, null, null);
+                    return;
+                }
                 dial.Stick.Centre();
+                dial.StickFresh = true;
             }
         }
         dial.Aimed = false;
@@ -1022,7 +1194,7 @@ public class ContextMenuSystem : Component
         }
         pad.Steering = false;
         // canvas dropped the press without a release, still let the dot go
-        if (pad.Dragging && (pad.Surface.IsDestroyed || !pad.Surface.IsPressed.Value))
+        if (pad.Dragging && (pad.Surface.IsDestroyed || !pad.Surface.Pushed.Value))
             pad.Dragging = false;
         if (pad.Dragging)
             return;
@@ -1032,11 +1204,29 @@ public class ContextMenuSystem : Component
             return;
         var push = actions.Interaction(side.Value).Stick.Value;
         float magnitude = MathF.Sqrt(push.x * push.x + push.y * push.y);
+        var spec = pad.Spec;
+        var at = spec.Clamp(spec.Read!());
+        // the stick steers the dot everywhere, so back is pushing on down against the bottom edge, toward the back disc
+        // under the pad, and holding it there. the disc fills while it counts. a pad that never moves down counts at once
+        // -xlinka
+        bool down = magnitude >= FlickEngageThreshold && push.y < -0.8f * magnitude;
+        if (down && (spec.Max.y <= spec.Min.y || at.y <= spec.Min.y + 0.001f))
+        {
+            pad.BackHold += delta;
+            if (pad.BackHold >= PadBackHold)
+            {
+                pad.BackHold = 0f;
+                PopPage();
+                return;
+            }
+        }
+        else
+        {
+            pad.BackHold = 0f;
+        }
         if (magnitude <= PadStickRest)
             return;
         float speed = PadStickSpeed * MathF.Min(1f, (magnitude - PadStickRest) / (1f - PadStickRest)) / magnitude;
-        var spec = pad.Spec;
-        var at = spec.Clamp(spec.Read!());
         pad.Steering = true;
         MovePad(pad, new float2(at.x + push.x * speed * delta, at.y + push.y * speed * delta));
     }
@@ -1075,7 +1265,8 @@ public class ContextMenuSystem : Component
     // the ring holds that stick while up via UpdateStickHold so the flick never walks or snap turns
     private void UpdateFlickSelect()
     {
-        if (!_shown || _builtItems.Count == 0)
+        // a dial or pad owns the stick, its back pill takes its own gesture
+        if (!_shown || _builtItems.Count == 0 || _dial != null || _pad != null)
             return;
 
         if (Slot?.ActiveUserRoot?.ActiveUser != World?.LocalUser)
@@ -1325,7 +1516,7 @@ public class ContextMenuSystem : Component
         // VR, a hands length past the pointer, eased onto the hand while opening by TrackPointer
         if (vrActive && pointer != null && !pointer.IsDestroyed)
         {
-            _menuRoot.LocalScale.Value = float3.One * HeadsetRingScale;
+            _menuRoot.LocalScale.Value = float3.One * HeadsetScale;
             if (TryPointerPose(pointer, hasView ? viewPosition : pointer.GlobalPosition, out var position, out var rotation))
             {
                 _menuRoot.GlobalPosition = position;
@@ -1338,7 +1529,8 @@ public class ContextMenuSystem : Component
         if (hasView && !vrActive)
         {
             float scale = freeCam ? 1f : (Slot.ActiveUserRoot?.GlobalScale ?? 1f);
-            _viewOffset = OpenDirection(input, viewRotation) * (0.5f * scale);
+            _screenSpot = OpenSpot(input, viewRotation);
+            _viewDepth = 0.5f * scale;
             _viewPinned = true;
             PinToView();
             return;
@@ -1356,7 +1548,7 @@ public class ContextMenuSystem : Component
                 _menuRoot.GlobalRotation = facing;
             }
             float parentScale = MathF.Max(Slot.GlobalScale.x, 1e-4f);
-            _menuRoot.LocalScale.Value = float3.One * (1.5f * distance / parentScale);
+            _menuRoot.LocalScale.Value = float3.One * (1.5f * EngineSettings.ContextMenuSizeVR * distance / parentScale);
             return;
         }
 
@@ -1407,13 +1599,42 @@ public class ContextMenuSystem : Component
     // DESKTOP: THE RING STAYS IN VIEW
     // pinned in view space, in user space a camera switch takes it out of sight and the edge close shuts it -xlinka
     private bool _viewPinned;
-    // metres from the eye in view space, looking down -Z
-    private float3 _viewOffset;
-    // a canvas unit is 1.5 mm per metre of distance so the ring keeps one screen size
-    // FitRadius = largest possible ring with the outer row, so one opened near the window edge pulls in far enough to
-    // show whole
+    // where on the window the ring sits, a share of the half window out from the middle with x right and y up, and how
+    // deep in view space in metres. kept in window terms so a lens change under it, a zoom easing out as it opens,
+    // leaves it on the same spot - xlinka
+    private float2 _screenSpot;
+    private float _viewDepth = 0.5f;
+    // a canvas unit is 1.5 mm per metre of distance at size 1 and the stock lens so the ring keeps one screen size
+    // FitRadius = largest ring a page can make with the outer row, so one opened near the window edge pulls in far
+    // enough to show whole
     private const float DesktopScalePerMetre = 1.5f;
-    private const float FitRadius = RingMax + PlateSize * 0.5f + OuterGap + OuterThickness;
+
+    private static float FitRadius
+        => MathF.Max(RingFor(EngineSettings.ContextMenuItems), RingMax) + PlateSize * 0.5f + OuterGap + OuterThickness;
+
+    // slope of the lens the window is drawn with now, a zoom and a camera that took the view included - xlinka
+    private static float LensSlope(Input.InputInterface? input)
+        => MathF.Tan(System.Math.Clamp(input?.DesktopCameraFovY ?? 75f, 1f, 179f) * 0.5f * (MathF.PI / 180f));
+
+    // menu scale per metre of depth on a screen. the size setting at the stock lens, grown by the slope of a wider one
+    // so the ring covers the same share of the window at any field of view. it follows the lens drawn now rather than
+    // the field of view setting, so a zoom or a camera with its own lens never blows it up or shrinks it - xlinka
+    private static float ScreenScalePerMetre(Input.InputInterface? input)
+        => DesktopScalePerMetre * EngineSettings.ContextMenuSize * LensSlope(input) / ReferenceSlope * HandheldGrowth(input);
+
+    // a phone grows the ring as much as it grows the dash, short of the largest page running off the window - xlinka
+    private static float HandheldGrowth(Input.InputInterface? input)
+    {
+        float compact = Input.HandheldScreen.Compact(input, UserspaceDashboard.DesignWidth, UserspaceDashboard.DesignHeight, layoutFloor: false);
+        if (compact >= 1f)
+            return 1f;
+        float reach = FitRadius * CanvasScale * DesktopScalePerMetre * EngineSettings.ContextMenuSize * LensSlope(input) / ReferenceSlope;
+        float fits = reach > 0f ? 0.92f * LensSlope(input) / reach : 1f;
+        return MathF.Max(1f, MathF.Min(1f / compact, fits));
+    }
+
+    // headset menu scale, a palm across at size 1 - xlinka
+    private static float HeadsetScale => HeadsetRingScale * EngineSettings.ContextMenuSizeVR;
 
     // desktop eye = the camera while its detached, third person, free cam, a view taken by something worn or
     // returning to the head, else the head
@@ -1434,35 +1655,38 @@ public class ContextMenuSystem : Component
         return head != null && !head.IsDestroyed;
     }
 
-    // view space open direction, through the free mouse arrow if theres one else the crosshair
+    // window spot to open at, under the free mouse arrow if theres one else the crosshair
     // then pulled in till the largest ring fits the window
-    private static float3 OpenDirection(Input.InputInterface? input, in floatQ viewRotation)
+    private static float2 OpenSpot(Input.InputInterface? input, in floatQ viewRotation)
     {
-        float3 look = float3.Backward;
         if (input == null)
-            return look;
+            return float2.Zero;
+        float tanY = LensSlope(input);
+        float tanX = tanY * input.DesktopViewportAspect;
+        float x = 0f;
+        float y = 0f;
         if (input.CursorFree && input.DesktopCursorRayValid)
         {
             float3 through = viewRotation.Inverse * input.DesktopCursorRayDirection;
             if (through.z < -0.05f)
-                look = through;
+            {
+                x = through.x / -through.z / tanX;
+                y = through.y / -through.z / tanY;
+            }
         }
-        float tanY = MathF.Tan(input.DesktopCameraFovY * 0.5f * (MathF.PI / 180f));
-        float tanX = tanY * input.DesktopViewportAspect;
         // ring reach as a slope off the line of sight, distance-independent since the ring scales with distance
-        float reach = FitRadius * CanvasScale * DesktopScalePerMetre;
-        float limitX = MathF.Max(tanX - reach, 0f);
-        float limitY = MathF.Max(tanY - reach, 0f);
-        float x = System.Math.Clamp(look.x / -look.z, -limitX, limitX);
-        float y = System.Math.Clamp(look.y / -look.z, -limitY, limitY);
-        return new float3(x, y, -1f).Normalized;
+        float reach = FitRadius * CanvasScale * ScreenScalePerMetre(input);
+        float limitX = MathF.Max(1f - reach / tanX, 0f);
+        float limitY = MathF.Max(1f - reach / tanY, 0f);
+        return new float2(System.Math.Clamp(x, -limitX, limitX), System.Math.Clamp(y, -limitY, limitY));
     }
 
     private void PinToView()
     {
         if (!_viewPinned || _menuRoot == null || _menuRoot.IsDestroyed)
             return;
-        if (Engine.Current?.InputInterface?.VR_Active == true)
+        var input = Engine.Current?.InputInterface;
+        if (input?.VR_Active == true)
         {
             _viewPinned = false;
             return;
@@ -1470,13 +1694,16 @@ public class ContextMenuSystem : Component
         if (!TryDesktopView(out var viewPosition, out var viewRotation))
             return;
 
+        float tanY = LensSlope(input);
+        float tanX = tanY * (input?.DesktopViewportAspect ?? 16f / 9f);
+        float depth = MathF.Max(_viewDepth, 0.001f);
         var parent = _menuRoot.Parent;
-        float3 position = viewPosition + viewRotation * _viewOffset;
+        float3 position = viewPosition + viewRotation * new float3(_screenSpot.x * tanX * depth, _screenSpot.y * tanY * depth, -depth);
         float3 localPosition = parent != null ? parent.GlobalPointToLocal(position) : position;
         floatQ localRotation = parent != null ? parent.GlobalRotationToLocal(viewRotation) : viewRotation;
         float parentScale = MathF.Max(Slot.GlobalScale.x, 1e-4f);
         // screen size follows depth so an off-centre ring fits the same edge margin -xlinka
-        float3 localScale = float3.One * (DesktopScalePerMetre * MathF.Max(-_viewOffset.z, 0.001f) / parentScale);
+        float3 localScale = float3.One * (ScreenScalePerMetre(input) * depth / parentScale);
 
         if ((localPosition - _menuRoot.LocalPosition.Value).LengthSquared > 1e-10f)
             _menuRoot.LocalPosition.Value = localPosition;
@@ -1523,8 +1750,14 @@ public class ContextMenuSystem : Component
         public RoundedPanel? PadSpot;
         public RectTransform? PadSpotRect;
         public Image? Branch;
+        public RoundedPanel? Knob;
+        public RectTransform? KnobRect;
+        // what the pip was built as, a switch or a choice dot. a change remakes the ring
+        public bool Switch;
+        public bool Choice;
+        // eases to 1 while the toggle is on, the plate lights and the knob slides with it
+        public float On;
         public color Accent;
-        public bool Tinted;
         public bool Hovered;
         public float Hover;
         public bool Rich;
@@ -1546,40 +1779,28 @@ public class ContextMenuSystem : Component
         public string WindowText = "";
         public string PreviousText = "";
         public string NextText = "";
+        public string BackText = "";
     }
 
     private sealed class BuiltDial
     {
         public ContextMenuItem Item = null!;
+        public CircularSlider Control = null!;
         public readonly ContextMenuDial.Follower Pointer = new();
         public readonly ContextMenuDial.Follower Stick = new();
-        public ArcButton Face = null!;
-        public ArcSegment Track = null!;
-        public ArcSegment Fill = null!;
-        public readonly List<(ArcSegment Arc, float At)> Ticks = new();
-        public Text Low = null!;
-        public Text High = null!;
-        public ArcSegment? Default;
-        public RectTransform HandleRect = null!;
-        public ArcSegment Handle = null!;
-        public ArcSegment Dot = null!;
-        public ArcSegment Hub = null!;
-        public ArcButton HubButton = null!;
-        public ArcSegment Focus = null!;
-        public Text Title = null!;
-        public Text Value = null!;
-        public Text Detail = null!;
-        public float Shown;
         public float Grip;
         public bool Aimed;
         public bool Turning;
+        // a fresh push into the gap aims at back, crossing it mid turn stops at the end - xlinka
+        public bool StickFresh = true;
+        public bool AimingBack;
     }
 
     private sealed class BuiltPad
     {
         public ContextMenuItem Item = null!;
         public ContextMenuPad Spec = null!;
-        public InteractionElement Surface = null!;
+        public PointerElement Surface = null!;
         public RoundedPanel Ground = null!;
         public RoundedPanel Across = null!;
         public RoundedPanel Upright = null!;
@@ -1604,6 +1825,9 @@ public class ContextMenuSystem : Component
         public float Grip;
         public bool Dragging;
         public bool Steering;
+        // seconds the stick has pushed down against the bottom edge
+        public float BackHold;
+        public ArcSegment BackProgress = null!;
     }
 
     private readonly struct Placed
@@ -1650,8 +1874,12 @@ public class ContextMenuSystem : Component
             primary.AddRange(history);
             history.Clear();
         }
+        bool back = WantsBack(page);
+        if (back)
+            _back.Label = ContextMenuText.Cached(ContextMenuText.Back);
 
-        int windows = System.Math.Max(1, (primary.Count + PrimaryLimit - 1) / PrimaryLimit);
+        int limit = System.Math.Max(1, EngineSettings.ContextMenuItems);
+        int windows = System.Math.Max(1, (primary.Count + limit - 1) / limit);
         int per = (primary.Count + windows - 1) / windows;
         window = System.Math.Clamp(window, 0, windows - 1);
         int first = window * per;
@@ -1661,7 +1889,7 @@ public class ContextMenuSystem : Component
 
         float ring = RingFor(count);
         float step = 360f / System.Math.Max(count, 1);
-        float start = history.Count > 0 ? 270f + step * 0.5f : 270f;
+        float start = history.Count > 0 || back ? 270f + step * 0.5f : 270f;
         result.Ring = ring;
         for (int i = 0; i < count; i++)
             result.Items.Add(new Placed(primary[first + i], false, Wrap(start + step * i), step));
@@ -1670,6 +1898,8 @@ public class ContextMenuSystem : Component
         var outer = new List<(ContextMenuItem Item, float Prefer)>();
         for (int i = 0; i < history.Count; i++)
             outer.Add((history[i], history.Count == 1 ? 270f : 262f + 16f * i));
+        if (back)
+            outer.Add((_back, 270f));
         if (windows > 1)
         {
             outer.Add((_previousWindow, 98f));
@@ -1694,12 +1924,42 @@ public class ContextMenuSystem : Component
                 }
             }
             float arc = MathF.Min(length, closest - 3f);
+            // back carries its word next to the arrow so it gets a longer pill, nothing else shares the top gap
+            float backArc = MathF.Max(arc, BackLength / middle * (180f / MathF.PI));
             for (int i = 0; i < outer.Count; i++)
-                result.Items.Add(new Placed(outer[i].Item, true, angles[i], arc));
+                result.Items.Add(new Placed(outer[i].Item, true, angles[i], ReferenceEquals(outer[i].Item, _back) ? backArc : arc));
             reach = result.OuterOuter;
         }
         result.Edge = MathF.Max(EdgeMin, reach + EdgeMargin);
         return result;
+    }
+
+    // a page the ring went into, not a dial or pad since those come with a back, not opted out and not already
+    // carrying the content's own way back
+    private bool WantsBack(ContextMenuPage page)
+        => HasPageHistory && page.Dial == null && page.ShowsBack && !HasOwnBack(page);
+
+    // packages and hand made menus usually bring a back entry, an entry opening a page further back or a slot above
+    // the one this page lists. two backs on one ring is just clutter so that one wins -xlinka
+    private bool HasOwnBack(ContextMenuPage page)
+    {
+        var listed = page.Key as Slot;
+        foreach (var item in page.Items)
+        {
+            if (item.SubPage != null && _pageStack.Contains(item.SubPage))
+                return true;
+            var to = item.OpensKey;
+            if (to == null)
+                continue;
+            foreach (var earlier in _pageStack)
+            {
+                if (earlier.Key != null && Equals(earlier.Key, to))
+                    return true;
+            }
+            if (to is Slot above && listed != null && !above.IsDestroyed && listed.IsDescendantOf(above))
+                return true;
+        }
+        return false;
     }
 
     // items sharing a gap sit a pill's length apart about its middle, or spread evenly if it's too narrow
@@ -1745,17 +2005,6 @@ public class ContextMenuSystem : Component
         return MathF.Max(RingMin, apart);
     }
 
-    private static int LargestRing()
-    {
-        int largest = 1;
-        for (int plates = 2; plates <= 24; plates++)
-        {
-            if (RingFor(plates) <= RingMax)
-                largest = plates;
-        }
-        return largest;
-    }
-
     private void RebuildVisual(bool pageChange = false)
     {
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1792,11 +2041,25 @@ public class ContextMenuSystem : Component
             layout = Arrange(page, _window);
             _window = layout.Window;
             _windowCount = layout.Windows;
+            // outer row first, back and history keep the colours assigned and the plates fit round them
+            var shown = new List<ContextMenuItem>();
+            foreach (var placed in layout.Items)
+            {
+                if (placed.Outer)
+                    shown.Add(placed.Item);
+            }
+            foreach (var placed in layout.Items)
+            {
+                if (!placed.Outer)
+                    shown.Add(placed.Item);
+            }
+            ResolveColours(shown);
         }
         else
         {
             _window = 0;
             _windowCount = 1;
+            _colours.Clear();
         }
         _edgeRadius = dialed != null ? MathF.Max(EdgeMin, (dialed.IsPad ? PadReach : DialReach) + EdgeMargin) : layout?.Edge ?? EdgeMin;
         if (dialed != null)
@@ -1897,8 +2160,10 @@ public class ContextMenuSystem : Component
         _center.Title.RichText.Value = false;
         _center.Detail.RichText.Value = false;
         // once per layout, not per frame
-        string title = CurrentPage?.Title is { Length: > 0 } named ? (named == "Menu" ? "LUMORA" : named.ToUpperInvariant()) : "";
+        string title = HubTitle(CurrentPage);
         _center.TitleText = _windowCount > 1 ? $"{title}  {_window + 1}/{_windowCount}" : title;
+        // hovering back names the page it goes to
+        _center.BackText = _pageStack.Count > 0 ? HubTitle(_pageStack.Peek()) : "";
         if (_windowCount > 1)
         {
             _center.WindowText = ContextMenuText.Page(_window + 1, _windowCount);
@@ -1906,6 +2171,9 @@ public class ContextMenuSystem : Component
             _center.NextText = ContextMenuText.Page((_window + 1) % _windowCount + 1, _windowCount);
         }
     }
+
+    private static string HubTitle(ContextMenuPage? page)
+        => page?.Title is { Length: > 0 } named ? (named == "Menu" ? "LUMORA" : named.ToUpperInvariant()) : "";
 
     private static bool Actionable(ContextMenuItem item)
         => item.IsEnabled && (item.OnPressed != null || item.SubPage != null || item.OnButton != null || item.IsValue || item.IsPad);
@@ -1951,16 +2219,33 @@ public class ContextMenuSystem : Component
             label.Content.Value = content;
         }
 
-        // toggle = short bar on the bottom edge, lit while on. page link = small chevron top corner
+        // toggle = a little switch on the bottom edge, knob slides right and fills while on. choice = a dot, filled
+        // for the one in use. so on and off read by shape and brightness, not by hue alone. page link = chevron
+        // top corner
         RoundedPanel? status = null;
+        RoundedPanel? knob = null;
+        RectTransform? knobRect = null;
+        bool choice = item.IsToggle && item.IsChoice;
         if (item.IsToggle)
         {
             var statusSlot = plateSlot.AddSlot("State");
-            CenterRect(statusSlot.AttachComponent<RectTransform>(), new float2(0f, -19.5f), new float2(14f, 3f));
+            var size = choice ? new float2(ChoiceDot, ChoiceDot) : new float2(SwitchWidth, SwitchHeight);
+            CenterRect(statusSlot.AttachComponent<RectTransform>(), new float2(0f, PipY), size);
             status = statusSlot.AttachComponent<RoundedPanel>();
-            status.CornerRadius.Value = 1.5f;
-            status.OutlineThickness.Value = 0f;
+            status.CornerRadius.Value = size.y * 0.5f;
+            status.OutlineThickness.Value = 1f;
             status.Color.Value = color.Transparent;
+            status.OutlineColor.Value = color.Transparent;
+            if (!choice)
+            {
+                var knobSlot = plateSlot.AddSlot("Knob");
+                knobRect = knobSlot.AttachComponent<RectTransform>();
+                CenterRect(knobRect, new float2(KnobX(item.IsToggled ? 1f : 0f), PipY), new float2(SwitchKnob, SwitchKnob));
+                knob = knobSlot.AttachComponent<RoundedPanel>();
+                knob.CornerRadius.Value = SwitchKnob * 0.5f;
+                knob.OutlineThickness.Value = 0f;
+                knob.Color.Value = color.Transparent;
+            }
         }
         // value = longer track there, filled to the value
         RoundedPanel? valueTrack = null;
@@ -2010,7 +2295,7 @@ public class ContextMenuSystem : Component
             CenterRect(branchSlot.AttachComponent<RectTransform>(), new float2(15.5f, 15.5f), new float2(8f, 8f));
             branch = branchSlot.AttachComponent<Image>();
             branch.Texture.Target = IconProvider("forward");
-            branch.InteractionTarget.Value = false;
+            branch.HitTarget.Value = false;
             branch.Tint.Value = color.Transparent;
         }
 
@@ -2020,9 +2305,14 @@ public class ContextMenuSystem : Component
             Label = label, Icon = icon, HasIcon = icon != null, Status = status, Branch = branch,
             ValueTrack = valueTrack, ValueFill = valueFill, ValueFillRect = valueFillRect,
             PadFrame = padFrame, PadSpot = padSpot, PadSpotRect = padSpotRect,
-            Accent = ItemAccent(item), Tinted = item.OutlineColor != null, Rich = rich, Content = content,
+            Knob = knob, KnobRect = knobRect, Switch = item.IsToggle && !choice, Choice = choice,
+            On = item.IsToggle && item.IsToggled ? 1f : 0f,
+            Accent = ColourOf(item), Rich = rich, Content = content,
         });
     }
+
+    // knob centre along the switch, 0 = off at the left, 1 = on at the right
+    private static float KnobX(float on) => (on * 2f - 1f) * (SwitchWidth * 0.5f - SwitchKnob * 0.5f - 1f);
 
     private void BuildOuter(ContextMenuItem item, float angle, float arcLength, float inner, float outer)
     {
@@ -2046,18 +2336,25 @@ public class ContextMenuSystem : Component
         var direction = Direction(angle);
         var middle = direction * ((inner + outer) * 0.5f);
         var (rich, content) = LabelText(item);
-        var icon = AddIcon(slot, item, middle, 12f);
+        // back says what it is as well as showing the arrow, arrow first along the pill
+        bool worded = ReferenceEquals(item, _back);
+        // reads left to right wherever on the circle it sits
+        var along = new float2(direction.y, -direction.x);
+        if (along.x < 0f)
+            along = new float2(-along.x, -along.y);
+        var icon = AddIcon(slot, item, worded ? middle - along * 15f : middle, worded ? 11f : 12f);
         Text? label = null;
-        if (icon == null)
+        if (icon == null || worded)
         {
-            label = AddMenuText(slot, "Label", middle, new float2(OuterLength - 10f, 14f), 8.5f, 7f);
+            label = AddMenuText(slot, "Label", worded ? middle + along * 7f : middle,
+                new float2(worded ? 32f : OuterLength - 10f, 14f), 8.5f, 7f);
             label.RichText.Value = rich;
             label.Content.Value = content;
         }
         _builtItems.Add(new BuiltItem
         {
             Item = item, Outer = true, Direction = direction, Button = button, Arc = arc, Label = label,
-            Icon = icon, HasIcon = icon != null, Accent = ItemAccent(item), Tinted = item.OutlineColor != null,
+            Icon = icon, HasIcon = icon != null, Accent = ColourOf(item),
             Rich = rich, Content = content,
         });
     }
@@ -2065,142 +2362,66 @@ public class ContextMenuSystem : Component
     private void BuildDial(ContextMenuItem item)
     {
         var dial = new BuiltDial { Item = item };
-        float value = item.ReadValue != null ? ContextMenuDial.Clamp01(item.ReadValue()) : 0f;
-        dial.Shown = value;
-
-        var face = DecorativeArc(_canvasSlot, "Face", HubRadius, DialReach);
-        dial.Face = face.Slot.AttachComponent<ArcButton>();
-        dial.Face.Clicked += (_, _) => PopPage();
-
-        // hub first, same as the ring, so its text stays over the disc whatever the surrounding surfaces merge into
-        var hub = _canvasSlot.AddSlot("Center");
-        Fill(hub.AttachComponent<RectTransform>());
-        dial.Hub = hub.AttachComponent<ArcSegment>();
-        dial.Hub.AngleStart.Value = 0f;
-        dial.Hub.ArcLength.Value = 360f;
-        dial.Hub.InnerRadius.Value = 0f;
-        dial.Hub.OuterRadius.Value = HubRadius;
-        dial.Hub.OutlineThickness.Value = 1f;
-        dial.Hub.Tint.Value = color.Transparent;
-        dial.Hub.OutlineColor.Value = color.Transparent;
-        dial.HubButton = hub.AttachComponent<ArcButton>();
-        dial.HubButton.Clicked += (_, _) => PopPage();
-        dial.Focus = DecorativeArc(hub, "Focus", HubRadius + 2.5f, HubRadius + 5f, FocusArc);
-        dial.Title = AddMenuText(hub, "Page", new float2(0f, 24f), new float2(70f, 11f), 8.5f, 6.5f);
-        dial.Title.RichText.Value = false;
-        dial.Title.Content.Value = ContextMenuEntry.Plain(item.Label).ToUpperInvariant();
-        dial.Value = AddMenuText(hub, "Value", new float2(0f, 1f), new float2(84f, 30f), 24f, 14f);
-        dial.Value.RichText.Value = false;
-        dial.Detail = AddMenuText(hub, "State", new float2(0f, -24f), new float2(70f, 12f), 9.5f, 8f);
-        dial.Detail.RichText.Value = false;
-
-        dial.Track = DecorativeArc(_canvasSlot, "Track", DialTrackInner, DialTrackOuter, ContextMenuDial.Sweep);
-        dial.Track.AngleStart.Value = ContextMenuDial.Start;
-        dial.Track.OutlineThickness.Value = 1f;
-        dial.Track.OutlineColor.Value = color.Transparent;
-        dial.Fill = DecorativeArc(_canvasSlot, "Fill", DialTrackInner + DialFillInset, DialTrackOuter - DialFillInset, ContextMenuDial.Sweep);
-        dial.Fill.AngleStart.Value = ContextMenuDial.Start;
-        dial.Fill.ArcLength.Value = 0f;
-
-        for (int i = 0; i <= 10; i++)
+        var slot = _canvasSlot.AddSlot("Dial");
+        CenterRect(slot.AttachComponent<RectTransform>(), float2.Zero, new float2(DialReach * 2f, DialReach * 2f));
+        var control = dial.Control = slot.AttachComponent<CircularSlider>();
+        control.Font.Target = _font;
+        control.FitToRect.Value = false;
+        control.Title.Value = ContextMenuEntry.Plain(item.Label).ToUpperInvariant();
+        control.Value.Value = item.ReadValue != null ? ContextMenuDial.Clamp01(item.ReadValue()) : 0f;
+        control.ShowDefault.Value = item.DefaultValue.HasValue;
+        control.DefaultValue.Value = item.DefaultValue ?? 0f;
+        control.TrackColor.Value = TrackGround;
+        control.HubColor.Value = HubRest;
+        control.Opacity.Value = 0f;
+        control.DisabledOpacity.Value = 1f;
+        control.HitOutset.Value = DialReach - control.Radius.Value - control.HandleRadius.Value;
+        // follows the pointer and stick without a press, pressing accepts and goes back - xlinka
+        control.DragToSet.Value = false;
+        control.ResetOnCenter.Value = false;
+        control.Submitted += _ => PopPage();
+        control.SetAction((_, value) =>
         {
-            bool major = i % 5 == 0;
-            float outer = major ? DialTickOuter + 3f : DialTickOuter;
-            float width = (major ? 1.6f : 1.1f) / ((DialTickInner + outer) * 0.5f) * (180f / MathF.PI);
-            var tick = DecorativeArc(_canvasSlot, "Tick", DialTickInner, outer, width);
-            tick.AngleStart.Value = ContextMenuDial.Start + ContextMenuDial.Sweep * (i / 10f) - width * 0.5f;
-            tick.CornerRadius.Value = 0f;
-            dial.Ticks.Add((tick, i / 10f));
-        }
+            if (!item.IsEnabled || !item.IsValue) return;
+            item.WriteValue!(value);
+            dial.Pointer.Yield();
+            dial.Stick.Yield();
+        });
 
-        // end labels inside the gap below the track, clear of the handle at either end
-        dial.Low = AddMenuText(_canvasSlot, "Nought", Direction(ContextMenuDial.Start - 17f) * DialTickInner, new float2(22f, 12f), 8.5f, 7f);
-        dial.Low.RichText.Value = false;
-        dial.Low.Content.Value = "0";
-        dial.High = AddMenuText(_canvasSlot, "Whole", Direction(ContextMenuDial.Start + ContextMenuDial.Sweep + 17f) * DialTickInner, new float2(22f, 12f), 8.5f, 7f);
-        dial.High.RichText.Value = false;
-        dial.High.Content.Value = "100";
-
-        if (item.DefaultValue is float fallback)
-        {
-            var mark = _canvasSlot.AddSlot("Default");
-            CenterRect(mark.AttachComponent<RectTransform>(), Direction(ContextMenuDial.AngleOf(fallback)) * (DialTickOuter + 7f), new float2(8f, 8f));
-            dial.Default = mark.AttachComponent<ArcSegment>();
-            dial.Default.AngleStart.Value = 0f;
-            dial.Default.ArcLength.Value = 360f;
-            dial.Default.InnerRadius.Value = 0f;
-            dial.Default.OuterRadius.Value = 2.4f;
-            dial.Default.OutlineThickness.Value = 0f;
-            dial.Default.EdgeSoftness.Value = 0.5f;
-            dial.Default.Tint.Value = color.Transparent;
-        }
-
-        var handle = _canvasSlot.AddSlot("Handle");
-        dial.HandleRect = handle.AttachComponent<RectTransform>();
-        CenterRect(dial.HandleRect, Direction(ContextMenuDial.AngleOf(value)) * ((DialTrackInner + DialTrackOuter) * 0.5f), new float2(32f, 32f));
-        dial.Handle = handle.AttachComponent<ArcSegment>();
-        dial.Handle.AngleStart.Value = 0f;
-        dial.Handle.ArcLength.Value = 360f;
-        dial.Handle.InnerRadius.Value = 0f;
-        dial.Handle.OuterRadius.Value = DialHandle;
-        dial.Handle.OutlineThickness.Value = 2f;
-        dial.Handle.EdgeSoftness.Value = 0.6f;
-        dial.Handle.Tint.Value = color.Transparent;
-        dial.Handle.OutlineColor.Value = color.Transparent;
-        dial.Dot = DecorativeArc(handle, "Dot", 0f, 4f);
+        _back.Label = ContextMenuText.Cached(ContextMenuText.Back);
+        float backMiddle = DialBackInner + OuterThickness * 0.5f;
+        float backArc = BackLength / backMiddle * (180f / MathF.PI);
+        _back.AngleStart = DialGap - backArc * 0.5f;
+        _back.ArcLength = backArc;
+        _back.RadiusStart = DialBackInner;
+        _back.Thickness = OuterThickness;
+        BuildOuter(_back, DialGap, backArc, DialBackInner, DialBackInner + OuterThickness);
 
         _dial = dial;
     }
 
-    // fill and handle ease toward the value, close enough to read as the turn. the fill sweeps out from 0 while
-    // opening
-    // handle swells while turned, the hub rim arc points at it
     private void LayoutDial(float delta, float shown)
     {
         var dial = _dial;
-        if (dial == null || dial.Hub.IsDestroyed)
+        if (dial == null || dial.Control.IsDestroyed)
             return;
         var item = dial.Item;
-        float value = item.ReadValue != null ? ContextMenuDial.Clamp01(item.ReadValue()) : dial.Shown;
-        float ease = 1f - MathF.Exp(-delta * 24f);
-        dial.Shown = MathF.Abs(value - dial.Shown) < 0.001f ? value : dial.Shown + (value - dial.Shown) * ease;
-        float drawn = dial.Shown * (_closing ? 1f : Smoother(_openLerp));
-        bool hubHover = !_closing && !dial.HubButton.IsDestroyed && dial.HubButton.IsHovering.Value;
-        bool hubPress = hubHover && dial.HubButton.IsPressed.Value;
+        var control = dial.Control;
+        float value = item.ReadValue != null ? ContextMenuDial.Clamp01(item.ReadValue()) : control.Value.Value;
+        bool hubHover = !_closing && control.CenterHovered;
+        bool hubPress = hubHover && control.Pushed.Value;
+        bool backAimed = !_closing && (dial.AimingBack || _builtItems.Exists(b => b.Hovered && ReferenceEquals(b.Item, _back)));
         dial.Grip = MoveTowards(dial.Grip, !_closing && (dial.Aimed || dial.Turning) ? 1f : 0f, delta * AnimationRate * 1.5f);
         float grip = Smoother(dial.Grip);
-        float angle = ContextMenuDial.Start + ContextMenuDial.Sweep * drawn;
-
-        dial.Hub.Tint.Value = Faded(hubPress ? PlatePressed : hubHover ? PlateHover : HubRest, shown);
-        dial.Hub.OutlineColor.Value = Faded(hubHover ? DashTheme.Accent : Hairline, shown);
-        dial.Title.Color.Value = Faded(DashTheme.TextMuted, shown);
-        dial.Value.Color.Value = Faded(DashTheme.Text, shown);
-        dial.Value.Content.Value = ContextMenuDial.Percent(value);
-        dial.Detail.Content.Value = ContextMenuText.Cached(hubHover ? ContextMenuText.Back
+        control.Value.Value = value;
+        control.Opacity.Value = shown;
+        control.Emphasis.Value = grip;
+        control.HubColor.Value = hubPress ? PlatePressed : hubHover ? PlateHover : HubRest;
+        control.OutlineColor.Value = hubHover ? DashTheme.Accent : color.Lerp(Hairline, DashTheme.AccentSoft, grip);
+        control.FillColor.Value = color.Lerp(DashTheme.AccentPressed, DashTheme.AccentHover, grip);
+        control.Hint.Value = ContextMenuText.Cached(hubHover || backAimed ? ContextMenuText.Back
             : item.DefaultValue is float fallback && MathF.Abs(fallback - value) < 0.005f ? ContextMenuText.Default : ContextMenuText.TurnToSet);
-        dial.Detail.Color.Value = Faded(hubHover ? DashTheme.Accent : DashTheme.TextDim, shown);
-
-        dial.Track.Tint.Value = Faded(TrackGround, shown);
-        dial.Track.OutlineColor.Value = Faded(color.Lerp(Hairline, DashTheme.AccentSoft, grip), shown);
-        dial.Fill.ArcLength.Value = ContextMenuDial.Sweep * drawn;
-        dial.Fill.Tint.Value = Faded(color.Lerp(DashTheme.AccentPressed, DashTheme.AccentHover, grip), shown);
-        var unlit = Faded(DashTheme.TextMuted, 0.6f);
-        foreach (var (tick, at) in dial.Ticks)
-            tick.Tint.Value = Faded(at <= drawn + 0.001f && drawn > 0.001f ? DashTheme.Accent : unlit, shown);
-        dial.Low.Color.Value = Faded(drawn <= 0.001f ? DashTheme.Text : DashTheme.TextMuted, shown);
-        dial.High.Color.Value = Faded(drawn >= 0.999f ? DashTheme.Text : DashTheme.TextMuted, shown);
-        if (dial.Default != null)
-            dial.Default.Tint.Value = Faded(DashTheme.TextDim, shown);
-
-        float middle = (DialTrackInner + DialTrackOuter) * 0.5f;
-        CenterRect(dial.HandleRect, Direction(angle) * middle, new float2(32f, 32f));
-        dial.Handle.OuterRadius.Value = DialHandle + grip * 2f;
-        dial.Handle.Tint.Value = Faded(DashTheme.Text, shown);
-        dial.Handle.OutlineColor.Value = Faded(color.Lerp(DashTheme.AccentPressed, DashTheme.Accent, grip), shown);
-        dial.Dot.OuterRadius.Value = 4f + grip * 1.5f;
-        dial.Dot.Tint.Value = Faded(DashTheme.Accent, shown);
-        dial.Focus.AngleStart.Value = angle - FocusArc * 0.5f;
-        dial.Focus.Tint.Value = Faded(DashTheme.Accent, shown * (0.35f + 0.65f * grip));
+        control.HintColor.Value = hubHover || backAimed ? ActionColour.Of(ActionColour.Back) : DashTheme.TextDim;
     }
 
     private void BuildPad(ContextMenuItem item)
@@ -2216,7 +2437,7 @@ public class ContextMenuSystem : Component
         pad.Ground.OutlineThickness.Value = 1f;
         pad.Ground.Color.Value = color.Transparent;
         pad.Ground.OutlineColor.Value = color.Transparent;
-        pad.Surface = square.AttachComponent<InteractionElement>();
+        pad.Surface = square.AttachComponent<PointerElement>();
         pad.Surface.HitOutset.Value = PadGrab;
         pad.Surface.Pressed += context =>
         {
@@ -2299,8 +2520,11 @@ public class ContextMenuSystem : Component
         pad.BackIcon = icon.AttachComponent<Image>();
         pad.BackIcon.Texture.Target = IconProvider("back");
         pad.BackIcon.PreserveAspect.Value = true;
-        pad.BackIcon.InteractionTarget.Value = false;
+        pad.BackIcon.HitTarget.Value = false;
         pad.BackIcon.Tint.Value = color.Transparent;
+        pad.BackProgress = DecorativeArc(back, "Hold", PadBackRadius + 1.5f, PadBackRadius + 3.5f, 0f);
+        pad.BackProgress.AngleStart.Value = 270f;
+        pad.BackProgress.CornerRadius.Value = 1f;
 
         _pad = pad;
     }
@@ -2330,12 +2554,12 @@ public class ContextMenuSystem : Component
         var gap = value - pad.Shown;
         pad.Shown = gap.x * gap.x + gap.y * gap.y < 1e-6f ? value : pad.Shown + gap * ease;
         var drawn = pad.Shown * (_closing ? 1f : Smoother(_openLerp));
-        bool hover = !_closing && !pad.Surface.IsDestroyed && pad.Surface.IsHovering.Value;
+        bool hover = !_closing && !pad.Surface.IsDestroyed && pad.Surface.Hovered.Value;
         bool held = !_closing && (pad.Dragging || pad.Steering);
         pad.Grip = MoveTowards(pad.Grip, held ? 1f : hover ? 0.4f : 0f, delta * AnimationRate * 1.5f);
         float grip = Smoother(pad.Grip);
-        bool backHover = !_closing && !pad.BackButton.IsDestroyed && pad.BackButton.IsHovering.Value;
-        bool backPress = backHover && pad.BackButton.IsPressed.Value;
+        bool backHover = !_closing && !pad.BackButton.IsDestroyed && pad.BackButton.Hovered.Value;
+        bool backPress = backHover && pad.BackButton.Pushed.Value;
         bool movesX = spec.Max.x > spec.Min.x;
         bool movesY = spec.Max.y > spec.Min.y;
 
@@ -2383,11 +2607,16 @@ public class ContextMenuSystem : Component
                 words.Color.Value = Faded(ContextMenuPad.Way(value, way) >= 0.5f ? DashTheme.Text : DashTheme.TextMuted, shown);
         }
         pad.Title.Color.Value = Faded(DashTheme.TextMuted, shown);
-        pad.Value.Content.Value = backHover ? "Back" : spec.Describe(value, brief: false);
-        pad.Value.Color.Value = Faded(backHover ? DashTheme.Accent : DashTheme.Text, shown);
-        pad.Back.Tint.Value = Faded(backPress ? PlatePressed : backHover ? PlateHover : HubRest, shown);
-        pad.Back.OutlineColor.Value = Faded(backHover ? DashTheme.Accent : Hairline, shown);
-        pad.BackIcon.Tint.Value = Faded(backHover ? DashTheme.Text : DashTheme.TextDim, shown);
+        float holding = MathF.Min(1f, pad.BackHold / PadBackHold);
+        var backHue = ActionColour.Of(ActionColour.Back);
+        bool backLit = backHover || holding > 0f;
+        pad.Value.Content.Value = backLit ? ContextMenuText.Cached(ContextMenuText.Back) : spec.Describe(value, brief: false);
+        pad.Value.Color.Value = Faded(backLit ? backHue : DashTheme.Text, shown);
+        pad.Back.Tint.Value = Faded(backPress ? PlatePressed : color.Lerp(backLit ? PlateHover : HubRest, backHue, backLit ? HoverWash : RestWash), shown);
+        pad.Back.OutlineColor.Value = Faded(backHue.WithAlpha(backLit ? 1f : 0.55f), shown);
+        pad.BackIcon.Tint.Value = Faded(backLit ? DashTheme.Text : DashTheme.GlyphInk(backHue), shown);
+        pad.BackProgress.ArcLength.Value = 360f * holding;
+        pad.BackProgress.Tint.Value = Faded(backHue, shown * (holding > 0f ? 1f : 0f));
     }
 
     private Image? AddIcon(Slot parent, ContextMenuItem item, float2 at, float size)
@@ -2401,7 +2630,7 @@ public class ContextMenuSystem : Component
         var icon = slot.AttachComponent<Image>();
         icon.Texture.Target = picture ?? IconProvider(name!);
         icon.PreserveAspect.Value = true;
-        icon.InteractionTarget.Value = false;
+        icon.HitTarget.Value = false;
         icon.Tint.Value = color.Transparent;
         return icon;
     }
@@ -2432,9 +2661,9 @@ public class ContextMenuSystem : Component
         text.WordWrap.Value = true;
         text.AutoSizeHorizontal.Value = true;
         text.AutoSizeVertical.Value = true;
-        text.AutoSizeMin.Value = smallest;
+        text.AutoSizeFloor.Value = smallest;
         text.ClipToRect.Value = true;
-        text.InteractionTarget.Value = false;
+        text.HitTarget.Value = false;
         text.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         return text;
@@ -2534,13 +2763,8 @@ public class ContextMenuSystem : Component
         }
         if (_center != null && !_center.Button.IsDestroyed)
             _center.Button.Enabled.Value = false;
-        if (_dial != null)
-        {
-            if (!_dial.Face.IsDestroyed)
-                _dial.Face.Enabled.Value = false;
-            if (!_dial.HubButton.IsDestroyed)
-                _dial.HubButton.Enabled.Value = false;
-        }
+        if (_dial != null && !_dial.Control.IsDestroyed)
+            _dial.Control.Interactable.Value = false;
         if (_pad != null)
         {
             _pad.Dragging = false;
@@ -2604,15 +2828,15 @@ public class ContextMenuSystem : Component
         var page = new ContextMenuPage("Menu");
 
         var rootItems = new List<(int priority, ContextMenuItem item)>();
-        foreach (var root in CollectComponents<RootContextMenuItem>())
+        foreach (var root in CollectComponents<ContextMenuRootEntry>())
             rootItems.Add((root.Priority.Value, root.ToMenuItem()));
 
         foreach (var (_, item) in rootItems.OrderByDescending(x => x.priority))
             page.AddItem(item);
 
         // held objects hang under the user root, so sources on those are collected too
-        // keyed ones collapse per ContextMenuItemSource.SingleItemKey -xlinka
-        var sources = CollectComponents<ContextMenuItemSource>()
+        // keyed ones collapse per ContextMenuOffer.SingleItemKey -xlinka
+        var sources = CollectComponents<ContextMenuOffer>()
             .OrderByDescending(s => s.Priority.Value)
             .ToList();
         CollapseKeyedSources(sources);
@@ -2635,7 +2859,7 @@ public class ContextMenuSystem : Component
         return page;
     }
 
-    private static void CollapseKeyedSources(List<ContextMenuItemSource> sources)
+    private static void CollapseKeyedSources(List<ContextMenuOffer> sources)
     {
         Dictionary<string, int>? counts = null;
         foreach (var source in sources)

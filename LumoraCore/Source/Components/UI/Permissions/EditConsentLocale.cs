@@ -34,6 +34,8 @@ public static class EditConsentLocale
 
     public static LocaleText YesTitle(string owner) => "Consent.Notice.Yes.Title".AsLocale("{0} said yes", owner);
 
+    public static LocaleText LetTitle(string owner) => "Consent.Notice.Let.Title".AsLocale("{0} lets you edit them", owner);
+
     public static LocaleText YesText(string owner)
         => "Consent.Notice.Yes.Text".AsLocale("You can edit {0}: their avatar, their user and what they hold, until one of you leaves or {0} takes it back.", owner);
 
@@ -76,12 +78,18 @@ public static class EditConsentLocale
 
     public static LocaleText ReadOnlyTip(string owner) => "Consent.Inspector.ReadOnlyTip".AsLocale("Part of {0}: ask them first", owner);
 
-    public static readonly LocaleText UsersAsk = "Consent.Users.Ask".AsLocale("Ask to edit");
+    public static readonly LocaleText UsersAsk = "Consent.Users.Ask".AsLocale("Ask to edit them");
     public static readonly LocaleText UsersAsked = "Consent.Users.Asked".AsLocale("Asked");
     public static readonly LocaleText UsersDenied = "Consent.Users.Denied".AsLocale("Said no");
     public static readonly LocaleText UsersWait = "Consent.Users.Wait".AsLocale("Ask later");
-    public static readonly LocaleText UsersCanEdit = "Consent.Users.CanEdit".AsLocale("You can edit");
+    public static readonly LocaleText UsersCanEdit = "Consent.Users.CanEdit".AsLocale("You can edit them");
     public static readonly LocaleText UsersTakeBack = "Consent.Users.TakeBack".AsLocale("Stop their edits");
+    public static readonly LocaleText UsersLet = "Consent.Users.Let".AsLocale("Let them edit me");
+
+    public static LocaleText LetMessage(string grantee, string world)
+        => "Consent.Let.Message".AsLocale(
+            "{0} can change your avatar, your user, where you stand and the things you hold in {1}, until one of you leaves. Stop their edits takes it back.",
+            grantee, world);
 
     // m:ss, waits are mostly a few minutes
     public static string Clock(long seconds)

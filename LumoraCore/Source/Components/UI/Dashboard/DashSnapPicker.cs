@@ -68,14 +68,14 @@ public sealed class DashSnapPicker : UIComponent
         _rect = _sheet.AttachComponent<RectTransform>();
         _rect.AnchorMin.Value = new float2(0f, 1f);
         _rect.AnchorMax.Value = new float2(0f, 1f);
-        _sheet.AttachComponent<GraphicChunkRoot>();
+        _sheet.AttachComponent<DrawBatchRoot>();
         var panel = _sheet.AttachComponent<RoundedPanel>();
         panel.CornerRadius.Value = 12f;
         panel.Color.Value = DashTheme.GlassWindow;
         panel.OutlineColor.Value = DashTheme.OutlineStrong;
         panel.OutlineThickness.Value = DashTheme.OutlineWidth;
         panel.Material.Target = dash.BackingMaterial!;
-        var ground = _sheet.AttachComponent<InteractionElement>();
+        var ground = _sheet.AttachComponent<PointerElement>();
         Track(ground);
 
         for (int i = 0; i < Layouts.Length; i++)
@@ -95,10 +95,10 @@ public sealed class DashSnapPicker : UIComponent
                 var paint = SettingsUI.Panel(paneSlot, DashTheme.GlassCard, color.Transparent, 5f);
                 var button = paneSlot.AttachComponent<Button>();
                 LocaleTextRegistry.Bind(button.Tip, TipFor(tile));
-                var driver = button.AddColorDriver(paint.Color, DashTheme.GlassCard, InteractionColorMode.Direct);
-                driver.NormalColor.Value = DashTheme.GlassCard;
-                driver.HighlightColor.Value = DashTheme.Accent.WithAlpha(0.7f);
-                driver.PressedColor.Value = DashTheme.Accent;
+                var driver = button.AddStateTint(paint.Color, DashTheme.GlassCard, TintBlend.Replace);
+                driver.RestColor.Value = DashTheme.GlassCard;
+                driver.HoverColor.Value = DashTheme.Accent.WithAlpha(0.7f);
+                driver.PushedColor.Value = DashTheme.Accent;
                 driver.DisabledColor.Value = DashTheme.Field.WithAlpha(0.35f);
                 driver.Apply();
                 var pick = tile;
@@ -124,7 +124,7 @@ public sealed class DashSnapPicker : UIComponent
         _ => LocaleText.Empty,
     };
 
-    private void Track(InteractionElement element)
+    private void Track(PointerElement element)
     {
         element.HoverEntered += _ =>
         {

@@ -7,7 +7,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Reports every 2s: amber above 80%, red near full. Unknown card capacity shows usage only; standalone attachment stays blank until built by the row template.
+// reads every 2 s, amber over 80% and red near full
+// with an unknown card size it shows usage only, attached on its own it stays blank till the row template builds it
 [ComponentCategory("Hidden")]
 public sealed class VideoMemoryMeter : Component
 {
@@ -28,7 +29,7 @@ public sealed class VideoMemoryMeter : Component
 
     internal void Build(SettingsFonts fonts)
     {
-        Slot.AttachComponent<GraphicChunkRoot>();
+        Slot.AttachComponent<DrawBatchRoot>();
         _track = SettingsUI.Band(Slot, "Track", TrackHeight, 0f, ValueWidth + ValueGap);
         SettingsUI.Panel(_track, DashTheme.Field, color.Transparent, TrackHeight * 0.5f);
         var fill = SettingsUI.Child(_track, "Fill", float2.Zero, new float2(0f, 1f), float2.Zero, float2.Zero);

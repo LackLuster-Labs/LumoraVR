@@ -41,13 +41,13 @@ public sealed partial class InventoryScreen
     {
         _shareRoot = root.AddSlot("Share");
         BrowserParts.Fill(_shareRoot.AttachComponent<RectTransform>());
-        _shareRoot.AttachComponent<IgnoreLayout>();
+        _shareRoot.AttachComponent<SkipLayout>();
         _shareRoot.ActiveSelf.Value = false;
 
         // cards are separate chunks so the panel needs a higher render band or the grid draws through it -xlinka
         var backdrop = _shareRoot.AddSlot("Backdrop");
         BrowserParts.Fill(backdrop.AttachComponent<RectTransform>());
-        backdrop.AttachComponent<GraphicChunkRoot>().OverlayLevel = 1;
+        backdrop.AttachComponent<DrawBatchRoot>().OverlayLevel = 1;
         backdrop.AttachComponent<Button>().Clicked += (_, _) => CloseShare();
         backdrop.AttachComponent<Image>().Tint.Value = DashTheme.ModalScrim;
 
@@ -57,7 +57,7 @@ public sealed partial class InventoryScreen
         panelRect.AnchorMax.Value = new float2(0.5f, 0.5f);
         panelRect.OffsetMin.Value = new float2(-ShareWidth * 0.5f, -ShareHeight * 0.5f);
         panelRect.OffsetMax.Value = new float2(ShareWidth * 0.5f, ShareHeight * 0.5f);
-        panel.AttachComponent<GraphicChunkRoot>().OverlayLevel = 2;
+        panel.AttachComponent<DrawBatchRoot>().OverlayLevel = 2;
         BrowserParts.Panel(panel, DashTheme.Panel, DashTheme.RadiusCard, InventoryCard.ShareInk.WithAlpha(0.45f), 1.5f);
         panel.AttachComponent<Button>();
 
@@ -263,7 +263,7 @@ public sealed partial class InventoryScreen
     }
 
     // name left, dim note right aligned before the rows pills, pillRoom wide
-    private void RowText(Slot row, string text, in color ink, string? note = null, float pillRoom = 186f)
+    private void RowText(Slot row, string text, in color ink, string? note = null, float pillRoom = 186f, color? noteInk = null)
     {
         var slot = row.AddSlot("Name");
         var rect = slot.AttachComponent<RectTransform>();
@@ -272,7 +272,7 @@ public sealed partial class InventoryScreen
         rect.OffsetMax.Value = new float2(-pillRoom, 0f);
         _parts.Label(slot, BrowserParts.Truncate(text, 24), DashTheme.FontBody, ink, BrowserParts.Weight.Semibold);
         if (note != null)
-            _parts.Label(slot, note, DashTheme.FontSmall, DashTheme.TextMuted, BrowserParts.Weight.Regular, TextHorizontalAlignment.Right, 0f, 8f);
+            _parts.Label(slot, note, DashTheme.FontSmall, noteInk ?? DashTheme.TextMuted, BrowserParts.Weight.Regular, TextHorizontalAlignment.Right, 0f, 8f);
     }
 
     private PillButton RowPill(Slot row, string text, float right, float width, in color fill, in color hover, in color ink, Action pressed)
@@ -307,12 +307,27 @@ public sealed partial class InventoryScreen
         var tint = group ? GroupsFormat.Tint(groupInfo?.Color) : GroupsFormat.PersonTint(grant.Name);
         string letters = group ? ShortTag(groupInfo?.Tag ?? string.Empty, grant.Name) : PeopleFormat.Initials(grant.Name);
         Mark(row, letters, tint);
-        RowText(row, GrantName(grant), group ? GroupsFormat.Ink(groupInfo?.Color) : DashTheme.Text, group ? InventoryScreenLocale.GroupNote.Resolve() : null);
+        var (note, noteInk) = GrantNote(grant);
+        RowText(row, GrantName(grant), group ? GroupsFormat.Ink(groupInfo?.Color) : DashTheme.Text, note, noteInk: noteInk);
         bool writes = grant.Access == Inventory.AccessWrite;
         RowPill(row, InventoryScreenLocale.Remove.Resolve(), 0f, 78f, GroupPaint.DangerFill, GroupPaint.DangerHover, DashTheme.Negative, () => TakeBack(grant));
         RowPill(row, (writes ? InventoryScreenLocale.CanSave : InventoryScreenLocale.CanLook).Resolve(), 86f, 96f, writes ? ShareFill : DashTheme.Surface, DashTheme.SurfaceHover,
             writes ? InventoryCard.ShareInk : DashTheme.TextDim,
             () => SetGrantAccess(grant, writes ? Inventory.AccessRead : Inventory.AccessWrite));
+    }
+
+    // a person reads pending, accepted or not accepted, never whether they blocked. a group counts its yeses - xlinka
+    private static (string? Note, color Ink) GrantNote(InventoryShareGrant grant)
+    {
+        if (grant.Kind == Inventory.ShareGroup)
+            return (grant.Accepted is int took ? InventoryScreenLocale.GroupTook(took).Resolve() : InventoryScreenLocale.GroupNote.Resolve(), DashTheme.TextMuted);
+        return grant.Status switch
+        {
+            "accepted" => (InventoryScreenLocale.StatusAccepted.Resolve(), DashTheme.Positive),
+            "not-accepted" => (InventoryScreenLocale.StatusNotAccepted.Resolve(), DashTheme.TextMuted),
+            "pending" => (InventoryScreenLocale.StatusPending.Resolve(), InventoryCard.IncomingInk),
+            _ => (null, DashTheme.TextMuted),
+        };
     }
 
     private void AddInheritedRow(Slot body, InventoryInheritedGrant grant, float y)

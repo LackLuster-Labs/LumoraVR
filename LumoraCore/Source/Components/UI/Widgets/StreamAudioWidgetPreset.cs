@@ -16,13 +16,16 @@ public sealed class StreamAudioWidgetPreset : HomeWidgetPreset
     private Text? _title;
     private Text? _hint;
     private Button? _button;
-    private ColorDriver? _driver;
+    private StateTint? _driver;
     private bool _lastStreaming;
     private bool? _compact;
     private bool _stateKnown;
 
     public override string Tip => (FindLocalStream() != null
         ? "Widget.Voice.StopStreaming".AsLocale("Stop streaming") : "Widget.Voice.StreamAudio".AsLocale("Stream audio")).Resolve();
+
+    protected override color IconTint => ActionColour.Of(ActionColour.StreamAudio);
+    protected override bool IsSwitch => true;
 
     public StreamAudioWidgetPreset()
     {
@@ -42,11 +45,11 @@ public sealed class StreamAudioWidgetPreset : HomeWidgetPreset
             Poll();
             return;
         }
-        IconTileAt(root, "stream-audio", DashTheme.IconPink, Pad - 6f, IconTile);
+        IconTileAt(root, "stream-audio", IconTint, Pad - 6f, IconTile);
         _title = Label(root, "Title", "Widget.Voice.StreamAudio".AsLocale("Stream audio").Resolve(), DashTheme.FontBody, DashTheme.Text,
             TextHorizontalAlignment.Left, new float2(0f, 0f), new float2(0.62f, 1f), new float2(IconTitleLeft, 0f), float2.Zero, SemiboldFont);
         _title.AutoSizeHorizontal.Value = true;
-        _title.AutoSizeMin.Value = 11f;
+        _title.AutoSizeFloor.Value = 11f;
         _hint = Label(root, "Hint", string.Empty, DashTheme.FontSmall, DashTheme.TextMuted,
             TextHorizontalAlignment.Right, new float2(0.62f, 0f), new float2(1f, 1f), float2.Zero, new float2(-Pad, 0f));
         _button = AddCardButton(Toggle);
@@ -74,8 +77,10 @@ public sealed class StreamAudioWidgetPreset : HomeWidgetPreset
             return;
         }
 
-        color fill = streaming ? DashTheme.Accent : DashTheme.GlassCard;
-        SetCardRamp(_driver, fill, streaming ? DashTheme.AccentHover : DashTheme.GlassCardHover, streaming ? DashTheme.AccentPressed : DashTheme.GlassCardPressed);
+        var tint = IconTint;
+        color fill = streaming ? color.Lerp(DashTheme.Surface, tint, 0.62f) : DashTheme.GlassCard;
+        SetCardRamp(_driver, fill, streaming ? color.Lerp(DashTheme.Surface, tint, 0.72f) : DashTheme.GlassCardHover,
+            streaming ? color.Lerp(DashTheme.Surface, tint, 0.52f) : DashTheme.GlassCardPressed);
         if (_title != null && !_title.IsDestroyed)
         {
             ListingStyle.SetText(_title, (streaming ? "Widget.Voice.StopStreaming".AsLocale("Stop streaming") : "Widget.Voice.StreamAudio".AsLocale("Stream audio")).Resolve());
@@ -88,7 +93,7 @@ public sealed class StreamAudioWidgetPreset : HomeWidgetPreset
 
     private void ApplyCompact()
     {
-        float width = Slot.GetComponent<RectTransform>()?.LocalComputeRect.width ?? 0f;
+        float width = Slot.GetComponent<RectTransform>()?.ArrangedRect.width ?? 0f;
         if (width <= 1f || _title == null || _title.IsDestroyed)
             return;
         bool compact = width < 210f;
@@ -211,7 +216,7 @@ public sealed class StreamAudioWidgetPreset : HomeWidgetPreset
             world.RunSynchronously(() =>
             {
                 if (!world.IsDestroyed)
-                    AudioStreamSpawner.SpawnForLocalUser(world, EngineSettings.DefaultStreamBitrateKbps, captured[pick]);
+                    AudioStreamSlots.SpawnForLocalUser(world, EngineSettings.DefaultStreamBitrateKbps, captured[pick]);
             });
             _stateKnown = false;
         };

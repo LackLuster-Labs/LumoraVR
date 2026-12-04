@@ -31,7 +31,7 @@ public sealed partial class PeopleScreen
     private Slot? _voiceStrip;
     private RoundedPanel? _voiceDot;
     private Text? _voiceLabel;
-    private ColorDriver? _micFill;
+    private StateTint? _micFill;
 
     private VoiceRecorder? _voiceRecorder;
     private string _voiceFor = string.Empty;
@@ -63,14 +63,14 @@ public sealed partial class PeopleScreen
         LocaleTextRegistry.Bind(button.Tip, PeopleLocale.VoiceHold);
         button.Pressed += _ => StartVoice();
         button.Released += _ => ReleaseVoice();
-        _micFill = button.AddColorDriver(plate.Color, color.Transparent, InteractionColorMode.Direct);
+        _micFill = button.AddStateTint(plate.Color, color.Transparent, TintBlend.Replace);
         PaintMic(false);
         var glyph = SettingsUI.Child(cell, "Glyph", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), new float2(-9f, -9f), new float2(9f, 9f));
         var image = glyph.AttachComponent<Image>();
         if (_dashboard != null)
             image.Texture.Target = _dashboard.IconProvider("mic");
         image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         image.Tint.Value = DashTheme.Text;
 
         var rect = SettingsUI.Rect(field);
@@ -89,9 +89,9 @@ public sealed partial class PeopleScreen
         if (fill == null || fill.IsDestroyed)
             return;
         var rest = recording ? DashTheme.Negative : color.Transparent;
-        fill.NormalColor.Value = rest;
-        fill.HighlightColor.Value = recording ? DashTheme.NegativeHover : DashTheme.GlassCardHover;
-        fill.PressedColor.Value = recording ? DashTheme.Negative : DashTheme.GlassCardPressed;
+        fill.RestColor.Value = rest;
+        fill.HoverColor.Value = recording ? DashTheme.NegativeHover : DashTheme.GlassCardHover;
+        fill.PushedColor.Value = recording ? DashTheme.Negative : DashTheme.GlassCardPressed;
         fill.DisabledColor.Value = rest;
         fill.Apply();
     }
@@ -402,8 +402,8 @@ public sealed partial class PeopleScreen
         output.SpatialBlend.Value = 0f;
         output.Spatialize.Value = false;
         output.DopplerLevel.Value = 0f;
-        output.IgnoreAudioEffects.Value = true;
-        output.AudioTypeGroup.Value = AudioTypeGroup.Voice;
+        output.BypassEffects.Value = true;
+        output.MixGroup.Value = AudioMixGroup.Voice;
     }
 
     private void TickPlayback()

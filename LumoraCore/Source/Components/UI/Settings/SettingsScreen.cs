@@ -46,6 +46,7 @@ public sealed partial class SettingsScreen : DashboardScreen
     private ListingView? _sidebarView;
     private ListingView? _entryView;
     private RectTransform? _entryViewport;
+    private DashScrollbar? _entryScrollbar;
     private readonly SettingsRowFit _rowFit = new();
     private Text? _title;
     private ListingItem? _activeItem;
@@ -60,7 +61,10 @@ public sealed partial class SettingsScreen : DashboardScreen
     private int _favouritesVersion = -1;
     private ListingSlider? _heightRow;
     private ListingSlider? _tooltipDelayRow;
-    private LocaleText _controlsStatus = "Settings.Controls.Hint".AsLocale("Click a binding to rebind it. Escape cancels.");
+    private ListingChoice? _hotbarPositionChoice;
+    private ListingChoice? _hotbarAlignmentChoice;
+    private bool? _hotbarVertical;
+    private LocaleText _controlsStatus = "Settings.Controls.Hint".AsLocale("Click a binding to add, replace or remove buttons. Escape cancels input capture.");
     private bool _localeHooked;
 
     // BUILD
@@ -95,8 +99,8 @@ public sealed partial class SettingsScreen : DashboardScreen
         split.PaddingRight.Value = DashTheme.GapLarge;
         split.PaddingTop.Value = DashTheme.GapLarge;
         split.PaddingBottom.Value = DashTheme.GapLarge;
-        split.ForceExpandWidth.Value = false;
-        split.ForceExpandHeight.Value = true;
+        split.StretchWidth.Value = false;
+        split.StretchHeight.Value = true;
 
         BuildCategories();
         BuildEntries();
@@ -121,9 +125,18 @@ public sealed partial class SettingsScreen : DashboardScreen
             new float2(DashTheme.Inset, -SettingsMetrics.TitleHeight), new float2(-DashTheme.Inset, 0f));
         var entryViewport = SettingsUI.Fill(entryHost, "Viewport",
             SettingsMetrics.PanelInset, SettingsMetrics.PanelInset,
-            SettingsMetrics.PanelInset, SettingsMetrics.TitleHeight);
+            SettingsMetrics.PanelInset + DashScrollbar.Width + DashTheme.Gap, SettingsMetrics.TitleHeight);
         _entryViewport = SettingsUI.Rect(entryViewport);
         _entryView = ListingView.Attach(entryViewport, _style, BuildEntryTemplates(), _entries);
+        // toggles flipped the moment a drag-scroll began on them, they act on release now and never once the scroll
+        // took the drag - xlinka
+        if (_entryView.Scroll != null)
+            _entryView.Scroll.RowsActOnRelease.Value = true;
+
+        _entryScrollbar = DashScrollbar.OnRightEdge(entryHost,
+            SettingsMetrics.PanelInset, SettingsMetrics.TitleHeight, SettingsMetrics.PanelInset);
+        _entryScrollbar.Bind(_entryView.Scroll, _entryViewport,
+            _entryView.ContentSlot == null ? null : SettingsUI.Rect(_entryView.ContentSlot), MarkDirty);
 
         var first = _categories.ItemsAt(string.Empty);
         PickCategory(first.Count > 0 ? first[0] : null);
@@ -150,6 +163,7 @@ public sealed partial class SettingsScreen : DashboardScreen
         BuildDeviceChoices(input: false);
         BuildStreamDeviceChoices();
         BuildNetworkChoices();
+        RefreshHotbarChoices(force: true);
         CloudLocaleChanged();
         _sidebarView?.RefreshValues();
         _entryView?.RefreshValues();
@@ -170,6 +184,7 @@ public sealed partial class SettingsScreen : DashboardScreen
         mapper.Map<ListingAction>(new SettingsActionTemplate(_fonts) { Fit = _rowFit });
         mapper.Map<ListingTextField>(new SettingsTextFieldTemplate(_fonts) { Fit = _rowFit });
         mapper.Map<ListingLabel>(labels);
+        mapper.MapKind(KindCloudVariablePath, new SettingsLabelTemplate(_fonts) { Fit = _rowFit, CopyValue = true });
         mapper.Fallback(labels);
         mapper.MapKind(KindHeight, new SettingsSliderTemplate(_fonts)
         {
@@ -271,6 +286,9 @@ public sealed partial class SettingsScreen : DashboardScreen
         ApplyHeightStep();
         Slider(path, "armreach", "Settings.General.ArmReach".AsLocale("Arm Reach"), SettingsCatalog.ArmReach,
             () => EngineSettings.ArmReach, v => EngineSettings.ArmReach = v, v => $"{v:0.00}x");
+        Slider(path, "handspacing", "Settings.General.HandSpacing".AsLocale("Hand Spacing"), SettingsCatalog.HandSpacing,
+            () => EngineSettings.HandSpacing, v => EngineSettings.HandSpacing = v, v => $"{v:0}°").DetailText =
+            "Settings.General.HandSpacing.Hint".AsLocale("Holds your arms out from your body so they clear a wide or round avatar, for everyone who sees you. In VR your hands stay on your controllers and your elbows move out");
         // lifts a seated player to the eye height above. turning it on measures the headset, so it stays off on a screen
         Toggle(path, "seatedmode", "Settings.General.SeatedMode".AsLocale("Seated Mode"),
             () => EngineSettings.SeatedMode, v => Lumora.Core.Input.SeatedMode.SetEnabled(v),
@@ -339,12 +357,26 @@ public sealed partial class SettingsScreen : DashboardScreen
                 Read = () => EngineSettings.SteamLinkPort.ToString(),
                 Write = text => WritePort(text, SettingsCatalog.DefaultSteamLinkPort, port => EngineSettings.SteamLinkPort = port),
             });
+            Toggle(path, "vrcfacetracking", "Settings.General.VrcFaceTracking".AsLocale("VRCFaceTracking"),
+                () => EngineSettings.VrcFaceTracking, v => EngineSettings.VrcFaceTracking = v,
+                "Settings.General.VrcFaceTracking.Hint".AsLocale("Enable this before starting VRCFaceTracking. Restart VRCFaceTracking if no tracking appears"));
+            _entries.Add(path, new ListingTextField("vrcfacetrackingport", "Settings.General.VrcFaceTrackingPort".AsLocale("VRCFaceTracking Port"))
+            {
+                DetailText = "Settings.General.VrcFaceTrackingPort.Hint".AsLocale("Match the destination port in VRCFaceTracking"),
+                Placeholder = SettingsCatalog.DefaultVrcFaceTrackingPort.ToString(),
+                MaxLength = 5,
+                Read = () => EngineSettings.VrcFaceTrackingPort.ToString(),
+                Write = text => WritePort(text, SettingsCatalog.DefaultVrcFaceTrackingPort, port => EngineSettings.VrcFaceTrackingPort = port),
+            });
         }
         if (OperatingSystem.IsWindows() && !Engine.IsWine)
         {
             Toggle(path, "sranipaltracking", "Settings.General.SRanipalTracking".AsLocale("VIVE Eye and Lip"),
                 () => EngineSettings.SRanipalTracking, v => EngineSettings.SRanipalTracking = v,
-                "Settings.General.SRanipalTracking.Hint".AsLocale("Through the SRanipal runtime, which may ask for admin rights on start"));
+                FaceTrackingHolder.SRanipal != null
+                    ? "Settings.General.SRanipalTracking.HeldByLayer".AsLocale(
+                        "Eye and lip come through HTC's facial tracking OpenXR layer, which runs SRanipal inside every VR game")
+                    : "Settings.General.SRanipalTracking.Hint".AsLocale("Through the SRanipal runtime, which may ask for admin rights on start"));
         }
         _entries.Add(path, new ListingCustom("eyepreview", KindEyePreview, "Settings.General.EyePreview".AsLocale("Eye Preview"))
         {
@@ -473,6 +505,17 @@ public sealed partial class SettingsScreen : DashboardScreen
             () => EngineSettings.VoiceVolume, v => EngineSettings.VoiceVolume = v, v => $"{v * 100f:0}%");
         Slider(path, "uivolume", "Settings.Audio.UIVolume".AsLocale("Interface"), SettingsCatalog.UIVolume,
             () => EngineSettings.UIVolume, v => EngineSettings.UIVolume = v, v => $"{v * 100f:0}%");
+
+        Header(path, "Listening", "Settings.Audio.Section.Listening".AsLocale("Listening"));
+        Slider(path, "voicedirectionality", "Settings.Audio.VoiceDirectionality".AsLocale("Voice directionality"), SettingsCatalog.VoiceDirectionality,
+            () => EngineSettings.VoiceDirectionality, v => EngineSettings.VoiceDirectionality = v, v => $"{v:0.00}x")
+            .DetailText = "Settings.Audio.VoiceDirectionality.Hint".AsLocale("How clearly you hear where a voice is, left or right and in front or behind, on headphones and speakers. Changes only what you hear.");
+        Slider(path, "voicefalloff", "Settings.Audio.VoiceFalloff".AsLocale("Voice distance falloff"), SettingsCatalog.VoiceFalloff,
+            () => EngineSettings.VoiceFalloff, v => EngineSettings.VoiceFalloff = v, v => $"{v:0.00}x")
+            .DetailText = "Settings.Audio.VoiceFalloff.Hint".AsLocale("Higher values make distant voices quieter. Nearby voices keep their volume.");
+        Slider(path, "voicehearingrange", "Settings.Audio.VoiceHearingRange".AsLocale("Voice hearing range"), SettingsCatalog.VoiceHearingRange,
+            () => EngineSettings.VoiceHearingRange, v => EngineSettings.VoiceHearingRange = v, v => $"{v:0} m")
+            .DetailText = "Settings.Audio.VoiceHearingRange.Hint".AsLocale("Fade out distant voices beyond this range, relative to your size. Cannot extend whisper range; broadcasts are unchanged.");
 
         // device choices include the system default, picking hardware is one action
         if (HasDesktopWindow)
@@ -772,7 +815,7 @@ public sealed partial class SettingsScreen : DashboardScreen
     private void BuildGraphics()
     {
         const string path = "graphics";
-        // first on the page so what a setting below would change shows up here
+        BuildGraphicsPresets();
         _entries.Add(path, new ListingCustom("videomemory", KindVideoMemory, "Settings.Graphics.VideoMemory".AsLocale("Video Memory"))
         {
             DetailText = "Settings.Graphics.VideoMemory.Hint".AsLocale("What the worlds you have open keep on your graphics card right now"),
@@ -789,6 +832,33 @@ public sealed partial class SettingsScreen : DashboardScreen
             // vertical degrees, what the camera takes
             Slider(path, "fov", "Settings.Graphics.FieldOfView".AsLocale("Field of View"), SettingsCatalog.FieldOfView,
                 () => EngineSettings.FieldOfView, v => EngineSettings.FieldOfView = v, v => $"{v:0}°");
+            // the Zoom View key's lens as a magnification, scrolling while zoomed moves the zoom row - xlinka
+            if (HasDesktopWindow)
+            {
+                _entries.Add(path, new ListingChoice("viewzoomkey", "Settings.Graphics.ViewZoomKey".AsLocale("Zoom Key"))
+                {
+                    Options = new[]
+                    {
+                        "Settings.Graphics.ViewZoomKey.Hold".AsLocale("Hold").Resolve(),
+                        "Settings.Graphics.ViewZoomKey.Toggle".AsLocale("Toggle").Resolve(),
+                    },
+                    Read = () => EngineSettings.ViewZoomToggles ? 1 : 0,
+                    Write = index => EngineSettings.ViewZoomToggles = index == 1,
+                    DetailText = "Settings.Graphics.ViewZoomKey.Hint".AsLocale("Hold zooms while the key is down, Toggle until you press it again"),
+                });
+                Slider(path, "viewzoom", "Settings.Graphics.ViewZoom".AsLocale("Zoom"), SettingsCatalog.ViewZoom,
+                    () => EngineSettings.ViewZoom, v => EngineSettings.ViewZoom = v, v => $"{v:0.##}x").DetailText =
+                    "Settings.Graphics.ViewZoom.Hint".AsLocale("How far Zoom View brings things in each time you press it, under 1x it widens the view instead. Scrolling while zoomed lasts until the zoom ends");
+                Toggle(path, "viewzoomkeeps", "Settings.Graphics.ViewZoomKeeps".AsLocale("Keep Scrolled Zoom"),
+                    () => EngineSettings.ViewZoomKeeps, v => EngineSettings.ViewZoomKeeps = v,
+                    "Settings.Graphics.ViewZoomKeeps.Hint".AsLocale("On, where you scroll to becomes your Zoom and the next press starts there. Off, every press starts at Zoom"));
+                Slider(path, "viewzoommin", "Settings.Graphics.ViewZoomMin".AsLocale("Least Zoom"), SettingsCatalog.ViewZoom,
+                    () => EngineSettings.ViewZoomMin, v => EngineSettings.ViewZoomMin = v, v => $"{v:0.##}x").DetailText =
+                    "Settings.Graphics.ViewZoomMin.Hint".AsLocale("Scrolling out while zoomed stops here, under 1x goes wider than your normal view");
+                Slider(path, "viewzoommax", "Settings.Graphics.ViewZoomMax".AsLocale("Most Zoom"), SettingsCatalog.ViewZoom,
+                    () => EngineSettings.ViewZoomMax, v => EngineSettings.ViewZoomMax = v, v => $"{v:0.##}x").DetailText =
+                    "Settings.Graphics.ViewZoomMax.Hint".AsLocale("Scrolling in while zoomed stops here");
+            }
             Slider(path, "fps", "Settings.Graphics.FpsLimit".AsLocale("FPS Limit"), SettingsCatalog.MaxFps,
                 () => EngineSettings.MaxFps, v => EngineSettings.MaxFps = (int)v,
                 v => v <= 0f ? OffLabel.Resolve() : $"{(int)v}");
@@ -812,13 +882,15 @@ public sealed partial class SettingsScreen : DashboardScreen
             });
         }
 
-        if (DrawsOwnScreen)
+        if (DrawsOwnScreen || GraphicsPolicy.IsAndroid)
         {
             // 5% steps so the viewport isn't reallocated per pixel of drag. with dynamic resolution on this is the CEILING
-            Slider(path, "renderscale", "Settings.Graphics.RenderScale".AsLocale("Render Scale"), SettingsCatalog.RenderScale,
+            Slider(path, "renderscale", "Settings.Graphics.RenderScale".AsLocale("Render Scale"),
+                SettingsCatalog.RenderScale.Min, GraphicsPolicy.MaxRenderScale, SettingsCatalog.RenderScale.Step,
                 () => EngineSettings.RenderScale, v => EngineSettings.RenderScale = v, v => $"{v * 100f:0}%");
-            Toggle(path, "dynres", "Settings.Graphics.DynamicResolution".AsLocale("Dynamic Resolution"),
-                () => EngineSettings.DynamicResolution, v => EngineSettings.DynamicResolution = v);
+            if (DrawsOwnScreen)
+                Toggle(path, "dynres", "Settings.Graphics.DynamicResolution".AsLocale("Dynamic Resolution"),
+                    () => EngineSettings.DynamicResolution, v => EngineSettings.DynamicResolution = v);
         }
         if (HasDesktopWindow)
         {
@@ -849,7 +921,7 @@ public sealed partial class SettingsScreen : DashboardScreen
                 Write = index => EngineSettings.AmbientOcclusionQuality = index,
                 DetailText = "Settings.Graphics.EffectQuality.Hint".AsLocale("Fewer samples a pixel cost less on the graphics card and look a little noisier"),
             });
-            // costs about as much as AO, off by default
+            // costs a little more than AO, on by default
             Toggle(path, "ssil", "Settings.Graphics.IndirectLighting".AsLocale("Indirect Lighting"),
                 () => EngineSettings.ScreenSpaceIndirectLighting, v => EngineSettings.ScreenSpaceIndirectLighting = v);
             _entries.Add(path, new ListingChoice("ssilquality", "Settings.Graphics.IndirectLightingQuality".AsLocale("Indirect Lighting Quality"))
@@ -859,35 +931,60 @@ public sealed partial class SettingsScreen : DashboardScreen
                 Write = index => EngineSettings.IndirectLightingQuality = index,
                 DetailText = "Settings.Graphics.EffectQuality.Hint".AsLocale("Fewer samples a pixel cost less on the graphics card and look a little noisier"),
             });
+            // the eyes of a headset on this pc, the window keeps the four rows above
+            Slider(path, "aovr", "Settings.Graphics.AmbientOcclusionVR".AsLocale("Ambient Occlusion (VR)"), SettingsCatalog.AmbientOcclusion,
+                () => EngineSettings.AmbientOcclusionVR, v => EngineSettings.AmbientOcclusionVR = v,
+                v => v <= 0.001f ? OffLabel.Resolve() : $"{v * 100f:0}%");
+            _entries.Add(path, new ListingChoice("aoqualityvr", "Settings.Graphics.AmbientOcclusionQualityVR".AsLocale("Ambient Occlusion Quality (VR)"))
+            {
+                Options = EngineSettings.EffectQualityOptions,
+                Read = () => EngineSettings.AmbientOcclusionQualityVR,
+                Write = index => EngineSettings.AmbientOcclusionQualityVR = index,
+                DetailText = "Settings.Graphics.EffectQuality.Hint".AsLocale("Fewer samples a pixel cost less on the graphics card and look a little noisier"),
+            });
+            Toggle(path, "ssilvr", "Settings.Graphics.IndirectLightingVR".AsLocale("Indirect Lighting (VR)"),
+                () => EngineSettings.ScreenSpaceIndirectLightingVR, v => EngineSettings.ScreenSpaceIndirectLightingVR = v);
+            _entries.Add(path, new ListingChoice("ssilqualityvr", "Settings.Graphics.IndirectLightingQualityVR".AsLocale("Indirect Lighting Quality (VR)"))
+            {
+                Options = EngineSettings.EffectQualityOptions,
+                Read = () => EngineSettings.IndirectLightingQualityVR,
+                Write = index => EngineSettings.IndirectLightingQualityVR = index,
+                DetailText = "Settings.Graphics.EffectQuality.Hint".AsLocale("Fewer samples a pixel cost less on the graphics card and look a little noisier"),
+            });
             // a ray march per pixel and only glossy floors and water show it, off by default
             Toggle(path, "ssr", "Settings.Graphics.ScreenSpaceReflections".AsLocale("Screen Space Reflections"),
                 () => EngineSettings.ScreenSpaceReflections, v => EngineSettings.ScreenSpaceReflections = v);
         }
+        var aaOptions = Array.FindAll(EngineSettings.AntiAliasingOptions, value => value <= GraphicsPolicy.MaxAntiAliasing);
         if (DrawsOwnScreen)
         {
             _entries.Add(path, new ListingChoice("aa", "Settings.Graphics.AntiAliasing".AsLocale("Anti-Aliasing"))
             {
-                Options = Array.ConvertAll(EngineSettings.AntiAliasingOptions, EngineSettings.DescribeAntiAliasing),
-                Read = () => AntiAliasingIndex(EngineSettings.AntiAliasing),
+                Options = Array.ConvertAll(aaOptions, EngineSettings.DescribeAntiAliasing),
+                Read = () => Array.IndexOf(aaOptions, EngineSettings.AntiAliasing),
                 Write = index =>
                 {
-                    var options = EngineSettings.AntiAliasingOptions;
-                    if (index >= 0 && index < options.Length)
-                        EngineSettings.AntiAliasing = options[index];
+                    if (index >= 0 && index < aaOptions.Length)
+                        EngineSettings.AntiAliasing = aaOptions[index];
                 },
             });
+        }
+        if (HasDesktopWindow && DrawsOwnScreen || GraphicsPolicy.IsAndroid && Engine.IsStandaloneHeadset)
+        {
             // the eyes of a headset on this pc, the window keeps the row above
             _entries.Add(path, new ListingChoice("headsetaa", "Settings.Graphics.HeadsetAntiAliasing".AsLocale("Headset Anti-Aliasing"))
             {
-                Options = Array.ConvertAll(EngineSettings.AntiAliasingOptions, EngineSettings.DescribeAntiAliasing),
-                Read = () => AntiAliasingIndex(EngineSettings.HeadsetAntiAliasing),
+                Options = Array.ConvertAll(aaOptions, EngineSettings.DescribeAntiAliasing),
+                Read = () => Array.IndexOf(aaOptions, EngineSettings.HeadsetAntiAliasing),
                 Write = index =>
                 {
-                    var options = EngineSettings.AntiAliasingOptions;
-                    if (index >= 0 && index < options.Length)
-                        EngineSettings.HeadsetAntiAliasing = options[index];
+                    if (index >= 0 && index < aaOptions.Length)
+                        EngineSettings.HeadsetAntiAliasing = aaOptions[index];
                 },
             });
+        }
+        if (GraphicsPolicy.AllowsFoveation && DrawsOwnScreen)
+        {
             _entries.Add(path, new ListingChoice("foveation", "Settings.Graphics.FoveatedRendering".AsLocale("Foveated Rendering"))
             {
                 Options = EngineSettings.FoveatedRenderingOptions,
@@ -910,26 +1007,34 @@ public sealed partial class SettingsScreen : DashboardScreen
         }
         // index over the generated size buckets, not pixels, so a drag only lands on sizes with a variant
         // providers re-resolve live onto the new cap
-        Slider(path, "texturesize", "Settings.Graphics.MaxTextureSize".AsLocale("Max Texture Size"), 0f, EngineSettings.TextureSizeOptions.Length - 1, 1f,
-            () => TextureSizeIndex(EngineSettings.MaxTextureSize),
+        var textureOptions = Array.FindAll(EngineSettings.TextureSizeOptions,
+            value => GraphicsPolicy.LimitTextureSize(value) == value);
+        Slider(path, "texturesize", "Settings.Graphics.MaxTextureSize".AsLocale("Max Texture Size"), 0f, textureOptions.Length - 1, 1f,
+            () => Array.IndexOf(textureOptions, EngineSettings.MaxTextureSize),
             v =>
             {
-                int index = System.Math.Clamp((int)MathF.Round(v), 0, EngineSettings.TextureSizeOptions.Length - 1);
-                EngineSettings.MaxTextureSize = EngineSettings.TextureSizeOptions[index];
+                int index = System.Math.Clamp((int)MathF.Round(v), 0, textureOptions.Length - 1);
+                EngineSettings.MaxTextureSize = textureOptions[index];
             },
             v => EngineSettings.DescribeTextureSize(
-                EngineSettings.TextureSizeOptions[System.Math.Clamp((int)MathF.Round(v), 0, EngineSettings.TextureSizeOptions.Length - 1)]));
+                textureOptions[System.Math.Clamp((int)MathF.Round(v), 0, textureOptions.Length - 1)]));
         // off stops every probe rendering, removes the cost not just the look. an Always probe is six scene renders per bake
-        Toggle(path, "reflections", "Settings.Graphics.Reflections".AsLocale("Reflections"),
+        var reflections = Toggle(path, "reflections", "Settings.Graphics.Reflections".AsLocale("Reflections"),
             () => EngineSettings.ReflectionsEnabled, v => EngineSettings.ReflectionsEnabled = v);
+        reflections.Interactable = GraphicsPolicy.AllowsReflectionProbes;
+        if (!reflections.Interactable)
+            reflections.DetailText = "Settings.Graphics.AndroidReflectionsLocked".AsLocale("Reflection probes are disabled on Android to avoid rendering the scene six extra times per update.");
         // multiplier on every LOD switch distance, above 1 keeps detail further out
-        Slider(path, "lodbias", "Settings.Graphics.LodBias".AsLocale("LOD Bias"), SettingsCatalog.LodBias,
+        Slider(path, "lodbias", "Settings.Graphics.LodBias".AsLocale("LOD Bias"),
+            SettingsCatalog.LodBias.Min, GraphicsPolicy.MaxLodBias, SettingsCatalog.LodBias.Step,
             () => EngineSettings.LodBias, v => EngineSettings.LodBias = v, v => $"{v:0.00}x");
         // screen-space error an imported mesh may show before it drops a LOD. only removes triangles, never objects
-        Slider(path, "meshlod", "Settings.Graphics.MeshDetail".AsLocale("Mesh Detail"), SettingsCatalog.MeshLodThreshold,
+        Slider(path, "meshlod", "Settings.Graphics.MeshDetail".AsLocale("Mesh Detail"),
+            GraphicsPolicy.MinMeshLodThreshold, SettingsCatalog.MeshLodThreshold.Max, SettingsCatalog.MeshLodThreshold.Step,
             () => EngineSettings.MeshLodThreshold, v => EngineSettings.MeshLodThreshold = v,
             EngineSettings.DescribeMeshLodThreshold);
-        Slider(path, "shadowdistance", "Settings.Graphics.ShadowDistance".AsLocale("Shadow Distance"), SettingsCatalog.ShadowDistanceScale,
+        Slider(path, "shadowdistance", "Settings.Graphics.ShadowDistance".AsLocale("Shadow Distance"),
+            SettingsCatalog.ShadowDistanceScale.Min, GraphicsPolicy.MaxShadowDistanceScale, SettingsCatalog.ShadowDistanceScale.Step,
             () => EngineSettings.ShadowDistanceScale, v => EngineSettings.ShadowDistanceScale = v, v => $"{v:0.00}x");
         Toggle(path, "reducedistantavatars", "Settings.Graphics.ReduceDistantAvatars".AsLocale("Ease Off Distant Avatars"),
             () => EngineSettings.ReduceDistantAvatars, v => EngineSettings.ReduceDistantAvatars = v,
@@ -974,7 +1079,7 @@ public sealed partial class SettingsScreen : DashboardScreen
             Write = index => EngineSettings.OthersAvatarShaders = index,
             DetailText = "Settings.Graphics.OthersAvatarShaders.Hint".AsLocale("Simple draws other people's toon-shaded avatars with plain colours and textures, many times cheaper up close"),
         });
-        if (DrawsOwnScreen)
+        if (HasDesktopWindow && DrawsOwnScreen)
         {
             // max shadow-casting point/spot lights, nearest and brightest first, the rest light without shadows
             // a world with no more than this many looks as built
@@ -994,9 +1099,9 @@ public sealed partial class SettingsScreen : DashboardScreen
         if (HasDesktopWindow && DrawsOwnScreen)
         {
             // chosen by Godot at start-up, before any of this exists. standalone builds always draw on the main thread
-            Toggle(path, "renderthread", "Settings.Graphics.SeparateRenderThreadExperimental".AsLocale("Separate Render Thread (Experimental)"),
+            Toggle(path, "renderthread", "Settings.Graphics.SeparateRenderThread".AsLocale("Separate Render Thread"),
                 () => EngineSettings.SeparateRenderThread, v => EngineSettings.SeparateRenderThread = v,
-                "Settings.Graphics.SeparateRenderThreadExperimental.Hint".AsLocale("Experimental. Draws each frame on a thread of its own. Some features wait on it and fluids do not work with it yet. Leave it off unless you are testing it; takes effect after a restart"));
+                "Settings.Graphics.SeparateRenderThread.Hint".AsLocale("Draws each frame on a thread of its own, leaving the game more time per frame, on the desktop and in a headset. Fluids only draw without simulating while it is on. Turn it off if the picture misbehaves; takes effect after a restart"));
         }
     }
 
@@ -1012,11 +1117,25 @@ public sealed partial class SettingsScreen : DashboardScreen
             Slider(path, "mousesmooth", "Settings.Movement.MouseSmoothing".AsLocale("Mouse Smoothing"), SettingsCatalog.MouseSmoothing,
                 () => EngineSettings.MouseSmoothing, v => EngineSettings.MouseSmoothing = v,
                 v => v <= 0.001f ? "Off" : $"{v:0.00}");
+            // the key itself is on the controls page with the rest - xlinka
+            _entries.Add(path, new ListingChoice("freelookkey", "Settings.Movement.FreeLookKey".AsLocale("Free Look Key"))
+            {
+                Options = new[]
+                {
+                    "Settings.Movement.FreeLookKey.Hold".AsLocale("Hold").Resolve(),
+                    "Settings.Movement.FreeLookKey.Toggle".AsLocale("Toggle").Resolve(),
+                },
+                Read = () => EngineSettings.FreeLookToggles ? 1 : 0,
+                Write = index => EngineSettings.FreeLookToggles = index == 1,
+                DetailText = "Settings.Movement.FreeLookKey.Hint".AsLocale("The mouse turns only your head and view, your body keeps facing the same way. Hold while the key is down, Toggle until you press it again"),
+            });
         }
         // read by every VR laser on cast, off = raw controller ray
-        Slider(path, "lasersmooth", "Settings.Movement.LaserSmoothing".AsLocale("Laser Smoothing"), SettingsCatalog.LaserSmoothing,
+        Slider(path, "lasersmooth", "Settings.Movement.LaserSmoothing".AsLocale("Laser Steadiness"), SettingsCatalog.LaserSmoothing,
             () => EngineSettings.LaserSmoothing, v => EngineSettings.LaserSmoothing = v,
             v => v <= 0.001f ? "Off" : $"{v:0.00}");
+
+        BuildBodyTracking(path);
 
         // machine-local, every body this machine works out reads it. steadier tracked parts for a little lag
         Header(path, "Trackers", "Settings.Movement.Section.TrackerSmoothing".AsLocale("Tracker Smoothing"));
@@ -1043,6 +1162,12 @@ public sealed partial class SettingsScreen : DashboardScreen
             "Settings.Movement.LeftStick.Hint".AsLocale("Walk with either stick or both. Walk and Turn turns when the stick goes sideways"));
         StickRow(path, "rightstick", "Settings.Movement.RightStick".AsLocale("Right Stick"), Input.Chirality.Right,
             "Settings.Movement.RightStick.Hint".AsLocale("Turn Only flies up and down in noclip with forward and back"));
+        Toggle(path, "freehandtank", "Settings.Movement.FreeHandTankControls".AsLocale("Tank controls with one free hand"),
+            () => EngineSettings.FreeHandTankControls, v => EngineSettings.FreeHandTankControls = v,
+            "Settings.Movement.FreeHandTankControls.Hint".AsLocale("In VR, use the free stick to walk forward/back and turn while the other hand holds an object with its laser or uses a tool with Secondary. Center the free stick to start."));
+        Toggle(path, "busyhandsstill", "Settings.Movement.StillWithBothHandsBusy".AsLocale("No stick movement with both hands busy"),
+            () => EngineSettings.StillWithBothHandsBusy, v => EngineSettings.StillWithBothHandsBusy = v,
+            "Settings.Movement.StillWithBothHandsBusy.Hint".AsLocale("In VR, neither stick walks, turns or flies while both hands hold an object with their laser or use a tool with Secondary."));
         Slider(path, "noclip", "Settings.Movement.NoclipSpeed".AsLocale("Noclip Speed"), SettingsCatalog.NoclipSpeed,
             () => EngineSettings.NoclipSpeed, v => EngineSettings.NoclipSpeed = v, v => $"{v:0.#} m/s");
 
@@ -1096,6 +1221,31 @@ public sealed partial class SettingsScreen : DashboardScreen
         Toggle(path, "imperialunits", "Settings.Interface.ImperialUnits".AsLocale("Imperial Units"),
             () => EngineSettings.ImperialUnits, v => EngineSettings.ImperialUnits = v,
             "Settings.Interface.ImperialUnits.Hint".AsLocale("Feet and inches instead of metres"));
+        Slider(path, "scrollspeed", "Settings.Interface.ScrollSpeed".AsLocale("Scroll Speed"), SettingsCatalog.ScrollSpeed,
+            () => EngineSettings.ScrollSpeed, v => EngineSettings.ScrollSpeed = v, v => $"{v:0.00}x").DetailText =
+            "Settings.Interface.ScrollSpeed.Hint".AsLocale("How far lists and panels move for each wheel notch, stick push or touchpad swipe");
+
+        Header(path, "Hotbar", "Settings.Interface.Section.Hotbar".AsLocale("Hotbar"));
+        _hotbarPositionChoice = _entries.Add(path, new ListingChoice("hotbarposition", "Settings.Interface.HotbarPosition".AsLocale("Position"))
+        {
+            Options = Array.Empty<string>(),
+            Read = () => (int)EngineSettings.HotbarPosition,
+            Write = index =>
+            {
+                EngineSettings.HotbarPosition = (EngineSettings.HotbarEdge)index;
+                RefreshHotbarChoices();
+                _entryView?.RefreshValues();
+            },
+        });
+        _hotbarAlignmentChoice = _entries.Add(path, new ListingChoice("hotbaralignment", "Settings.Interface.HotbarAlignment".AsLocale("Alignment"))
+        {
+            Options = Array.Empty<string>(),
+            Read = () => (int)EngineSettings.HotbarAlign,
+            Write = index => EngineSettings.HotbarAlign = (EngineSettings.HotbarAlignment)index,
+        });
+        RefreshHotbarChoices(force: true);
+        Slider(path, "hotbarspacing", "Settings.Interface.HotbarSpacing".AsLocale("Icon Spacing"), SettingsCatalog.HotbarSpacing,
+            () => EngineSettings.HotbarSpacing, v => EngineSettings.HotbarSpacing = v, v => $"{v:0} px");
 
         Header(path, "Editing", "Settings.Interface.Section.Editing".AsLocale("Editing"));
         _entries.Add(path, new ListingChoice("gizmocontrols", "Settings.Interface.GizmoControls".AsLocale("Gizmo controls"))
@@ -1111,6 +1261,24 @@ public sealed partial class SettingsScreen : DashboardScreen
             DetailText = "Settings.Interface.GizmoControls.Hint".AsLocale(
                 "Choose modes in the menu, use floating cubes, or grab move, rotate and scale handles together"),
         });
+
+        Header(path, "ContextMenu", "Settings.Interface.Section.ContextMenu".AsLocale("Context Menu"));
+        // the screen size on anything that draws its own screen, the headset size on anything a headset can plug into
+        if (!Engine.IsStandaloneHeadset)
+        {
+            Slider(path, "contextmenusize", "Settings.Interface.ContextMenuSize".AsLocale("Size"), SettingsCatalog.ContextMenuSize,
+                () => EngineSettings.ContextMenuSize, v => EngineSettings.ContextMenuSize = v, v => $"{v * 100f:0}%").DetailText =
+                "Settings.Interface.ContextMenuSize.Hint".AsLocale("How big the menu shows on screen, the same at any field of view or zoom");
+        }
+        if (!Engine.IsHandheld)
+        {
+            Slider(path, "contextmenusizevr", "Settings.Interface.ContextMenuSizeVR".AsLocale("Size (VR)"), SettingsCatalog.ContextMenuSize,
+                () => EngineSettings.ContextMenuSizeVR, v => EngineSettings.ContextMenuSizeVR = v, v => $"{v * 100f:0}%").DetailText =
+                "Settings.Interface.ContextMenuSizeVR.Hint".AsLocale("How big the menu opens at your hand in a headset");
+        }
+        Slider(path, "contextmenuitems", "Settings.Interface.ContextMenuItems".AsLocale("Items per Page"), SettingsCatalog.ContextMenuItems,
+            () => EngineSettings.ContextMenuItems, v => EngineSettings.ContextMenuItems = (int)MathF.Round(v), v => $"{(int)MathF.Round(v)}").DetailText =
+            "Settings.Interface.ContextMenuItems.Hint".AsLocale("Most items on one ring before the menu splits them into pages");
 
         Header(path, "Photos", "Settings.Interface.Section.Photos".AsLocale("Photos"));
         Toggle(path, "handframe", "Settings.Photos.HandFrame".AsLocale("Hand Viewfinder"),
@@ -1156,6 +1324,19 @@ public sealed partial class SettingsScreen : DashboardScreen
             () => EngineSettings.TooltipDelay, v => EngineSettings.TooltipDelay = v, v => $"{v:0.0} s");
 
         Header(path, "People", "Settings.Interface.Section.People".AsLocale("People"));
+        _entries.Add(path, new ListingChoice("nameplates", "Settings.Interface.Nameplates".AsLocale("Nameplates"))
+        {
+            Options = new[]
+            {
+                "Settings.Interface.Nameplates.ShowAll".AsLocale("Show All").Resolve(),
+                "Settings.Interface.Nameplates.HideAll".AsLocale("Hide All").Resolve(),
+                "Settings.Interface.Nameplates.HideFriends".AsLocale("Hide Friends").Resolve(),
+                "Settings.Interface.Nameplates.HideNonFriends".AsLocale("Hide Non-Friends").Resolve(),
+            },
+            Read = () => (int)EngineSettings.Nameplates,
+            Write = index => EngineSettings.Nameplates = (EngineSettings.NameplateVisibilityMode)index,
+            DetailText = "Settings.Interface.Nameplates.Hint".AsLocale("Changes only your view. Chat bubbles use their own setting."),
+        });
         Toggle(path, "avatararrival", "Settings.Interface.AvatarArrival".AsLocale("Avatar Arrival"),
             () => EngineSettings.AvatarArrival, v => EngineSettings.AvatarArrival = v,
             "Settings.Interface.AvatarArrival.Hint".AsLocale("Show a glowing stand-in with progress while someone's avatar loads"));
@@ -1201,8 +1382,52 @@ public sealed partial class SettingsScreen : DashboardScreen
         Toggle(path, "noticefriendsonline", "Settings.Interface.NoticeFriendsOnline".AsLocale("Friends Coming Online"),
             () => EngineSettings.NoticeFriendsOnline, v => EngineSettings.NoticeFriendsOnline = v,
             "Settings.Interface.NoticeFriendsOnline.Hint".AsLocale("A notice when a friend comes online"));
+        // the mute key notice is a corner one, so a standalone headset never shows it
+        if (!Engine.IsStandaloneHeadset)
+            Toggle(path, "noticemute", "Settings.Interface.NoticeMute".AsLocale("Mute Key"),
+                () => EngineSettings.NoticeMute, v => EngineSettings.NoticeMute = v,
+                "Settings.Interface.NoticeMute.Hint".AsLocale("A short notice in the corner when the mute key turns your microphone off or on"));
+        Toggle(path, "noticesoundmessages", "Settings.Interface.NoticeSoundMessages".AsLocale("Message Sound"),
+            () => EngineSettings.NoticeSoundMessages, v => EngineSettings.NoticeSoundMessages = v,
+            "Settings.Interface.NoticeSoundMessages.Hint".AsLocale("A soft chime with each message notice, at the UI volume"));
+        Toggle(path, "noticesoundinvites", "Settings.Interface.NoticeSoundInvites".AsLocale("Invite Sound"),
+            () => EngineSettings.NoticeSoundInvites, v => EngineSettings.NoticeSoundInvites = v,
+            "Settings.Interface.NoticeSoundInvites.Hint".AsLocale("A chime when someone invites you, at the UI volume"));
+        Toggle(path, "noticesoundjoins", "Settings.Interface.NoticeSoundJoins".AsLocale("Join and Leave Sound"),
+            () => EngineSettings.NoticeSoundJoins, v => EngineSettings.NoticeSoundJoins = v,
+            "Settings.Interface.NoticeSoundJoins.Hint".AsLocale("A soft rising chime when people join and a falling one when they leave"));
+        Toggle(path, "noticesoundonline", "Settings.Interface.NoticeSoundOnline".AsLocale("Friend Online Sound"),
+            () => EngineSettings.NoticeSoundOnline, v => EngineSettings.NoticeSoundOnline = v,
+            "Settings.Interface.NoticeSoundOnline.Hint".AsLocale("A chime when a friend comes online, at the UI volume"));
+        Toggle(path, "noticesoundmute", "Settings.Interface.NoticeSoundMute".AsLocale("Mute Sound"),
+            () => EngineSettings.NoticeSoundMute, v => EngineSettings.NoticeSoundMute = v,
+            "Settings.Interface.NoticeSoundMute.Hint".AsLocale("A low falling tone when the mute key mutes you and a rising one when it unmutes, at the UI volume"));
+        // a headset shows notices in front of you, only a screen has corners
+        if (!Engine.IsStandaloneHeadset)
+        {
+            _entries.Add(path, new ListingChoice("noticecorner", "Settings.Interface.NoticeCorner".AsLocale("Corner"))
+            {
+                Options = new[]
+                {
+                    "Settings.Interface.NoticeCorner.BottomRight".AsLocale("Bottom right").Resolve(),
+                    "Settings.Interface.NoticeCorner.BottomLeft".AsLocale("Bottom left").Resolve(),
+                    "Settings.Interface.NoticeCorner.TopRight".AsLocale("Top right").Resolve(),
+                    "Settings.Interface.NoticeCorner.TopLeft".AsLocale("Top left").Resolve(),
+                },
+                Read = () => SettingsCatalog.NoticeCorner.IndexOf(EngineSettings.NoticeCorner),
+                Write = index => EngineSettings.NoticeCorner = SettingsCatalog.NoticeCorner.At(index),
+                DetailText = "Settings.Interface.NoticeCorner.Hint".AsLocale("Where notices stack on the screen. A headset shows them in front of you"),
+            });
+        }
 
         Header(path, "Dashboard", "Settings.Interface.Section.Dashboard".AsLocale("Dashboard"));
+        // the dash on a screen, a headset sizes its panel by stretching it
+        if (DrawsOwnScreen)
+        {
+            Slider(path, "uisize", "Settings.Interface.UiSize".AsLocale("UI Size"), SettingsCatalog.UiSize,
+                () => EngineSettings.UiSize, v => EngineSettings.UiSize = v, v => $"{v * 100f:0}%").DetailText =
+                "Settings.Interface.UiSize.Hint".AsLocale("How big the dashboard's text and buttons show on screen. 100% is the size this screen starts at, a narrow screen stops growing where the dashboard would no longer fit");
+        }
         // freeform leaves the panel where you put it, not pinned to the view. VR only, desktop is window-projected
         Toggle(path, "freeform", "Settings.Interface.Freeform".AsLocale("Freeform"),
             () => UserspaceDashboard.LocalInstance?.Freeform.Value ?? false,
@@ -1250,6 +1475,13 @@ public sealed partial class SettingsScreen : DashboardScreen
         Slider(path, "haptics", "Settings.Controls.Haptics".AsLocale("Haptics"), SettingsCatalog.HapticsStrength,
             () => EngineSettings.HapticsStrength, v => EngineSettings.HapticsStrength = v,
             v => v <= 0.001f ? "Off" : $"{v * 100f:0}%");
+        // read by the controller latch, a phone has no grip -xlinka
+        if (!Engine.IsHandheld)
+        {
+            Slider(path, "grippressure", "Settings.Controls.GripPressure".AsLocale("Grip Pressure"), SettingsCatalog.GripPressure,
+                () => EngineSettings.GripPressure, v => EngineSettings.GripPressure = v, v => $"{v * 100f:0}%").DetailText =
+                "Settings.Controls.GripPressure.Hint".AsLocale("How hard you squeeze before the grip grabs. Force sensing grips read the squeeze, others how far the grip is pulled");
+        }
         _entries.Add(path, new ListingLabel("pad", "Settings.Controls.Gamepad".AsLocale("Gamepad"), DescribePad));
         // pad look stick on a screen only, a headset turns with its own stick and Turn
         if (DrawsOwnScreen)
@@ -1367,26 +1599,21 @@ public sealed partial class SettingsScreen : DashboardScreen
         return 0;
     }
 
-    private static int TextureSizeIndex(int size)
+    private void RefreshHotbarChoices(bool force = false)
     {
-        var options = EngineSettings.TextureSizeOptions;
-        for (int i = 0; i < options.Length; i++)
-        {
-            if (options[i] == size)
-                return i;
-        }
-        return 0;
-    }
-
-    private static int AntiAliasingIndex(int mode)
-    {
-        var options = EngineSettings.AntiAliasingOptions;
-        for (int i = 0; i < options.Length; i++)
-        {
-            if (options[i] == mode)
-                return i;
-        }
-        return 0;
+        if (_hotbarPositionChoice == null || _hotbarAlignmentChoice == null)
+            return;
+        bool vertical = EngineSettings.HotbarPosition is EngineSettings.HotbarEdge.Left or EngineSettings.HotbarEdge.Right;
+        if (!force && _hotbarVertical == vertical)
+            return;
+        _hotbarVertical = vertical;
+        string left = "Settings.Interface.Hotbar.Left".AsLocale("Left").Resolve();
+        string right = "Settings.Interface.Hotbar.Right".AsLocale("Right").Resolve();
+        string top = "Settings.Interface.Hotbar.Top".AsLocale("Top").Resolve();
+        string bottom = "Settings.Interface.Hotbar.Bottom".AsLocale("Bottom").Resolve();
+        string center = "Settings.Interface.Hotbar.Center".AsLocale("Center").Resolve();
+        _hotbarPositionChoice.Options = new[] { left, right, top, bottom };
+        _hotbarAlignmentChoice.Options = vertical ? new[] { top, center, bottom } : new[] { left, center, right };
     }
 
     // LIVE STATE
@@ -1401,6 +1628,9 @@ public sealed partial class SettingsScreen : DashboardScreen
         BuildWebAccessRows();
         if (_activeCategory.StartsWith(CloudPath, StringComparison.Ordinal))
             LoadCloudVariables(force: false);
+        RefreshHotbarChoices();
+        RefreshGraphicsPreset();
+        RefreshBodyTracking(force: true);
         _entryView?.RefreshValues();
         MarkDirty();
     }
@@ -1417,8 +1647,9 @@ public sealed partial class SettingsScreen : DashboardScreen
         if (!Slot.ActiveSelf.Value)
             return;
 
-        if (_entryViewport != null && _rowFit.Update(_entryViewport.LocalComputeRect.width))
+        if (_entryViewport != null && _rowFit.Update(_entryViewport.ArrangedRect.width))
             _entryView?.Refresh();
+        _entryScrollbar?.Refresh();
         PumpRebindCapture();
 
         _refreshAccum += delta;
@@ -1429,6 +1660,9 @@ public sealed partial class SettingsScreen : DashboardScreen
         ApplyTurnModeGating();
         ApplyTooltipGating();
         ApplyHeightStep();
+        RefreshHotbarChoices();
+        RefreshGraphicsPreset();
+        RefreshBodyTracking();
         if (WebAccess.Shared.Version != _webAccessVersion)
             BuildWebAccessRows();
         if (Favourites.Version != _favouritesVersion)
@@ -1507,7 +1741,7 @@ public sealed partial class SettingsScreen : DashboardScreen
         }
     }
 
-    internal void BeginRebind(InputAction action, InputDeviceKind[] devices)
+    internal void BeginRebind(InputAction action, InputDeviceKind[] devices, bool addBinding = false)
     {
         var input = Engine.Current?.InputInterface;
         var map = input?.Actions;
@@ -1517,23 +1751,23 @@ public sealed partial class SettingsScreen : DashboardScreen
         if (!input!.IsVRActive && devices.Length == 1
             && devices[0] is InputDeviceKind.VRController or InputDeviceKind.Gamepad)
         {
-            OpenControllerBindingPicker(action, devices[0]);
+            OpenControllerBindingPicker(action, devices[0], addBinding);
             return;
         }
-        ListenForBinding(action, devices);
+        ListenForBinding(action, devices, addBinding);
     }
 
-    private void ListenForBinding(InputAction action, InputDeviceKind[] devices)
+    private void ListenForBinding(InputAction action, InputDeviceKind[] devices, bool addBinding)
     {
         var map = Engine.Current?.InputInterface?.Actions;
         if (map == null)
             return;
-        map.BeginCapture(action, devices);
+        map.BeginCapture(action, addBinding, devices);
         _controlsStatus = CapturePromptText(action.Label, map.CapturePrompt);
         _entryView?.RefreshValues();
     }
 
-    private void OpenControllerBindingPicker(InputAction action, InputDeviceKind device)
+    private void OpenControllerBindingPicker(InputAction action, InputDeviceKind device, bool addBinding)
     {
         var map = Engine.Current?.InputInterface?.Actions;
         var host = ModalHost.For(Slot);
@@ -1563,7 +1797,7 @@ public sealed partial class SettingsScreen : DashboardScreen
             {
                 if (index < 0 || index >= controls.Count || IsDestroyed)
                     return;
-                if (map.BindControllerControl(action, controls[index]))
+                if (map.BindControllerControl(action, controls[index], addBinding))
                     PumpRebindCapture();
             },
         };
@@ -1581,7 +1815,7 @@ public sealed partial class SettingsScreen : DashboardScreen
             request.Completed = result =>
             {
                 if (result.Index == 1 && !IsDestroyed)
-                    ListenForBinding(action, new[] { device });
+                    ListenForBinding(action, new[] { device }, addBinding);
             };
         }
         host.Open(request);

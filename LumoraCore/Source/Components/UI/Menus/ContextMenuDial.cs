@@ -20,23 +20,32 @@ public static class ContextMenuDial
 
     public static float Clamp01(float value) => float.IsNaN(value) ? 0f : System.Math.Clamp(value, 0f, 1f);
 
-    public static float AngleOf(float value) => Wrap(Start + Sweep * Clamp01(value));
+    public static float AngleOf(float value) => AngleOf(value, Start, Sweep);
+
+    public static float AngleOf(float value, float start, float sweep, bool clockwise = true)
+        => start + (clockwise ? sweep : -sweep) * Clamp01(value);
 
     // in the gap, the nearer end
-    public static float ValueAt(float angle)
+    public static float ValueAt(float angle) => ValueAt(angle, Start, Sweep);
+
+    public static float ValueAt(float angle, float start, float sweep, bool clockwise = true)
     {
-        float along = Wrap(angle - Start);
-        if (along <= Sweep)
-            return along / Sweep;
-        return along - Sweep < (360f - Sweep) * 0.5f ? 1f : 0f;
+        sweep = float.IsFinite(sweep) ? System.Math.Clamp(sweep, 1f, 360f) : Sweep;
+        float along = Wrap((angle - start) * (clockwise ? 1f : -1f));
+        if (along <= sweep)
+            return along / sweep;
+        return along - sweep < (360f - sweep) * 0.5f ? 1f : 0f;
     }
 
-    public static float Snap(float value)
+    public static float Snap(float value) => Snap(value, SnapReach);
+
+    public static float Snap(float value, float reach)
     {
         value = Clamp01(value);
-        if (value <= SnapReach)
+        reach = float.IsFinite(reach) ? System.Math.Clamp(reach, 0f, 0.25f) : SnapReach;
+        if (value <= reach)
             return 0f;
-        if (value >= 1f - SnapReach)
+        if (value >= 1f - reach)
             return 1f;
         return value;
     }
@@ -71,11 +80,16 @@ public static class ContextMenuDial
         }
 
         // value to write for this angle, null = leave it
-        public float? Point(float angle)
+        public float? Point(float angle) => Point(angle, Start, Sweep);
+
+        public float? Point(float angle, float start, float sweep, bool clockwise = true,
+            float snapReach = SnapReach, bool stopAtEnds = true)
         {
             if (!_armed)
                 return null;
-            float raw = ValueAt(angle);
+            if (!stopAtEnds)
+                _stop = null;
+            float raw = ValueAt(angle, start, sweep, clockwise);
             float wanted;
             if (_last is not float last)
             {
@@ -94,7 +108,7 @@ public static class ContextMenuDial
                     wanted = end;
                 }
             }
-            else if (MathF.Abs(raw - last) > Jump)
+            else if (stopAtEnds && MathF.Abs(raw - last) > Jump)
             {
                 _stop = last >= 0.5f ? 1f : 0f;
                 wanted = _stop.Value;
@@ -110,7 +124,7 @@ public static class ContextMenuDial
                     return null;
                 _owns = true;
             }
-            return Snap(wanted);
+            return Snap(wanted, snapReach);
         }
 
         // another input wrote, this one stays out until it moves a step itself

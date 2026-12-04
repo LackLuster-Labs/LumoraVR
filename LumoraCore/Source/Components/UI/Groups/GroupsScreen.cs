@@ -153,7 +153,7 @@ public sealed partial class GroupsScreen : WidgetScreen
             _headerDirty = true;
         }
 
-        var rect = RectTransform?.LocalComputeRect ?? Slot.GetComponent<RectTransform>()?.LocalComputeRect;
+        var rect = RectTransform?.ArrangedRect ?? Slot.GetComponent<RectTransform>()?.ArrangedRect;
         if (rect.HasValue && rect.Value.width > 1f
             && (MathF.Abs(rect.Value.width - _laidWidth) > 0.5f || MathF.Abs(rect.Value.height - _laidHeight) > 0.5f))
         {
@@ -273,6 +273,7 @@ public sealed partial class GroupsScreen : WidgetScreen
         var templates = new ListingTemplateMapper { DefaultHeight = SettingsMetrics.RowHeight };
         var note = new PeopleNoteTemplate(_fonts);
         templates.Map<ListingHeader>(new SettingsSectionTemplate(_fonts));
+        templates.Map<ListingToggle>(new SettingsToggleTemplate(_fonts));
         templates.MapKind(PeopleScreen.KindNote, note);
         templates.MapKind(PeopleScreen.KindProse, new PeopleProseTemplate(_fonts));
         templates.MapKind(PeopleScreen.KindFact, new PeopleFactTemplate(_fonts));
@@ -348,10 +349,10 @@ public sealed partial class GroupsScreen : WidgetScreen
         var plate = SettingsUI.Panel(cell, rest, color.Transparent, DashTheme.RadiusControl);
         var button = cell.AttachComponent<Button>();
         button.Clicked += (_, _) => onClick();
-        var fill = button.AddColorDriver(plate.Color, rest, InteractionColorMode.Direct);
-        fill.NormalColor.Value = rest;
-        fill.HighlightColor.Value = DashTheme.GlassCardHover;
-        fill.PressedColor.Value = DashTheme.GlassCardPressed;
+        var fill = button.AddStateTint(plate.Color, rest, TintBlend.Replace);
+        fill.RestColor.Value = rest;
+        fill.HoverColor.Value = DashTheme.GlassCardHover;
+        fill.PushedColor.Value = DashTheme.GlassCardPressed;
         fill.DisabledColor.Value = rest;
         fill.Apply();
         var glyph = SettingsUI.Child(cell, "Glyph", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), new float2(-9f, -9f), new float2(9f, 9f));
@@ -359,7 +360,7 @@ public sealed partial class GroupsScreen : WidgetScreen
         if (_dashboard != null)
             image.Texture.Target = _dashboard.IconProvider(icon);
         image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         image.Tint.Value = DashTheme.Text;
     }
 
@@ -480,6 +481,8 @@ public sealed partial class GroupsScreen : WidgetScreen
                 : members + "  ·  " + GroupsFormat.Visibility(group.Visibility),
             IsShown = IsShown,
         };
+        if (group.Mature)
+            row.Line = GroupsLocale.Mature.Resolve() + "  ·  " + row.Line;
         if (represented)
         {
             row.Chip = GroupsLocale.Represented.Resolve();
@@ -516,7 +519,7 @@ public sealed partial class GroupsScreen : WidgetScreen
     {
         if (_listPane == null || _groupPane == null || _divider == null)
             return;
-        float width = _laidWidth > 1f ? _laidWidth : (RectTransform?.LocalComputeRect.width ?? 0f);
+        float width = _laidWidth > 1f ? _laidWidth : (RectTransform?.ArrangedRect.width ?? 0f);
         _wide = width <= 1f || width >= GroupMetrics.SplitMinWidth;
         float pad = GroupMetrics.Pad;
         var listRect = SettingsUI.Rect(_listPane);
@@ -567,7 +570,7 @@ public sealed partial class GroupsScreen : WidgetScreen
         if (_dashboard != null)
             image.Texture.Target = _dashboard.IconProvider("groups");
         image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         image.Tint.Value = DashTheme.Accent;
 
         var title = SettingsUI.Label(column, "Title", _fonts.Strong, DashTheme.FontTitle, DashTheme.Text, TextHorizontalAlignment.Center,
@@ -582,10 +585,10 @@ public sealed partial class GroupsScreen : WidgetScreen
         var plate = SettingsUI.Panel(signIn, DashTheme.Accent, color.Transparent, DashTheme.RadiusControl);
         var button = signIn.AttachComponent<Button>();
         button.Clicked += (_, _) => SignInFromBar();
-        var fill = button.AddColorDriver(plate.Color, DashTheme.Accent, InteractionColorMode.Direct);
-        fill.NormalColor.Value = DashTheme.Accent;
-        fill.HighlightColor.Value = DashTheme.AccentHover;
-        fill.PressedColor.Value = DashTheme.AccentPressed;
+        var fill = button.AddStateTint(plate.Color, DashTheme.Accent, TintBlend.Replace);
+        fill.RestColor.Value = DashTheme.Accent;
+        fill.HoverColor.Value = DashTheme.AccentHover;
+        fill.PushedColor.Value = DashTheme.AccentPressed;
         fill.DisabledColor.Value = DashTheme.Accent;
         fill.Apply();
         var label = SettingsUI.FillLabel(signIn, "Text", _fonts.Medium, DashTheme.FontBody, OnFill(DashTheme.Accent), TextHorizontalAlignment.Center, true);

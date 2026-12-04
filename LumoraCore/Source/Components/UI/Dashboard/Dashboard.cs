@@ -15,7 +15,7 @@ namespace Lumora.Core.Components.UI;
 
 [ComponentCategory("Hidden")]
 [UserspaceOnly]
-public class Dashboard : UIComponent, IUIGrabReceiver
+public class Dashboard : UIComponent, IUIDropTarget
 {
     public const float Outer = 14f;
     public const float IslandTop = 14f;
@@ -124,6 +124,7 @@ public class Dashboard : UIComponent, IUIGrabReceiver
     {
         base.OnCommonUpdate();
         ApplyRootSize();
+        ApplyDeskRect();
     }
 
     public override void OnDestroy()
@@ -323,16 +324,7 @@ public class Dashboard : UIComponent, IUIGrabReceiver
 
     // GEOMETRY, top-down canvas units, x right and y down from the canvas top-left
 
-    public Rect DeskRect
-    {
-        get
-        {
-            var size = Size.Value;
-            float left = Outer + DashDock.Width + DockGap;
-            float top = IslandTop + IslandHeight + DeskTopGap;
-            return new Rect(left, top, MathF.Max(1f, size.x - left - Outer), MathF.Max(1f, size.y - top - Outer));
-        }
-    }
+    public Rect DeskRect => DashDockLayout.DeskRect(Size.Value, EngineSettings.HotbarPosition);
 
     // windows fill and snap over the whole desk, widgets stay behind
     public Rect WindowZone => DeskRect;
@@ -384,7 +376,7 @@ public class Dashboard : UIComponent, IUIGrabReceiver
     }
 
     // press in a window raises it, press on the desk gives the desk the keyboard
-    private void OnPressBegan(IUIInteractable? target, UIInteractionContext context)
+    private void OnPressBegan(IUIPointerTarget? target, UIInteractionContext context)
     {
         // a dash press takes the keyboard back from popped-out apps
         DashWindowPanel.ClearKeyFocus();
@@ -496,7 +488,7 @@ public class Dashboard : UIComponent, IUIGrabReceiver
             var slot = SettingsUI.Child(_guide!, "Dash", float2.Zero, float2.Zero, float2.Zero, float2.Zero);
             var image = slot.AttachComponent<Image>();
             image.Tint.Value = DashTheme.Accent.WithAlpha(0.8f);
-            image.InteractionTarget.Value = false;
+            image.HitTarget.Value = false;
             _guideDashes.Add(slot);
         }
         var dash = _guideDashes[index];
@@ -505,17 +497,15 @@ public class Dashboard : UIComponent, IUIGrabReceiver
         return dash;
     }
 
-    // dock plate name beside the dock at the plate's height, null hides
-    internal void ShowTip(string? text, float centerY, float maxWidth = 260f)
+    internal void ShowDockTip(string? text, Rect plate, float maxWidth = 260f)
     {
         if (_tip == null || _tip.IsDestroyed || _tipText == null)
             return;
         if (text != null)
         {
-            float left = Outer + DashDock.Width + 8f;
-            float available = MathF.Max(80f, Size.Value.x - left - Outer);
-            float width = MathF.Min(available, MathF.Max(80f, MathF.Min(maxWidth, 24f + text.Length * 8f)));
-            SettingsUI.SetOffsets(SettingsUI.Rect(_tip), new float2(left, -(centerY + 16f)), new float2(left + width, -(centerY - 16f)));
+            var bounds = DashDockLayout.TipRect(Size.Value, EngineSettings.HotbarPosition, _dock?.Bounds ?? plate,
+                plate, MathF.Min(maxWidth, 24f + text.Length * 8f));
+            SettingsUI.SetOffsets(SettingsUI.Rect(_tip), new float2(bounds.x, -bounds.yMax), new float2(bounds.xMax, -bounds.y));
             Helio.UI.Listing.ListingStyle.SetText(_tipText, text);
         }
         if (_tip.ActiveSelf.Value != (text != null))
@@ -586,18 +576,13 @@ public class Dashboard : UIComponent, IUIGrabReceiver
 
         var backingSlot = Slot.AddSlot("Backing");
         _backing = backingSlot.AttachComponent<UIUnlitMaterial>();
-        _backing.ZWrite.Value = ZWrite.On;
+        _backing.DepthWrite.Value = ZWrite.On;
 
         // desk = home widgets, behind every window
         _deskSlot = Slot.AddSlot("Desk");
         _deskSlot.OrderOffset.Value = DeskOrder;
-        var deskRect = _deskSlot.AttachComponent<RectTransform>();
-        float deskLeft = Outer + DashDock.Width + DockGap;
-        float deskTop = IslandTop + IslandHeight + DeskTopGap;
-        deskRect.AnchorMin.Value = float2.Zero;
-        deskRect.AnchorMax.Value = float2.One;
-        deskRect.OffsetMin.Value = new float2(deskLeft, Outer);
-        deskRect.OffsetMax.Value = new float2(-Outer, -deskTop);
+        _deskSlot.AttachComponent<RectTransform>();
+        ApplyDeskRect();
         // flat but still a layer, so an overlay-level desk widget stays on the desk and doesn't get the canvas-root modal lift
         _deskSlot.AttachComponent<StackLayer>();
 
@@ -637,7 +622,7 @@ public class Dashboard : UIComponent, IUIGrabReceiver
         rect.AnchorMin.Value = new float2(0f, 1f);
         rect.AnchorMax.Value = new float2(0f, 1f);
         // overlay, a tint must land after the window content to tint it
-        _guide.AttachComponent<GraphicChunkRoot>().OverlayLevel = 1;
+        _guide.AttachComponent<DrawBatchRoot>().OverlayLevel = 1;
         var panel = _guide.AttachComponent<RoundedPanel>();
         panel.CornerRadius.Value = DashWindow.Corner;
         panel.Color.Value = DashTheme.Accent.WithAlpha(0.10f);
@@ -652,7 +637,7 @@ public class Dashboard : UIComponent, IUIGrabReceiver
         rect.AnchorMin.Value = new float2(0f, 1f);
         rect.AnchorMax.Value = new float2(0f, 1f);
         // above top bar popovers too, they draw at modal level
-        _tip.AttachComponent<GraphicChunkRoot>().OverlayLevel = 3;
+        _tip.AttachComponent<DrawBatchRoot>().OverlayLevel = 3;
         // hangs over the window beside the dock, so it covers like a window
         var panel = _tip.AttachComponent<RoundedPanel>();
         panel.CornerRadius.Value = 8f;
@@ -662,7 +647,7 @@ public class Dashboard : UIComponent, IUIGrabReceiver
         panel.Material.Target = _backing!;
         _tipText = SettingsUI.FillLabel(_tip, "Text", FontSemibold.Target ?? Font.Target, DashTheme.FontSmall, DashTheme.Text,
             TextHorizontalAlignment.Center, true);
-        _tipText.InteractionTarget.Value = false;
+        _tipText.HitTarget.Value = false;
         _tip.ActiveSelf.Value = false;
     }
 
@@ -671,6 +656,17 @@ public class Dashboard : UIComponent, IUIGrabReceiver
         if (_rootRect == null) return;
         SettingsUI.SetAnchors(_rootRect, new float2(0.5f, 0.5f), new float2(0.5f, 0.5f));
         SettingsUI.SetOffsets(_rootRect, Size.Value * -0.5f, Size.Value * 0.5f);
+    }
+
+    private void ApplyDeskRect()
+    {
+        if (_deskSlot == null || _deskSlot.IsDestroyed)
+            return;
+        var rect = SettingsUI.Rect(_deskSlot);
+        var desk = DeskRect;
+        var size = Size.Value;
+        SettingsUI.SetAnchors(rect, float2.Zero, float2.One);
+        SettingsUI.SetOffsets(rect, new float2(desk.x, size.y - desk.yMax), new float2(desk.xMax - size.x, -desk.y));
     }
 
     private static void Fill(RectTransform rect)

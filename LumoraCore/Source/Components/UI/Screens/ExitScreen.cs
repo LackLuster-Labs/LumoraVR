@@ -27,9 +27,6 @@ public sealed class ExitScreen : DashboardScreen
     private static readonly color DiscardFill = DashTheme.Negative;
     private static readonly color TextPrimary = DashTheme.Text;
     private static readonly color TextDim = DashTheme.TextDim;
-    private static readonly color ExitRed = DashTheme.Negative;
-
-    public override color NavLabelColor => ExitRed;
 
     // Exit and Save only shows while the home has unsaved changes
     // checked once a second while the screen is up, the check hashes the whole home
@@ -124,8 +121,8 @@ public sealed class ExitScreen : DashboardScreen
         col.PaddingRight.Value = 28f;
         col.PaddingTop.Value = 28f;
         col.PaddingBottom.Value = 28f;
-        col.ForceExpandWidth.Value = true;
-        col.ForceExpandHeight.Value = false;
+        col.StretchWidth.Value = true;
+        col.StretchHeight.Value = false;
 
         _titleText = AddLabel(card, "Title", "Exit.Title".AsLocale("Exit Lumora"), DashTheme.FontDisplay, TextPrimary, 46f);
         _titleText.Font.Target = _dashboard?.FontBold.Target ?? _dashboard?.Font.Target!;
@@ -136,8 +133,8 @@ public sealed class ExitScreen : DashboardScreen
         SetFixedHeight(_buttonsSlot, 60f);
         var row = _buttonsSlot.AttachComponent<HorizontalLayout>();
         row.Spacing.Value = 14f;
-        row.ForceExpandWidth.Value = true;
-        row.ForceExpandHeight.Value = true;
+        row.StretchWidth.Value = true;
+        row.StretchHeight.Value = true;
 
         _saveButton = AddButton(_buttonsSlot, "Save", "Exit.Save".AsLocale("Exit and Save"), SaveFill, OnExitAndSave);
         AddButton(_buttonsSlot, "Discard", "Exit.Discard".AsLocale("Exit and Discard"), DiscardFill, OnExitAndDiscard);
@@ -164,7 +161,7 @@ public sealed class ExitScreen : DashboardScreen
         var host = RectTransform;
         if (rect == null || rect.IsDestroyed || host == null)
             return;
-        float half = System.MathF.Max(150f, System.MathF.Min(300f, host.LocalComputeRect.width * 0.5f - 16f));
+        float half = System.MathF.Max(150f, System.MathF.Min(300f, host.ArrangedRect.width * 0.5f - 16f));
         SettingsUI.SetOffsets(rect, new float2(-half, paired ? PairedCardBottom : -CardHalfHeight),
             new float2(half, paired ? PairedCardTop : CardHalfHeight));
         if (paired && _supportersRect is { IsDestroyed: false } panelRect)
@@ -197,8 +194,8 @@ public sealed class ExitScreen : DashboardScreen
         col.PaddingRight.Value = 20f;
         col.PaddingTop.Value = 20f;
         col.PaddingBottom.Value = 20f;
-        col.ForceExpandWidth.Value = true;
-        col.ForceExpandHeight.Value = false;
+        col.StretchWidth.Value = true;
+        col.StretchHeight.Value = false;
 
         AddLabel(panel, "Heading", SupportersHeading, DashTheme.FontSmall, DashTheme.TextMuted, 18f);
 
@@ -207,8 +204,8 @@ public sealed class ExitScreen : DashboardScreen
         SetFixedHeight(spot, 48f);
         var row = spot.AttachComponent<HorizontalLayout>();
         row.Spacing.Value = 12f;
-        row.ForceExpandWidth.Value = false;
-        row.ForceExpandHeight.Value = false;
+        row.StretchWidth.Value = false;
+        row.StretchHeight.Value = false;
         row.MainAlignment.Value = MainAxisAlignment.Center;
 
         var face = spot.AddSlot("Face");
@@ -227,8 +224,8 @@ public sealed class ExitScreen : DashboardScreen
         info.AttachComponent<RectTransform>();
         var lines = info.AttachComponent<VerticalLayout>();
         lines.Spacing.Value = 2f;
-        lines.ForceExpandWidth.Value = true;
-        lines.ForceExpandHeight.Value = false;
+        lines.StretchWidth.Value = true;
+        lines.StretchHeight.Value = false;
         _spotName = AddLabel(info, "Name", LocaleText.Empty, DashTheme.FontBody, TextPrimary, 22f);
         _spotName.Font.Target = _dashboard?.FontSemibold.Target ?? _dashboard?.Font.Target!;
         _spotTier = AddLabel(info, "Tier", LocaleText.Empty, DashTheme.FontSmall, TextDim, 18f);
@@ -321,8 +318,8 @@ public sealed class ExitScreen : DashboardScreen
             _fontGeneration = generation;
             RenderCloud();
         }
-        else if (_cloudText?.RectTransform is { } cloudRect && cloudRect.LocalComputeRect.width > 1f
-            && MathF.Abs(cloudRect.LocalComputeRect.width - _cloudWidth) > 1f)
+        else if (_cloudText?.RectTransform is { } cloudRect && cloudRect.ArrangedRect.width > 1f
+            && MathF.Abs(cloudRect.ArrangedRect.width - _cloudWidth) > 1f)
         {
             RenderCloud();
         }
@@ -491,9 +488,9 @@ public sealed class ExitScreen : DashboardScreen
 
     private float CloudWidth()
     {
-        if (_cloudText?.RectTransform is { } rect && rect.LocalComputeRect.width > 1f)
-            return rect.LocalComputeRect.width;
-        float screen = RectTransform?.LocalComputeRect.width ?? 0f;
+        if (_cloudText?.RectTransform is { } rect && rect.ArrangedRect.width > 1f)
+            return rect.ArrangedRect.width;
+        float screen = RectTransform?.ArrangedRect.width ?? 0f;
         float half = screen > 1f ? MathF.Max(150f, MathF.Min(300f, screen * 0.5f - 16f)) : 300f;
         return half * 2f - 40f;
     }

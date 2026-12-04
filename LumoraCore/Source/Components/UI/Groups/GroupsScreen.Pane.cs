@@ -76,7 +76,7 @@ public sealed partial class GroupsScreen
     private void BuildGroupHeader(Slot pane)
     {
         var header = SettingsUI.Fill(pane, "GroupHeader");
-        header.AttachComponent<GraphicChunkRoot>();
+        header.AttachComponent<DrawBatchRoot>();
         _groupHeader = header;
 
         var bannerHost = SettingsUI.Child(header, "Banner", new float2(0f, 1f), new float2(1f, 1f),
@@ -86,14 +86,14 @@ public sealed partial class GroupsScreen
         var markHost = SettingsUI.Child(header, "Mark", new float2(0f, 1f), new float2(0f, 1f),
             new float2(GroupMetrics.MarkLeft, -(GroupMetrics.MarkTop + GroupMetrics.MarkSize)),
             new float2(GroupMetrics.MarkLeft + GroupMetrics.MarkSize, -GroupMetrics.MarkTop));
-        markHost.AttachComponent<GraphicChunkRoot>();
+        markHost.AttachComponent<DrawBatchRoot>();
         _markRing = SettingsUI.Panel(markHost, DashTheme.Accent, color.Transparent, DashTheme.RadiusCard + GroupMetrics.MarkRing);
         var inner = SettingsUI.Child(markHost, "Inner", float2.Zero, float2.One,
             new float2(GroupMetrics.MarkRing, GroupMetrics.MarkRing), new float2(-GroupMetrics.MarkRing, -GroupMetrics.MarkRing));
         _mark = GroupMark.Build(inner, _fonts.Strong, DashTheme.RadiusCard, DashTheme.FontDisplay);
 
         _backPlate = SettingsUI.Child(header, "Back", new float2(0f, 1f), new float2(0f, 1f), new float2(8f, -42f), new float2(42f, -8f));
-        _backPlate.AttachComponent<GraphicChunkRoot>();
+        _backPlate.AttachComponent<DrawBatchRoot>();
         IconButton(_backPlate, "back", DashTheme.GlassChrome, BackToList);
 
         _name = SettingsUI.Label(header, "Name", _fonts.Strong, DashTheme.FontTitle, DashTheme.Text, TextHorizontalAlignment.Left,
@@ -105,7 +105,7 @@ public sealed partial class GroupsScreen
             new float2(1f, 1f), new float2(1f, 1f), new float2(-150f, -98f), new float2(-14f, -80f));
 
         _actions = SettingsUI.Child(header, "Actions", new float2(0f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
-        _actions.AttachComponent<GraphicChunkRoot>();
+        _actions.AttachComponent<DrawBatchRoot>();
 
         _switch = SettingsUI.Child(header, "Switch", new float2(1f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
         SettingsUI.Panel(_switch, DashTheme.Field.WithAlpha(0.6f), DashTheme.Outline, DashTheme.RadiusControl + 1f);
@@ -128,7 +128,7 @@ public sealed partial class GroupsScreen
     {
         var header = SettingsUI.Child(pane, "TitleHeader", new float2(0f, 1f), new float2(1f, 1f),
             new float2(0f, -GroupMetrics.TitleHeight), float2.Zero);
-        header.AttachComponent<GraphicChunkRoot>();
+        header.AttachComponent<DrawBatchRoot>();
         _titleHeader = header;
         _titleBack = SettingsUI.Child(header, "Back", new float2(0f, 0.5f), new float2(0f, 0.5f), new float2(0f, -17f), new float2(34f, 17f));
         IconButton(_titleBack, "back", color.Transparent, BackFromTitle);
@@ -154,7 +154,7 @@ public sealed partial class GroupsScreen
         if (_dashboard != null)
             image.Texture.Target = _dashboard.IconProvider("groups");
         image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         image.Tint.Value = DashTheme.Accent;
         var title = SettingsUI.Label(column, "Title", _fonts.Medium, DashTheme.FontHeading, DashTheme.Text, TextHorizontalAlignment.Center,
             new float2(0f, 1f), new float2(1f, 1f), new float2(0f, -96f), new float2(0f, -68f), shrinkToFit: true);
@@ -189,7 +189,7 @@ public sealed partial class GroupsScreen
         }
         var invite = InviteFor(_groupId);
         if (invite != null)
-            return new GroupInfo { Id = invite.GroupId, Name = invite.Name, Tag = invite.Tag, IconHash = invite.IconHash, Color = invite.Color, Visibility = string.Empty };
+            return new GroupInfo { Id = invite.GroupId, Name = invite.Name, Tag = invite.Tag, IconHash = invite.IconHash, Color = invite.Color, Mature = invite.Mature, Visibility = string.Empty };
         return null;
     }
 
@@ -398,6 +398,8 @@ public sealed partial class GroupsScreen
                 x += _tags[tag++].Place(shown.Tag, tint, x, top, height) + 6f;
             if (shown.Visibility.Length > 0 && !IsLibrary(shown))
                 x += _tags[tag++].Place(GroupsFormat.Visibility(shown.Visibility), DashTheme.TextDim, x, top, height) + 6f;
+            if (shown.Mature)
+                x += _tags[tag++].Place(GroupsLocale.Mature.Resolve(), DashTheme.Accent, x, top, height) + 6f;
             if (!string.IsNullOrEmpty(shown.MyRole))
                 x += _tags[tag++].Place(shown.MyRole!, GroupsFormat.RoleTint(shown.MyRole), x, top, height) + 6f;
             else if (InviteFor(shown.Id) != null)
@@ -410,7 +412,7 @@ public sealed partial class GroupsScreen
         CollectTabs(loaded);
         RebuildActions(loaded);
 
-        float paneWidth = SettingsUI.Rect(_groupPane!).LocalComputeRect.width;
+        float paneWidth = SettingsUI.Rect(_groupPane!).ArrangedRect.width;
         bool showSwitch = _tabsShown.Count > 1;
         float switchWidth = _tabsShown.Count * GroupMetrics.Segment + 4f;
         // switch goes at the end of the action row when it fits, else on its own row
@@ -481,21 +483,23 @@ public sealed partial class GroupsScreen
         bool member = IsMember(loaded);
         bool represented = loaded != null && Client?.RepresentedGroup?.Id == loaded.Id;
         bool invited = loaded != null && !member && InviteFor(loaded.Id) != null;
+        bool joining = loaded != null && string.Equals(_joining, loaded.Id, StringComparison.Ordinal);
+        bool pending = loaded != null && RequestPending(loaded);
         string signature = string.Join("|", loaded?.Id ?? string.Empty, loaded?.MyRole ?? string.Empty, loaded?.Visibility ?? string.Empty,
-            represented, invited, LocaleManager.CurrentLocale);
+            represented, invited, _friendInviteBusy, joining, pending, LocaleManager.CurrentLocale);
         if (string.Equals(signature, _actionsSignature, StringComparison.Ordinal))
             return;
         _actionsSignature = signature;
         strip.DestroyChildren();
 
         float x = 0f;
-        void Pill(string slotName, LocaleText label, bool lit, bool danger, Action onClick)
+        void Pill(string slotName, LocaleText label, bool lit, bool danger, Action onClick, bool enabled = true)
         {
             string text = label.Resolve();
             float width = MathF.Max(84f, 26f + text.Length * 7.4f);
             var host = SettingsUI.Child(strip, slotName, float2.Zero, new float2(0f, 1f), new float2(x, 0f), new float2(x + width, 0f));
             var chip = SettingsChip.Build(host, _fonts.Medium, DashTheme.FontSmall, DashTheme.RadiusControl);
-            GroupBand.PaintAction(chip, text, true, danger, lit);
+            GroupBand.PaintAction(chip, text, enabled, danger, lit);
             chip.Button.Clicked += (_, _) => onClick();
             x += width + GroupMetrics.PillGap;
         }
@@ -514,6 +518,15 @@ public sealed partial class GroupsScreen
                 {
                     Pill("Join", GroupsLocale.VisibilityInvite, false, false, () => Dispatch(GroupAction.Join, id, string.Empty));
                 }
+                else if (joining)
+                {
+                    Pill("Join", GroupsLocale.InviteSending, true, false, () => { }, false);
+                }
+                else if (pending)
+                {
+                    // asked already, a second press would only send the same request again
+                    Pill("Join", GroupsLocale.RequestPending, false, false, () => { }, false);
+                }
                 else
                 {
                     Pill("Join", loaded.Visibility == "Public" ? GroupsLocale.Join : GroupsLocale.RequestToJoin, true, false,
@@ -522,6 +535,9 @@ public sealed partial class GroupsScreen
             }
             else
             {
+                if (CanInvite(loaded))
+                    Pill("InviteFriend", _friendInviteBusy ? GroupsLocale.InviteSending : GroupsLocale.InviteFriend,
+                        true, false, OpenFriendInvites, !_friendInviteBusy);
                 Pill("Represent", represented ? GroupsLocale.Represented : GroupsLocale.Represent, represented, false,
                     () => Dispatch(represented ? GroupAction.Unrepresent : GroupAction.Represent, id, string.Empty));
                 if (loaded.MyRole != "Owner" && !IsLibrary(loaded))
@@ -565,10 +581,10 @@ public sealed partial class GroupsScreen
 
     private float BodyWidth()
     {
-        float width = _body?.Slot.GetComponent<RectTransform>()?.LocalComputeRect.width ?? 0f;
+        float width = _body?.Slot.GetComponent<RectTransform>()?.ArrangedRect.width ?? 0f;
         if (width > 40f)
             return width;
-        float pane = _groupPane != null ? SettingsUI.Rect(_groupPane).LocalComputeRect.width : 0f;
+        float pane = _groupPane != null ? SettingsUI.Rect(_groupPane).ArrangedRect.width : 0f;
         return pane > 40f ? pane - DashScrollbar.Width - ScrollbarGap : 480f;
     }
 
@@ -598,6 +614,9 @@ public sealed partial class GroupsScreen
                 AddNote("loading", GroupsLocale.Loading);
             return;
         }
+
+        if (RequestPending(group))
+            AddNote("request.pending", GroupsLocale.RequestPendingNote, wrap: true);
 
         switch (_tab)
         {
@@ -933,7 +952,10 @@ public sealed partial class GroupsScreen
         // the library stays hidden, and nobody asks, is invited, is banned or deletes it, so its settings stop at the save
         bool library = IsLibrary(group);
         if (!library)
+        {
             _bodyItems.AddRoot(VisibilityChoice("edit.visibility", () => _editVisibility, v => _editVisibility = v));
+            AddMatureChoice("edit.mature", () => _editMature, v => _editMature = v);
+        }
         _bodyItems.AddRoot(WorldAccessChoice());
         _bodyItems.AddRoot(new GroupActionsItem("edit.save").Add(GroupsLocale.Save.Resolve(), GroupAction.Save, danger: false, lit: true));
         if (library)
@@ -963,6 +985,8 @@ public sealed partial class GroupsScreen
         }
 
         _bodyItems.AddRoot(new ListingHeader("h.invites", Counted(GroupsLocale.SectionInvites, _invites.Count)));
+        _bodyItems.AddRoot(new GroupActionsItem("invite.friend")
+            .Add(GroupsLocale.InviteFriend.Resolve(), GroupAction.InviteFriend, lit: true, width: 160f));
         _bodyItems.AddRoot(new GroupFormItem("invite.id")
         {
             PillLabel = GroupsLocale.Invite.Resolve(),
@@ -1046,6 +1070,17 @@ public sealed partial class GroupsScreen
         };
     }
 
+    private void AddMatureChoice(string key, Func<bool> read, Action<bool> write)
+    {
+        _bodyItems.AddRoot(new ListingToggle(key, GroupsLocale.Mature)
+        {
+            Interactable = AccountEmail.AgeFlag,
+            Read = read,
+            Write = write,
+        });
+        AddNote(key + ".hint", AccountEmail.AgeFlag ? GroupsLocale.MatureHint : GroupsLocale.MatureUnavailable, wrap: true);
+    }
+
     // NEW GROUP
 
     private void BuildCreateItems()
@@ -1055,6 +1090,7 @@ public sealed partial class GroupsScreen
         _bodyItems.AddRoot(new GroupFormItem("create.name") { Submit = () => Dispatch(GroupAction.Create, string.Empty, string.Empty) }
             .Add(GroupsLocale.CreateName, GroupsLocale.CreateNameHint, 64, () => _createName, t => _createName = t));
         _bodyItems.AddRoot(VisibilityChoice("create.visibility", () => _createVisibility, v => _createVisibility = v));
+        AddMatureChoice("create.mature", () => _createMature, v => _createMature = v);
         _bodyItems.AddRoot(new GroupActionsItem("create.actions")
             .Add(GroupsLocale.Create.Resolve(), GroupAction.Create, danger: false, lit: true)
             .Add(GroupsLocale.Cancel.Resolve(), GroupAction.CancelCreate));

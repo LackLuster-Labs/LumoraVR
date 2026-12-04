@@ -52,7 +52,7 @@ public readonly struct ModalResult
     public bool Confirmed => Index >= 0;
 }
 
-// Modals are local peer UI; these objects never enter the synced data model.
+// modals are local UI, these never go into the synced data model
 public sealed class ModalChoice
 {
     public LocaleText Label;
@@ -108,6 +108,9 @@ public sealed class ModalRequest
     public int DefaultIndex = -1;
 
     public bool DismissOnScrim = true;
+
+    // only an option closes it, a screen switch leaves it up. for a question someone else is waiting on - xlinka
+    public bool StaysUntilChosen;
 
     public Slot? Invoker;
 

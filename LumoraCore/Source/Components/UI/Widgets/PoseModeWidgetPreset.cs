@@ -15,7 +15,7 @@ public sealed class PoseModeWidgetPreset : ToggleWidgetPreset
 
     protected override string Title => "Widget.PoseMode.Title".AsLocale("Pose mode").Resolve();
     protected override string? Icon => "pose";
-    protected override color IconTint => DashTheme.IconTeal;
+    protected override color IconTint => ActionColour.Of(ActionColour.Pose);
     protected override bool StateLine => true;
 
     protected override int StateRevision
@@ -41,6 +41,7 @@ public sealed class PoseModeWidgetPreset : ToggleWidgetPreset
             PoseRefusal.NoAvatar => "Widget.PoseMode.NoAvatar".AsLocale("Wear an avatar first"),
             PoseRefusal.NotHumanoid => "Widget.PoseMode.NotHumanoid".AsLocale("This body can't be posed yet"),
             PoseRefusal.Seated => "Widget.PoseMode.Seated".AsLocale("Stand up first"),
+            PoseRefusal.Calibrating => "Widget.PoseMode.Calibrating".AsLocale("Finish calibration first"),
             _ => "Widget.PoseMode.TurnOn".AsLocale("Lie down, sit or kneel anywhere"),
         }).Resolve();
     }

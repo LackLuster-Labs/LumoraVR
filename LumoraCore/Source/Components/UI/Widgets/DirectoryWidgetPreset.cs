@@ -91,7 +91,7 @@ public sealed class DirectoryWidgetPreset : HomeWidgetPreset
             var glyph = glyphSlot.AttachComponent<Image>();
             glyph.Texture.Target = picture;
             glyph.PreserveAspect.Value = true;
-            glyph.InteractionTarget.Value = false;
+            glyph.HitTarget.Value = false;
             glyph.Tint.Value = PlatformColor(i);
             var count = Label(slot, "Count", "0", DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Left,
                 float2.Zero, new float2(1f, 1f), new float2(Glyph + 5f, 0f), float2.Zero, SemiboldFont);

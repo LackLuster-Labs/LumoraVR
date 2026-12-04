@@ -87,6 +87,10 @@ public static class DashTheme
     public static readonly color ModeSocial = S(0.298f, 0.800f, 0.549f, 1f);
     public static readonly color ModeEvent = S(0.800f, 0.451f, 0.950f, 1f);
 
+    // glyph ink at rest, an action colour pulled toward the text colour so a dark blue or red glyph still reads on
+    // glass. the colours themselves live in ActionColour
+    public static color GlyphInk(in color hue) => color.Lerp(hue, Text, 0.22f);
+
     public const float RadiusPanel = 16f;
     public const float RadiusCard = 12f;
     public const float RadiusControl = 8f;

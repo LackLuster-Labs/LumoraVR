@@ -10,7 +10,6 @@ using Lumora.Core.Social;
 
 namespace Lumora.Core.Components.UI;
 
-// Show updates visible playback rows without rebinding them.
 internal sealed class PeopleVoiceTemplate : ListingRowTemplate
 {
     public const float RowHeight = 58f;
@@ -66,7 +65,7 @@ internal sealed class PeopleVoiceTemplate : ListingRowTemplate
         if (_playIcon != null)
             glyph.Texture.Target = _playIcon;
         glyph.PreserveAspect.Value = true;
-        glyph.InteractionTarget.Value = false;
+        glyph.HitTarget.Value = false;
         glyph.Tint.Value = DashTheme.OnAccent;
         var stopSlot = SettingsUI.Child(playSlot, "Stop", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
             new float2(-StopGlyph * 0.5f, -StopGlyph * 0.5f), new float2(StopGlyph * 0.5f, StopGlyph * 0.5f));

@@ -518,9 +518,9 @@ internal sealed class GroupShareTemplate : ListingRowTemplate
         var sliderHost = SettingsUI.Child(row, "Share", new float2(0f, 1f), new float2(1f, 1f), new float2(14f, -60f), new float2(-14f, -36f));
         builder.PushStyle();
         builder.ForegroundColor(DashTheme.Accent);
-        builder.NestInto(sliderHost);
+        builder.DescendInto(sliderHost);
         var slider = builder.Slider(0f, 0f, 1f, null, DashTheme.Field);
-        builder.NestOut();
+        builder.Ascend();
         builder.PopStyle();
         var sliderRect = SettingsUI.Rect(slider.Slot);
         SettingsUI.SetAnchors(sliderRect, float2.Zero, float2.One);

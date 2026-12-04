@@ -10,7 +10,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Choice survives rebuilds. No height change is written until Save.
+// the choice survives rebuilds and no height gets written until Save
 [ComponentCategory("Hidden")]
 [UserspaceOnly]
 public sealed class HeightPanel : Component
@@ -261,7 +261,7 @@ public sealed class HeightPanel : Component
         var handle = _bar.Slot.FindChild("HandleArea", recursive: false)
             ?.FindChild("Handle", recursive: false)?.GetComponent<ArcSegment>();
         if (handle != null)
-            _bar.AddColorDriver(handle.Tint, DashTheme.OnAccent);
+            _bar.AddStateTint(handle.Tint, DashTheme.OnAccent);
         _bar.ValueChanged += OnBarMoved;
     }
 

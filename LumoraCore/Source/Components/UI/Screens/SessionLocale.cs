@@ -17,7 +17,18 @@ public static class SessionLocale
 {
     public static readonly LocaleText TabSettings = "Session.Tab.Settings".AsLocale("Settings");
     public static readonly LocaleText TabUsers = "Session.Tab.Users".AsLocale("Users");
+    public static readonly LocaleText TabChat = "Session.Tab.Chat".AsLocale("Chat");
     public static readonly LocaleText TabPermissions = "Session.Tab.Permissions".AsLocale("Permissions");
+
+    public static readonly LocaleText ChatEmpty =
+        "Session.Chat.Empty".AsLocale("Nothing said here yet. Everyone in this session sees what you write.");
+
+    public static LocaleText ChatTypingOne(string name) => "Session.Chat.Typing.One".AsLocale("{0} is typing…", name);
+
+    public static LocaleText ChatTypingTwo(string first, string second)
+        => "Session.Chat.Typing.Two".AsLocale("{0} and {1} are typing…", first, second);
+
+    public static LocaleText ChatTypingMany(int count) => "Session.Chat.Typing.Many".AsLocale("{0} people are typing…", count);
 
     public static readonly LocaleText NoWorld = "Session.NoWorld".AsLocale("No world open.");
     public static readonly LocaleText Syncing = "Session.Syncing".AsLocale("Still receiving the host's settings.");
@@ -54,11 +65,10 @@ public static class SessionLocale
     public static readonly LocaleText TickRate = "Session.Settings.TickRate".AsLocale("Tick rate");
     public static readonly LocaleText TickRateHint =
         "Session.Settings.TickRate.Hint".AsLocale("How often the session syncs. Everyone runs at this rate.");
-    public static readonly LocaleText EditMode = "Session.Settings.EditMode".AsLocale("Edit mode");
     public static readonly LocaleText MobileFriendly = "Session.Settings.MobileFriendly".AsLocale("Mobile friendly");
     public static readonly LocaleText KickIdle = "Session.Settings.KickIdle".AsLocale("Kick idle people");
     public static readonly LocaleText IdleLimit = "Session.Settings.IdleLimit".AsLocale("Idle limit");
-    public static readonly LocaleText CleanupAssets = "Session.Settings.CleanupAssets".AsLocale("Clean up unused assets");
+    public static readonly LocaleText CleanupAssets = "Session.Settings.CleanupAssets".AsLocale("Clear out assets nobody uses");
     public static readonly LocaleText CleanupEvery = "Session.Settings.CleanupEvery".AsLocale("Clean up every");
     public static readonly LocaleText Autosave = "Session.Settings.Autosave".AsLocale("Autosave");
     public static readonly LocaleText NotActive =
@@ -69,6 +79,7 @@ public static class SessionLocale
     public static readonly LocaleText SaveCopy = "Session.Settings.SaveCopy".AsLocale("Save a copy");
     public static readonly LocaleText SaveCopyButton = "Session.Settings.SaveCopy.Button".AsLocale("Save copy");
     public static readonly LocaleText HostOnly = "Session.Settings.HostOnly".AsLocale("Host only");
+    public static readonly LocaleText CoHostOnly = "Session.Settings.CoHostOnly".AsLocale("Host and co-hosts only");
     public static readonly LocaleText Saved = "Session.Settings.Saved".AsLocale("Saved");
     public static readonly LocaleText SaveFailed = "Session.Settings.SaveFailed".AsLocale("Save failed");
     public static readonly LocaleText Publish = "Session.Settings.Publish".AsLocale("Publish this world");

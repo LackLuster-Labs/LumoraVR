@@ -177,7 +177,7 @@ public sealed class CameraPanel : Component
         var grab = Slot.GetComponent<Grabbable>() ?? Slot.AttachComponent<Grabbable>();
         grab.AllowGrab.Value = true;
         grab.Scalable.Value = true;
-        grab.Receivable.Value = false;
+        grab.Droppable.Value = false;
         // below the canvas so a press on a control stays a press, a grab walks up here from the canvas hit
         grab.InteractionPriority.Value = -1;
 
@@ -222,7 +222,7 @@ public sealed class CameraPanel : Component
     {
         var host = SettingsUI.Child(canvas, name, new float2(0f, 1f), new float2(0f, 1f),
             new float2(left, -(top + height)), new float2(left + width, -top));
-        host.AttachComponent<GraphicChunkRoot>();
+        host.AttachComponent<DrawBatchRoot>();
         return host.AttachComponent<T>();
     }
 
@@ -230,7 +230,7 @@ public sealed class CameraPanel : Component
     {
         var header = SettingsUI.Child(canvas, "Header", new float2(0f, 1f), new float2(1f, 1f),
             new float2(Pad, -(Pad + HeaderHeight)), new float2(-Pad, -Pad));
-        header.AttachComponent<GraphicChunkRoot>();
+        header.AttachComponent<DrawBatchRoot>();
         SettingsUI.Panel(header, DashTheme.Surface, DashTheme.Outline, DashTheme.RadiusControl);
 
         var title = SettingsUI.Label(header, "Title", Font(semibold: true), DashTheme.FontBody, DashTheme.Text,

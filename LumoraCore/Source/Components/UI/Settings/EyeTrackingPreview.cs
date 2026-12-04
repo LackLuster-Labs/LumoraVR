@@ -13,7 +13,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Reads only real tracker data. Built by its settings row; standalone attachment stays blank.
+// only ever shows real tracker data, its settings row builds it and attached on its own it stays blank
 [ComponentCategory("Hidden")]
 public sealed class EyeTrackingPreview : Component
 {
@@ -63,7 +63,7 @@ public sealed class EyeTrackingPreview : Component
         _right = BuildEye("R", Disc + DiscGap, fonts);
 
         var readout = SettingsUI.Child(Slot, "Readout", float2.Zero, float2.One, new float2(ReadoutLeft, 0f), float2.Zero);
-        readout.AttachComponent<GraphicChunkRoot>();
+        readout.AttachComponent<DrawBatchRoot>();
 
         float top = LineHeight * 3f;
         var dot = SettingsUI.Child(readout, "Dot", new float2(0f, 0.5f), new float2(0f, 0.5f),
@@ -89,7 +89,7 @@ public sealed class EyeTrackingPreview : Component
     {
         var slot = SettingsUI.Child(Slot, letter + " Eye", new float2(0f, 0.5f), new float2(0f, 0.5f),
             new float2(left, LetterHeight * 0.5f - Radius), new float2(left + Disc, LetterHeight * 0.5f + Radius));
-        slot.AttachComponent<GraphicChunkRoot>();
+        slot.AttachComponent<DrawBatchRoot>();
         var paint = SettingsUI.Panel(slot, DashTheme.Field, DashTheme.OutlineStrong, Radius);
         var pupil = SettingsUI.Child(slot, "Pupil", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), float2.Zero, float2.Zero);
         var pupilPaint = SettingsUI.Panel(pupil, DashTheme.TextMuted, color.Transparent, PupilSmall);

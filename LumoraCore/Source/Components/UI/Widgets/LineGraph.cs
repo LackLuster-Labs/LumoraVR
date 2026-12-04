@@ -10,9 +10,9 @@ using Lumora.Core.Phos;
 namespace Lumora.Core.Components.UI;
 
 [ComponentCategory("UI/Helio/Graphics")]
-public sealed class LineGraphMesh : Graphic
+public sealed class LineGraph : Graphic
 {
-    public readonly SyncRef<ValueGraphRecorder> Recorder;
+    public readonly SyncRef<ValuePlotter> Recorder;
     public readonly Sync<color> Color;
     public readonly Sync<float> Width;
     public readonly Sync<color> FillColor;
@@ -29,18 +29,18 @@ public sealed class LineGraphMesh : Graphic
     private bool _fillBelow;
     private int _lastVersion = -1;
 
-    public LineGraphMesh()
+    public LineGraph()
     {
-        Recorder = new SyncRef<ValueGraphRecorder>(this);
+        Recorder = new SyncRef<ValuePlotter>(this);
         Color = new Sync<color>(this, color.White);
         Width = new Sync<float>(this, 1.5f);
         FillColor = new Sync<color>(this, new color(1f, 1f, 1f, 0.18f));
         FillBelow = new Sync<bool>(this, true);
     }
 
-    public override bool RequiresPreGraphicsCompute => false;
+    public override bool NeedsMeshPrep => false;
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
         rect.MarkChangeDirty();
     }
@@ -68,7 +68,7 @@ public sealed class LineGraphMesh : Graphic
         RectTransform?.MarkChangeDirty();
     }
 
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
         _color = Color.Value;
         _fillColor = FillColor.Value;
@@ -92,13 +92,13 @@ public sealed class LineGraphMesh : Graphic
         _max = recorder.RangeMax.Value;
     }
 
-    public override void ComputeGraphic(GraphicsChunk.RenderData renderData)
+    public override void EmitGeometry(DrawBatch.RenderData renderData)
     {
         var rectTransform = RectTransform;
         if (rectTransform == null)
             return;
 
-        var rect = rectTransform.LocalComputeRect;
+        var rect = rectTransform.ArrangedRect;
         if (rect.IsEmpty)
             return;
 
@@ -180,9 +180,9 @@ public sealed class LineGraphMesh : Graphic
         mesh.SetUV(0, index, uv);
     }
 
-    public override bool IsPointInside(in float2 point)
+    public override bool HitsPoint(in float2 point)
     {
-        return RectTransform?.LocalComputeRect.Contains(point) ?? false;
+        return RectTransform?.ArrangedRect.Contains(point) ?? false;
     }
 
     private static void AddQuad(PhosMesh mesh, PhosTriangleSubmesh submesh,
@@ -219,10 +219,10 @@ public sealed class LineGraphMesh : Graphic
         mesh.SetHasUV(0, true);
     }
 
-    private static MaterialMap MapMaterial(GraphicsChunk.RenderData renderData,
+    private static SurfaceMap MapMaterial(DrawBatch.RenderData renderData,
         IAssetProvider<MaterialAsset>? baseMaterial, object? key, bool usingDefaultMaterial)
     {
-        return new MaterialMap(baseMaterial, key as IAssetProvider<MaterialPropertyBlockAsset>);
+        return new SurfaceMap(baseMaterial, key as IAssetProvider<MaterialPropertyBlockAsset>);
     }
 
     private static float Clamp01(float v)

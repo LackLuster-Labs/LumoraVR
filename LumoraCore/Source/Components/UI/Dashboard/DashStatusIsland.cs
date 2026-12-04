@@ -68,8 +68,6 @@ public sealed class DashStatusIsland : UIComponent
     private Text? _fps;
     private readonly List<User> _users = new();
     private float _poll = PollInterval;
-    private float _fpsTime;
-    private int _fpsFrames;
     private float _spin;
     private volatile bool _syncChanged = true;
 
@@ -96,7 +94,7 @@ public sealed class DashStatusIsland : UIComponent
         _rect = RectTransform ?? Slot.GetComponent<RectTransform>() ?? Slot.AttachComponent<RectTransform>();
         _rect.AnchorMin.Value = new float2(0.5f, 1f);
         _rect.AnchorMax.Value = new float2(0.5f, 1f);
-        Slot.AttachComponent<GraphicChunkRoot>();
+        Slot.AttachComponent<DrawBatchRoot>();
 
         _world = AddChip("World", 0f, WorldMax, color.Transparent, DashTheme.GlassCardHover, OpenSession);
         BuildWorld(_world.Slot, semibold, bold);
@@ -125,10 +123,7 @@ public sealed class DashStatusIsland : UIComponent
         base.OnCommonUpdate();
         if (_dash == null || World == null)
             return;
-        float delta = World.Time.RawDelta;
-        _fpsFrames++;
-        _fpsTime += delta;
-        _poll += delta;
+        _poll += World.Time.WallDelta;
         if (_poll < PollInterval)
             return;
         _poll = 0f;
@@ -174,7 +169,7 @@ public sealed class DashStatusIsland : UIComponent
     {
         var slot = SettingsUI.Child(Slot, name, new float2(0f, 0.5f), new float2(0f, 0.5f),
             new float2(left, -ChipHeight * 0.5f), new float2(left + width, ChipHeight * 0.5f));
-        slot.AttachComponent<GraphicChunkRoot>();
+        slot.AttachComponent<DrawBatchRoot>();
         var chip = new Chip { Slot = slot, Rest = rest, Hover = hover };
         chip.Panel = SettingsUI.Panel(slot, rest, color.Transparent, DashTheme.RadiusControl);
         if (press != null)
@@ -202,7 +197,7 @@ public sealed class DashStatusIsland : UIComponent
         var image = slot.AttachComponent<Image>();
         image.Texture.Target = _dash!.IconProvider(icon);
         image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         image.Tint.Value = tint;
         return image;
     }
@@ -272,11 +267,11 @@ public sealed class DashStatusIsland : UIComponent
         RefreshWorld(FocusedWorld);
         if (_clock != null)
             ListingStyle.SetText(_clock, DateTime.Now.ToString("HH:mm"));
-        if (_fps != null && _fpsTime > 0f)
+        if (_fps != null)
         {
-            ListingStyle.SetText(_fps, MathF.Round(_fpsFrames / _fpsTime).ToString("0") + " fps");
-            _fpsFrames = 0;
-            _fpsTime = 0f;
+            var metrics = Engine.Current?.Metrics;
+            double fps = metrics == null ? 0 : metrics.HasViewFrames ? metrics.ViewFPS : metrics.AverageFPS;
+            ListingStyle.SetText(_fps, System.Math.Round(fps).ToString("0") + " fps");
         }
     }
 

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Net;
 using System.Threading.Tasks;
 using Helio.UI.Listing;
+using Lumora.Core.Components.Import;
 using Lumora.Core.Localization;
 using Lumora.Core.Security;
 using Lumora.Nexus.Cloud.Cdn;
@@ -15,6 +16,7 @@ namespace Lumora.Core.Components.UI;
 // discard results for an owner no longer selected and refresh local holders after writes - xlinka
 public sealed partial class SettingsScreen
 {
+    private const string KindCloudVariablePath = "cloudvarpath";
     private const string CloudPath = "cloudvars";
     private const string CloudEditPath = "cloudvars.edit";
     private const string CloudNewPath = "cloudvars.new";
@@ -104,6 +106,12 @@ public sealed partial class SettingsScreen
             Kind = KindProse,
         }, 10);
         CloudRow(CloudPath, OwnerChoice(), 20);
+        CloudRow(CloudPath, new ListingToggle("cloudvars.import", PackageImportLocale.CreateCloudVariables)
+        {
+            DetailText = PackageImportLocale.CreateCloudVariablesHint,
+            Read = () => EngineSettings.CreateCloudVariablesOnImport,
+            Write = value => EngineSettings.CreateCloudVariablesOnImport = value,
+        }, 25);
         _cloudNewRow = CloudRow(CloudPath, new ListingAction("cloudvars.new", "Settings.CloudVars.New".AsLocale("New Variable"))
         {
             DetailText = "Settings.CloudVars.New.Hint".AsLocale("A value kept with your account that objects and worlds can read and change"),
@@ -128,8 +136,9 @@ public sealed partial class SettingsScreen
     {
         CloudRow(CloudEditPath, CloudBackRow("cloudvars.edit.back"), 10);
         CloudRow(CloudEditPath, new ListingLabel("cloudvars.edit.path", "Settings.CloudVars.Path".AsLocale("Path"),
-            () => _cloudEditing == null ? "-" : CloudVariablePath.Join(_cloudEditing.DefinitionOwnerId, _cloudEditing.Subpath))
+            () => _cloudEditing == null ? string.Empty : CloudVariablePath.Join(_cloudEditing.DefinitionOwnerId, _cloudEditing.Subpath))
         {
+            Kind = KindCloudVariablePath,
             DetailText = "Settings.CloudVars.Path.Hint".AsLocale("Objects and worlds reach it by this path"),
         }, 20);
         CloudRow(CloudEditPath, new ListingLabel("cloudvars.edit.type", "Settings.CloudVars.Type".AsLocale("Type"), () => _cloudEditing?.VariableType ?? "-")
@@ -231,8 +240,9 @@ public sealed partial class SettingsScreen
     private void BuildCloudValuePage()
     {
         CloudRow(CloudValuePath, CloudBackRow("cloudvars.value.back"), 10);
-        CloudRow(CloudValuePath, new ListingLabel("cloudvars.value.path", "Settings.CloudVars.Path".AsLocale("Path"), () => _cloudValue?.Path ?? "-")
+        CloudRow(CloudValuePath, new ListingLabel("cloudvars.value.path", "Settings.CloudVars.Path".AsLocale("Path"), () => _cloudValue?.Path ?? string.Empty)
         {
+            Kind = KindCloudVariablePath,
             DetailText = "Settings.CloudVars.Value.Path.Hint".AsLocale("Whose variable it is, then its name"),
         }, 20);
         CloudRow(CloudValuePath, new ListingLabel("cloudvars.value.type", "Settings.CloudVars.Type".AsLocale("Type"),
@@ -245,7 +255,7 @@ public sealed partial class SettingsScreen
             Write = SetCloudValue,
             Interactable = false,
         }, 40);
-        _cloudValueReset = CloudRow(CloudValuePath, new ListingAction("cloudvars.value.reset", "Settings.CloudVars.Reset".AsLocale("Reset to Default"))
+        _cloudValueReset = CloudRow(CloudValuePath, new ListingAction("cloudvars.value.reset", "Settings.CloudVars.Reset".AsLocale("Back to default"))
         {
             DetailText = "Settings.CloudVars.Reset.Hint".AsLocale("Forgets the stored value, so it reads the variable's default again. Press twice"),
             ButtonLabel = "Settings.CloudVars.Reset.Button".AsLocale("Reset"),

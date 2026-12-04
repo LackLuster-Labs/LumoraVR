@@ -34,12 +34,12 @@ public sealed partial class InventoryScreen
     {
         _requestsRoot = root.AddSlot("Requests");
         BrowserParts.Fill(_requestsRoot.AttachComponent<RectTransform>());
-        _requestsRoot.AttachComponent<IgnoreLayout>();
+        _requestsRoot.AttachComponent<SkipLayout>();
         _requestsRoot.ActiveSelf.Value = false;
 
         var backdrop = _requestsRoot.AddSlot("Backdrop");
         BrowserParts.Fill(backdrop.AttachComponent<RectTransform>());
-        backdrop.AttachComponent<GraphicChunkRoot>().OverlayLevel = 1;
+        backdrop.AttachComponent<DrawBatchRoot>().OverlayLevel = 1;
         backdrop.AttachComponent<Button>().Clicked += (_, _) => CloseRequests();
         backdrop.AttachComponent<Image>().Tint.Value = DashTheme.ModalScrim;
 
@@ -49,7 +49,7 @@ public sealed partial class InventoryScreen
         panelRect.AnchorMax.Value = new float2(0.5f, 0.5f);
         panelRect.OffsetMin.Value = new float2(-RequestsWidth * 0.5f, -RequestsHeight * 0.5f);
         panelRect.OffsetMax.Value = new float2(RequestsWidth * 0.5f, RequestsHeight * 0.5f);
-        panel.AttachComponent<GraphicChunkRoot>().OverlayLevel = 2;
+        panel.AttachComponent<DrawBatchRoot>().OverlayLevel = 2;
         BrowserParts.Panel(panel, DashTheme.Panel, DashTheme.RadiusCard, DashTheme.Warning.WithAlpha(0.45f), 1.5f);
         panel.AttachComponent<Button>();
 

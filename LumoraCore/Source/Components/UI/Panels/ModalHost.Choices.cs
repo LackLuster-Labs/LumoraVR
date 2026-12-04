@@ -20,7 +20,7 @@ public sealed partial class ModalHost
     {
         get
         {
-            var rect = Slot.GetComponent<RectTransform>()?.LocalComputeRect ?? default;
+            var rect = Slot.GetComponent<RectTransform>()?.ArrangedRect ?? default;
             return new float2(rect.width > 0f ? rect.width : 720f, rect.height > 0f ? rect.height : 720f);
         }
     }
@@ -96,7 +96,7 @@ public sealed partial class ModalHost
             ListingStyle.SetActive(empty.Slot, !any);
         };
 
-        foreach (var chunk in panel.GetComponentsInChildren<GraphicChunkRoot>(false))
+        foreach (var chunk in panel.GetComponentsInChildren<DrawBatchRoot>(false))
             chunk.OverlayLevel = 3;
     }
 
@@ -108,7 +108,7 @@ public sealed partial class ModalHost
         public override ListingRow Build(ListingView view, UIBuilder builder, Slot row)
         {
             // virtual rows are made after the modal opens, each needs the modal render band
-            row.GetComponent<GraphicChunkRoot>()!.OverlayLevel = 3;
+            row.GetComponent<DrawBatchRoot>()!.OverlayLevel = 3;
             var label = AddChoiceLabel(row, string.Empty, 16f, TextPrimary, view.Style.Font, TextHorizontalAlignment.Left,
                 float2.Zero, float2.One, new float2(12f, 0f), new float2(-12f, 0f));
             var detail = AddChoiceLabel(row, string.Empty, 12f, TextDim, view.Style.Font, TextHorizontalAlignment.Left,

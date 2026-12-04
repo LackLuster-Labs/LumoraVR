@@ -13,11 +13,24 @@ internal static class DashTextField
     public const float TextInset = 12f;
     public const int WorldNameLength = 64;
 
+    public static TextInput AttachChat(Slot slot, IAssetProvider<FontSet>? font, float fontSize, string placeholder,
+        int maxLength)
+    {
+        var input = Attach(slot, font, fontSize, placeholder, maxLength);
+        input.Multiline.Value = true;
+        input.SubmitOnEnter.Value = true;
+        var text = slot.FindChild("Text", recursive: false)!.GetComponent<Helio.UI.Text>()!;
+        text.WordWrap.Value = true;
+        text.VerticalAlignment.Value = TextVerticalAlignment.Top;
+        SettingsUI.SetOffsets(SettingsUI.Rect(text.Slot), new float2(TextInset, 6f), new float2(-TextInset, -6f));
+        return input;
+    }
+
     public static TextInput Attach(Slot slot, IAssetProvider<FontSet>? font, float fontSize, string placeholder,
         int maxLength)
     {
         var panel = SettingsUI.Panel(slot, DashTheme.Field, DashTheme.Outline, DashTheme.RadiusControl);
-        slot.AttachComponent<Mask>().ShowMaskGraphic.Value = true;
+        slot.AttachComponent<Mask>().ShowShape.Value = true;
         var input = slot.AttachComponent<TextInput>();
         input.Placeholder.Value = placeholder;
         input.MaxLength.Value = maxLength;

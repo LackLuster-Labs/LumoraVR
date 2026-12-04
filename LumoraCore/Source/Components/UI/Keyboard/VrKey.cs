@@ -70,7 +70,7 @@ public sealed class VrKey : Component
             && keyboard.Slot.IsActive && !keyboard.IsGrabbed
             && ReferenceEquals(_pressedField, TextInput.Focused)
             && _button is { IsDestroyed: false, CanInteract: true }
-            && _button.IsPressedNow;
+            && _button.PushedNow;
         int count = _repeat.Advance(held, Now, keyboard?.RepeatInterval.Value ?? KeyRepeat.DefaultInterval);
         for (int i = 0; i < count; i++) keyboard!.HandleKey(this);
     }

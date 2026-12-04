@@ -43,8 +43,8 @@ public sealed class DashWindowPanel : Component
         public string Name = string.Empty;
         public Slot Slot = null!;
         public RoundedButton Button = null!;
-        public ColorDriver? Fill;
-        public ColorDriver? Ink;
+        public StateTint? Fill;
+        public StateTint? Ink;
     }
 
     private static DashWindowPanel? _keyFocus;
@@ -179,7 +179,7 @@ public sealed class DashWindowPanel : Component
         _grab = Slot.AttachComponent<Grabbable>();
         _grab.AllowGrab.Value = true;
         _grab.Scalable.Value = true;
-        _grab.Receivable.Value = false;
+        _grab.Droppable.Value = false;
         // below the canvas so a press on a control stays a press, a grab walks up here from the surface hit
         _grab.InteractionPriority.Value = -1;
         _grab.OnLocalGrabbed += OnGrabbed;
@@ -212,7 +212,7 @@ public sealed class DashWindowPanel : Component
         canvas.AttachComponent<Image>().Tint.Value = color.Transparent;
 
         var frame = SettingsUI.Fill(canvas, "Frame");
-        frame.AttachComponent<GraphicChunkRoot>();
+        frame.AttachComponent<DrawBatchRoot>();
         SettingsUI.Panel(frame, DashTheme.GlassWindow, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
 
         BuildBar(dash, window, frame);
@@ -228,8 +228,8 @@ public sealed class DashWindowPanel : Component
     private void BuildBar(Dashboard dash, DashWindow window, Slot frame)
     {
         var bar = SettingsUI.Child(frame, "Bar", new float2(0f, 1f), new float2(1f, 1f), new float2(0f, -HeaderHeight), float2.Zero);
-        bar.AttachComponent<GraphicChunkRoot>();
-        var drag = bar.AttachComponent<InteractionElement>();
+        bar.AttachComponent<DrawBatchRoot>();
+        var drag = bar.AttachComponent<PointerElement>();
         drag.Pressed += OnBarPressed;
         drag.Dragged += OnBarDragged;
         drag.Released += OnBarReleased;
@@ -242,17 +242,17 @@ public sealed class DashWindowPanel : Component
         var image = glyph.AttachComponent<Image>();
         image.Texture.Target = dash.IconProvider(window.Icon);
         image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         image.Tint.Value = window.Tint;
 
         float left = 12f + IconTile + 10f;
         var title = SettingsUI.Label(bar, "Title", dash.FontBold.Target ?? dash.Font.Target, DashTheme.FontBody, DashTheme.Text,
             TextHorizontalAlignment.Left, new float2(0f, 0.5f), new float2(1f, 1f), new float2(left, -2f), new float2(-8f, -4f), shrinkToFit: true);
         title.Content.Value = window.Label;
-        title.InteractionTarget.Value = false;
+        title.HitTarget.Value = false;
         _modeLabel = SettingsUI.Label(bar, "Mode", dash.Font.Target, DashTheme.FontSmall, DashTheme.TextDim,
             TextHorizontalAlignment.Left, float2.Zero, new float2(1f, 0.5f), new float2(left, 4f), new float2(-8f, 2f), shrinkToFit: true);
-        _modeLabel.InteractionTarget.Value = false;
+        _modeLabel.HitTarget.Value = false;
 
         AddBarButton(dash, bar, "Close", "close", "Dash.Window.Close".AsLocale("Close").Resolve(),
             DashTheme.Negative.WithAlpha(0.16f), DashTheme.Negative, Close);
@@ -275,7 +275,7 @@ public sealed class DashWindowPanel : Component
         => AddBarButton(dash, bar, name, icon, tip, hoverFill, hoverInk, press, out _, out _);
 
     private Slot AddBarButton(Dashboard dash, Slot bar, string name, string icon, string tip, in color hoverFill, in color hoverInk,
-        Action press, out ColorDriver fill, out ColorDriver ink)
+        Action press, out StateTint fill, out StateTint ink)
     {
         var slot = SettingsUI.Child(bar, name, new float2(1f, 0f), new float2(1f, 1f), float2.Zero, float2.Zero);
         var button = slot.AttachComponent<RoundedButton>();
@@ -291,10 +291,10 @@ public sealed class DashWindowPanel : Component
         var glyph = glyphSlot.AttachComponent<Image>();
         glyph.Texture.Target = dash.IconProvider(icon);
         glyph.PreserveAspect.Value = true;
-        glyph.InteractionTarget.Value = false;
+        glyph.HitTarget.Value = false;
         glyph.Tint.Value = DashTheme.TextDim;
-        fill = button.AddColorDriver(plate.Color, color.Transparent, InteractionColorMode.Direct);
-        ink = button.AddColorDriver(glyph.Tint, DashTheme.TextDim, InteractionColorMode.Direct);
+        fill = button.AddStateTint(plate.Color, color.Transparent, TintBlend.Replace);
+        ink = button.AddStateTint(glyph.Tint, DashTheme.TextDim, TintBlend.Replace);
         Paint(fill, ink, color.Transparent, DashTheme.TextDim, hoverFill, hoverInk);
         _barButtons.Add(slot);
         return slot;
@@ -320,21 +320,21 @@ public sealed class DashWindowPanel : Component
         _modes.Add(entry);
     }
 
-    private static void Paint(ColorDriver? fill, ColorDriver? ink, in color normalFill, in color normalInk, in color hoverFill, in color hoverInk)
+    private static void Paint(StateTint? fill, StateTint? ink, in color normalFill, in color normalInk, in color hoverFill, in color hoverInk)
     {
         if (fill is { IsDestroyed: false })
         {
-            fill.NormalColor.Value = normalFill;
-            fill.HighlightColor.Value = hoverFill;
-            fill.PressedColor.Value = hoverFill.WithAlpha(MathF.Min(1f, hoverFill.a * 1.6f));
+            fill.RestColor.Value = normalFill;
+            fill.HoverColor.Value = hoverFill;
+            fill.PushedColor.Value = hoverFill.WithAlpha(MathF.Min(1f, hoverFill.a * 1.6f));
             fill.DisabledColor.Value = color.Transparent;
             fill.Apply();
         }
         if (ink is { IsDestroyed: false })
         {
-            ink.NormalColor.Value = normalInk;
-            ink.HighlightColor.Value = hoverInk;
-            ink.PressedColor.Value = hoverInk;
+            ink.RestColor.Value = normalInk;
+            ink.HoverColor.Value = hoverInk;
+            ink.PushedColor.Value = hoverInk;
             ink.DisabledColor.Value = DashTheme.TextMuted.WithAlpha(0.45f);
             ink.Apply();
         }
@@ -385,8 +385,8 @@ public sealed class DashWindowPanel : Component
         var anchor = new float2(right ? 1f : 0f, 0f);
         var grip = SettingsUI.Child(frame, name, anchor, anchor,
             new float2(right ? -GripSize : 0f, 0f), new float2(right ? 0f : GripSize, GripSize));
-        grip.AttachComponent<GraphicChunkRoot>();
-        var element = grip.AttachComponent<InteractionElement>();
+        grip.AttachComponent<DrawBatchRoot>();
+        var element = grip.AttachComponent<PointerElement>();
         element.Pressed += context => pressed(context);
         element.Dragged += context => dragged(context);
         element.Released += context => released(context);
@@ -395,7 +395,7 @@ public sealed class DashWindowPanel : Component
         var image = glyph.AttachComponent<Image>();
         image.Texture.Target = dash.IconProvider(icon);
         image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         image.Tint.Value = DashTheme.TextMuted;
     }
 
@@ -533,7 +533,7 @@ public sealed class DashWindowPanel : Component
         placement.Settle();
     }
 
-    private void OnPressBegan(IUIInteractable? target, UIInteractionContext context) => _keyFocus = this;
+    private void OnPressBegan(IUIPointerTarget? target, UIInteractionContext context) => _keyFocus = this;
 
     // HEADER DRAG: the panel slides in its own plane under the pointer
     // drag start is in canvas units, the panel moves by the pointer's offset from it so it stays under the pointer

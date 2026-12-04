@@ -12,7 +12,7 @@ public sealed class AvatarStudioWidgetPreset : ActionWidgetPreset
 {
     protected override string Title => WidgetLocale.AvatarStudio.Resolve();
     protected override string? Icon => "avatar";
-    protected override color IconTint => DashTheme.IconBlue;
+    protected override color IconTint => ActionColour.Of(ActionColour.AvatarStudio);
 
     // second press destroys the studio and the work in it, so act on release
     protected override bool CardActsOnRelease => true;

@@ -74,7 +74,7 @@ public sealed class PoppedOutWidgetPreset : HomeWidgetPreset
         _plain.ActiveSelf.Value = false;
 
         _list = SettingsUI.Child(root, "List", float2.Zero, float2.One, new float2(Pad, FloorPad), new float2(-Pad, -HeaderHeight));
-        _list.AttachComponent<Mask>().ShowMaskGraphic.Value = false;
+        _list.AttachComponent<Mask>().ShowShape.Value = false;
         var scroll = _list.AttachComponent<ScrollRect>();
         scroll.RowsActOnRelease.Value = true;
         var content = _list.AddSlot("Content");
@@ -193,19 +193,19 @@ public sealed class PoppedOutWidgetPreset : HomeWidgetPreset
             new float2(8f, -8f), new float2(24f, 8f));
         var icon = iconSlot.AttachComponent<Image>();
         icon.PreserveAspect.Value = true;
-        icon.InteractionTarget.Value = false;
+        icon.HitTarget.Value = false;
         var name = Label(slot, "Name", string.Empty, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Left,
             float2.Zero, float2.One, new float2(32f, 0f), new float2(-(ButtonWidth + 6f), 0f), SemiboldFont);
         var buttonSlot = SettingsUI.Child(slot, "Back", new float2(1f, 0f), new float2(1f, 1f),
             new float2(-ButtonWidth, 2f), new float2(-2f, -2f));
         var plate = SettingsUI.Panel(buttonSlot, color.Transparent, color.Transparent, DashTheme.RadiusControl);
         var button = buttonSlot.AttachComponent<Button>();
-        var driver = button.AddColorDriver(plate.Color, color.Transparent, InteractionColorMode.Direct);
+        var driver = button.AddStateTint(plate.Color, color.Transparent, TintBlend.Replace);
         SetCardRamp(driver, color.Transparent, DashTheme.AccentSoft, DashTheme.AccentSoft);
         var caption = Label(buttonSlot, "Text", string.Empty, DashTheme.FontSmall, DashTheme.Accent,
             TextHorizontalAlignment.Center, float2.Zero, float2.One, float2.Zero, float2.Zero, SemiboldFont);
         LocaleTextRegistry.Bind(caption, WidgetLocale.BringBack);
-        caption.InteractionTarget.Value = false;
+        caption.HitTarget.Value = false;
         var row = new WindowRow { Slot = slot, Icon = icon, Name = name, Button = button };
         button.Clicked += (_, _) => BringBack(row);
         ListingStyle.SetInteractable(button, !WidgetPanel.EditMode);

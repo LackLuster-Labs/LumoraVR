@@ -9,7 +9,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Feed is in another world and must cross through TextureLink.
+// the feed lives in another world so it has to come across through TextureLink
 [ComponentCategory("Hidden")]
 public sealed class CameraViewWidgetPreset : DirectorWidgetPreset
 {
@@ -90,7 +90,7 @@ public sealed class CameraViewWidgetPreset : DirectorWidgetPreset
 
         // overlay band above the card's so bars and buttons always draw over the picture
         var overlay = SettingsUI.Fill(_picture, "Overlay");
-        overlay.AttachComponent<GraphicChunkRoot>().OverlayLevel = 1;
+        overlay.AttachComponent<DrawBatchRoot>().OverlayLevel = 1;
         _controls = SettingsUI.Fill(overlay, "Controls");
 
         _reticle = SettingsUI.Child(_controls, "Reticle", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), float2.Zero, float2.Zero);
@@ -219,7 +219,7 @@ public sealed class CameraViewWidgetPreset : DirectorWidgetPreset
         // a lost release, pointer left the canvas or button gone, must not keep the camera moving
         for (int i = 0; i < _held.Length; i++)
         {
-            if (_held[i] && _holds[i] is { } chip && !chip.Button.IsPressedNow)
+            if (_held[i] && _holds[i] is { } chip && !chip.Button.PushedNow)
                 Hold(i, false);
         }
 
@@ -245,7 +245,7 @@ public sealed class CameraViewWidgetPreset : DirectorWidgetPreset
     private void Aim(UIInteractionContext context)
     {
         var director = Director;
-        var rect = _picture?.GetComponent<RectTransform>()?.LocalComputeRect;
+        var rect = _picture?.GetComponent<RectTransform>()?.ArrangedRect;
         if (director == null || _picture == null || !rect.HasValue || rect.Value.width <= 0f || rect.Value.height <= 0f)
             return;
         var point = context.PointIn(_picture);

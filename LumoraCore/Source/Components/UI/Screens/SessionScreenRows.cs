@@ -107,7 +107,7 @@ internal sealed class SessionUserRowTemplate : ListingRowTemplate
     private const float MuteForMeWidth = 116f;
     private const float VolumeWidth = 120f;
     private const float VolumeValueWidth = 44f;
-    private const float ConsentWidth = 112f;
+    private const float ConsentWidth = 132f;
     private const float TakeBackWidth = 132f;
     private const float JumpWidth = 84f;
 
@@ -148,7 +148,7 @@ internal sealed class SessionUserRowTemplate : ListingRowTemplate
         if (shown > 1)
             moderation += ControlGap * (shown - 1);
         ears = user.IsLocal ? 0f : MuteForMeWidth + VolumeValueWidth + VolumeWidth + ConsentWidth + ControlGap * 3f
-            + (EditsMe(user) ? TakeBackWidth + ControlGap : 0f)
+            + TakeBackWidth + ControlGap
             + (PersonJump.Offered(user) ? JumpWidth + ControlGap : 0f);
     }
 
@@ -210,6 +210,7 @@ internal sealed class SessionUserRowTemplate : ListingRowTemplate
         listingRow.MuteForMe = Chip(row, "MuteForMe", listingRow, user => _screen.ToggleMutedForMe(user));
         listingRow.Consent = Chip(row, "Consent", listingRow, user => _screen.AskToEdit(user));
         listingRow.TakeBack = Chip(row, "TakeBack", listingRow, user => _screen.TakeBackEdits(user));
+        listingRow.LetEdit = Chip(row, "LetEdit", listingRow, user => _screen.LetEdit(user));
         listingRow.Jump = Chip(row, "Jump", listingRow, user => _screen.JumpTo(user));
 
         listingRow.VolumeValue = SettingsUI.Label(row, "VolumeValue", _fonts.Body, DashTheme.FontSmall,
@@ -220,9 +221,9 @@ internal sealed class SessionUserRowTemplate : ListingRowTemplate
             float2.Zero, float2.Zero);
         builder.PushStyle();
         builder.ForegroundColor(DashTheme.Accent);
-        builder.NestInto(volumeHost);
+        builder.DescendInto(volumeHost);
         var slider = builder.Slider(1f, 0f, User.MaxLocalVolume, null, DashTheme.Field);
-        builder.NestOut();
+        builder.Ascend();
         builder.PopStyle();
         // Slider() sizes itself for a layout cell, this row anchors, so pin it to the host
         var sliderRect = SettingsUI.Rect(slider.Slot);
@@ -233,7 +234,7 @@ internal sealed class SessionUserRowTemplate : ListingRowTemplate
         var handle = slider.Slot.FindChild("HandleArea", recursive: false)
             ?.FindChild("Handle", recursive: false)?.GetComponent<ArcSegment>();
         if (handle != null)
-            slider.AddColorDriver(handle.Tint, DashTheme.OnAccent);
+            slider.AddStateTint(handle.Tint, DashTheme.OnAccent);
         listingRow.Volume = slider;
         listingRow.VolumeHost = volumeHost;
 
@@ -278,6 +279,7 @@ internal sealed class SessionUserRowTemplate : ListingRowTemplate
         public SettingsChip MuteForMe = null!;
         public SettingsChip Consent = null!;
         public SettingsChip TakeBack = null!;
+        public SettingsChip LetEdit = null!;
         public SettingsChip Jump = null!;
         public Text VolumeValue = null!;
         public Slider Volume = null!;
@@ -312,6 +314,7 @@ internal sealed class SessionUserRowTemplate : ListingRowTemplate
                 Place(VolumeHost, false, 0f, ref none, 0f, 1f);
                 Place(Consent.Slot, false, 0f, ref none, 0f, 1f);
                 Place(TakeBack.Slot, false, 0f, ref none, 0f, 1f);
+                Place(LetEdit.Slot, false, 0f, ref none, 0f, 1f);
                 Place(Jump.Slot, false, 0f, ref none, 0f, 1f);
                 return;
             }
@@ -365,7 +368,9 @@ internal sealed class SessionUserRowTemplate : ListingRowTemplate
             Place(VolumeHost, ears, VolumeWidth, ref right, top, scale, SettingsMetrics.SliderBand);
             bool editsMe = ears && EditsMe(user);
             Place(Consent.Slot, ears, ConsentWidth, ref right, top, scale);
+            // them editing me sits in one place, Let them edit me until they can and Stop their edits after - xlinka
             Place(TakeBack.Slot, editsMe, TakeBackWidth, ref right, top, scale);
+            Place(LetEdit.Slot, ears && !editsMe, TakeBackWidth, ref right, top, scale);
             // nearest the name, it's about them not their audio. not there at all for someone you blocked
             bool jump = ears && PersonJump.Offered(user);
             Place(Jump.Slot, jump, JumpWidth, ref right, top, scale);
@@ -400,6 +405,8 @@ internal sealed class SessionUserRowTemplate : ListingRowTemplate
                 PaintConsent(Consent, SessionEditConsent.StateOf(user.World?.LocalUser, user));
                 if (editsMe)
                     PaintDanger(TakeBack, EditConsentLocale.UsersTakeBack);
+                else
+                    PaintPlain(LetEdit, EditConsentLocale.UsersLet);
                 if (jump)
                     PaintJump(Jump, Screen.JumpState(user));
             }

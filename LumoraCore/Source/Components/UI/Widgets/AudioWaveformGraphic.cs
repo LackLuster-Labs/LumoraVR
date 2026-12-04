@@ -12,7 +12,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.UI;
 
-// re-meshes every frame while sound comes in so it needs its own GraphicChunkRoot or the whole chunk re-meshes too -xlinka
+// re-meshes every frame while sound comes in so it needs its own DrawBatchRoot or the whole chunk re-meshes too -xlinka
 [ComponentCategory("UI/Helio/Graphics")]
 public sealed class AudioWaveformGraphic : Graphic
 {
@@ -65,9 +65,9 @@ public sealed class AudioWaveformGraphic : Graphic
         Material = new AssetRef<MaterialAsset>(this);
     }
 
-    public override bool RequiresPreGraphicsCompute => false;
+    public override bool NeedsMeshPrep => false;
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
         rect.MarkGraphicDirty();
     }
@@ -200,7 +200,7 @@ public sealed class AudioWaveformGraphic : Graphic
     }
 
     // main thread, samples the history at each point, oldest first
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
         _points = System.Math.Clamp(Points.Value, 2, MaxPoints);
         _width = float.IsFinite(Width.Value) ? Width.Value : 0f;
@@ -233,12 +233,12 @@ public sealed class AudioWaveformGraphic : Graphic
         }
     }
 
-    public override void ComputeGraphic(GraphicsChunk.RenderData renderData)
+    public override void EmitGeometry(DrawBatch.RenderData renderData)
     {
         var rectTransform = RectTransform;
         if (rectTransform == null || _points < 2)
             return;
-        var rect = rectTransform.LocalComputeRect;
+        var rect = rectTransform.ArrangedRect;
         if (rect.width == 0f || rect.height == 0f)
             return;
 
@@ -296,15 +296,15 @@ public sealed class AudioWaveformGraphic : Graphic
         mesh.SetUV(0, index, uv);
     }
 
-    public override bool IsPointInside(in float2 point)
+    public override bool HitsPoint(in float2 point)
     {
         if (RectTransform == null)
             return false;
-        var rect = RectTransform.LocalComputeRect;
+        var rect = RectTransform.ArrangedRect;
         return Rect.FromMinMax(float2.Min(rect.Min, rect.Max), float2.Max(rect.Min, rect.Max)).Contains(point);
     }
 
-    private static MaterialMap MapMaterial(GraphicsChunk.RenderData renderData,
+    private static SurfaceMap MapMaterial(DrawBatch.RenderData renderData,
         IAssetProvider<MaterialAsset>? baseMaterial, object? key, bool usingDefaultMaterial)
-        => new MaterialMap(baseMaterial);
+        => new SurfaceMap(baseMaterial);
 }

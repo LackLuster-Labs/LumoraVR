@@ -89,8 +89,8 @@ internal sealed class ProfileLink
         {
             if (button.IsDestroyed || !button.CanInteract)
                 continue;
-            hot |= button.IsHovering.Value;
-            down |= button.IsPressed.Value;
+            hot |= button.Hovered.Value;
+            down |= button.Pushed.Value;
         }
         ListingStyle.SetTextColor(_name, down ? DashTheme.AccentPressed : hot ? DashTheme.Accent : _ink);
     }

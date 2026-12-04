@@ -20,7 +20,8 @@ public abstract class ToggleWidgetPreset : HomeWidgetPreset
     protected virtual bool LiveInEditMode => false;
 
     protected virtual string? Icon => null;
-    protected virtual color IconTint => DashTheme.Accent;
+
+    protected override bool IsSwitch => true;
 
     // StateRevision must change when this line reads differently with the value unchanged
     protected virtual bool StateLine => false;
@@ -34,7 +35,7 @@ public abstract class ToggleWidgetPreset : HomeWidgetPreset
     private Text? _title;
     private Text? _state;
     private Button? _cardButton;
-    private ColorDriver? _driver;
+    private StateTint? _driver;
     private bool _last;
     private int _lastRevision;
     private bool _known;
@@ -74,7 +75,7 @@ public abstract class ToggleWidgetPreset : HomeWidgetPreset
             TextHorizontalAlignment.Left, new float2(0f, 0f), new float2(1f, 1f),
             new float2(titleLeft, 0f), new float2(-Pad, 0f), SemiboldFont);
         _title.AutoSizeHorizontal.Value = true;
-        _title.AutoSizeMin.Value = 11f;
+        _title.AutoSizeFloor.Value = 11f;
         _state = Label(root, "State", StateText(Value), DashTheme.FontSmall, DashTheme.TextDim,
             TextHorizontalAlignment.Left, new float2(0f, 0f), new float2(1f, 0.5f),
             new float2(titleLeft, 4f), new float2(-Pad, 0f));
@@ -82,7 +83,7 @@ public abstract class ToggleWidgetPreset : HomeWidgetPreset
         if (StateLine)
         {
             _state.AutoSizeHorizontal.Value = true;
-            _state.AutoSizeMin.Value = 10f;
+            _state.AutoSizeFloor.Value = 10f;
         }
 
         _cardButton = AddCardButton(Flip);
@@ -102,7 +103,7 @@ public abstract class ToggleWidgetPreset : HomeWidgetPreset
 
     private void ApplyCompact()
     {
-        float width = Slot.GetComponent<RectTransform>()?.LocalComputeRect.width ?? 0f;
+        float width = Slot.GetComponent<RectTransform>()?.ArrangedRect.width ?? 0f;
         if (width <= 1f || _title == null || _title.IsDestroyed)
             return;
         bool compact = StateLine || width < CompactWidth;
@@ -141,20 +142,22 @@ public abstract class ToggleWidgetPreset : HomeWidgetPreset
             return;
         }
 
-        color fill = on ? DashTheme.Accent : DashTheme.GlassCard;
+        // lit in the card's own hue while on, deep enough that white words still read on it
+        var tint = IconTint;
+        color fill = on ? color.Lerp(DashTheme.Surface, tint, 0.62f) : DashTheme.GlassCard;
         SetCardRamp(_driver, fill,
-            on ? DashTheme.AccentHover : DashTheme.GlassCardHover,
-            on ? DashTheme.AccentPressed : DashTheme.GlassCardPressed);
+            on ? color.Lerp(DashTheme.Surface, tint, 0.72f) : DashTheme.GlassCardHover,
+            on ? color.Lerp(DashTheme.Surface, tint, 0.52f) : DashTheme.GlassCardPressed);
+        var words = WidgetScreen.OnFill(fill);
         if (_title != null && !_title.IsDestroyed)
         {
             ListingStyle.SetText(_title, _compact ? Title : TitleFor(on));
-            // on the accent, the accent's own ink, as every lit button has it
-            ListingStyle.SetTextColor(_title, on ? DashTheme.OnAccent : WidgetScreen.OnFill(fill));
+            ListingStyle.SetTextColor(_title, words);
         }
         if (_state != null && !_state.IsDestroyed)
         {
             ListingStyle.SetText(_state, StateText(on));
-            ListingStyle.SetTextColor(_state, on ? DashTheme.OnAccent : DashTheme.TextDim);
+            ListingStyle.SetTextColor(_state, on ? words : DashTheme.TextDim);
         }
         Repaint();
     }

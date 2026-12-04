@@ -36,8 +36,8 @@ internal sealed class WorldDetailFriends
         Root.AttachComponent<RectTransform>();
         var column = Root.AttachComponent<VerticalLayout>();
         column.Spacing.Value = DashTheme.Gap;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
         var title = Root.AddSlot("Heading");
         title.AttachComponent<RectTransform>();
         BrowserParts.Height(title, 26f);
@@ -80,7 +80,7 @@ internal sealed class WorldDetailFriends
     {
         var tile = _rows.AddSlot("Friend");
         tile.AttachComponent<RectTransform>();
-        tile.AttachComponent<GraphicChunkRoot>();
+        tile.AttachComponent<DrawBatchRoot>();
         BrowserParts.Size(tile, TileWidth, TileHeight);
         BrowserParts.Panel(tile, DashTheme.Surface, DashTheme.RadiusControl);
 

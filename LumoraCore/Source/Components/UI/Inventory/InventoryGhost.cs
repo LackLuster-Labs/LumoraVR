@@ -8,7 +8,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Positions use parent canvas coordinates so mouse and laser share the same drag behavior.
+// parent canvas coordinates so mouse and laser drag the same way
 internal sealed class InventoryGhost
 {
     private const float Width = 220f;
@@ -29,7 +29,7 @@ internal sealed class InventoryGhost
         _rect = Root.AttachComponent<RectTransform>();
         _rect.AnchorMin.Value = new float2(0f, 1f);
         _rect.AnchorMax.Value = new float2(0f, 1f);
-        Root.AttachComponent<GraphicChunkRoot>();
+        Root.AttachComponent<DrawBatchRoot>();
         var fill = new color(DashTheme.Surface.r, DashTheme.Surface.g, DashTheme.Surface.b, 0.62f);
         BrowserParts.Panel(Root, fill, DashTheme.RadiusCard, DashTheme.Accent, 2f);
 
@@ -62,7 +62,7 @@ internal sealed class InventoryGhost
     public void Show(string name, string kind)
     {
         BrowserParts.SetText(_name, BrowserParts.Truncate(name, 20));
-        BrowserParts.SetText(_initial, name.Length > 0 ? name.Substring(0, 1).ToUpperInvariant() : "?");
+        BrowserParts.SetText(_initial, name.Length > 0 ? Lumora.Core.Input.TextElements.First(name).ToUpperInvariant() : "?");
         _kind.Set(kind, DashTheme.Field, DashTheme.TextDim);
         Root.ActiveSelf.Value = true;
     }
@@ -76,7 +76,7 @@ internal sealed class InventoryGhost
     // offset up and right of the pointer so the pointer stays visible over the drop target
     public void MoveTo(in float2 canvasPoint)
     {
-        var parent = _parentRect.LocalComputeRect;
+        var parent = _parentRect.ArrangedRect;
         float dx = canvasPoint.x - parent.x + 14f;
         float dy = canvasPoint.y - (parent.y + parent.height) + 10f;
         _rect.OffsetMin.Value = new float2(dx, dy - Height * 0.5f);

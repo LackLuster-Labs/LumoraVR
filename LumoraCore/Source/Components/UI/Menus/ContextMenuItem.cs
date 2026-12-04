@@ -28,6 +28,9 @@ public class ContextMenuItem
     // RGBA 0-1
     public float[] FillColor { get; set; } = { 0.12f, 0.12f, 0.12f, 0.9f };
 
+    // plate painted in FillColor (sRGB), for colour pickers. every other plate takes its colour from Tone
+    public bool Swatch { get; set; }
+
     // null = menu derives it from FillColor or toggle state, set only to force an outline
     public float[]? OutlineColor { get; set; }
 
@@ -36,12 +39,25 @@ public class ContextMenuItem
     // root ring position, see ContextMenuGroup
     public ContextMenuGroup Group { get; set; } = ContextMenuGroup.Content;
 
+    // this action's own ActionColour, the same wherever it shows. null = one from the label, moved off any colour
+    // already on the page
+    public int? Colour { get; set; }
+
+    // destroys, removes or leaves, the only items drawn red
+    public bool Destructive { get; set; }
+
     public bool IsEnabled { get; set; } = true;
 
     public bool IsToggle { get; set; } = false;
 
     // only meaningful when IsToggle is true
     public bool IsToggled { get; set; } = false;
+
+    // with IsToggle, one of a set where only one is in use, a dot instead of the switch
+    public bool IsChoice { get; set; }
+
+    // key of the page a press goes to, a content entry's Opens slot. how the ring spots content bringing its own back
+    public object? OpensKey { get; set; }
 
     // 0..1 value turned, not pressed. with both set, pressing opens a dial that writes live as the pointer or stick goes round
     public Func<float>? ReadValue { get; set; }
@@ -111,6 +127,9 @@ public class ContextMenuPage
 
     // set when the page is this item's dial or pad, not a ring
     public ContextMenuItem? Dial { get; set; }
+
+    // ring puts its own Back on a page it went into, off for a page whose own item already goes back
+    public bool ShowsBack { get; set; } = true;
 
     // degrees, gap between adjacent items
     public float SeparationAngle { get; set; } = 6f;

@@ -9,7 +9,7 @@ using Lumora.Core.Physics;
 
 namespace Lumora.Core.Components.UI;
 
-// One canvas unit is one millimeter. Layout uses BuilderDefaults.
+// one canvas unit is one millimetre
 public static class StarterCanvas
 {
     public static readonly float2 Size = new(800f, 600f);
@@ -30,8 +30,8 @@ public static class StarterCanvas
         // hand grabs use this volume, the beam grabs through the canvas. ApplySize keeps it at canvas size
         var volume = slot.AttachComponent<BoxCollider>();
         volume.Type.Value = ColliderType.Trigger;
-        volume.IgnoreRaycasts.Value = true;
-        volume.CharacterCollider.Value = false;
+        volume.SkipRaycasts.Value = true;
+        volume.CharacterSolid.Value = false;
         volume.Size.Value = new float3(Size.x, Size.y, 20f);
 
         var grab = slot.AttachComponent<Grabbable>();

@@ -31,7 +31,7 @@ internal sealed class ArtBlock
         BrowserParts.Panel(Root, color.White, radius);
         var mask = Root.AttachComponent<Mask>();
         mask.StencilMasking.Value = true;
-        mask.ShowMaskGraphic.Value = false;
+        mask.ShowShape.Value = false;
 
         _placeholder = BrowserParts.Child(Root, "Placeholder");
         _placeholderFill = _placeholder.AttachComponent<GradientPanel>();
@@ -89,7 +89,7 @@ internal sealed class ArtBlock
         for (int i = 0; i < name.Length; i++)
         {
             if (!char.IsWhiteSpace(name[i]))
-                return char.ToUpperInvariant(name[i]).ToString();
+                return System.Globalization.StringInfo.GetNextTextElement(name, i).ToUpperInvariant();
         }
         return "?";
     }

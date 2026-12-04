@@ -61,8 +61,8 @@ public sealed class CodeEditor : Component
 
         var col = Slot.AttachComponent<VerticalLayout>();
         col.Spacing.Value = 3f;
-        col.ForceExpandWidth.Value = true;
-        col.ForceExpandHeight.Value = false;
+        col.StretchWidth.Value = true;
+        col.StretchHeight.Value = false;
 
         // embedded reports full height to the parent layout so it takes exactly the room it needs
         if (_autoGrow)
@@ -87,7 +87,7 @@ public sealed class CodeEditor : Component
 
         var bg = host.AttachComponent<Image>();
         bg.Tint.Value = CodeBackground;
-        host.AttachComponent<Mask>().ShowMaskGraphic.Value = true;
+        host.AttachComponent<Mask>().ShowShape.Value = true;
         // embedded, no inner ScrollRect. auto-grow fits every line so it cant scroll anyway
         // a ScrollRect's own SCROLL chunk viewport would ride the outer offset and a fixed material clip rect bloody
         // cant
@@ -100,7 +100,7 @@ public sealed class CodeEditor : Component
         }
 
         // top pinned full width strip, HEIGHT set from the line count, scroll range standalone, block height embedded
-        // explicit pin not a ContentSizeFitter, that shit rewrites the rect the scroll owns -xlinka
+        // explicit pin not a SizeToContent, that shit rewrites the rect the scroll owns -xlinka
         var content = host.AddSlot("Content");
         var contentRect = content.AttachComponent<RectTransform>();
         contentRect.AnchorMin.Value = new float2(0f, 1f);
@@ -116,7 +116,7 @@ public sealed class CodeEditor : Component
             // code text gets its OWN chunk anyway, a keystroke re-highlights the whole block and without a boundary
             // that re-meshes the whole panel body
             // plain chunk root, not scroll content, so it only inherits the panel's scroll offset -xlinka
-            content.AttachComponent<GraphicChunkRoot>();
+            content.AttachComponent<DrawBatchRoot>();
         }
         _contentRect.Target = contentRect;
 

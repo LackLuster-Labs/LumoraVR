@@ -13,7 +13,7 @@ public sealed class OpenDebugWidgetPreset : ActionWidgetPreset
 
     protected override string? Icon => "debug";
 
-    protected override color IconTint => DashTheme.Warning;
+    protected override color IconTint => ActionColour.Of(ActionColour.Debug);
 
     protected override string? Unavailable => Dash == null ? "Widget.Debug.DashOnly".AsLocale("Open from the dash").Resolve() : null;
 

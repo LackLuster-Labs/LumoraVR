@@ -7,13 +7,13 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Clipboard imports must use the same permission gate as world Ctrl+V.
+// clipboard imports have to go through the same permission gate as Ctrl+V in the world
 [ComponentCategory("Hidden")]
 public sealed class PasteWidgetPreset : ActionWidgetPreset
 {
     protected override string Title => WidgetLocale.Paste.Resolve();
     protected override string? Icon => "paste";
-    protected override color IconTint => DashTheme.IconTeal;
+    protected override color IconTint => ActionColour.Of(ActionColour.Paste);
 
     protected override string? Unavailable
     {
@@ -27,7 +27,7 @@ public sealed class PasteWidgetPreset : ActionWidgetPreset
             if (world.State != World.WorldState.Running)
                 return WidgetLocale.WorldLoading.Resolve();
             // the worlds spawn rule not hosting, a guest the world lets bring things in pastes like the host -xlinka
-            return ImportDialog.SpawnRefusalLine(world) == null ? null : WidgetLocale.SpawningOff.Resolve();
+            return ImportPanel.SpawnRefusalLine(world) == null ? null : WidgetLocale.SpawningOff.Resolve();
         }
     }
 

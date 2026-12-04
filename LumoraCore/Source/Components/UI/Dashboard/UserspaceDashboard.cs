@@ -26,8 +26,8 @@ public class UserspaceDashboard : UIComponent
     // design canvas. wider than 16:9 gets more width, narrower keeps the full design width and gets more HEIGHT
     // narrowing the canvas to the window runs the tab bar, top bar and widget cards into each other on a near-square
     // phone, 768 wide on a Fold
-    private const int DesignWidth = 1280;
-    private const int DesignHeight = 720;
+    internal const int DesignWidth = 1280;
+    internal const int DesignHeight = 720;
     private const int MaxCaptureSide = 2560;
     // 1 on a standalone headset, a ViewportTexture has no mipmaps so minification aliases like hell and text turns to noise -xlinka
     private static int SupersampleScale => Engine.IsStandaloneHeadset ? 1 : 2;
@@ -155,6 +155,8 @@ public class UserspaceDashboard : UIComponent
             directorSlot.AttachComponent<CameraDirector>();
         if (directorSlot.GetComponent<SocialNotifications>() == null)
             directorSlot.AttachComponent<SocialNotifications>();
+        if (directorSlot.GetComponent<MuteCue>() == null)
+            directorSlot.AttachComponent<MuteCue>();
         EnsureBuilt();
         ApplyOpenState();
         ScheduleRigParkAfterWarmup();
@@ -495,6 +497,25 @@ public class UserspaceDashboard : UIComponent
             Slot.LocalScale.Value = Slot.LocalScale.Value * grow;
     }
 
+    // the lens and window shape the pointer plane was last fitted to
+    private float _fitFovY;
+    private float _fitAspect;
+
+    // lasers cast before this frame's late fit, so a lens that moved at the top of the frame would meet last frame's
+    // plane and land the pointer off by tan(new/2)/tan(old/2) from the window middle. the surface asks before every
+    // projection, it refits only when the published lens or shape moved since the last fit - xlinka
+    internal void MatchDesktopLens()
+    {
+        if (!IsOpen.Value)
+            return;
+        var input = Engine.Current?.InputInterface;
+        if (input == null || input.VR_Active)
+            return;
+        if (input.DesktopCameraFovY == _fitFovY && input.DesktopViewportAspect == _fitAspect)
+            return;
+        PositionDesktopProjection(input);
+    }
+
     private void PositionDesktopProjection(InputInterface? input)
     {
         if (input == null || _displayMesh == null || !input.DesktopCameraPoseValid)
@@ -519,7 +540,9 @@ public class UserspaceDashboard : UIComponent
         var forward = camRot * new float3(0f, 0f, -1f);
         float distance = MathF.Max(Distance.Value, 0.2f);
 
-        float viewportHeight = 2f * distance * MathF.Tan(input.DesktopCameraFovY * (MathF.PI / 180f) * 0.5f);
+        _fitFovY = input.DesktopCameraFovY;
+        _fitAspect = input.DesktopViewportAspect;
+        float viewportHeight = 2f * distance * MathF.Tan(_fitFovY * (MathF.PI / 180f) * 0.5f);
 
         // readable face is +Z, the camera looks down -Z so camRot already faces it at the viewer
         // lifted with the picture when a phone keyboard is up, so the pointer ray still hits what's drawn
@@ -625,25 +648,70 @@ public class UserspaceDashboard : UIComponent
     public void SetAspect(float aspect)
     {
         if (aspect <= 0.1f) return;
+        // a phone lays the same design out on fewer units so each one is bigger on its small screen, it fills the
+        // screen exactly so it steps finer. anywhere else compact is 1 and this is the design box - xlinka
+        var input = Engine.Current?.InputInterface;
+        float compact = HandheldScreen.Compact(input, DesignWidth, DesignHeight, size: SettledUiSize(input));
+        int designW = DesignWidth;
+        int designH = DesignHeight;
+        int step = 64;
+        if (compact != 1f)
+        {
+            designW = (int)MathF.Round(DesignWidth * compact);
+            designH = (int)MathF.Round(DesignHeight * compact);
+            if (compact < 1f)
+                step = 16;
+        }
         // quantized so near-16:9 windows hit the design size and resize jitter can't trigger full canvas rebuilds
-        int w = DesignWidth;
-        int h = DesignHeight;
+        int w = designW;
+        int h = designH;
         if (aspect >= (float)DesignWidth / DesignHeight)
-            w = System.Math.Clamp((int)System.MathF.Round(DesignHeight * aspect / 64f) * 64, DesignWidth, MaxCaptureSide);
+            w = System.Math.Clamp((int)System.MathF.Round(designH * aspect / step) * step, designW, MaxCaptureSide);
         else
-            h = System.Math.Clamp((int)System.MathF.Round(DesignWidth / aspect / 64f) * 64, DesignHeight, MaxCaptureSide);
-        if (w == _captureWidth && h == _captureHeight) return;
+            h = System.Math.Clamp((int)System.MathF.Round(designW / aspect / step) * step, designH, MaxCaptureSide);
+        var capture = CaptureSize(input, w, h, compact < 1f);
+        // a thumb covers more than a cursor, a near miss on a phone still lands on the control it was meant for. set
+        // before the size check, a display size change can move the density and leave the canvas as it was
+        float touch = HandheldScreen.TouchTargetMm * HandheldScreen.UnitsPerMillimetre(input, h);
+        if (_canvasSlot?.GetComponent<Canvas>() is { } canvas && canvas.TouchTarget != touch)
+            canvas.TouchTarget = touch;
+        if (w == _captureWidth && h == _captureHeight && capture == _capturePixels) return;
 
         _captureWidth = w;
         _captureHeight = h;
+        _capturePixels = capture;
         if (_dashboard != null) _dashboard.Size.Value = new float2(w, h);
         if (_renderTexture != null)
         {
-            _renderTexture.Size.Value = new int2(w * SupersampleScale, h * SupersampleScale);
+            _renderTexture.Size.Value = capture;
             _renderTexture.OrthographicSize.Value = h * CanvasScale;
         }
         if (_displayMesh != null)
             _displayMesh.Size.Value = new float2(DisplayHeight.Value * ((float)w / h), DisplayHeight.Value);
+    }
+
+    // the UI size row sits on the dash it sizes, so a new size waits for the press to let go, or the dash would move
+    // the slider out from under the drag - xlinka
+    private float _uiSize = float.NaN;
+
+    private float SettledUiSize(InputInterface? input)
+    {
+        float wanted = EngineSettings.UiSize;
+        if (wanted != _uiSize && (float.IsNaN(_uiSize) || input?.Mouse?.LeftButton.Held != true))
+            _uiSize = wanted;
+        return _uiSize;
+    }
+
+    // the supersampled capture, on a phone at least a pixel for every screen pixel it is stretched over
+    private int2 _capturePixels;
+
+    private static int2 CaptureSize(InputInterface? input, int w, int h, bool phone)
+    {
+        float scale = SupersampleScale;
+        if (phone && input != null && input.Display.Known && w > 0 && h > 0)
+            scale = System.Math.Clamp(MathF.Max(input.Display.Window.x / (float)w, input.Display.Window.y / (float)h), scale, 4f);
+        return scale == SupersampleScale ? new int2(w * SupersampleScale, h * SupersampleScale)
+            : new int2((int)MathF.Ceiling(w * scale), (int)MathF.Ceiling(h * scale));
     }
 
     public bool FeedAxis(float2 axis)
@@ -670,26 +738,14 @@ public class UserspaceDashboard : UIComponent
 
     public bool CurrentScreenTakesKeys => KeyScreen is IDashboardKeyInput;
 
-    public void FeedSearchChar(char c)
+    public bool FeedSearchChar(char c)
     {
-        // current screen gets the keystroke first, inline name fields etc, then falls through to the file browser
-        // search
-        // buffer only if nothing ate it, and only on the dash -xlinka
-        var screen = KeyScreen;
-        if (screen is IDashboardKeyInput k && k.ConsumeChar(c))
-            return;
-        if (PanelTakesKeys)
-            return;
-        if (screen is FileBrowserScreen browser)
-            browser.SetSearch(browser.SearchText + c);
+        return KeyScreen is IDashboardKeyInput k && k.ConsumeChar(c);
     }
 
-    public void FeedSearchBackspace()
+    public bool FeedSearchBackspace()
     {
-        if (KeyScreen is IDashboardKeyInput k && k.ConsumeBackspace())
-            return;
-        if (!PanelTakesKeys && KeyScreen is FileBrowserScreen browser && browser.SearchText.Length > 0)
-            browser.SetSearch(TextElements.RemoveLast(browser.SearchText));
+        return KeyScreen is IDashboardKeyInput k && k.ConsumeBackspace();
     }
 
     public bool FeedEnter()
@@ -743,7 +799,7 @@ public class UserspaceDashboard : UIComponent
     }
 
     // reach = beam distance to the surface, metres
-    public void UpdateVrPointer(InteractionLaser laser, int pointerId, float2 normalized, bool pressed, float reach = 0f)
+    public void UpdateVrPointer(InteractionBeam laser, int pointerId, float2 normalized, bool pressed, float reach = 0f)
     {
         UpdateSurfacePointer(VrSource(laser), pointerId, normalized, pressed, reach);
     }
@@ -786,13 +842,13 @@ public class UserspaceDashboard : UIComponent
         return MathF.Max(MinRigReach, reach * rigUnit / surfaceUnit);
     }
 
-    public IGrabbable? TryGrabVrPointer(InteractionLaser laser, int pointerId)
+    public IGrabbable? TryGrabVrPointer(InteractionBeam laser, int pointerId)
         => _canvasSlot?.GetComponent<Canvas>()?.TryGrab(VrSource(laser), pointerId);
 
-    public string? HoveredTip(InteractionLaser laser)
+    public string? HoveredTip(InteractionBeam laser)
         => _canvasSlot?.GetComponent<Canvas>()?.HoveredTip(VrSource(laser), laser.PointerId);
 
-    public bool TryReceiveVrPointer(InteractionLaser laser, int pointerId, IReadOnlyList<IGrabbable> items)
+    public bool TryReceiveVrPointer(InteractionBeam laser, int pointerId, IReadOnlyList<IGrabbable> items)
         => _canvasSlot?.GetComponent<Canvas>()?.TryReceive(items, VrSource(laser), pointerId) == true;
 
     // canvas point to surface pose, plus the world size of one canvas pixel there
@@ -816,19 +872,19 @@ public class UserspaceDashboard : UIComponent
         return true;
     }
 
-    public void ClearVrPointer(InteractionLaser laser, int pointerId)
+    public void ClearVrPointer(InteractionBeam laser, int pointerId)
     {
         var canvas = _canvasSlot?.GetComponent<Canvas>();
         canvas?.ClearPointer(VrSource(laser), pointerId, World?.LocalUser);
     }
 
-    public bool ProcessVrAxis(InteractionLaser laser, int pointerId, float2 axis)
-        => _canvasSlot?.GetComponent<Canvas>()?.ProcessAxis(VrSource(laser), pointerId, axis) == true;
+    public bool ProcessVrAxis(InteractionBeam laser, int pointerId, float2 axis)
+        => _canvasSlot?.GetComponent<Canvas>()?.HandleScroll(VrSource(laser), pointerId, axis) == true;
 
-    public ScrollRect? ScrollUnderVrPointer(InteractionLaser laser, int pointerId)
+    public ScrollRect? ScrollUnderVrPointer(InteractionBeam laser, int pointerId)
         => _canvasSlot?.GetComponent<Canvas>()?.ScrollUnder(VrSource(laser), pointerId);
 
-    private static UIInteractionSource VrSource(InteractionLaser laser)
+    private static UIInteractionSource VrSource(InteractionBeam laser)
     {
         return laser?.ControllerSide.Value == Chirality.Left
             ? UIInteractionSource.VRLeft
@@ -855,7 +911,7 @@ public class UserspaceDashboard : UIComponent
         _grabHandle = Slot.GetComponent<Grabbable>() ?? Slot.AttachComponent<Grabbable>();
         _grabHandle.AllowGrab.Value = false;
         _grabHandle.Scalable.Value = true;
-        _grabHandle.Receivable.Value = false;
+        _grabHandle.Droppable.Value = false;
         _grabHandle.InteractionPriority.Value = -1;
         _grabHandle.OnLocalReleased += OnLetGo;
     }
@@ -868,7 +924,7 @@ public class UserspaceDashboard : UIComponent
     {
         // SyncRef.Target rejects a cross-world FontProvider so every import dialog makes its own provider from this
         // URL - xlinka
-        ImportDialog.DefaultFontUrl ??= DefaultFontUri;
+        ImportPanel.DefaultFontUrl ??= DefaultFontUri;
 
         if (Font.Target == null)
         {
@@ -928,7 +984,8 @@ public class UserspaceDashboard : UIComponent
         _dashboard.FontMono.Target = FontMono.Target;
 
         _renderTexture = _renderRig.AttachComponent<RenderTextureProvider>();
-        _renderTexture.Size.Value = new int2(_captureWidth * SupersampleScale, _captureHeight * SupersampleScale);
+        _capturePixels = new int2(_captureWidth * SupersampleScale, _captureHeight * SupersampleScale);
+        _renderTexture.Size.Value = _capturePixels;
         // transparent clear, the UI blends over nothing and comes out premultiplied by its coverage which the
         // surface and desktop composites expect. as straight alpha it looks ghostly as fuck
         _renderTexture.ClearColor.Value = color.Transparent;
@@ -972,6 +1029,9 @@ public class UserspaceDashboard : UIComponent
 
     // only the renderer stops, DashSurfacePortal projects the laser onto this slots z=0 plane and divides by this
     // meshs Size so pose and size have to stay live or the cursor just dies -xlinka
+    // drawn flat over the whole window, above every panel in the view however near it is
+    public bool DrawnOverView => _externalDisplay;
+
     public void SetExternalDisplay(bool external)
     {
         if (_externalDisplay == external)
@@ -995,25 +1055,26 @@ public class UserspaceDashboard : UIComponent
         _defaultScreensBuilt = true;
 
         var dash = _dashboard!;
+        // each app in its own ActionColour, the dock and its window title wear the same one
         var home = dash.AddScreen<HomeScreen>("Home", new color(0.94f, 0.81f, 0f, 1f));
-        dash.AddScreen<WorldsScreen>("Dash.Screen.Worlds".AsLocale("Worlds").Resolve(), new color(0.20f, 0.80f, 1f, 1f), icon: "worlds");
-        dash.AddScreen<GroupsScreen>("Dash.Screen.Groups".AsLocale("Groups").Resolve(), new color(0.55f, 0.45f, 0.95f, 1f), icon: "groups");
-        dash.AddScreen<PeopleScreen>("Dash.Screen.Friends".AsLocale("Friends").Resolve(), new color(0.30f, 1f, 0.80f, 1f), icon: "friends");
-        dash.AddScreen<InventoryScreen>("Dash.Screen.Inventory".AsLocale("Inventory").Resolve(), new color(0.85f, 0.60f, 0.22f, 1f),
+        dash.AddScreen<WorldsScreen>("Dash.Screen.Worlds".AsLocale("Worlds").Resolve(), ActionColour.Of(ActionColour.Worlds), icon: "worlds");
+        dash.AddScreen<GroupsScreen>("Dash.Screen.Groups".AsLocale("Groups").Resolve(), ActionColour.Of(ActionColour.Groups), icon: "groups");
+        dash.AddScreen<PeopleScreen>("Dash.Screen.Friends".AsLocale("Friends").Resolve(), ActionColour.Of(ActionColour.Friends), icon: "friends");
+        dash.AddScreen<InventoryScreen>("Dash.Screen.Inventory".AsLocale("Inventory").Resolve(), ActionColour.Of(ActionColour.Inventory),
             icon: "inventory");
-        dash.AddScreen<SessionScreen>("Dash.Screen.Session".AsLocale("Session").Resolve(), new color(0.25f, 0.55f, 1f, 1f), icon: "session");
+        dash.AddScreen<SessionScreen>("Dash.Screen.Session".AsLocale("Session").Resolve(), ActionColour.Of(ActionColour.Session), icon: "session");
         // only where the desktop can be reached, so not under Wine and not without a display server -xlinka
         if (Lumora.Core.Desktop.DesktopPlatform.IsSupported)
-            dash.AddScreen<DesktopScreen>("Dash.Screen.Desktop".AsLocale("Desktop").Resolve(), new color(0.93f, 0.45f, 0.80f, 1f),
+            dash.AddScreen<DesktopScreen>("Dash.Screen.Desktop".AsLocale("Desktop").Resolve(), ActionColour.Of(ActionColour.Desktop),
                 icon: "desktop", dockGroup: 1);
-        dash.AddScreen<FileBrowserScreen>("Dash.Screen.Files".AsLocale("Files").Resolve(), new color(0.70f, 0.66f, 0.32f, 1f),
+        dash.AddScreen<FileBrowserScreen>("Dash.Screen.Files".AsLocale("Files").Resolve(), ActionColour.Of(ActionColour.Files),
             icon: "files", dockGroup: 1);
-        dash.AddScreen<SettingsScreen>("Dash.Screen.Settings".AsLocale("Settings").Resolve(), new color(1f, 0.22f, 0.28f, 1f),
+        dash.AddScreen<SettingsScreen>("Dash.Screen.Settings".AsLocale("Settings").Resolve(), ActionColour.Of(ActionColour.Settings),
             icon: "settings", dockGroup: 1);
         // opened from the workspace Debug card, not the dock
-        dash.AddScreen<DebugScreen>("Dash.Screen.Debug".AsLocale("Debug").Resolve(), new color(0.45f, 0.78f, 0.55f, 1f),
+        dash.AddScreen<DebugScreen>("Dash.Screen.Debug".AsLocale("Debug").Resolve(), ActionColour.Of(ActionColour.Debug),
             showInNav: false, icon: "debug");
-        dash.AddScreen<ExitScreen>("Dash.Screen.Exit".AsLocale("Exit").Resolve(), new color(1f, 0.30f, 0.32f, 1f), icon: "exit", dockGroup: 2);
+        dash.AddScreen<ExitScreen>("Dash.Screen.Exit".AsLocale("Exit").Resolve(), ActionColour.Destroy, icon: "exit", dockGroup: 2);
 
         // app windows and detached panels are per-run, start on Home with all apps closed even with an old saved
         // workspace. home widget positions persist

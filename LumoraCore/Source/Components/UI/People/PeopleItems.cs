@@ -54,12 +54,13 @@ internal static class PeopleMetrics
     public const float ActionHeight = 30f;
     public const float SwitchSegment = 92f;
     public const float TitleHeight = 44f;
-    public const float ComposeHeight = 44f;
+    public const float ComposeHeight = 84f;
 
     public const float PillGap = 8f;
     public const float ActionWidth = 104f;
 
     public const float WhereHeight = 76f;
+    public const float NoteFieldHeight = 38f;
     public const float BadgeHeight = 50f;
     public const float GroupHeight = 50f;
     public const float FactHeight = 30f;
@@ -123,6 +124,8 @@ internal sealed class PeoplePersonItem : ListingItem
     public string Chip = string.Empty;
     public color ChipTint = DashTheme.Accent;
     public PeopleAction Action = PeopleAction.OpenPerson;
+    // a press goes to their chat, a friend while chat is the side last picked
+    public bool OpensChat;
     public Func<string, bool>? IsShown;
 
     public PeoplePersonItem(string key) : base(key)
@@ -151,7 +154,6 @@ internal sealed class PeopleWhereItem : ListingItem
     public string Initial = "?";
     public color Tint = DashTheme.Surface;
     public bool InWorld;
-    public bool CanJoin;
 
     public PeopleWhereItem(string key) : base(key)
     {
@@ -353,6 +355,20 @@ internal sealed class PeopleActionsItem : ListingItem
     {
         Buttons.Add(new Entry(label, action, lit, danger, width));
         return this;
+    }
+}
+
+// the private note on a profile, one field under its own section title
+internal sealed class PeopleNoteFieldItem : ListingItem
+{
+    public string Placeholder = string.Empty;
+    public int MaxLength = 64;
+    public Func<string>? Read;
+    public Action<string>? Write;
+
+    public PeopleNoteFieldItem(string key) : base(key)
+    {
+        Kind = PeopleScreen.KindNoteField;
     }
 }
 

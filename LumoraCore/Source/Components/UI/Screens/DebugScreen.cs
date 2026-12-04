@@ -41,16 +41,16 @@ public sealed class DebugScreen : WidgetScreen
         col.PaddingRight.Value = 16f;
         col.PaddingTop.Value = 16f;
         col.PaddingBottom.Value = 16f;
-        col.ForceExpandWidth.Value = true;
-        col.ForceExpandHeight.Value = false;
+        col.StretchWidth.Value = true;
+        col.StretchHeight.Value = false;
 
         var tabBar = root.AddSlot("Tabs");
         tabBar.AttachComponent<RectTransform>();
         SetFixedHeight(tabBar, TabBarHeight);
         var tabRow = tabBar.AttachComponent<HorizontalLayout>();
         tabRow.Spacing.Value = 8f;
-        tabRow.ForceExpandWidth.Value = true;
-        tabRow.ForceExpandHeight.Value = true;
+        tabRow.StretchWidth.Value = true;
+        tabRow.StretchHeight.Value = true;
 
         var contentHost = root.AddSlot("Content");
         contentHost.AttachComponent<RectTransform>();
@@ -74,8 +74,8 @@ public sealed class DebugScreen : WidgetScreen
     {
         var column = page.AttachComponent<VerticalLayout>();
         column.Spacing.Value = 8f;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
         info.Slot.AttachComponent<LayoutElement>().FlexibleHeight.Value = 1f;
 
         var row = page.AddSlot("Actions");
@@ -83,8 +83,8 @@ public sealed class DebugScreen : WidgetScreen
         SetFixedHeight(row, ActionRowHeight);
         var layout = row.AttachComponent<HorizontalLayout>();
         layout.Spacing.Value = 10f;
-        layout.ForceExpandWidth.Value = false;
-        layout.ForceExpandHeight.Value = true;
+        layout.StretchWidth.Value = false;
+        layout.StretchHeight.Value = true;
         AddInlineButton(row, ReloadLabel.Resolve(), ControlFill, 170f, ReloadFocused);
 
         var status = row.AddSlot("Status");

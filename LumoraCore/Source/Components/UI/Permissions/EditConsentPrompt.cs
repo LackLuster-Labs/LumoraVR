@@ -8,7 +8,8 @@ using Lumora.Core.Networking.Session;
 
 namespace Lumora.Core.Components.UI;
 
-// Allow dead for 3 s so an in-flight click can't land. closing without a choice counts as unanswered -xlinka
+// Allow dead for 3 s so an in-flight click can't land. only an option closes the question, a stray press beside it
+// or a screen switch leaves it up. closing without a choice counts as unanswered -xlinka
 [ComponentCategory("Hidden")]
 public sealed class EditConsentPrompt : Component
 {
@@ -134,7 +135,8 @@ public sealed class EditConsentPrompt : Component
             Invoker = Slot,
             CancelIndex = -1,
             DefaultIndex = -1,
-            DismissOnScrim = true,
+            DismissOnScrim = false,
+            StaysUntilChosen = true,
         };
         request.AddOption(EditConsentLocale.Deny);
         request.AddOption(EditConsentLocale.Allow, ModalOptionStyle.Accent);

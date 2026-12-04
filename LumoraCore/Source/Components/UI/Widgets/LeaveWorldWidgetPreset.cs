@@ -13,7 +13,7 @@ public sealed class LeaveWorldWidgetPreset : ActionWidgetPreset
 {
     protected override string Title => WidgetLocale.LeaveWorld.Resolve();
     protected override string? Icon => "leave";
-    protected override color IconTint => DashTheme.Negative;
+    protected override color IconTint => ActionColour.Destroy;
 
     protected override string? Unavailable
     {

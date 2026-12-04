@@ -94,7 +94,7 @@ internal sealed class DashScrollbar
     {
         var handleSlot = track?.FindChild("Handle", recursive: false);
         var handle = handleSlot?.GetComponent<RectTransform>();
-        var interaction = handleSlot?.GetComponent<InteractionElement>();
+        var interaction = handleSlot?.GetComponent<PointerElement>();
         if (track == null || handle == null || interaction == null)
             return null;
         var bar = new DashScrollbar(track, handle);
@@ -104,12 +104,12 @@ internal sealed class DashScrollbar
         return bar;
     }
 
-    internal static InteractionElement CreateHandleInteraction(Slot handle, IField<color> tint)
+    internal static PointerElement CreateHandleInteraction(Slot handle, IField<color> tint)
     {
-        var interaction = handle.AttachComponent<InteractionElement>();
-        var driver = interaction.AddColorDriver(tint, tint.Value, InteractionColorMode.Direct);
-        driver.HighlightColor.Value = DashTheme.AccentHover;
-        driver.PressedColor.Value = DashTheme.AccentPressed;
+        var interaction = handle.AttachComponent<PointerElement>();
+        var driver = interaction.AddStateTint(tint, tint.Value, TintBlend.Replace);
+        driver.HoverColor.Value = DashTheme.AccentHover;
+        driver.PushedColor.Value = DashTheme.AccentPressed;
         driver.DisabledColor.Value = DashTheme.TextMuted;
         driver.Apply(interaction);
         return interaction;
@@ -219,7 +219,7 @@ internal sealed class DashScrollbar
         if (!_track.ActiveSelf.Value)
             _track.ActiveSelf.Value = true;
         // a just-shown track has no rect until the next layout pass
-        if ((_trackRect?.LocalComputeRect.height ?? 0f) <= MinHandleHeight)
+        if ((_trackRect?.ArrangedRect.height ?? 0f) <= MinHandleHeight)
         {
             if (!_retryQueued && _retries++ < MaxRetries)
             {
@@ -229,10 +229,6 @@ internal sealed class DashScrollbar
             return;
         }
         _retries = 0;
-
-        // clamp to the possibly shrunk range so it can't rest past the bottom
-        if (_scroll.AbsolutePosition.y > maxScroll)
-            _scroll.AbsolutePosition = new float2(0f, maxScroll);
 
         float track = TrackHeight(viewportHeight);
         float handleHeight = HandleHeight(track, viewportHeight, contentHeight);
@@ -248,12 +244,16 @@ internal sealed class DashScrollbar
         Refresh();
     }
 
+    // never less than the scroll's own range. a list that pins its height tells the scroll at once and its rect a
+    // layout pass later, read off the rect alone the bar pulled a growing chat up by every new line - xlinka
     private bool Measure(out float viewportHeight, out float contentHeight)
     {
-        viewportHeight = _viewport?.LocalComputeRect.height ?? 0f;
-        contentHeight = _content?.LocalComputeRect.height ?? 0f;
-        return _scroll != null && !_scroll.IsDestroyed
-            && viewportHeight > LaidOutViewportFloor && contentHeight > 0f;
+        viewportHeight = _viewport?.ArrangedRect.height ?? 0f;
+        contentHeight = _content?.ArrangedRect.height ?? 0f;
+        if (_scroll == null || _scroll.IsDestroyed || !(viewportHeight > LaidOutViewportFloor) || !(contentHeight > 0f))
+            return false;
+        contentHeight = MathF.Max(contentHeight, viewportHeight + _scroll.ScrollRange.y);
+        return true;
     }
 
     // handle size and travel come from the track, which can be shorter than the viewport, inspector jump caps at the
@@ -261,7 +261,7 @@ internal sealed class DashScrollbar
     // sized off the viewport it runs past the track end onto the bottom cap -xlinka
     private float TrackHeight(float viewportHeight)
     {
-        float height = _trackRect?.LocalComputeRect.height ?? 0f;
+        float height = _trackRect?.ArrangedRect.height ?? 0f;
         return height > MinHandleHeight ? height : viewportHeight;
     }
 

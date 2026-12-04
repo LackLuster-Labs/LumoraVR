@@ -10,7 +10,7 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// Show one notice at a time, a few seconds apart. Group people arriving together or leaving together.
+// one notice at a time a few seconds apart, people arriving or leaving together get grouped
 [ComponentCategory("Hidden")]
 public sealed class SocialNotifications : Component
 {
@@ -42,6 +42,20 @@ public sealed class SocialNotifications : Component
     private readonly List<string> _left = new();
     private readonly ConcurrentQueue<string> _cameOnline = new();
     private readonly List<string> _online = new();
+    // the accounts behind _online, so one name can open that friend
+    private readonly List<string> _onlineIds = new();
+    private readonly ConcurrentQueue<(string? Account, ShareInbox.Arrival Arrival)> _shareArrivals = new();
+    private readonly Queue<ShareInbox.Arrival> _shareWaiting = new();
+    private readonly HashSet<string> _seenShares = new(StringComparer.Ordinal);
+    private string? _shareAccount;
+    private NoticeChime? _chime;
+
+    public override void OnAwake()
+    {
+        base.OnAwake();
+        ShareInbox.Arrived += SharesArrived;
+        SharesArrived(new ShareInbox.Arrival(ShareInbox.Requests, true));
+    }
 
     public override void OnCommonUpdate()
     {
@@ -62,6 +76,7 @@ public sealed class SocialNotifications : Component
             }
         }
         CheckAccount();
+        TakeShares();
         double now = World.Time.TotalTime;
         var focus = Engine.Current?.WorldManager?.FocusedWorld;
         Watch(focus, now);
@@ -74,7 +89,7 @@ public sealed class SocialNotifications : Component
         if (!EngineSettings.NoticeLeaves)
             _left.Clear();
         if (!EngineSettings.NoticeFriendsOnline)
-            _online.Clear();
+            ClearOnline();
 
         if (now < _nextNotice)
             return;
@@ -86,16 +101,28 @@ public sealed class SocialNotifications : Component
             if (!ShouldShow(social, message))
                 return;
             ShowMessage(focus, social!, message);
+            Chime(message.IsInvite ? NoticeChime.Kind.Invite : NoticeChime.Kind.Message);
             _nextNotice = now + Spacing;
             return;
         }
-        if (Announce(focus, _joined, "Social.Toast.Joined".AsLocale("{0} joined", First(_joined)),
-                "Social.Toast.JoinedMany".AsLocale("{0} people joined", _joined.Count))
-            || Announce(focus, _left, "Social.Toast.Left".AsLocale("{0} left", First(_left)),
-                "Social.Toast.LeftMany".AsLocale("{0} people left", _left.Count))
-            || Announce(focus, _online, "Social.Toast.Online".AsLocale("{0} is online", First(_online)),
-                "Social.Toast.OnlineMany".AsLocale("{0} friends are online", _online.Count)))
+        if (ShowShare(focus))
+        {
             _nextNotice = now + Spacing;
+            return;
+        }
+        // one friend online opens that friend, more open the list. arrivals and leavers open the session's users
+        var online = _onlineIds.Count == 1 && _online.Count == 1 ? NoticeTargets.Person(_onlineIds[0]) : NoticeTargets.Friends;
+        if (Announce(focus, _joined, "Social.Toast.Joined".AsLocale("{0} joined", First(_joined)),
+                "Social.Toast.JoinedMany".AsLocale("{0} people joined", _joined.Count), NoticeTargets.SessionUsers, NoticeChime.Kind.Join)
+            || Announce(focus, _left, "Social.Toast.Left".AsLocale("{0} left", First(_left)),
+                "Social.Toast.LeftMany".AsLocale("{0} people left", _left.Count), NoticeTargets.SessionUsers, NoticeChime.Kind.Leave)
+            || Announce(focus, _online, "Social.Toast.Online".AsLocale("{0} is online", First(_online)),
+                "Social.Toast.OnlineMany".AsLocale("{0} friends are online", _online.Count), online, NoticeChime.Kind.Online))
+        {
+            if (_online.Count == 0)
+                _onlineIds.Clear();
+            _nextNotice = now + Spacing;
+        }
     }
 
     private static void ShowMessage(Lumora.Core.World focus, ISocialService social, ChatMessageInfo message)
@@ -110,12 +137,19 @@ public sealed class SocialNotifications : Component
         body = body.Replace('\r', ' ').Replace('\n', ' ');
         if (body.Length > 180)
             body = body[..177] + "...";
-        body += "\n" + "Social.Toast.OpenChat".AsLocale("Open Friends to view or reply.").Resolve();
-        focus.RunSynchronously(() => FavouriteNotice.ShowLocal(focus, null, title, body));
+        body += "\n" + "Social.Toast.ClickChat".AsLocale("Click to open the chat").Resolve();
+        // the card opens the chat, where an invite's own card is. only the Join pill joins, a stray click on the card
+        // never moves anyone to another world - xlinka
+        var open = NoticeTargets.Chat(message.SenderId);
+        FavouriteNotice.Pill? join = message.IsInvite
+            ? new FavouriteNotice.Pill(InviteLocale.CardJoin.Resolve(), DashTheme.Accent, DashTheme.AccentHover, DashTheme.OnAccent,
+                NoticeTargets.Join(message, title))
+            : null;
+        focus.RunSynchronously(() => FavouriteNotice.ShowLocal(focus, null, title, body, open, join));
     }
 
     // one name shows who, more shows the count and lists them underneath
-    private static bool Announce(Lumora.Core.World focus, List<string> names, LocaleText one, LocaleText many)
+    private bool Announce(Lumora.Core.World focus, List<string> names, LocaleText one, LocaleText many, Action open, NoticeChime.Kind sound)
     {
         if (names.Count == 0)
             return false;
@@ -124,11 +158,82 @@ public sealed class SocialNotifications : Component
         if (body.Length > 180)
             body = body[..177] + "...";
         names.Clear();
-        focus.RunSynchronously(() => FavouriteNotice.ShowLocal(focus, null, title, body));
+        focus.RunSynchronously(() => FavouriteNotice.ShowLocal(focus, null, title, body, open));
+        Chime(sound);
         return true;
     }
 
+    // the notice switches decide what shows, these only add the sound to it -xlinka
+    private void Chime(NoticeChime.Kind kind)
+    {
+        bool on = kind switch
+        {
+            NoticeChime.Kind.Message => EngineSettings.NoticeSoundMessages,
+            NoticeChime.Kind.Invite => EngineSettings.NoticeSoundInvites,
+            NoticeChime.Kind.Join or NoticeChime.Kind.Leave => EngineSettings.NoticeSoundJoins,
+            _ => EngineSettings.NoticeSoundOnline,
+        };
+        if (!on || Slot == null || Slot.IsDestroyed)
+            return;
+        if (_chime is not { IsDestroyed: false })
+            _chime = NoticeChime.Make(Slot);
+        _chime.Play(kind);
+    }
+
     private static string First(List<string> names) => names.Count > 0 ? names[0] : string.Empty;
+
+    private void SharesArrived(ShareInbox.Arrival arrival)
+        => _shareArrivals.Enqueue((InventorySync.Account, arrival));
+
+    private void TakeShares()
+    {
+        string? account = InventorySync.SignedIn ? InventorySync.Account : null;
+        if (_shareAccount != account)
+        {
+            _shareAccount = account;
+            _shareWaiting.Clear();
+            _seenShares.Clear();
+        }
+        while (_shareArrivals.TryDequeue(out var incoming))
+        {
+            if (account == null || incoming.Account != account)
+                continue;
+            var fresh = new List<InventoryShareRequest>();
+            foreach (var request in incoming.Arrival.Requests)
+            {
+                if (_seenShares.Add(request.Id))
+                    fresh.Add(request);
+            }
+            if (incoming.Arrival.AtSignIn && fresh.Count > 0)
+                _shareWaiting.Enqueue(new ShareInbox.Arrival(fresh, true));
+            else
+                foreach (var request in fresh)
+                    _shareWaiting.Enqueue(new ShareInbox.Arrival(new[] { request }, false));
+        }
+    }
+
+    private bool ShowShare(Lumora.Core.World focus)
+    {
+        while (_shareWaiting.TryDequeue(out var arrival))
+        {
+            var pending = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var request in ShareInbox.Requests)
+                pending.Add(request.Id);
+            var requests = new List<InventoryShareRequest>();
+            foreach (var request in arrival.Requests)
+                if (pending.Contains(request.Id))
+                    requests.Add(request);
+            if (requests.Count == 0)
+                continue;
+            string title = InventoryScreenLocale.Incoming.Resolve();
+            string body = arrival.AtSignIn
+                ? InventoryLocale.SharesWaiting(requests.Count).Resolve()
+                : InventoryLocale.WantsToShare(Short(requests[0].SenderName), Short(requests[0].Name)).Resolve();
+            focus.RunSynchronously(() => FavouriteNotice.ShowLocal(focus, null, title, body, ShareInbox.RequestOpen));
+            return true;
+        }
+        return false;
+    }
 
     private static string Short(string name) => name.Length > NameChars ? name[..(NameChars - 3)] + "..." : name;
 
@@ -273,9 +378,18 @@ public sealed class SocialNotifications : Component
             if (social == null || string.IsNullOrEmpty(userId) || social.IsBlocked(userId))
                 continue;
             string name = social.FindFriend(userId)?.Username ?? string.Empty;
-            if (name.Length > 0)
-                AddName(_online, Short(name));
+            if (name.Length == 0)
+                continue;
+            AddName(_online, Short(name));
+            if (!_onlineIds.Contains(userId))
+                _onlineIds.Add(userId);
         }
+    }
+
+    private void ClearOnline()
+    {
+        _online.Clear();
+        _onlineIds.Clear();
     }
 
     private void CheckAccount()
@@ -286,7 +400,7 @@ public sealed class SocialNotifications : Component
             _waiting.Clear();
             _seen.Clear();
             _seenOrder.Clear();
-            _online.Clear();
+            ClearOnline();
             while (_cameOnline.TryDequeue(out _))
             {
             }
@@ -310,6 +424,7 @@ public sealed class SocialNotifications : Component
 
     public override void OnDestroy()
     {
+        ShareInbox.Arrived -= SharesArrived;
         if (_social != null)
         {
             _social.MessageReceived -= Received;

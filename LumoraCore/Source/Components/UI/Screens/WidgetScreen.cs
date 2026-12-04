@@ -20,9 +20,8 @@ public abstract class WidgetScreen : DashboardScreen
     protected static readonly color TabFill = DashTheme.Surface;
     protected static readonly color TextPrimary = DashTheme.Text;
     protected static readonly color TextDim = DashTheme.TextDim;
-    // TextDim not TextMuted, used at heading size for real headings and muted at 17 reads as disabled.
-    // AddSectionLabel
-    // is the small muted one -xlinka
+    // TextDim not TextMuted, its used at heading size for real headings and muted at 17 reads as disabled
+    // AddSectionLabel is the small muted one - xlinka
     protected static readonly color SectionTitleColor = DashTheme.TextDim;
 
     protected Dashboard? _dashboard;
@@ -42,15 +41,15 @@ public abstract class WidgetScreen : DashboardScreen
     {
         var row = page.AddSlot(name);
         row.AttachComponent<RectTransform>();
-        row.AttachComponent<GraphicChunkRoot>();
+        row.AttachComponent<DrawBatchRoot>();
         SetFixedHeight(row, RowHeight);
         ApplyRoundedPanel(row, RowFill, RowBorder);
         var h = row.AttachComponent<HorizontalLayout>();
         h.Spacing.Value = 12f;
         h.PaddingLeft.Value = 12f;
         h.PaddingRight.Value = 12f;
-        h.ForceExpandWidth.Value = false;
-        h.ForceExpandHeight.Value = true;
+        h.StretchWidth.Value = false;
+        h.StretchHeight.Value = true;
         return row;
     }
 
@@ -141,15 +140,15 @@ public abstract class WidgetScreen : DashboardScreen
         return image;
     }
 
-    // AddColorDriver's derived ramp lands any old where on near-black fills so all four get written
+    // AddStateTint's derived ramp lands any old where on near-black fills so all four get written
     // disabled = normal, content builds on an inactive slot so the first Apply paints disabled until hover, ffs -xlinka
-    protected static ColorDriver DriveCardStates(Button button, BorderedImage panel,
+    protected static StateTint DriveCardStates(Button button, BorderedImage panel,
         color normal, color hover, color pressed)
     {
-        var driver = button.AddColorDriver(panel.Tint, normal, InteractionColorMode.Direct);
-        driver.NormalColor.Value = normal;
-        driver.HighlightColor.Value = hover;
-        driver.PressedColor.Value = pressed;
+        var driver = button.AddStateTint(panel.Tint, normal, TintBlend.Replace);
+        driver.RestColor.Value = normal;
+        driver.HoverColor.Value = hover;
+        driver.PushedColor.Value = pressed;
         driver.DisabledColor.Value = normal;
         driver.Apply();
         return driver;
@@ -170,7 +169,7 @@ public abstract class WidgetScreen : DashboardScreen
         button.Clicked += (_, _) => onClick();
         var text = AddFillLabel(cell, label, DashTheme.FontBody, OnFill(fill), SemiboldFont);
         text.AutoSizeHorizontal.Value = true;
-        text.AutoSizeMin.Value = 11f;
+        text.AutoSizeFloor.Value = 11f;
         return cell;
     }
 

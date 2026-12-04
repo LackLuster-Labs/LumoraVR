@@ -11,7 +11,7 @@ using Lumora.Script;
 namespace Lumora.Core.Components.UI;
 
 [ComponentCategory("UI")]
-public class WizardForm : UIComponent
+public class WizardSheet : UIComponent
 {
     [Quantity(typeof(TimeKind))]
     public readonly Sync<float> SlideDuration;
@@ -36,7 +36,7 @@ public class WizardForm : UIComponent
     protected virtual float2 DefaultCanvasSize => new float2(400f, 800f);
     public virtual float CanvasScale => 0.5f / CanvasSize.Value.y;
 
-    public WizardForm()
+    public WizardSheet()
     {
         SlideDuration = new Sync<float>(this, 0.25f);
         CanvasSize = new Sync<float2>(this, new float2(400f, 800f));

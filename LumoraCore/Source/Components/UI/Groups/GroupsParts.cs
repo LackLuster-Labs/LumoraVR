@@ -32,7 +32,7 @@ internal sealed class GroupMark
         SettingsUI.Panel(host, color.White, color.Transparent, radius);
         var mask = host.AttachComponent<Mask>();
         mask.StencilMasking.Value = true;
-        mask.ShowMaskGraphic.Value = false;
+        mask.ShowShape.Value = false;
         var fill = SettingsUI.Child(host, "Fill", float2.Zero, float2.One, float2.Zero, float2.Zero);
         var panel = SettingsUI.Panel(fill, DashTheme.Field, color.Transparent, radius);
         var letters = SettingsUI.Label(host, "Letters", font, letterSize, DashTheme.Text, TextHorizontalAlignment.Center,
@@ -40,7 +40,7 @@ internal sealed class GroupMark
         letters.Ellipsis.Value = false;
         var imageSlot = SettingsUI.Child(host, "Image", float2.Zero, float2.One, float2.Zero, float2.Zero);
         var image = imageSlot.AttachComponent<RawImage>();
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         imageSlot.ActiveSelf.Value = false;
         return new GroupMark(host, panel, letters, imageSlot, image);
     }

@@ -69,7 +69,7 @@ public class PanelShell : UIComponent
     private Slot? _headerSlot;
     private RectTransform? _headerRect;
     private RoundedPanel? _headerPanel;
-    private InteractionElement? _headerGrabSurface;
+    private PointerElement? _headerGrabSurface;
     private Slot? _separatorSlot;
     private RectTransform? _separatorRect;
     private Image? _separatorImage;
@@ -82,7 +82,7 @@ public class PanelShell : UIComponent
     private RectTransform? _closeRect;
     private Button? _closeButton;
     private Image? _closeImage;
-    private ColorDriver? _closeColorDriver;
+    private StateTint? _closeColorDriver;
     private Text? _closeText;
     private Slot? _contentSlot;
     private RectTransform? _contentRect;
@@ -193,7 +193,7 @@ public class PanelShell : UIComponent
         {
             _headerContentSlot = _headerSlot!.FindChildOrAdd("HeaderContent");
             _headerContentRect = _headerContentSlot.GetOrAttachComponent<RectTransform>();
-            _headerContentSlot.GetOrAttachComponent<GraphicChunkRoot>();
+            _headerContentSlot.GetOrAttachComponent<DrawBatchRoot>();
         }
         UpdateVisualState();
         return _headerContentSlot;
@@ -210,7 +210,7 @@ public class PanelShell : UIComponent
 
     private static void LiftChunk(Slot? slot)
     {
-        var chunk = slot != null && !slot.IsDestroyed ? slot.GetComponent<GraphicChunkRoot>() : null;
+        var chunk = slot != null && !slot.IsDestroyed ? slot.GetComponent<DrawBatchRoot>() : null;
         if (chunk == null || chunk.OverlayLevel == HeaderChunkOverlayLevel)
             return;
         chunk.OverlayLevel = HeaderChunkOverlayLevel;
@@ -254,7 +254,7 @@ public class PanelShell : UIComponent
         canvas.Overlay.Value = true;
         canvas.SortingOrder.Value = OverWorldSortingOrder;
         canvas.TakesBeamFirst = true;
-        Slot.GetComponent<UIUnlitMaterial>()!.ZTest.Value = Lumora.Core.Assets.ZTest.Always;
+        Slot.GetComponent<UIUnlitMaterial>()!.DepthTest.Value = Lumora.Core.Assets.ZTest.Always;
         _glassSlot!.ActiveSelf.Value = false;
         BackgroundColor.Value = DashTheme.Panel;
     }
@@ -318,14 +318,14 @@ public class PanelShell : UIComponent
         // fight
         // other controls stay on the one sided canvas material, on the texts side
         var backing = Slot.GetOrAttachComponent<UIUnlitMaterial>();
-        backing.ZWrite.Value = Lumora.Core.Assets.ZWrite.On;
+        backing.DepthWrite.Value = Lumora.Core.Assets.ZWrite.On;
         SetTarget(_background.Material, backing);
 
         _glassSlot = Slot.AddLocalSlot("PanelGlass");
         _glassSlot.LocalPosition.Value = new float3(0f, 0f, -GlassDepth);
         _glassMesh = _glassSlot.AttachComponent<RoundedQuadMesh>();
         _glassMesh.CornerSegments.Value = 8;
-        _glassMesh.DualSided.Value = false;
+        _glassMesh.DoubleSided.Value = false;
         var glassRenderer = _glassSlot.AttachComponent<MeshRenderer>();
         glassRenderer.Mesh.Target = _glassMesh;
         var glassMaterial = DashGlass.Attach(_glassSlot);
@@ -337,28 +337,28 @@ public class PanelShell : UIComponent
         _grabVolumeSlot = Slot.AddLocalSlot("PanelGrabVolume");
         _grabVolume = _grabVolumeSlot.AttachComponent<BoxCollider>();
         _grabVolume.Type.Value = Lumora.Core.Physics.ColliderType.Trigger;
-        _grabVolume.IgnoreRaycasts.Value = true;
-        _grabVolume.CharacterCollider.Value = false;
+        _grabVolume.SkipRaycasts.Value = true;
+        _grabVolume.CharacterSolid.Value = false;
         _grabVolume.Offset.Value = new float3(0f, 0f, -(GrabVolumeGap + GrabVolumeDepth * 0.5f));
 
         _rimSlot = canvasSlot.FindChildOrAdd("Rim");
         _rimRect = _rimSlot.GetOrAttachComponent<RectTransform>();
-        _rimSlot.GetOrAttachComponent<InteractionBlock>();
+        _rimSlot.GetOrAttachComponent<PointerBlocker>();
         if (IsMintedHere && canvasSlot.Children.Count > 0 && !ReferenceEquals(canvasSlot.Children[0], _rimSlot))
             canvasSlot.MoveChildToIndex(_rimSlot, 0);
 
         _headerSlot = canvasSlot.FindChildOrAdd("Header");
         _headerRect = _headerSlot.GetOrAttachComponent<RectTransform>();
         _headerSlot.GetComponent<Image>()?.Destroy();
-        _headerSlot.GetOrAttachComponent<GraphicChunkRoot>();
+        _headerSlot.GetOrAttachComponent<DrawBatchRoot>();
         _headerPanel = _headerSlot.GetOrAttachComponent<RoundedPanel>();
-        _headerGrabSurface = _headerSlot.GetOrAttachComponent<InteractionElement>();
+        _headerGrabSurface = _headerSlot.GetOrAttachComponent<PointerElement>();
 
         var titleSlot = _headerSlot.FindChildOrAdd("Title");
         _titleSlot = titleSlot;
         _titleRect = titleSlot.GetOrAttachComponent<RectTransform>();
         _titleText = titleSlot.GetOrAttachComponent<Text>();
-        titleSlot.GetOrAttachComponent<GraphicChunkRoot>();
+        titleSlot.GetOrAttachComponent<DrawBatchRoot>();
 
         _headerContentSlot = _headerSlot.FindChild("HeaderContent", recursive: false);
         _headerContentRect = _headerContentSlot?.GetComponent<RectTransform>();
@@ -369,7 +369,7 @@ public class PanelShell : UIComponent
 
         _contentSlot = canvasSlot.FindChildOrAdd("Content");
         _contentRect = _contentSlot.GetOrAttachComponent<RectTransform>();
-        _contentSlot.GetOrAttachComponent<GraphicChunkRoot>();
+        _contentSlot.GetOrAttachComponent<DrawBatchRoot>();
 
         UpdateVisualState();
     }
@@ -387,12 +387,12 @@ public class PanelShell : UIComponent
         return Slot.GetComponent<RectTransform>() != null && Slot.GetComponent<Grabbable>() != null
             && Slot.GetComponent<UIUnlitMaterial>() != null
             && canvas?.GetComponent<RectTransform>() != null && canvas.GetComponent<Canvas>() != null && canvas.GetComponent<RoundedPanel>() != null
-            && rim?.GetComponent<RectTransform>() != null && rim.GetComponent<InteractionBlock>() != null
-            && header?.GetComponent<RectTransform>() != null && header.GetComponent<GraphicChunkRoot>() != null
-            && header.GetComponent<RoundedPanel>() != null && header.GetComponent<InteractionElement>() != null
-            && title?.GetComponent<RectTransform>() != null && title.GetComponent<Text>() != null && title.GetComponent<GraphicChunkRoot>() != null
+            && rim?.GetComponent<RectTransform>() != null && rim.GetComponent<PointerBlocker>() != null
+            && header?.GetComponent<RectTransform>() != null && header.GetComponent<DrawBatchRoot>() != null
+            && header.GetComponent<RoundedPanel>() != null && header.GetComponent<PointerElement>() != null
+            && title?.GetComponent<RectTransform>() != null && title.GetComponent<Text>() != null && title.GetComponent<DrawBatchRoot>() != null
             && separator?.GetComponent<RectTransform>() != null && separator.GetComponent<Image>() != null
-            && content?.GetComponent<RectTransform>() != null && content.GetComponent<GraphicChunkRoot>() != null;
+            && content?.GetComponent<RectTransform>() != null && content.GetComponent<DrawBatchRoot>() != null;
     }
 
     private void UpdateVisualState()
@@ -558,12 +558,12 @@ public class PanelShell : UIComponent
         }
 
         _closeSlot = arrived ?? _headerSlot.AddSlot("Close");
-        _closeSlot.GetOrAttachComponent<GraphicChunkRoot>();
+        _closeSlot.GetOrAttachComponent<DrawBatchRoot>();
         _closeRect = _closeSlot.GetOrAttachComponent<RectTransform>();
         _closeImage = _closeSlot.GetOrAttachComponent<Image>();
         _closeButton = _closeSlot.GetOrAttachComponent<Button>();
         _closeButton.SetAction(OnClosePressed);
-        _closeColorDriver = _closeSlot.GetComponent<ColorDriver>() ?? _closeButton.SetupBackgroundColor(_closeImage.Tint);
+        _closeColorDriver = _closeSlot.GetComponent<StateTint>() ?? _closeButton.ApplyBackground(_closeImage.Tint);
 
         var closeLabel = _closeSlot.FindChildOrAdd("Label");
         var closeLabelRect = closeLabel.GetOrAttachComponent<RectTransform>();
@@ -574,8 +574,8 @@ public class PanelShell : UIComponent
     private static bool CloseArrived(Slot? close)
     {
         var label = close?.FindChild("Label", recursive: false);
-        return close?.GetComponent<GraphicChunkRoot>() != null && close.GetComponent<RectTransform>() != null
-            && close.GetComponent<Image>() != null && close.GetComponent<Button>() != null && close.GetComponent<ColorDriver>() != null
+        return close?.GetComponent<DrawBatchRoot>() != null && close.GetComponent<RectTransform>() != null
+            && close.GetComponent<Image>() != null && close.GetComponent<Button>() != null && close.GetComponent<StateTint>() != null
             && label?.GetComponent<RectTransform>() != null && label.GetComponent<Text>() != null;
     }
 
@@ -594,10 +594,10 @@ public class PanelShell : UIComponent
 
         if (_closeColorDriver != null && !_closeColorDriver.IsDestroyed)
         {
-            Set(_closeColorDriver.TintColorMode, InteractionColorMode.Direct);
-            Set(_closeColorDriver.NormalColor, CloseButtonColor.Value);
-            Set(_closeColorDriver.HighlightColor, CloseButtonHighlightColor.Value);
-            Set(_closeColorDriver.PressedColor, CloseButtonPressedColor.Value);
+            Set(_closeColorDriver.Blend, TintBlend.Replace);
+            Set(_closeColorDriver.RestColor, CloseButtonColor.Value);
+            Set(_closeColorDriver.HoverColor, CloseButtonHighlightColor.Value);
+            Set(_closeColorDriver.PushedColor, CloseButtonPressedColor.Value);
             Set(_closeColorDriver.DisabledColor, CloseButtonDisabledColor.Value);
             if (_closeButton != null && !_closeButton.IsDestroyed)
             {

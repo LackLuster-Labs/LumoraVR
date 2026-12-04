@@ -118,9 +118,12 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
     protected override void OnShow()
     {
         base.OnShow();
+        // another computer may have picked one since
+        _sort = SavedSort();
         RefreshGroups();
         Reload();
         RecheckEmail();
+        ShareInbox.Refresh();
     }
 
     public override void OnDestroy()
@@ -128,6 +131,8 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         InventorySync.Changed -= OnSyncChanged;
         AccountEmail.Changed -= OnEmailChanged;
         Inventory.OpenRequested -= OnOpenRequested;
+        ShareInbox.Changed -= OnInboxChanged;
+        ShareInbox.OpenRequested -= OnIncomingRequested;
         _favourites?.Dispose();
         _thumbnails?.Clear();
         base.OnDestroy();
@@ -136,6 +141,7 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
     protected override void BuildContent(UIBuilder builder)
     {
         ResolveDashboard();
+        _sort = SavedSort();
         _parts = new BrowserParts
         {
             Regular = _dashboard?.Font.Target,
@@ -150,8 +156,8 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         col.PaddingRight.Value = DashTheme.GapLarge;
         col.PaddingTop.Value = DashTheme.GapLarge;
         col.PaddingBottom.Value = DashTheme.GapLarge;
-        col.ForceExpandWidth.Value = true;
-        col.ForceExpandHeight.Value = false;
+        col.StretchWidth.Value = true;
+        col.StretchHeight.Value = false;
 
         var thumbHost = Slot.AddSlot("Thumbnails");
         _thumbnails = new ThumbnailCache(this, thumbHost);
@@ -172,13 +178,14 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         bodyElement.MinHeight.Value = 200f;
         var bodyLayout = body.AttachComponent<HorizontalLayout>();
         bodyLayout.Spacing.Value = DashTheme.GapLarge;
-        bodyLayout.ForceExpandWidth.Value = false;
-        bodyLayout.ForceExpandHeight.Value = true;
+        bodyLayout.StretchWidth.Value = false;
+        bodyLayout.StretchHeight.Value = true;
 
         _sidebar = new InventorySidebar(_parts, body, () => OpenDialog(DialogKind.NewFolder), () => OpenDialog(DialogKind.AddLink));
         _sidebar.StepPicked += NavigateBackTo;
         _sidebar.RootPicked += OpenRoot;
         _sidebar.RequestsPicked += OpenRequests;
+        _sidebar.IncomingPicked += OpenIncoming;
         _sidebar.FilterPicked += id => { _show = (Show)id; _sidebar.SelectFilter(id); _page = 0; ApplyView(); };
         _sidebar.AddFilter((int)Show.All, InventoryScreenLocale.ShowAll);
         _sidebar.AddFilter((int)Show.Worlds, InventoryScreenLocale.ShowWorlds);
@@ -205,13 +212,13 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         BrowserParts.Height(_statusRow, StatusHeight);
         var statusLayout = _statusRow.AttachComponent<HorizontalLayout>();
         statusLayout.Spacing.Value = 6f;
-        statusLayout.ForceExpandWidth.Value = false;
-        statusLayout.ForceExpandHeight.Value = true;
+        statusLayout.StretchWidth.Value = false;
+        statusLayout.StretchHeight.Value = true;
 
         // built last, above everything in the hit scan and draw order
         var catcherSlot = root.AddSlot("MoveCatcher");
         BrowserParts.Fill(catcherSlot.AttachComponent<RectTransform>());
-        catcherSlot.AttachComponent<IgnoreLayout>();
+        catcherSlot.AttachComponent<SkipLayout>();
         _catcher = catcherSlot.AttachComponent<InventoryMoveCatcher>();
         _catcher.Moved = OnCarryMoved;
         _catcher.Dropped = OnCarryDropped;
@@ -220,14 +227,17 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         var ghostHost = root.AddSlot("GhostHost");
         var ghostRect = ghostHost.AttachComponent<RectTransform>();
         BrowserParts.Fill(ghostRect);
-        ghostHost.AttachComponent<IgnoreLayout>();
+        ghostHost.AttachComponent<SkipLayout>();
         _ghost = new InventoryGhost(_parts, ghostHost, ghostRect);
 
         BuildDialog(root);
         BuildShareDialog(root);
         BuildRequestsPanel(root);
+        BuildIncomingPanel(root);
         InventorySync.Changed += OnSyncChanged;
         Inventory.OpenRequested += OnOpenRequested;
+        ShareInbox.OpenRequested += OnIncomingRequested;
+        _sidebar.SetIncoming(ShareInbox.Count);
         _favourites = new InventoryFavourites(_parts, OnUi, () => { RepaintCards(); RebuildBar(); });
         RebuildBar();
         RefreshGroups();
@@ -406,9 +416,9 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         }
         if (entry.IsLink)
         {
-            if (entry.Link!.Via != Inventory.ShareGroup)
-                AddBarButton(tools, _confirmDeleteLeft > 0f ? InventoryScreenLocale.Confirm : InventoryScreenLocale.Remove,
-                    _confirmDeleteLeft > 0f ? DashTheme.Negative : TabFill, 84f, DeleteSelected);
+            // anything shared in can be taken out, that is this account's no to it and nobody else's
+            AddBarButton(tools, _confirmDeleteLeft > 0f ? InventoryScreenLocale.Confirm : InventoryScreenLocale.Remove,
+                _confirmDeleteLeft > 0f ? DashTheme.Negative : TabFill, 84f, DeleteSelected);
             if (entry.IsKeptLink)
                 AddBarButton(tools, InventoryScreenLocale.Rename, TabFill, 80f, () => OpenDialog(DialogKind.Rename));
             if (reachable)
@@ -482,10 +492,23 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
             return;
         }
         string owner = entry.OwnerId == null ? _myName ?? "you" : Here.OwnerName.Length > 0 ? Here.OwnerName : entry.OwnerId;
-        if (ShareCard.Spawn(world, entry, owner, out var refusal))
+        // the same in-world readout as a spawned item, a headset dash hides the card itself while it is open
+        var readout = ModelImportIndicator.Show(world, null, SpawnLocale.Spawning, entry.Name);
+        if (ShareCard.Spawn(world, entry, owner, out var refusal, card =>
+            {
+                if (card == null)
+                {
+                    ModelImportIndicator.Dismiss(readout);
+                    return;
+                }
+                ModelImportIndicator.SetAnchor(readout, card);
+                ModelImportIndicator.Hide(readout, SpawnLocale.InFront, SpawnLocale.Spawned);
+            }))
+        {
             SetStatus(InventoryScreenLocale.LinkCardPlaced(entry.Name).Resolve(), DashTheme.TextDim);
-        else
-            SetStatus(InventoryScreenLocale.LinkCardRefused(refusal ?? string.Empty).Resolve(), DashTheme.Warning);
+            return;
+        }
+        Refuse(InventoryScreenLocale.LinkCardRefused(refusal ?? string.Empty), readout);
     }
 
     private Slot AddBarButton(Slot row, in LocaleText label, color fill, float width, Action onClick)
@@ -523,8 +546,8 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         }
         var layout = strip.AttachComponent<HorizontalLayout>();
         layout.Spacing.Value = BarGap;
-        layout.ForceExpandWidth.Value = false;
-        layout.ForceExpandHeight.Value = true;
+        layout.StretchWidth.Value = false;
+        layout.StretchHeight.Value = true;
         return strip;
     }
 
@@ -549,7 +572,7 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         var bar = _bar;
         if (bar == null || bar.IsDestroyed || _barNav == null || _barTools == null)
             return;
-        float width = bar.GetComponent<RectTransform>()?.LocalComputeRect.width ?? 0f;
+        float width = bar.GetComponent<RectTransform>()?.ArrangedRect.width ?? 0f;
         if (width <= 0f)
             return;
         bool hasTools = _barToolsMin > 0f;
@@ -724,8 +747,8 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
             facts.Add((entry.LinkAccess == InventoryAccess.None
                 ? InventoryScreenLocale.NoLongerShares(Inventory.OwnerLabel(entry))
                 : entry.Link!.Via == Inventory.ShareGroup
-                ? InventoryScreenLocale.SharedByVia(Inventory.OwnerLabel(entry), entry.Link.ViaName)
-                : InventoryScreenLocale.SharedBy(Inventory.OwnerLabel(entry))).Resolve());
+                ? InventoryScreenLocale.SharedByVia(Inventory.OwnerLabel(entry), entry.Link.ViaName ?? string.Empty)
+                : InventoryScreenLocale.SharedBy(entry.Link.SharedByName is { Length: > 0 } by ? by : Inventory.OwnerLabel(entry))).Resolve());
         else if (entry.IsPublic)
             facts.Add(InventoryScreenLocale.DescribePublic.Resolve());
         else if (entry.ShareCount > 0)
@@ -779,9 +802,14 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
             Sort.Oldest => Sort.ByType,
             _ => Sort.AToZ,
         };
+        InventoryPrefs.Sort = _sort == Sort.AToZ ? string.Empty : _sort.ToString();
         _page = 0;
         ApplyView();
     }
+
+    // by name, one this build does not know reads as the default
+    private static Sort SavedSort()
+        => Enum.TryParse<Sort>(InventoryPrefs.Sort, ignoreCase: true, out var saved) && Enum.IsDefined(saved) ? saved : Sort.AToZ;
 
     private bool Passes(in InventoryEntry entry) => _show switch
     {
@@ -965,8 +993,9 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         base.OnUpdate(delta);
         ShowDialogCaret();
         FitBar();
-        _sidebar?.FitTree();
         _sidebar?.Tick();
+        TickIncoming(delta);
+        TickIncomingArt(delta);
         RelayoutVirtual(force: false);
         if (_confirmDeleteLeft > 0f)
         {
@@ -1000,8 +1029,8 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
     {
         if (_contentSlot == null || _contentRect == null || _viewportRect == null || _scroll == null)
             return;
-        float viewportH = _viewportRect.LocalComputeRect.height;
-        float contentW = _contentRect.LocalComputeRect.width;
+        float viewportH = _viewportRect.ArrangedRect.height;
+        float contentW = _contentRect.ArrangedRect.width;
         if (viewportH <= LaidOutFloor || contentW <= 0f)
             return;
 
@@ -1277,23 +1306,14 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         {
             foreach (var (rect, place) in _dropRects)
             {
-                if (rect != null && !rect.IsDestroyed && rect.LocalComputeRect.Contains(context.PointIn(rect.Slot)))
+                if (rect != null && !rect.IsDestroyed && rect.ArrangedRect.Contains(context.PointIn(rect.Slot)))
                 {
                     target = place;
                     break;
                 }
             }
             if (target == null && _sidebar != null)
-            {
-                foreach (var (rect, place) in _sidebar.TreeRects)
-                {
-                    if (rect != null && !rect.IsDestroyed && rect.Slot.IsActive && rect.LocalComputeRect.Contains(context.PointIn(rect.Slot)))
-                    {
-                        target = place;
-                        break;
-                    }
-                }
-            }
+                target = _sidebar.DropPlaceAt(context);
         }
 
         _carried = null;
@@ -1373,7 +1393,7 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
     private InventoryCard? FolderCardAt(in float2 point)
     {
         var canvas = Slot.GetComponentInParents<Canvas>();
-        if (canvas == null || _viewportRect == null || !_viewportRect.LocalComputeRect.Contains(canvas.CanvasPointToLocal(_viewportRect.Slot, point)))
+        if (canvas == null || _viewportRect == null || !_viewportRect.ArrangedRect.Contains(canvas.CanvasPointToLocal(_viewportRect.Slot, point)))
             return null;
         for (int i = 0; i < _pool.Count; i++)
         {
@@ -1761,9 +1781,11 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         int refused = 0;
         string? lastRefusal = null;
         var place = SaveHere(out var notice);
-        foreach (var slot in slots)
+        foreach (var heldSlot in slots)
         {
-            if (Lumora.Core.Components.Interaction.GrabSaveBlock.BlocksInventorySave(slot))
+            // a card from the inspector saves the slot it names, not itself - xlinka
+            var slot = ReferenceGrip.SavedFor(heldSlot);
+            if (slot == null || Lumora.Core.Components.Interaction.GrabSaveBlock.BlocksInventorySave(slot))
             {
                 refused++;
                 lastRefusal = InventoryScreenLocale.NotSaveable.Resolve();
@@ -1847,13 +1869,13 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
     {
         _dialogRoot = root.AddSlot("Dialog");
         BrowserParts.Fill(_dialogRoot.AttachComponent<RectTransform>());
-        _dialogRoot.AttachComponent<IgnoreLayout>();
+        _dialogRoot.AttachComponent<SkipLayout>();
         _dialogRoot.ActiveSelf.Value = false;
 
         var backdrop = _dialogRoot.AddSlot("Backdrop");
         BrowserParts.Fill(backdrop.AttachComponent<RectTransform>());
         // cards are separate chunks so overlay bands keep scrim and panel above every card -xlinka
-        backdrop.AttachComponent<GraphicChunkRoot>().OverlayLevel = 1;
+        backdrop.AttachComponent<DrawBatchRoot>().OverlayLevel = 1;
         // Button before Image, a button attached after an image nicks its tint as a hover ramp and the whole
         // fucking window lights grey under the cursor -xlinka
         backdrop.AttachComponent<Button>().Clicked += (_, _) => CloseDialog();
@@ -1865,7 +1887,7 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         panelRect.AnchorMax.Value = new float2(0.5f, 0.5f);
         panelRect.OffsetMin.Value = new float2(-220f, -92f);
         panelRect.OffsetMax.Value = new float2(220f, 92f);
-        panel.AttachComponent<GraphicChunkRoot>().OverlayLevel = 2;
+        panel.AttachComponent<DrawBatchRoot>().OverlayLevel = 2;
         BrowserParts.Panel(panel, DashTheme.Panel, DashTheme.RadiusCard, DashTheme.Outline, 1.5f);
         panel.AttachComponent<Button>();
 
@@ -1896,8 +1918,8 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         BrowserParts.PinBottom(buttons.AttachComponent<RectTransform>(), 14f, DashTheme.ControlHeight, 20f);
         var buttonRow = buttons.AttachComponent<HorizontalLayout>();
         buttonRow.Spacing.Value = 8f;
-        buttonRow.ForceExpandWidth.Value = false;
-        buttonRow.ForceExpandHeight.Value = true;
+        buttonRow.StretchWidth.Value = false;
+        buttonRow.StretchHeight.Value = true;
         var fill = buttons.AddSlot("Fill");
         fill.AttachComponent<RectTransform>();
         fill.AttachComponent<LayoutElement>().FlexibleWidth.Value = 1f;
@@ -2121,6 +2143,11 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         if (_requestsOpen)
         {
             CloseRequests();
+            return true;
+        }
+        if (_incomingOpen)
+        {
+            CloseIncoming();
             return true;
         }
         if (_mergeOffer != null)

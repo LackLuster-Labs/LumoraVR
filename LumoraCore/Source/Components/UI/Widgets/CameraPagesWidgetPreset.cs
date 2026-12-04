@@ -461,7 +461,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         listingRow.Name = Label(top, "Name", string.Empty, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Left,
             float2.Zero, float2.One, float2.Zero, new float2(-(OperatorWidth + FrameWidth + 2f * CellGap), 0f), SemiboldFont);
         listingRow.Name.AutoSizeHorizontal.Value = true;
-        listingRow.Name.AutoSizeMin.Value = 10f;
+        listingRow.Name.AutoSizeFloor.Value = 10f;
         listingRow.NameLink = ProfileLink.On(listingRow.Name);
         listingRow.Operator = RowChip(SettingsUI.Child(top, "Operator", new float2(1f, 0f), float2.One,
             new float2(-(OperatorWidth + CellGap + FrameWidth), 0f), new float2(-(FrameWidth + CellGap), 0f)), listingRow,
@@ -496,7 +496,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         var handle = slider.Slot.FindChild("HandleArea", recursive: false)
             ?.FindChild("Handle", recursive: false)?.GetComponent<ArcSegment>();
         if (handle != null)
-            slider.AddColorDriver(handle.Tint, DashTheme.OnAccent);
+            slider.AddStateTint(handle.Tint, DashTheme.OnAccent);
         // read the row's CURRENT user, rows are recycled down the whole list
         slider.ValueChanged += (_, value) =>
         {
@@ -513,7 +513,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
     // separate band keeps rows above the card -xlinka
     private static void LiftRow(Slot row)
     {
-        var chunk = row.GetComponent<GraphicChunkRoot>();
+        var chunk = row.GetComponent<DrawBatchRoot>();
         if (chunk != null)
             chunk.OverlayLevel = 1;
     }
@@ -578,7 +578,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         PaintChip(row.Hear, hearing.HasValue, true);
         row.Hear.SetInteractable(!editing);
         float volume = user.LocalVolume;
-        if (!row.Volume.IsPressedNow)
+        if (!row.Volume.PushedNow)
         {
             ListingStyle.SetSlider(row.Volume, 0f, User.MaxLocalVolume, volume);
             ListingStyle.SetText(row.Percent, Percent(volume));

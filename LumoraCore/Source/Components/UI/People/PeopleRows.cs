@@ -155,7 +155,7 @@ internal sealed class PeoplePersonTemplate : ListingRowTemplate
                 return;
             _shown = person.IsShown?.Invoke(person.UserId) ?? false;
             Paint();
-            string tip = ProfileLink.ViewProfile.Resolve();
+            string tip = person.OpensChat ? PeopleLocale.OpenChat.Resolve() : ProfileLink.ViewProfile.Resolve();
             if (Open.Tip.Value != tip)
                 Open.Tip.Value = tip;
 
@@ -241,19 +241,14 @@ internal sealed class PeopleLinkTemplate : ListingRowTemplate
     }
 }
 
-// WHERE THEY ARE
+// WHERE THEY ARE, join is the pill in the top row so the card has none (issue 382)
 internal sealed class PeopleWhereTemplate : ListingRowTemplate
 {
     private const float Tile = 52f;
 
     private readonly SettingsFonts _fonts;
-    private readonly PeopleRelay _relay;
 
-    public PeopleWhereTemplate(SettingsFonts fonts, PeopleRelay relay)
-    {
-        _fonts = fonts;
-        _relay = relay;
-    }
+    public PeopleWhereTemplate(SettingsFonts fonts) => _fonts = fonts;
 
     public override float Height => PeopleMetrics.WhereHeight;
     public override bool UsesRowBackground => false;
@@ -269,19 +264,15 @@ internal sealed class PeopleWhereTemplate : ListingRowTemplate
         float textLeft = 12f + Tile + 12f;
         var title = SettingsUI.Label(row, "Title", _fonts.Medium, DashTheme.FontHeading, DashTheme.Text,
             TextHorizontalAlignment.Left, new float2(0f, 0.5f), new float2(1f, 0.5f),
-            new float2(textLeft, 0f), new float2(-(PeopleMetrics.ActionWidth + 22f), 24f), shrinkToFit: true);
+            new float2(textLeft, 0f), new float2(-SettingsMetrics.RowInset, 24f), shrinkToFit: true);
         var line = SettingsUI.Label(row, "Line", _fonts.Body, DashTheme.FontSmall, DashTheme.TextMuted,
             TextHorizontalAlignment.Left, new float2(0f, 0.5f), new float2(1f, 0.5f),
-            new float2(textLeft, -22f), new float2(-(PeopleMetrics.ActionWidth + 22f), -2f));
-        var join = SettingsChip.Build(GroupBand.Right(row, "Join", 14f, PeopleMetrics.ActionWidth, PeopleMetrics.ActionHeight),
-            _fonts.Medium, DashTheme.FontSmall, DashTheme.RadiusControl);
-        var listingRow = new WhereRow
+            new float2(textLeft, -22f), new float2(-SettingsMetrics.RowInset, -2f));
+        return new WhereRow
         {
             Background = background, Tile = tile, TileSlot = tileHost, Initial = initial, Title = title, TitleRect = SettingsUI.Rect(title.Slot),
-            Line = line, LineRect = SettingsUI.Rect(line.Slot), Join = join,
+            Line = line, LineRect = SettingsUI.Rect(line.Slot),
         };
-        _relay.Register(join.Button, listingRow, 0);
-        return listingRow;
     }
 
     private sealed class WhereRow : ListingRow
@@ -294,7 +285,6 @@ internal sealed class PeopleWhereTemplate : ListingRowTemplate
         public required RectTransform TitleRect;
         public required Text Line;
         public required RectTransform LineRect;
-        public required SettingsChip Join;
 
         public override void Bind(ListingItem item)
         {
@@ -312,21 +302,85 @@ internal sealed class PeopleWhereTemplate : ListingRowTemplate
                 ListingStyle.SetText(Initial, where.Initial);
             }
             float left = where.InWorld ? 76f : SettingsMetrics.RowInset;
-            float right = where.CanJoin ? PeopleMetrics.ActionWidth + 22f : SettingsMetrics.RowInset;
-            SettingsUI.SetOffsets(TitleRect, new float2(left, 0f), new float2(-right, 24f));
-            SettingsUI.SetOffsets(LineRect, new float2(left, -22f), new float2(-right, -2f));
+            SettingsUI.SetOffsets(TitleRect, new float2(left, 0f), new float2(-SettingsMetrics.RowInset, 24f));
+            SettingsUI.SetOffsets(LineRect, new float2(left, -22f), new float2(-SettingsMetrics.RowInset, -2f));
             ListingStyle.SetText(Title, where.Title);
             ListingStyle.SetText(Line, where.Line);
             PeopleShow.Set(Line.Slot, where.Line.Length > 0);
-            PeopleShow.Set(Join.Slot, where.CanJoin);
-            if (where.CanJoin)
-                GroupBand.PaintAction(Join, PeopleLocale.Join.Resolve(), true, false, true);
         }
 
         private static void SetColor(Sync<color> field, in color value)
         {
             if (field.Value != value)
                 field.Value = value;
+        }
+    }
+}
+
+// the private note field. typing goes to the item it started on, a rebuild mid-edit or a new person on show cant
+// take it
+internal sealed class PeopleNoteFieldTemplate : ListingRowTemplate
+{
+    private readonly SettingsFonts _fonts;
+
+    public PeopleNoteFieldTemplate(SettingsFonts fonts) => _fonts = fonts;
+
+    public override float Height => PeopleMetrics.NoteFieldHeight;
+    public override bool UsesRowBackground => false;
+    public override void ConfigureRow(Slot row, ListingStyle style) { }
+
+    public override ListingRow Build(ListingView view, UIBuilder builder, Slot row)
+    {
+        var host = SettingsUI.Fill(row, "Field", 0f, 2f, 0f, 2f);
+        var input = DashTextField.Attach(host, _fonts.Body, DashTheme.FontSmall, string.Empty, 64);
+        input.SubmitOnBlur.Value = true;
+        var listingRow = new NoteFieldRow { Input = input };
+        input.EditingStarted += _ => listingRow.Editing = listingRow.Item as PeopleNoteFieldItem;
+        input.EditingFinished += (_, value) => listingRow.Commit(value);
+        input.FocusLost += (_, _) => listingRow.EndEdit();
+        return listingRow;
+    }
+
+    private sealed class NoteFieldRow : ListingRow
+    {
+        public required TextInput Input;
+        public PeopleNoteFieldItem? Editing;
+
+        public void Commit(string value)
+        {
+            var editing = Editing;
+            Editing = null;
+            editing?.Write?.Invoke(value);
+            if (Item != null)
+                Bind(Item);
+        }
+
+        public void EndEdit()
+        {
+            if (Item != null && !Input.IsFocused)
+                Bind(Item);
+        }
+
+        public override void Bind(ListingItem item)
+        {
+            if (item is not PeopleNoteFieldItem note)
+                return;
+            if (!string.Equals(Input.Placeholder.Value, note.Placeholder, System.StringComparison.Ordinal))
+                Input.Placeholder.Value = note.Placeholder;
+            if (Input.MaxLength.Value != note.MaxLength)
+                Input.MaxLength.Value = note.MaxLength;
+            if (Input.IsFocused)
+                return;
+            string value = note.Read?.Invoke() ?? string.Empty;
+            if (!string.Equals(Input.Text.Value, value, System.StringComparison.Ordinal))
+                Input.Text.Value = value;
+        }
+
+        public override void Unbind()
+        {
+            if (Input.IsFocused)
+                Input.Unfocus();
+            Editing = null;
         }
     }
 }

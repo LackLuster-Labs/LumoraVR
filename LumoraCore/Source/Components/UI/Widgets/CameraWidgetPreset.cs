@@ -5,7 +5,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Director owns the camera. Press creates it in the focused world, reopens a hidden panel, or removes both when already visible.
+// Director owns the camera, a press makes it in the focused world, reopens a hidden panel or removes both when its
+// already showing
 [ComponentCategory("Hidden")]
 public sealed class CameraWidgetPreset : ActionWidgetPreset
 {
@@ -13,7 +14,7 @@ public sealed class CameraWidgetPreset : ActionWidgetPreset
 
     protected override string Title => (Director is { Active: true } ? WidgetLocale.CameraOn : WidgetLocale.Camera).Resolve();
     protected override string? Icon => "camera";
-    protected override color IconTint => DashTheme.IconBlue;
+    protected override color IconTint => ActionColour.Of(ActionColour.Camera);
 
     protected override string? Unavailable
     {

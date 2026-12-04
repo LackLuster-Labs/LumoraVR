@@ -50,7 +50,7 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
 
     private enum DetailKind { None, Live, Open, Published }
 
-    // Multiple text fields require explicit keyboard focus. None consumes no input.
+    // with more than one text field the keyboard focus has to be explicit, None takes no input
     private enum FieldFocus { None, Query }
 
     private const int QueryMax = 48;
@@ -363,8 +363,8 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         column.PaddingRight.Value = DashTheme.GapLarge;
         column.PaddingTop.Value = DashTheme.GapLarge;
         column.PaddingBottom.Value = DashTheme.GapLarge;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         // no RectTransform on purpose, a layout gathers children by rect so this slot stays out of the WrapLayout
         var thumbHost = root.AddSlot("Thumbnails");
@@ -379,8 +379,8 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         bodyElement.MinHeight.Value = 200f;
         var split = body.AttachComponent<HorizontalLayout>();
         split.Spacing.Value = DashTheme.GapLarge;
-        split.ForceExpandWidth.Value = false;
-        split.ForceExpandHeight.Value = true;
+        split.StretchWidth.Value = false;
+        split.StretchHeight.Value = true;
 
         BuildSidebar(body);
 
@@ -389,8 +389,8 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         BrowserParts.Flex(main, 1f, 1f);
         var mainColumn = main.AttachComponent<VerticalLayout>();
         mainColumn.Spacing.Value = DashTheme.Gap;
-        mainColumn.ForceExpandWidth.Value = true;
-        mainColumn.ForceExpandHeight.Value = false;
+        mainColumn.StretchWidth.Value = true;
+        mainColumn.StretchHeight.Value = false;
 
         BuildTopRow(main);
         BuildTagRow(main);
@@ -452,12 +452,12 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
     {
         var row = parent.AddSlot("TopRow");
         row.AttachComponent<RectTransform>();
-        row.AttachComponent<GraphicChunkRoot>();
+        row.AttachComponent<DrawBatchRoot>();
         BrowserParts.Height(row, DashTheme.ControlHeight);
         var layout = row.AttachComponent<HorizontalLayout>();
         layout.Spacing.Value = DashTheme.Gap;
-        layout.ForceExpandWidth.Value = false;
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchWidth.Value = false;
+        layout.StretchHeight.Value = false;
 
         // back control replaces the field on the detail and create pages, same row so the header keeps its shape
         _backSlot = row.AddSlot("Back");
@@ -465,8 +465,8 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         BrowserParts.Height(_backSlot, DashTheme.ControlHeight);
         var backLayout = _backSlot.AttachComponent<HorizontalLayout>();
         backLayout.Spacing.Value = DashTheme.Gap;
-        backLayout.ForceExpandWidth.Value = false;
-        backLayout.ForceExpandHeight.Value = false;
+        backLayout.StretchWidth.Value = false;
+        backLayout.StretchHeight.Value = false;
         var back = Keyed(_parts.AddButton(_backSlot, BackLabel.Resolve(), BackWidth, DashTheme.ControlHeight,
             DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.Text,
             BrowserParts.Weight.Semibold, GoBack), BackLabel);
@@ -506,7 +506,7 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         _tagRow = parent.AddSlot("Tags");
         _tagRow.AttachComponent<RectTransform>();
         BrowserParts.Height(_tagRow, DashTheme.ChipHeight + 6f);
-        _tagRow.AttachComponent<Mask>().ShowMaskGraphic.Value = false;
+        _tagRow.AttachComponent<Mask>().ShowShape.Value = false;
         var scroll = _tagRow.AttachComponent<ScrollRect>();
         scroll.RowsActOnRelease.Value = true;
         scroll.WheelScrollsHorizontal.Value = true;
@@ -519,8 +519,8 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         _tagCardsRect.OffsetMax.Value = float2.Zero;
         var row = _tagCards.AttachComponent<HorizontalLayout>();
         row.Spacing.Value = PillGap;
-        row.ForceExpandWidth.Value = false;
-        row.ForceExpandHeight.Value = true;
+        row.StretchWidth.Value = false;
+        row.StretchHeight.Value = true;
         scroll.Content.Target = _tagCardsRect;
         _tagRow.ActiveSelf.Value = false;
     }
@@ -585,15 +585,15 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         _browsePage = BrowserParts.Child(pages, "Browse");
         var layout = _browsePage.AttachComponent<HorizontalLayout>();
         layout.Spacing.Value = 6f;
-        layout.ForceExpandWidth.Value = false;
-        layout.ForceExpandHeight.Value = true;
+        layout.StretchWidth.Value = false;
+        layout.StretchHeight.Value = true;
 
         var viewport = _browsePage.AddSlot("Viewport");
         _viewportRect = viewport.AttachComponent<RectTransform>();
         BrowserParts.Flex(viewport, 1f, 1f);
-        // canvas skips a mask slot's own graphics unless ShowMaskGraphic is set. nothing to show, the panel behind is
+        // canvas skips a mask slot's own graphics unless ShowShape is set. nothing to show, the panel behind is
         // the background
-        viewport.AttachComponent<Mask>().ShowMaskGraphic.Value = false;
+        viewport.AttachComponent<Mask>().ShowShape.Value = false;
         _scroll = viewport.AttachComponent<ScrollRect>();
         _scroll.ScrollSensitivity.Value = new float2(1f, 1f);
         // a world card swaps the grid for its detail page
@@ -602,7 +602,7 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
 
         _contentSlot = viewport.AddSlot("Content");
         _contentRect = _contentSlot.AttachComponent<RectTransform>();
-        // no GraphicChunkRoot on purpose, ScrollRect.EnsureScrollSetup attaches the content chunk and flags it
+        // no DrawBatchRoot on purpose, ScrollRect.EnsureScrollSetup attaches the content chunk and flags it
         // ScrollContent so render-offset scrolling slides it as a unit. one owner
         // top-pinned full-width strip, SetContentHeight writes its HEIGHT from the card count
         _contentRect.AnchorMin.Value = new float2(0f, 1f);
@@ -612,8 +612,8 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         var contentLayout = _contentSlot.AttachComponent<VerticalLayout>();
         contentLayout.Spacing.Value = DashTheme.GapLarge;
         contentLayout.PaddingRight.Value = 2f;
-        contentLayout.ForceExpandWidth.Value = true;
-        contentLayout.ForceExpandHeight.Value = false;
+        contentLayout.StretchWidth.Value = true;
+        contentLayout.StretchHeight.Value = false;
         _scroll.Content.Target = _contentRect;
 
         _elsewhere = new FriendElsewhereBand(_parts, _contentSlot, _faces) { Join = JoinFriend };
@@ -641,7 +641,7 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         _scrollTrack.AttachComponent<RectTransform>();
         // own chunk, the handle rect changes every scroll frame and without a chunk boundary that escalates to a full
         // bloody canvas rebuild
-        _scrollTrack.AttachComponent<GraphicChunkRoot>();
+        _scrollTrack.AttachComponent<DrawBatchRoot>();
         var element = _scrollTrack.AttachComponent<LayoutElement>();
         element.MinWidth.Value = ScrollbarWidth;
         element.PreferredWidth.Value = ScrollbarWidth;
@@ -667,7 +667,7 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
     {
         _detailPage = BrowserParts.Child(pages, "Detail");
         var viewport = SettingsUI.Fill(_detailPage, "Viewport", 0f, 0f, DashScrollbar.Width + DashTheme.Gap, 0f);
-        viewport.AttachComponent<Mask>().ShowMaskGraphic.Value = false;
+        viewport.AttachComponent<Mask>().ShowShape.Value = false;
         var scroll = viewport.AttachComponent<ScrollRect>();
         scroll.ScrollSensitivity.Value = float2.One;
         _detailContent = viewport.AddSlot("Content");
@@ -682,8 +682,8 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         _detailScrollbar.Bind(scroll, SettingsUI.Rect(viewport), contentRect, MarkDirty);
         var column = _detailContent.AttachComponent<VerticalLayout>();
         column.Spacing.Value = DashTheme.GapLarge;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         _detailFriends = new WorldDetailFriends(_parts, _detailContent, _faces);
 
@@ -697,7 +697,7 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         var heroFrame = heroRow.AddSlot("Image");
         _heroFrame = heroFrame;
         heroFrame.AttachComponent<RectTransform>();
-        heroFrame.AttachComponent<GraphicChunkRoot>();
+        heroFrame.AttachComponent<DrawBatchRoot>();
         BrowserParts.Size(heroFrame, HeroWidth, HeroHeight);
         // ring not overlay, a transparent-fill outline panel floods instead of outlining, see
         // WorldCard.FrameThickness
@@ -709,20 +709,20 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         info.AttachComponent<RectTransform>();
         var infoLayout = info.AttachComponent<VerticalLayout>();
         infoLayout.Spacing.Value = DashTheme.Gap;
-        infoLayout.ForceExpandWidth.Value = true;
-        infoLayout.ForceExpandHeight.Value = false;
+        infoLayout.StretchWidth.Value = true;
+        infoLayout.StretchHeight.Value = false;
         // columns priority, attached after it. a higher priority takes both axes and the column measures 0 fucking tall -xlinka
         var infoSize = BrowserParts.Flex(info, 0f, 0f);
         infoSize.MinWidth.Value = infoSize.PreferredWidth.Value = 440f;
-        infoSize.PriorityValue.Value = 0;
+        infoSize.Precedence.Value = 0;
 
         var chips = info.AddSlot("Chips");
         chips.AttachComponent<RectTransform>();
         BrowserParts.Height(chips, DashTheme.ChipHeight);
         var chipLayout = chips.AttachComponent<HorizontalLayout>();
         chipLayout.Spacing.Value = PillGap;
-        chipLayout.ForceExpandWidth.Value = false;
-        chipLayout.ForceExpandHeight.Value = false;
+        chipLayout.StretchWidth.Value = false;
+        chipLayout.StretchHeight.Value = false;
         _detailMatureChip = _parts.AddChip(chips, WorldCard.MatureWord.Resolve(), WorldCard.MatureFill, DashTheme.OnAccent, 40f);
         BrowserParts.SetActive(_detailMatureChip.Root, false);
         _detailModeChip = _parts.AddChip(chips, string.Empty, DashTheme.ModeBuilder, DashTheme.OnAccent, 64f);
@@ -829,12 +829,12 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
     {
         _pagerRow = column.AddSlot("Pager");
         _pagerRow.AttachComponent<RectTransform>();
-        _pagerRow.AttachComponent<GraphicChunkRoot>();
+        _pagerRow.AttachComponent<DrawBatchRoot>();
         BrowserParts.Height(_pagerRow, PagerHeight);
         var row = _pagerRow.AttachComponent<HorizontalLayout>();
         row.Spacing.Value = PillGap;
-        row.ForceExpandWidth.Value = false;
-        row.ForceExpandHeight.Value = true;
+        row.StretchWidth.Value = false;
+        row.StretchHeight.Value = true;
 
         var countSlot = _pagerRow.AddSlot("Count");
         countSlot.AttachComponent<RectTransform>();
@@ -925,7 +925,7 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
     {
         _statusRow = root.AddSlot("Status");
         _statusRow.AttachComponent<RectTransform>();
-        _statusRow.AttachComponent<GraphicChunkRoot>();
+        _statusRow.AttachComponent<DrawBatchRoot>();
         BrowserParts.Height(_statusRow, StatusHeight);
         _statusLabel = _parts.Label(_statusRow, string.Empty, DashTheme.FontSmall, DashTheme.TextDim,
             BrowserParts.Weight.Regular);
@@ -1189,7 +1189,7 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         _feed.Tick(delta, _page == Page.Grid && OnFeedFilter);
         if (_page == Page.Create && _createSizer != null)
         {
-            float width = _createSizer.Slot.GetComponent<RectTransform>()?.LocalComputeRect.width ?? 0f;
+            float width = _createSizer.Slot.GetComponent<RectTransform>()?.ArrangedRect.width ?? 0f;
             if (width > 0f && MathF.Abs(width - _createWidth) > 0.5f)
             {
                 _createWidth = width;
@@ -1634,7 +1634,7 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
     private void JoinFriend(string userId)
     {
         var presence = Lumora.Core.Engine.Current?.Social?.FindFriend(userId)?.Presence;
-        FriendJoin.Go(presence, World, _dashboard, () => SetStatus(PeopleLocale.JoinMissing.Resolve(), DashTheme.Warning));
+        FriendJoin.Go(presence, World, _dashboard, message => SetStatus(message, DashTheme.Warning));
     }
 
     private void ApplyCardOrder()
@@ -1884,7 +1884,7 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
     // same arithmetic as WrapLayout, so the content height pinned here matches the real layout
     private int ColumnCount()
     {
-        float width = _viewportRect.LocalComputeRect.width;
+        float width = _viewportRect.ArrangedRect.width;
         if (width <= LaidOutViewportFloor)
             return 4;   // pre-layout guess at what the card width fits across the content area
         float step = WorldCard.DefaultWidth + DashTheme.GapLarge;
@@ -1976,7 +1976,7 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
 
     private void FitDetail()
     {
-        float width = SettingsUI.Rect(_detailContent).LocalComputeRect.width;
+        float width = SettingsUI.Rect(_detailContent).ArrangedRect.width;
         if (width > LaidOutViewportFloor && MathF.Abs(width - _detailWidth) > .5f)
         {
             _detailWidth = width;
@@ -2759,7 +2759,7 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         // focus only after Running so failed or partial joins cannot leave the view on an unusable world - xlinka
         if (loader != null)
         {
-            loader.JoinSessionAsync(name, entry.AllJoinUrls, focusWhenReady: true);
+            loader.JoinSessionAsync(name, entry.AllJoinUrls, focusWhenReady: true, listedWorldId: entry.ListedWorldId);
             _dataDirty = true;
             return;
         }
@@ -2781,7 +2781,7 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         const float footerHeight = 40f;
         var viewport = SettingsUI.Fill(_createPage, "Viewport", 0f, footerHeight + DashTheme.Gap,
             DashScrollbar.Width + DashTheme.Gap, 0f);
-        viewport.AttachComponent<Mask>().ShowMaskGraphic.Value = false;
+        viewport.AttachComponent<Mask>().ShowShape.Value = false;
         var pageScroll = viewport.AttachComponent<ScrollRect>();
         pageScroll.ScrollSensitivity.Value = new float2(1f, 1f);
         var form = viewport.AddSlot("Form");
@@ -2798,14 +2798,14 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         var column = form.AttachComponent<VerticalLayout>();
         column.Spacing.Value = DashTheme.Gap;
         column.PaddingRight.Value = 2f;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         FormLabel(form, "TEMPLATE", WorldsLocale.CreateTemplate);
         var strip = form.AddSlot("Templates");
         strip.AttachComponent<RectTransform>();
         BrowserParts.Height(strip, TemplateCardHeight);
-        strip.AttachComponent<Mask>().ShowMaskGraphic.Value = false;
+        strip.AttachComponent<Mask>().ShowShape.Value = false;
         var stripScroll = strip.AttachComponent<ScrollRect>();
         // cards act on release so a drag only slides the strip. horizontal strip, so the wheel scrolls sideways too
         stripScroll.RowsActOnRelease.Value = true;
@@ -2820,8 +2820,8 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         cardsRect.OffsetMax.Value = new float2(templateCount * TemplateCardWidth + MathF.Max(0, templateCount - 1) * DashTheme.Gap, 0f);
         var cardRow = templates.AttachComponent<HorizontalLayout>();
         cardRow.Spacing.Value = DashTheme.Gap;
-        cardRow.ForceExpandWidth.Value = false;
-        cardRow.ForceExpandHeight.Value = true;
+        cardRow.StretchWidth.Value = false;
+        cardRow.StretchHeight.Value = true;
         stripScroll.Content.Target = cardsRect;
         foreach (var template in WorldTemplates.AvailableTemplates)
         {
@@ -2834,7 +2834,7 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         FormLabel(form, "NAME", CreateName);
         var nameRow = form.AddSlot("Name");
         nameRow.AttachComponent<RectTransform>();
-        nameRow.AttachComponent<GraphicChunkRoot>();
+        nameRow.AttachComponent<DrawBatchRoot>();
         BrowserParts.Height(nameRow, DashTheme.ControlHeight);
         _newWorldNameInput = DashTextField.Attach(nameRow, _parts.Regular, DashTheme.FontBody, string.Empty,
             DashTextField.WorldNameLength);
@@ -2847,8 +2847,8 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         BrowserParts.Height(_hostForRow, FormGroupHeight);
         var hostForLayout = _hostForRow.AttachComponent<HorizontalLayout>();
         hostForLayout.Spacing.Value = DashTheme.GapLarge;
-        hostForLayout.ForceExpandWidth.Value = false;
-        hostForLayout.ForceExpandHeight.Value = false;
+        hostForLayout.StretchWidth.Value = false;
+        hostForLayout.StretchHeight.Value = false;
         var hostForPills = FormGroup(_hostForRow, "HostForGroup",
             LocaleText.Plain(HostForGroups.Label.Resolve().ToUpperInvariant()), HostPillWidth, out _);
         _hostForPill = _parts.AddButton(hostForPills, HostForGroups.Nobody.Resolve(), HostPillWidth,
@@ -2868,8 +2868,8 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         BrowserParts.Size(modeRow, GroupWidth(ModeLabels()), FormGroupHeight + DashTheme.Gap + FormLabelHeight);
         var modeLayout = modeRow.AttachComponent<VerticalLayout>();
         modeLayout.Spacing.Value = DashTheme.Gap;
-        modeLayout.ForceExpandWidth.Value = true;
-        modeLayout.ForceExpandHeight.Value = false;
+        modeLayout.StretchWidth.Value = true;
+        modeLayout.StretchHeight.Value = false;
         var modeGroup = FormGroup(modeRow, "MODE", WorldsLocale.CreateMode, GroupWidth(ModeLabels()));
         foreach (WorldMode mode in Enum.GetValues<WorldMode>())
         {
@@ -2919,8 +2919,8 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         BrowserParts.Height(sliderRow, DashTheme.ControlHeight);
         var sliderLayout = sliderRow.AttachComponent<HorizontalLayout>();
         sliderLayout.Spacing.Value = DashTheme.Gap;
-        sliderLayout.ForceExpandWidth.Value = false;
-        sliderLayout.ForceExpandHeight.Value = true;
+        sliderLayout.StretchWidth.Value = false;
+        sliderLayout.StretchHeight.Value = true;
         var sliderBuilder = new UIBuilder(sliderRow);
         sliderBuilder.Font(_parts.Regular)
             .TextColor(DashTheme.Text)
@@ -2952,8 +2952,8 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         BrowserParts.PinBottom(createRow.AttachComponent<RectTransform>(), 0f, footerHeight);
         var createLayout = createRow.AttachComponent<HorizontalLayout>();
         createLayout.Spacing.Value = DashTheme.GapLarge;
-        createLayout.ForceExpandWidth.Value = false;
-        createLayout.ForceExpandHeight.Value = false;
+        createLayout.StretchWidth.Value = false;
+        createLayout.StretchHeight.Value = false;
         var create = Keyed(_parts.AddButton(createRow, WorldsLocale.CreateHost.Resolve(), 176f, 40f, DashTheme.Accent,
             DashTheme.AccentHover, DashTheme.AccentPressed, DashTheme.OnAccent,
             BrowserParts.Weight.Semibold, HostWorld), WorldsLocale.CreateHost);
@@ -3034,8 +3034,8 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         BrowserParts.Size(group, width, FormGroupHeight);
         var column = group.AttachComponent<VerticalLayout>();
         column.Spacing.Value = PillGap;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         FormLabel(group, "Label", label);
 
@@ -3044,8 +3044,8 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         BrowserParts.Height(pills, DashTheme.ControlHeight);
         var row = pills.AttachComponent<HorizontalLayout>();
         row.Spacing.Value = PillGap;
-        row.ForceExpandWidth.Value = false;
-        row.ForceExpandHeight.Value = false;
+        row.StretchWidth.Value = false;
+        row.StretchHeight.Value = false;
         return pills;
     }
 
@@ -3098,7 +3098,7 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
             PaintSelectable(_modePills[i].pill, _modePills[i].mode == _mode);
     }
 
-    // pill fill belongs to its ColorDriver, repaint selection through the driver
+    // pill fill belongs to its StateTint, repaint selection through the driver
     private static void PaintSelectable(PillButton pill, bool selected)
     {
         if (selected)
@@ -3214,6 +3214,14 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
                 return;
             }
         }
+    }
+
+    // the New World widget lands here, this page replaced the old Home screen dialog - xlinka
+    public void OpenNewWorld()
+    {
+        // reading ContentSlot builds a never-shown screen, without it every field is null
+        _ = ContentSlot;
+        OpenCreate();
     }
 
     public void OpenCreateForGroup(GroupHosting group, string groupName, string worldName, WorldMode mode)
@@ -3449,8 +3457,8 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
     {
         if (_scroll == null)
             return;
-        float viewportHeight = _viewportRect.LocalComputeRect.height;
-        float contentHeight = _contentRect.LocalComputeRect.height;
+        float viewportHeight = _viewportRect.ArrangedRect.height;
+        float contentHeight = _contentRect.ArrangedRect.height;
         if (viewportHeight <= LaidOutViewportFloor || contentHeight <= 0f)
             return;
         float maxScroll = MathF.Max(0f, contentHeight - viewportHeight);
@@ -3485,7 +3493,7 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
     {
         if (_scroll == null || _scrollTrack == null || _scrollHandle == null || IsDestroyed)
             return;
-        float viewportHeight = _viewportRect.LocalComputeRect.height;
+        float viewportHeight = _viewportRect.ArrangedRect.height;
         if (viewportHeight <= LaidOutViewportFloor)
         {
             // no real viewport rect yet, retry next frame, bounded
@@ -3495,7 +3503,7 @@ public sealed class WorldsScreen : WidgetScreen, IDashboardKeyInput
         }
         _scrollHandleRetries = 0;
 
-        float contentHeight = _contentRect.LocalComputeRect.height;
+        float contentHeight = _contentRect.ArrangedRect.height;
         if (contentHeight <= 0f)
             return;
 

@@ -35,9 +35,9 @@ internal static class InventoryScreenLocale
     public static readonly LocaleText Cancel = InventoryFolderLocale.Cancel;
     public static readonly LocaleText Confirm = "Modal.Confirm".AsLocale("Confirm");
     public static readonly LocaleText Ok = "Modal.OK".AsLocale("OK");
-    public static readonly LocaleText SaveHeld = "Inventory.Action.SaveHeld".AsLocale("Save held");
+    public static readonly LocaleText SaveHeld = "Inventory.Action.SaveHeld".AsLocale("Save what I hold");
     public static readonly LocaleText SaveHeldToMine = "Inventory.Action.SaveHeldToMine".AsLocale("Save held to mine");
-    public static readonly LocaleText SaveAvatar = "Inventory.Action.SaveAvatar".AsLocale("Save avatar");
+    public static readonly LocaleText SaveAvatar = "Inventory.Action.SaveAvatar".AsLocale("Save my avatar");
     public static readonly LocaleText SaveAvatarToMine = "Inventory.Action.SaveAvatarToMine".AsLocale("Save avatar to mine");
     public static readonly LocaleText Pick = "Inventory.Action.Pick".AsLocale("Pick");
     public static readonly LocaleText Move = "Inventory.Action.Move".AsLocale("Move");
@@ -251,6 +251,34 @@ internal static class InventoryScreenLocale
     public static readonly LocaleText AtTop = "Inventory.Requests.AtTop".AsLocale("at the top");
     public static readonly LocaleText Approve = "Inventory.Requests.Approve".AsLocale("Approve");
     public static readonly LocaleText Deny = "Inventory.Requests.Deny".AsLocale("Deny");
+
+    // INCOMING SHARES - xlinka
+
+    public static readonly LocaleText Incoming = "Inventory.Incoming.Title".AsLocale("Incoming");
+    public static readonly LocaleText IncomingSub
+        = "Inventory.Incoming.Sub".AsLocale("Shared with you and waiting for your yes. Accepted ones go in Shared with me, yours to move anywhere.");
+    public static readonly LocaleText IncomingAsking = "Inventory.Incoming.Asking".AsLocale("Looking for shares…");
+    public static readonly LocaleText IncomingNone = "Inventory.Incoming.None".AsLocale("Nothing is waiting for you.");
+    public static LocaleText IncomingWaiting(int count)
+        => "Inventory.Incoming.Waiting".AsLocale("{0, plural, one {# share waiting} other {# shares waiting}}", count);
+    public static LocaleText IncomingWhen(string when) => "Inventory.Incoming.When".AsLocale("· {0}", when);
+    public static LocaleText IncomingThrough(string group) => "Inventory.Incoming.Through".AsLocale("· through {0}", group);
+    public static LocaleText IncomingOwner(string owner) => "Inventory.Incoming.Owner".AsLocale("· {0}'s", owner);
+    public static readonly LocaleText Accept = "Inventory.Incoming.Accept".AsLocale("Accept");
+    public static readonly LocaleText Decline = "Inventory.Incoming.Decline".AsLocale("Decline");
+    public static readonly LocaleText Block = "Inventory.Incoming.Block".AsLocale("Block");
+    public static LocaleText ConfirmBlock(string name)
+        => "Inventory.Incoming.ConfirmBlock".AsLocale("Press Block again and nothing {0} shares reaches you.", name);
+    public static readonly LocaleText BlockedHeading = "Inventory.Incoming.BlockedHeading".AsLocale("BLOCKED FROM SHARING");
+    public static readonly LocaleText NoneBlocked = "Inventory.Incoming.NoneBlocked".AsLocale("Nobody. Block someone from a request above.");
+    public static readonly LocaleText Unblock = "Inventory.Incoming.Unblock".AsLocale("Unblock");
+    public static LocaleText MoreBlocked(int count) => "Inventory.Incoming.MoreBlocked".AsLocale("+{0} more", count);
+
+    // the owner's share panel, a decline and a block both read not accepted
+    public static readonly LocaleText StatusPending = "Inventory.Share.Status.Pending".AsLocale("Pending");
+    public static readonly LocaleText StatusAccepted = "Inventory.Share.Status.Accepted".AsLocale("Accepted");
+    public static readonly LocaleText StatusNotAccepted = "Inventory.Share.Status.NotAccepted".AsLocale("Not accepted");
+    public static LocaleText GroupTook(int count) => "Inventory.Share.Status.GroupTook".AsLocale("group · {0} accepted", count);
 
     // CARDS
 

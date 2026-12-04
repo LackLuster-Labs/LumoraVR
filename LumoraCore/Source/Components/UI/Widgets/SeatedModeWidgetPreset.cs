@@ -17,7 +17,7 @@ public sealed class SeatedModeWidgetPreset : ToggleWidgetPreset
 
     protected override string Title => "Widget.SeatedMode.Title".AsLocale("Seated mode").Resolve();
     protected override string? Icon => "seated";
-    protected override color IconTint => DashTheme.Positive;
+    protected override color IconTint => ActionColour.Of(ActionColour.Seated);
     protected override bool StateLine => true;
 
     // anything that changes the state line without the value moving, headset on/off, the lift, the units

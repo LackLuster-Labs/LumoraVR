@@ -39,15 +39,15 @@ internal sealed class FilterSidebar
 
         var column = Root.AttachComponent<VerticalLayout>();
         column.Spacing.Value = RowSpacing;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         _list = Root.AddSlot("Filters");
         _list.AttachComponent<RectTransform>();
         var listColumn = _list.AttachComponent<VerticalLayout>();
         listColumn.Spacing.Value = RowSpacing;
-        listColumn.ForceExpandWidth.Value = true;
-        listColumn.ForceExpandHeight.Value = false;
+        listColumn.StretchWidth.Value = true;
+        listColumn.StretchHeight.Value = false;
 
         var spacer = Root.AddSlot("Spacer");
         spacer.AttachComponent<RectTransform>();
@@ -85,7 +85,7 @@ internal sealed class FilterSidebar
         _rows.Add(row);
 
         var button = slot.AttachComponent<Button>();
-        // hand painted, no ColorDriver, the driver would own Panel.Color and refuse the selection write -xlinka
+        // hand painted, no StateTint, the driver would own Panel.Color and refuse the selection write -xlinka
         button.HoverEntered += _ => row.SetHovered(true);
         button.HoverExited += _ => row.SetHovered(false);
         button.Clicked += (_, _) => Picked?.Invoke(id);

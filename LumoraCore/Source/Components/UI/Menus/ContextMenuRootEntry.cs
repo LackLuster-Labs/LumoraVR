@@ -5,9 +5,9 @@ using System;
 
 namespace Lumora.Core.Components.UI;
 
-// Must be under UserRoot; scanned and sorted by Priority whenever the menu opens.
+// has to sit under UserRoot, scanned and sorted by Priority every time the menu opens
 [ComponentCategory("UI/Context Menu")]
-public class RootContextMenuItem : Component
+public class ContextMenuRootEntry : Component
 {
 
     public readonly Sync<string> Label     = new();

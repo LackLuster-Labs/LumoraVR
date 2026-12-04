@@ -44,6 +44,7 @@ public sealed partial class AccountWidgetPreset
     private Pill? _sendPill;
     private Pill? _checkPill;
     private Pill? _lockPill;
+    private Pill? _agePill;
     private bool _profileVerified;
     private bool _twoFactorOn;
     private bool _profileKnown;
@@ -99,6 +100,8 @@ public sealed partial class AccountWidgetPreset
             AccountEmailLocale.Check.Resolve(), 13f, CheckFromCard);
         _lockPill = AttachPill(SettingsUI.Child(_accountRow, "TwoFactor", new float2(0.68f, 0f), float2.One, new float2(3f, 0f), float2.Zero),
             AccountFlowLocale.TwoFactorPill.Resolve(), 13f, () => OpenFlow(_twoFactorOn ? FlowPage.TwoFactorAgain : FlowPage.TwoFactorOffer));
+        _agePill = AttachPill(SettingsUI.Child(_accountRow, "VerifyAge", new float2(0.36f, 0f), new float2(0.68f, 1f), new float2(3f, 0f), new float2(-3f, 0f)),
+            AgeCheckLocale.Verify.Resolve(), 13f, () => AgeCheckPanel.Open(Slot));
         SetActive(_accountRow, false);
     }
 
@@ -128,8 +131,11 @@ public sealed partial class AccountWidgetPreset
         bool verified = EmailVerifiedNow;
         if (_accountState != null && !_accountState.IsDestroyed)
         {
+            // an 18+ account says so on the same line, the check button goes once it has
             ListingStyle.SetText(_accountState, !known ? AccountCardLocale.SignedIn.Resolve()
-                : verified ? AccountEmailLocale.Verified.Resolve() : AccountEmailLocale.NotVerified.Resolve());
+                : !verified ? AccountEmailLocale.NotVerified.Resolve()
+                : AccountEmail.AgeFlag ? AccountEmailLocale.Verified.Resolve() + "  ·  " + AgeCheckLocale.Verified.Resolve()
+                : AccountEmailLocale.Verified.Resolve());
             ListingStyle.SetTextColor(_accountState, known && !verified ? DashTheme.Warning : DashTheme.TextDim);
         }
         SetActive(_verified, known && verified);
@@ -139,6 +145,8 @@ public sealed partial class AccountWidgetPreset
         SetActive(_sendPill?.Slot, needsEmail);
         SetActive(_checkPill?.Slot, needsEmail);
         SetActive(_lockPill?.Slot, needsLock);
+        bool needsAge = known && verified && !AccountEmail.AgeFlag && AgeCheckPanel.Offered;
+        SetActive(_agePill?.Slot, needsAge);
         if (_lockPill != null && !_lockPill.Slot.IsDestroyed)
         {
             // alone on the row it takes the left end, not the last third
@@ -147,7 +155,7 @@ public sealed partial class AccountWidgetPreset
             SettingsUI.SetOffsets(SettingsUI.Rect(_lockPill.Slot), needsEmail ? new float2(3f, 0f) : float2.Zero,
                 needsEmail ? float2.Zero : new float2(-3f, 0f));
         }
-        bool row = signedIn && (needsEmail || needsLock);
+        bool row = signedIn && (needsEmail || needsLock || needsAge);
         SetActive(_accountRow, row);
         if (HasAccountRow != row)
         {
@@ -163,6 +171,7 @@ public sealed partial class AccountWidgetPreset
         _sendPill?.SetRamp(DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed, WidgetScreen.OnFill(DashTheme.Accent));
         _checkPill?.SetRamp(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.Text);
         _lockPill?.SetRamp(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.Text);
+        _agePill?.SetRamp(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.Text);
         int wait = AccountEmail.ResendWaitSeconds;
         if (_sendPill != null && !_sendPill.Text.IsDestroyed)
         {
@@ -269,7 +278,7 @@ public sealed partial class AccountWidgetPreset
         back.OffsetMin.Value = float2.Zero;
         back.OffsetMax.Value = float2.Zero;
         _flowBackdrop.OrderOffset.Value = 9000L;
-        _flowBackdrop.AttachComponent<GraphicChunkRoot>().OverlayLevel = 1;
+        _flowBackdrop.AttachComponent<DrawBatchRoot>().OverlayLevel = 1;
         // outside click does nothing, losing half a sign-up to a stray click is worse
         _flowBackdrop.AttachComponent<Button>();
         _flowBackdrop.AttachComponent<Image>().Tint.Value = ScrimFill;
@@ -280,7 +289,7 @@ public sealed partial class AccountWidgetPreset
         _flowRect.AnchorMin.Value = new float2(0.5f, 0.5f);
         _flowRect.AnchorMax.Value = new float2(0.5f, 0.5f);
         _flowPanel.OrderOffset.Value = 10000L;
-        _flowPanel.AttachComponent<GraphicChunkRoot>().OverlayLevel = 2;
+        _flowPanel.AttachComponent<DrawBatchRoot>().OverlayLevel = 2;
         SettingsUI.Panel(_flowPanel, DashTheme.Panel, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
         _flowPanel.AttachComponent<Button>();
         _flowPanel.ActiveSelf.Value = false;
@@ -459,7 +468,7 @@ public sealed partial class AccountWidgetPreset
             Panel = SettingsUI.Panel(entry, DashTheme.Field, DashTheme.Outline, DashTheme.RadiusControl),
             Button = entry.AttachComponent<Button>(),
         };
-        entry.AttachComponent<Mask>().ShowMaskGraphic.Value = true;
+        entry.AttachComponent<Mask>().ShowShape.Value = true;
         field.Text = Label(entry, "Text", string.Empty, focus == Focus.Totp ? 24f : 16f, DashTheme.TextMuted,
             TextHorizontalAlignment.Left, float2.Zero, new float2(1f, 1f), new float2(12f, 0f), new float2(-12f, 0f),
             focus == Focus.Totp ? MonoFont : null);
@@ -1032,9 +1041,9 @@ public sealed partial class AccountWidgetPreset
         var copyText = Label(copy, "Text", AccountFlowLocale.CopyKey.Resolve(), 13f, DashTheme.Accent, TextHorizontalAlignment.Right,
             float2.Zero, float2.One, float2.Zero, float2.Zero, SemiboldFont);
         var copyButton = copy.AttachComponent<Button>();
-        var ink = copyButton.AddColorDriver(copyText.Color, DashTheme.Accent, InteractionColorMode.Direct);
-        ink.HighlightColor.Value = DashTheme.AccentHover;
-        ink.PressedColor.Value = DashTheme.AccentPressed;
+        var ink = copyButton.AddStateTint(copyText.Color, DashTheme.Accent, TintBlend.Replace);
+        ink.HoverColor.Value = DashTheme.AccentHover;
+        ink.PushedColor.Value = DashTheme.AccentPressed;
         copyButton.Clicked += (_, _) =>
         {
             var clipboard = Engine.Current?.InputInterface?.ClipboardText;

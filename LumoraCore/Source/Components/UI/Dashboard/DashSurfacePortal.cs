@@ -18,7 +18,7 @@ public class DashSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarge
 
     public int InteractionTargetPriority => 1000;
 
-    public InteractionDescription GetInteractionDescription(InteractionLaser laser)
+    public InteractionDescription GetInteractionDescription(InteractionBeam laser)
     {
         return new InteractionDescription
         {
@@ -27,7 +27,7 @@ public class DashSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarge
         };
     }
 
-    public bool TryGetLaserPointerHit(InteractionLaser laser, in float3 rayOrigin, in float3 rayDirection, float maxDistance, out LaserPointerHit hit)
+    public bool TryGetLaserPointerHit(InteractionBeam laser, in float3 rayOrigin, in float3 rayDirection, float maxDistance, out LaserPointerHit hit)
     {
         hit = default;
         if (!TryProject(rayOrigin, rayDirection, out var local, out var world))
@@ -45,7 +45,7 @@ public class DashSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarge
         return true;
     }
 
-    public void UpdateLaserPointer(InteractionLaser laser, int pointerId, in float3 rayOrigin, in float3 rayDirection, bool isPressed)
+    public void UpdateLaserPointer(InteractionBeam laser, int pointerId, in float3 rayOrigin, in float3 rayDirection, bool isPressed)
     {
         var dash = Dash();
         if (dash == null)
@@ -63,30 +63,32 @@ public class DashSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarge
         dash.UpdateVrPointer(laser, pointerId, new float2(u, v), isPressed, (world - rayOrigin).Length);
     }
 
-    public void ClearLaserPointer(InteractionLaser laser, int pointerId)
+    public void ClearLaserPointer(InteractionBeam laser, int pointerId)
     {
         Dash()?.ClearVrPointer(laser, pointerId);
     }
 
-    public bool TryGetLaserDragPoint(InteractionLaser laser, in float3 rayOrigin, in float3 rayDirection, out float3 point)
+    public bool TryGetLaserDragPoint(InteractionBeam laser, in float3 rayOrigin, in float3 rayDirection, out float3 point)
         => TryProject(rayOrigin, rayDirection, out _, out point);
 
     // headset only, on a monitor the window wheel feed already reaches the dash and this would scroll every notch twice
-    public bool ProcessLaserAxis(InteractionLaser laser, int pointerId, in float2 axis)
+    public bool ProcessLaserAxis(InteractionBeam laser, int pointerId, in float2 axis)
         => InHeadset && Dash()?.ProcessVrAxis(laser, pointerId, axis) == true;
 
     // monitor too, middle-button scroll drives the list directly and skips the wheel feed
-    public Helio.UI.ScrollRect? ScrollUnderLaser(InteractionLaser laser, int pointerId)
+    public Helio.UI.ScrollRect? ScrollUnderLaser(InteractionBeam laser, int pointerId)
         => Dash()?.ScrollUnderVrPointer(laser, pointerId);
 
     private static bool InHeadset => Engine.Current?.InputInterface?.IsVRActive == true;
 
+    public bool DrawnOverView => Dash()?.DrawnOverView == true;
+
     // laser grab/release on the surface, forwarded to the dash canvas under the hover's pointer id
     // lifts a widget off a grid or drops a carried one onto it
-    public IGrabbable? TryGrab(InteractionLaser laser)
+    public IGrabbable? TryGrab(InteractionBeam laser)
         => Dash()?.TryGrabVrPointer(laser, laser.PointerId);
 
-    public bool TryReceive(IReadOnlyList<IGrabbable> items, InteractionLaser laser)
+    public bool TryReceive(IReadOnlyList<IGrabbable> items, InteractionBeam laser)
         => Dash()?.TryReceiveVrPointer(laser, laser.PointerId, items) == true;
 
     // fingertip on the surface goes to the dash canvas like the laser, unrolled hit coord / surface size = canvas u/v
@@ -151,6 +153,8 @@ public class DashSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarge
         local = default;
         world = default;
 
+        // on a monitor the plane is fitted to the lens, make it this ray's lens first - xlinka
+        Dash()?.MatchDesktopLens();
         var localOrigin = Slot.GlobalPointToLocal(origin);
         var localDir = Slot.GlobalDirectionToLocal(direction.Normalized);
 

@@ -70,17 +70,17 @@ internal sealed class SessionInvitePicker
         var closeButton = close.AttachComponent<Button>();
         closeButton.Tip.Value = InviteLocale.Close.Resolve();
         closeButton.Clicked += (_, _) => Hide();
-        var closeFill = closeButton.AddColorDriver(closePlate.Color, DashTheme.Surface, InteractionColorMode.Direct);
-        closeFill.NormalColor.Value = DashTheme.Surface;
-        closeFill.HighlightColor.Value = DashTheme.SurfaceHover;
-        closeFill.PressedColor.Value = DashTheme.SurfacePressed;
+        var closeFill = closeButton.AddStateTint(closePlate.Color, DashTheme.Surface, TintBlend.Replace);
+        closeFill.RestColor.Value = DashTheme.Surface;
+        closeFill.HoverColor.Value = DashTheme.SurfaceHover;
+        closeFill.PushedColor.Value = DashTheme.SurfacePressed;
         closeFill.DisabledColor.Value = DashTheme.Surface;
         closeFill.Apply();
         var glyph = SettingsUI.Child(close, "Glyph", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), new float2(-8f, -8f), new float2(8f, 8f));
         var image = glyph.AttachComponent<Image>();
         image.Texture.Target = _icons("close")!;
         image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         image.Tint.Value = DashTheme.TextDim;
 
         _hint = SettingsUI.Label(_root, "Hint", _fonts.Body, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
@@ -400,7 +400,7 @@ internal sealed class InvitePickTemplate : ListingRowTemplate
         if (_check != null)
             tickImage.Texture.Target = _check;
         tickImage.PreserveAspect.Value = true;
-        tickImage.InteractionTarget.Value = false;
+        tickImage.HitTarget.Value = false;
         tickImage.Tint.Value = DashTheme.OnAccent;
 
         var here = SettingsUI.Child(row, "Here", new float2(1f, 0.5f), new float2(1f, 0.5f), new float2(-(12f + HereWidth), -11f), new float2(-12f, 11f));

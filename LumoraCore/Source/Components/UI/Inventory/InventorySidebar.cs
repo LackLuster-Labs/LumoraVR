@@ -34,23 +34,28 @@ internal sealed class InventorySidebar
     // root index whose pending delete requests were picked
     public Action<int>? RequestsPicked;
     public Action<int>? FilterPicked;
+    public Action? IncomingPicked;
 
     private readonly BrowserParts _parts;
     private readonly PeoplePictureCache _pictures;
+    private readonly RectTransform _viewportRect;
+    private readonly RectTransform _contentRect;
+    private readonly DashScrollbar _scrollbar;
     private readonly Slot _tree;
     private readonly LayoutElement _treeElement;
-    private readonly List<Slot> _stepRows = new();
     private readonly List<(GroupMark mark, InventoryRoot root)> _marks = new();
     private readonly Slot _filters;
     private readonly List<Row> _filterRows = new();
     private readonly List<(RectTransform rect, InventoryPlace place)> _treeRects = new();
     private readonly PillButton _newFolder;
     private readonly PillButton _addLink;
-    private int _rootCount;
-    private int _fixedRows;
+    private readonly RoundedPanel _incomingPanel;
+    private readonly Text _incomingName;
+    private readonly Chip _incomingCount;
+    private bool _incomingHovered;
+    private static color IncomingInk => InventoryCard.IncomingInk;
+    private int _incoming = -1;
     private int _selectedFilter = -1;
-
-    public IReadOnlyList<(RectTransform rect, InventoryPlace place)> TreeRects => _treeRects;
 
     public InventorySidebar(BrowserParts parts, Slot parent, Action newFolder, Action addLink)
     {
@@ -64,29 +69,73 @@ internal sealed class InventorySidebar
         element.FlexibleHeight.Value = 1f;
         _pictures = new PeoplePictureCache(Root.AddSlot("Pictures"));
 
-        var column = Root.AttachComponent<VerticalLayout>();
-        column.Spacing.Value = RowSpacing;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        var viewport = Root.AddSlot("Viewport");
+        _viewportRect = viewport.AttachComponent<RectTransform>();
+        BrowserParts.Fill(_viewportRect);
+        _viewportRect.OffsetMax.Value = new float2(-(DashScrollbar.Width + RowSpacing), 0f);
+        viewport.AttachComponent<Mask>().ShowShape.Value = false;
+        var scroll = viewport.AttachComponent<ScrollRect>();
+        scroll.RowsActOnRelease.Value = true;
 
-        var heading = Root.AddSlot("Heading");
+        var content = viewport.AddSlot("Content");
+        _contentRect = content.AttachComponent<RectTransform>();
+        _contentRect.AnchorMin.Value = new float2(0f, 1f);
+        _contentRect.AnchorMax.Value = float2.One;
+        _contentRect.OffsetMin.Value = new float2(0f, -RootHeight);
+        _contentRect.OffsetMax.Value = float2.Zero;
+        scroll.Content.Target = _contentRect;
+        _scrollbar = DashScrollbar.OnRightEdge(Root, 0f, 0f, 0f);
+        _scrollbar.Bind(scroll, _viewportRect, _contentRect);
+
+        var column = content.AttachComponent<VerticalLayout>();
+        column.Spacing.Value = RowSpacing;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
+
+        var heading = content.AddSlot("Heading");
         heading.AttachComponent<RectTransform>();
         BrowserParts.Height(heading, 22f);
         LocaleTextRegistry.Bind(_parts.Label(heading, string.Empty, DashTheme.FontSmall, DashTheme.TextMuted,
             BrowserParts.Weight.Semibold, TextHorizontalAlignment.Left, RowInset, 0f), InventoryScreenLocale.Inventories);
 
-        _tree = Root.AddSlot("Tree");
+        _tree = content.AddSlot("Tree");
         _tree.AttachComponent<RectTransform>();
         var treeColumn = _tree.AttachComponent<VerticalLayout>();
         treeColumn.Spacing.Value = RowSpacing;
-        treeColumn.ForceExpandWidth.Value = true;
-        treeColumn.ForceExpandHeight.Value = false;
+        treeColumn.StretchWidth.Value = true;
+        treeColumn.StretchHeight.Value = false;
         _treeElement = _tree.AttachComponent<LayoutElement>();
         _treeElement.MinHeight.Value = RootHeight;
         _treeElement.PreferredHeight.Value = RootHeight;
         _treeElement.FlexibleHeight.Value = 0f;
 
-        var spacer = Root.AddSlot("Spacer");
+        // shares waiting on a yes, in their own colour with a count pill, under the inventories - xlinka
+        var incoming = content.AddSlot("Incoming");
+        incoming.AttachComponent<RectTransform>();
+        BrowserParts.Height(incoming, RowHeight + 2f).Margin.Value = new float4(0f, 4f, 0f, 0f);
+        _incomingPanel = BrowserParts.Panel(incoming, color.Transparent, DashTheme.RadiusControl, IncomingInk.WithAlpha(0.4f), 1f);
+        var dot = incoming.AddSlot("Dot");
+        var dotRect = dot.AttachComponent<RectTransform>();
+        dotRect.AnchorMin.Value = new float2(0f, 0.5f);
+        dotRect.AnchorMax.Value = new float2(0f, 0.5f);
+        dotRect.OffsetMin.Value = new float2(RowInset + 3f, -4f);
+        dotRect.OffsetMax.Value = new float2(RowInset + 11f, 4f);
+        BrowserParts.Panel(dot, IncomingInk, 4f);
+        _incomingName = LocaleTextRegistry.Bind(_parts.Label(incoming, string.Empty, DashTheme.FontBody, IncomingInk, BrowserParts.Weight.Semibold,
+            TextHorizontalAlignment.Left, RowInset + 20f, CountGutter), InventoryScreenLocale.Incoming);
+        _incomingCount = _parts.AddChip(incoming, string.Empty, IncomingInk, DashTheme.TextOnLight, 30f);
+        var countRect = _incomingCount.Root.GetComponent<RectTransform>()!;
+        countRect.AnchorMin.Value = new float2(1f, 0.5f);
+        countRect.AnchorMax.Value = new float2(1f, 0.5f);
+        countRect.OffsetMin.Value = new float2(-(RowInset + 30f), -DashTheme.ChipHeight * 0.5f);
+        countRect.OffsetMax.Value = new float2(-RowInset, DashTheme.ChipHeight * 0.5f);
+        var incomingButton = incoming.AttachComponent<Button>();
+        incomingButton.HoverEntered += _ => { _incomingHovered = true; PaintIncoming(); };
+        incomingButton.HoverExited += _ => { _incomingHovered = false; PaintIncoming(); };
+        incomingButton.Clicked += (_, _) => IncomingPicked?.Invoke();
+        SetIncoming(0);
+
+        var spacer = content.AddSlot("Spacer");
         spacer.AttachComponent<RectTransform>();
         var spacerElement = spacer.AttachComponent<LayoutElement>();
         spacerElement.MinHeight.Value = RowSpacing;
@@ -94,32 +143,32 @@ internal sealed class InventorySidebar
         spacerElement.FlexibleHeight.Value = 1f;
         spacerElement.FlexibleWidth.Value = 1f;
 
-        var showHeading = Root.AddSlot("ShowHeading");
+        var showHeading = content.AddSlot("ShowHeading");
         showHeading.AttachComponent<RectTransform>();
         BrowserParts.Height(showHeading, 22f);
         LocaleTextRegistry.Bind(_parts.Label(showHeading, string.Empty, DashTheme.FontSmall, DashTheme.TextMuted,
             BrowserParts.Weight.Semibold, TextHorizontalAlignment.Left, RowInset, 0f), InventoryScreenLocale.ShowHeading);
 
-        _filters = Root.AddSlot("Filters");
+        _filters = content.AddSlot("Filters");
         _filters.AttachComponent<RectTransform>();
         var filterColumn = _filters.AttachComponent<VerticalLayout>();
         filterColumn.Spacing.Value = RowSpacing;
-        filterColumn.ForceExpandWidth.Value = true;
-        filterColumn.ForceExpandHeight.Value = false;
+        filterColumn.StretchWidth.Value = true;
+        filterColumn.StretchHeight.Value = false;
 
-        var divider = Root.AddSlot("Divider");
+        var divider = content.AddSlot("Divider");
         divider.AttachComponent<RectTransform>();
         var dividerElement = BrowserParts.Height(divider, 1f);
         dividerElement.Margin.Value = new float4(0f, 6f, 0f, 6f);
         divider.AttachComponent<Image>().Tint.Value = DashTheme.Divider;
 
-        var actions = Root.AddSlot("Actions");
+        var actions = content.AddSlot("Actions");
         actions.AttachComponent<RectTransform>();
         BrowserParts.Height(actions, DashTheme.ControlHeight);
         var actionRow = actions.AttachComponent<HorizontalLayout>();
         actionRow.Spacing.Value = 6f;
-        actionRow.ForceExpandWidth.Value = true;
-        actionRow.ForceExpandHeight.Value = true;
+        actionRow.StretchWidth.Value = true;
+        actionRow.StretchHeight.Value = true;
         _newFolder = _parts.AddButton(actions, InventoryScreenLocale.NewFolder.Resolve(), 0f, DashTheme.ControlHeight, DashTheme.Accent,
             DashTheme.AccentHover, DashTheme.AccentPressed, DashTheme.OnAccent, BrowserParts.Weight.Semibold, newFolder);
         _addLink = _parts.AddButton(actions, InventoryScreenLocale.AddLink.Resolve(), 0f, DashTheme.ControlHeight, DashTheme.Surface,
@@ -128,6 +177,24 @@ internal sealed class InventorySidebar
         LocaleTextRegistry.Bind(_addLink.Text, InventoryScreenLocale.AddLink);
         _newFolder.Text.Size.Value = DashTheme.FontBody;
         _addLink.Text.Size.Value = DashTheme.FontBody;
+    }
+
+    // the pill shows while anything waits, the row stays so Blocked from sharing is always reachable
+    public void SetIncoming(int count)
+    {
+        if (_incoming == count)
+            return;
+        _incoming = count;
+        BrowserParts.SetActive(_incomingCount.Root, count > 0);
+        _incomingCount.Set(count > 99 ? "99+" : count.ToString(), IncomingInk, DashTheme.TextOnLight);
+        PaintIncoming();
+    }
+
+    private void PaintIncoming()
+    {
+        var fill = _incomingHovered ? IncomingInk.WithAlpha(0.22f) : _incoming > 0 ? IncomingInk.WithAlpha(0.12f) : color.Transparent;
+        BrowserParts.SetColor(_incomingPanel.Color, fill);
+        BrowserParts.SetColor(_incomingName.Color, _incoming > 0 || _incomingHovered ? IncomingInk : IncomingInk.WithAlpha(0.7f));
     }
 
     // new folder wherever the account can edit, links only land in its own inventory
@@ -144,10 +211,7 @@ internal sealed class InventorySidebar
     {
         _tree.DestroyChildren();
         _treeRects.Clear();
-        _stepRows.Clear();
         _marks.Clear();
-        _rootCount = roots.Count;
-        _fixedRows = 0;
         int rows = 0;
         float full = 0f;
         for (int r = 0; r < roots.Count; r++)
@@ -175,6 +239,8 @@ internal sealed class InventorySidebar
             }
         }
         full += System.Math.Max(0, rows - 1) * RowSpacing;
+        if (_treeElement.MinHeight.Value != full)
+            _treeElement.MinHeight.Value = full;
         if (_treeElement.PreferredHeight.Value != full)
             _treeElement.PreferredHeight.Value = full;
     }
@@ -252,7 +318,6 @@ internal sealed class InventorySidebar
     private void AddRequests(in InventoryRoot root, int index)
     {
         var slot = _tree.AddSlot("Requests");
-        _fixedRows++;
         BrowserParts.Height(slot, RowHeight);
         var fill = DashTheme.Warning.WithAlpha(0.12f);
         var panel = BrowserParts.Panel(slot, fill, DashTheme.RadiusControl, DashTheme.Warning.WithAlpha(0.45f), 1f);
@@ -274,7 +339,6 @@ internal sealed class InventorySidebar
         bool library = step.IsLibrary;
         var tint = library ? InventoryCard.LibraryInk : shared ? InventoryCard.ShareInk : root.Tint;
         var slot = _tree.AddSlot(step.Name);
-        _stepRows.Add(slot);
         var rect = slot.AttachComponent<RectTransform>();
         BrowserParts.Height(slot, RowHeight);
         var fill = last ? tint.WithAlpha(0.9f) : color.Transparent;
@@ -299,6 +363,7 @@ internal sealed class InventorySidebar
 
     public void Tick()
     {
+        RefreshLayout();
         if (!_pictures.Settle())
             return;
         foreach (var (mark, root) in _marks)
@@ -309,21 +374,31 @@ internal sealed class InventorySidebar
     private static string MarkLetters(in InventoryRoot root)
         => root.Tag.Length is > 0 and <= 3 ? root.Tag : PeopleFormat.Initials(root.Place.Name);
 
-    // shows as many trailing chain steps as fit the tree's height, roots always stay
-    public void FitTree()
+    private void RefreshLayout()
     {
-        float height = _tree.GetComponent<RectTransform>()?.LocalComputeRect.height ?? 0f;
-        if (height <= 0f || _stepRows.Count == 0)
+        float viewportHeight = _viewportRect.ArrangedRect.height;
+        if (!float.IsFinite(viewportHeight) || viewportHeight <= 0f)
             return;
-        float roots = _rootCount * (RootHeight + RowSpacing) + _fixedRows * (RowHeight + RowSpacing);
-        int room = System.Math.Max(1, (int)MathF.Floor((height - roots + RowSpacing + 0.5f) / (RowHeight + RowSpacing)));
-        int first = System.Math.Max(0, _stepRows.Count - room);
-        for (int i = 0; i < _stepRows.Count; i++)
+        // minimum includes the margins but not yesterday's stretched spacer - xlinka
+        float height = MathF.Max(viewportHeight, LayoutSizing.GetMetrics(_contentRect, LayoutDirection.Vertical).Min);
+        if (!float.IsFinite(height))
+            return;
+        var offset = new float2(_contentRect.OffsetMin.Value.x, -height);
+        if (_contentRect.OffsetMin.Value != offset)
+            _contentRect.OffsetMin.Value = offset;
+        _scrollbar.Refresh();
+    }
+
+    public InventoryPlace? DropPlaceAt(UIInteractionContext context)
+    {
+        if (!_viewportRect.ArrangedRect.Contains(context.PointIn(_viewportRect.Slot)))
+            return null;
+        foreach (var (rect, place) in _treeRects)
         {
-            bool show = i >= first;
-            if (_stepRows[i].ActiveSelf.Value != show)
-                _stepRows[i].ActiveSelf.Value = show;
+            if (!rect.IsDestroyed && rect.Slot.IsActive && rect.ArrangedRect.Contains(context.PointIn(rect.Slot)))
+                return place;
         }
+        return null;
     }
 
     public void AddFilter(int id, in LocaleText label)
@@ -365,7 +440,7 @@ internal sealed class InventorySidebar
 
     public int SelectedFilter => _selectedFilter;
 
-    // painted by hand, a ColorDriver would own the panel colour and refuse the selection write -xlinka
+    // painted by hand, a StateTint would own the panel colour and refuse the selection write -xlinka
     private sealed class Row
     {
         public readonly int Id;

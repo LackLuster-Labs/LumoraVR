@@ -15,9 +15,6 @@ public class DashboardScreen : UIComponent
     public readonly Sync<color> ActiveColor;
     public readonly Sync<bool> Placeholder;
 
-    // idle nav label colour, override to make a tab stand out like Exit does
-    public virtual color NavLabelColor => DashTheme.TextDim;
-
     // count on the dock plate, 0 shows nothing. read every frame, keep it cheap -xlinka
     public virtual int DockBadge => 0;
 

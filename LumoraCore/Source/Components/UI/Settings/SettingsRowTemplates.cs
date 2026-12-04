@@ -56,7 +56,7 @@ internal sealed class SettingsRowFit
             : MathF.Max(MathF.Max(SettingsMetrics.RowHeight, controlHeight + SidePad * 2f),
                 SettingsMetrics.RowHeight - SettingsMetrics.HintHeight + HintBand(hintLines));
 
-    // shaping uses the font server, so main thread only; unloaded fonts count as one line until they load - xlinka
+    // shaping goes through the font server so main thread only, an unloaded font counts as one line till it loads - xlinka
     public int MeasureLines(IAssetProvider<FontSet>? font, string text, float size, float width)
     {
         if (string.IsNullOrEmpty(text))
@@ -99,7 +99,7 @@ internal sealed class SettingsRowFit
     }
 }
 
-// Templates fill the control column; the row owns all geometry.
+// templates only fill the control column, the row owns all the geometry
 internal sealed class SettingsRowShell
 {
     public required RoundedPanel Background;
@@ -431,9 +431,9 @@ internal sealed class SettingsSliderTemplate : SettingsRowTemplate
 
         builder.PushStyle();
         builder.ForegroundColor(DashTheme.Accent);
-        builder.NestInto(host);
+        builder.DescendInto(host);
         var slider = builder.Slider(0f, 0f, 1f, null, DashTheme.Field);
-        builder.NestOut();
+        builder.Ascend();
         builder.PopStyle();
 
         // Slider() sizes itself for a horizontal layout cell, this row anchors, so pin it
@@ -451,7 +451,7 @@ internal sealed class SettingsSliderTemplate : SettingsRowTemplate
         // reconfigure
         // the existing tint driver, a second one stacked behind it does fuck all
         if (handle != null)
-            slider.AddColorDriver(handle.Tint, DashTheme.OnAccent);
+            slider.AddStateTint(handle.Tint, DashTheme.OnAccent);
 
         var listingRow = new SliderRow { Shell = shell, Bar = slider, Value = value, Fill = fill, BarHost = SettingsUI.Rect(host) };
         if (Side != null)
@@ -781,7 +781,11 @@ internal sealed class SettingsActionTemplate : SettingsRowTemplate
 
 internal sealed class SettingsLabelTemplate : SettingsRowTemplate
 {
+    private const float CopyWidth = 88f;
+
     public SettingsLabelTemplate(SettingsFonts fonts) : base(fonts) { }
+
+    public bool CopyValue { get; init; }
 
     protected override bool HintFromDetail => false;
 
@@ -789,20 +793,80 @@ internal sealed class SettingsLabelTemplate : SettingsRowTemplate
     {
         var shell = BuildShell(row, clickable: false);
         var value = SettingsUI.Label(shell.Control, "Value", Fonts.Body, DashTheme.FontBody, DashTheme.TextDim,
-            TextHorizontalAlignment.Right, float2.Zero, float2.One, float2.Zero, float2.Zero, shrinkToFit: true);
-        return new LabelRow { Shell = shell, Value = value };
+            TextHorizontalAlignment.Right, float2.Zero, float2.One, float2.Zero,
+            new float2(CopyValue ? -(CopyWidth + SettingsMetrics.ValueGap) : 0f, 0f), shrinkToFit: true);
+        var listingRow = new LabelRow { Shell = shell, Value = value };
+        if (CopyValue)
+        {
+            var host = SettingsUI.Child(shell.Control, "Copy", new float2(1f, 0.5f), new float2(1f, 0.5f),
+                new float2(-CopyWidth, -SettingsMetrics.ControlBand * 0.5f), new float2(0f, SettingsMetrics.ControlBand * 0.5f));
+            listingRow.Copy = SettingsChip.Build(host, Fonts.Medium, DashTheme.FontSmall, DashTheme.RadiusControl);
+            listingRow.Copy.Button.Clicked += (_, _) => listingRow.CopyToClipboard();
+        }
+        return listingRow;
     }
 
     private sealed class LabelRow : ListingRow
     {
         public required SettingsRowShell Shell;
         public required Text Value;
+        public SettingsChip? Copy;
+
+        private ListingItem? _feedbackItem;
+        private string? _feedbackValue;
+        private long _feedbackUntil;
+        private bool _copyFailed;
+
+        public override void Unbind()
+        {
+            _feedbackItem = null;
+            _feedbackValue = null;
+            _feedbackUntil = 0;
+        }
+
+        public void CopyToClipboard()
+        {
+            if (Item is not ListingLabel { Interactable: true } label)
+                return;
+            string value = label.Value;
+            var clipboard = Engine.Current?.InputInterface?.ClipboardText;
+            if (clipboard == null || string.IsNullOrWhiteSpace(value))
+                return;
+            _copyFailed = false;
+            try
+            {
+                clipboard.SetText(value);
+            }
+            catch (Exception ex)
+            {
+                _copyFailed = true;
+                Logging.Logger.Warn($"Settings: could not copy value: {ex.Message}");
+            }
+            _feedbackItem = label;
+            _feedbackValue = value;
+            _feedbackUntil = Environment.TickCount64 + 2000;
+            Bind(label);
+        }
 
         public override void Bind(ListingItem item)
         {
             Shell.Bind(item, useDetailAsHint: false);
-            ListingStyle.SetText(Value, item is ListingLabel label ? label.Value : item.Detail);
+            string value = item is ListingLabel label ? label.Value : item.Detail;
+            ListingStyle.SetText(Value, Copy != null && string.IsNullOrEmpty(value) ? "-" : value);
             ListingStyle.SetTextColor(Value, item.Interactable ? DashTheme.TextDim : DashTheme.TextMuted);
+            if (Copy == null)
+                return;
+            bool feedback = ReferenceEquals(_feedbackItem, item) && _feedbackValue == value
+                && Environment.TickCount64 < _feedbackUntil;
+            var buttonLabel = !feedback ? "Settings.Row.Copy".AsLocale("Copy")
+                : _copyFailed ? "Settings.Row.CopyFailed".AsLocale("Copy failed")
+                : "Settings.Row.Copied".AsLocale("Copied");
+            bool available = item is ListingLabel && item.Interactable && !string.IsNullOrWhiteSpace(value)
+                && Engine.Current?.InputInterface?.ClipboardText != null;
+            ListingStyle.SetText(Copy.Text, buttonLabel.Resolve());
+            Copy.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.Outline,
+                available ? DashTheme.Text : DashTheme.TextMuted);
+            Copy.SetInteractable(available);
         }
     }
 }
@@ -959,7 +1023,7 @@ internal sealed class SettingsBindingTemplate : SettingsRowTemplate
         chip.Button.Clicked += (_, _) =>
         {
             if (listingRow.Item?.Tag is InputAction action)
-                _screen.BeginRebind(action, devices);
+                _screen.OpenBindingEditor(action, devices);
         };
         return chip;
     }

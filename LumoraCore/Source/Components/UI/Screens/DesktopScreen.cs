@@ -52,7 +52,7 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
     private int _uploadsSeen;
     private Canvas? _canvas;
 
-    private sealed record Cell(BorderedImage Panel, Text Label, ColorDriver Driver);
+    private sealed record Cell(BorderedImage Panel, Text Label, StateTint Driver);
 
     private static bool InVr => Lumora.Core.Engine.Current?.InputInterface?.IsVRActive == true;
 
@@ -76,7 +76,7 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
         _aspect = picture.AttachComponent<AspectRatioConstraint>();
         _aspect.Mode.Value = AspectRatioConstraint.AspectMode.FitInParent;
         _aspect.AspectRatio.Value = 16f / 9f;
-        picture.AttachComponent<GraphicChunkRoot>();
+        picture.AttachComponent<DrawBatchRoot>();
         _surface = picture.AttachComponent<DesktopPointerSurface>();
 
         _strips = picture.AddSlot("Strips");
@@ -85,7 +85,7 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
         // own chunk so pointer movement re-meshes one quad, not the whole screen. one band above the strips
         _pointer = picture.AddSlot("Pointer");
         _pointerRect = _pointer.AttachComponent<RectTransform>();
-        _pointer.AttachComponent<GraphicChunkRoot>().OverlayLevel = 1;
+        _pointer.AttachComponent<DrawBatchRoot>().OverlayLevel = 1;
         _pointerTexture = _pointer.AttachComponent<DesktopTextureProvider>();
         _pointerTexture.Layer.Value = IDesktopFrameSource.PointerLayer;
         _pointer.AttachComponent<RawImage>().Texture.Target = _pointerTexture;
@@ -102,7 +102,7 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
         _status = AddFillLabel(statusSlot, string.Empty, DashTheme.FontSmall, DashTheme.TextMuted);
         _status.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         _status.AutoSizeHorizontal.Value = true;
-        _status.AutoSizeMin.Value = 10f;
+        _status.AutoSizeFloor.Value = 10f;
 
         BuildShareRow(root);
         RefreshDisplays();
@@ -130,11 +130,11 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
     {
         var row = root.AddSlot("Share");
         Pin(row.AttachComponent<RectTransform>(), float2.Zero, new float2(1f, 0f), new float2(Pad, Pad), new float2(-Pad, Pad + ShareHeight));
-        row.AttachComponent<GraphicChunkRoot>();
+        row.AttachComponent<DrawBatchRoot>();
         var layout = row.AttachComponent<HorizontalLayout>();
         layout.Spacing.Value = CellGap;
-        layout.ForceExpandWidth.Value = false;
-        layout.ForceExpandHeight.Value = true;
+        layout.StretchWidth.Value = false;
+        layout.StretchHeight.Value = true;
 
         StripLabel(row, "ShareLabel", ShareLabel, 54f);
         foreach (var quality in Qualities)
@@ -153,7 +153,7 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
         _shareStatus = AddFillLabel(statusSlot, string.Empty, DashTheme.FontSmall, DashTheme.TextMuted);
         _shareStatus.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         _shareStatus.AutoSizeHorizontal.Value = true;
-        _shareStatus.AutoSizeMin.Value = 10f;
+        _shareStatus.AutoSizeFloor.Value = 10f;
         RefreshShare();
     }
 
@@ -244,18 +244,18 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
     {
         var strip = root.AddSlot("Controls");
         Pin(strip.AttachComponent<RectTransform>(), new float2(0f, 1f), float2.One, new float2(Pad, -(Pad + StripHeight)), new float2(-Pad, -Pad));
-        strip.AttachComponent<GraphicChunkRoot>();
+        strip.AttachComponent<DrawBatchRoot>();
         var layout = strip.AttachComponent<HorizontalLayout>();
         layout.Spacing.Value = CellGap;
-        layout.ForceExpandWidth.Value = false;
-        layout.ForceExpandHeight.Value = true;
+        layout.StretchWidth.Value = false;
+        layout.StretchHeight.Value = true;
 
         StripLabel(strip, "DisplayLabel", "Desktop.Strip.Display".AsLocale("Display"), 54f);
         _displayRow = StripItem(strip, "Displays", CellWidth);
         var row = _displayRow.AttachComponent<HorizontalLayout>();
         row.Spacing.Value = CellGap;
-        row.ForceExpandWidth.Value = true;
-        row.ForceExpandHeight.Value = true;
+        row.StretchWidth.Value = true;
+        row.StretchHeight.Value = true;
 
         _follow = AddCell(StripItem(strip, "Follow", 116f), "Desktop.Strip.Follow".AsLocale("Follow cursor"), ToggleFollow);
         _keyboardCell = AddCell(StripItem(strip, "Keyboard", 92f), "Desktop.Strip.Keyboard".AsLocale("Keyboard"), ToggleKeyboard);
@@ -267,8 +267,8 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
         var slider = StripItem(strip, "Brightness", 132f);
         var sliderRow = slider.AttachComponent<HorizontalLayout>();
         sliderRow.Spacing.Value = 6f;
-        sliderRow.ForceExpandWidth.Value = false;
-        sliderRow.ForceExpandHeight.Value = true;
+        sliderRow.StretchWidth.Value = false;
+        sliderRow.StretchHeight.Value = true;
         var b = RowBuilder(slider);
         b.MinWidth(60f).PreferredWidth(86f).FlexibleWidth(1f);
         var brightnessSlider = b.Slider(EngineSettings.DesktopBrightness, SettingsCatalog.DesktopBrightness.Min, SettingsCatalog.DesktopBrightness.Max, (_, v) =>
@@ -622,9 +622,9 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
         if (cell == null)
             return;
         var normal = on ? DashTheme.AccentSoft : DashTheme.Surface;
-        cell.Driver.NormalColor.Value = normal;
-        cell.Driver.HighlightColor.Value = on ? DashTheme.Accent.WithAlpha(0.26f) : DashTheme.SurfaceHover;
-        cell.Driver.PressedColor.Value = on ? DashTheme.Accent.WithAlpha(0.32f) : DashTheme.SurfacePressed;
+        cell.Driver.RestColor.Value = normal;
+        cell.Driver.HoverColor.Value = on ? DashTheme.Accent.WithAlpha(0.26f) : DashTheme.SurfaceHover;
+        cell.Driver.PushedColor.Value = on ? DashTheme.Accent.WithAlpha(0.32f) : DashTheme.SurfacePressed;
         cell.Driver.DisabledColor.Value = normal;
         cell.Driver.Apply();
         cell.Label.Color.Value = on ? DashTheme.Accent : DashTheme.Text;

@@ -11,8 +11,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// canvas hit scan, last match wins, so the scrims InteractionBlock must be added before the panel slot
-// scrim and panel each get a GraphicChunkRoot + OverlayLevel or the dialog loses draw order to the nav bar, ffs
+// canvas hit scan, last match wins, so the scrims PointerBlocker must be added before the panel slot
+// scrim and panel each get a DrawBatchRoot + OverlayLevel or the dialog loses draw order to the nav bar, ffs
 [SingleInstancePerSlot]
 [ComponentCategory("UI")]
 public sealed partial class ModalHost : UIComponent
@@ -183,15 +183,27 @@ public sealed partial class ModalHost : UIComponent
         Complete(request.CancelIndex);
     }
 
-    // each parked request still gets its callback, so nothing waits forever
+    // each parked request still gets its callback, so nothing waits forever. one that stays until chosen stays put
     public void CloseAll()
     {
         if (_stack.Count == 0)
             return;
         var pending = new List<ModalRequest>(_stack);
+        var kept = pending.FindAll(r => r.StaysUntilChosen);
+        if (kept.Count == pending.Count)
+            return;
+        pending.RemoveAll(r => r.StaysUntilChosen);
+        bool topStays = kept.Count > 0 && ReferenceEquals(kept[kept.Count - 1], _stack[_stack.Count - 1]);
         _stack.Clear();
-        Teardown();
-        RestoreFocus();
+        _stack.AddRange(kept);
+        if (!topStays)
+        {
+            Teardown();
+            if (_stack.Count > 0)
+                Build(_stack[_stack.Count - 1]);
+            else
+                RestoreFocus();
+        }
         for (int i = pending.Count - 1; i >= 0; i--)
         {
             pending[i].Completed?.Invoke(new ModalResult(pending[i].CancelIndex, string.Empty, -1));
@@ -246,10 +258,12 @@ public sealed partial class ModalHost : UIComponent
         var scrimRect = _scrim.AttachComponent<RectTransform>();
         Fill(scrimRect);
         _scrim.OrderOffset.Value = 20000L;
-        _scrim.AttachComponent<GraphicChunkRoot>().OverlayLevel = 1;
+        // one band up from the dash cards' backdrops, at the same top priority as any card at level 2 but later in
+        // order, so it draws over and dims every card under the dialog. the dialog itself sits a band above that - xlinka
+        _scrim.AttachComponent<DrawBatchRoot>().OverlayLevel = 2;
         // before the Button, hit scan takes the last match on a slot so block first and the dismiss button wins
         // on the scrim itself
-        _scrim.AttachComponent<InteractionBlock>();
+        _scrim.AttachComponent<PointerBlocker>();
 
         _panel = Slot.AddSlot("ModalPanel");
         _panel.Persistent.Value = false;
@@ -261,7 +275,7 @@ public sealed partial class ModalHost : UIComponent
         panelRect.OffsetMin.Value = new float2(-width * 0.5f, -height * 0.5f);
         panelRect.OffsetMax.Value = new float2(width * 0.5f, height * 0.5f);
         _panel.OrderOffset.Value = 20001L;
-        _panel.AttachComponent<GraphicChunkRoot>().OverlayLevel = 2;
+        _panel.AttachComponent<DrawBatchRoot>().OverlayLevel = 3;
         RoundedPanel(_panel, PanelFill, PanelBorder, rounded);
         // eats panel background presses so they never fall through to the scrim dismiss
         _panel.AttachComponent<Button>();
@@ -280,8 +294,8 @@ public sealed partial class ModalHost : UIComponent
         column.PaddingRight.Value = SidePadding;
         column.PaddingTop.Value = SidePadding;
         column.PaddingBottom.Value = SidePadding;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         AddLabel(_panel, "Title", request.Title, 26f, TextPrimary, TitleHeight, font);
         if (!request.SearchChoices || !request.Message.IsEmpty)
@@ -310,7 +324,7 @@ public sealed partial class ModalHost : UIComponent
         SetFixedHeight(body, request.BodyHeight);
         request.BuildBody!(body, this);
         // a chunk draws in its own level's band, at 0 that's under this panel
-        foreach (var chunk in body.GetComponentsInChildren<GraphicChunkRoot>(false))
+        foreach (var chunk in body.GetComponentsInChildren<DrawBatchRoot>(false))
             chunk.OverlayLevel = 3;
     }
 
@@ -336,8 +350,8 @@ public sealed partial class ModalHost : UIComponent
 
         var column = listRoot.AttachComponent<VerticalLayout>();
         column.Spacing.Value = ChoiceSpacing;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         for (int i = 0; i < request.Choices.Count; i++)
         {
@@ -365,7 +379,7 @@ public sealed partial class ModalHost : UIComponent
 
         // the scroller puts its content in its own chunk and a chunk draws in its own levels band
         // at 0 every row draws under this panel at level 2 and a long list shows empty
-        foreach (var chunk in host.GetComponentsInChildren<GraphicChunkRoot>(false))
+        foreach (var chunk in host.GetComponentsInChildren<DrawBatchRoot>(false))
             chunk.OverlayLevel = 3;
     }
 
@@ -466,8 +480,8 @@ public sealed partial class ModalHost : UIComponent
         SetFixedHeight(row, ButtonsHeight);
         var layout = row.AttachComponent<HorizontalLayout>();
         layout.Spacing.Value = 12f;
-        layout.ForceExpandWidth.Value = true;
-        layout.ForceExpandHeight.Value = true;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = true;
 
         for (int i = 0; i < request.Options.Count; i++)
         {
@@ -482,14 +496,14 @@ public sealed partial class ModalHost : UIComponent
 
             var button = cell.AttachComponent<Button>();
             // Button only auto-binds plain Images, bordered fills need an explicit driver
-            var driver = button.AddColorDriver(background.Tint, fill, InteractionColorMode.Direct);
-            driver.HighlightColor.Value = option.Style switch
+            var driver = button.AddStateTint(background.Tint, fill, TintBlend.Replace);
+            driver.HoverColor.Value = option.Style switch
             {
                 ModalOptionStyle.Accent => DashTheme.AccentHover,
                 ModalOptionStyle.Destructive => DashTheme.NegativeHover,
                 _ => DashTheme.SurfaceHover,
             };
-            driver.PressedColor.Value = option.Style switch
+            driver.PushedColor.Value = option.Style switch
             {
                 ModalOptionStyle.Accent => DashTheme.AccentPressed,
                 ModalOptionStyle.Destructive => color.Lerp(DestructiveFill, color.Black, 0.15f),

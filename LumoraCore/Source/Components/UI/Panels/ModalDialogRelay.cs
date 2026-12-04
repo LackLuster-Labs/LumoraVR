@@ -53,7 +53,7 @@ public sealed class ModalDialogRelay : Component
         if (panel != null && !panel.IsDestroyed)
         {
             var rect = panel.GetComponent<RectTransform>();
-            if (rect != null && rect.LocalComputeRect.Contains(context.PointIn(panel)))
+            if (rect != null && rect.ArrangedRect.Contains(context.PointIn(panel)))
                 return;
         }
         Host.Dismiss();

@@ -21,7 +21,6 @@ public sealed partial class PeopleScreen
     private const int ChatPage = 50;
     private const float SendWidth = 76f;
     private const float PlusWidth = 36f;
-    private const float TailSnap = 0.985f;
 
     private readonly List<ChatMessageInfo> _messages = new();
     private DateTime? _seenUpTo;
@@ -33,9 +32,7 @@ public sealed partial class PeopleScreen
     // kept apart from the list since that message may be deleted, the service still pages from it
     private string _chatOldest = string.Empty;
     private bool _chatVisible;
-    private bool _followTail = true;
-    private int _pinTail;
-    private bool _applyingScroll;
+    private ScrollFollow? _chatFollow;
     private Slot? _compose;
     private TextInput? _composeInput;
 
@@ -77,7 +74,7 @@ public sealed partial class PeopleScreen
     private void BuildCompose(Slot pane)
     {
         _compose = SettingsUI.Child(pane, "Compose", float2.Zero, new float2(1f, 0f), float2.Zero, new float2(0f, PeopleMetrics.ComposeHeight));
-        _compose.AttachComponent<GraphicChunkRoot>();
+        _compose.AttachComponent<DrawBatchRoot>();
         SettingsUI.Panel(_compose, DashTheme.Surface, DashTheme.Outline, DashTheme.RadiusCard);
 
         var plus = SettingsUI.Child(_compose, "SendItem", new float2(0f, 0.5f), new float2(0f, 0.5f),
@@ -85,9 +82,9 @@ public sealed partial class PeopleScreen
         IconButton(plus, "plus", color.Transparent, () => OpenPicker(PickPurpose.Item));
         LocaleTextRegistry.Bind(plus.GetComponent<Button>()!.Tip, PeopleLocale.SendItem);
 
-        var field = SettingsUI.Child(_compose, "Field", new float2(0f, 0.5f), new float2(1f, 0.5f),
-            new float2(5f + PlusWidth + 6f, -16f), new float2(-(SendWidth + 12f + MicWidth + 6f), 16f));
-        _composeInput = DashTextField.Attach(field, _fonts.Body, DashTheme.FontBody, string.Empty, SocialLimits.MessageMax);
+        var field = SettingsUI.Child(_compose, "Field", float2.Zero, float2.One,
+            new float2(5f + PlusWidth + 6f, 6f), new float2(-(SendWidth + 12f + MicWidth + 6f), -6f));
+        _composeInput = DashTextField.AttachChat(field, _fonts.Body, DashTheme.FontBody, string.Empty, SocialLimits.MessageMax);
         LocaleTextRegistry.Bind(_composeInput.Placeholder, PeopleLocale.ChatHint);
         _composeInput.EditingFinished += (_, text) => SendTyped(text);
         _composeInput.EditingChanged += (_, text) => OnComposeTyped(text);
@@ -95,7 +92,7 @@ public sealed partial class PeopleScreen
 
         var send = SettingsChip.Build(SettingsUI.Child(_compose, "Send", new float2(1f, 0.5f), new float2(1f, 0.5f),
             new float2(-(SendWidth + 6f), -16f), new float2(-6f, 16f)), _fonts.Medium, DashTheme.FontSmall, DashTheme.RadiusControl);
-        GroupBand.PaintAction(send, string.Empty, true, false, true);
+        ActionColour.PaintChip(send, ActionColour.Send);
         LocaleTextRegistry.Bind(send.Text, PeopleLocale.Send);
         send.Button.Clicked += (_, _) => SendTyped(_composeInput?.Text.Value ?? string.Empty);
         _compose.ActiveSelf.Value = false;
@@ -107,8 +104,7 @@ public sealed partial class PeopleScreen
     private void EnterChat()
     {
         _chatVisible = true;
-        _followTail = true;
-        _pinTail = 4;
+        _chatFollow?.Follow();
         if (!string.Equals(_chatFor, _personId, StringComparison.Ordinal) || _chatLoad is LoadState.Idle or LoadState.Error)
             LoadChat();
         else
@@ -161,7 +157,7 @@ public sealed partial class PeopleScreen
                     _chatHasOlder = result.Data.Count >= ChatPage;
                     _chatLoad = LoadState.Loaded;
                     _inviteStatesAt = double.NegativeInfinity;
-                    _pinTail = 4;
+                    _chatFollow?.Follow();
                     MarkRead();
                 }
                 else
@@ -212,7 +208,7 @@ public sealed partial class PeopleScreen
                 if (result.Data.Count > 0)
                     _chatOldest = result.Data[0].Id;
                 _chatHasOlder = result.Data.Count >= ChatPage;
-                _followTail = false;
+                _chatFollow?.Hold();
                 _paneDirty = true;
                 _body?.ResetToTop();
             });
@@ -246,8 +242,6 @@ public sealed partial class PeopleScreen
         if ((claimed || Append(message)) && _chatVisible && _pane == PaneView.Person && _tab == PersonTab.Chat)
         {
             _paneDirty = true;
-            if (_followTail)
-                _pinTail = 4;
             if (!string.Equals(message.SenderId, self, StringComparison.Ordinal))
                 MarkRead();
         }
@@ -365,8 +359,7 @@ public sealed partial class PeopleScreen
         if (!string.Equals(outgoing.Person, _chatFor, StringComparison.Ordinal))
             return;
         _messages.Add(outgoing.Message);
-        _followTail = true;
-        _pinTail = 4;
+        _chatFollow?.Follow();
         _paneDirty = true;
     }
 
@@ -578,7 +571,7 @@ public sealed partial class PeopleScreen
         if (held == null)
             return;
         var message = HeldMessage(_heldRow?.Item);
-        if (held.IsDestroyed || !held.IsPressedNow || message == null || !string.Equals(message.Id, _heldId, StringComparison.Ordinal))
+        if (held.IsDestroyed || !held.PushedNow || message == null || !string.Equals(message.Id, _heldId, StringComparison.Ordinal))
         {
             DropHold();
             return;
@@ -813,8 +806,6 @@ public sealed partial class PeopleScreen
         if (_tab != PersonTab.Chat)
             return;
         _paneDirty = true;
-        if (_followTail)
-            _pinTail = 4;
     }
 
     private void TickTyping()
@@ -988,58 +979,12 @@ public sealed partial class PeopleScreen
         return (height, width);
     }
 
+    // the newest line stays in view only while the view sits on it, see ScrollFollow
     private void TickChat()
     {
-        if (_body?.Scroll is not { IsDestroyed: false } scroll)
+        if (_chatFollow == null || !_chatVisible || _pane != PaneView.Person || _tab != PersonTab.Chat)
             return;
-        if (!_chatVisible || _pane != PaneView.Person || _tab != PersonTab.Chat)
-        {
-            _pinTail = 0;
-            return;
-        }
-        if (_pinTail > 0)
-        {
-            _pinTail--;
-            _followTail = true;
-        }
-        if (!_followTail || !Overflows() || scroll.NormalizedPosition.y >= 0.999f)
-            return;
-        _applyingScroll = true;
-        try
-        {
-            scroll.NormalizedPosition = new float2(scroll.NormalizedPosition.x, 1f);
-            _pinnedAt = scroll.AbsolutePosition.y;
-        }
-        finally
-        {
-            _applyingScroll = false;
-        }
-        _bodyBar?.Refresh();
-    }
-
-    private float _pinnedAt = -1f;
-
-    private bool Overflows()
-    {
-        var view = _body;
-        if (view?.ContentSlot == null)
-            return false;
-        float content = view.ContentSlot.GetComponent<RectTransform>()?.LocalComputeRect.height ?? 0f;
-        float viewport = view.Slot.GetComponent<RectTransform>()?.LocalComputeRect.height ?? 0f;
-        return viewport > 1f && content > viewport + 1f;
-    }
-
-    // only user scrolls count. the scrollbar parking a short list at the top or rows growing under a pinned view are
-    // not the user scrolling away
-    private void OnBodyScrolled(ScrollRect scroll, float2 position)
-    {
-        if (_applyingScroll || !_chatVisible || _tab != PersonTab.Chat || !Overflows())
-            return;
-        if (_pinnedAt >= 0f && MathF.Abs(scroll.AbsolutePosition.y - _pinnedAt) < 0.5f)
-            return;
-        _followTail = scroll.NormalizedPosition.y >= TailSnap;
-        if (_followTail)
-            _pinnedAt = scroll.AbsolutePosition.y;
+        _chatFollow.Tick();
     }
 
     // SPAWNING WHAT WAS SENT

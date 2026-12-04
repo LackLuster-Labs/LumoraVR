@@ -10,7 +10,7 @@ namespace Lumora.Core.Components.UI;
 
 [ComponentCategory("Hidden")]
 [UserspaceOnly]
-public sealed class DesktopPointerSurface : InteractionElement, IUIAxisActionReceiver, IUISecondaryActionReceiver
+public sealed class DesktopPointerSurface : PointerElement, IUIScrollHandler, IUISecondaryHandler
 {
     // quarter detents so a gentle push still scrolls pages with fine wheel steps
     private const int WheelChunk = IDesktopInput.WheelStep / 4;
@@ -86,7 +86,7 @@ public sealed class DesktopPointerSurface : InteractionElement, IUIAxisActionRec
         ReleaseButtons();
     }
 
-    public bool TriggerSecondary(in UIInteractionContext context)
+    public bool HandleSecondary(in UIInteractionContext context)
     {
         if (!Live)
             return false;
@@ -97,7 +97,7 @@ public sealed class DesktopPointerSurface : InteractionElement, IUIAxisActionRec
         return true;
     }
 
-    public bool ProcessAxis(in UIInteractionContext context, in float2 axis)
+    public bool HandleScroll(in UIInteractionContext context, in float2 axis)
     {
         if (!Live)
             return false;
@@ -133,7 +133,7 @@ public sealed class DesktopPointerSurface : InteractionElement, IUIAxisActionRec
     {
         x = y = 0;
         var display = _display;
-        var rect = RectTransform?.LocalComputeRect;
+        var rect = RectTransform?.ArrangedRect;
         if (display == null || !rect.HasValue || rect.Value.width <= 0f || rect.Value.height <= 0f)
             return false;
         // canvas y is up, desktop y is down

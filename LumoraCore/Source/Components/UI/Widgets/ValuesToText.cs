@@ -7,7 +7,7 @@ using Lumora.Core;
 namespace Lumora.Core.Components.UI;
 
 [ComponentCategory("Utility")]
-public class MultiValueTextFormatDriver : Component
+public class ValuesToText : Component
 {
     public readonly SyncRefList<IField> Sources;
     public readonly Sync<string> Format;
@@ -20,16 +20,15 @@ public class MultiValueTextFormatDriver : Component
     private string? _lastFormat;
     private string? _lastResult;
 
-    public MultiValueTextFormatDriver()
+    public ValuesToText()
     {
         Sources = new SyncRefList<IField>(this);
         Format = new Sync<string>(this, "{0}");
         Target = new FieldDrive<string>(this);
     }
 
-    // SyncRefList only relays membership changes not value changes on the referenced fields, so OnChanges wont
-    // fucking fire
-    // when a source moves. poll and reformat only on a real change - xlinka
+    // SyncRefList only relays membership changes not value changes on the referenced fields, so OnChanges wont fucking
+    // fire when a source moves. poll and reformat only on a real change - xlinka
     public override void OnCommonUpdate()
     {
         base.OnCommonUpdate();

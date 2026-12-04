@@ -9,7 +9,7 @@ using Lumora.Core.Components.Interaction;
 namespace Lumora.Core.Components.UI;
 
 [ComponentCategory("Hidden")]
-public sealed class WidgetGridInteraction : InteractionElement, IUIInteractionCapture, IUIGrabbable, IUIGrabReceiver
+public sealed class WidgetGridInteraction : PointerElement, IUIInteractionCapture, IUIGrabSource, IUIDropTarget
 {
     private WidgetGrid? _grid;
 
@@ -31,13 +31,13 @@ public sealed class WidgetGridInteraction : InteractionElement, IUIInteractionCa
     // while pressed the drag carries the pointer each frame, forwarding hover too would run the gesture twice
     protected override void OnHoverMove(in UIInteractionContext context)
     {
-        if (!IsPressed.Value)
+        if (!Pushed.Value)
             Grid?.ProcessPointer(in context, GridPointerPhase.Stay, GridPointerPhase.None);
     }
 
     protected override void OnHoverExit(in UIInteractionContext context)
     {
-        if (!IsPressed.Value)
+        if (!Pushed.Value)
             Grid?.ProcessPointer(in context, GridPointerPhase.End, GridPointerPhase.None);
     }
 
@@ -45,10 +45,10 @@ public sealed class WidgetGridInteraction : InteractionElement, IUIInteractionCa
         => Grid?.ProcessPointer(in context, GridPointerPhase.Stay, GridPointerPhase.Begin);
 
     protected override void OnDrag(in UIInteractionContext context)
-        => Grid?.ProcessPointer(in context, IsHovering.Value ? GridPointerPhase.Stay : GridPointerPhase.End, GridPointerPhase.Stay);
+        => Grid?.ProcessPointer(in context, Hovered.Value ? GridPointerPhase.Stay : GridPointerPhase.End, GridPointerPhase.Stay);
 
     protected override void OnRelease(in UIInteractionContext context)
-        => Grid?.ProcessPointer(in context, IsHovering.Value ? GridPointerPhase.Stay : GridPointerPhase.End, GridPointerPhase.End);
+        => Grid?.ProcessPointer(in context, Hovered.Value ? GridPointerPhase.Stay : GridPointerPhase.End, GridPointerPhase.End);
 
     public IGrabbable? TryGrab(in UIInteractionContext context) => Grid?.TryPickUp(in context);
 

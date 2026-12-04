@@ -148,13 +148,13 @@ internal sealed class PeopleAvatar
         SettingsUI.Panel(face, color.White, color.Transparent, size * 0.5f - ring);
         var mask = face.AttachComponent<Mask>();
         mask.StencilMasking.Value = true;
-        mask.ShowMaskGraphic.Value = false;
+        mask.ShowShape.Value = false;
         var disc = SettingsUI.Child(face, "Disc", float2.Zero, float2.One, float2.Zero, float2.Zero);
         var facePanel = SettingsUI.Panel(disc, DashTheme.Field, color.Transparent, size * 0.5f - ring);
         var letters = SettingsUI.FillLabel(face, "Letters", font, letterSize, DashTheme.Text, TextHorizontalAlignment.Center);
         var imageSlot = SettingsUI.Child(face, "Image", float2.Zero, float2.One, float2.Zero, float2.Zero);
         var image = imageSlot.AttachComponent<RawImage>();
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         imageSlot.ActiveSelf.Value = false;
 
         Slot? dotSlot = null;
@@ -193,7 +193,7 @@ internal sealed class PeopleAvatar
     }
 }
 
-// Refresh reads current profile state; signed-out users have no picture.
+// Refresh reads the current profile state, signed out there is no picture
 internal sealed class PeopleOwnFace
 {
     private readonly PeoplePictureCache _cache;
@@ -259,12 +259,12 @@ internal sealed class PeopleBanner
         SettingsUI.Panel(host, color.White, color.Transparent, radius);
         var mask = host.AttachComponent<Mask>();
         mask.StencilMasking.Value = round;
-        mask.ShowMaskGraphic.Value = false;
+        mask.ShowShape.Value = false;
         var placeholder = SettingsUI.Child(host, "Wash", float2.Zero, float2.One, float2.Zero, float2.Zero);
         var wash = placeholder.AttachComponent<GradientPanel>();
         var imageSlot = SettingsUI.Child(host, "Image", float2.Zero, float2.One, float2.Zero, float2.Zero);
         var image = imageSlot.AttachComponent<RawImage>();
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         imageSlot.ActiveSelf.Value = false;
         return new PeopleBanner(host, placeholder, wash, imageSlot, image);
     }
@@ -313,7 +313,7 @@ internal sealed class PeopleThumb
         SettingsUI.Panel(host, color.White, color.Transparent, radius);
         var mask = host.AttachComponent<Mask>();
         mask.StencilMasking.Value = true;
-        mask.ShowMaskGraphic.Value = false;
+        mask.ShowShape.Value = false;
         var fill = SettingsUI.Child(host, "Fill", float2.Zero, float2.One, float2.Zero, float2.Zero);
         var panel = SettingsUI.Panel(fill, DashTheme.Field, color.Transparent, radius);
         var letters = SettingsUI.FillLabel(host, "Letters", font, letterSize, DashTheme.Text, TextHorizontalAlignment.Center, true);
@@ -325,13 +325,13 @@ internal sealed class PeopleThumb
                 new float2(-14f, -14f), new float2(14f, 14f));
             icon = glyphSlot.AttachComponent<Image>();
             icon.PreserveAspect.Value = true;
-            icon.InteractionTarget.Value = false;
+            icon.HitTarget.Value = false;
             icon.Tint.Value = DashTheme.TextDim;
             glyphSlot.ActiveSelf.Value = false;
         }
         var imageSlot = SettingsUI.Child(host, "Image", float2.Zero, float2.One, float2.Zero, float2.Zero);
         var image = imageSlot.AttachComponent<RawImage>();
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         imageSlot.ActiveSelf.Value = false;
         return new PeopleThumb(host, panel, letters, imageSlot, image, glyphSlot, icon);
     }

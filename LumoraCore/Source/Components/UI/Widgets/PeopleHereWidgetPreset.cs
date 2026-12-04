@@ -64,7 +64,7 @@ public sealed class PeopleHereWidgetPreset : HomeWidgetPreset
             var name = Label(slot, "Name", string.Empty, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Left,
                 float2.Zero, new float2(0.62f, 1f), new float2(Dot + 8f, 0f), float2.Zero, SemiboldFont);
             name.AutoSizeHorizontal.Value = true;
-            name.AutoSizeMin.Value = 10f;
+            name.AutoSizeFloor.Value = 10f;
             var role = Label(slot, "Role", string.Empty, DashTheme.FontLabel, DashTheme.TextMuted, TextHorizontalAlignment.Right,
                 new float2(0.62f, 0f), float2.One, new float2(4f, 0f), float2.Zero);
             _rows[i] = new PersonRow { Slot = slot, Dot = dot, Name = name, Link = ProfileLink.On(name), Role = role };
@@ -95,7 +95,7 @@ public sealed class PeopleHereWidgetPreset : HomeWidgetPreset
             _users.Insert(0, first);
         }
 
-        float height = Slot.GetComponent<RectTransform>()?.LocalComputeRect.height ?? 0f;
+        float height = Slot.GetComponent<RectTransform>()?.ArrangedRect.height ?? 0f;
         int fit = height > HeaderHeight ? (int)((height - HeaderHeight - 6f) / RowHeight) : MaxRows;
         fit = System.Math.Clamp(fit, 1, MaxRows);
         int shown = System.Math.Min(_users.Count, fit);

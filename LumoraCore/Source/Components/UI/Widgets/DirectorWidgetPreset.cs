@@ -149,7 +149,7 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
             float2.Zero, new float2(share, 1f), float2.Zero, new float2(-right, 0f));
         LocaleTextRegistry.Bind(label, in text);
         label.AutoSizeHorizontal.Value = true;
-        label.AutoSizeMin.Value = 10f;
+        label.AutoSizeFloor.Value = 10f;
         return label;
     }
 
@@ -265,7 +265,7 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
             float2.Zero, float2.One, float2.Zero, new float2(-(width + 8f), 0f));
         LocaleTextRegistry.Bind(text, in label);
         text.AutoSizeHorizontal.Value = true;
-        text.AutoSizeMin.Value = 10f;
+        text.AutoSizeFloor.Value = 10f;
         Switch(row, read, write, live, showState);
         ShiftRight(row, width);
         return row;
@@ -302,7 +302,7 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
         var handle = slider.Slot.FindChild("HandleArea", recursive: false)
             ?.FindChild("Handle", recursive: false)?.GetComponent<ArcSegment>();
         if (handle != null)
-            slider.AddColorDriver(handle.Tint, DashTheme.OnAccent);
+            slider.AddStateTint(handle.Tint, DashTheme.OnAccent);
         slider.ValueChanged += (_, v) =>
         {
             var director = Director;
@@ -469,7 +469,7 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
         public override void Paint(CameraDirector? director, bool editing)
         {
             bool live = IsLive(director);
-            if (director != null && !Slider.IsPressedNow)
+            if (director != null && !Slider.PushedNow)
             {
                 float value = Read(director);
                 ListingStyle.SetSlider(Slider, Min, Max, System.Math.Clamp(value, Min, Max));

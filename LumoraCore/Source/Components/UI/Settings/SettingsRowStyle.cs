@@ -117,7 +117,7 @@ internal static class SettingsUI
         if (shrinkToFit)
         {
             text.AutoSizeHorizontal.Value = true;
-            text.AutoSizeMin.Value = SettingsMetrics.LabelMinSize;
+            text.AutoSizeFloor.Value = SettingsMetrics.LabelMinSize;
         }
         return text;
     }

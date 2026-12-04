@@ -11,7 +11,8 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI.Worlds;
 
-// Report kinds come from the service. Repeating a report for the same world and account leaves server state and the displayed result unchanged.
+// report kinds come from the service
+// reporting the same world again from one account changes nothing on the server or on screen
 internal sealed class WorldReportForm
 {
     private const float LabelHeight = 18f;
@@ -56,15 +57,15 @@ internal sealed class WorldReportForm
         _dirty = dirty;
         Root = parent.AddSlot("Report");
         Root.AttachComponent<RectTransform>();
-        Root.AttachComponent<GraphicChunkRoot>();
+        Root.AttachComponent<DrawBatchRoot>();
         var column = Root.AttachComponent<VerticalLayout>();
         column.Spacing.Value = PillGap;
         column.PaddingLeft.Value = DashTheme.GapLarge;
         column.PaddingRight.Value = DashTheme.GapLarge;
         column.PaddingTop.Value = DashTheme.Gap;
         column.PaddingBottom.Value = DashTheme.Gap;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
         BrowserParts.Panel(Root, DashTheme.Field, DashTheme.RadiusCard, DashTheme.Outline);
 
         var heading = Root.AddSlot("Heading");
@@ -104,8 +105,8 @@ internal sealed class WorldReportForm
         BrowserParts.Height(buttons, DashTheme.ControlHeight);
         var row = buttons.AttachComponent<HorizontalLayout>();
         row.Spacing.Value = DashTheme.Gap;
-        row.ForceExpandWidth.Value = false;
-        row.ForceExpandHeight.Value = false;
+        row.StretchWidth.Value = false;
+        row.StretchHeight.Value = false;
         parts.AddButton(buttons, Send.Resolve(), 130f, DashTheme.ControlHeight, DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed, DashTheme.OnAccent,
             BrowserParts.Weight.Semibold, SendPressed);
         parts.AddButton(buttons, Cancel.Resolve(), 90f, DashTheme.ControlHeight, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.Text,

@@ -1,0 +1,175 @@
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+
+using System;
+using Helio.UI.Listing;
+using Lumora.Core.Components.Avatar;
+using Lumora.Core.Input;
+using Lumora.Core.Localization;
+
+namespace Lumora.Core.Components.UI;
+
+public sealed partial class SettingsScreen
+{
+    private ListingAction? _trackerCalibration;
+    private bool _trackerCalibrationActive;
+    private bool _trackerCalibrationReady;
+    private string _trackerCalibrationReason = string.Empty;
+    private World? _trackerCalibrationWorld;
+    private int _trackerCalibrationRequest;
+
+    private void BuildBodyTracking(string path)
+    {
+        Header(path, "BodyTracking", "Settings.Tracking.Section".AsLocale("Body Tracking"));
+        Toggle(path, "picomotiontracking", "Settings.Tracking.Pico".AsLocale("Pico Motion Trackers"),
+            () => EngineSettings.PicoMotionTrackingEnabled, v => EngineSettings.PicoMotionTrackingEnabled = v,
+            "Settings.Tracking.Pico.Hint".AsLocale("Use the body tracking set up on your Pico headset. Pair and calibrate the trackers in Pico first."));
+        _entries.Add(path, new ListingLabel("picomotionstatus", "Settings.Tracking.PicoStatus".AsLocale("Pico status"),
+            () => DescribeBodyTracking(BodyTrackingSource.PicoMotionTrackers, EngineSettings.PicoMotionTrackingEnabled)));
+
+        Toggle(path, "slimevrtracking", "Settings.Tracking.SlimeVR".AsLocale("SlimeVR OSC"),
+            () => EngineSettings.SlimeVrTrackingEnabled, v => EngineSettings.SlimeVrTrackingEnabled = v,
+            "Settings.Tracking.SlimeVR.Hint".AsLocale("Enable OSC tracker output in SlimeVR Server and do a full reset there before calibrating your avatar here."));
+        _entries.Add(path, new ListingLabel("slimevrstatus", "Settings.Tracking.SlimeVRStatus".AsLocale("SlimeVR status"),
+            () => DescribeBodyTracking(BodyTrackingSource.SlimeVR, EngineSettings.SlimeVrTrackingEnabled)));
+        _entries.Add(path, new ListingTextField("slimevrserver", "Settings.Tracking.SlimeVRServer".AsLocale("SlimeVR server IP"))
+        {
+            DetailText = "Settings.Tracking.SlimeVRServer.Hint".AsLocale("The computer running SlimeVR Server. Use its local IPv4 address on standalone headsets, or 127.0.0.1 on the same PC."),
+            Placeholder = SettingsCatalog.DefaultSlimeVrServerAddress,
+            MaxLength = 15,
+            Read = () => EngineSettings.SlimeVrServerAddress,
+            Write = text => EngineSettings.SlimeVrServerAddress = text,
+        });
+        _entries.Add(path, new ListingTextField("slimevrlistenport", "Settings.Tracking.SlimeVRListenPort".AsLocale("Lumora receive port"))
+        {
+            DetailText = "Settings.Tracking.SlimeVRListenPort.Hint".AsLocale("In SlimeVR's OSC settings, send to this device's IP and this port. Default: 9000."),
+            Placeholder = SettingsCatalog.DefaultSlimeVrListenPort.ToString(),
+            MaxLength = 5,
+            Read = () => EngineSettings.SlimeVrListenPort.ToString(),
+            Write = text => WritePort(text, SettingsCatalog.DefaultSlimeVrListenPort, port => EngineSettings.SlimeVrListenPort = port),
+        });
+        _entries.Add(path, new ListingTextField("slimevrserverport", "Settings.Tracking.SlimeVRServerPort".AsLocale("SlimeVR receive port"))
+        {
+            DetailText = "Settings.Tracking.SlimeVRServerPort.Hint".AsLocale("Match SlimeVR's OSC input port for head and hand feedback. Default: 9001."),
+            Placeholder = SettingsCatalog.DefaultSlimeVrServerPort.ToString(),
+            MaxLength = 5,
+            Read = () => EngineSettings.SlimeVrServerPort.ToString(),
+            Write = text => WritePort(text, SettingsCatalog.DefaultSlimeVrServerPort, port => EngineSettings.SlimeVrServerPort = port),
+        });
+        _trackerCalibration = _entries.Add(path, new ListingAction("trackercalibration",
+            "Settings.Tracking.Calibration".AsLocale("Fit trackers to your avatar"))
+        {
+            Invoke = ChangeTrackerCalibration,
+            ButtonLabel = "Settings.Tracking.Calibrate".AsLocale("Calibrate"),
+        });
+        RefreshBodyTracking(force: true);
+    }
+
+    private static string DescribeBodyTracking(BodyTrackingSource source, bool enabled)
+    {
+        if (!enabled)
+            return OffLabel.Resolve();
+        var driver = Engine.Current?.InputInterface?.GetBodyTrackingDriver(source);
+        var state = driver?.State ?? BodyTrackingState.Unsupported;
+        return state switch
+        {
+            BodyTrackingState.Off => OffLabel.Resolve(),
+            BodyTrackingState.WaitingForVR => "Settings.Tracking.WaitingForVR".AsLocale("Waiting for VR").Resolve(),
+            BodyTrackingState.Unsupported => "Settings.Tracking.Unsupported".AsLocale("Unavailable on this device or build").Resolve(),
+            BodyTrackingState.WaitingForTrackers => "Settings.Tracking.WaitingForTrackers".AsLocale("Waiting for tracking data").Resolve(),
+            BodyTrackingState.Tracking when source == BodyTrackingSource.SlimeVR
+                => "Settings.Tracking.Receiving".AsLocale("Receiving {0} trackers", driver!.TrackedCount).Resolve(),
+            BodyTrackingState.Tracking => "Settings.Tracking.Tracking".AsLocale("Tracking {0} body points", driver!.TrackedCount).Resolve(),
+            BodyTrackingState.Error when !string.IsNullOrWhiteSpace(driver?.Error)
+                => "Settings.Tracking.ErrorDetail".AsLocale("Tracking error: {0}", driver!.Error!).Resolve(),
+            _ => "Settings.Tracking.Error".AsLocale("Tracking could not start").Resolve(),
+        };
+    }
+
+    private void RefreshBodyTracking(bool force = false)
+    {
+        if (_trackerCalibration == null)
+            return;
+        var world = Engine.Current?.WorldManager?.FocusedWorld;
+        if (_trackerCalibrationWorld is { } pending && (pending.IsDisposed || pending != world))
+        {
+            _trackerCalibrationWorld = null;
+            _trackerCalibrationRequest++;
+            force = true;
+        }
+        bool active = world is { IsDisposed: false } && TrackerCalibration.FindActive(world) != null;
+        string reason = "Settings.Tracking.NeedsWorld".AsLocale("Join a world to calibrate your avatar.").Resolve();
+        bool ready = world is { IsDisposed: false } && TrackerCalibration.TrackersReady(out reason);
+        if (!force && active == _trackerCalibrationActive && ready == _trackerCalibrationReady
+            && reason == _trackerCalibrationReason)
+            return;
+        _trackerCalibrationActive = active;
+        _trackerCalibrationReady = ready;
+        _trackerCalibrationReason = reason;
+        _trackerCalibration.Interactable = _trackerCalibrationWorld == null && (active || ready);
+        _trackerCalibration.ButtonLabel = active
+            ? "Settings.Tracking.Cancel".AsLocale("Cancel")
+            : "Settings.Tracking.Calibrate".AsLocale("Calibrate");
+        _trackerCalibration.DetailText = active
+            ? "Settings.Tracking.Calibration.Active".AsLocale("Follow the guides and press both triggers to finish, or cancel here.")
+            : ready
+                ? "Settings.Tracking.Calibration.Hint".AsLocale("Wear a humanoid avatar, then follow the calibration guides. Use one tracking source at a time.")
+                : reason;
+        _entries.Touch(_trackerCalibration);
+    }
+
+    private void ChangeTrackerCalibration()
+    {
+        if (_trackerCalibrationWorld != null)
+            return;
+        var world = Engine.Current?.WorldManager?.FocusedWorld;
+        if (world == null || world.IsDisposed)
+        {
+            RefreshBodyTracking(force: true);
+            return;
+        }
+        _trackerCalibrationWorld = world;
+        int request = ++_trackerCalibrationRequest;
+        var uiWorld = World;
+        RefreshBodyTracking(force: true);
+        // the settings live in userspace but calibration writes into the focused worlds avatar - xlinka
+        world.RunSynchronously(() =>
+        {
+            string reason = string.Empty;
+            bool started = false;
+            try
+            {
+                if (IsDestroyed || request != _trackerCalibrationRequest)
+                    return;
+                if (world.IsDisposed || Engine.Current?.WorldManager?.FocusedWorld != world)
+                    reason = "Settings.Tracking.WorldChanged".AsLocale("The active world changed. Try again.").Resolve();
+                else if (TrackerCalibration.FindActive(world) is { } calibration)
+                    calibration.Cancel();
+                else
+                    started = TrackerCalibration.TryBeginForLocalUser(world, out reason);
+            }
+            catch (Exception ex)
+            {
+                Logging.Logger.Warn($"Tracker calibration failed: {ex.GetType().Name}");
+                reason = "Settings.Tracking.Calibration.Failed".AsLocale("Calibration could not start. Try again.").Resolve();
+            }
+            finally
+            {
+                uiWorld?.RunSynchronously(() =>
+                {
+                    if (IsDestroyed || request != _trackerCalibrationRequest)
+                        return;
+                    _trackerCalibrationWorld = null;
+                    RefreshBodyTracking(force: true);
+                    if (reason.Length > 0 && _trackerCalibration != null)
+                    {
+                        _trackerCalibration.DetailText = reason;
+                        _entries.Touch(_trackerCalibration);
+                    }
+                    if (started)
+                        UserspaceDashboard.LocalInstance?.Close();
+                });
+            }
+        });
+    }
+}

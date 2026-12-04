@@ -21,7 +21,7 @@ public sealed class WidgetGridEditVisual : UIComponent
     public readonly SyncRef<WidgetGrid> Grid;
     public readonly AssetRef<TextureAsset> CellTexture;
 
-    private TiledRawImage? _tiles;
+    private TiledImage? _tiles;
     private RectTransform? _tilesRect;
     private GridCellTextureProvider? _ownTexture;
     private Image? _cursor;
@@ -138,8 +138,8 @@ public sealed class WidgetGridEditVisual : UIComponent
         rect.OffsetMax.Value = float2.Zero;
         _tilesRect = rect;
 
-        _tiles = slot.GetComponent<TiledRawImage>() ?? slot.AttachComponent<TiledRawImage>();
-        _tiles.InteractionTarget.Value = false;
+        _tiles = slot.GetComponent<TiledImage>() ?? slot.AttachComponent<TiledImage>();
+        _tiles.HitTarget.Value = false;
         _tiles.Texture.Target = ResolveTexture();
         _tiles.Enabled.Value = false;
     }

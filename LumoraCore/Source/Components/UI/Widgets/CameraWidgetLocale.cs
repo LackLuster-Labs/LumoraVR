@@ -23,13 +23,13 @@ public static class CameraWidgetLocale
     public static readonly LocaleText StayInWorld = "Camera.Widget.StayInWorld".AsLocale("Stay in world");
     public static readonly LocaleText HandWobble = "Camera.Widget.HandWobble".AsLocale("Hand wobble");
     public static readonly LocaleText AimAhead = "Camera.Widget.AimAhead".AsLocale("Aim ahead");
-    public static readonly LocaleText HideCamera = "Camera.Widget.HideCamera".AsLocale("Hide camera");
+    public static readonly LocaleText HideCamera = "Camera.Widget.HideCamera".AsLocale("Hide camera body");
     public static readonly LocaleText EyesOnCamera = "Camera.Widget.EyesOnCamera".AsLocale("Eyes on camera");
     public static readonly LocaleText HideNameplates = "Camera.Widget.HideNameplates".AsLocale("Hide name plates");
-    public static readonly LocaleText HideLasers = "Camera.Widget.HideLasers".AsLocale("Hide lasers");
+    public static readonly LocaleText HideLasers = "Camera.Widget.HideLasers".AsLocale("Lasers out of shot");
     public static readonly LocaleText ShowView = "Camera.Widget.ShowView".AsLocale("Show view");
     public static readonly LocaleText CameraAudio = "Camera.Widget.CameraAudio".AsLocale("Camera audio");
-    public static readonly LocaleText PhotoTimer = "Camera.Widget.PhotoTimer".AsLocale("Photo timer");
+    public static readonly LocaleText PhotoTimer = "Camera.Widget.PhotoTimer".AsLocale("Self-timer");
     public static readonly LocaleText ShowLive = "Camera.Widget.ShowLive".AsLocale("Show live");
     public static readonly LocaleText NewAnchor = "Camera.Widget.NewAnchor".AsLocale("New anchor");
 
@@ -50,7 +50,7 @@ public static class CameraWidgetLocale
     public static readonly LocaleText DrawForEveryone = "Camera.Widget.DrawForEveryone".AsLocale("Draw for everyone");
     public static readonly LocaleText FilmInterface = "Camera.Widget.FilmInterface".AsLocale("Film my interface");
     public static readonly LocaleText PhotosInWorld = "Camera.Widget.PhotosInWorld".AsLocale("Photos into the world");
-    public static readonly LocaleText FlipPreview = "Camera.Widget.FlipPreview".AsLocale("Flip preview");
+    public static readonly LocaleText FlipPreview = "Camera.Widget.FlipPreview".AsLocale("Mirror preview");
     public static readonly LocaleText VoiceOnStream = "Camera.Widget.VoiceOnStream".AsLocale("My voice on stream");
     public static readonly LocaleText CameraTrigger = "Camera.Widget.Trigger".AsLocale("Camera trigger");
     public static readonly LocaleText GroupSize = "Camera.Widget.GroupSize".AsLocale("Group size");

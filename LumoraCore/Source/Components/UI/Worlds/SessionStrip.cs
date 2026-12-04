@@ -62,16 +62,16 @@ internal sealed class SessionStrip
         BrowserParts.Height(Root, CardHeight + BarGap + BarHeight);
         var column = Root.AttachComponent<VerticalLayout>();
         column.Spacing.Value = BarGap;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         var row = Root.AddSlot("Row");
         row.AttachComponent<RectTransform>();
         BrowserParts.Height(row, CardHeight);
         var rowLayout = row.AttachComponent<HorizontalLayout>();
         rowLayout.Spacing.Value = DashTheme.Gap;
-        rowLayout.ForceExpandWidth.Value = false;
-        rowLayout.ForceExpandHeight.Value = true;
+        rowLayout.StretchWidth.Value = false;
+        rowLayout.StretchHeight.Value = true;
 
         _left = _parts.AddButton(row, "‹", ArrowWidth, CardHeight, DashTheme.Surface,
             DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.Text,
@@ -81,7 +81,7 @@ internal sealed class SessionStrip
         var viewport = row.AddSlot("Viewport");
         _viewportRect = viewport.AttachComponent<RectTransform>();
         BrowserParts.Flex(viewport, 1f, 1f);
-        viewport.AttachComponent<Mask>().ShowMaskGraphic.Value = false;
+        viewport.AttachComponent<Mask>().ShowShape.Value = false;
         _scroll = viewport.AttachComponent<ScrollRect>();
         // each card carries a Join, so rows act on release
         _scroll.RowsActOnRelease.Value = true;
@@ -100,8 +100,8 @@ internal sealed class SessionStrip
         _contentRect.OffsetMax.Value = new float2(CardWidth, 0f);
         var contentLayout = _contentSlot.AttachComponent<HorizontalLayout>();
         contentLayout.Spacing.Value = CardGap;
-        contentLayout.ForceExpandWidth.Value = false;
-        contentLayout.ForceExpandHeight.Value = true;
+        contentLayout.StretchWidth.Value = false;
+        contentLayout.StretchHeight.Value = true;
         _scroll.Content.Target = _contentRect;
 
         _emptySlot = viewport.AddSlot("Empty");
@@ -117,7 +117,7 @@ internal sealed class SessionStrip
 
         _barSlot = Root.AddSlot("Bar");
         _barSlot.AttachComponent<RectTransform>();
-        _barSlot.AttachComponent<GraphicChunkRoot>();
+        _barSlot.AttachComponent<DrawBatchRoot>();
         BrowserParts.Height(_barSlot, BarHeight);
         BrowserParts.Panel(_barSlot, DashTheme.Field, BarHeight * 0.5f);
 
@@ -247,7 +247,7 @@ internal sealed class SessionStrip
     {
         if (Root.IsDestroyed)
             return;
-        float viewportWidth = _viewportRect.LocalComputeRect.width;
+        float viewportWidth = _viewportRect.ArrangedRect.width;
         if (viewportWidth <= UnlaidViewportFloor)
         {
             if (_sizeRetries++ < 30)
@@ -256,7 +256,7 @@ internal sealed class SessionStrip
         }
         _sizeRetries = 0;
 
-        float contentWidth = _contentRect.LocalComputeRect.width;
+        float contentWidth = _contentRect.ArrangedRect.width;
         float excess = MathF.Max(0f, contentWidth - viewportWidth);
         bool scrollable = excess > 0.5f;
 
@@ -294,8 +294,8 @@ internal sealed class SessionStrip
 
     private void OnHandleDrag(UIInteractionContext context)
     {
-        float viewportWidth = _viewportRect.LocalComputeRect.width;
-        float contentWidth = _contentRect.LocalComputeRect.width;
+        float viewportWidth = _viewportRect.ArrangedRect.width;
+        float contentWidth = _contentRect.ArrangedRect.width;
         if (viewportWidth <= UnlaidViewportFloor || contentWidth <= 0f)
             return;
         float excess = MathF.Max(0f, contentWidth - viewportWidth);
@@ -348,16 +348,16 @@ internal sealed class SessionCard
     {
         Root = parent.AddSlot("Session");
         Root.AttachComponent<RectTransform>();
-        Root.AttachComponent<GraphicChunkRoot>();
+        Root.AttachComponent<DrawBatchRoot>();
         BrowserParts.Size(Root, SessionStrip.CardWidth, SessionStrip.CardHeight);
         _frame = BrowserParts.Panel(Root, DashTheme.Surface, DashTheme.RadiusCard,
             DashTheme.Outline, DashTheme.OutlineWidth);
 
         var button = Root.AttachComponent<Button>();
         button.Clicked += (_, _) => Activate?.Invoke();
-        var driver = button.AddColorDriver(_frame.Color, DashTheme.Surface, InteractionColorMode.Direct);
-        driver.HighlightColor.Value = DashTheme.SurfaceHover;
-        driver.PressedColor.Value = DashTheme.SurfacePressed;
+        var driver = button.AddStateTint(_frame.Color, DashTheme.Surface, TintBlend.Replace);
+        driver.HoverColor.Value = DashTheme.SurfaceHover;
+        driver.PushedColor.Value = DashTheme.SurfacePressed;
         driver.DisabledColor.Value = DashTheme.Surface;
 
         var hostSlot = Root.AddSlot("Host");

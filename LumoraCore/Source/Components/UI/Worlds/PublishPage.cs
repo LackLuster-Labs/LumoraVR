@@ -151,7 +151,7 @@ internal sealed class PublishPage
 
         Root = BrowserParts.Child(pages, "Publish");
         var viewport = SettingsUI.Fill(Root, "Viewport", 0f, FooterHeight + DashTheme.Gap, DashScrollbar.Width + DashTheme.Gap, 0f);
-        viewport.AttachComponent<Mask>().ShowMaskGraphic.Value = false;
+        viewport.AttachComponent<Mask>().ShowShape.Value = false;
         var scroll = viewport.AttachComponent<ScrollRect>();
         scroll.ScrollSensitivity.Value = float2.One;
         var form = viewport.AddSlot("Form");
@@ -167,8 +167,8 @@ internal sealed class PublishPage
         var column = form.AttachComponent<VerticalLayout>();
         column.Spacing.Value = DashTheme.Gap;
         column.PaddingRight.Value = 2f;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         // picture left, name right, fixed height so nothing here depends on measuring
         var top = form.AddSlot("Top");
@@ -176,19 +176,19 @@ internal sealed class PublishPage
         BrowserParts.Height(top, TopHeight);
         var topLayout = top.AttachComponent<HorizontalLayout>();
         topLayout.Spacing.Value = DashTheme.GapLarge;
-        topLayout.ForceExpandWidth.Value = false;
-        topLayout.ForceExpandHeight.Value = true;
+        topLayout.StretchWidth.Value = false;
+        topLayout.StretchHeight.Value = true;
 
         var left = top.AddSlot("Picture");
         left.AttachComponent<RectTransform>();
         var leftLayout = left.AttachComponent<VerticalLayout>();
         leftLayout.Spacing.Value = DashTheme.Gap;
-        leftLayout.ForceExpandWidth.Value = true;
-        leftLayout.ForceExpandHeight.Value = false;
+        leftLayout.StretchWidth.Value = true;
+        leftLayout.StretchHeight.Value = false;
         BrowserParts.Size(left, PictureWidth, TopHeight);
         var frame = left.AddSlot("Frame");
         frame.AttachComponent<RectTransform>();
-        frame.AttachComponent<GraphicChunkRoot>();
+        frame.AttachComponent<DrawBatchRoot>();
         BrowserParts.Height(frame, PictureHeight);
         BrowserParts.Panel(frame, DashTheme.Surface, DashTheme.RadiusCard, DashTheme.Outline, 2f);
         _art = new ArtBlock(parts, frame, DashTheme.RadiusCard - 2f, 64f, 2f);
@@ -197,8 +197,8 @@ internal sealed class PublishPage
         BrowserParts.Height(pictureButtons, DashTheme.ControlHeight);
         var pictureRow = pictureButtons.AttachComponent<HorizontalLayout>();
         pictureRow.Spacing.Value = DashTheme.Gap;
-        pictureRow.ForceExpandWidth.Value = false;
-        pictureRow.ForceExpandHeight.Value = false;
+        pictureRow.StretchWidth.Value = false;
+        pictureRow.StretchHeight.Value = false;
         Button(pictureButtons, ChoosePicture, 146f, TogglePicker);
         _viewButton = Button(pictureButtons, UseView, 146f, TakeView);
 
@@ -207,18 +207,18 @@ internal sealed class PublishPage
         BrowserParts.Flex(fields, 1f, 1f);
         var fieldColumn = fields.AttachComponent<VerticalLayout>();
         fieldColumn.Spacing.Value = PillGap;
-        fieldColumn.ForceExpandWidth.Value = true;
-        fieldColumn.ForceExpandHeight.Value = false;
+        fieldColumn.StretchWidth.Value = true;
+        fieldColumn.StretchHeight.Value = false;
         FormLabel(fields, LabelName);
         var nameRow = fields.AddSlot("Name");
         nameRow.AttachComponent<RectTransform>();
-        nameRow.AttachComponent<GraphicChunkRoot>();
+        nameRow.AttachComponent<DrawBatchRoot>();
         BrowserParts.Height(nameRow, DashTheme.ControlHeight);
         _name = DashTextField.Attach(nameRow, parts.Regular, DashTheme.FontBody, string.Empty, DashTextField.WorldNameLength);
         FormLabel(fields, LabelDescription);
         var descriptionRow = fields.AddSlot("Description");
         descriptionRow.AttachComponent<RectTransform>();
-        descriptionRow.AttachComponent<GraphicChunkRoot>();
+        descriptionRow.AttachComponent<DrawBatchRoot>();
         BrowserParts.Height(descriptionRow, TopHeight - 2f * LabelHeight - DashTheme.ControlHeight - 3f * PillGap);
         _description = DashTextField.Attach(descriptionRow, parts.Regular, DashTheme.FontBody, DescriptionHint.Resolve(), 2048);
         _description.Multiline.Value = true;
@@ -236,8 +236,8 @@ internal sealed class PublishPage
         BrowserParts.Height(_pickerRow, PickerHeight + LabelHeight + PillGap);
         var pickerColumn = _pickerRow.AttachComponent<VerticalLayout>();
         pickerColumn.Spacing.Value = PillGap;
-        pickerColumn.ForceExpandWidth.Value = true;
-        pickerColumn.ForceExpandHeight.Value = false;
+        pickerColumn.StretchWidth.Value = true;
+        pickerColumn.StretchHeight.Value = false;
         var pathSlot = _pickerRow.AddSlot("Path");
         pathSlot.AttachComponent<RectTransform>();
         BrowserParts.Height(pathSlot, LabelHeight);
@@ -245,7 +245,7 @@ internal sealed class PublishPage
         _pickerStrip = _pickerRow.AddSlot("Strip");
         _pickerStrip.AttachComponent<RectTransform>();
         BrowserParts.Height(_pickerStrip, PickerHeight);
-        _pickerStrip.AttachComponent<Mask>().ShowMaskGraphic.Value = false;
+        _pickerStrip.AttachComponent<Mask>().ShowShape.Value = false;
         var pickerScroll = _pickerStrip.AttachComponent<ScrollRect>();
         pickerScroll.RowsActOnRelease.Value = true;
         pickerScroll.WheelScrollsHorizontal.Value = true;
@@ -258,8 +258,8 @@ internal sealed class PublishPage
         _pickerCardsRect.OffsetMax.Value = float2.Zero;
         var pickerCardRow = _pickerCards.AttachComponent<HorizontalLayout>();
         pickerCardRow.Spacing.Value = DashTheme.Gap;
-        pickerCardRow.ForceExpandWidth.Value = false;
-        pickerCardRow.ForceExpandHeight.Value = true;
+        pickerCardRow.StretchWidth.Value = false;
+        pickerCardRow.StretchHeight.Value = true;
         pickerScroll.Content.Target = _pickerCardsRect;
         BrowserParts.SetActive(_pickerRow, false);
         _picker = new InventoryPicker(() => new CloudInventorySource(), () => owner.World, () => _picking, OnPickerChanged);
@@ -287,11 +287,11 @@ internal sealed class PublishPage
         BrowserParts.Height(more, DashTheme.ControlHeight);
         var moreRow = more.AttachComponent<HorizontalLayout>();
         moreRow.Spacing.Value = DashTheme.Gap;
-        moreRow.ForceExpandWidth.Value = false;
-        moreRow.ForceExpandHeight.Value = false;
+        moreRow.StretchWidth.Value = false;
+        moreRow.StretchHeight.Value = false;
         var freeField = more.AddSlot("Field");
         freeField.AttachComponent<RectTransform>();
-        freeField.AttachComponent<GraphicChunkRoot>();
+        freeField.AttachComponent<DrawBatchRoot>();
         BrowserParts.Size(freeField, 260f, DashTheme.ControlHeight);
         _freeTag = DashTextField.Attach(freeField, parts.Regular, DashTheme.FontBody, MoreTagsHint.Resolve(), WorldTags.MaxLength);
         _freeTag.EditingFinished += (_, _) => AddFreeTag();
@@ -326,8 +326,8 @@ internal sealed class PublishPage
         BrowserParts.PinBottom(footer.AttachComponent<RectTransform>(), 0f, FooterHeight);
         var footerRow = footer.AttachComponent<HorizontalLayout>();
         footerRow.Spacing.Value = DashTheme.Gap;
-        footerRow.ForceExpandWidth.Value = false;
-        footerRow.ForceExpandHeight.Value = false;
+        footerRow.StretchWidth.Value = false;
+        footerRow.StretchHeight.Value = false;
         _primary = parts.AddButton(footer, Publish.Resolve(), 150f, FooterHeight, DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed,
             DashTheme.OnAccent, BrowserParts.Weight.Semibold, PrimaryPressed);
         _primary.Text.Size.Value = DashTheme.FontBody;
@@ -369,16 +369,16 @@ internal sealed class PublishPage
         BrowserParts.Size(group, width, LabelHeight + PillGap + PillHeight);
         var column = group.AttachComponent<VerticalLayout>();
         column.Spacing.Value = PillGap;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
         FormLabel(group, label);
         var pills = group.AddSlot("Pills");
         pills.AttachComponent<RectTransform>();
         BrowserParts.Height(pills, PillHeight);
         var row = pills.AttachComponent<HorizontalLayout>();
         row.Spacing.Value = PillGap;
-        row.ForceExpandWidth.Value = false;
-        row.ForceExpandHeight.Value = false;
+        row.StretchWidth.Value = false;
+        row.StretchHeight.Value = false;
         return pills;
     }
 
@@ -567,7 +567,7 @@ internal sealed class PublishPage
     // per frame for a picture finishing its load and the sizer following a window resize
     public void Tick()
     {
-        float width = _sizer.Slot.GetComponent<RectTransform>()?.LocalComputeRect.width ?? 0f;
+        float width = _sizer.Slot.GetComponent<RectTransform>()?.ArrangedRect.width ?? 0f;
         if (width > 0f && MathF.Abs(width - _width) > 0.5f)
         {
             _width = width;

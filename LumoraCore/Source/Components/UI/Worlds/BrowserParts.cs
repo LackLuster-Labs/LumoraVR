@@ -211,9 +211,9 @@ internal sealed class BrowserParts
         var button = slot.AttachComponent<Button>();
         var pill = new PillButton(slot, panel, null!, button, fill, hover, pressed);
         button.Clicked += (_, _) => { if (pill.Enabled) onClick(); };
-        var driver = button.AddColorDriver(panel.Color, fill, InteractionColorMode.Direct);
-        driver.HighlightColor.Value = hover;
-        driver.PressedColor.Value = pressed;
+        var driver = button.AddStateTint(panel.Color, fill, TintBlend.Replace);
+        driver.HoverColor.Value = hover;
+        driver.PushedColor.Value = pressed;
         driver.DisabledColor.Value = fill;
         pill.Driver = driver;
         pill.Text = Label(slot, content, DashTheme.FontSmall, textColor, weight, TextHorizontalAlignment.Center);
@@ -264,7 +264,7 @@ internal sealed class BrowserParts
     }
 
     public static string Truncate(string text, int max)
-        => string.IsNullOrEmpty(text) || text.Length <= max ? text : text.Substring(0, max - 1) + "…";
+        => string.IsNullOrEmpty(text) || text.Length <= max ? text : Lumora.Core.Input.TextElements.Cut(text, max - 1) + "…";
 }
 
 internal sealed class Chip
@@ -288,7 +288,7 @@ internal sealed class Chip
     }
 }
 
-// disabled is a look AND a gate, the click closure checks Enabled itself cos a ColorDriver only changes the colour,
+// disabled is a look AND a gate, the click closure checks Enabled itself cos a StateTint only changes the colour,
 // it doesnt stop the press
 internal sealed class PillButton
 {
@@ -296,7 +296,7 @@ internal sealed class PillButton
     public readonly RoundedPanel Panel;
     public readonly Button Button;
     public Text Text = null!;
-    public ColorDriver Driver = null!;
+    public StateTint Driver = null!;
     public color NormalTextColor;
 
     private color _fill;
@@ -325,15 +325,15 @@ internal sealed class PillButton
         _enabled = enabled;
         if (Driver != null && !Driver.IsDestroyed)
         {
-            BrowserParts.SetColor(Driver.NormalColor, enabled ? _fill : DashTheme.Surface);
-            BrowserParts.SetColor(Driver.HighlightColor, enabled ? _hover : DashTheme.Surface);
-            BrowserParts.SetColor(Driver.PressedColor, enabled ? _pressed : DashTheme.Surface);
+            BrowserParts.SetColor(Driver.RestColor, enabled ? _fill : DashTheme.Surface);
+            BrowserParts.SetColor(Driver.HoverColor, enabled ? _hover : DashTheme.Surface);
+            BrowserParts.SetColor(Driver.PushedColor, enabled ? _pressed : DashTheme.Surface);
             Driver.Apply();
         }
         BrowserParts.SetColor(Text?.Color, enabled ? NormalTextColor : DashTheme.TextMuted);
     }
 
-    // goes through the ColorDriver because it OWNS Panel.Color, a direct write is refused and the pill silently keeps
+    // goes through the StateTint because it OWNS Panel.Color, a direct write is refused and the pill silently keeps
     // the drivers last colour, lovely. only the text colour can be written straight -xlinka
     public void SetPaint(in color normal, in color hover, in color pressed, in color textColor)
     {
@@ -345,9 +345,9 @@ internal sealed class PillButton
             return;
         if (Driver != null && !Driver.IsDestroyed)
         {
-            BrowserParts.SetColor(Driver.NormalColor, normal);
-            BrowserParts.SetColor(Driver.HighlightColor, hover);
-            BrowserParts.SetColor(Driver.PressedColor, pressed);
+            BrowserParts.SetColor(Driver.RestColor, normal);
+            BrowserParts.SetColor(Driver.HoverColor, hover);
+            BrowserParts.SetColor(Driver.PushedColor, pressed);
             BrowserParts.SetColor(Driver.DisabledColor, normal);
             Driver.Apply();
         }

@@ -26,8 +26,8 @@ internal sealed class WorldDetailPeople
         Root.AttachComponent<RectTransform>();
         var column = Root.AttachComponent<VerticalLayout>();
         column.Spacing.Value = DashTheme.Gap;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
         var title = Root.AddSlot("Heading");
         title.AttachComponent<RectTransform>();
         BrowserParts.Height(title, 26f);

@@ -34,8 +34,6 @@ public static class PeopleLocale
     public static readonly LocaleText SectionBots = "People.Section.Bots".AsLocale("Bots");
     public static LocaleText SectionCount(LocaleText title, int count) => "People.Section.Count".AsLocale("{0}  {1}", title, count);
     public static LocaleText StatusPair(string first, string second) => "People.Status.Pair".AsLocale("{0}  ·  {1}", first, second);
-    public static LocaleText StatusTriple(string first, string second, string third)
-        => "People.Status.Triple".AsLocale("{0}  ·  {1}  ·  {2}", first, second, third);
 
     public static readonly LocaleText You = "People.You".AsLocale("You");
     public static readonly LocaleText YourProfile = "People.YourProfile".AsLocale("Your profile");
@@ -63,14 +61,16 @@ public static class PeopleLocale
 
     public static readonly LocaleText Join = "People.Join".AsLocale("Join");
     public static readonly LocaleText JoinMissing = "People.Join.Missing".AsLocale(
-        "That session has ended, or isn't open to you.");
-    public static readonly LocaleText Message = "People.Message".AsLocale("Message");
+        "That session is currently unavailable to join.");
+    public static readonly LocaleText JoinRestricted = "People.Join.Restricted".AsLocale(
+        "Host's friends only. Ask for an invitation.");
+    public static readonly LocaleText JoinEnded = "People.Join.Ended".AsLocale("That session has ended.");
+    public static readonly LocaleText JoinFull = "People.Join.Full".AsLocale("That session is full.");
     public static readonly LocaleText AddFriend = "People.AddFriend".AsLocale("Add friend");
     public static readonly LocaleText Requested = "People.Requested".AsLocale("Requested");
     public static readonly LocaleText CancelRequest = "People.CancelRequest".AsLocale("Cancel request");
     public static readonly LocaleText Accept = "People.Accept".AsLocale("Accept");
     public static readonly LocaleText Decline = "People.Decline".AsLocale("Decline");
-    public static readonly LocaleText Friends = "People.Friends".AsLocale("Friends");
     public static readonly LocaleText WantsToBeFriends = "People.WantsToBeFriends".AsLocale("Asked you");
     public static readonly LocaleText EditProfile = "People.EditProfile".AsLocale("Edit profile");
     public static readonly LocaleText Save = "People.Save".AsLocale("Save");
@@ -103,12 +103,14 @@ public static class PeopleLocale
     public static readonly LocaleText ChipAdult = "People.Chip.Adult".AsLocale("18+");
     public static LocaleText TheirTime(string time) => "People.TheirTime".AsLocale("{0} their time", time);
     public static readonly LocaleText NoteHint = "People.Note.Hint".AsLocale("Add a private note, only you see it");
+    public static readonly LocaleText SectionNote = "People.Section.Note".AsLocale("Private note");
+    public static readonly LocaleText OpenChat = "People.OpenChat".AsLocale("Open chat");
 
     public static readonly LocaleText TabProfile = "People.Tab.Profile".AsLocale("Profile");
     public static readonly LocaleText TabChat = "People.Tab.Chat".AsLocale("Chat");
     public static LocaleText TabChatUnread(int count) => "People.Tab.ChatUnread".AsLocale("Chat ({0})", count);
 
-    public static readonly LocaleText SectionWhere = "People.Section.Where".AsLocale("Where they are");
+    public static readonly LocaleText SectionWhere = "People.Section.Where".AsLocale("Current Session");
     public static readonly LocaleText SectionWhereSelf = "People.Section.WhereSelf".AsLocale("Where you are");
     public static readonly LocaleText SectionAbout = "People.Section.About".AsLocale("About");
     public static readonly LocaleText SectionBadges = "People.Section.Badges".AsLocale("Badges");

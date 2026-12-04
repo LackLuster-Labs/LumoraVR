@@ -14,7 +14,7 @@ public sealed class FreeformDashWidgetPreset : ToggleWidgetPreset
 {
     protected override string Title => WidgetLocale.FreeformDash.Resolve();
     protected override string? Icon => "freeform";
-    protected override color IconTint => DashTheme.Warning;
+    protected override color IconTint => ActionColour.Of(ActionColour.Freeform);
 
     protected override bool Value
     {
