@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Steamworks.NET 2025.165.0 / SDK 1.65, ea51b029a5dbcb47a99d3c1fac930b811672ed32, MIT (LICENSE.txt) -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>Steamworks.NET</AssemblyName>
+    <RootNamespace>Steamworks</RootNamespace>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <DefineConstants>$(DefineConstants);STEAMWORKS_LIN_OSX;STEAMWORKS_X64</DefineConstants>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyVersion>2025.165.0.0</AssemblyVersion>
+    <FileVersion>2025.165.0.0</FileVersion>
+    <Copyright>Copyright (c) Riley Labrecque 2013-2022</Copyright>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Update="LICENSE.txt" Link="licenses/Steamworks.NET/LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

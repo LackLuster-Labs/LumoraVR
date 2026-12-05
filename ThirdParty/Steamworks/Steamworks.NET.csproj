@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Steamworks.NET 2024.8.0, a2fc889ab2672981ec3e6225d551d86ce6923121, MIT (LICENSE.txt) -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>Steamworks.NET</AssemblyName>
+    <RootNamespace>Steamworks</RootNamespace>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <!-- X64 selects the 64-bit ABI here not the instruction set - xlinka -->
+    <DefineConstants>$(DefineConstants);STEAMWORKS_LIN_OSX;STEAMWORKS_X64</DefineConstants>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyVersion>2024.8.0.0</AssemblyVersion>
+    <FileVersion>2024.8.0.0</FileVersion>
+    <Copyright>Copyright (c) Riley Labrecque 2013-2022</Copyright>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Update="LICENSE.txt" Link="licenses/Steamworks.NET/LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
