@@ -36,6 +36,8 @@ PLATFORMS = {
     "win-x64": ("yt-dlp.exe", "yt-dlp.exe", "deno-x86_64-pc-windows-msvc.zip", "deno.exe"),
     "linux-x64": ("yt-dlp_linux", "yt-dlp", "deno-x86_64-unknown-linux-gnu.zip", "deno"),
     "linux-arm64": ("yt-dlp_linux_aarch64", "yt-dlp", "deno-aarch64-unknown-linux-gnu.zip", "deno"),
+    "osx-x64": ("yt-dlp_macos", "yt-dlp", "deno-x86_64-apple-darwin.zip", "deno"),
+    "osx-arm64": ("yt-dlp_macos", "yt-dlp", "deno-aarch64-apple-darwin.zip", "deno"),
 }
 
 
@@ -45,8 +47,9 @@ def get(url):
         return response.read()
 
 
-def latest(repo):
-    release = json.loads(get(f"https://api.github.com/repos/{repo}/releases/latest"))
+def latest(repo, tag=None):
+    endpoint = f"tags/{tag}" if tag else "latest"
+    release = json.loads(get(f"https://api.github.com/repos/{repo}/releases/{endpoint}"))
     return release["tag_name"], {a["name"]: a["browser_download_url"] for a in release["assets"]}
 
 
@@ -57,9 +60,9 @@ def check(data, want, name):
     print(f"  {name}: {len(data) >> 20} MB, sha256 ok")
 
 
-def fetch_tools(rids, root):
-    yt_tag, yt = latest(YT)
-    deno_tag, deno = latest(DENO)
+def fetch_tools(rids, root, yt_tag=None, deno_tag=None):
+    yt_tag, yt = latest(YT, yt_tag)
+    deno_tag, deno = latest(DENO, deno_tag)
     print("yt-dlp", yt_tag, " deno", deno_tag)
     sums = {}
     for line in get(yt["SHA2-256SUMS"]).decode("utf-8").splitlines():
@@ -94,6 +97,15 @@ def fetch_tools(rids, root):
         for name in (yt_name, deno_name):
             path = os.path.join(folder, name)
             os.chmod(path, os.stat(path).st_mode | stat.S_IEXEC)
+        if rid.startswith("osx-"):
+            manifest = {
+                "rid": rid, "minimum_macos": "13.0",
+                "source": {"yt-dlp": {"tag": yt_tag, "url": yt[yt_asset], "sha256": sums[yt_asset]},
+                           "deno": {"tag": deno_tag, "url": deno[deno_asset], "sha256": hashlib.sha256(zipped).hexdigest()}},
+                "files": {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                          for p in sorted(Path(folder).iterdir()) if p.is_file() and p.name != "manifest.json"},
+            }
+            (Path(folder) / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print("done")
 
 
@@ -205,6 +217,8 @@ def main():
                         help="external native dependency directory")
     parser.add_argument("--cache", type=Path, help="download cache; defaults beside the native directory")
     parser.add_argument("--check", action="store_true", help="check existing files without downloading")
+    parser.add_argument("--yt-tag", help="use a specific yt-dlp nightly release")
+    parser.add_argument("--deno-tag", help="use a specific Deno release")
     args = parser.parse_args()
     root = args.root.resolve()
     cache = (args.cache or root.parent / "cache" / "ffmpeg").resolve()
@@ -216,7 +230,7 @@ def main():
         parser.error("There is no pinned FFmpeg bundle for this platform. Use 'tools' to prepare its executables only.")
     if not args.check:
         if tool_rids:
-            fetch_tools(tool_rids, root)
+            fetch_tools(tool_rids, root, args.yt_tag, args.deno_tag)
         if ffmpeg_rids:
             fetch_ffmpeg(ffmpeg_rids, root, cache)
     verify(root, tool_rids, ffmpeg_rids)

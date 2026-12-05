@@ -1,0 +1,50 @@
+<Project>
+  <ItemGroup>
+    <None Include="$(LumoraNativeRoot)/libvlc-$(LumoraToolsRid)/**" LinkBase="libvlc/$(LumoraToolsRid)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(LumoraNativeRoot)/steamworks/$(LumoraToolsRid)/libsteam_api.dylib" Link="libsteam_api.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Condition="Exists('$(LumoraNativeRoot)/steamworks/$(LumoraToolsRid)/libsteam_api.dylib')" />
+    <None Include="$(LumoraNativeRoot)/assimp/$(LumoraToolsRid)/libassimp.dylib" Link="libassimp.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Condition="Exists('$(LumoraNativeRoot)/assimp/$(LumoraToolsRid)/libassimp.dylib')" />
+    <None Include="$(LumoraNativeRoot)/assimp/$(LumoraToolsRid)/*.txt;$(LumoraNativeRoot)/assimp/$(LumoraToolsRid)/manifest.json" LinkBase="licenses/assimp" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- the packaged Intel assimp depends on somebody's Homebrew LLVM install - xlinka -->
+  <Target Name="ReplaceMacAssimpBuildAsset" AfterTargets="ResolvePackageAssets" Condition="Exists('$(LumoraNativeRoot)/assimp/$(LumoraToolsRid)/libassimp.dylib')">
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(NativeCopyLocalItems.Filename)%(NativeCopyLocalItems.Extension)' == 'libassimp.dylib'" />
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(RuntimeTargetsCopyLocalItems.Filename)%(RuntimeTargetsCopyLocalItems.Extension)' == 'libassimp.dylib'" />
+    </ItemGroup>
+  </Target>
+  <Target Name="ReplaceMacAssimpPublishAsset" AfterTargets="_ComputeResolvedCopyLocalPublishAssets" Condition="Exists('$(LumoraNativeRoot)/assimp/$(LumoraToolsRid)/libassimp.dylib')">
+    <ItemGroup>
+      <_ResolvedCopyLocalPublishAssets Remove="@(_ResolvedCopyLocalPublishAssets)" Condition="'%(_ResolvedCopyLocalPublishAssets.Filename)%(_ResolvedCopyLocalPublishAssets.Extension)' == 'libassimp.dylib'" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="ValidateMacNativeDependencies" BeforeTargets="PrepareForBuild" Condition="'$(LumoraRequireNativeDependencies)' == 'true'">
+    <Error Condition="'$(LumoraToolsRid)' != 'osx-x64' And '$(LumoraToolsRid)' != 'osx-arm64'" Text="A Mac export needs RuntimeIdentifier=osx-x64 or osx-arm64." />
+    <ItemGroup>
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/steamworks/$(LumoraToolsRid)/libsteam_api.dylib" />
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/assimp/$(LumoraToolsRid)/libassimp.dylib" />
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/assimp/$(LumoraToolsRid)/LICENSE-assimp.txt" />
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/assimp/$(LumoraToolsRid)/SOURCE-assimp.txt" />
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/assimp/$(LumoraToolsRid)/manifest.json" />
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/tools/$(LumoraToolsRid)/yt-dlp" />
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/tools/$(LumoraToolsRid)/deno" />
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/tools/$(LumoraToolsRid)/manifest.json" />
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/ffmpeg/$(LumoraToolsRid)/libavcodec.62.dylib" />
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/ffmpeg/$(LumoraToolsRid)/libavutil.60.dylib" />
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/ffmpeg/$(LumoraToolsRid)/libswresample.6.dylib" />
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/ffmpeg/$(LumoraToolsRid)/libswscale.9.dylib" />
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/ffmpeg/$(LumoraToolsRid)/manifest.json" />
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/libvlc-$(LumoraToolsRid)/lib/libvlc.dylib" />
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/libvlc-$(LumoraToolsRid)/lib/libvlccore.dylib" />
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/libvlc-$(LumoraToolsRid)/manifest.json" />
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/libvlc-$(LumoraToolsRid)/licenses/COPYING.txt" />
+      <LumoraRequiredMacNative Include="$(LumoraNativeRoot)/libvlc-$(LumoraToolsRid)/licenses/SOURCE-libvlc.txt" />
+      <LumoraRequiredMacPlugin Include="access_imem;filesystem;http;live555;avcodec;subsdec;subsusf;substx3g;webvtt;libass;cc;dvbsub;scte27;spudec;subtitle;freetype;blend;vmem;amem" />
+      <LumoraRequiredMacNative Include="@(LumoraRequiredMacPlugin->'$(LumoraNativeRoot)/libvlc-$(LumoraToolsRid)/plugins/lib%(Identity)_plugin.dylib')" />
+    </ItemGroup>
+    <Error Condition="!Exists('%(LumoraRequiredMacNative.Identity)')" Text="Missing Mac native dependency: %(LumoraRequiredMacNative.Identity). Prepare the Mac dependencies before exporting." />
+  </Target>
+</Project>
