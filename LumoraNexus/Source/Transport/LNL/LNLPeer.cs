@@ -55,10 +55,15 @@ public class LNLPeer : IConnection
     internal bool IsCryptoEstablished => _crypto.IsEstablished;
 
     public LNLPeer(NetManager server, NetPeer peer, bool viaRelay = false)
+        : this(server, peer, viaRelay, null)
+    {
+    }
+
+    internal LNLPeer(NetManager server, NetPeer peer, bool viaRelay, LNLUplink? uplink)
     {
         Server = server;
         Peer = peer;
-        _outbox = new LNLOutbox(peer, server, _emulator);
+        _outbox = new LNLOutbox(peer, server, _emulator, uplink);
         ViaRelay = viaRelay;
         IsOpen = true;
         // IPv6 needs brackets in a URL and the zone id can't go in at all
@@ -145,6 +150,33 @@ public class LNLPeer : IConnection
         }
     }
 
+    // what sync leaves of this link, see LNLOutbox - xlinka
+    public void SendMedia(byte[] data, int length)
+    {
+        if (Peer == null || Peer.ConnectionState != ConnectionState.Connected)
+            return;
+        lock (_sendBufferLock)
+        {
+            byte[] encrypted;
+            int count;
+            try
+            {
+                encrypted = _crypto.EncryptReusing(data, length, ref _sendBuffer, out count);
+            }
+            catch (Exception)
+            {
+                return;
+            }
+            _outbox.SendMedia(encrypted, count);
+        }
+    }
+
+    public long DroppedMedia => _outbox.DroppedMedia;
+
+    public long BulkBacklogBytes => _outbox.BulkBacklogBytes;
+
+    public void RankBulk(long bytesLeft) => _outbox.RankBulk(bytesLeft);
+
     // channel 0 foreground, 1 background. unreliable data too big for one packet goes reliable unordered
     private void SendRaw(byte[] data, int length, bool reliable, bool background)
         => _outbox.Send(data, length, reliable, background);
@@ -184,6 +216,7 @@ public class LNLPeer : IConnection
         if (IsOpen)
         {
             IsOpen = false;
+            _outbox.Close();
             LumoraLogger.Debug($"[lnl] LNL Peer closed: {Identifier}");
             Closed?.Invoke(this);
         }

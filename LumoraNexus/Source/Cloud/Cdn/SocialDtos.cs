@@ -146,6 +146,7 @@ public record PresenceInfo
     // world id from the directory listing of its session, empty whenever WorldName is
     [JsonPropertyName("worldId")] public string? WorldId { get; init; }
     [JsonPropertyName("joinable")] public bool Joinable { get; init; }
+    [JsonPropertyName("joinStatus")] public string? JoinStatus { get; init; }
     [JsonPropertyName("isPrivate")] public bool IsPrivate { get; init; }
     [JsonPropertyName("platform")] public string? Platform { get; init; }
     [JsonPropertyName("lastSeen")] public DateTime? LastSeen { get; init; }

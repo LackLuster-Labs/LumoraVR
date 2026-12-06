@@ -99,7 +99,7 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
         bool startSuccess = _client.Start(bindIP, IPAddress.IPv6Any, 0);
         if (!startSuccess)
         {
-            throw new Exception($"Failed to start LNL Connection for {address}");
+            throw new Exception($"[lnl] could not open a connection to {address}");
         }
 
         LumoraLogger.Debug($"[lnl] LNL Connection created for {address} on local port {_client.LocalPort}");
@@ -116,7 +116,7 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
 
         statusCallback?.Invoke($"Connecting to {Address.Host}:{Address.Port}");
 
-        LumoraLogger.Debug($"[lnl] Establishing connection to {Address}");
+        LumoraLogger.Debug($"[lnl] connecting to {Address}");
         // DnsSafeHost strips the brackets off an IPv6 literal
         _peer = _client.Connect(Address.DnsSafeHost, Address.Port, _appId);
 
@@ -352,6 +352,34 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
         }
     }
 
+    // what sync leaves of this link, see LNLOutbox - xlinka
+    public void SendMedia(byte[] data, int length)
+    {
+        var outbox = _outbox;
+        if (_peer == null || _peer.ConnectionState != ConnectionState.Connected || outbox == null)
+            return;
+        lock (_sendBufferLock)
+        {
+            byte[] encrypted;
+            int count;
+            try
+            {
+                encrypted = _crypto.EncryptReusing(data, length, ref _sendBuffer, out count);
+            }
+            catch (Exception)
+            {
+                return;
+            }
+            outbox.SendMedia(encrypted, count);
+        }
+    }
+
+    public long DroppedMedia => _outbox?.DroppedMedia ?? 0;
+
+    public long BulkBacklogBytes => _outbox?.BulkBacklogBytes ?? 0;
+
+    public void RankBulk(long bytesLeft) => _outbox?.RankBulk(bytesLeft);
+
     // channel 0 foreground, 1 background. unreliable data too big for one packet goes reliable unordered
     private void SendRaw(byte[] data, int length, bool reliable, bool background)
         => _outbox?.Send(data, length, reliable, background);
@@ -421,7 +449,7 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
         }
         LumoraLogger.Debug($"[lnl] Transport connected to {peer.Address}:{peer.Port}; starting crypto handshake");
         _peer = peer;
-        _outbox = new LNLOutbox(peer, _client);
+        _outbox = new LNLOutbox(peer, _client, uplink: new LNLUplink());
         var hello = _crypto.CreateClientHello();
         SendRaw(hello, hello.Length, reliable: true, background: false);
     }

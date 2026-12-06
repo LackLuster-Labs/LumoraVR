@@ -67,6 +67,20 @@ public interface IConnection : IDisposable
     // reliable, can arrive out of order with other bulk sends, for self-addressed data like asset chunks
     void SendBulk(byte[] data, int length) => Send(data, length, reliable: true, background: true);
 
+    // live media like a shared screen, unreliable. a transport that can should send it only with what its sync traffic
+    // leaves and drop it first on a slow link, sync never waits behind it - xlinka
+    void SendMedia(byte[] data, int length) => Send(data, length, reliable: false, background: false);
+
+    // media this link dropped unsent for a slow link, zero where unknown. diagnostics only
+    long DroppedMedia => 0;
+
+    // file bytes this link holds back unsent waiting for its share of the upload, zero where unknown
+    long BulkBacklogBytes => 0;
+
+    // file data this peer still has coming. where links share one upload the least goes first, the rest get what it
+    // leaves. nothing where the transport shares nothing -xlinka
+    void RankBulk(long bytesLeft) { }
+
     // no-op for transports whose manager polls centrally like Steam. called from the session managers per-frame poll loop -xlinka
     void Poll();
 }

@@ -144,6 +144,7 @@ public record GroupInfo
     [JsonPropertyName("description")] public string Description { get; init; } = "";
     [JsonPropertyName("ownerId")] public string OwnerId { get; init; } = "";
     [JsonPropertyName("visibility")] public string Visibility { get; init; } = "Public";
+    [JsonPropertyName("mature")] public bool Mature { get; init; }
     [JsonPropertyName("iconHash")] public string? IconHash { get; init; }
     // wide banner, group page header and the plate over a representing members nametag
     [JsonPropertyName("bannerHash")] public string? BannerHash { get; init; }
@@ -163,6 +164,9 @@ public record GroupInfo
     // join level for a world hosted for the group until the host changes it, "GroupMembers" or "GroupPublic". empty
     // from an older service = members only
     [JsonPropertyName("defaultJoinLevel")] public string DefaultJoinLevel { get; init; } = "";
+    // the caller asked to join and nobody has answered yet. group page only, null on list rows and from an older
+    // service -xlinka
+    [JsonPropertyName("myRequestPending")] public bool? MyRequestPending { get; init; }
 }
 
 public record GroupStorageInfo
@@ -216,6 +220,7 @@ public record GroupInviteInfo
 
 public record GroupInviteSummary
 {
+    [JsonPropertyName("mature")] public bool Mature { get; init; }
     [JsonPropertyName("groupId")] public string GroupId { get; init; } = "";
     [JsonPropertyName("name")] public string Name { get; init; } = "";
     [JsonPropertyName("tag")] public string Tag { get; init; } = "";
@@ -265,6 +270,7 @@ public record GroupBanInfo
 // null field = leave unchanged, so it cant race another admins edit of an untouched field -xlinka
 public record GroupPatch
 {
+    [JsonPropertyName("mature")] public bool? Mature { get; init; }
     [JsonPropertyName("name")] public string? Name { get; init; }
     [JsonPropertyName("tag")] public string? Tag { get; init; }
     [JsonPropertyName("description")] public string? Description { get; init; }
@@ -277,7 +283,7 @@ public record GroupPatch
 
     public bool IsEmpty => Name == null && Tag == null && Description == null
         && IconHash == null && BannerHash == null && Color == null && Visibility == null
-        && DefaultJoinLevel == null;
+        && DefaultJoinLevel == null && Mature == null;
 }
 
 public record RepresentedGroupInfo
@@ -348,6 +354,9 @@ public record UserProfile
     public bool IsVerified { get; init; }
     [JsonPropertyName("ageVerified")]
     public bool AgeVerified { get; init; }
+    // age checks are on and this account has no 18+ flag yet, Verify age shows only then
+    [JsonPropertyName("ageCheckAvailable")]
+    public bool AgeCheckAvailable { get; init; }
     [JsonPropertyName("isLocked")]
     public bool IsLocked { get; init; }
     [JsonPropertyName("nameColor")]
@@ -462,6 +471,9 @@ public record InventoryLinkInfo
     [JsonPropertyName("viaName")] public string? ViaName { get; init; }
     // library row only, this accounts staff role there ("Owner", "Admin", "Builder")
     [JsonPropertyName("role")] public string? Role { get; init; }
+    // a kept entry this account took from a share, who shared it - xlinka
+    [JsonPropertyName("sharedBy")] public string? SharedBy { get; init; }
+    [JsonPropertyName("sharedByName")] public string? SharedByName { get; init; }
 }
 
 public record InventoryShareListing
@@ -481,6 +493,40 @@ public record InventoryShareGrant
     [JsonPropertyName("id")] public string Id { get; init; } = "";
     [JsonPropertyName("name")] public string Name { get; init; } = "";
     [JsonPropertyName("access")] public string Access { get; init; } = "";
+    [JsonPropertyName("createdAt")] public DateTime CreatedAt { get; init; }
+    // a person's "pending", "accepted" or "not-accepted", a decline and a block read the same
+    [JsonPropertyName("status")] public string? Status { get; init; }
+    // how many of a group's members took it
+    [JsonPropertyName("accepted")] public int? Accepted { get; init; }
+}
+
+// a share waiting on this account's yes, straight to it or through one of its groups (ViaGroupId)
+public record InventoryShareRequest
+{
+    [JsonPropertyName("id")] public string Id { get; init; } = "";
+    // "folder" or "item"
+    [JsonPropertyName("targetKind")] public string TargetKind { get; init; } = "";
+    [JsonPropertyName("targetId")] public string TargetId { get; init; } = "";
+    [JsonPropertyName("name")] public string Name { get; init; } = "";
+    [JsonPropertyName("itemKind")] public string? ItemKind { get; init; }
+    [JsonPropertyName("worldMode")] public string? WorldMode { get; init; }
+    [JsonPropertyName("thumbnailHash")] public string? ThumbnailHash { get; init; }
+    // whose it is, a person or a group
+    [JsonPropertyName("ownerId")] public string OwnerId { get; init; } = "";
+    [JsonPropertyName("ownerName")] public string OwnerName { get; init; } = "";
+    [JsonPropertyName("senderId")] public string SenderId { get; init; } = "";
+    [JsonPropertyName("senderName")] public string SenderName { get; init; } = "";
+    [JsonPropertyName("viaGroupId")] public string? ViaGroupId { get; init; }
+    [JsonPropertyName("viaGroupName")] public string? ViaGroupName { get; init; }
+    // "read" or "write"
+    [JsonPropertyName("access")] public string Access { get; init; } = "";
+    [JsonPropertyName("createdAt")] public DateTime CreatedAt { get; init; }
+}
+
+public record InventoryShareBlock
+{
+    [JsonPropertyName("userId")] public string UserId { get; init; } = "";
+    [JsonPropertyName("username")] public string Username { get; init; } = "";
     [JsonPropertyName("createdAt")] public DateTime CreatedAt { get; init; }
 }
 
@@ -575,7 +621,7 @@ public record UserQuotaResponse
     [JsonPropertyName("gifts")] public List<StorageGiftInfo>? Gifts { get; init; }
 }
 
-// Reason is event, bug-bounty, translation or other; end time is optional. - xlinka
+// Reason is event, bug-bounty, translation or other, end time is optional
 public record StorageGiftInfo
 {
     [JsonPropertyName("bytes")] public long Bytes { get; init; }

@@ -17,6 +17,8 @@ public class LNLListener : IListener, INetEventListener, INatPunchListener
     private readonly ushort _port;
     private readonly IPAddress _bindIP;
     private readonly Dictionary<NetPeer, LNLPeer> _peers = new();
+    // every peer on this socket shares the one upload
+    private readonly LNLUplink _uplink = new();
     private readonly string _sessionId;
     private static readonly TimeSpan CryptoHandshakeTimeout = TimeSpan.FromSeconds(10);
     private LNLNodeLink? _nodeLink;
@@ -88,7 +90,7 @@ public class LNLListener : IListener, INetEventListener, INatPunchListener
             }
             else
             {
-                LumoraLogger.Error($"[lnl] Failed to start LNL Listener on {bindIP}:{port}");
+                LumoraLogger.Error($"[lnl] could not listen on {bindIP}:{port}");
             }
         }
         catch (Exception ex)
@@ -189,7 +191,7 @@ public class LNLListener : IListener, INetEventListener, INatPunchListener
     {
         LumoraLogger.Debug($"[lnl] Peer connected: {peer.Address}:{peer.Port}");
 
-        var lnlPeer = new LNLPeer(_server, peer, _nodeLink?.IsNodeAddress(peer.Address) == true);
+        var lnlPeer = new LNLPeer(_server, peer, _nodeLink?.IsNodeAddress(peer.Address) == true, _uplink);
         lnlPeer.CryptoEstablished += OnPeerCryptoEstablished;
         lock (_peers)
             _peers[peer] = lnlPeer;

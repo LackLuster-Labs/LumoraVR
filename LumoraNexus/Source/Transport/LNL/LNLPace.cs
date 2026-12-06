@@ -247,7 +247,10 @@ internal sealed class LNLPace
         {
             _drainRounds--;
         }
-        else if (queueing || overflowed)
+        // only a round that had more to send than the rate let out can blame the rate. an idle link that sees one
+        // late ack from a busy far end or one lost packet kept cutting a rate nothing was using, so a guest's link sat
+        // at the floor and the first file or shared screen it sent crawled out at 64 KB/s -xlinka
+        else if ((queueing || overflowed) && busy)
         {
             // back off, drop the samples that built the queue, let it drain before judging again
             // LNL's resends from one overflow trickle in over a couple of rounds

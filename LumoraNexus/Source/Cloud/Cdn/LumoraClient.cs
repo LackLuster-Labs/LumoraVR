@@ -66,6 +66,7 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
     // Authenticated fires before the key even exists, annoyingly, so anything proving the account to a host waits for this
     public event Action? AccountIdentityChanged;
 
+
     public LumoraClient(string deviceId, string appName = "LumoraVR", string version = "0.1.0")
     {
         _deviceId = deviceId;
@@ -645,13 +646,60 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
         return SendAsync<InventoryShareListing>(_api, HttpMethod.Delete, url, null, auth: true, CancellationToken.None);
     }
 
-    // removes a direct share from this account's inventory. group shares stay
+    // shares waiting on this account's yes, newest first - xlinka
+    public async Task<ApiResponse<List<InventoryShareRequest>>> GetIncomingShares()
+    {
+        var id = await ResolveUserIdAsync();
+        if (id.Failed || id.Data == null)
+            return ApiResponse<List<InventoryShareRequest>>.Fail(id.Status, id.Message);
+        return await SendAsync<List<InventoryShareRequest>>(_api, HttpMethod.Get, $"{InventoryOf(id.Data)}/incoming", null, auth: true, CancellationToken.None);
+    }
+
+    // lands in this account's shared with me folder, made with folderName the first time. answers the new entry's row
+    public async Task<ApiResponse<JsonElement>> AcceptInventoryShare(string shareId, string folderName)
+    {
+        var id = await ResolveUserIdAsync();
+        if (id.Failed || id.Data == null)
+            return ApiResponse<JsonElement>.Fail(id.Status, id.Message);
+        return await SendAsync<JsonElement>(_api, HttpMethod.Post, $"{InventoryOf(id.Data)}/incoming/{Uri.EscapeDataString(shareId)}/accept",
+            CreateJsonContent(new { SharedFolderName = folderName }), auth: true, CancellationToken.None);
+    }
+
+    // a no to a waiting share, every route it reached this account by
     public async Task<ApiResponse> DeclineInventoryShare(string shareId)
     {
         var id = await ResolveUserIdAsync();
         if (id.Failed || id.Data == null)
             return ApiResponse.Fail(id.Status, id.Message);
-        return await DeleteAsync($"{InventoryOf(id.Data)}/incoming/{Uri.EscapeDataString(shareId)}");
+        return await SendAsync<JsonElement>(_api, HttpMethod.Post, $"{InventoryOf(id.Data)}/incoming/{Uri.EscapeDataString(shareId)}/decline",
+            CreateJsonContent(new { }), auth: true, CancellationToken.None);
+    }
+
+    public async Task<ApiResponse<List<InventoryShareBlock>>> GetShareBlocks()
+    {
+        var id = await ResolveUserIdAsync();
+        if (id.Failed || id.Data == null)
+            return ApiResponse<List<InventoryShareBlock>>.Fail(id.Status, id.Message);
+        return await SendAsync<List<InventoryShareBlock>>(_api, HttpMethod.Get, $"{InventoryOf(id.Data)}/share-blocks", null, auth: true, CancellationToken.None);
+    }
+
+    // nothing they share reaches this account any more, apart from the social block. answers the list
+    public async Task<ApiResponse<List<InventoryShareBlock>>> BlockSharer(string userId)
+    {
+        var id = await ResolveUserIdAsync();
+        if (id.Failed || id.Data == null)
+            return ApiResponse<List<InventoryShareBlock>>.Fail(id.Status, id.Message);
+        return await SendAsync<List<InventoryShareBlock>>(_api, HttpMethod.Put, $"{InventoryOf(id.Data)}/share-blocks/{Uri.EscapeDataString(userId)}",
+            CreateJsonContent(new { }), auth: true, CancellationToken.None);
+    }
+
+    public async Task<ApiResponse<List<InventoryShareBlock>>> UnblockSharer(string userId)
+    {
+        var id = await ResolveUserIdAsync();
+        if (id.Failed || id.Data == null)
+            return ApiResponse<List<InventoryShareBlock>>.Fail(id.Status, id.Message);
+        return await SendAsync<List<InventoryShareBlock>>(_api, HttpMethod.Delete, $"{InventoryOf(id.Data)}/share-blocks/{Uri.EscapeDataString(userId)}",
+            null, auth: true, CancellationToken.None);
     }
 
     public async Task<ApiResponse> AddInventoryLink(string targetOwnerId, string kind, string targetId, string? folderId, string? name = null)
@@ -787,11 +835,11 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
         => GetAsync<GroupInfo>($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}");
 
     // visibility = Public | Private | Hidden. needs a free group allocation
-    public async Task<ApiResponse<GroupInfo>> CreateGroup(string name, string description = "", string visibility = "Public")
+    public async Task<ApiResponse<GroupInfo>> CreateGroup(string name, string description = "", string visibility = "Public", bool mature = false)
     {
         if (!IsAuthenticated)
             return ApiResponse<GroupInfo>.Fail(HttpStatusCode.Unauthorized, "Not authenticated");
-        var payload = new { Name = name, Description = description, Visibility = visibility };
+        var payload = new { Name = name, Description = description, Visibility = visibility, Mature = mature };
         return await PostAsync<GroupInfo>($"{ServiceConfig.Current.ApiBase}/api/groups", payload);
     }
 

@@ -10,11 +10,12 @@ using LiteNetLib;
 
 namespace Lumora.Nexus.Transport.LNL;
 
-// Pace bulk traffic to reduce bottleneck bursts ahead of poses and voice. Backlog beyond the per-channel window waits in LNL; serialize handoffs to preserve channel order. - xlinka
-// Ack callbacks run under LNL receive locks, so drain through the thread pool, never inline. - xlinka
+// bulk traffic gets paced so bursts at the bottleneck dont land ahead of poses and voice. backlog past the
+// per channel window waits in LNL and handoffs go one at a time to keep channel order
+// ack callbacks run under LNL receive locks so draining goes through the thread pool, never inline - xlinka
 internal sealed class LNLOutbox
 {
-    private enum Kind : byte { Unreliable, Foreground, Background, Bulk }
+    private enum Kind : byte { Unreliable, Foreground, Background, Bulk, Media }
 
     private sealed class Ticket
     {
@@ -39,6 +40,11 @@ internal sealed class LNLOutbox
 
     private const double UnreliableQueueSeconds = 0.05;
     private const int MinUnreliableQueue = 16 * 1024;
+    // media goes after every kind of sync, bulk too, and never pushes the rate into debt, so sync never waits behind
+    // it. a link that cannot carry it drops the oldest past this much of its rate, the viewer sees loss and asks for
+    // less - xlinka
+    private const double MediaQueueSeconds = 0.1;
+    private const int MinMediaQueue = 32 * 1024;
     // how far live data may push the rate into debt before waiting, and how much an idle link banks for bulk
     private const double LiveDebtSeconds = 0.25;
     private const int MinLiveDebt = 256 * 1024;
@@ -71,6 +77,8 @@ internal sealed class LNLOutbox
     private readonly NetPeer _peer;
     private readonly NetManager _manager;
     private readonly LinkEmulator? _emulator;
+    private readonly LNLUplink? _uplink;
+    private readonly LNLUplink.Member? _member;
     private readonly LNLPace _pace = new();
     private readonly LNLSendTally.Counts _tally;
     private readonly LNLLanes _lanes = new();
@@ -80,6 +88,7 @@ internal sealed class LNLOutbox
     private readonly Queue<Held> _foreground = new();
     private readonly Queue<Held> _background = new();
     private readonly Queue<Held> _bulk = new();
+    private readonly Queue<Held> _media = new();
     private readonly List<(Held Held, Ticket? Ticket)> _handoffs = new();
     private readonly Stack<Ticket> _spareTickets = new();
     private readonly long[] _undelivered = new long[LNLLanes.Channels * 2];
@@ -88,6 +97,13 @@ internal sealed class LNLOutbox
     private long _unreliableQueued;
     private long _liveQueued;
     private long _bulkQueued;
+    private long _mediaQueued;
+    private long _droppedMedia;
+    // the live round trip says a queue is building on this link, media waits till it clears. a link with no reliable
+    // traffic to measure it by lets media go again after MediaQueueingMs
+    private bool _liveQueueing;
+    private double _liveQueueingAt;
+    private const double MediaQueueingMs = 500;
     // unspent rate budget. live sends can push it below zero, bulk waits for it to recover
     private double _tokens;
     private long _tokensAt;
@@ -115,11 +131,13 @@ internal sealed class LNLOutbox
     private double _liveTripLastEpochMin = double.MaxValue;
     private double _liveTripEpochAt;
 
-    public LNLOutbox(NetPeer peer, NetManager manager, LinkEmulator? emulator = null)
+    public LNLOutbox(NetPeer peer, NetManager manager, LinkEmulator? emulator = null, LNLUplink? uplink = null)
     {
         _peer = peer;
         _manager = manager;
         _emulator = emulator;
+        _uplink = uplink;
+        _member = uplink?.Join(peer);
         _tally = LNLSendTally.For(peer);
         _pumpCallback = _ => { Volatile.Write(ref _pumpQueued, 0); Pump(); };
         _tokensAt = Stopwatch.GetTimestamp();
@@ -131,13 +149,32 @@ internal sealed class LNLOutbox
 
     public long DroppedUnreliable => Interlocked.Read(ref _droppedUnreliable);
 
+    public long DroppedMedia => Interlocked.Read(ref _droppedMedia);
+
+    // file bytes held here waiting for the upload, not yet handed to LNL
+    public long BulkBacklogBytes => Interlocked.Read(ref _bulkQueued);
+
+    // file data this peer still has coming, the socket serves the least first
+    public void RankBulk(long bytesLeft)
+    {
+        if (_member != null)
+            _uplink!.SetRank(_member, bytesLeft);
+    }
+
+    // the link is gone, its share of the socket goes with it
+    public void Close()
+    {
+        if (_member != null)
+            _uplink!.Leave(_member);
+    }
+
     public long ReliablePackets => _tally.Sent;
 
     public long Resent => _tally.Resent;
 
     // everything queued here, all kinds, in packets
     public int HeldPackets
-        => (int)Math.Min(int.MaxValue, (Interlocked.Read(ref _liveQueued) + Interlocked.Read(ref _bulkQueued) + LNLLanes.PacketBytes - 1) / LNLLanes.PacketBytes);
+        => (int)Math.Min(int.MaxValue, (Interlocked.Read(ref _liveQueued) + Interlocked.Read(ref _bulkQueued) + Interlocked.Read(ref _mediaQueued) + LNLLanes.PacketBytes - 1) / LNLLanes.PacketBytes);
 
     // what the next live message waits behind, live data held here plus what LNL holds unsent on the live channels
     // bulk left out, its paced under live data and never blocks it
@@ -159,6 +196,18 @@ internal sealed class LNLOutbox
 
     public void SendBulk(byte[] data, int length)
         => Pump(new Held { Data = data, Length = length, Kind = Kind.Bulk });
+
+    // unsequenced, a late piece is the receivers to sort out and must not drop a newer pose on channel 0 or be dropped
+    // by one. a piece too big for one packet goes as plain unreliable data
+    public void SendMedia(byte[] data, int length)
+    {
+        if (_peer.GetMaxSinglePacketSize(DeliveryMethod.Unreliable) < length)
+        {
+            Send(data, length, reliable: false, background: false);
+            return;
+        }
+        Pump(new Held { Data = data, Length = length, Channel = 0, Method = DeliveryMethod.Unreliable, Kind = Kind.Media });
+    }
 
     // called from LNL's delivery callback for every reliable send the outbox made
     public static void Delivered(object? userData)
@@ -252,6 +301,10 @@ internal sealed class LNLOutbox
             _liveTripEpochMin = Math.Min(_liveTripEpochMin, trip);
             _liveTripMin = Math.Min(_liveTripEpochMin, _liveTripLastEpochMin);
             queueing = trip > _liveTripMin + Math.Clamp(_liveTripMin * LiveQueueShare, LiveQueueFloorMs, LiveQueueCapMs);
+            _liveQueueing = queueing;
+            _liveQueueingAt = _now;
+            if (_member != null)
+                _uplink!.ReportExcess(_member, trip - _liveTripMin, _now);
         }
         // a window that never filled says nothing about the link
         if (!limited || rate <= 0)
@@ -295,7 +348,8 @@ internal sealed class LNLOutbox
     private void Accept(Held held)
     {
         var queue = QueueFor(held.Kind);
-        if (queue.Count == 0 && TryTake(ref held))
+        bool syncWaits = held.Kind == Kind.Media && !MediaMayGo();
+        if (queue.Count == 0 && !syncWaits && TryTake(ref held))
             return;
         var copy = ArrayPool<byte>.Shared.Rent(held.Length);
         Buffer.BlockCopy(held.Data, 0, copy, 0, held.Length);
@@ -305,6 +359,19 @@ internal sealed class LNLOutbox
         if (held.Kind == Kind.Bulk)
         {
             Interlocked.Add(ref _bulkQueued, held.Length);
+            return;
+        }
+        if (held.Kind == Kind.Media)
+        {
+            Interlocked.Add(ref _mediaQueued, held.Length);
+            double mediaLimit = Math.Max(MinMediaQueue, Math.Max(_pace.SendRate, _uplink?.Rate ?? 0) * MediaQueueSeconds);
+            while (Interlocked.Read(ref _mediaQueued) > mediaLimit && _media.Count > 1)
+            {
+                var old = _media.Dequeue();
+                Interlocked.Add(ref _mediaQueued, -old.Length);
+                Interlocked.Increment(ref _droppedMedia);
+                ArrayPool<byte>.Shared.Return(old.Data);
+            }
             return;
         }
         Interlocked.Add(ref _liveQueued, held.Length);
@@ -328,16 +395,19 @@ internal sealed class LNLOutbox
         DrainQueue(_unreliable);
         DrainQueue(_foreground);
         DrainQueue(_background);
+        // a shared screen before files, a frame late is a frame lost and a file only arrives a bit later
+        if (MediaMayGo())
+            DrainQueue(_media);
         DrainQueue(_bulk);
         // live waiting in LNL for its window counts too
         bool liveWaits = LNLLanes.QueuedLive(_peer) > 0;
         if (liveWaits)
             _liveLimited = true;
-        if (_unreliable.Count > 0 || _foreground.Count > 0 || _background.Count > 0 || _bulk.Count > 0
+        if (_unreliable.Count > 0 || _foreground.Count > 0 || _background.Count > 0 || _media.Count > 0 || _bulk.Count > 0
             || _charged * 5 >= _pace.Window * 4 || liveWaits)
             _pace.MarkBusy();
-        // bulk held back for the rate or LNL's queue may have no ack coming to push it, so park it on the waker
-        if (_bulk.Count > 0 && Interlocked.Exchange(ref _bulkParked, 1) == 0)
+        // bulk or media held back for the rate or LNL's queue may have no ack coming to push it, so park it on the waker
+        if ((_bulk.Count > 0 || _media.Count > 0) && Interlocked.Exchange(ref _bulkParked, 1) == 0)
             Waker.Park(this);
     }
 
@@ -354,21 +424,43 @@ internal sealed class LNLOutbox
                 Interlocked.Add(ref _bulkQueued, -held.Length);
                 continue;
             }
+            if (held.Kind == Kind.Media)
+            {
+                Interlocked.Add(ref _mediaQueued, -held.Length);
+                continue;
+            }
             Interlocked.Add(ref _liveQueued, -held.Length);
             if (held.Kind == Kind.Unreliable)
                 _unreliableQueued -= held.Length;
         }
     }
 
+    // media only takes a link sync leaves idle, nothing of sync queued here or held by LNL for its window and no queue
+    // building on the link by the live round trip - xlinka
+    private bool MediaMayGo()
+        => _unreliable.Count == 0 && _foreground.Count == 0 && _background.Count == 0
+           && !(_liveQueueing && _now - _liveQueueingAt < MediaQueueingMs) && LNLLanes.QueuedLive(_peer) == 0;
+
     // spends the message's budget and queues it for LNL, or leaves it queued here
     private bool TryTake(ref Held held)
     {
-        bool live = held.Kind != Kind.Bulk;
-        if (live ? _tokens <= -Math.Max(MinLiveDebt, _pace.SendRate * LiveDebtSeconds) : _tokens <= 0)
+        bool live = held.Kind != Kind.Bulk && held.Kind != Kind.Media;
+        // a shared screen on a socket budget goes by that budget. this link's own rate only learns from acks and a
+        // screen gets none, so it sat at whatever the last backoff left and clipped every keyframe -xlinka
+        bool socketMedia = held.Kind == Kind.Media && _uplink != null;
+        if (live ? _tokens <= -Math.Max(MinLiveDebt, _pace.SendRate * LiveDebtSeconds) : !socketMedia && _tokens <= 0)
             return false;
-        if (held.Kind == Kind.Unreliable)
+        if (socketMedia && !_uplink!.TryMedia(held.Length, _now))
+            return false;
+        if (held.Kind is Kind.Unreliable or Kind.Media)
         {
-            _tokens -= held.Length;
+            if (held.Kind == Kind.Unreliable)
+                _uplink?.SpendLive(held.Length, _now);
+            // files on this link still wait for it, live data never does
+            if (socketMedia)
+                _tokens = Math.Max(_tokens - held.Length, Math.Min(_tokens, 0));
+            else
+                _tokens -= held.Length;
             _pace.OnUnreliableSent(held.Length, _now);
             _handoffs.Add((held, null));
             return true;
@@ -388,6 +480,14 @@ internal sealed class LNLOutbox
         // bulk stays inside the window, live counts toward it but is never held by it
         // a message bigger than the whole window still goes alone
         if (!live && after > before && _charged > 0 && _charged + (after - before) > _pace.Window)
+        {
+            if (lane >= 0)
+                _lanes.Release(lane, packets);
+            return false;
+        }
+        if (live)
+            _uplink?.SpendLive(held.Length, _now);
+        else if (_member != null && !_uplink!.TryBulk(_member, held.Length, _now))
         {
             if (lane >= 0)
                 _lanes.Release(lane, packets);
@@ -523,6 +623,7 @@ internal sealed class LNLOutbox
         Kind.Unreliable => _unreliable,
         Kind.Foreground => _foreground,
         Kind.Background => _background,
+        Kind.Media => _media,
         _ => _bulk,
     };
 
