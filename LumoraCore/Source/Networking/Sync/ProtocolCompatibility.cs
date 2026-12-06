@@ -41,7 +41,7 @@ public static class ProtocolCompatibility
     {
         var types = new List<Type>(ComponentTypeRegistry.GetRegisteredTypes());
         // sort by full name so both peers serialize the schema identically -xlinka
-        types.Sort((a, b) => string.CompareOrdinal(a.FullName ?? a.Name, b.FullName ?? b.Name));
+        types.Sort((a, b) => string.CompareOrdinal(GetSchemaTypeName(a), GetSchemaTypeName(b)));
 
         using var ms = new MemoryStream();
         using (var writer = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true))
@@ -51,7 +51,7 @@ public static class ProtocolCompatibility
 
             foreach (var type in types)
             {
-                writer.Write(type.FullName ?? type.Name);
+                writer.Write(GetSchemaTypeName(type));
 
                 WorkerInitInfo info;
                 try
@@ -71,7 +71,7 @@ public static class ProtocolCompatibility
                 for (int i = 0; i < count; i++)
                 {
                     writer.Write(names![i] ?? string.Empty);
-                    writer.Write(fields![i]?.FieldType.FullName ?? string.Empty);
+                    writer.Write(GetSchemaTypeName(fields![i].FieldType));
                 }
             }
         }
@@ -79,6 +79,35 @@ public static class ProtocolCompatibility
         ms.Position = 0;
         using var sha = SHA256.Create();
         return sha.ComputeHash(ms);
+    }
+
+    private static string GetSchemaTypeName(Type type)
+    {
+        if (type.IsArray)
+        {
+            string suffix = type.IsSZArray ? "[]" : type.GetArrayRank() == 1
+                ? "[*]" : "[" + new string(',', type.GetArrayRank() - 1) + "]";
+            return GetSchemaTypeName(type.GetElementType()!) + suffix;
+        }
+        if (type.IsByRef || type.IsPointer)
+            return GetSchemaTypeName(type.GetElementType()!) + (type.IsByRef ? "&" : "*");
+        if (type.IsGenericParameter)
+            return (type.DeclaringMethod == null ? "!" : "!!") + type.GenericParameterPosition;
+        if (!type.IsGenericType)
+            return type.FullName ?? type.Name;
+
+        // FullName sneaks the runtime assembly version into generic arguments - xlinka
+        var definition = type.GetGenericTypeDefinition();
+        var name = new StringBuilder(definition.FullName ?? definition.Name);
+        name.Append('[');
+        var arguments = type.GetGenericArguments();
+        for (int i = 0; i < arguments.Length; i++)
+        {
+            if (i > 0)
+                name.Append(',');
+            name.Append(GetSchemaTypeName(arguments[i]));
+        }
+        return name.Append(']').ToString();
     }
 
     // SHA-256 of build identity then host's challenge nonce. identity folds in BaseHash, release, integrity verdict

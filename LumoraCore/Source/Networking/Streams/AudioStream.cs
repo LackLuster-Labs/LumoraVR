@@ -11,7 +11,7 @@ namespace Lumora.Core.Networking.Streams;
 // one ring, every entry point locks, none reads a sync member, WorldUpdate mirrors those into plain fields
 // threads = world WorldUpdate, capture Write, sync Encode and Decode, audio Read and IsActive
 // target = 95th percentile lateness over 2 s plus one mixer block, 20 to 120 ms, at least MinimumBufferDelay -xlinka
-public abstract class AudioStream : Stream, IWorldAudioDataSource
+public abstract class AudioStream : Stream, IWorldAudioFeed
 {
     public const int DefaultBufferSize = 12000;
     public const int MinBufferSize = 2048;

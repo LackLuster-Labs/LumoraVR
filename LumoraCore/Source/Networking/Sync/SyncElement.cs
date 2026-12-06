@@ -92,7 +92,7 @@ public abstract class SyncElement : IWorldElement, IDisposable, IInitializable, 
         UiState = 23,
         // 24 belongs to ConflictingSyncElement
         HostKept = 25,
-        // 26 belongs to SyncRef, 27+ available for derived classes
+        // 26 belongs to SyncRef, 27-28 to ConflictingSyncElement, 29+ available for derived classes
     }
 
     public World World
@@ -263,7 +263,7 @@ public abstract class SyncElement : IWorldElement, IDisposable, IInitializable, 
     public virtual void ReleaseInheritedLink(ILinkRef link)
     {
         if (!ReferenceEquals(_inheritedLink, link))
-            throw new InvalidOperationException("The link being released isn't the one currently inherited");
+            throw new InvalidOperationException("Released link does not match the inherited one");
 
         _inheritedLink = null;
         UpdateLinkHierarchy(link);
@@ -433,14 +433,14 @@ public abstract class SyncElement : IWorldElement, IDisposable, IInitializable, 
     protected void BeginHook()
     {
         if (IsWithinHookCallback)
-            throw new InvalidOperationException("Already within a hook callback!");
+            throw new InvalidOperationException("Hook callback entered twice");
         IsWithinHookCallback = true;
     }
 
     protected void EndHook()
     {
         if (!IsWithinHookCallback)
-            throw new InvalidOperationException("Not within a hook callback!");
+            throw new InvalidOperationException("Hook callback left without being entered");
         IsWithinHookCallback = false;
     }
 
@@ -461,7 +461,7 @@ public abstract class SyncElement : IWorldElement, IDisposable, IInitializable, 
     public void EndInitPhase()
     {
         if (!IsInInitPhase)
-            throw new InvalidOperationException("Initialization phase already ended");
+            throw new InvalidOperationException("Setup has finished already");
 
         if (HasInitializableChildren)
         {
@@ -686,9 +686,9 @@ public abstract class SyncElement : IWorldElement, IDisposable, IInitializable, 
         if (!forFullBatch)
         {
             if (World == null || !World.IsAuthority)
-                throw new InvalidOperationException("Non-authority shouldn't do a full encode!");
+                throw new InvalidOperationException("Only the authority writes a full state");
             if (IsSyncDirty)
-                throw new InvalidOperationException("Cannot do a full encode on a dirty element!");
+                throw new InvalidOperationException("Full state asked for while changes are still pending");
         }
 
         // non-authority = network send, the Authorize escape lets a peer encode its optimistic change and host
@@ -715,7 +715,7 @@ public abstract class SyncElement : IWorldElement, IDisposable, IInitializable, 
         if (!forFullBatch)
         {
             if (World == null || World.IsAuthority)
-                throw new InvalidOperationException("Authority shouldn't do a full decode!");
+                throw new InvalidOperationException("The authority never reads a full state");
         }
 
         // try/finally so a decode throwing part-way cant leave IsLoading stuck
@@ -760,7 +760,7 @@ public abstract class SyncElement : IWorldElement, IDisposable, IInitializable, 
             }
             else
             {
-                throw new InvalidOperationException("Cannot apply delta to a dirty element!");
+                throw new InvalidOperationException("Delta arrived while local changes are still pending");
             }
         }
 

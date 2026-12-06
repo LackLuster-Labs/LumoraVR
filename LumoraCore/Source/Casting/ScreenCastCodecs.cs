@@ -53,6 +53,7 @@ public static unsafe class ScreenCastCodecs
     // hardware first, the platform encoder next, the software one last
     public static IReadOnlyList<string> EncoderOrder { get; } = OperatingSystem.IsWindows()
         ? new[] { "h264_nvenc", "h264_amf", "h264_qsv", "h264_mf", "libopenh264" }
+        : OperatingSystem.IsMacOS() ? new[] { "h264_videotoolbox" }
         : new[] { "h264_nvenc", "h264_amf", "h264_qsv", "h264_vaapi", "libopenh264" };
 
     public static bool EnsureLoaded()
@@ -130,10 +131,22 @@ public static unsafe class ScreenCastCodecs
         yield return NativeFolder;
         yield return AppContext.BaseDirectory;
         yield return Path.GetDirectoryName(typeof(ScreenCastCodecs).Assembly.Location);
+        if (!OperatingSystem.IsMacOS())
+            yield break;
+        string? executableDirectory = Path.GetDirectoryName(Environment.ProcessPath);
+        if (string.IsNullOrEmpty(executableDirectory))
+            yield break;
+        string resources = Path.GetFullPath(Path.Combine(executableDirectory, "..", "Resources"));
+        if (!Directory.Exists(resources))
+            yield break;
+        string architecture = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x86_64";
+        foreach (string directory in Directory.EnumerateDirectories(resources, $"data_*_macos_{architecture}"))
+            yield return directory;
     }
 
     private static bool HasAvcodec(string folder)
-        => File.Exists(Path.Combine(folder, OperatingSystem.IsWindows() ? $"avcodec-{AvcodecMajor}.dll" : $"libavcodec.so.{AvcodecMajor}"));
+        => File.Exists(Path.Combine(folder, OperatingSystem.IsWindows() ? $"avcodec-{AvcodecMajor}.dll"
+            : OperatingSystem.IsMacOS() ? $"libavcodec.{AvcodecMajor}.dylib" : $"libavcodec.so.{AvcodecMajor}"));
 
     // any codec thread. errors only, a lossy link makes the decoder moan per macroblock so twenty lines a ten seconds
     private static void OnLog(void* avcl, int level, string format, byte* args)

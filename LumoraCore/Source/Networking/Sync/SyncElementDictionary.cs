@@ -184,7 +184,7 @@ public class SyncElementDictionary<K, T> : ConflictingSyncElement, IEnumerable<K
         {
             if (_elements.ContainsKey(key))
             {
-                throw new ArgumentException($"The dictionary already contains key: {key}");
+                throw new ArgumentException($"Key {key} is in the dictionary already");
             }
 
             T element;
@@ -249,7 +249,7 @@ public class SyncElementDictionary<K, T> : ConflictingSyncElement, IEnumerable<K
     {
         if (IsInInitPhase)
         {
-            throw new InvalidOperationException("Cannot remove elements during initialization phase!");
+            throw new InvalidOperationException("Nothing can be removed until setup has finished");
         }
 
         if (!IsLoading)
@@ -374,7 +374,7 @@ public class SyncElementDictionary<K, T> : ConflictingSyncElement, IEnumerable<K
         }
         catch (Exception ex)
         {
-            Logger.Error($"Exception running ElementAdded. On Element:\n{this.ParentHierarchyToString()}\nException:\n{ex}");
+            Logger.Error($"ElementAdded handler threw on\n{this.ParentHierarchyToString()}\n{ex}");
         }
     }
 
@@ -386,7 +386,7 @@ public class SyncElementDictionary<K, T> : ConflictingSyncElement, IEnumerable<K
         }
         catch (Exception ex)
         {
-            Logger.Error($"Exception running ElementRemoved. On Element:\n{this.ParentHierarchyToString()}\nException:\n{ex}");
+            Logger.Error($"ElementRemoved handler threw on\n{this.ParentHierarchyToString()}\n{ex}");
         }
     }
 
@@ -398,7 +398,7 @@ public class SyncElementDictionary<K, T> : ConflictingSyncElement, IEnumerable<K
         }
         catch (Exception ex)
         {
-            Logger.Error($"Exception running Cleared. On Element:\n{this.ParentHierarchyToString()}\nException:\n{ex}");
+            Logger.Error($"Cleared handler threw on\n{this.ParentHierarchyToString()}\n{ex}");
         }
     }
 
@@ -410,7 +410,7 @@ public class SyncElementDictionary<K, T> : ConflictingSyncElement, IEnumerable<K
         }
         catch (Exception ex)
         {
-            Logger.Error($"Exception running BeforeClear. On Element:\n{this.ParentHierarchyToString()}\nException:\n{ex}");
+            Logger.Error($"BeforeClear handler threw on\n{this.ParentHierarchyToString()}\n{ex}");
         }
     }
 

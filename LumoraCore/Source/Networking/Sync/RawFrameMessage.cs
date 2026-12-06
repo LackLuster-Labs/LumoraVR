@@ -17,6 +17,9 @@ public class RawFrameMessage : SyncMessage
     public override MessageType MessageType => Networking.Sync.MessageType.RawFrame;
     public override bool Reliable => false;
 
+    // the pieces going out to viewers, a viewer's report back to the owner is small and goes as sync - xlinka
+    public override bool Media => _payloadLength > 0 && !global::Lumora.Core.Networking.Session.RawFrameRouter.IsToOwner(new ReadOnlySpan<byte>(_payloadBuffer, 0, _payloadLength));
+
     public ulong UserID { get; set; }
 
     public RefID StreamRefID { get; set; }

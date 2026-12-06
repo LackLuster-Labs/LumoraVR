@@ -26,7 +26,7 @@ using BinaryWriter = System.IO.BinaryWriter;
 namespace Lumora.Core.Networking.Session;
 
 // three dedicated threads for decode, encode and sync
-public class SessionSyncManager : IDisposable
+public partial class SessionSyncManager : IDisposable
 {
     public enum SyncLoopStage
     {
@@ -259,9 +259,10 @@ public class SessionSyncManager : IDisposable
     private static bool Heavy(SyncMessage message)
         => message is BinaryMessageBatch batch && (batch.DataRecordCount >= HeavyBatchRecords || batch.PayloadByteSize >= HeavyBatchBytes);
 
-    // slice validation, application and relay without reordering records
-    // relay each applied slice under its own number before host changes; send the origin an empty numbered delta and confirm only the last part
-    // hold startups, changes and actions until the complete batch arrives on every peer - xlinka
+    // validation, apply and relay go in slices without reordering records
+    // each applied slice relays under its own number before host changes, the origin gets an empty numbered delta
+    // and only the last part confirms
+    // startups, changes and actions hold till the whole batch is in on every peer - xlinka
     private sealed class SlicedApply
     {
         public readonly DeltaBatch Batch;
@@ -483,6 +484,10 @@ public class SessionSyncManager : IDisposable
                         else
                             assetMessage.Dispose();
                     }
+                    else if (syncMessage is StreamMessage or StreamBundle)
+                    {
+                        EnqueueStream(syncMessage);
+                    }
                     else
                     {
                         EnqueueForProcessing(syncMessage);
@@ -547,7 +552,7 @@ public class SessionSyncManager : IDisposable
                     int threshold = message.CompressionThreshold;
                     if (threshold > 0 && length >= threshold)
                         encoded = SyncFrameCodec.WrapCompressed(encoded, ref length, ref _compressBuffer);
-                    Session.Connections.Broadcast(encoded, length, message.Targets, message.Reliable, message.Background, message.Bulk);
+                    Session.Connections.Broadcast(encoded, length, message.Targets, message.Reliable, message.Background, message.Bulk, message.Media);
                     // don't keep a full-state sized buffer around for the next pose
                     if (_encodeStream.Capacity > MaxKeptEncodeBytes)
                     {
@@ -624,6 +629,7 @@ public class SessionSyncManager : IDisposable
             {
                 DEBUG_SyncLoopStage = SyncLoopStage.WaitingForSyncThreadEvent;
 
+                PruneStreamCandidates();
                 if (_messagesToProcess.IsEmpty)
                 {
                     _syncThreadEvent.WaitOne(1000 / SyncRate);
@@ -631,11 +637,13 @@ public class SessionSyncManager : IDisposable
 
                 if (_isDisposed) break;
 
-                World.HookManager?.DataModelLock(Thread.CurrentThread);
+                if (!TakeDataModelLock())
+                    break;
                 lockHeld = true;
 
                 DEBUG_SyncLoopStage = SyncLoopStage.RunningMessageProcessing;
                 ForgetClosedLinks();
+                SweepStreamOwners();
 
                 // deferred messages stay at the front until StateVersion advances
                 // bound draining and release the model lock between chunks so world updates can run - xlinka
@@ -681,7 +689,7 @@ public class SessionSyncManager : IDisposable
                     {
                         // only this thread dequeues the front. a changed front means something is racing the queue
                         // and peek/process is fucked, fail loud -xlinka
-                        throw new InvalidOperationException("Sync message queue front was modified outside the sync loop");
+                        throw new InvalidOperationException("Something outside the sync loop changed the head of the message queue");
                     }
 
                     // minimum bite, no clock read per small delta and progress even if one message is over budget
@@ -730,7 +738,7 @@ public class SessionSyncManager : IDisposable
                 // a world that isnt running never signals, its Update returns at the first line
                 // waiting anyway burns the full second every cycle of a join, challenge, grant, then again behind the
                 // world state, absolute pain -xlinka
-                if (World.State == World.WorldState.Running && !_refreshFinished.WaitOne(1000))
+                if (World.State == World.WorldState.Running && !WaitForRefresh())
                 {
                     if (_newUsersToInitialize.Count > 0)
                     {
@@ -745,7 +753,8 @@ public class SessionSyncManager : IDisposable
 
                 DEBUG_SyncLoopStage = SyncLoopStage.ContinuingAfterRefreshFinished;
 
-                World.HookManager?.DataModelLock(Thread.CurrentThread);
+                if (!TakeDataModelLock())
+                    break;
                 lockHeld = true;
 
                 DEBUG_SyncLoopStage = SyncLoopStage.GeneratingDeltaBatch;
@@ -966,6 +975,7 @@ public class SessionSyncManager : IDisposable
 
     private bool ProcessMessage(SyncMessage msg, ulong lastDeltaSyncTime, List<ControlMessage> controlMessagesToProcess)
     {
+        MarkStreamConsumed(msg);
         try
         {
             // a batch begun in an earlier cycle carries on where it stopped, already sequenced and judged back then
@@ -1882,6 +1892,9 @@ public class SessionSyncManager : IDisposable
 
     private bool IsAwaitingElementResync(RefID id) => _elementsAwaitingResync.ContainsKey(id);
 
+    // sync thread, an element that cant rebuild from deltas asks the host for itself in full
+    internal void ResyncElement(RefID id, string reason) => NoteElementNeedsResync(id, reason);
+
     private void NoteElementNeedsResync(RefID id, string reason)
     {
         TotalListMismatches++;
@@ -2425,6 +2438,11 @@ public class SessionSyncManager : IDisposable
     // just applies it
     private void ProcessStreamBlock(StreamMessage streamMessage)
     {
+        if (streamMessage.RelayRejected)
+        {
+            streamMessage.Dispose();
+            return;
+        }
         bool skipHere = false;
         if (World.IsAuthority)
         {
@@ -2435,22 +2453,31 @@ public class SessionSyncManager : IDisposable
                 streamMessage.Dispose();
                 return;
             }
-            if (!StreamBudgetAllows(owner, streamMessage))
-            {
-                streamMessage.Dispose();
-                return;
-            }
-            // every stream id in it, short on the wire, has to belong to the sender
-            if (!World.SyncController.EntriesOwnedBy(streamMessage, owner))
+            streamMessage.LinkSenderUser(owner);
+            if (streamMessage.RelayedAhead && !World.SyncController.EntriesOwnedBy(streamMessage, owner))
             {
                 NoteForeignStream(owner);
                 streamMessage.Dispose();
                 return;
             }
-
-            AddStreamTargets(streamMessage, excludeSender: true);
-            Interest.ThinTargets(streamMessage, owner, Session.Connections, LinkBehindTest);
-            QueueRelay(streamMessage);
+            if (!streamMessage.RelayedAhead)
+            {
+                if (!StreamBudgetAllows(owner, streamMessage))
+                {
+                    streamMessage.Dispose();
+                    return;
+                }
+                if (!World.SyncController.EntriesOwnedBy(streamMessage, owner))
+                {
+                    NoteForeignStream(owner);
+                    streamMessage.Dispose();
+                    return;
+                }
+                RememberOwners(streamMessage, owner);
+                AddStreamTargets(streamMessage, excludeSender: true);
+                Interest.ThinTargets(streamMessage, owner, Session.Connections, LinkBehindTest);
+                QueueRelay(streamMessage);
+            }
             // host gets interest-thinned too, a far body applies here as often as it would be sent -xlinka
             skipHere = !Interest.DueHere(streamMessage, owner);
         }
@@ -3833,6 +3860,8 @@ public class SessionSyncManager : IDisposable
         {
             _pendingStreamMessages.Dequeue().Dispose();
         }
+
+        DisposeStreamQueue();
 
         LumoraLogger.Debug("[Sync] SessionSyncManager disposed");
     }

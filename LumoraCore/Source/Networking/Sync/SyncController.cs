@@ -67,7 +67,7 @@ public class SyncController
 	{
 		if (Owner.State != World.WorldState.Running && !Owner.IsAuthority)
 		{
-			throw new Exception("Cannot Process Dirty Elements when not Running");
+			throw new Exception("Pending changes are only handled while the sync runs");
 		}
 		lock (_dirtyLock)
 		{
@@ -196,29 +196,10 @@ public class SyncController
 		}
 	}
 
-	// RefID order like a full batch goes out, owners ahead of what each owns. raw id sort so no per-pair comparison -xlinka
+	// RefID order like a full batch goes out, owners ahead of what each owns. read off the paged map in that order, the
+	// sync thread sorting every replicated id held the world lock for the joiner's first slice - xlinka
 	internal (ulong[] Keys, SyncElement[] Elements) SnapshotReplicated()
-	{
-		int count = 0;
-		foreach (var element in syncElements.Values)
-		{
-			if (!element.IsLocalElement)
-				count++;
-		}
-		var keys = new ulong[count];
-		var elements = new SyncElement[count];
-		int at = 0;
-		foreach (var element in syncElements.Values)
-		{
-			if (element.IsLocalElement)
-				continue;
-			keys[at] = element.ReferenceID;
-			elements[at] = element;
-			at++;
-		}
-		Array.Sort(keys, elements);
-		return (keys, elements);
-	}
+		=> syncElements.InIdOrder(static element => !element.IsLocalElement);
 
 	public void EncodeFull(RefID id, BinaryMessageBatch syncMessage)
 	{

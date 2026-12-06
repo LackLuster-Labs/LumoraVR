@@ -1414,7 +1414,7 @@ public partial class SessionConnectionManager : IDisposable
         => Broadcast(data, data.Length, targets, reliable, background, bulk);
 
     // sends the first length bytes. every link copies before it returns, so the caller can reuse the buffer for its next frame
-    public void Broadcast(byte[] data, int length, List<IConnection> targets, bool reliable, bool background = false, bool bulk = false)
+    public void Broadcast(byte[] data, int length, List<IConnection> targets, bool reliable, bool background = false, bool bulk = false, bool media = false)
     {
         // one link refusing a send mustnt cost every target after it the message -xlinka
         foreach (var target in targets)
@@ -1423,6 +1423,8 @@ public partial class SessionConnectionManager : IDisposable
             {
                 if (bulk)
                     target.SendBulk(data, length);
+                else if (media)
+                    target.SendMedia(data, length);
                 else
                     target.Send(data, length, reliable, background);
             }

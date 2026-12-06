@@ -14,14 +14,18 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 namespace Lumora.Core.Casting;
 
 // copy packets off the network thread and assemble, recover parity and decode on a dedicated worker
-// drop an unrecoverable frame when a newer frame arrives; hold the picture and request keyframes until one decodes - xlinka
+// drop an unrecoverable frame when a newer frame arrives. on a sweeping stream the next frames decode on and the sweep
+// mends the picture, otherwise hold the picture and request keyframes until one decodes - xlinka
 public sealed class ScreenCastReceiver : IRawFrameSink, IDisposable
 {
     public delegate bool ReportSink(ReadOnlySpan<byte> payload);
 
     private const int Slots = 4;
     private const double ReportSeconds = 0.25;
+    // a keyframe crossing a thin link behind other viewers takes longer than this to land, so each ask waits twice as
+    // long as the last till one decodes
     private const double AskGapSeconds = 0.3;
+    private const double MostAskGapSeconds = 2.0;
     // a frame nothing has arrived for in this long is done arriving. counted from its newest piece, a keyframe
     // crossing a thin upload behind several viewers takes far longer than a frame interval to land and is fine
     private const double QuietSeconds = 0.12;
@@ -126,6 +130,9 @@ public sealed class ScreenCastReceiver : IRawFrameSink, IDisposable
     private int _lost;
     private int _queuedPieces;
 
+    // a keyframe has decoded since the start, the decoder has its parameters and a picture to build on
+    private bool _keyed;
+
     public ScreenCastReceiver(ReportSink report)
     {
         _report = report;
@@ -159,6 +166,8 @@ public sealed class ScreenCastReceiver : IRawFrameSink, IDisposable
     public int FramesShown { get; private set; }
     public int FramesDropped { get; private set; }
     public int FramesRepaired { get; private set; }
+    // gaps the sweep mended without a keyframe
+    public int GapsHealed { get; private set; }
     public int KeyframesAsked { get; private set; }
     public long PiecesLost => Interlocked.Read(ref _totalLost);
     public long PiecesReceived => Interlocked.Read(ref _totalReceived);
@@ -254,6 +263,7 @@ public sealed class ScreenCastReceiver : IRawFrameSink, IDisposable
         uint done = 0;
         double lastReport = Now;
         double lastAsk = double.NegativeInfinity;
+        double askGap = AskGapSeconds;
         int shownSinceReport = 0, droppedSinceReport = 0;
         bool wasLoading = false;
         try
@@ -296,11 +306,15 @@ public sealed class ScreenCastReceiver : IRawFrameSink, IDisposable
                 bool loading = Loading;
                 bool loaded = wasLoading && !loading;
                 wasLoading = loading;
-                bool ask = !Synced && !loading && (loaded || (now - lastAsk >= AskGapSeconds && Interlocked.Read(ref _totalReceived) > 0));
+                if (Synced)
+                    askGap = AskGapSeconds;
+                bool ask = !Synced && !loading && (loaded || (now - lastAsk >= askGap && Interlocked.Read(ref _totalReceived) > 0));
                 if (ask || now - lastReport >= ReportSeconds)
                 {
                     if (ask)
                     {
+                        if (!loaded && now - lastAsk < askGap * 2)
+                            askGap = System.Math.Min(MostAskGapSeconds, askGap * 2);
                         lastAsk = now;
                         KeyframesAsked++;
                     }
@@ -322,7 +336,7 @@ public sealed class ScreenCastReceiver : IRawFrameSink, IDisposable
             decoder?.Dispose();
             DrainAll();
             if (PiecesReceived > 0)
-                LumoraLogger.Log($"ScreenCast: watched {FramesShown} frames, {FramesDropped} dropped, {FramesRepaired} repaired ({PiecesRecovered} pieces rebuilt), {KeyframesAsked} keyframe asks, {PiecesLost} of {PiecesReceived + PiecesLost} pieces lost");
+                LumoraLogger.Log($"ScreenCast: watched {FramesShown} frames, {FramesDropped} dropped, {FramesRepaired} repaired ({PiecesRecovered} pieces rebuilt), {GapsHealed} gaps mended by the sweep, {KeyframesAsked} keyframe asks, {PiecesLost} of {PiecesReceived + PiecesLost} pieces lost");
         }
     }
 
@@ -538,7 +552,12 @@ public sealed class ScreenCastReceiver : IRawFrameSink, IDisposable
                 Drop(open, ref haveDone, ref done, ref dropped);
         }
         bool gap = haveDone && number != done + 1;
-        if (gap && !key)
+        // a sweeping stream decodes straight on over a gap once a keyframe has started it, the decoder fills the
+        // missing frame with the last one and the sweep paints over whatever that got wrong within a second
+        bool heals = (slot.Flags & ScreenCastWire.FlagRefresh) != 0 && _keyed;
+        if (gap && !key && Synced && heals)
+            GapsHealed++;
+        else if (gap && !key)
             Synced = false;
         haveDone = true;
         done = number;
@@ -559,7 +578,10 @@ public sealed class ScreenCastReceiver : IRawFrameSink, IDisposable
             return;
         }
         if (key)
+        {
             Synced = true;
+            _keyed = true;
+        }
         if (result > 0)
         {
             FramesShown++;
@@ -603,7 +625,9 @@ public sealed class ScreenCastReceiver : IRawFrameSink, IDisposable
         if (!slot.Used)
             return;
         slot.Used = false;
-        Synced = false;
+        // the next frame to complete sees the gap and decides, the sweep may mend it
+        if ((slot.Flags & ScreenCastWire.FlagRefresh) == 0 || !_keyed)
+            Synced = false;
         FramesDropped++;
         dropped++;
         if (!haveDone || After(slot.Number, done))

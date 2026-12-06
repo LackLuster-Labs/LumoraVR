@@ -4,7 +4,8 @@
 namespace Lumora.Core.Casting;
 
 // reduce bitrate for queue growth and loss beyond parity coverage then recover slowly
-// use the worst viewer and remember the last congested rate to avoid refilling the same queue - xlinka
+// remember the last rate that queued to avoid refilling the same queue. a cut for loss alone says nothing about
+// where the link fills, so only a queue sets that ceiling, and a ceiling not met again for a minute is forgotten - xlinka
 public sealed class ScreenCastRate
 {
     public const double EvaluateSeconds = 0.5;
@@ -23,15 +24,20 @@ public sealed class ScreenCastRate
     private const double FarUnderCeiling = 0.5;
     // cuts this close together answer one queue, the rate before the first of them is the one that queued
     private const double EpisodeSeconds = 4.0;
-    // near the ceiling a step only every couple of seconds, and for a while after a cut it stays a little under it.
+    // near the ceiling a step only every couple of seconds, and for a while after a queue it stays a little under it.
     // probing back up every few seconds overflowed a full upload several times a minute
     private const double NearStepSeconds = 2.0;
-    private const double UnderCeilingSeconds = 20.0;
+    private const double NearStep = 0.03;
+    private const double UnderCeilingSeconds = 10.0;
     private const double UnderCeiling = 0.95;
+    // well past the ceiling with no queue, or a minute without one, the link has room again and the quick climb is back
+    private const double PastCeiling = 1.1;
+    private const double ForgetCeilingSeconds = 60.0;
 
     private readonly int _min;
     private readonly int _max;
     private double _lastCut = double.NegativeInfinity;
+    private double _lastQueueCut = double.NegativeInfinity;
     private double _lastNearStep = double.NegativeInfinity;
     private double _ceiling;
 
@@ -47,22 +53,25 @@ public sealed class ScreenCastRate
 
     public int Cuts { get; private set; }
 
-    // loss 0..1 of the newest half second, queue in ms, frames a viewer could not rebuild since the last call
-    public int Evaluate(double now, double loss, double queueMs, int lostFrames)
+    // loss 0..1 of the newest half second and queue in ms, both of the viewer the rate follows. a frame the parity
+    // could not rebuild is the parity's business and the sweep's, not a reason to stay down
+    public int Evaluate(double now, double loss, double queueMs)
     {
         double rate = Current;
         bool settled = now - _lastCut >= SettleSeconds;
+        if (now - _lastQueueCut >= ForgetCeilingSeconds)
+            _ceiling = _max;
         if (settled && (loss > SevereLoss || queueMs > DeepQueueMs))
         {
-            Cut(now, rate);
+            Cut(now, rate, queueMs > QueueMs);
             rate *= 0.7;
         }
         else if (settled && (loss > HeavyLoss || queueMs > QueueMs))
         {
-            Cut(now, rate);
+            Cut(now, rate, queueMs > QueueMs);
             rate *= 0.85;
         }
-        else if (loss < HeavyLoss / 2 && queueMs < QuietQueueMs && lostFrames == 0 && now - _lastCut >= HoldAfterCutSeconds)
+        else if (loss < HeavyLoss / 2 && queueMs < QuietQueueMs && now - _lastCut >= HoldAfterCutSeconds)
         {
             if (rate < _ceiling * NearCeiling)
             {
@@ -71,21 +80,24 @@ public sealed class ScreenCastRate
             else if (now - _lastNearStep >= NearStepSeconds)
             {
                 _lastNearStep = now;
-                double cap = now - _lastCut < UnderCeilingSeconds ? _ceiling * UnderCeiling : double.MaxValue;
-                rate = System.Math.Max(rate, System.Math.Min(rate + System.Math.Max(50_000, rate * 0.015), cap));
+                double cap = now - _lastQueueCut < UnderCeilingSeconds ? _ceiling * UnderCeiling : double.MaxValue;
+                rate = System.Math.Max(rate, System.Math.Min(rate + System.Math.Max(50_000, rate * NearStep), cap));
             }
-            // past the old ceiling without a queue, the link got better
-            if (rate > _ceiling)
-                _ceiling = rate;
+            if (rate > _ceiling * PastCeiling)
+                _ceiling = _max;
         }
         Current = (int)System.Math.Clamp(rate, _min, _max);
         return Current;
     }
 
-    private void Cut(double now, double rate)
+    private void Cut(double now, double rate, bool queue)
     {
-        if (now - _lastCut > EpisodeSeconds)
-            _ceiling = rate;
+        if (queue)
+        {
+            if (now - _lastQueueCut > EpisodeSeconds)
+                _ceiling = rate;
+            _lastQueueCut = now;
+        }
         _lastCut = now;
         Cuts++;
     }

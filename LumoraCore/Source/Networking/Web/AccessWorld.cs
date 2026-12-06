@@ -5,7 +5,8 @@ using System;
 
 namespace Lumora.Core.Networking.Web;
 
-// persist consent only for the host's verified published record or saved item; guests use session tokens
+// persist consent only for a world id nobody in the session can make up. the host's own published record or saved
+// item, or for a guest the id the session directory listed for the session it joined. everything else is session only
 // Name is display text, never identity - xlinka
 public readonly record struct AccessWorld(string Id, string Name)
 {
@@ -17,7 +18,8 @@ public readonly record struct AccessWorld(string Id, string Name)
 
     public static AccessWorld Of(World world)
     {
-        if (world.IsAuthority && world.ListingWorldId is { } id && IsValidId(id) && !id.StartsWith(SessionPrefix, StringComparison.Ordinal))
+        var id = world.IsAuthority ? world.ListingWorldId : world.JoinedWorldId;
+        if (id != null && IsValidId(id) && !id.StartsWith(SessionPrefix, StringComparison.Ordinal))
             return new AccessWorld(id, world.Name);
         return new AccessWorld(world.SessionAccessId, world.Name);
     }

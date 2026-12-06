@@ -27,6 +27,9 @@ public abstract class SyncMessage : IDisposable
     public virtual bool Reliable => true;
     public virtual bool Background => false;
 
+    // live media like a shared screen. a link sends it only with what sync leaves and drops it first - xlinka
+    public virtual bool Media => false;
+
     // reliable, may arrive out of order with other bulk messages. only for a receiver that declared support
     public bool Bulk { get; set; }
 

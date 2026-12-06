@@ -475,7 +475,7 @@ public abstract class SyncElementList<T> : ConflictingSyncElement, ISyncList whe
     {
         if (IsInInitPhase)
         {
-            throw new InvalidOperationException("Cannot remove elements during initialization phase!");
+            throw new InvalidOperationException("Nothing can be removed until setup has finished");
         }
 
         if (ConfigLockRefuses("collection remove"))
@@ -664,7 +664,7 @@ public abstract class SyncElementList<T> : ConflictingSyncElement, ISyncList whe
         }
         catch (Exception ex)
         {
-            Logger.Error($"Exception running ElementsAdded. On Element:\n{this.ParentHierarchyToString()}\nException:\n{ex}");
+            Logger.Error($"ElementsAdded handler threw on\n{this.ParentHierarchyToString()}\n{ex}");
         }
     }
 
@@ -677,7 +677,7 @@ public abstract class SyncElementList<T> : ConflictingSyncElement, ISyncList whe
         }
         catch (Exception ex)
         {
-            Logger.Error($"Exception running SendElementsRemoved. On Element:\n{this.ParentHierarchyToString()}\nException:\n{ex}");
+            Logger.Error($"ElementsRemoved handler threw on\n{this.ParentHierarchyToString()}\n{ex}");
         }
     }
 
@@ -689,7 +689,7 @@ public abstract class SyncElementList<T> : ConflictingSyncElement, ISyncList whe
         }
         catch (Exception ex)
         {
-            Logger.Error($"Exception running SendElementsRemoving. On Element:\n{this.ParentHierarchyToString()}\nException:\n{ex}");
+            Logger.Error($"ElementsRemoving handler threw on\n{this.ParentHierarchyToString()}\n{ex}");
         }
     }
 

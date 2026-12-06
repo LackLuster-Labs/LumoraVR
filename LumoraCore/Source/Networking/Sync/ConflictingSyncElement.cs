@@ -19,6 +19,8 @@ public abstract class ConflictingSyncElement : SyncElement
         DirectAccessOnly = 15,
         OwnUserOnly = 22,
         CorrectedWhileDriven = 24,
+        AwaitingAnswer = 27,
+        CorrectedByAnswer = 28,
         END = 16
     }
 
@@ -155,11 +157,33 @@ public abstract class ConflictingSyncElement : SyncElement
             return MessageValidity.Valid;
         }
 
-        _isValid = IsConfirmed;
-        if (!_isValid)
-            return MessageValidity.Conflict;
+        if (IsConfirmed)
+            return MessageValidity.Valid;
 
-        return MessageValidity.Valid;
+        // a value field carries the whole value in every write, so a host value that crossed a write of ours is dropped
+        // and the host's answer to ours settles it. a write still waiting here goes out next and the host judges it
+        // against this one, the field stays live. a sent one shuts the field till its answer, a correction or a plain
+        // confirmation, see Confirm
+        // the host takes some writes without judging them newer, a grab hand-off, and never corrects those, so waiting on
+        // a correction alone shut the field for good and a guest saw a thrown body hang where they let go -xlinka
+        if (DeltaIsCurrentValue)
+        {
+            if (LastVersion != LastConfirmedTime)
+            {
+                _isValid = false;
+                SetFlag((int)InternalFlags.AwaitingAnswer, true);
+            }
+            return MessageValidity.Conflict;
+        }
+
+        // a collection carries changes, not its whole self, so the one dropped here is missing from ours for good unless
+        // the host sends the lot. with nothing of ours in flight no answer is coming, so ask for it now -xlinka
+        _isValid = false;
+        if (LastVersion != LastConfirmedTime)
+            SetFlag((int)InternalFlags.AwaitingAnswer, true);
+        else
+            World?.Session?.Sync?.ResyncElement(ReferenceID, "a host change crossed a change of ours not sent yet");
+        return MessageValidity.Conflict;
     }
 
     // host-side check on the value a peer writes here, for a member whose owner sets a range like a users own root
@@ -252,6 +276,28 @@ public abstract class ConflictingSyncElement : SyncElement
         if (confirmSyncTime <= LastConfirmedTime)
             throw new InvalidOperationException("Invalid confirmation: time must be greater than last confirmed time");
         LastConfirmedTime = confirmSyncTime;
+        bool corrected = GetFlag((int)InternalFlags.CorrectedByAnswer);
+        SetFlag((int)InternalFlags.CorrectedByAnswer, false);
+
+        // the host answered the last write we sent. a correction with it is the host's word and already stands here.
+        // with none it took ours, so the field takes updates again and sends what we hold, a correction to an earlier
+        // write or a change made while it waited can have moved us off what the host took -xlinka
+        if (World?.IsAuthority == false && GetFlag((int)InternalFlags.AwaitingAnswer) && confirmSyncTime >= LastVersion)
+        {
+            SetFlag((int)InternalFlags.AwaitingAnswer, false);
+            if (!corrected)
+            {
+                // a collection the host took ours on top of still lacks the change dropped here, it opens when the whole
+                // element comes back -xlinka
+                if (!DeltaIsCurrentValue)
+                {
+                    World?.Session?.Sync?.ResyncElement(ReferenceID, "the host took a change of ours that crossed one of its own");
+                    return;
+                }
+                _isValid = true;
+                InvalidateSyncElement();
+            }
+        }
     }
 
     public override void EncodeFull(BinaryWriter writer, BinaryMessageBatch outboundMessage)
@@ -267,6 +313,9 @@ public abstract class ConflictingSyncElement : SyncElement
     {
         base.DecodeFull(reader, inboundMessage);
         _isValid = true;
+        // the host's answer to a write of ours came with its own value, Confirm reads this next
+        if (inboundMessage is ConfirmationMessage)
+            SetFlag((int)InternalFlags.CorrectedByAnswer, true);
         SetFlag((int)InternalFlags.CorrectedWhileDriven, IsDriven);
         LastHostVersion = inboundMessage.SenderStateVersion;
     }
@@ -274,7 +323,7 @@ public abstract class ConflictingSyncElement : SyncElement
     public override void EncodeDelta(BinaryWriter writer, BinaryMessageBatch outboundMessage)
     {
         if (!IsValid)
-            throw new InvalidOperationException("Cannot Delta Encode an invalid SyncElement!");
+            throw new InvalidOperationException("An invalid element has no delta to write");
 
         if (World?.IsAuthority == true)
         {

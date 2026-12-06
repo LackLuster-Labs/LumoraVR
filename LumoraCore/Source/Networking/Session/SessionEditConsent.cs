@@ -166,6 +166,20 @@ public static class SessionEditConsent
     public static User? PersonOf(Slot? slot, User? viewer)
     {
         var person = slot?.ActiveUserRoot?.ActiveUser;
+        if ((person == null || person.IsDestroyed || ReferenceEquals(person, viewer) || Allows(person, viewer)) && slot?.World is { } world
+            && Security.ItemSeals.JudgeInside(slot, Security.ItemSeals.AccountOf(viewer), Security.SealRule.Inspect, out _, out var seal)
+                == Security.SealVerdict.Refused && seal != null)
+        {
+            person = null;
+            foreach (var user in world.GetAllUsers())
+            {
+                if (user != null && !user.IsDestroyed && string.Equals(Security.ItemSeals.AccountOf(user), seal.Owner, StringComparison.Ordinal))
+                {
+                    person = user;
+                    break;
+                }
+            }
+        }
         return person == null || person.IsDestroyed || ReferenceEquals(person, viewer) ? null : person;
     }
 
@@ -384,6 +398,23 @@ public static class SessionEditConsent
         if (number == 0)
             number = LatestAskFrom(asker, me);
         Put(world, me, IdOf(asker), allow ? 'g' : 'd', allow ? 0 : Now() + DeniedSeconds, number);
+        return true;
+    }
+
+    // the owner's own yes without being asked, the same session grant an answered request gives. call on the world's
+    // own update - xlinka
+    public static bool Grant(World? world, User? grantee)
+    {
+        var me = world?.LocalUser;
+        if (world == null || me == null || grantee == null || me.IsDestroyed || grantee.IsDestroyed || ReferenceEquals(grantee, me)
+            || grantee.World != world || world.IsUserspace)
+            return false;
+        if (Allows(me, IdOf(grantee)))
+            return true;
+        int number = TakeOpen(world, grantee);
+        if (number == 0)
+            number = LatestAskFrom(grantee, me);
+        Put(world, me, IdOf(grantee), 'g', 0, number);
         return true;
     }
 

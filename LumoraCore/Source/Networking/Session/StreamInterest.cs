@@ -333,11 +333,19 @@ internal sealed class StreamInterest
         return spacing;
     }
 
+    // early relays use locked view snapshots. voice stays ordered with mode changes, including whisper - xlinka
+    internal bool HoldViews;
+
+    internal bool CanRelayAhead(User owner, ushort group) =>
+        _groups.TryGetValue(((ulong)owner.ReferenceID, group), out var known)
+        && known.Version == owner.StreamConfigurationVersion
+        && known.Kind is Kind.Body or Kind.Face;
+
     // once a sync tick from the tracked heads, sync thread holds the data model lock here
     private void RefreshViews()
     {
         ulong tick = _world.SyncTick;
-        if (tick == _viewsTick)
+        if (tick == _viewsTick || HoldViews)
             return;
         _viewsTick = tick;
         _views.Clear();
@@ -381,6 +389,8 @@ internal sealed class StreamInterest
         uint version = owner.StreamConfigurationVersion;
         if (_groups.TryGetValue(key, out var known) && known.Version == version)
             return known.Kind;
+        if (HoldViews)
+            return Kind.Kept;
         var kind = Kind.Kept;
         var streams = owner.StreamGroupManager?.GetGroup(group)?.Streams;
         if (streams != null && streams.Count == 1 && streams[0] is OpusStream { Name: Components.UserRoot.VoiceStreamName })

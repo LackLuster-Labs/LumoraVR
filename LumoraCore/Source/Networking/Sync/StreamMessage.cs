@@ -20,6 +20,10 @@ public class StreamMessage : SyncMessage
     // tracking frames go raw -xlinka
     public override int CompressionThreshold => 200;
 
+    internal bool RelayedAhead { get; set; }
+    internal bool RelayRejected { get; set; }
+    internal bool Consumed { get; set; }
+
     public bool IsAsynchronous { get; set; }
     public ulong UserID { get; set; }
     public uint StreamStateVersion { get; set; }

@@ -150,6 +150,9 @@ public sealed class ScreenCastStream : Stream, IRawFrameSink
                     Width.Value = sender.Width;
                 if (sender.Height > 0 && Height.Value != sender.Height)
                     Height.Value = sender.Height;
+                // a guest's share reaches the host first, the sender keeps the host's own report out of its rate
+                if (!world.IsAuthority && sender.HostViewer == 0)
+                    sender.HostViewer = FindHost(world);
             }
         }
         else
@@ -178,6 +181,21 @@ public sealed class ScreenCastStream : Stream, IRawFrameSink
         {
             session.RawFrames.SetOpen(this, open);
         }
+    }
+
+    private readonly System.Collections.Generic.List<User> _users = new();
+
+    private ulong FindHost(World world)
+    {
+        world.GetAllUsers(_users);
+        ulong host = 0;
+        foreach (var user in _users)
+        {
+            if (user.IsHost)
+                host = (ulong)user.ReferenceID;
+        }
+        _users.Clear();
+        return host;
     }
 
     // the host's say, read off its role config

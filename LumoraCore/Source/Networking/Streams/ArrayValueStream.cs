@@ -24,18 +24,20 @@ public class ArrayValueStream<T> : ImplicitStream
 
     protected T[] _values = Array.Empty<T>();
 
-    private struct DataPoint
-    {
-        public T[] Value;
-        public DateTime Time;
-        public DataPoint(T[] value, DateTime time) { Value = value; Time = time; }
-    }
-
-    private readonly List<DataPoint> _dataPoints = new();
-    private float _timeTransition;
-    private DateTime _trailingTime;
-    private DateTime _leadingTime;
     private bool _receivedFirstData;
+
+    // interpolated arrays, fingers, face and the body animation, keep what arrives on the owner's clock and play it on
+    // the owner's one playout clock with the rest of the body, see StreamPlayout - xlinka
+    private const double SmoothBreak = 0.6;
+    private const int RingSize = 32;
+    private const int RingMask = RingSize - 1;
+    private readonly T[]?[] _ringValues = new T[]?[RingSize];
+    private readonly double[] _ringTimes = new double[RingSize];
+    private int _ringHead;
+    private int _ringCount;
+    private StreamPlayout? _playout;
+
+    private static double Now => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
 
     public int Count
     {
@@ -92,8 +94,6 @@ public class ArrayValueStream<T> : ImplicitStream
     }
 
     public override bool HasValidData => (_receivedFirstData && _values.Length == _count.Value) || IsLocal;
-
-    private DateTime CurrentTime => Lerp(_trailingTime, _leadingTime, _timeTransition);
 
     protected override void OnInit()
     {
@@ -194,9 +194,9 @@ public class ArrayValueStream<T> : ImplicitStream
         if (!_receivedFirstData && IsInterpolated)
             _values = (T[])temp.Clone();
 
-        if (IsInterpolated)
+        if (IsInterpolated && !IsLocal)
         {
-            if (!WriteDataPoint(temp, DateTime.FromBinary((long)(message.StreamTime * TimeSpan.TicksPerSecond))))
+            if (!KeepSample(temp, message.StreamTime))
                 GiveBack(temp);
         }
         else
@@ -231,77 +231,86 @@ public class ArrayValueStream<T> : ImplicitStream
 
     public override void Update()
     {
-        if (!IsInterpolated || IsLocal)
+        if (!IsInterpolated || IsLocal || _ringCount == 0)
             return;
 
-        if (_dataPoints.Count == 0)
-            return;
-
-        if (_dataPoints.Count == 1)
+        int newest = (_ringHead + _ringCount - 1) & RingMask;
+        if (_ringCount < 2 || Owner == null)
         {
             // InterpolateInto writes into _values, dont alias the buffered sample or later frames interpolate from a
             // pose already fucked with
-            var sample = _dataPoints[0].Value;
-            EnsureSize(sample.Length);
-            Array.Copy(sample, _values, sample.Length);
+            CopyOut(_ringValues[newest]!);
             return;
         }
-
-        var delta = World?.LastDelta ?? 0.016f;
-        _trailingTime = _trailingTime.AddSeconds(delta);
-        _leadingTime = _leadingTime.AddSeconds(delta);
-
-        var latestTime = _dataPoints[_dataPoints.Count - 1].Time;
-        if (_trailingTime > latestTime) _trailingTime = latestTime;
-        if (_leadingTime > latestTime) _leadingTime = latestTime;
-
-        _timeTransition = Progress01(_timeTransition, delta / System.Math.Max(InterpolationOffset, 1e-4f));
-
-        var currentTime = CurrentTime;
-        int lastIndex = -1;
-        for (int i = _dataPoints.Count - 1; i >= 0; i--)
+        double play = (_playout ??= StreamPlayout.For(Owner)).Play(Now, World?.Time.UpdateIndex ?? 0);
+        if (play >= _ringTimes[newest])
         {
-            if (currentTime >= _dataPoints[i].Time)
-            {
-                lastIndex = i;
-                break;
-            }
+            CopyOut(_ringValues[newest]!);
+            return;
         }
-        if (lastIndex > 0)
+        for (int k = _ringCount - 2; k >= 0; k--)
         {
-            int drop = System.Math.Min(lastIndex, _dataPoints.Count - 2);
-            for (int i = 0; i < drop; i++)
-                GiveBack(_dataPoints[i].Value);
-            _dataPoints.RemoveRange(0, drop);
+            int i = (_ringHead + k) & RingMask;
+            if (play < _ringTimes[i])
+                continue;
+            int j = (i + 1) & RingMask;
+            double span = _ringTimes[j] - _ringTimes[i];
+            InterpolateInto(_ringValues[i]!, _ringValues[j]!, span > 1e-9 ? (float)((play - _ringTimes[i]) / span) : 1f);
+            return;
         }
-
-        if (_dataPoints.Count >= 2)
-        {
-            float lerp = InverseLerp(_dataPoints[0].Time, _dataPoints[1].Time, currentTime);
-            InterpolateInto(_dataPoints[0].Value, _dataPoints[1].Value, lerp);
-        }
+        CopyOut(_ringValues[_ringHead]!);
     }
 
-    private bool WriteDataPoint(T[] value, DateTime time)
+    private void CopyOut(T[] sample)
     {
-        if (_dataPoints.Count > 0 && time < _dataPoints[_dataPoints.Count - 1].Time)
-            return false; // out of order
+        EnsureSize(sample.Length);
+        Array.Copy(sample, _values, sample.Length);
+    }
 
-        _dataPoints.Add(new DataPoint(value, time));
-
-        if (_dataPoints.Count > 1)
+    // SYNC THREAD, under the data model lock like every decode. false when the sample is not kept and goes back
+    private bool KeepSample(T[] value, double time)
+    {
+        double arrived = Now;
+        double gap = 0.0;
+        if (_ringCount > 0)
         {
-            _trailingTime = CurrentTime;
-            _timeTransition = 0f;
-            _leadingTime = Earlier(time, InterpolationOffset);
-            if (_leadingTime < _trailingTime) _leadingTime = _trailingTime;
+            double newest = _ringTimes[(_ringHead + _ringCount - 1) & RingMask];
+            // clock back by over 1s = sender restarted, anything else older is a late packet
+            if (time <= newest && time > newest - 1.0)
+                return false;
+            gap = time - newest;
+            if (gap > SmoothBreak || gap < 0.0)
+            {
+                DropAll();
+                gap = 0.0;
+            }
         }
-        else
+        if (_ringCount == RingSize)
         {
-            _trailingTime = _leadingTime = time;
-            _timeTransition = 1f;
+            GiveBack(_ringValues[_ringHead]!);
+            _ringValues[_ringHead] = null;
+            _ringHead = (_ringHead + 1) & RingMask;
+            _ringCount--;
         }
+        int slot = (_ringHead + _ringCount) & RingMask;
+        _ringValues[slot] = value;
+        _ringTimes[slot] = time;
+        _ringCount++;
+        if (Owner != null)
+            (_playout ??= StreamPlayout.For(Owner)).Note(time, arrived, gap);
         return true;
+    }
+
+    private void DropAll()
+    {
+        for (int k = 0; k < _ringCount; k++)
+        {
+            int i = (_ringHead + k) & RingMask;
+            if (_ringValues[i] is { } sample)
+                GiveBack(sample);
+            _ringValues[i] = null;
+        }
+        _ringCount = 0;
     }
 
     private void InterpolateInto(T[] a, T[] b, float lerp)
@@ -314,31 +323,9 @@ public class ArrayValueStream<T> : ImplicitStream
 
     protected virtual T InterpolateElement(T a, T b, float lerp) => lerp < 0.5f ? a : b;
 
-    // sample time is the senders seconds since its world began so early on its closer to DateTime zero than the
-    // interpolation offset
-    // stepping back past zero throws, cheers DateTime, and the decode drops the rest of the message, hence the clamp
-    // -xlinka
-    private static DateTime Earlier(DateTime time, float seconds)
-        => new DateTime(System.Math.Max(0L, time.Ticks - (long)(seconds * TimeSpan.TicksPerSecond)));
-
-    private static DateTime Lerp(DateTime a, DateTime b, float t)
-    {
-        long result = a.Ticks + (long)((b.Ticks - a.Ticks) * t);
-        return new DateTime(result);
-    }
-
-    private static float InverseLerp(DateTime a, DateTime b, DateTime value)
-    {
-        long range = b.Ticks - a.Ticks;
-        if (range == 0) return 0f;
-        return (float)(value.Ticks - a.Ticks) / range;
-    }
-
-    private static float Progress01(float current, float delta) => System.Math.Min(1f, current + delta);
-
     public override void Dispose()
     {
-        _dataPoints.Clear();
+        DropAll();
         base.Dispose();
     }
 }
@@ -388,8 +375,8 @@ public class Float3ArrayValueStream : ArrayValueStream<float3>
     }
 }
 
-// quantize weights across the stream range; send only non-rest components when smaller, otherwise all components
-// every sample is independent so loss and thinning need no recovery - xlinka
+// weights quantized across the stream range, only the non-rest components go when thats smaller, else all
+// every sample stands alone so loss and thinning need no recovery - xlinka
 internal static class WeightBytes
 {
     private static byte Quantize(float value, float min, float max)

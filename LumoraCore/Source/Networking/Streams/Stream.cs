@@ -128,7 +128,7 @@ public abstract class Stream : Worker, IStream
     {
         if (World?.LocalUser != Owner && (Active || !Owner.WasStreamJustAdded(this) || !allowJustAdded))
         {
-            throw new InvalidOperationException("Only User owning the stream can modify it, unless it was just added!");
+            throw new InvalidOperationException("A stream is changed by its owner only, apart from straight after it is added");
         }
     }
 

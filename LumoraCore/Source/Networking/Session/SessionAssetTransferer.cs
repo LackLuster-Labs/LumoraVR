@@ -16,10 +16,10 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Networking.Session;
 
-// Request -> Start -> NextChunk(-1) -> acknowledged chunk windows; unservable assets return AssetNotAvailable
-// deduplicate requests and relay missing assets once; bound waits and each quiet receiver's occupied slots
-// append 64-bit sizes after legacy fields and send files over 2 GB only to wide-capable peers
-// run outside the world thread and model lock - xlinka
+// Request, Start, NextChunk(-1), then acknowledged chunk windows. an asset we cant serve answers AssetNotAvailable
+// requests dedupe and a missing asset is relayed once, waits are bounded and so are the slots a quiet receiver holds
+// 64-bit sizes go after the legacy fields and files over 2 GB only go to wide-capable peers
+// runs outside the world thread and the model lock - xlinka
 public class SessionAssetTransferer : IDisposable
 {
 
@@ -44,6 +44,9 @@ public class SessionAssetTransferer : IDisposable
     private const long PeerWindow = 16L * 1024 * 1024;
     // read ahead of the window, one disk read at a time per file
     private const int ReadAheadChunks = 16;
+    // what a link that says how much it holds unsent may hold of ours. more just queues behind and undoes the order
+    // files go in, the link drains it in well under a round trip at any rate worth having -xlinka
+    private const long BacklogCushion = 256 * 1024;
     // chunks per disk write from a file's backlog
     private const int WriteBatchChunks = 32;
 
@@ -490,12 +493,13 @@ public class SessionAssetTransferer : IDisposable
     private sealed class PeerSend
     {
         public readonly List<FileTransmitJob> Jobs = new();
-        public int Next;
         // latest send time of any chunk this peer acked
         // once its past what a file waits on the link carried newer data, so that files chunks or start got lost on
         // the far side
         public double AckedSentAt;
-
+        // last ack of anything from this peer. a peer that acks something is alive, its quiet files are only waiting
+        // their turn -xlinka
+        public double HeardAt = Now;
     }
 
     private readonly Dictionary<IConnection, PeerSend> _peers = new();
@@ -1042,7 +1046,9 @@ public class SessionAssetTransferer : IDisposable
                     }
                     double silent = now - job.LastHeard;
                     var key = new JobID(job.Target, job.ID);
-                    if (silent >= StallSeconds && _transmitJobsToInitialize.Any(pending => pending.Target == job.Target))
+                    // a link still holding our data unsent is busy with it, not stuck
+                    if (silent >= StallSeconds && job.Target.BulkBacklogBytes == 0
+                        && _transmitJobsToInitialize.Any(pending => pending.Target == job.Target))
                     {
                         // waiting files get a turn even when every active file is silent
                         // waiting for a newer ack here deadlocks the whole bloody queue, none of those files can
@@ -1056,7 +1062,7 @@ public class SessionAssetTransferer : IDisposable
                     double waitingOn = job.Ready ? job.OldestOut() : job.StartSentAt;
                     if (waitingOn <= 0 || peer.AckedSentAt <= waitingOn + OvertakeSlackSeconds)
                     {
-                        if (silent >= DropSeconds)
+                        if (silent >= DropSeconds && now - peer.HeardAt >= DropSeconds)
                             GiveUpTransmit(key, job, $"nothing acked by {job.Target.Identifier} for {silent:0} s");
                         continue;
                     }
@@ -1123,6 +1129,9 @@ public class SessionAssetTransferer : IDisposable
             }
 
             RefreshJobs();
+            // a link kept just fed gets its next chunks on its acks, this catches one that drained between them
+            foreach (var peer in _peers.Values.ToList())
+                Pump(peer);
         }
     }
 
@@ -1152,13 +1161,7 @@ public class SessionAssetTransferer : IDisposable
         if (_peers.TryGetValue(job.Target, out var peer))
         {
             job.ClearFlight();
-            int at = peer.Jobs.IndexOf(job);
-            if (at >= 0)
-            {
-                peer.Jobs.RemoveAt(at);
-                if (peer.Next > at)
-                    peer.Next--;
-            }
+            peer.Jobs.Remove(job);
         }
         if (dispose && !job.Busy)
             job.Dispose();
@@ -1226,7 +1229,7 @@ public class SessionAssetTransferer : IDisposable
         if (existing != null)
         {
             if (!existing.Busy && _transmitJobs.ContainsKey(new JobID(existing.Target, existing.ID))
-                && Now - existing.LastHeard >= StallSeconds)
+                && Now - existing.LastHeard >= StallSeconds && !WaitingItsTurn(existing))
                 Restart(existing, Now, "asked again");
             return;
         }
@@ -1262,6 +1265,16 @@ public class SessionAssetTransferer : IDisposable
         else
             LumoraLogger.Warn($"AssetTransferer: cannot serve {uriStr} - not found locally");
         SendNotAvailable(uriStr, message.Sender);
+    }
+
+    // queued behind other files on a busy link and nothing newer acked, so not lost, a fresh start would only send it twice
+    private bool WaitingItsTurn(FileTransmitJob job)
+    {
+        if (!_peers.TryGetValue(job.Target, out var peer))
+            return false;
+        double waitingOn = job.Ready ? job.OldestOut() : job.StartSentAt;
+        bool overtaken = waitingOn > 0 && peer.AckedSentAt > waitingOn + OvertakeSlackSeconds;
+        return !overtaken && job.Target.BulkBacklogBytes > 0;
     }
 
     private FileTransmitJob? FindTransmitJob(IConnection target, string uriStr)
@@ -1601,6 +1614,7 @@ public class SessionAssetTransferer : IDisposable
             return;
         var peer = PeerFor(message.Sender);
         job.LastHeard = Now;
+        peer.HeardAt = job.LastHeard;
 
         if (!job.Ready)
         {
@@ -1628,47 +1642,68 @@ public class SessionAssetTransferer : IDisposable
         Pump(peer);
     }
 
-    // window share per file, bytes already sent cant spend a new files allowance
-    // otherwise silent files fill the peers window and block a healthy files first chunk -xlinka
+    // files in the order they were asked for. the first gets the link, the next only what the first cant use, so they
+    // land one after another instead of all crawling in together and the host can pass each on as it lands
+    // a file stuck on its own window never holds the ones behind it -xlinka
     private void Pump(PeerSend peer)
     {
         var jobs = peer.Jobs;
-        int passed = 0;
+        if (jobs.Count == 0)
+            return;
+        var link = jobs[0].Target;
         double now = Now;
-        long share = System.Math.Max(2L * ChunkSize, System.Math.Min(JobWindow, PeerWindow / System.Math.Max(1, jobs.Count)));
-        while (jobs.Count > 0 && passed < jobs.Count)
+        long peerOut = 0;
+        foreach (var queued in jobs)
+            peerOut += queued.OutBytes;
+        for (int i = 0; i < jobs.Count; i++)
         {
-            if (peer.Next >= jobs.Count)
-                peer.Next = 0;
-            var job = jobs[peer.Next++];
+            var job = jobs[i];
             if (!job.Ready || job.AllSent)
-            {
-                passed++;
                 continue;
-            }
-            if (job.Prepared.Count < ReadAheadChunks && !job.Busy && job.ReadTo < job.TotalBytes)
-                ReadChunks(job);
-            if (job.OutBytes + ChunkSize > share || !job.Prepared.TryDequeue(out var chunk))
+            while (true)
             {
-                passed++;
-                continue;
-            }
-            passed = 0;
-            long offset = job.SentBytes;
-            int size = (int)System.Math.Min(ChunkSize, job.TotalBytes - offset);
-            job.Advance(size);
-            chunk.Bulk = job.Lanes;
-            if (job.Lanes || !job.AllSent)
-            {
-                job.Track(offset, now, size);
-            }
-            Session.Sync.EnqueueForTransmission(chunk);
-            if (job.AllSent && job.Drained)
-            {
-                DropTransmit(new JobID(job.Target!, job.ID));
-                LumoraLogger.Debug($"AssetTransferer: finished sending job {job.ID}");
+                if (job.Prepared.Count < ReadAheadChunks && !job.Busy && job.ReadTo < job.TotalBytes)
+                    ReadChunks(job);
+                if (job.OutBytes + ChunkSize > JobWindow || peerOut + ChunkSize > PeerWindow)
+                    break;
+                if (link.BulkBacklogBytes >= BacklogCushion)
+                {
+                    RankPeer(peer, link);
+                    return;
+                }
+                if (!job.Prepared.TryDequeue(out var chunk))
+                    break;
+                long offset = job.SentBytes;
+                int size = (int)System.Math.Min(ChunkSize, job.TotalBytes - offset);
+                job.Advance(size);
+                chunk.Bulk = job.Lanes;
+                if (job.Lanes || !job.AllSent)
+                {
+                    job.Track(offset, now, size);
+                    peerOut += size;
+                }
+                Session.Sync.EnqueueForTransmission(chunk);
+                if (job.AllSent && job.Drained)
+                {
+                    DropTransmit(new JobID(job.Target!, job.ID));
+                    LumoraLogger.Debug($"AssetTransferer: finished sending job {job.ID}");
+                    i--;
+                    break;
+                }
+                if (job.AllSent)
+                    break;
             }
         }
+        RankPeer(peer, link);
+    }
+
+    // what this peer still has coming, a link sharing its upload with others serves the least first
+    private static void RankPeer(PeerSend peer, IConnection link)
+    {
+        long left = 0;
+        foreach (var job in peer.Jobs)
+            left += System.Math.Max(0, job.TotalBytes - job.SentBytes);
+        link.RankBulk(left);
     }
 
     private void ReadChunks(FileTransmitJob job)
