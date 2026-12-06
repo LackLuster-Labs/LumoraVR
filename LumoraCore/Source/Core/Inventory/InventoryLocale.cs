@@ -22,10 +22,6 @@ public static class InventoryLocale
     public static readonly LocaleText NotInsideItself = "Inventory.Result.NotInsideItself".AsLocale("A folder cannot go inside itself.");
     public static LocaleText Moved(string name, string place) => "Inventory.Result.Moved".AsLocale("Moved \"{0}\" to {1}.", name, place);
     public static readonly LocaleText MoveFailed = "Inventory.Result.MoveFailed".AsLocale("Couldn't move that.");
-    public static LocaleText GroupShared(string name, string group)
-        => "Inventory.Result.GroupShared".AsLocale("\"{0}\" is shared with {1}; it stays while you are in it.", name, group);
-    public static LocaleText GroupSharedYours(string name)
-        => "Inventory.Result.GroupSharedYours".AsLocale("\"{0}\" is shared with your group; it stays while you are in it.", name);
     public static LocaleText TakenOut(string name, string owner)
         => "Inventory.Result.TakenOut".AsLocale("\"{0}\" is out of your inventory. {1} still has it.", name, owner);
     public static readonly LocaleText TakeOutFailed = "Inventory.Result.TakeOutFailed".AsLocale("Couldn't take that out.");
@@ -37,6 +33,8 @@ public static class InventoryLocale
     public static LocaleText PackFailed(string name, string why) => "Inventory.Result.PackFailed".AsLocale("Couldn't pack \"{0}\": {1}", name, why);
     public static readonly LocaleText NoWorldToSave = "Inventory.Result.NoWorldToSave".AsLocale("There is no world to save.");
     public static readonly LocaleText WorldLoading = "Inventory.Result.WorldLoading".AsLocale("That world hasn't finished loading.");
+    public static readonly LocaleText WorldCopyHostOnly = "Inventory.Result.WorldCopyHostOnly".AsLocale("Only the host and co-hosts can save a copy of this world.");
+    public static readonly LocaleText WorldSaveHostOnly = "Inventory.Result.WorldSaveHostOnly".AsLocale("Only the host can save changes to this world.");
     public static LocaleText FetchFailed(string name) => "Inventory.Result.FetchFailed".AsLocale("Couldn't fetch \"{0}\".", name);
     public static LocaleText ReadFailedWhy(string name, string why) => "Inventory.Result.ReadFailedWhy".AsLocale("Couldn't read \"{0}\": {1}", name, why);
     public static LocaleText ReadFailed(string name) => "Inventory.Result.ReadFailed".AsLocale("Couldn't read \"{0}\".", name);
@@ -86,6 +84,22 @@ public static class InventoryLocale
     public static readonly LocaleText OwnerOnly = "Inventory.Share.OwnerOnly".AsLocale("Only its owner, or a group's admins, can share this.");
     public static readonly LocaleText DidNotGoThrough = "Inventory.Share.DidNotGoThrough".AsLocale("That didn't go through.");
 
+    // SHARE CONSENT - xlinka
+
+    public static readonly LocaleText SharedFolderName = "Inventory.Share.SharedFolder".AsLocale("Shared with me");
+    public static LocaleText ShareAccepted(string name) => "Inventory.Share.Accepted".AsLocale("\"{0}\" is in Shared with me now.", name);
+    public static LocaleText ShareDeclined(string name) => "Inventory.Share.Declined".AsLocale("Said no to \"{0}\".", name);
+    public static LocaleText SharerBlocked(string name) => "Inventory.Share.Blocked".AsLocale("{0} can't share with you any more.", name);
+    public static LocaleText SharerUnblocked(string name) => "Inventory.Share.Unblocked".AsLocale("{0} can share with you again.", name);
+    public static readonly LocaleText ShareGone = "Inventory.Share.Gone".AsLocale("That share isn't waiting any more.");
+    public static readonly LocaleText TooManyShares = "Inventory.Share.TooMany".AsLocale("That's a lot of sharing at once. Try again in a while.");
+    public static readonly LocaleText IncomingUnread = "Inventory.Share.IncomingUnread".AsLocale("Couldn't read what's waiting for you.");
+    // for a notice when one arrives, or for what was already waiting at sign in
+    public static LocaleText WantsToShare(string sender, string name)
+        => "Inventory.Share.Wants".AsLocale("{0} wants to share \"{1}\" with you", sender, name);
+    public static LocaleText SharesWaiting(int count)
+        => "Inventory.Share.Waiting".AsLocale("{0, plural, one {# share is waiting for your yes} other {# shares are waiting for your yes}}", count);
+
     public static readonly LocaleText OutOfSpace = "Inventory.Sync.OutOfSpace".AsLocale("Out of space");
     public static LocaleText UploadingVariants(string variants) => "Inventory.Sync.Variants".AsLocale("Uploading variants ({0})", variants);
     public static LocaleText Syncing(int count) => "Inventory.Sync.Syncing".AsLocale("{0, plural, one {Syncing # item} other {Syncing # items}}", count);
@@ -93,7 +107,7 @@ public static class InventoryLocale
         => "Inventory.Sync.SyncingPercent".AsLocale("{0, plural, one {Syncing # item} other {Syncing # items}} ({1}%)", count, percent);
     public static LocaleText SyncError(string why) => "Inventory.Sync.Error".AsLocale("Sync error: {0}", why);
     public static readonly LocaleText SaveDidNotGoUp = "Inventory.Sync.SaveNotUp".AsLocale("a save did not go up");
-    public static readonly LocaleText AllSynced = "Inventory.Sync.AllSynced".AsLocale("All synced");
+    public static readonly LocaleText AllSynced = "Inventory.Sync.AllSynced".AsLocale("Up to date");
     public static readonly LocaleText StillSigningIn = "Inventory.Sync.StillSigningIn".AsLocale("Still signing in. Try again in a moment.");
     public static LocaleText KeepFailed(string name) => "Inventory.Sync.KeepFailed".AsLocale("Couldn't keep \"{0}\" on this machine.", name);
     public static readonly LocaleText SaveNotUp = "Inventory.Sync.SaveDidNotGoUp".AsLocale("The save did not go up.");

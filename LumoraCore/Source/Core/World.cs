@@ -96,7 +96,7 @@ public class World : IPermissionWorldFacts
 
 		public double GodotFrameTimeMs { get; set; }
 
-		// renderer CPU process time; keep the existing name for compatibility - xlinka
+		// renderer CPU process time, the name stays as is for compatibility - xlinka
 		public double RenderTimeMs { get; set; }
 
 		public double PhysicsTimeMs { get; set; }
@@ -803,6 +803,11 @@ public class World : IPermissionWorldFacts
 	// minted locally, never on the wire, so no host can claim another sessions. see AccessWorld
 	public string SessionAccessId => _sessionAccessId ??= Networking.Web.AccessWorld.SessionPrefix + Guid.NewGuid().ToString("N");
 	private string? _sessionAccessId;
+
+	// a guest's world id as the session directory listed it for the session joined, never what the host says. null
+	// when the join came any other way, a LAN find, an invite or a link. see AccessWorld - xlinka
+	public string? JoinedWorldId { get; internal set; }
+
 	public string? SavedItemAccount { get; set; }
 	public string? SavedItemName { get; set; }
 	// name the session was hosted under if it had its own. lasts the session, saves write it and a first save names the
@@ -818,7 +823,7 @@ public class World : IPermissionWorldFacts
 	private DataTreeDictionary SaveWorld(ReferenceTranslator translator)
 	{
 		// bones a chain swings here go in at rest, a swinging tail isnt an unsaved change either -xlinka
-		var control = new SaveControl(RootSlot, translator) { SwungBones = Components.DynamicBoneChain.RestForSave(this) };
+		var control = new SaveControl(RootSlot, translator) { SwungBones = Components.SpringChain.RestForSave(this) };
 
 		// another account's protected objects stay out of this account's save, broken ones too
 		Security.ItemSeals.LeaveOutOfWorldSave(this, control);
@@ -1055,6 +1060,7 @@ public class World : IPermissionWorldFacts
 		_dataModelPermissions.AddRule(new WorldConfigProtectionRule(this));
 		_dataModelPermissions.AddRule(new WorldRootProtectionRule(this));
 		_dataModelPermissions.AddRule(new UserPartProtectionRule());
+		_dataModelPermissions.AddRule(new AvatarEditProtectionRule(this));
 		_dataModelPermissions.AddRule(new SimulatedBodyRule(this));
 		Audio = new Audio.WorldAudioManager(this);
 
@@ -1087,10 +1093,10 @@ public class World : IPermissionWorldFacts
 
 		world.Initialize();
 
-		// init callback first so event receivers like SimpleUserSpawn are registered
+		// init callback first so event receivers like UserSpawnPoint are registered
 		init?.Invoke(world);
 
-		// fires OnUserJoined, SimpleUserSpawn is ready by now
+		// fires OnUserJoined, UserSpawnPoint is ready by now
 		world.CreateHostUser("LocalUser");
 
 		world.StartRunning();
@@ -1115,7 +1121,7 @@ public class World : IPermissionWorldFacts
 	{
 		var world = BeginSession(name, port, hostUserName, visibility, maxUsers);
 
-		// init callback first so event receivers like SimpleUserSpawn are registered
+		// init callback first so event receivers like UserSpawnPoint are registered
 		init?.Invoke(world);
 
 		world.CompleteSessionStart(name, port, hostUserName, visibility);
@@ -1389,7 +1395,7 @@ public class World : IPermissionWorldFacts
 		RootSlot.MarkAsWorldRoot();
 		RegisterSlot(RootSlot);
 
-		// WorldDriver owns scene attachment; World stays independent of scene nodes - xlinka
+		// WorldDriver owns scene attachment, World never touches scene nodes - xlinka
 
 		// network starts via StartSession() or JoinSession(), never automatically
 
@@ -1416,7 +1422,7 @@ public class World : IPermissionWorldFacts
 			LumoraLogger.Debug("Created Users container slot in world");
 		}
 
-		// no UserRootComponent here, the users container is a plain parent. each user gets one from SimpleUserSpawn
+		// no UserRootPart here, the users container is a plain parent. each user gets one from UserSpawnPoint
 
 		return usersSlot;
 	}
@@ -2185,8 +2191,8 @@ public class World : IPermissionWorldFacts
 			TickAwaitingLocalUser();
 	}
 
-	// allow a grace window for one-frame spawn races, then keep retrying a missing or broken user root.
-	// back off to a capped interval and limit logs; a bodyless user cannot save, leave or respawn from the dash - xlinka
+	// a grace window for one frame spawn races, then it keeps retrying a missing or broken user root with a capped
+	// backoff and few logs. a bodyless user cant save, leave or respawn from the dash - xlinka
 	private void TickMissingRootWatchdog()
 	{
 		var lu = LocalUser;
@@ -2249,7 +2255,7 @@ public class World : IPermissionWorldFacts
 	{
 		if (IsAuthority)
 		{
-			LumoraLogger.Warn("Authority cannot wait for join grant");
+			LumoraLogger.Warn("The authority has nobody to wait on for a join");
 			return;
 		}
 
@@ -2267,7 +2273,7 @@ public class World : IPermissionWorldFacts
 			var oldState = _state;
 			_initState = InitializationState.WaitingForJoinGrant;
 			_state = WorldState.WaitingForJoinGrant;
-			LumoraLogger.Debug("Waiting for join grant");
+			LumoraLogger.Debug("Join sent, waiting for the host to let us in");
 			OnStateChanged?.Invoke(oldState, _state);
 		}
 	}
@@ -2425,10 +2431,17 @@ public class World : IPermissionWorldFacts
 			_framePasses.Add(pass);
 	}
 
+	// a handful of passes, a clock read each names the slow one next to the frame passes in the slow frame line - xlinka
+	private Action? _worstPass;
+	private long _worstPassTicks;
+
 	private void RunFramePasses()
 	{
+		_worstPass = null;
+		_worstPassTicks = 0;
 		for (int i = 0; i < _framePasses.Count; i++)
 		{
+			long start = System.Diagnostics.Stopwatch.GetTimestamp();
 			try
 			{
 				_framePasses[i]();
@@ -2437,7 +2450,21 @@ public class World : IPermissionWorldFacts
 			{
 				LumoraLogger.Error($"World: frame pass failed: {ex.Message}");
 			}
+			long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
+			if (ticks > _worstPassTicks)
+			{
+				_worstPassTicks = ticks;
+				_worstPass = _framePasses[i];
+			}
 		}
+	}
+
+	private string DescribeWorstPass()
+	{
+		if (_worstPass is not { } pass)
+			return "";
+		double ms = _worstPassTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+		return ms < 0.5 ? "" : $", {pass.Method.DeclaringType?.Name}.{pass.Method.Name} {ms:F0}ms";
 	}
 
 	public void RunInUpdates(int updateCount, Action action)
@@ -2838,7 +2865,7 @@ public class World : IPermissionWorldFacts
 	{
 		if (!IsAuthority)
 		{
-			throw new InvalidOperationException("Only the host can increment the state version");
+			throw new InvalidOperationException("State version moves on the host only");
 		}
 		StateVersion++;
 	}
@@ -2918,7 +2945,7 @@ public class World : IPermissionWorldFacts
 		if (pausedMs < 1.0 && gen0 + gen1 + gen2 == 0)
 			return "";
 		string kind = "";
-		if (gen2 > 0)
+		if (gen2 > 0 && GcCollectionHistory.IsAvailable)
 		{
 			var last = GC.GetGCMemoryInfo(GCKind.Any);
 			if (last.Generation == 2)
@@ -2946,7 +2973,7 @@ public class World : IPermissionWorldFacts
 		double outside = hooks - inHooks - _hookPassesMs - _hookMovedMs - _hookQueueMs;
 		double most = System.Math.Max(System.Math.Max(_hookPassesMs, _hookMovedMs), System.Math.Max(_hookQueueMs, outside));
 		string rest = most == _hookQueueMs ? $"renderer queue from other threads {_hookQueueMs:F0}ms"
-			: most == _hookPassesMs ? $"frame passes {_hookPassesMs:F0}ms"
+			: most == _hookPassesMs ? $"frame passes {_hookPassesMs:F0}ms{DescribeWorstPass()}"
 			: most == _hookMovedMs ? $"moved slots {_hookMovedMs:F0}ms"
 			: $"{outside:F0}ms in the flush outside any hook";
 		if (inHooks >= hooks * 0.5)
@@ -3012,6 +3039,7 @@ public class World : IPermissionWorldFacts
 	}
 
 	private long _userStateAt;
+	private long _userFpsAt;
 	private readonly LocalBodyWatch _bodyWatch = new();
 	private ulong _trafficReceived, _trafficSent, _downloaded, _uploaded;
 
@@ -3026,13 +3054,13 @@ public class World : IPermissionWorldFacts
 	{
 		if (!IsAuthority || user == null || user.IsDestroyed || IsUserspace)
 			return;
-		var spawner = RootSlot?.GetComponentInChildren<Components.SimpleUserSpawn>();
+		var spawner = RootSlot?.GetComponentInChildren<Components.UserSpawnPoint>();
 		if (spawner == null)
 		{
 			using (DataModelPermissions?.EnterSystemBypass())
 			{
 				var slot = RootSlot!.AddSlot("User Spawn");
-				spawner = slot.AttachComponent<Components.SimpleUserSpawn>();
+				spawner = slot.AttachComponent<Components.UserSpawnPoint>();
 			}
 		}
 		spawner.Respawn(user);
@@ -3040,6 +3068,8 @@ public class World : IPermissionWorldFacts
 
 	private void UpdateLocalUserState(User user)
 	{
+		var input = Engine.Current?.InputInterface;
+		LocalUserReport.WriteDashState(user, input);
 		long now = System.Diagnostics.Stopwatch.GetTimestamp();
 		bool first = _userStateAt == 0;
 		double elapsed = (now - _userStateAt) / (double)System.Diagnostics.Stopwatch.Frequency;
@@ -3047,7 +3077,6 @@ public class World : IPermissionWorldFacts
 			return;
 		_userStateAt = now;
 
-		var input = Engine.Current?.InputInterface;
 		bool vr = input?.IsVRActive ?? false;
 		if (user.VRActive.Value != vr)
 			user.VRActive.Value = vr;
@@ -3112,10 +3141,12 @@ public class World : IPermissionWorldFacts
 
 			// replicated FPS for the session UI, the local user writes it, rounded so it doesn't churn sync every frame -xlinka
 			var localUser = LocalUser;
-			if (localUser != null && Time.UpdateIndex % 30 == 0)
+			long fpsNow = Environment.TickCount64;
+			if (localUser != null && (_userFpsAt == 0 || fpsNow - _userFpsAt >= 500))
 			{
-				// machine rate not this worlds clock, a background world ticks at 10 Hz and 140 fps reads as 9
-				double machine = Engine.Current?.Metrics.AverageFPS ?? 0.0;
+				_userFpsAt = fpsNow;
+				var metrics = Engine.Current?.Metrics;
+				double machine = metrics == null ? 0.0 : metrics.HasViewFrames ? metrics.ViewFPS : metrics.AverageFPS;
 				float fps = MathF.Round(machine > 0.0 ? (float)machine : Time.FramesPerSecond);
 				if (System.Math.Abs(localUser.FPS.Value - fps) >= 1f)
 					localUser.FPS.Value = fps;

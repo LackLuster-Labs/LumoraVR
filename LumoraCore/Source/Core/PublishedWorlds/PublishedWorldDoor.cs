@@ -78,7 +78,7 @@ public static class PublishedWorldDoor
             {
                 string name = string.IsNullOrEmpty(session.Name) ? world.Name : session.Name;
                 if (loader != null)
-                    joining = loader.JoinSessionAsync(name, session.AllJoinUrls, focusWhenReady: focus);
+                    joining = loader.JoinSessionAsync(name, session.AllJoinUrls, focusWhenReady: focus, listedWorldId: session.ListedWorldId);
                 else
                 {
                     joined = manager.JoinSession(name, session.JoinUrl.Host, session.JoinUrl.Port > 0 ? (ushort)session.JoinUrl.Port : (ushort)0);

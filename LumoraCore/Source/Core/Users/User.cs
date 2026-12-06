@@ -96,8 +96,6 @@ public class User : ContainerWorker<UserComponent>, ISyncObject, IDisposable, IP
     public readonly Sync<string> RuntimeVersion = new();
     public readonly Sync<bool> DashOpen = new();
 
-    // per user edit mode, only they can switch it. Edit Mode Only things react to them while its on, see UserEditMode
-    public readonly Sync<bool> EditMode = new();
     public readonly Sync<Components.DesktopViewMode> ViewMode = new();
     public readonly Sync<Input.Chirality> PrimaryHand = new(Input.Chirality.Right);
     public readonly Sync<bool> IsLive = new();
@@ -300,8 +298,9 @@ public class User : ContainerWorker<UserComponent>, ISyncObject, IDisposable, IP
 
     #region Voice
 
-    // VoiceMode replicates; LocalVoiceModeOverride is local; derive MaxAllowedVoiceMode every frame so removed permissions leave no cap
-    // ActiveVoiceMode combines all three; an override may only quiet a chosen Mute or Whisper mode - xlinka
+    // VoiceMode replicates and LocalVoiceModeOverride is local. MaxAllowedVoiceMode is worked out every frame so a
+    // removed permission leaves no cap behind
+    // ActiveVoiceMode combines all three, an override may only quiet a chosen Mute or Whisper mode - xlinka
 
     public Audio.VoiceMode VoiceMode
     {
@@ -485,6 +484,9 @@ public class User : ContainerWorker<UserComponent>, ISyncObject, IDisposable, IP
     // place -xlinka
     public readonly Sync<string> ModerationAsks = new();
 
+    // append synced fields so existing members keep their wire positions - xlinka
+    public readonly Sync<bool> PlatformDashOpen = new();
+
     public bool IsBot => Nexus.Cloud.Cdn.AccountKinds.IsBot(AccountKind.Value);
 
     // host and self = root registered here. others on a guest = root the reference names, if it claims this user
@@ -595,6 +597,7 @@ public class User : ContainerWorker<UserComponent>, ISyncObject, IDisposable, IP
             EngineVersion.MarkOwnUserOnly();
             RuntimeVersion.MarkOwnUserOnly();
             DashOpen.MarkOwnUserOnly();
+            PlatformDashOpen.MarkOwnUserOnly();
             ViewMode.MarkOwnUserOnly();
             PrimaryHand.MarkOwnUserOnly();
             streamConfiguration.MarkOwnUserOnly();
@@ -689,7 +692,7 @@ public class User : ContainerWorker<UserComponent>, ISyncObject, IDisposable, IP
         }
         if (IsHost)
         {
-            LumoraLogger.Warn("Cannot kick the host");
+            LumoraLogger.Warn("Kick refused, that is the host");
             return;
         }
         LumoraLogger.Log($"Kicking user '{UserName.Value}'");
@@ -720,7 +723,7 @@ public class User : ContainerWorker<UserComponent>, ISyncObject, IDisposable, IP
         }
         if (IsHost)
         {
-            LumoraLogger.Warn("Cannot ban the host");
+            LumoraLogger.Warn("Ban refused, that is the host");
             return;
         }
         LumoraLogger.Log($"Banning user '{UserName.Value}'");

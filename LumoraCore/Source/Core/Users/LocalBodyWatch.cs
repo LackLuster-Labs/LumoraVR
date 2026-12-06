@@ -25,8 +25,8 @@ internal sealed class LocalBodyWatch
         if (IsWhole(user, root))
         {
             bool replaced = _lastRoot != null && !ReferenceEquals(_lastRoot, root);
-            // the missing-root watchdog can create the first body before a late spawner arrives.
-            // run join equipment setup for that body too; each part checks whether it already exists - xlinka
+            // the missing root watchdog can make the first body before a late spawner turns up, so join equipment setup
+            // runs for that body too and each part checks if its already there - xlinka
             if (!ReferenceEquals(_lastRoot, root))
                 SpawnerOf(world)?.RebuildOwnedEquipment(user);
             _lastRoot = root;
@@ -62,6 +62,6 @@ internal sealed class LocalBodyWatch
         user.RespawnRequest.Value = true;
     }
 
-    private static SimpleUserSpawn? SpawnerOf(World world)
-        => world.RootSlot?.GetComponentInChildren<SimpleUserSpawn>();
+    private static UserSpawnPoint? SpawnerOf(World world)
+        => world.RootSlot?.GetComponentInChildren<UserSpawnPoint>();
 }

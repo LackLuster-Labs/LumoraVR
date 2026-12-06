@@ -18,10 +18,6 @@ internal static class LocalUserReport
         if (user.RuntimeVersion.Value != Runtime)
             user.RuntimeVersion.Value = Runtime;
 
-        bool dash = input?.IsDashboardOpen ?? false;
-        if (user.DashOpen.Value != dash)
-            user.DashOpen.Value = dash;
-
         // VR is always first person
         var mode = input?.IsVRActive == true
             ? DesktopViewMode.FirstPerson
@@ -40,5 +36,15 @@ internal static class LocalUserReport
         var capture = Photos.CaptureWatch.State;
         if (user.Capture.Value != capture)
             user.Capture.Value = capture;
+    }
+
+    public static void WriteDashState(User user, InputInterface? input)
+    {
+        bool dash = input?.IsDashboardOpen ?? false;
+        if (user.DashOpen.Value != dash)
+            user.DashOpen.Value = dash;
+        bool platformDash = input?.IsPlatformDashboardOpen ?? false;
+        if (user.PlatformDashOpen.Value != platformDash)
+            user.PlatformDashOpen.Value = platformDash;
     }
 }

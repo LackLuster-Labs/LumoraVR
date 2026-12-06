@@ -405,6 +405,18 @@ public abstract class Worker : IWorker
                 MapMemberPair(sourceMembers[i], targetMembers[i], map);
             }
         }
+        else if (source is SyncElement { MemberType: SyncMemberType.Object }
+            && target is SyncElement { MemberType: SyncMemberType.Object })
+        {
+            var targetMembers = new Dictionary<string, ISyncMember>(StringComparer.Ordinal);
+            foreach (var (name, member) in InnerMembers(target))
+                targetMembers[name] = member;
+            foreach (var (name, member) in InnerMembers(source))
+            {
+                if (targetMembers.TryGetValue(name, out var paired) && member.GetType() == paired.GetType())
+                    MapMemberPair(member, paired, map);
+            }
+        }
     }
 
     // PERSISTENCE
@@ -506,6 +518,15 @@ public abstract class Worker : IWorker
             if (name == key)
                 return inner;
         }
+        // a field inside a composite renamed since the save still answers to its old name
+        if (member is SyncElement { MemberType: SyncMemberType.Object })
+        {
+            foreach (var field in CompositeFields(member.GetType()))
+            {
+                if (field.GetCustomAttribute<OldNameAttribute>() is { } old && Array.IndexOf(old.OldNames, key) >= 0)
+                    return field.GetValue(member) as ISyncMember;
+            }
+        }
         return null;
     }
 
@@ -528,26 +549,15 @@ public abstract class Worker : IWorker
             // bind <name>-ID before reading the value, including non-codeable or excluded members, so waiting references resolve
             // neither key means absent: keep the constructed value for OnStart defaults
             // explicitly loaded members suppress attach defaults - xlinka
-            var memberIdNode = dictionary.TryGetNode(memberName + "-ID");
+            var memberIdNode = dictionary.TryGetNode(memberName + "-ID") ?? OldMemberNode(dictionary, memberName, "-ID");
             if (memberIdNode != null)
                 control.AssociateReference(member.ReferenceID, memberIdNode);
 
             if (!ShouldSerializeMember(member))
                 continue;
 
-            var memberNode = dictionary.TryGetNode(memberName);
-
             // renamed member, fall back to its [OldName] aliases so the old key still loads
-            if (memberNode == null && InitInfo.OldSyncMemberNames != null
-                && InitInfo.OldSyncMemberNames.TryGetValue(memberName, out var oldNames))
-            {
-                foreach (var oldName in oldNames)
-                {
-                    memberNode = dictionary.TryGetNode(oldName);
-                    if (memberNode != null)
-                        break;
-                }
-            }
+            var memberNode = dictionary.TryGetNode(memberName) ?? OldMemberNode(dictionary, memberName, "");
 
             if (memberNode == null)
                 continue;
@@ -558,7 +568,8 @@ public abstract class Worker : IWorker
             try
             {
                 member.Load(memberNode, control);
-                if (HoldsMembers(member) && dictionary.TryGetDictionary(memberName + "-IDs") is { } inner)
+                if (HoldsMembers(member) && (dictionary.TryGetDictionary(memberName + "-IDs")
+                    ?? OldMemberNode(dictionary, memberName, "-IDs") as DataTreeDictionary) is { } inner)
                     LoadInnerIdentities(member, inner, control);
             }
             catch (Exception ex)
@@ -566,6 +577,32 @@ public abstract class Worker : IWorker
                 LumoraLogger.Error($"Worker.Load: member '{memberName}' on {WorkerTypeName} failed: {ex.Message}");
             }
         }
+    }
+
+    // a renamed member was saved under its old name, value and identity keys alike - xlinka
+    private DataTreeNode? OldMemberNode(DataTreeDictionary dictionary, string memberName, string suffix)
+    {
+        if (InitInfo.OldSyncMemberNames == null || !InitInfo.OldSyncMemberNames.TryGetValue(memberName, out var oldNames))
+            return null;
+        foreach (var oldName in oldNames)
+        {
+            if (dictionary.TryGetNode(oldName + suffix) is { } node)
+                return node;
+        }
+        return null;
+    }
+
+    // the member that used to go by this name, -1 for none
+    public int IndexOfOldMemberName(string name)
+    {
+        if (InitInfo.OldSyncMemberNames == null || string.IsNullOrEmpty(name))
+            return -1;
+        foreach (var (current, oldNames) in InitInfo.OldSyncMemberNames)
+        {
+            if (oldNames.Contains(name) && InitInfo.SyncMemberNameToIndex.TryGetValue(current, out var index))
+                return index;
+        }
+        return -1;
     }
 
     protected virtual bool ShouldSerializeMember(ISyncMember member)
@@ -595,6 +632,11 @@ public abstract class Worker : IWorker
         {
             return (GetSyncMember(index) as IField) ?? null!;
         }
+
+        // a clip or script made before a rename still asks by the old name
+        int old = IndexOfOldMemberName(name);
+        if (old >= 0)
+            return (GetSyncMember(old) as IField) ?? null!;
 
         return null!;
     }
@@ -734,7 +776,7 @@ public abstract class Worker : IWorker
                 {
                     syncElement.MarkNonPersistent();
                 }
-                if (InitInfo.SyncMemberNondrivable[i])
+                if (InitInfo.SyncMemberNonDrivable[i])
                 {
                     syncElement.MarkNonDrivable();
                 }
@@ -817,7 +859,7 @@ public abstract class Worker : IWorker
         }
         catch (Exception ex)
         {
-            throw new Exception($"Exception during initializing Worker of type {GetType().FullName}", ex);
+            throw new Exception($"{GetType().FullName} failed while setting up", ex);
         }
     }
 

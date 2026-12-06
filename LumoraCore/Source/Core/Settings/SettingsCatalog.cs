@@ -68,21 +68,35 @@ public readonly struct SettingChoice<T> where T : struct, Enum
 
 public static class SettingsCatalog
 {
+    public static readonly SettingChoice<EngineSettings.ScreenCorner> NoticeCorner = new(EngineSettings.ScreenCorner.BottomRight,
+        EngineSettings.ScreenCorner.BottomRight, EngineSettings.ScreenCorner.BottomLeft,
+        EngineSettings.ScreenCorner.TopRight, EngineSettings.ScreenCorner.TopLeft);
+
     public static readonly SettingRange MouseSensitivity = new(0.05f, 10f, 0.01f);
     public static readonly SettingRange MouseSmoothing = new(0f, 0.95f, 0.01f);
     public static readonly SettingRange StickLookSpeed = new(0.25f, 3f, 0.05f);
     public static readonly SettingRange LaserSmoothing = new(0f, 1f, 0.05f);
     public static readonly SettingRange TrackerSmoothing = new(0f, 1f, 0.05f);
     public static readonly SettingRange HapticsStrength = new(0f, 1f, 0.05f);
+    // share of a full squeeze, never 0 or an open hand would hold forever -xlinka
+    public static readonly SettingRange GripPressure = new(0.05f, 0.95f, 0.05f);
     public static readonly SettingRange NoclipSpeed = new(1f, 30f, 0.5f);
     public static readonly SettingRange UserHeight = new(0.5f, 2.5f, 0.01f);
-    public static readonly SettingRange ArmReach = new(1.08f, 1.5f, 0.02f);
+    // 1 keeps the arm its own length, a body built from rigid pieces comes apart at the elbow and wrist when it grows
+    // - xlinka
+    public static readonly SettingRange ArmReach = new(1f, 1.5f, 0.02f);
+    // degrees the arms hang out from the body, 0 hangs them straight down. a wide or round body needs some or the
+    // arms sink into it - xlinka
+    public static readonly SettingRange HandSpacing = new(0f, 60f, 1f);
     // 0 until measured, then headset height over the floor while seated. measured, never a slider
     public static readonly SettingRange SeatedHeadHeight = new(0f, 2.5f);
     public static readonly SettingRange MasterVolume = new(0f, 1f, 0.05f);
     public static readonly SettingRange SoundEffectVolume = new(0f, 1f, 0.05f);
     public static readonly SettingRange MultimediaVolume = new(0f, 1f, 0.05f);
     public static readonly SettingRange VoiceVolume = new(0f, 1f, 0.05f);
+    public static readonly SettingRange VoiceDirectionality = new(0.5f, 2f, 0.05f);
+    public static readonly SettingRange VoiceFalloff = new(0.5f, 3f, 0.05f);
+    public static readonly SettingRange VoiceHearingRange = new(5f, 100f, 1f);
     public static readonly SettingRange UIVolume = new(0f, 1f, 0.05f);
 
     // world volume while whispering, and what a whisperer hears the rest of the room at. 5% steps like every other gain
@@ -104,6 +118,9 @@ public static class SettingsCatalog
     public static readonly SettingRange MicrophoneGain = new(-12f, 24f, 0.5f);
     public static readonly SettingRange RenderScale = new(0.5f, 2f, 0.05f);
     public static readonly SettingRange FieldOfView = new(10f, 120f, 1f);
+    // screen view zoom as a magnification, the zoom itself and the wheel's least and most all share it. under 1 widens
+    // the view past the field of view for wide shots - xlinka
+    public static readonly SettingRange ViewZoom = new(0.25f, 16f, 0.05f);
     public static readonly SettingRange Upscaler = new(0f, 2f);
     public static readonly SettingRange LodBias = new(0.25f, 4f, 0.05f);
     public static readonly SettingRange ShadowDistanceScale = new(0.25f, 4f, 0.05f);
@@ -134,14 +151,31 @@ public static class SettingsCatalog
 
     public static readonly SettingRange ReticleThickness = new(1f, 8f, 0.5f);
 
+    public static readonly SettingRange HotbarSpacing = new(0f, 24f, 1f);
+    public const float DefaultHotbarSpacing = 6f;
+
     // seconds of hover before a tooltip shows
     public static readonly SettingRange TooltipDelay = new(0.2f, 2f, 0.1f);
+
+    // times the stock step of a wheel notch, stick push or touchpad swipe on any UI scroll -xlinka
+    public static readonly SettingRange ScrollSpeed = new(0.25f, 4f, 0.05f);
 
     // headset dash placement limits in the users own metres, ahead of the eyes, height, size vs stock
     // moved by hand, never sliders. near enough to reach, far enough to read
     public static readonly SettingRange DashDistance = new(0.2f, 1.6f);
     public static readonly SettingRange DashHeight = new(-1f, 1f);
     public static readonly SettingRange DashSize = new(0.5f, 2f);
+
+    // context menu size against the stock ring, screen and headset. 1 is the stock size, 0.75 a little under it, 2 is
+    // as big as a full page can get and still fit a 16:9 window - xlinka
+    public static readonly SettingRange ContextMenuSize = new(0.75f, 2f, 0.05f);
+    // most plates on one ring before the page splits. past 16 a stick flick gets under 7.5 degrees for the page turns
+    // between the plates at the bottom, and the outer row stops fitting the window at the largest size - xlinka
+    public static readonly SettingRange ContextMenuItems = new(6f, 16f, 1f);
+
+    // the dash on a screen against the size that screen opens it at, a phone's from its density. up runs into the
+    // smallest canvas the dash still lays out on, a 16:9 window stops near 140%, a wide phone already sits there -xlinka
+    public static readonly SettingRange UiSize = new(0.75f, 1.5f, 0.05f);
 
     public static readonly SettingRange VideoMaxHeight = new(360f, 2160f, 120f);
 
@@ -158,6 +192,14 @@ public static class SettingsCatalog
     // Steam Link listen port while SteamVR's OSC port is Custom, its default 9000 is heard too
     public static readonly SettingRange SteamLinkPort = new(1024f, 65535f);
     public const int DefaultSteamLinkPort = 9015;
+
+    public static readonly SettingRange VrcFaceTrackingPort = new(1024f, 65535f);
+    public const int DefaultVrcFaceTrackingPort = 9000;
+
+    public static readonly SettingRange SlimeVrPort = new(1024f, 65535f);
+    public const int DefaultSlimeVrListenPort = 9000;
+    public const int DefaultSlimeVrServerPort = 9001;
+    public const string DefaultSlimeVrServerAddress = "127.0.0.1";
 
     // chat over OSC on this machine, in and reply. clear of the face tracker ports, 9000 included
     public static readonly SettingRange ChatOscPort = new(1024f, 65535f);

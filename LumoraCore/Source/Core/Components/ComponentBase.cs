@@ -9,6 +9,7 @@ namespace Lumora.Core;
 public abstract class ComponentBase<C> : Worker, IUpdatable, IChangeable, IInitializable, ILinkable, IWorldEventReceiver where C : ComponentBase<C>
 {
     [NonPersistent]
+    [NameOverride("Persistent")]
     protected readonly Sync<bool> persistent = new();
 
     [NameOverride("UpdateOrder")]
@@ -95,9 +96,9 @@ public abstract class ComponentBase<C> : Worker, IUpdatable, IChangeable, IIniti
             World?.ReferenceController?.BlockAllocationsEnd();
         }
 
-        if (this is Components.Interaction.IInteractionTarget interactionTarget)
+        if (this is Components.Interaction.IInteractionTarget hitTarget)
         {
-            World?.RegisterInteractionTarget(interactionTarget);
+            World?.RegisterInteractionTarget(hitTarget);
         }
 
         if (isNew)
@@ -325,12 +326,12 @@ public abstract class ComponentBase<C> : Worker, IUpdatable, IChangeable, IIniti
 
     public void InheritLink(ILinkRef link)
     {
-        throw new InvalidOperationException("Components cannot inherit links.");
+        throw new InvalidOperationException("A component never takes a link from its parent");
     }
 
     public void ReleaseInheritedLink(ILinkRef link)
     {
-        throw new InvalidOperationException("Components cannot inherit links.");
+        throw new InvalidOperationException("A component never takes a link from its parent");
     }
 
     public virtual void InternalRunStartup()
@@ -410,9 +411,9 @@ public abstract class ComponentBase<C> : Worker, IUpdatable, IChangeable, IIniti
         }
 
         // pairs with the registration in Initialize, takes it out of the laser target registry -xlinka
-        if (this is Components.Interaction.IInteractionTarget interactionTarget)
+        if (this is Components.Interaction.IInteractionTarget hitTarget)
         {
-            World?.UnregisterInteractionTarget(interactionTarget);
+            World?.UnregisterInteractionTarget(hitTarget);
         }
 
         Dispose();

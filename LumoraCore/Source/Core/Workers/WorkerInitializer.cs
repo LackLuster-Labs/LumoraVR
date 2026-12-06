@@ -76,7 +76,7 @@ internal static class WorkerInitializer
         info.FillSyncMembers = BuildMemberFill(workerType, info.SyncMemberFields);
         info.SyncMemberNames = new string[info.SyncMemberFields.Length];
         info.SyncMemberNonpersistent = new bool[info.SyncMemberFields.Length];
-        info.SyncMemberNondrivable = new bool[info.SyncMemberFields.Length];
+        info.SyncMemberNonDrivable = new bool[info.SyncMemberFields.Length];
         info.SyncMemberDontCopy = new bool[info.SyncMemberFields.Length];
         info.DefaultValues = new object[info.SyncMemberFields.Length];
         info.SyncMemberNameToIndex = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -86,7 +86,7 @@ internal static class WorkerInitializer
             var field = info.SyncMemberFields[i];
 
             info.SyncMemberNonpersistent[i] = field.GetCustomAttribute<NonPersistentAttribute>() != null;
-            info.SyncMemberNondrivable[i] = field.GetCustomAttribute<NonDrivableAttribute>() != null;
+            info.SyncMemberNonDrivable[i] = field.GetCustomAttribute<NonDrivableAttribute>() != null;
             info.SyncMemberDontCopy[i] = field.GetCustomAttribute<DontCopyAttribute>() != null;
 
             string name = field.GetCustomAttribute<NameOverrideAttribute>()?.Name!;
@@ -268,7 +268,7 @@ internal static class WorkerInitializer
 
         if (field.FieldType.IsAbstract)
         {
-            throw new Exception($"Field {field.Name} on Worker {workerType} is abstract type {field.FieldType}");
+            throw new Exception($"{workerType}.{field.Name} is declared as {field.FieldType}, which is abstract and cannot be made");
         }
 
         return true;

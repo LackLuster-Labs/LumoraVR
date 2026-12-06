@@ -115,6 +115,61 @@ public sealed class RefIdMap<T> : IEnumerable<KeyValuePair<RefID, T>> where T : 
         }
     }
 
+    // the kept values in raw id order, position first and the user byte after. the pages come sorted and a block's
+    // users are walked side by side, so no sort over every element. a join snapshot sorting two million ids held the
+    // world lock past half a second - xlinka
+    internal (ulong[] Keys, T[] Values) InIdOrder(System.Predicate<T> keep)
+    {
+        var pageKeys = new ulong[_pages.Count];
+        _pages.Keys.CopyTo(pageKeys, 0);
+        System.Array.Sort(pageKeys);
+        int count = 0;
+        foreach (var page in _pages.Values)
+        {
+            var items = page.Items;
+            for (int i = 0; i < items.Length; i++)
+            {
+                if (items[i] is { } item && keep(item))
+                    count++;
+            }
+        }
+        var keys = new ulong[count];
+        var values = new T[count];
+        int at = 0;
+        var block = new List<Page>(4);
+        var users = new List<byte>(4);
+        for (int b = 0; b < pageKeys.Length && at < count;)
+        {
+            ulong blockIndex = pageKeys[b] >> RefID.USER_BITS;
+            block.Clear();
+            users.Clear();
+            for (; b < pageKeys.Length && pageKeys[b] >> RefID.USER_BITS == blockIndex; b++)
+            {
+                block.Add(_pages[pageKeys[b]]);
+                users.Add((byte)(pageKeys[b] & RefID.USER_MASK));
+            }
+            ulong first = blockIndex << PageBits;
+            for (int i = 0; i < PageSize && at < count; i++)
+            {
+                for (int p = 0; p < block.Count && at < count; p++)
+                {
+                    if (block[p].Items[i] is { } item && keep(item))
+                    {
+                        keys[at] = RefID.Construct(users[p], first + (ulong)i);
+                        values[at] = item;
+                        at++;
+                    }
+                }
+            }
+        }
+        if (at < count)
+        {
+            System.Array.Resize(ref keys, at);
+            System.Array.Resize(ref values, at);
+        }
+        return (keys, values);
+    }
+
     public IEnumerator<KeyValuePair<RefID, T>> GetEnumerator()
     {
         foreach (var (key, page) in _pages)

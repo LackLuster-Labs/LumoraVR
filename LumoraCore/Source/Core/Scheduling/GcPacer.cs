@@ -23,20 +23,48 @@ public static class GcPacer
     private static int _arrivalPending;
     private static long _arrivalAllocatedAt;
     private static long _quietSince = -1;
+    private static int _arrivalsRunning;
 
     private static long ArrivalWorthSettling => Engine.UseConstrainedResources ? 128L << 20 : 512L << 20;
 
     public static void WorldArriving()
     {
+        if (!GcCollectionHistory.IsAvailable)
+            return;
         if (Interlocked.Exchange(ref _arrivalPending, 1) == 0)
             Volatile.Write(ref _arrivalAllocatedAt, GC.GetTotalAllocatedBytes(false));
         Volatile.Write(ref _quietSince, -1);
     }
 
+    // an import is never quiet while it runs. it reads its whole file with nothing loading first, and that quiet spell
+    // used to spend the one collection before any garbage was made - xlinka
+    public static ArrivalScope Arriving()
+    {
+        if (!GcCollectionHistory.IsAvailable)
+            return default;
+        WorldArriving();
+        Interlocked.Increment(ref _arrivalsRunning);
+        return new ArrivalScope(true);
+    }
+
+    public readonly struct ArrivalScope : IDisposable
+    {
+        private readonly bool _held;
+
+        internal ArrivalScope(bool held) => _held = held;
+
+        public void Dispose()
+        {
+            if (_held)
+                Interlocked.Decrement(ref _arrivalsRunning);
+        }
+    }
+
     private static void SettleAfterArrival()
     {
         var manager = Engine.Current?.WorldManager;
-        if (Assets.Asset.LoadingCount > 0 || (manager != null && manager.AnyWorldLoading()))
+        if (Volatile.Read(ref _arrivalsRunning) > 0 || Assets.Asset.LoadingCount > 0 || Assets.VariantWorkers.Busy
+            || (manager != null && manager.AnyWorldLoading()))
         {
             _quietSince = -1;
             return;
@@ -106,6 +134,8 @@ public static class GcPacer
     // past the time a released asset lingers, until then it's still in use
     public static void WorldClosed()
     {
+        if (!GcCollectionHistory.IsAvailable)
+            return;
         Volatile.Write(ref _giveBackDue, Environment.TickCount64 + GiveBackAfterCloseMs);
         Volatile.Write(ref _giveBack, (int)GiveBack.WorldClosed);
     }
@@ -202,13 +232,17 @@ public static class GcPacer
 
     public static void EndFrame()
     {
+        if (!GcCollectionHistory.IsAvailable)
+            return;
         // only a world or an import arms the settle. arming on every picture and mesh load would start a full
         // collection
         // plus its give-back passes in every quiet spell after one -xlinka
         bool loading = Assets.Asset.LoadingCount > 0;
         if (Volatile.Read(ref _arrivalPending) != 0)
             SettleAfterArrival();
-        SweepWhileLoading(loading);
+        // texture ladders start once loads go quiet and drop gigabytes of large buffers, so the sweeps go on with
+        // them. background passes only, the young budget still follows loads alone - xlinka
+        SweepWhileLoading(loading || Assets.VariantWorkers.Busy);
         var giveBack = (GiveBack)Volatile.Read(ref _giveBack);
         if (giveBack != GiveBack.None)
             GiveBackWhenDue(giveBack);
@@ -220,18 +254,43 @@ public static class GcPacer
         {
             if (_allocatedAt < 0)
                 KeepFullCollectionsInBackground();
+            else
+                LearnSmallShare(allocated - _youngFrom);
+            _youngFrom = allocated;
             _allocatedAt = allocated;
             _youngSeen = young;
             return;
         }
         long budget = Volatile.Read(ref _arrivalPending) != 0 || Assets.Asset.LoadingCount > 0 ? BudgetBytes : SteadyBudgetBytes;
-        if (allocated - _allocatedAt < budget)
+        if (allocated - _allocatedAt < budget / _smallShare)
             return;
         // a young collection can escalate to full so wait for it on a worker rather than the frame thread - xlinka
         _allocatedAt = allocated;
         if (NearMemoryLimit())
             return;
         RequestYoungCollection();
+    }
+
+    // THE YOUNG BUDGET IS SMALL OBJECTS ONLY. -xlinka
+    // the runtime only counts every byte made, and a load that churns large arrays asked for a young collection every
+    // few megabytes of them, hundreds of stops a minute that found gen 0 near empty. large arrays never go in gen 0,
+    // so what the last young collection found there against what was made since the one before is the small share,
+    // and the budget is held to that many small bytes - xlinka
+    private const double FewestSmall = 1.0 / 64;
+    private static double _smallShare = 1.0;
+    private static long _youngIndexSeen = -1;
+    private static long _youngFrom;
+
+    private static void LearnSmallShare(long made)
+    {
+        var info = GC.GetGCMemoryInfo(GCKind.Ephemeral);
+        if (info.Index == _youngIndexSeen)
+            return;
+        _youngIndexSeen = info.Index;
+        if (made < 1L << 20)
+            return;
+        double share = System.Math.Clamp((double)info.GenerationInfo[0].SizeBeforeBytes / made, FewestSmall, 1.0);
+        _smallShare = (_smallShare + share) * 0.5;
     }
 
     // NO FULL COLLECTION THAT STOPS THE GAME, UNLESS MEMORY IS RUNNING OUT. -xlinka

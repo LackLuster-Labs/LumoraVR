@@ -62,13 +62,21 @@ public class HookManager : IDisposable
         if (holder == Thread.CurrentThread || _lock == LockOwner.None)
             return;
 
-        throw new Exception($"Modifications from non-locking thread disallowed! Current lock: {held} on world " +
+        throw new Exception($"Change from a thread without the lock refused. Lock is {held} on world " +
             $"'{Owner?.Name ?? "?"}', held by thread {holder?.ManagedThreadId.ToString() ?? "none"}, " +
             $"current thread {Environment.CurrentManagedThreadId}");
     }
 
     // blocks while another thread holds it
     public void DataModelLock(Thread ownerThread) => Take(ownerThread, LockOwner.DataModel);
+
+    internal bool TryDataModelLock(Thread ownerThread)
+    {
+        if (!Monitor.TryEnter(_lockObj))
+            return false;
+        Entered(ownerThread, LockOwner.DataModel);
+        return true;
+    }
 
     public void DataModelUnlock() => Release(LockOwner.DataModel);
 
@@ -83,6 +91,11 @@ public class HookManager : IDisposable
     private void Take(Thread ownerThread, LockOwner kind)
     {
         Monitor.Enter(_lockObj);
+        Entered(ownerThread, kind);
+    }
+
+    private void Entered(Thread ownerThread, LockOwner kind)
+    {
         if (_depth++ > 0)
             return;
         _lockingThread = ownerThread;

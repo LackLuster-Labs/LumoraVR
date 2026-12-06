@@ -8,11 +8,12 @@ using Lumora.Core.Logging;
 
 namespace Lumora.Core;
 
-// coupled frames wait for the world until ActivationMs; decoupled frames draw the last state and lend a slice
-// recouple after sustained fits; a view below refresh rate may also recouple once world work falls below the activation threshold
-// no-world probe frames measure the view's actual period
-// in view-first mode the world stays on its worker; subtract view work, overrun and fixed slack from the period, excluding compositor wait from view work
-// use the second-highest recent view cost and overrun so a single stall does not shrink the budget - xlinka
+// coupled frames wait on the world up to ActivationMs, decoupled ones draw the last state and lend a slice
+// recouples after it fits for a while, a view under refresh rate can also recouple once world work drops
+// under the activation threshold. no-world probe frames measure the views real period
+// in view-first mode the world stays on its worker and the budget is the period minus view work, overrun
+// and fixed slack, compositor wait doesnt count as view work
+// second highest recent view cost and overrun so one stall cant shrink the budget - xlinka
 public sealed class FrameDecoupler
 {
     private const double SliceFloorMs = 1.0;
@@ -31,6 +32,8 @@ public sealed class FrameDecoupler
     private const double ViewFirstSlackMs = 0.5;
     // the views own part and the worlds run past its slice, the second highest of this many view frames
     private const int PeakFrames = 8;
+    // a view slower than this many refreshes alone is read as this many
+    private const int MaxRefreshes = 4;
     // a world frame running past this, 15 updates a second, lets the view go on without it
     public const double ActivationMs = 1000.0 / 15.0;
     // quick world frames in a row before the view waits on the world again
@@ -67,6 +70,9 @@ public sealed class FrameDecoupler
     private double _overshootMs = -1.0;
     private readonly PeakWindow _busyPeak = new(PeakFrames);
     private readonly PeakWindow _overshootPeak = new(PeakFrames);
+    // the views own part on its quicker frames, the second lowest of the last few. only a view that misses the panel
+    // rate even then takes a refresh more
+    private readonly PeakWindow _busyLow = new(PeakFrames, lowest: true);
 
     public FrameDecoupler()
     {
@@ -107,6 +113,7 @@ public sealed class FrameDecoupler
             _overshootMs = -1.0;
             _busyPeak.Clear();
             _overshootPeak.Clear();
+            _busyLow.Clear();
             Logger.Log(value
                 ? $"View first: the view holds {1000.0 / Engine.DisplayFrameMs:0} fps, the world gets whats left of each frame"
                 : "View first: off, the world and the view share the frame as on a monitor");
@@ -193,8 +200,9 @@ public sealed class FrameDecoupler
 
     // wallFrameMs is the previous whole display frame and lentMs is the world work it included
     // idleMs is time between drawing and the next frame's first work, or negative when unknown
+    // uploadMs is the main thread upload work this frame ran before the world's turn, inside wallFrameMs
     // no-world frames measure the view period rather than count as world overruns - xlinka
-    public void DisplayFrame(double wallFrameMs, double periodMs, double lentMs, double idleMs = -1.0)
+    public void DisplayFrame(double wallFrameMs, double periodMs, double lentMs, double idleMs = -1.0, double uploadMs = 0.0)
     {
         if (periodMs > 0.0 && double.IsFinite(periodMs))
             _periodMs = periodMs;
@@ -209,7 +217,8 @@ public sealed class FrameDecoupler
         {
             if (_decoupled)
                 _episodeViewFrames++;
-            ShareView(System.Math.Max(0.0, own - idleMs), lent);
+            double upload = uploadMs > 0.0 && double.IsFinite(uploadMs) ? uploadMs : 0.0;
+            ShareView(System.Math.Max(0.0, own - idleMs - upload), lent, upload);
             return;
         }
         if (!_decoupled)
@@ -236,27 +245,39 @@ public sealed class FrameDecoupler
         }
     }
 
-    // view first, the world gets the period less the views own part, never under the floor so it always moves. a slice
-    // ends at the worlds next safe point and the hand back takes a wake each way, so what the world really held past
-    // its slice comes off the next one too
-    private void ShareView(double viewBusy, double lent)
+    // view first, the world gets the refreshes the view takes alone less the views own part, never under the floor so
+    // it always moves. a view that misses the panel rate even on its quicker frames with that floor, the wake slack
+    // left out as it can come in under it, takes that many refreshes whatever the world does, the world gets the rest
+    // of the last one and not the floor while main sits out the wait. a slice ends at the worlds next safe point and
+    // the hand back takes a wake each way, so what the world really held past its slice comes off the next one too.
+    // uploads come in bursts, they stay out of the views own part and only the frame that ran them pays for them
+    // - xlinka
+    private void ShareView(double viewBusy, double lent, double upload)
     {
-        double busy = _busyPeak.Add(System.Math.Min(viewBusy, _periodMs));
+        double sample = System.Math.Min(viewBusy, _periodMs * MaxRefreshes);
+        double busy = _busyPeak.Add(sample);
+        double quick = _busyLow.Add(sample);
         Volatile.Write(ref _viewBusyMs, busy);
         if (lent > 0.0)
             _overshootMs = _overshootPeak.Add(System.Math.Min(System.Math.Max(0.0, lent - _sliceMs), _periodMs));
-        double budget = System.Math.Max(SliceFloorMs, _periodMs - ViewFirstSlackMs);
-        double share = budget - busy - System.Math.Max(0.0, _overshootMs);
+        int refreshes = System.Math.Clamp((int)System.Math.Ceiling((quick + upload + SliceFloorMs) / _periodMs), 1, MaxRefreshes);
+        double budget = System.Math.Max(SliceFloorMs, refreshes * _periodMs - ViewFirstSlackMs);
+        double share = budget - busy - upload - System.Math.Max(0.0, _overshootMs);
         Volatile.Write(ref _sliceMs, System.Math.Clamp(share, SliceFloorMs, budget));
     }
 
-    // the last few samples, read as the second highest of them
+    // the last few samples, read as the second highest of them, or the second lowest
     private sealed class PeakWindow
     {
         private readonly double[] _samples;
+        private readonly double _sign;
         private int _count, _at;
 
-        public PeakWindow(int size) => _samples = new double[size];
+        public PeakWindow(int size, bool lowest = false)
+        {
+            _samples = new double[size];
+            _sign = lowest ? -1.0 : 1.0;
+        }
 
         public void Clear() => _count = _at = 0;
 
@@ -269,7 +290,7 @@ public sealed class FrameDecoupler
             double first = double.MinValue, second = double.MinValue;
             for (int i = 0; i < _count; i++)
             {
-                double x = _samples[i];
+                double x = _samples[i] * _sign;
                 if (x > first)
                 {
                     second = first;
@@ -278,7 +299,7 @@ public sealed class FrameDecoupler
                 else if (x > second)
                     second = x;
             }
-            return _count > 1 ? second : first;
+            return (_count > 1 ? second : first) * _sign;
         }
     }
 

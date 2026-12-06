@@ -23,7 +23,7 @@ public static class FavouriteKeyboard
 
     private static readonly string[] Categories =
     {
-        "UI/Helio", "Assets/Materials", "Assets/Textures", "Assets/Procedural Meshes", "Assets/Material Property Blocks",
+        "UI/Helio", "Assets/Materials", "Assets/Textures", "Assets/Meshes", "Assets/Material Overrides",
         "Utility/Transforms", "Utility/Values",
     };
 

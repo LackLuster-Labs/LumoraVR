@@ -499,7 +499,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
         if (IsInInitPhase && newParent != null && !newParent.IsInInitPhase)
         {
-            throw new InvalidOperationException("Cannot change parent while in initialization phase.");
+            throw new InvalidOperationException("A slot keeps its parent until it has finished setting up");
         }
 
         if (newParent == null && World != null)
@@ -1617,7 +1617,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             if (syncRef.Target == null)
                 return;
 
-            Logging.Logger.Warn($"Tried to assign root slot parent. NewParent={syncRef.Target}");
+            Logging.Logger.Warn($"The root slot takes no parent, {syncRef.Target} refused");
             // config-locked member, the fix needs the WorldConfigEdit scope like the engine's own paths
             World?.RunSynchronously(() =>
             {
@@ -1638,7 +1638,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         {
             if (World?.RootSlot != null)
             {
-                Logging.Logger.Warn("New parent is null, resetting to the root slot.");
+                Logging.Logger.Warn("Parent went missing, the slot goes under the root");
                 World.RunSynchronously(() => syncRef.Target = World.RootSlot);
             }
             return;
@@ -2296,9 +2296,27 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     public override DataTreeNode Save(SaveControl control)
     {
+        var dictionary = SaveOwn(control);
+
+        // child slots recurse, always Slot so no type tag
+        var childList = new DataTreeList();
+        foreach (var child in Children)
+        {
+            if (child == null || !control.Writes(child) || control.LeavesOut(child))
+                continue;
+            childList.Add(child.Save(control));
+        }
+        dictionary.Add("Children", childList);
+
+        return dictionary;
+    }
+
+    // members and components without the children, the undo pen writes those a few at a time - xlinka
+    internal DataTreeDictionary SaveOwn(SaveControl control)
+    {
         var dictionary = (DataTreeDictionary)base.Save(control);
 
-        // a bone a chain swings on this machine goes in at rest, see DynamicBoneChain.RestForSave -xlinka
+        // a bone a chain swings on this machine goes in at rest, see SpringChain.RestForSave -xlinka
         if (control.SwungBones != null && control.SwungBones.TryGetValue(this, out var rest))
         {
             if (rest.Turn is { } turn)
@@ -2321,17 +2339,6 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             componentList.Add(entry);
         }
         dictionary.Add("Components", componentList);
-
-        // child slots recurse, always Slot so no type tag
-        var childList = new DataTreeList();
-        foreach (var child in Children)
-        {
-            if (child == null || !control.Writes(child) || control.LeavesOut(child))
-                continue;
-            childList.Add(child.Save(control));
-        }
-        dictionary.Add("Children", childList);
-
         return dictionary;
     }
 
@@ -2480,7 +2487,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         var control = new SaveControl(this, refTranslator)
         {
             SaveNonPersistent = saveNonPersistent,
-            SwungBones = DynamicBoneChain.RestForSave(World),
+            SwungBones = SpringChain.RestForSave(World),
         };
 
         var rootHierarchy = new HashSet<Slot>();
@@ -2833,9 +2840,9 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
     }
 
-    // defer startup until every staged slot exists and re-enter scope for each slice
-    // small objects or stopped worlds load in one call; whenStarted permits placement after own fields load
-    // whenDone receives the complete object or null on failure or destruction - xlinka
+    // startup waits till every staged slot exists and scope is re-entered for each slice
+    // small objects or a stopped world load in one call. whenStarted allows placement once its own fields load
+    // whenDone gets the whole object, or null if it failed or got destroyed - xlinka
     public void LoadObjectStaged(DataTreeDictionary node, Func<IDisposable?>? scope, Action<Slot>? whenStarted, Action<Slot?>? whenDone)
     {
         if (IsDestroyed)
@@ -3923,7 +3930,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
     {
         if (World == null || Lumora.Warden.PermissionEngine.InSystemBypass || Security.ItemSeals.WouldStack(this, parent) is not { } stacked)
             return false;
-        Logging.Logger.Log($"Slot: refused to duplicate '{Name.Value}' into '{parent.Name.Value}': it has Avatar Protection for someone else");
+        Logging.Logger.Log($"Slot: refused to duplicate '{Name.Value}' into '{parent.Name.Value}': it has an Avatar Seal for someone else");
         Security.ItemSeals.TellStacked(World, stacked);
         return true;
     }
@@ -4516,7 +4523,11 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
                 MoveSurvivorOut(child, survivorParent, fromReplication: s_replicatedDestroyDepth > 0);
         }
         foreach (var child in _localChildren.ToArray())
-            child.Destroy();
+        {
+            // same as above, a loom card lifted out as its node goes stays out - xlinka
+            if (ReferenceEquals(child._parent, this))
+                child.Destroy();
+        }
 
         foreach (var component in _components.ToArray())
         {
@@ -4579,7 +4590,10 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
                 MoveSurvivorOut(child, survivorParent, fromReplication: true);
         }
         foreach (var child in _localChildren.ToArray())
-            child.Destroy();
+        {
+            if (ReferenceEquals(child._parent, this))
+                child.Destroy();
+        }
 
         foreach (var component in _components.ToArray())
             RemoveComponentWithoutSync(component);

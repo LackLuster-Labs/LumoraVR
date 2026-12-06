@@ -137,22 +137,30 @@ public sealed class DataModelPermissionController
     // saved with the world or in the worlds kit on a body = anyone allowed to touch things here
     // saved by a user = that user while theyre here
     // anything else = the user pressing it, PermissionEngine.EnterControlUse -xlinka
-    public PermissionEngine.ControlUseScope EnterControlUse(Component? control, User? user)
+    public PermissionEngine.ControlUseScope EnterControlUse(Component? control, User? user, User? inputUser = null)
     {
         if (control == null || control.IsDestroyed || control.ReferenceID.IsLocalID)
-            return _engine.EnterControlUse(null, user, null, saved: false);
+            return _engine.EnterControlUse(null, inputUser ?? user, null, saved: false, inputUser: inputUser);
         bool usable = TakesInput(control);
+        if (IsInspectorControl(control))
+            return _engine.EnterControlUse(control, inputUser ?? user, null, saved: false, usable, inputUser);
         if (Components.Avatar.WorldInjected.Covers(control))
-            return _engine.EnterControlUse(control, user, null, saved: true, usable);
+            return _engine.EnterControlUse(control, user, null, saved: true, usable, inputUser);
         bool saved = SavesWithWorld(control);
         // maker = the user holding the byte it was minted in, bytes never change hands within a session
         var author = saved && !control.ReferenceID.IsAuthorityID ? _world.UserHoldingByte(control.ReferenceID.GetUserByte()) : null;
-        return _engine.EnterControlUse(control, user, author, saved, usable);
+        return _engine.EnterControlUse(control, user, author, saved, usable, inputUser);
     }
 
     // a switched off or read only element takes no input so its use opens nothing for its own state
     private static bool TakesInput(Component control)
-        => control is Helio.UI.InteractionElement { CanInteract: true } element && element is not Helio.UI.TextInput { ReadOnly.Value: true };
+        => control is Helio.UI.PointerElement { CanInteract: true } element && element is not Helio.UI.TextInput { ReadOnly.Value: true };
+
+    private static bool IsInspectorControl(Component control)
+        => control.Slot.GetComponentInParents<Components.SceneInspectorPanel>() != null
+           || control.Slot.GetComponentInParents<Components.MaterialInspectorPanel>() != null
+           || control.Slot.GetComponentInParents<Components.UserInspectorPanel>() != null
+           || control.Slot.GetComponentInParents<Components.EditorRow>() != null;
 
     // a menu entry the world injected on spawn is the worlds own control on that users body, same use as a saved
     // world panel
@@ -382,7 +390,8 @@ public sealed class DataModelPermissionController
 
     public bool RoleReaches(DataModelPermissionRole actor, DataModelPermissionRole target) => _engine.Reaches(actor, target);
 
-    // Apply the wearer's Script permission only to graphs under their root whose nodes all use bytes they hold; carried world content keeps its own script rights. - xlinka
+    // the wearers Script permission only counts for graphs under their root whose nodes all use bytes they hold,
+    // world content they carry keeps its own script rights - xlinka
     public bool AllowsScriptsFor(Scripting.ScriptNodeGroup? group)
     {
         var user = group?.Slot?.ActiveUserRoot?.ActiveUser;
@@ -441,6 +450,13 @@ public sealed class DataModelPermissionController
     {
         try
         {
+            var actor = sender ?? PermissionEngine.CurrentActor ?? _world.LocalUser;
+            if (!PermissionEngine.InSystemBypass && Enabled && _world.State == World.WorldState.Running
+                && (sender == null || _world.IsAuthority) && actor != null
+                && Security.ItemSeals.JudgeEdit(parent, actor,
+                    sender == null ? PermissionEngine.CurrentControlUserFor(_world) as User : null, below: false, out _)
+                    == Security.SealVerdict.Refused)
+                return false;
             return _engine.AllowsPlacingUnder(sender, placed, parent, isNetwork: sender != null);
         }
         catch (Exception ex)

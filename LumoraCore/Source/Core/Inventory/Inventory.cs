@@ -389,8 +389,8 @@ public static partial class Inventory
             : InventoryResult.Success(InventoryLocale.Moved(entry.Name, targetName).Resolve());
     }
 
-    // a kept link is removed, the linked folder stays. a direct share is taken out of the account's inventory, a
-    // group's share stays while the account is in the group
+    // a kept link is removed, the linked folder stays, and taking out what came from a share is this account's no
+    // to it. a row a share put straight in, which older services list, is declined the same way
     public static async Task<InventoryResult> DeleteAsync(InventoryEntry entry)
     {
         if (!IsSignedIn)
@@ -402,10 +402,6 @@ public static partial class Inventory
                 return NotSignedIn();
             if (entry.IsLibrary)
                 return InventoryResult.Failure(InventoryLibraryLocale.Stays.Resolve());
-            if (entry.Link!.Via == "group")
-                return InventoryResult.Failure((entry.Link.ViaName is { } via
-                    ? InventoryLocale.GroupShared(entry.Name, via)
-                    : InventoryLocale.GroupSharedYours(entry.Name)).Resolve());
             var gone = entry.IsKeptLink
                 ? await client.DeleteInventoryLink(entry.Id).ConfigureAwait(false)
                 : await client.DeclineInventoryShare(entry.Id).ConfigureAwait(false);
@@ -554,6 +550,10 @@ public static partial class Inventory
             return Task.FromResult(InventoryResult.Failure(InventoryLocale.WorldLoading.Resolve()));
         if (!IsSignedIn)
             return Task.FromResult(NotSignedIn());
+        // writing over its own item is the host's, any other save is a copy - xlinka
+        bool over = itemId != null;
+        if (over ? !WorldSaveRights.MaySaveOver(world) : !WorldSaveRights.MayCopy(world))
+            return Task.FromResult(InventoryResult.Failure((over ? InventoryLocale.WorldSaveHostOnly : InventoryLocale.WorldCopyHostOnly).Resolve()));
         if (PublishedWorldCopies.Refuses(world, out var copyRefusal))
             return Task.FromResult(InventoryResult.Failure(copyRefusal ?? string.Empty) with { Code = PublishedWorldCopies.RefusedCode });
 

@@ -41,6 +41,7 @@ public static class AccountEmail
     private static bool _joinsHeld;
     private static string? _address;
     private static bool _ageFlag;
+    private static bool _ageCheck;
     private static DateTime _readAt = DateTime.MinValue;
     private static Task<bool>? _reading;
     private static DateTime _resendReady = DateTime.MinValue;
@@ -59,6 +60,8 @@ public static class AccountEmail
     public static string? Address { get { lock (Gate) return _address; } }
     // from the same account read, false until it lands
     public static bool AgeFlag { get { lock (Gate) return _ageFlag; } }
+    // the service offers an age check to this account, from the same read
+    public static bool AgeCheckAvailable { get { lock (Gate) return _ageCheck; } }
     public static string? Account { get { lock (Gate) return _account; } }
     public static long Revision { get { lock (Gate) return _revision; } }
 
@@ -121,6 +124,7 @@ public static class AccountEmail
         _joinsHeld = false;
         _address = null;
         _ageFlag = false;
+        _ageCheck = false;
         _account = null;
         _readAt = DateTime.MinValue;
         _reading = null;
@@ -177,7 +181,7 @@ public static class AccountEmail
                 if (generation != _generation)
                     return false;
                 bool before = _savesHeld;
-                var state = (_known, _verified, _savesHeld, _joinsHeld, _address, _account, _ageFlag);
+                var state = (_known, _verified, _savesHeld, _joinsHeld, _address, _account, _ageFlag, _ageCheck);
                 if (me.Success && me.Data != null)
                 {
                     answered = true;
@@ -187,6 +191,7 @@ public static class AccountEmail
                     _account = me.Data.Id;
                     _joinsHeld = me.Data.JoinBlock == NotVerifiedCode;
                     _ageFlag = me.Data.AgeVerified;
+                    _ageCheck = me.Data.AgeCheckAvailable;
                     if (quota is { Success: true, Data: { } figures })
                         _savesHeld = figures.SaveBlock == NotVerifiedCode;
                     else if (_verified)
@@ -194,7 +199,7 @@ public static class AccountEmail
                     _readAt = DateTime.UtcNow;
                 }
                 released = before && !_savesHeld;
-                changed = state != (_known, _verified, _savesHeld, _joinsHeld, _address, _account, _ageFlag);
+                changed = state != (_known, _verified, _savesHeld, _joinsHeld, _address, _account, _ageFlag, _ageCheck);
                 if (answered && _freshSignIn)
                 {
                     _freshSignIn = false;

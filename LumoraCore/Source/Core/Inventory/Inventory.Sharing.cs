@@ -142,9 +142,77 @@ public static partial class Inventory
     // refusal text the share page shows as is
     public static string ShareProblem(ApiResponse answer) => answer.Error switch
     {
+        "slow-down" => InventoryLocale.TooManyShares.Resolve(),
         "not-friend" => InventoryLocale.FriendsOnly.Resolve(),
         "not-member" => InventoryLocale.GroupsOnly.Resolve(),
         "forbidden" or "read-only" => InventoryLocale.OwnerOnly.Resolve(),
         _ => string.IsNullOrWhiteSpace(answer.Message) ? InventoryLocale.DidNotGoThrough.Resolve() : answer.Message!,
     };
+
+    // CONSENT: a share to this account or a group of its waits until it says yes - xlinka
+
+    public const string SharedFolderPrefix = "shared-with-me-";
+
+    // the one folder accepted shares land in, the service makes it on the first yes and again after a delete
+    public static string? SharedFolderId => InventorySync.Account is { Length: > 0 } account ? SharedFolderPrefix + account : null;
+
+    public static bool IsSharedFolder(in InventoryEntry entry)
+        => entry.IsFolder && !entry.IsLink && string.IsNullOrEmpty(entry.OwnerId) && entry.Id == SharedFolderId;
+
+    public static async Task<InventoryResult> AcceptShareAsync(InventoryShareRequest request)
+    {
+        var client = Client;
+        if (client == null || !client.IsAuthenticated)
+            return NotSignedIn();
+        var answer = await client.AcceptInventoryShare(request.Id, InventoryLocale.SharedFolderName.Resolve()).ConfigureAwait(false);
+        ShareInbox.Refresh();
+        if (answer.Success)
+        {
+            InventorySync.Touch();
+            return InventoryResult.Success(InventoryLocale.ShareAccepted(request.Name).Resolve());
+        }
+        if (answer.Error == AccountEmail.NotVerifiedCode)
+        {
+            AccountEmail.Refused(saves: true, joins: false);
+            return new InventoryResult(false, AccountEmailLocale.SaveRefused.Resolve()) { Code = AccountEmail.NotVerifiedCode };
+        }
+        return InventoryResult.Failure(answer.Status == HttpStatusCode.NotFound ? InventoryLocale.ShareGone.Resolve() : answer.Message ?? InventoryLocale.DidNotGoThrough.Resolve());
+    }
+
+    public static async Task<InventoryResult> DeclineShareAsync(InventoryShareRequest request)
+    {
+        var client = Client;
+        if (client == null || !client.IsAuthenticated)
+            return NotSignedIn();
+        var answer = await client.DeclineInventoryShare(request.Id).ConfigureAwait(false);
+        ShareInbox.Refresh();
+        if (answer.Success || answer.Status == HttpStatusCode.NotFound)
+            return InventoryResult.Success(InventoryLocale.ShareDeclined(request.Name).Resolve());
+        return InventoryResult.Failure(answer.Message ?? InventoryLocale.DidNotGoThrough.Resolve());
+    }
+
+    // their waiting shares become a no and nothing new from them reaches this account
+    public static async Task<InventoryResult> BlockSharerAsync(string userId, string name)
+    {
+        var client = Client;
+        if (client == null || !client.IsAuthenticated)
+            return NotSignedIn();
+        var answer = await client.BlockSharer(userId).ConfigureAwait(false);
+        ShareInbox.Refresh();
+        return answer.Success
+            ? InventoryResult.Success(InventoryLocale.SharerBlocked(name).Resolve())
+            : InventoryResult.Failure(answer.Message ?? InventoryLocale.DidNotGoThrough.Resolve());
+    }
+
+    public static async Task<InventoryResult> UnblockSharerAsync(string userId, string name)
+    {
+        var client = Client;
+        if (client == null || !client.IsAuthenticated)
+            return NotSignedIn();
+        var answer = await client.UnblockSharer(userId).ConfigureAwait(false);
+        ShareInbox.Refresh();
+        return answer.Success || answer.Status == HttpStatusCode.NotFound
+            ? InventoryResult.Success(InventoryLocale.SharerUnblocked(name).Resolve())
+            : InventoryResult.Failure(answer.Message ?? InventoryLocale.DidNotGoThrough.Resolve());
+    }
 }

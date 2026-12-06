@@ -14,6 +14,8 @@ public static class EngineSettings
 
     private static bool _dirty;
     private static bool _loaded;
+    private static int _changeBatchDepth;
+    private static bool _changeBatchPending;
 
     // INPUT
 
@@ -91,6 +93,14 @@ public static class EngineSettings
     {
         get => _hapticsStrength;
         set => SetValue(ref _hapticsStrength, SettingsCatalog.HapticsStrength.Clamp(value));
+    }
+
+    // how far a grip closes before it grabs, squeeze force on a force sensing grip and the pull everywhere else -xlinka
+    private static float _gripPressure = Input.VRController.GripPressThreshold;
+    public static float GripPressure
+    {
+        get => _gripPressure;
+        set => SetValue(ref _gripPressure, SettingsCatalog.GripPressure.Clamp(value));
     }
 
     // m/s, noclip module only
@@ -205,6 +215,14 @@ public static class EngineSettings
         set => SetValue(ref _armReach, SettingsCatalog.ArmReach.Clamp(value));
     }
 
+    // degrees the arms hang out from the body and tracked elbows swing out, for wide or round avatars
+    private static float _handSpacing;
+    public static float HandSpacing
+    {
+        get => _handSpacing;
+        set => SetValue(ref _handSpacing, SettingsCatalog.HandSpacing.Clamp(value));
+    }
+
     private static bool _avatarArrival = true;
     public static bool AvatarArrival
     {
@@ -253,6 +271,55 @@ public static class EngineSettings
         set => SetValue(ref _steamLinkPort, SettingsCatalog.SteamLinkPort.ClampInt(value));
     }
 
+    private static bool _vrcFaceTracking = false;
+    public static bool VrcFaceTracking
+    {
+        get => _vrcFaceTracking;
+        set => SetValue(ref _vrcFaceTracking, value);
+    }
+
+    private static int _vrcFaceTrackingPort = SettingsCatalog.DefaultVrcFaceTrackingPort;
+    public static int VrcFaceTrackingPort
+    {
+        get => _vrcFaceTrackingPort;
+        set => SetValue(ref _vrcFaceTrackingPort, SettingsCatalog.VrcFaceTrackingPort.ClampInt(value));
+    }
+
+    private static bool _slimeVrTrackingEnabled;
+    public static bool SlimeVrTrackingEnabled
+    {
+        get => _slimeVrTrackingEnabled;
+        set => SetValue(ref _slimeVrTrackingEnabled, value);
+    }
+
+    private static string _slimeVrServerAddress = SettingsCatalog.DefaultSlimeVrServerAddress;
+    public static string SlimeVrServerAddress
+    {
+        get => _slimeVrServerAddress;
+        set => SetValue(ref _slimeVrServerAddress, (value ?? string.Empty).Trim());
+    }
+
+    private static int _slimeVrListenPort = SettingsCatalog.DefaultSlimeVrListenPort;
+    public static int SlimeVrListenPort
+    {
+        get => _slimeVrListenPort;
+        set => SetValue(ref _slimeVrListenPort, SettingsCatalog.SlimeVrPort.ClampInt(value));
+    }
+
+    private static int _slimeVrServerPort = SettingsCatalog.DefaultSlimeVrServerPort;
+    public static int SlimeVrServerPort
+    {
+        get => _slimeVrServerPort;
+        set => SetValue(ref _slimeVrServerPort, SettingsCatalog.SlimeVrPort.ClampInt(value));
+    }
+
+    private static bool _picoMotionTrackingEnabled;
+    public static bool PicoMotionTrackingEnabled
+    {
+        get => _picoMotionTrackingEnabled;
+        set => SetValue(ref _picoMotionTrackingEnabled, value);
+    }
+
     private static bool _sranipalTracking = false;
     public static bool SRanipalTracking
     {
@@ -297,6 +364,21 @@ public static class EngineSettings
         _stored[key] = Text(true);
         Changed?.Invoke();
         return true;
+    }
+
+    public enum NameplateVisibilityMode
+    {
+        ShowAll,
+        HideAll,
+        HideFriends,
+        HideNonFriends,
+    }
+
+    private static NameplateVisibilityMode _nameplates = NameplateVisibilityMode.ShowAll;
+    public static NameplateVisibilityMode Nameplates
+    {
+        get => _nameplates;
+        set => SetEnum(ref _nameplates, Enum.IsDefined(value) ? value : NameplateVisibilityMode.ShowAll);
     }
 
     // CHAT
@@ -363,6 +445,66 @@ public static class EngineSettings
         set => SetValue(ref _noticeFriendsOnline, value);
     }
 
+    // a short corner notice when the mute key flips the mic, a screen only -xlinka
+    private static bool _noticeMute = true;
+    public static bool NoticeMute
+    {
+        get => _noticeMute;
+        set => SetValue(ref _noticeMute, value);
+    }
+
+    // a short chime as each kind of notice shows, on the UI volume -xlinka
+    private static bool _noticeSoundMessages = true;
+    public static bool NoticeSoundMessages
+    {
+        get => _noticeSoundMessages;
+        set => SetValue(ref _noticeSoundMessages, value);
+    }
+
+    private static bool _noticeSoundInvites = true;
+    public static bool NoticeSoundInvites
+    {
+        get => _noticeSoundInvites;
+        set => SetValue(ref _noticeSoundInvites, value);
+    }
+
+    private static bool _noticeSoundJoins = true;
+    public static bool NoticeSoundJoins
+    {
+        get => _noticeSoundJoins;
+        set => SetValue(ref _noticeSoundJoins, value);
+    }
+
+    private static bool _noticeSoundOnline = true;
+    public static bool NoticeSoundOnline
+    {
+        get => _noticeSoundOnline;
+        set => SetValue(ref _noticeSoundOnline, value);
+    }
+
+    private static bool _noticeSoundMute = true;
+    public static bool NoticeSoundMute
+    {
+        get => _noticeSoundMute;
+        set => SetValue(ref _noticeSoundMute, value);
+    }
+
+    // the screen corner desktop notices stack in, a headset shows them in front of you instead
+    public enum ScreenCorner
+    {
+        BottomRight,
+        BottomLeft,
+        TopRight,
+        TopLeft,
+    }
+
+    private static ScreenCorner _noticeCorner = ScreenCorner.BottomRight;
+    public static ScreenCorner NoticeCorner
+    {
+        get => _noticeCorner;
+        set => SetEnum(ref _noticeCorner, SettingsCatalog.NoticeCorner.Clamp(value));
+    }
+
     // AUDIO
 
     private static float _masterVolume = 1f;
@@ -391,6 +533,27 @@ public static class EngineSettings
     {
         get => _voiceVolume;
         set => SetValue(ref _voiceVolume, SettingsCatalog.VoiceVolume.Clamp(value));
+    }
+
+    private static float _voiceDirectionality = 1f;
+    public static float VoiceDirectionality
+    {
+        get => _voiceDirectionality;
+        set => SetValue(ref _voiceDirectionality, SettingsCatalog.VoiceDirectionality.Clamp(value));
+    }
+
+    private static float _voiceFalloff = 0.75f;
+    public static float VoiceFalloff
+    {
+        get => _voiceFalloff;
+        set => SetValue(ref _voiceFalloff, SettingsCatalog.VoiceFalloff.Clamp(value));
+    }
+
+    private static float _voiceHearingRange = 25f;
+    public static float VoiceHearingRange
+    {
+        get => _voiceHearingRange;
+        set => SetValue(ref _voiceHearingRange, SettingsCatalog.VoiceHearingRange.Clamp(value));
     }
 
     private static float _uiVolume = 1f;
@@ -660,6 +823,13 @@ public static class EngineSettings
     // standalone headsets and phones share a small disk with everything else
     public static int DefaultAssetCacheGigabytes => Engine.UseConstrainedResources ? 4 : 10;
 
+    private static bool _createCloudVariablesOnImport = true;
+    public static bool CreateCloudVariablesOnImport
+    {
+        get => _createCloudVariablesOnImport;
+        set => SetValue(ref _createCloudVariablesOnImport, value);
+    }
+
     // NETWORK
     // stays with this machine, not the account. transport reads NetworkOptions, kept in step by setters and Load -xlinka
 
@@ -831,10 +1001,74 @@ public static class EngineSettings
         set => SetValue(ref _fieldOfView, SettingsCatalog.FieldOfView.Clamp(value));
     }
 
+    // screen view zoom as a magnification, 2 shows things twice as big. each press of the zoom key starts here, the
+    // wheel moves it while zoomed, least and most are where the wheel stops - xlinka
+    private static float _viewZoom = 3f;
+    public static float ViewZoom
+    {
+        get => _viewZoom;
+        set => SetValue(ref _viewZoom, System.Math.Clamp(SettingsCatalog.ViewZoom.Clamp(value), _viewZoomMin, _viewZoomMax));
+    }
+
+    // under 1x so scrolling out while zoomed goes wider than the field of view - xlinka
+    private static float _viewZoomMin = 0.5f;
+    public static float ViewZoomMin
+    {
+        get => _viewZoomMin;
+        set
+        {
+            float min = SettingsCatalog.ViewZoom.Clamp(value);
+            SetValue(ref _viewZoomMin, min);
+            if (_viewZoomMax < min)
+                SetValue(ref _viewZoomMax, min);
+            if (_viewZoom < min)
+                SetValue(ref _viewZoom, min);
+        }
+    }
+
+    private static float _viewZoomMax = 10f;
+    public static float ViewZoomMax
+    {
+        get => _viewZoomMax;
+        set
+        {
+            float max = SettingsCatalog.ViewZoom.Clamp(value);
+            SetValue(ref _viewZoomMax, max);
+            if (_viewZoomMin > max)
+                SetValue(ref _viewZoomMin, max);
+            if (_viewZoom > max)
+                SetValue(ref _viewZoom, max);
+        }
+    }
+
+    // the zoom key zooms until it is pressed again instead of while it is held - xlinka
+    private static bool _viewZoomToggles;
+    public static bool ViewZoomToggles
+    {
+        get => _viewZoomToggles;
+        set => SetValue(ref _viewZoomToggles, value);
+    }
+
+    // the wheel's zoom becomes the Zoom setting when the zoom ends, so the next press starts there - xlinka
+    private static bool _viewZoomKeeps;
+    public static bool ViewZoomKeeps
+    {
+        get => _viewZoomKeeps;
+        set => SetValue(ref _viewZoomKeeps, value);
+    }
+
+    // the free look key turns the head until it is pressed again instead of while it is held - xlinka
+    private static bool _freeLookToggles;
+    public static bool FreeLookToggles
+    {
+        get => _freeLookToggles;
+        set => SetValue(ref _freeLookToggles, value);
+    }
+
     private static float _renderScale = 1f;
     public static float RenderScale
     {
-        get => _renderScale;
+        get => GraphicsPolicy.LimitRenderScale(_renderScale);
         set => SetValue(ref _renderScale, SettingsCatalog.RenderScale.Clamp(value));
     }
 
@@ -845,12 +1079,12 @@ public static class EngineSettings
         set => SetValue(ref _dynamicResolution, value);
     }
 
-    // 0 bilinear, 1 FSR 1, 2 FSR 2. Desktop Forward+ only; mobile rendering lacks these upscalers.
-    // XR stays bilinear because temporal upscaling is unsupported. Applies below 1.0 scale - xlinka
+    // 0 bilinear, 1 FSR 1, 2 FSR 2, desktop Forward+ only since mobile rendering has neither upscaler
+    // XR stays bilinear, no temporal upscaling there. only kicks in below 1.0 scale - xlinka
     private static int _upscaler;
     public static int Upscaler
     {
-        get => _upscaler;
+        get => GraphicsPolicy.AllowsUpscaling ? _upscaler : 0;
         set => SetValue(ref _upscaler, SettingsCatalog.Upscaler.ClampInt(value));
     }
 
@@ -880,7 +1114,7 @@ public static class EngineSettings
     private static int _maxTextureSize;
     public static int MaxTextureSize
     {
-        get => _maxTextureSize;
+        get => GraphicsPolicy.LimitTextureSize(_maxTextureSize);
         set => SetValue(ref _maxTextureSize, SnapTextureSize(value));
     }
 
@@ -910,16 +1144,16 @@ public static class EngineSettings
     private static bool _reflectionsEnabled = true;
     public static bool ReflectionsEnabled
     {
-        get => _reflectionsEnabled;
+        get => GraphicsPolicy.AllowsReflectionProbes && _reflectionsEnabled;
         set => SetValue(ref _reflectionsEnabled, value);
     }
 
     // reflection atlas resolution is fixed at renderer startup and has no runtime setter - xlinka
 
     // threaded rendering needs a restart because the renderer selects it before managed startup.
-    // main-thread texture reads wait for it, and fluids cannot use its rendering device.
-    // experimental, off by default and stored per machine - xlinka
-    private static bool _separateRenderThread = false;
+    // on by default, desktop and headset, on engine builds with the handle fixes, see RenderThreadModel. fluids only draw
+    // while it is on, their device work is recorded on main. stored per machine - xlinka
+    private static bool _separateRenderThread = true;
     public static bool SeparateRenderThread
     {
         get => _separateRenderThread;
@@ -931,7 +1165,7 @@ public static class EngineSettings
     private static float _lodBias = 1f;
     public static float LodBias
     {
-        get => _lodBias;
+        get => GraphicsPolicy.LimitLodBias(_lodBias);
         set => SetValue(ref _lodBias, SettingsCatalog.LodBias.Clamp(value));
     }
 
@@ -939,7 +1173,7 @@ public static class EngineSettings
     private static float _meshLodThreshold = 2f;
     public static float MeshLodThreshold
     {
-        get => _meshLodThreshold;
+        get => GraphicsPolicy.LimitMeshLodThreshold(_meshLodThreshold);
         set => SetValue(ref _meshLodThreshold, SettingsCatalog.MeshLodThreshold.ClampOptional(value));
     }
 
@@ -957,7 +1191,7 @@ public static class EngineSettings
         Smooth,
     }
 
-    // read live by TurnSubmodule, every smooth locomotion module has one
+    // read live by TurnStep, every smooth locomotion module has one
     private static TurnStyle _turnMode = TurnStyle.Snap;
     public static TurnStyle TurnMode
     {
@@ -982,6 +1216,21 @@ public static class EngineSettings
     }
 
     // forward source for VR smooth movement, read live by locomotion. desktop always walks where the view faces
+    private static bool _freeHandTankControls;
+    public static bool FreeHandTankControls
+    {
+        get => _freeHandTankControls;
+        set => SetValue(ref _freeHandTankControls, value);
+    }
+
+    // read live by the input map, both hands busy with a laser hold or a tool and neither stick moves you
+    private static bool _stillWithBothHandsBusy;
+    public static bool StillWithBothHandsBusy
+    {
+        get => _stillWithBothHandsBusy;
+        set => SetValue(ref _stillWithBothHandsBusy, value);
+    }
+
     private static MovementDirection _movementDirection = MovementDirection.Head;
     public static MovementDirection MovementDirection
     {
@@ -1011,6 +1260,45 @@ public static class EngineSettings
         get => _gizmoControls;
         set => SetEnum(ref _gizmoControls, Enum.IsDefined(value) ? value : GizmoControlStyle.ContextMenu);
     }
+
+    public enum HotbarEdge
+    {
+        Left,
+        Right,
+        Top,
+        Bottom,
+    }
+
+    public enum HotbarAlignment
+    {
+        Start,
+        Center,
+        End,
+    }
+
+    private static HotbarEdge _hotbarPosition = HotbarEdge.Left;
+    public static HotbarEdge HotbarPosition
+    {
+        get => _hotbarPosition;
+        set => SetEnum(ref _hotbarPosition, Enum.IsDefined(value) ? value : HotbarEdge.Left);
+    }
+
+    private static HotbarAlignment _hotbarAlign = HotbarAlignment.Center;
+    public static HotbarAlignment HotbarAlign
+    {
+        get => _hotbarAlign;
+        set => SetEnum(ref _hotbarAlign, Enum.IsDefined(value) ? value : HotbarAlignment.Center);
+    }
+
+    private static float _hotbarSpacing = SettingsCatalog.DefaultHotbarSpacing;
+    public static float HotbarSpacing
+    {
+        get => _hotbarSpacing;
+        set => SetValue(ref _hotbarSpacing, ClampHotbarSpacing(value));
+    }
+
+    private static float ClampHotbarSpacing(float value)
+        => float.IsFinite(value) ? SettingsCatalog.HotbarSpacing.Clamp(value) : SettingsCatalog.DefaultHotbarSpacing;
 
     public enum ReticleShape
     {
@@ -1071,6 +1359,14 @@ public static class EngineSettings
         set => SetValue(ref _tooltipDelay, SettingsCatalog.TooltipDelay.Clamp(value));
     }
 
+    // wheel, stick and touchpad steps on every UI scroll, 1 is stock -xlinka
+    private static float _scrollSpeed = 1f;
+    public static float ScrollSpeed
+    {
+        get => _scrollSpeed;
+        set => SetValue(ref _scrollSpeed, SettingsCatalog.ScrollSpeed.Clamp(value));
+    }
+
     // where the headset dash opens in the users own metres at any size, distance ahead of the eyes, height against
     // them and size vs stock
     // set by grabbing and moving or stretching the dash, never a slider. 0.85 m ahead puts the stock 1 m panel at
@@ -1096,20 +1392,57 @@ public static class EngineSettings
         set => SetValue(ref _dashSize, SettingsCatalog.DashSize.Clamp(value));
     }
 
+    // context menu size against the stock ring, on a screen and in a headset, 1 is the size it always had. the screen
+    // one is that at the stock 75 degree view and keeps its share of the window at any other. both start a little up
+    // since the stock ring read small, its smallest words under 10 px on a 1080p window. the headset one less so, its
+    // plates have to stay in reach of the hand - xlinka
+    private static float _contextMenuSize = 1.25f;
+    public static float ContextMenuSize
+    {
+        get => _contextMenuSize;
+        set => SetValue(ref _contextMenuSize, SettingsCatalog.ContextMenuSize.Clamp(value));
+    }
+
+    private static float _contextMenuSizeVR = 1.1f;
+    public static float ContextMenuSizeVR
+    {
+        get => _contextMenuSizeVR;
+        set => SetValue(ref _contextMenuSizeVR, SettingsCatalog.ContextMenuSize.Clamp(value));
+    }
+
+    // most plates on one ring before the page splits into windows, the stock ring held ten. twelve fits the biggest
+    // menus avatars bring on one ring - xlinka
+    private static int _contextMenuItems = 12;
+    public static int ContextMenuItems
+    {
+        get => _contextMenuItems;
+        set => SetValue(ref _contextMenuItems, SettingsCatalog.ContextMenuItems.ClampInt(value));
+    }
+
+    // the dash on a screen against the size that screen opens it at, 1 everywhere, so a phone starts at its own size
+    // from its density and a monitor at the design. one value for every screen, a bigger or smaller taste follows the
+    // account - xlinka
+    private static float _uiSize = 1f;
+    public static float UiSize
+    {
+        get => _uiSize;
+        set => SetValue(ref _uiSize, SettingsCatalog.UiSize.Clamp(value));
+    }
+
     // POST PROCESSING -xlinka
 
     // glow intensity. 0 turns the whole glow pass off, not run at zero strength, so the cost goes away
     private static float _bloom = 0.5f;
     public static float Bloom
     {
-        get => _bloom;
+        get => GraphicsPolicy.AllowsScreenEffects ? _bloom : 0f;
         set => SetValue(ref _bloom, SettingsCatalog.Bloom.Clamp(value));
     }
 
     private static float _ambientOcclusion = 1f;
     public static float AmbientOcclusion
     {
-        get => _ambientOcclusion;
+        get => GraphicsPolicy.AllowsScreenEffects ? _ambientOcclusion : 0f;
         set => SetValue(ref _ambientOcclusion, SettingsCatalog.AmbientOcclusion.Clamp(value));
     }
 
@@ -1117,16 +1450,16 @@ public static class EngineSettings
     private static bool _screenSpaceReflections;
     public static bool ScreenSpaceReflections
     {
-        get => _screenSpaceReflections;
+        get => GraphicsPolicy.AllowsScreenEffects && _screenSpaceReflections;
         set => SetValue(ref _screenSpaceReflections, value);
     }
 
-    // SSIL, diffuse bounce between nearby surfaces. one of the two screen-space passes that render clean in a headset
-    // off by default, costs a second half-res pass like the occlusion
-    private static bool _screenSpaceIndirectLighting;
+    // SSIL, diffuse bounce between nearby surfaces plus occlusion of the sky light. on by default, at High it added
+    // about 0.5 ms at 1440p on a 3080 Ti over the occlusion alone - xlinka
+    private static bool _screenSpaceIndirectLighting = true;
     public static bool ScreenSpaceIndirectLighting
     {
-        get => _screenSpaceIndirectLighting;
+        get => GraphicsPolicy.AllowsScreenEffects && _screenSpaceIndirectLighting;
         set => SetValue(ref _screenSpaceIndirectLighting, value);
     }
 
@@ -1152,12 +1485,48 @@ public static class EngineSettings
         set => SetValue(ref _indirectLightingQuality, System.Math.Clamp(value, 0, 2));
     }
 
+    // the eyes of a headset on this pc take these four, the window keeps the rows above. a choice made before the
+    // headset had its own rows carries over once, see Load
+    // indirect lighting at Medium in the eyes, within a level or two of High for two thirds of the cost at headset
+    // size - xlinka
+    private static float _ambientOcclusionVR = 1f;
+    public static float AmbientOcclusionVR
+    {
+        get => GraphicsPolicy.AllowsScreenEffects ? _ambientOcclusionVR : 0f;
+        set => SetValue(ref _ambientOcclusionVR, SettingsCatalog.AmbientOcclusion.Clamp(value));
+    }
+
+    private static int _ambientOcclusionQualityVR = 2;
+    public static int AmbientOcclusionQualityVR
+    {
+        get => _ambientOcclusionQualityVR;
+        set => SetValue(ref _ambientOcclusionQualityVR, System.Math.Clamp(value, 0, 2));
+    }
+
+    private static bool _screenSpaceIndirectLightingVR = true;
+    public static bool ScreenSpaceIndirectLightingVR
+    {
+        get => GraphicsPolicy.AllowsScreenEffects && _screenSpaceIndirectLightingVR;
+        set => SetValue(ref _screenSpaceIndirectLightingVR, value);
+    }
+
+    private static int _indirectLightingQualityVR = 1;
+    public static int IndirectLightingQualityVR
+    {
+        get => _indirectLightingQualityVR;
+        set => SetValue(ref _indirectLightingQualityVR, System.Math.Clamp(value, 0, 2));
+    }
+
     // headset anti-aliasing, same values as the desktop one. 2x MSAA is what the eyes always had
     private static int _headsetAntiAliasing = 2;
     public static int HeadsetAntiAliasing
     {
-        get => _headsetAntiAliasing;
-        set => SetValue(ref _headsetAntiAliasing, SnapAntiAliasing(value));
+        get => GraphicsPolicy.LimitAntiAliasing(_headsetAntiAliasing);
+        set
+        {
+            SetValue(ref _headsetAntiAliasing, SnapAntiAliasing(value));
+            ApplyScreenEffectsFault(true);
+        }
     }
 
     // PC-headset foveation levels 0..3 require variable shading support - xlinka
@@ -1172,7 +1541,7 @@ public static class EngineSettings
     private static int _foveatedRendering;
     public static int FoveatedRendering
     {
-        get => _foveatedRendering;
+        get => GraphicsPolicy.AllowsFoveation ? _foveatedRendering : 0;
         set => SetValue(ref _foveatedRendering, System.Math.Clamp(value, 0, 3));
     }
 
@@ -1190,7 +1559,7 @@ public static class EngineSettings
     private static int _shadowQuality = 1;
     public static int ShadowQuality
     {
-        get => _shadowQuality;
+        get => GraphicsPolicy.LimitShadowQuality(_shadowQuality);
         set => SetValue(ref _shadowQuality, System.Math.Clamp(value, 0, ShadowQualityOptions.Length - 1));
     }
 
@@ -1204,8 +1573,12 @@ public static class EngineSettings
     private static int _antiAliasing = 2;
     public static int AntiAliasing
     {
-        get => _antiAliasing;
-        set => SetValue(ref _antiAliasing, SnapAntiAliasing(value));
+        get => GraphicsPolicy.LimitAntiAliasing(_antiAliasing);
+        set
+        {
+            SetValue(ref _antiAliasing, SnapAntiAliasing(value));
+            ApplyScreenEffectsFault(true);
+        }
     }
 
     public static int SnapAntiAliasing(int value)
@@ -1229,21 +1602,21 @@ public static class EngineSettings
     private static float _shadowDistanceScale = 1f;
     public static float ShadowDistanceScale
     {
-        get => _shadowDistanceScale;
+        get => GraphicsPolicy.LimitShadowDistanceScale(_shadowDistanceScale);
         set => SetValue(ref _shadowDistanceScale, SettingsCatalog.ShadowDistanceScale.Clamp(value));
     }
 
     private static int _shadowedLights = 4;
     public static int ShadowedLights
     {
-        get => _shadowedLights;
+        get => GraphicsPolicy.LimitShadowedLights(_shadowedLights);
         set => SetValue(ref _shadowedLights, SettingsCatalog.ShadowedLights.ClampInt(value));
     }
 
     private static int _shadowedLightsVR = 2;
     public static int ShadowedLightsVR
     {
-        get => _shadowedLightsVR;
+        get => GraphicsPolicy.LimitShadowedLights(_shadowedLightsVR);
         set => SetValue(ref _shadowedLightsVR, SettingsCatalog.ShadowedLights.ClampInt(value));
     }
 
@@ -1374,6 +1747,7 @@ public static class EngineSettings
     private const string KeyTrackerSmoothingFeet = "Engine.Tracking.SmoothingFeet";
     private const string KeyTrackerSmoothingOther = "Engine.Tracking.SmoothingOther";
     private const string KeyHapticsStrength = "Engine.Input.HapticsStrength";
+    private const string KeyGripPressure = "Engine.Input.GripPressure";
     private const string KeyNoclipSpeed = "Engine.Input.NoclipSpeed";
     private const string KeyPreferredLocomotion = "Engine.Input.PreferredLocomotion";
     private const string KeyPrimaryHand = "Engine.Input.PrimaryHand";
@@ -1386,6 +1760,7 @@ public static class EngineSettings
     private const string KeyUserHeight = "Engine.Avatar.UserHeight";
     private const string KeyHeightAsked = "Engine.Avatar.HeightAsked";
     private const string KeyArmReach = "Engine.Avatar.ArmReach";
+    private const string KeyHandSpacing = "Engine.Avatar.HandSpacing";
     private const string KeySeatedMode = "Engine.Avatar.SeatedMode";
     private const string KeySeatedHeadHeight = "Engine.Avatar.SeatedHeadHeight";
     private const string KeyAvatarArrival = "Engine.Avatar.Arrival";
@@ -1393,11 +1768,19 @@ public static class EngineSettings
     private const string KeyBabblePort = "Engine.Avatar.BabblePort";
     private const string KeySteamLinkFace = "Engine.Avatar.SteamLinkFace";
     private const string KeySteamLinkPort = "Engine.Avatar.SteamLinkPort";
+    private const string KeyVrcFaceTracking = "Engine.Avatar.VrcFaceTracking";
+    private const string KeyVrcFaceTrackingPort = "Engine.Avatar.VrcFaceTrackingPort";
+    private const string KeySlimeVrTrackingEnabled = "Engine.Tracking.SlimeVrEnabled";
+    private const string KeySlimeVrServerAddress = "Engine.Tracking.SlimeVrServerAddress";
+    private const string KeySlimeVrListenPort = "Engine.Tracking.SlimeVrListenPort";
+    private const string KeySlimeVrServerPort = "Engine.Tracking.SlimeVrServerPort";
+    private const string KeyPicoMotionTrackingEnabled = "Engine.Tracking.PicoMotionEnabled";
     // new key, offs saved under the old Engine.Avatar.HeadsetEyeGaze switch are ignored and stay that way -xlinka
     private const string KeyHeadsetEyeTracking = "Engine.Avatar.HeadsetEyeTracking";
     private const string KeySRanipalTracking = "Engine.Avatar.SRanipalTracking";
     private const string KeyEyeSpeed = "Engine.Avatar.EyeSpeed";
     private const string KeyBlinkSpeed = "Engine.Avatar.BlinkSpeed";
+    private const string KeyNameplates = "Engine.Interface.Nameplates";
     private const string KeyChatBubbles = "Engine.Interface.ChatBubbles";
     private const string KeyDesktopChat = "Engine.Interface.DesktopChat";
     private const string KeyChatOsc = "Engine.Interface.ChatOsc";
@@ -1406,10 +1789,20 @@ public static class EngineSettings
     private const string KeyNoticeJoins = "Engine.Interface.NoticeJoins";
     private const string KeyNoticeLeaves = "Engine.Interface.NoticeLeaves";
     private const string KeyNoticeFriendsOnline = "Engine.Interface.NoticeFriendsOnline";
+    private const string KeyNoticeCorner = "Engine.Interface.NoticeCorner";
+    private const string KeyNoticeSoundMessages = "Engine.Interface.NoticeSoundMessages";
+    private const string KeyNoticeSoundInvites = "Engine.Interface.NoticeSoundInvites";
+    private const string KeyNoticeSoundJoins = "Engine.Interface.NoticeSoundJoins";
+    private const string KeyNoticeSoundOnline = "Engine.Interface.NoticeSoundOnline";
+    private const string KeyNoticeMute = "Engine.Interface.NoticeMute";
+    private const string KeyNoticeSoundMute = "Engine.Interface.NoticeSoundMute";
     private const string KeyMasterVolume = "Engine.Audio.MasterVolume";
     private const string KeySoundEffectVolume = "Engine.Audio.SoundEffectVolume";
     private const string KeyMultimediaVolume = "Engine.Audio.MultimediaVolume";
     private const string KeyVoiceVolume = "Engine.Audio.VoiceVolume";
+    private const string KeyVoiceDirectionality = "Engine.Audio.VoiceDirectionality";
+    private const string KeyVoiceFalloff = "Engine.Audio.VoiceFalloff";
+    private const string KeyVoiceHearingRange = "Engine.Audio.VoiceHearingRange";
     private const string KeyUIVolume = "Engine.Audio.UIVolume";
     private const string KeyWhisperAttenuationVolume = "Engine.Audio.WhisperAttenuationVolume";
     private const string KeyDefaultStreamBitrateKbps = "Engine.Audio.DefaultStreamBitrateKbps";
@@ -1439,6 +1832,7 @@ public static class EngineSettings
     private const string KeyVideoCookiesBrowser = "Engine.Media.VideoCookiesBrowser";
     private const string KeyVideoMaxHeight = "Engine.Media.VideoMaxHeight";
     private const string KeyAssetCacheGigabytes = "Engine.Storage.AssetCacheGigabytes";
+    private const string KeyCreateCloudVariablesOnImport = "Engine.Import.CreateCloudVariables";
     private const string KeyNatNode = "Engine.Network.NatNode";
     private const string KeyIpv6 = "Engine.Network.Ipv6";
     private const string KeyPortForwarding = "Engine.Network.PortForwarding";
@@ -1459,6 +1853,14 @@ public static class EngineSettings
     private const string KeyUpscaler = "Engine.Video.Upscaler";
     private const string KeyResolutionHeight = "Engine.Video.ResolutionHeight";
     private const string KeyFieldOfView = "Engine.Video.FieldOfView";
+    // Engine.Video.ViewZoom held wherever the wheel last stopped, not a zoom anyone picked, so the start reads fresh
+    // - xlinka
+    private const string KeyViewZoom = "Engine.Video.ViewZoomStart";
+    private const string KeyViewZoomMin = "Engine.Video.ViewZoomMin";
+    private const string KeyViewZoomMax = "Engine.Video.ViewZoomMax";
+    private const string KeyViewZoomToggles = "Engine.Input.ViewZoomToggles";
+    private const string KeyViewZoomKeeps = "Engine.Input.ViewZoomKeeps";
+    private const string KeyFreeLookToggles = "Engine.Input.FreeLookToggles";
     private const string KeyMaxTextureSize = "Engine.Video.MaxTextureSize";
     private const string KeyMobileTextureCeiling = "Engine.Video.MobileTextureCeiling";
     private const string KeySharpPanelDefaults = "Engine.Video.SharpPanelDefaults";
@@ -1490,23 +1892,38 @@ public static class EngineSettings
     private const string KeyShadowQuality = "Engine.Video.ShadowQuality";
     private const string KeyAmbientOcclusionQuality = "Engine.Video.AmbientOcclusionQuality";
     private const string KeyIndirectLightingQuality = "Engine.Video.IndirectLightingQuality";
+    private const string KeyAmbientOcclusionVR = "Engine.Video.AmbientOcclusionVR";
+    private const string KeyAmbientOcclusionQualityVR = "Engine.Video.AmbientOcclusionQualityVR";
+    private const string KeyScreenSpaceIndirectLightingVR = "Engine.Video.ScreenSpaceIndirectLightingVR";
+    private const string KeyIndirectLightingQualityVR = "Engine.Video.IndirectLightingQualityVR";
+    private const string KeyHeadsetEffectsSplit = "Engine.Video.HeadsetEffectsSplit";
     private const string KeyHeadsetAntiAliasing = "Engine.Video.HeadsetAntiAliasing";
     private const string KeyFoveatedRendering = "Engine.Video.FoveatedRendering";
     private const string KeyTurnMode = "Engine.Comfort.TurnMode";
     private const string KeySnapTurnAngle = "Engine.Comfort.SnapTurnAngle";
     private const string KeySmoothTurnSpeed = "Engine.Comfort.SmoothTurnSpeed";
+    private const string KeyFreeHandTankControls = "Engine.Comfort.FreeHandTankControls";
+    private const string KeyStillWithBothHandsBusy = "Engine.Comfort.StillWithBothHandsBusy";
     private const string KeyMovementDirection = "Engine.Comfort.MovementDirection";
     private const string KeyHandGrabMode = "Engine.Input.HandGrabMode";
     private const string KeyReticleStyle = "Engine.Interface.ReticleStyle";
     private const string KeyGizmoControls = "Engine.Interface.GizmoControls";
+    private const string KeyHotbarPosition = "Engine.Interface.HotbarPosition";
+    private const string KeyHotbarAlign = "Engine.Interface.HotbarAlign";
+    private const string KeyHotbarSpacing = "Engine.Interface.HotbarSpacing";
     private const string KeyReticleSize = "Engine.Interface.ReticleSize";
     private const string KeyReticleThickness = "Engine.Interface.ReticleThickness";
     private const string KeyImperialUnits = "Engine.Interface.ImperialUnits";
     private const string KeyTooltips = "Engine.Interface.Tooltips";
     private const string KeyTooltipDelay = "Engine.Interface.TooltipDelay";
+    private const string KeyScrollSpeed = "Engine.Interface.ScrollSpeed";
     private const string KeyDashDistance = "Engine.Interface.DashDistance";
     private const string KeyDashHeight = "Engine.Interface.DashHeight";
     private const string KeyDashSize = "Engine.Interface.DashSize";
+    private const string KeyContextMenuSize = "Engine.Interface.ContextMenuSize";
+    private const string KeyContextMenuSizeVR = "Engine.Interface.ContextMenuSizeVR";
+    private const string KeyContextMenuItems = "Engine.Interface.ContextMenuItems";
+    private const string KeyUiSize = "Engine.Interface.UiSize";
 
     // main thread only, listeners touch windowing and rendering. Save pending local changes before loading account values - xlinka
     public static void Reload()
@@ -1539,18 +1956,23 @@ public static class EngineSettings
     private static readonly HashSet<string> AccountKeys = new(StringComparer.Ordinal)
     {
         KeyMouseSensitivity, KeyMouseSmoothing, KeyStickLookSpeed, KeyInvertStickLook, KeyNoclipSpeed, KeyPreferredLocomotion, KeyPrimaryHand,
-        KeyLaserSmoothing, KeyHapticsStrength,
+        KeyLaserSmoothing, KeyHapticsStrength, KeyGripPressure,
         KeyPhotoSize, KeyPhotoEncoding, KeyPhotoTimerSeconds, KeyHandFrame, KeyPhotosToInventory, KeyShowCapture,
-        KeyUserHeight, KeyHeightAsked, KeyArmReach, KeyAvatarArrival, KeyChatBubbles, KeyDesktopChat, KeyChatOsc,
-        KeyNoticeJoins, KeyNoticeLeaves, KeyNoticeFriendsOnline,
-        KeyBabbleTracking, KeySteamLinkFace, KeySRanipalTracking, KeyHeadsetEyeTracking, KeyEyeSpeed, KeyBlinkSpeed,
-        KeySoundEffectVolume, KeyMultimediaVolume, KeyVoiceVolume, KeyUIVolume, KeyWhisperAttenuationVolume,
+        KeyUserHeight, KeyHeightAsked, KeyArmReach, KeyHandSpacing, KeyAvatarArrival, KeyNameplates, KeyChatBubbles, KeyDesktopChat, KeyChatOsc,
+        KeyNoticeJoins, KeyNoticeLeaves, KeyNoticeFriendsOnline, KeyNoticeCorner,
+        KeyNoticeSoundMessages, KeyNoticeSoundInvites, KeyNoticeSoundJoins, KeyNoticeSoundOnline, KeyNoticeMute, KeyNoticeSoundMute,
+        KeyBabbleTracking, KeySteamLinkFace, KeyVrcFaceTracking, KeySRanipalTracking, KeyHeadsetEyeTracking, KeyEyeSpeed, KeyBlinkSpeed,
+        KeySlimeVrTrackingEnabled, KeyPicoMotionTrackingEnabled,
+        KeySoundEffectVolume, KeyMultimediaVolume, KeyVoiceVolume, KeyVoiceDirectionality, KeyVoiceFalloff, KeyVoiceHearingRange, KeyUIVolume, KeyWhisperAttenuationVolume,
         KeyDefaultStreamBitrateKbps,
-        KeyVideoMaxHeight,
+        KeyVideoMaxHeight, KeyCreateCloudVariablesOnImport,
         KeyDesktopFollowCursor, KeyDesktopBrightness, KeyScreenShareQuality,
-        KeyTurnMode, KeySnapTurnAngle, KeySmoothTurnSpeed, KeyMovementDirection, KeyHandGrabMode,
+        KeyViewZoom, KeyViewZoomMin, KeyViewZoomMax, KeyViewZoomToggles, KeyViewZoomKeeps, KeyFreeLookToggles,
+        KeyTurnMode, KeySnapTurnAngle, KeySmoothTurnSpeed, KeyFreeHandTankControls, KeyStillWithBothHandsBusy, KeyMovementDirection, KeyHandGrabMode,
         KeyReticleStyle, KeyGizmoControls, KeyReticleSize, KeyReticleThickness,
-        KeyImperialUnits, KeyTooltips, KeyTooltipDelay, KeyDashDistance, KeyDashHeight, KeyDashSize,
+        KeyHotbarPosition, KeyHotbarAlign, KeyHotbarSpacing,
+        KeyImperialUnits, KeyTooltips, KeyTooltipDelay, KeyScrollSpeed, KeyDashDistance, KeyDashHeight, KeyDashSize,
+        KeyContextMenuSize, KeyContextMenuSizeVR, KeyContextMenuItems, KeyUiSize,
         KeyAvatarsDrawn, KeyAvatarMemoryLimit, KeyOverLimitAvatars, KeyAvatarFullMemory, KeyAvatarLightMemory,
         KeyDefaultJoinLevel,
     };
@@ -1570,6 +1992,7 @@ public static class EngineSettings
         _shadowDistanceScale = 0.6f;
         _shadowedLights = 2;
         _ambientOcclusion = 0f;
+        _screenSpaceIndirectLighting = false;
         _lodBias = 0.75f;
         _avatarDrawDistance = 40f;
         _avatarShadowDistance = 8f;
@@ -1577,6 +2000,50 @@ public static class EngineSettings
         _avatarFullDetailCount = 8;
         _avatarsDrawn = 0;
         _othersAvatarShaders = OthersShadersFriends;
+    }
+
+    // set by the platform layer before the first Load on a card whose driver breaks the occlusion and indirect lighting
+    // passes, but only together with multisampling - xlinka
+    public static bool ScreenEffectsDriverFault { get; set; }
+
+    // on such a card a mode's untouched occlusion and indirect lighting rows read off while that mode multisamples, and
+    // go back to the build default when it stops. a stored choice or one waiting to save always wins, and these are never
+    // written - xlinka
+    private static void ApplyScreenEffectsFault(bool live)
+    {
+        if (!ScreenEffectsDriverFault || !_loaded)
+            return;
+        bool desktop = _antiAliasing >= 2;
+        bool headset = _headsetAntiAliasing >= 2;
+        bool changed = FaultFallback(KeyAmbientOcclusion, ref _ambientOcclusion, desktop ? 0f : DefaultOf(KeyAmbientOcclusion, 1f));
+        changed |= FaultFallback(KeyScreenSpaceIndirectLighting, ref _screenSpaceIndirectLighting, !desktop && DefaultOf(KeyScreenSpaceIndirectLighting, true));
+        changed |= FaultFallback(KeyAmbientOcclusionVR, ref _ambientOcclusionVR, headset ? 0f : DefaultOf(KeyAmbientOcclusionVR, 1f));
+        changed |= FaultFallback(KeyScreenSpaceIndirectLightingVR, ref _screenSpaceIndirectLightingVR, !headset && DefaultOf(KeyScreenSpaceIndirectLightingVR, true));
+        if (changed && live)
+            NotifyChanged();
+    }
+
+    private static bool FaultFallback<T>(string key, ref T field, T value) where T : IEquatable<T>
+    {
+        if (Settings.HasValue(key) || field.Equals(value))
+            return false;
+        if (_stored.TryGetValue(key, out var stored) && stored != Text(field))
+            return false;
+        field = value;
+        _stored[key] = Text(value);
+        return true;
+    }
+
+    private static T DefaultOf<T>(string key, T fallback)
+    {
+        try
+        {
+            return _defaults.TryGetValue(key, out var text) ? (T)Convert.ChangeType(text, typeof(T), CultureInfo.InvariantCulture) : fallback;
+        }
+        catch
+        {
+            return fallback;
+        }
     }
 
     public static void Load()
@@ -1605,6 +2072,7 @@ public static class EngineSettings
             _trackerSmoothingFeet = SettingsCatalog.TrackerSmoothing.Clamp(Settings.ReadValue(KeyTrackerSmoothingFeet, _trackerSmoothingFeet));
             _trackerSmoothingOther = SettingsCatalog.TrackerSmoothing.Clamp(Settings.ReadValue(KeyTrackerSmoothingOther, _trackerSmoothingOther));
             _hapticsStrength = SettingsCatalog.HapticsStrength.Clamp(Settings.ReadValue(KeyHapticsStrength, _hapticsStrength));
+            _gripPressure = SettingsCatalog.GripPressure.Clamp(Settings.ReadValue(KeyGripPressure, _gripPressure));
             _noclipSpeed = SettingsCatalog.NoclipSpeed.Clamp(Settings.ReadValue(KeyNoclipSpeed, _noclipSpeed));
             _preferredLocomotion = Settings.ReadValue(KeyPreferredLocomotion, _preferredLocomotion) ?? string.Empty;
             _primaryHand = ReadEnum(KeyPrimaryHand, _primaryHand) == Input.Chirality.Left ? Input.Chirality.Left : Input.Chirality.Right;
@@ -1617,6 +2085,7 @@ public static class EngineSettings
             _userHeight = SettingsCatalog.UserHeight.Clamp(Settings.ReadValue(KeyUserHeight, _userHeight));
             _heightAsked = Settings.ReadValue(KeyHeightAsked, _heightAsked);
             _armReach = SettingsCatalog.ArmReach.Clamp(Settings.ReadValue(KeyArmReach, _armReach));
+            _handSpacing = SettingsCatalog.HandSpacing.Clamp(Settings.ReadValue(KeyHandSpacing, _handSpacing));
             _seatedMode = Settings.ReadValue(KeySeatedMode, _seatedMode);
             _seatedHeadHeight = SettingsCatalog.SeatedHeadHeight.Clamp(Settings.ReadValue(KeySeatedHeadHeight, _seatedHeadHeight));
             _avatarArrival = Settings.ReadValue(KeyAvatarArrival, _avatarArrival);
@@ -1624,10 +2093,19 @@ public static class EngineSettings
             _babblePort = SettingsCatalog.BabblePort.ClampInt(Settings.ReadValue(KeyBabblePort, _babblePort));
             _steamLinkFace = Settings.ReadValue(KeySteamLinkFace, _steamLinkFace);
             _steamLinkPort = SettingsCatalog.SteamLinkPort.ClampInt(Settings.ReadValue(KeySteamLinkPort, _steamLinkPort));
+            _vrcFaceTracking = Settings.ReadValue(KeyVrcFaceTracking, _vrcFaceTracking);
+            _vrcFaceTrackingPort = SettingsCatalog.VrcFaceTrackingPort.ClampInt(Settings.ReadValue(KeyVrcFaceTrackingPort, _vrcFaceTrackingPort));
+            _slimeVrTrackingEnabled = Settings.ReadValue(KeySlimeVrTrackingEnabled, _slimeVrTrackingEnabled);
+            _slimeVrServerAddress = (Settings.ReadValue(KeySlimeVrServerAddress, _slimeVrServerAddress) ?? string.Empty).Trim();
+            _slimeVrListenPort = SettingsCatalog.SlimeVrPort.ClampInt(Settings.ReadValue(KeySlimeVrListenPort, _slimeVrListenPort));
+            _slimeVrServerPort = SettingsCatalog.SlimeVrPort.ClampInt(Settings.ReadValue(KeySlimeVrServerPort, _slimeVrServerPort));
+            _picoMotionTrackingEnabled = Settings.ReadValue(KeyPicoMotionTrackingEnabled, _picoMotionTrackingEnabled);
             _headsetEyeTracking = Settings.ReadValue(KeyHeadsetEyeTracking, _headsetEyeTracking);
             _sranipalTracking = Settings.ReadValue(KeySRanipalTracking, _sranipalTracking);
             _eyeSpeed = SettingsCatalog.EyeSpeed.Clamp(Settings.ReadValue(KeyEyeSpeed, _eyeSpeed));
             _blinkSpeed = SettingsCatalog.BlinkSpeed.Clamp(Settings.ReadValue(KeyBlinkSpeed, _blinkSpeed));
+            _nameplates = ReadEnum(KeyNameplates, NameplateVisibilityMode.ShowAll);
+            if (!Enum.IsDefined(_nameplates)) _nameplates = NameplateVisibilityMode.ShowAll;
             _showChatBubbles = Settings.ReadValue(KeyChatBubbles, _showChatBubbles);
             _showDesktopChat = Settings.ReadValue(KeyDesktopChat, _showDesktopChat);
             _chatOsc = Settings.ReadValue(KeyChatOsc, _chatOsc);
@@ -1636,10 +2114,20 @@ public static class EngineSettings
             _noticeJoins = Settings.ReadValue(KeyNoticeJoins, _noticeJoins);
             _noticeLeaves = Settings.ReadValue(KeyNoticeLeaves, _noticeLeaves);
             _noticeFriendsOnline = Settings.ReadValue(KeyNoticeFriendsOnline, _noticeFriendsOnline);
+            _noticeCorner = SettingsCatalog.NoticeCorner.Clamp(ReadEnum(KeyNoticeCorner, SettingsCatalog.NoticeCorner.Default));
+            _noticeSoundMessages = Settings.ReadValue(KeyNoticeSoundMessages, _noticeSoundMessages);
+            _noticeSoundInvites = Settings.ReadValue(KeyNoticeSoundInvites, _noticeSoundInvites);
+            _noticeSoundJoins = Settings.ReadValue(KeyNoticeSoundJoins, _noticeSoundJoins);
+            _noticeSoundOnline = Settings.ReadValue(KeyNoticeSoundOnline, _noticeSoundOnline);
+            _noticeMute = Settings.ReadValue(KeyNoticeMute, _noticeMute);
+            _noticeSoundMute = Settings.ReadValue(KeyNoticeSoundMute, _noticeSoundMute);
             _masterVolume = SettingsCatalog.MasterVolume.Clamp(Settings.ReadValue(KeyMasterVolume, _masterVolume));
             _soundEffectVolume = SettingsCatalog.SoundEffectVolume.Clamp(Settings.ReadValue(KeySoundEffectVolume, _soundEffectVolume));
             _multimediaVolume = SettingsCatalog.MultimediaVolume.Clamp(Settings.ReadValue(KeyMultimediaVolume, _multimediaVolume));
             _voiceVolume = SettingsCatalog.VoiceVolume.Clamp(Settings.ReadValue(KeyVoiceVolume, _voiceVolume));
+            _voiceDirectionality = SettingsCatalog.VoiceDirectionality.Clamp(Settings.ReadValue(KeyVoiceDirectionality, _voiceDirectionality));
+            _voiceFalloff = SettingsCatalog.VoiceFalloff.Clamp(Settings.ReadValue(KeyVoiceFalloff, _voiceFalloff));
+            _voiceHearingRange = SettingsCatalog.VoiceHearingRange.Clamp(Settings.ReadValue(KeyVoiceHearingRange, _voiceHearingRange));
             _uiVolume = SettingsCatalog.UIVolume.Clamp(Settings.ReadValue(KeyUIVolume, _uiVolume));
             _whisperAttenuationVolume = SettingsCatalog.WhisperAttenuationVolume.Clamp(Settings.ReadValue(KeyWhisperAttenuationVolume, _whisperAttenuationVolume));
             _defaultStreamBitrateKbps = SettingsCatalog.DefaultStreamBitrateKbps.ClampInt(Settings.ReadValue(KeyDefaultStreamBitrateKbps, _defaultStreamBitrateKbps));
@@ -1670,6 +2158,7 @@ public static class EngineSettings
             _microphoneGain = SettingsCatalog.MicrophoneGain.Clamp(Settings.ReadValue(KeyMicrophoneGain, _microphoneGain));
             _videoCookiesBrowser = ReadEnum(KeyVideoCookiesBrowser, _videoCookiesBrowser);
             _videoMaxHeight = SettingsCatalog.VideoMaxHeight.ClampInt(Settings.ReadValue(KeyVideoMaxHeight, _videoMaxHeight));
+            _createCloudVariablesOnImport = Settings.ReadValue(KeyCreateCloudVariablesOnImport, _createCloudVariablesOnImport);
             int assetCache = Settings.ReadValue(KeyAssetCacheGigabytes, 0);
             _assetCacheGigabytes = assetCache <= 0 ? 0 : SettingsCatalog.AssetCacheGigabytes.ClampInt(assetCache);
             _natNode = (Settings.ReadValue(KeyNatNode, _natNode) ?? string.Empty).Trim();
@@ -1692,6 +2181,12 @@ public static class EngineSettings
             _fullscreen = Settings.ReadValue(KeyFullscreen, _fullscreen);
             _renderScale = SettingsCatalog.RenderScale.Clamp(Settings.ReadValue(KeyRenderScale, _renderScale));
             _fieldOfView = SettingsCatalog.FieldOfView.Clamp(Settings.ReadValue(KeyFieldOfView, _fieldOfView));
+            _viewZoomMin = SettingsCatalog.ViewZoom.Clamp(Settings.ReadValue(KeyViewZoomMin, _viewZoomMin));
+            _viewZoomMax = System.Math.Max(_viewZoomMin, SettingsCatalog.ViewZoom.Clamp(Settings.ReadValue(KeyViewZoomMax, _viewZoomMax)));
+            _viewZoom = System.Math.Clamp(Settings.ReadValue(KeyViewZoom, _viewZoom), _viewZoomMin, _viewZoomMax);
+            _viewZoomToggles = Settings.ReadValue(KeyViewZoomToggles, _viewZoomToggles);
+            _viewZoomKeeps = Settings.ReadValue(KeyViewZoomKeeps, _viewZoomKeeps);
+            _freeLookToggles = Settings.ReadValue(KeyFreeLookToggles, _freeLookToggles);
             _dynamicResolution = Settings.ReadValue(KeyDynamicResolution, _dynamicResolution);
             _upscaler = SettingsCatalog.Upscaler.ClampInt(Settings.ReadValue(KeyUpscaler, _upscaler));
             _resolutionHeight = System.Math.Max(0, Settings.ReadValue(KeyResolutionHeight, _resolutionHeight));
@@ -1747,17 +2242,38 @@ public static class EngineSettings
             _shadowQuality = System.Math.Clamp(Settings.ReadValue(KeyShadowQuality, _shadowQuality), 0, ShadowQualityOptions.Length - 1);
             _ambientOcclusionQuality = System.Math.Clamp(Settings.ReadValue(KeyAmbientOcclusionQuality, _ambientOcclusionQuality), 0, 2);
             _indirectLightingQuality = System.Math.Clamp(Settings.ReadValue(KeyIndirectLightingQuality, _indirectLightingQuality), 0, 2);
+            // the headset rows came out of the shared ones. a value set before then was meant for both modes, so it
+            // carries over once and the two go their own way after - xlinka
+            if (!Settings.ReadValue(KeyHeadsetEffectsSplit, false))
+            {
+                CarryToHeadset(KeyAmbientOcclusion, KeyAmbientOcclusionVR, _ambientOcclusion);
+                CarryToHeadset(KeyAmbientOcclusionQuality, KeyAmbientOcclusionQualityVR, _ambientOcclusionQuality);
+                CarryToHeadset(KeyScreenSpaceIndirectLighting, KeyScreenSpaceIndirectLightingVR, _screenSpaceIndirectLighting);
+                CarryToHeadset(KeyIndirectLightingQuality, KeyIndirectLightingQualityVR, _indirectLightingQuality);
+                Settings.WriteValue(KeyHeadsetEffectsSplit, true);
+            }
+            _ambientOcclusionVR = SettingsCatalog.AmbientOcclusion.Clamp(Settings.ReadValue(KeyAmbientOcclusionVR, _ambientOcclusionVR));
+            _ambientOcclusionQualityVR = System.Math.Clamp(Settings.ReadValue(KeyAmbientOcclusionQualityVR, _ambientOcclusionQualityVR), 0, 2);
+            _screenSpaceIndirectLightingVR = Settings.ReadValue(KeyScreenSpaceIndirectLightingVR, _screenSpaceIndirectLightingVR);
+            _indirectLightingQualityVR = System.Math.Clamp(Settings.ReadValue(KeyIndirectLightingQualityVR, _indirectLightingQualityVR), 0, 2);
             _headsetAntiAliasing = SnapAntiAliasing(Settings.ReadValue(KeyHeadsetAntiAliasing, _headsetAntiAliasing));
             _foveatedRendering = System.Math.Clamp(Settings.ReadValue(KeyFoveatedRendering, _foveatedRendering), 0, 3);
             _turnMode = ReadEnum(KeyTurnMode, _turnMode);
             _snapTurnAngle = SettingsCatalog.SnapTurnAngle.Clamp(Settings.ReadValue(KeySnapTurnAngle, _snapTurnAngle));
             _smoothTurnSpeed = SettingsCatalog.SmoothTurnSpeed.Clamp(Settings.ReadValue(KeySmoothTurnSpeed, _smoothTurnSpeed));
+            _freeHandTankControls = Settings.ReadValue(KeyFreeHandTankControls, _freeHandTankControls);
+            _stillWithBothHandsBusy = Settings.ReadValue(KeyStillWithBothHandsBusy, _stillWithBothHandsBusy);
             _movementDirection = ReadEnum(KeyMovementDirection, _movementDirection);
             _handGrabMode = ReadEnum(KeyHandGrabMode, _handGrabMode);
             if (!Enum.IsDefined(_handGrabMode)) _handGrabMode = HandGrabMode.Palm;
             _reticleStyle = ReadEnum(KeyReticleStyle, _reticleStyle);
             _gizmoControls = ReadEnum(KeyGizmoControls, GizmoControlStyle.ContextMenu);
             if (!Enum.IsDefined(_gizmoControls)) _gizmoControls = GizmoControlStyle.ContextMenu;
+            _hotbarPosition = ReadEnum(KeyHotbarPosition, HotbarEdge.Left);
+            if (!Enum.IsDefined(_hotbarPosition)) _hotbarPosition = HotbarEdge.Left;
+            _hotbarAlign = ReadEnum(KeyHotbarAlign, HotbarAlignment.Center);
+            if (!Enum.IsDefined(_hotbarAlign)) _hotbarAlign = HotbarAlignment.Center;
+            _hotbarSpacing = ClampHotbarSpacing(Settings.ReadValue(KeyHotbarSpacing, SettingsCatalog.DefaultHotbarSpacing));
             _reticleSize = SettingsCatalog.ReticleSize.Clamp(Settings.ReadValue(KeyReticleSize, _reticleSize));
             _reticleThickness = SettingsCatalog.ReticleThickness.Clamp(Settings.ReadValue(KeyReticleThickness, _reticleThickness));
             // a reload can bring the other units from the account, that counts as a flip too
@@ -1767,9 +2283,16 @@ public static class EngineSettings
             _imperialUnits = imperial;
             _tooltips = Settings.ReadValue(KeyTooltips, _tooltips);
             _tooltipDelay = SettingsCatalog.TooltipDelay.Clamp(Settings.ReadValue(KeyTooltipDelay, _tooltipDelay));
+            _scrollSpeed = SettingsCatalog.ScrollSpeed.Clamp(Settings.ReadValue(KeyScrollSpeed, _scrollSpeed));
             _dashDistance = SettingsCatalog.DashDistance.Clamp(Settings.ReadValue(KeyDashDistance, _dashDistance));
             _dashHeight = SettingsCatalog.DashHeight.Clamp(Settings.ReadValue(KeyDashHeight, _dashHeight));
             _dashSize = SettingsCatalog.DashSize.Clamp(Settings.ReadValue(KeyDashSize, _dashSize));
+            _contextMenuSize = SettingsCatalog.ContextMenuSize.Clamp(Settings.ReadValue(KeyContextMenuSize, _contextMenuSize));
+            _contextMenuSizeVR = SettingsCatalog.ContextMenuSize.Clamp(Settings.ReadValue(KeyContextMenuSizeVR, _contextMenuSizeVR));
+            _contextMenuItems = SettingsCatalog.ContextMenuItems.ClampInt(Settings.ReadValue(KeyContextMenuItems, _contextMenuItems));
+            _uiSize = SettingsCatalog.UiSize.Clamp(Settings.ReadValue(KeyUiSize, _uiSize));
+            // after both anti-aliasing rows are read, see ApplyScreenEffectsFault
+            ApplyScreenEffectsFault(false);
             Changed?.Invoke();
         }
         catch (Exception ex)
@@ -1848,6 +2371,7 @@ public static class EngineSettings
         yield return (KeyTrackerSmoothingFeet, Text(_trackerSmoothingFeet));
         yield return (KeyTrackerSmoothingOther, Text(_trackerSmoothingOther));
         yield return (KeyHapticsStrength, Text(_hapticsStrength));
+        yield return (KeyGripPressure, Text(_gripPressure));
         yield return (KeyNoclipSpeed, Text(_noclipSpeed));
         yield return (KeyPreferredLocomotion, Text(_preferredLocomotion));
         yield return (KeyPrimaryHand, _primaryHand.ToString());
@@ -1860,6 +2384,7 @@ public static class EngineSettings
         yield return (KeyUserHeight, Text(_userHeight));
         yield return (KeyHeightAsked, Text(_heightAsked));
         yield return (KeyArmReach, Text(_armReach));
+        yield return (KeyHandSpacing, Text(_handSpacing));
         yield return (KeySeatedMode, Text(_seatedMode));
         yield return (KeySeatedHeadHeight, Text(_seatedHeadHeight));
         yield return (KeyAvatarArrival, Text(_avatarArrival));
@@ -1867,10 +2392,18 @@ public static class EngineSettings
         yield return (KeyBabblePort, Text(_babblePort));
         yield return (KeySteamLinkFace, Text(_steamLinkFace));
         yield return (KeySteamLinkPort, Text(_steamLinkPort));
+        yield return (KeyVrcFaceTracking, Text(_vrcFaceTracking));
+        yield return (KeyVrcFaceTrackingPort, Text(_vrcFaceTrackingPort));
+        yield return (KeySlimeVrTrackingEnabled, Text(_slimeVrTrackingEnabled));
+        yield return (KeySlimeVrServerAddress, _slimeVrServerAddress);
+        yield return (KeySlimeVrListenPort, Text(_slimeVrListenPort));
+        yield return (KeySlimeVrServerPort, Text(_slimeVrServerPort));
+        yield return (KeyPicoMotionTrackingEnabled, Text(_picoMotionTrackingEnabled));
         yield return (KeyHeadsetEyeTracking, Text(_headsetEyeTracking));
         yield return (KeySRanipalTracking, Text(_sranipalTracking));
         yield return (KeyEyeSpeed, Text(_eyeSpeed));
         yield return (KeyBlinkSpeed, Text(_blinkSpeed));
+        yield return (KeyNameplates, _nameplates.ToString());
         yield return (KeyChatBubbles, Text(_showChatBubbles));
         yield return (KeyDesktopChat, Text(_showDesktopChat));
         yield return (KeyChatOsc, Text(_chatOsc));
@@ -1879,10 +2412,20 @@ public static class EngineSettings
         yield return (KeyNoticeJoins, Text(_noticeJoins));
         yield return (KeyNoticeLeaves, Text(_noticeLeaves));
         yield return (KeyNoticeFriendsOnline, Text(_noticeFriendsOnline));
+        yield return (KeyNoticeCorner, _noticeCorner.ToString());
+        yield return (KeyNoticeSoundMessages, Text(_noticeSoundMessages));
+        yield return (KeyNoticeSoundInvites, Text(_noticeSoundInvites));
+        yield return (KeyNoticeSoundJoins, Text(_noticeSoundJoins));
+        yield return (KeyNoticeSoundOnline, Text(_noticeSoundOnline));
+        yield return (KeyNoticeMute, Text(_noticeMute));
+        yield return (KeyNoticeSoundMute, Text(_noticeSoundMute));
         yield return (KeyMasterVolume, Text(_masterVolume));
         yield return (KeySoundEffectVolume, Text(_soundEffectVolume));
         yield return (KeyMultimediaVolume, Text(_multimediaVolume));
         yield return (KeyVoiceVolume, Text(_voiceVolume));
+        yield return (KeyVoiceDirectionality, Text(_voiceDirectionality));
+        yield return (KeyVoiceFalloff, Text(_voiceFalloff));
+        yield return (KeyVoiceHearingRange, Text(_voiceHearingRange));
         yield return (KeyUIVolume, Text(_uiVolume));
         yield return (KeyWhisperAttenuationVolume, Text(_whisperAttenuationVolume));
         yield return (KeyDefaultStreamBitrateKbps, Text(_defaultStreamBitrateKbps));
@@ -1909,6 +2452,7 @@ public static class EngineSettings
         yield return (KeyVideoCookiesBrowser, _videoCookiesBrowser.ToString());
         yield return (KeyVideoMaxHeight, Text(_videoMaxHeight));
         yield return (KeyAssetCacheGigabytes, Text(_assetCacheGigabytes));
+        yield return (KeyCreateCloudVariablesOnImport, Text(_createCloudVariablesOnImport));
         yield return (KeyNatNode, Text(_natNode));
         yield return (KeyIpv6, Text(_ipv6));
         yield return (KeyPortForwarding, Text(_portForwarding));
@@ -1926,6 +2470,12 @@ public static class EngineSettings
         yield return (KeyFullscreen, Text(_fullscreen));
         yield return (KeyRenderScale, Text(_renderScale));
         yield return (KeyFieldOfView, Text(_fieldOfView));
+        yield return (KeyViewZoom, Text(_viewZoom));
+        yield return (KeyViewZoomMin, Text(_viewZoomMin));
+        yield return (KeyViewZoomMax, Text(_viewZoomMax));
+        yield return (KeyViewZoomToggles, Text(_viewZoomToggles));
+        yield return (KeyViewZoomKeeps, Text(_viewZoomKeeps));
+        yield return (KeyFreeLookToggles, Text(_freeLookToggles));
         yield return (KeyDynamicResolution, Text(_dynamicResolution));
         yield return (KeyUpscaler, Text(_upscaler));
         yield return (KeyResolutionHeight, Text(_resolutionHeight));
@@ -1957,28 +2507,50 @@ public static class EngineSettings
         yield return (KeyShadowQuality, Text(_shadowQuality));
         yield return (KeyAmbientOcclusionQuality, Text(_ambientOcclusionQuality));
         yield return (KeyIndirectLightingQuality, Text(_indirectLightingQuality));
+        yield return (KeyAmbientOcclusionVR, Text(_ambientOcclusionVR));
+        yield return (KeyAmbientOcclusionQualityVR, Text(_ambientOcclusionQualityVR));
+        yield return (KeyScreenSpaceIndirectLightingVR, Text(_screenSpaceIndirectLightingVR));
+        yield return (KeyIndirectLightingQualityVR, Text(_indirectLightingQualityVR));
         yield return (KeyHeadsetAntiAliasing, Text(_headsetAntiAliasing));
         yield return (KeyFoveatedRendering, Text(_foveatedRendering));
         yield return (KeyTurnMode, _turnMode.ToString());
         yield return (KeySnapTurnAngle, Text(_snapTurnAngle));
         yield return (KeySmoothTurnSpeed, Text(_smoothTurnSpeed));
+        yield return (KeyFreeHandTankControls, Text(_freeHandTankControls));
+        yield return (KeyStillWithBothHandsBusy, Text(_stillWithBothHandsBusy));
         yield return (KeyMovementDirection, _movementDirection.ToString());
         yield return (KeyHandGrabMode, _handGrabMode.ToString());
         yield return (KeyReticleStyle, _reticleStyle.ToString());
         yield return (KeyGizmoControls, _gizmoControls.ToString());
+        yield return (KeyHotbarPosition, _hotbarPosition.ToString());
+        yield return (KeyHotbarAlign, _hotbarAlign.ToString());
+        yield return (KeyHotbarSpacing, Text(_hotbarSpacing));
         yield return (KeyReticleSize, Text(_reticleSize));
         yield return (KeyReticleThickness, Text(_reticleThickness));
         yield return (KeyImperialUnits, Text(_imperialUnits));
         yield return (KeyTooltips, Text(_tooltips));
         yield return (KeyTooltipDelay, Text(_tooltipDelay));
+        yield return (KeyScrollSpeed, Text(_scrollSpeed));
         yield return (KeyDashDistance, Text(_dashDistance));
         yield return (KeyDashHeight, Text(_dashHeight));
         yield return (KeyDashSize, Text(_dashSize));
+        yield return (KeyContextMenuSize, Text(_contextMenuSize));
+        yield return (KeyContextMenuSizeVR, Text(_contextMenuSizeVR));
+        yield return (KeyContextMenuItems, Text(_contextMenuItems));
+        yield return (KeyUiSize, Text(_uiSize));
     }
 
     // enums persist by NAME, an int quietly re-points at another option once a value goes in mid-enum. classic
     private static T ReadEnum<T>(string key, T fallback) where T : struct, Enum
         => Enum.TryParse<T>(Settings.ReadValue(key, fallback.ToString()), ignoreCase: true, out var parsed) ? parsed : fallback;
+
+    // a shared key the store holds gets copied to the headset key, one nobody set stays absent so the headset default
+    // applies - xlinka
+    private static void CarryToHeadset<T>(string sharedKey, string headsetKey, T shared)
+    {
+        if (Settings.HasValue(sharedKey) && !Settings.HasValue(headsetKey))
+            Settings.WriteValue(headsetKey, Text(shared));
+    }
 
     private static void SetValue<T>(ref T field, T value) where T : IEquatable<T>
     {
@@ -1992,7 +2564,32 @@ public static class EngineSettings
     {
         _dirty = true;
         _changedAt = System.Diagnostics.Stopwatch.GetTimestamp();
-        Changed?.Invoke();
+        NotifyChanged();
+    }
+
+    internal static void ApplyBatch(Action apply)
+    {
+        _changeBatchDepth++;
+        try
+        {
+            apply();
+        }
+        finally
+        {
+            if (--_changeBatchDepth == 0 && _changeBatchPending)
+            {
+                _changeBatchPending = false;
+                Changed?.Invoke();
+            }
+        }
+    }
+
+    private static void NotifyChanged()
+    {
+        if (_changeBatchDepth > 0)
+            _changeBatchPending = true;
+        else
+            Changed?.Invoke();
     }
 
     private static void SetEnum<T>(ref T field, T value) where T : struct, Enum

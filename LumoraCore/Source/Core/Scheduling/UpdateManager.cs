@@ -1260,6 +1260,17 @@ public class UpdateManager
     // a hint, read without the lock
     internal bool HasMovedColliders => _movedColliderCount != 0;
 
+    // slots moved since the last moved pass, copied not taken. the particle collider snapshot fills before that pass
+    // and has to see a move made earlier the same frame - xlinka
+    internal void CopyPendingMovedSlots(HashSet<Slot> into)
+    {
+        lock (_movedSlotsLock)
+        {
+            if (_pendingMovedSlots.Count > 0)
+                into.UnionWith(_pendingMovedSlots);
+        }
+    }
+
     internal bool TakeMovedColliderSlots(List<Slot> into)
     {
         lock (_movedSlotsLock)

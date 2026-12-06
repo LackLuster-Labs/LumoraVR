@@ -59,6 +59,33 @@ public class EngineMetrics
     private readonly Queue<double> _frameTimes = new Queue<double>();
     private const int FrameTimeHistorySize = 120;
 
+    private double _viewWindowTime;
+    private int _viewWindowFrames;
+    private double _viewFrameTime;
+    private double _viewFps;
+
+    public bool HasViewFrames => ViewFrameTime > 0.0;
+    public double ViewFrameTime => Volatile.Read(ref _viewFrameTime);
+    public double ViewFPS => Volatile.Read(ref _viewFps);
+
+    // once per app frame, before the world clock rounds or caps its delta
+    public void RecordViewFrame(double elapsedSeconds)
+    {
+        if (!double.IsFinite(elapsedSeconds) || elapsedSeconds <= 0.0)
+            return;
+
+        _viewWindowTime += elapsedSeconds;
+        _viewWindowFrames++;
+        if (_viewFrameTime == 0.0 || _viewWindowTime >= 0.5)
+            Volatile.Write(ref _viewFps, _viewWindowFrames / _viewWindowTime);
+        if (_viewWindowTime >= 0.5)
+        {
+            _viewWindowTime = 0.0;
+            _viewWindowFrames = 0;
+        }
+        Volatile.Write(ref _viewFrameTime, elapsedSeconds);
+    }
+
     public long TotalFrames { get; private set; }
 
     // seconds
@@ -148,6 +175,8 @@ public class Engine : IDisposable
     private Action<Lumora.Nexus.Cloud.Cdn.RepresentedGroupInfo?>? _representedGroupChanged;
     private Action? _accountIdentityChanged;
     private Action<World>? _worldFocused;
+    private Action<string>? _ownProfileChanged;
+    private Lumora.Core.Social.ISocialService? _ownProfileSource;
     private int _accountRefresh;
 
     // any thread can queue here, see RunOnUpdate
@@ -165,8 +194,8 @@ public class Engine : IDisposable
 
     public string ResourceRoot { get; set; } = null!;
 
-    // exported files may exist only inside the resource pack, reached through res://.
-    // no disk file is required; paths outside the root return null - xlinka
+    // exported files can live only inside the resource pack behind res://, so no disk file is needed
+    // paths outside the root give null - xlinka
     public string? TryGetResourcePath(string? diskPath)
     {
         var root = ResourceRoot;
@@ -361,7 +390,7 @@ public class Engine : IDisposable
         Lumora.Nexus.Security.P256.UseManaged = IsWine;
     }
 
-    // provide logging and version before LumoraNexus starts; it cannot reference the engine layer - xlinka
+    // logging and version go in before LumoraNexus starts, it cant reference the engine layer - xlinka
     private static void WireNexus()
     {
         Persistence.LocalEncryption.WireSealedStorage();
@@ -404,6 +433,9 @@ public class Engine : IDisposable
         try
         {
             LumoraLogger.Log("Initializing core systems...");
+            // long collector stops logged with what the collector walked - xlinka
+            if (!IsDedicatedServer)
+                GcWatch.Start();
 
             await InitializeSubsystem("FocusManager", async () =>
             {
@@ -445,6 +477,7 @@ public class Engine : IDisposable
                 FavouriteTrees.Attach(FavouriteKind.Inspector);
                 FavouriteKeyboard.Attach();
                 InventorySync.Attach(CDNClient);
+                ShareInbox.Start();
                 AccountEmail.Attach(CDNClient);
                 OnlinePresence.Attach(CDNClient);
                 // friends, requests, blocks and chats come in with the account through the client. presence goes out
@@ -484,6 +517,12 @@ public class Engine : IDisposable
             {
                 _worldFocused = _ => social.ReportPresenceSoon();
                 WorldManager.WorldFocused += _worldFocused;
+            }
+            if (Social != null && CDNClient != null)
+            {
+                _ownProfileSource = Social;
+                _ownProfileChanged = OnOwnProfileChanged;
+                _ownProfileSource.ProfileChanged += _ownProfileChanged;
             }
 
             // recording/streaming mark over the local user's name, watched off the frame
@@ -711,6 +750,43 @@ public class Engine : IDisposable
     private void OnRepresentedGroupChanged(Lumora.Nexus.Cloud.Cdn.RepresentedGroupInfo? group)
         => OnAccountIdentityChanged();
 
+    // the backend pushes ProfileChanged about us when our supporter tier moves, so nameplates, the Is Supporter node
+    // and the account card follow without a restart. a status or bio edit raises the same event, so only a changed
+    // supporter look is applied and hosts get no account claim for nothing -xlinka
+    private void OnOwnProfileChanged(string userId)
+    {
+        var client = CDNClient;
+        var known = LocalAccount;
+        if (client == null || known == null || !string.Equals(userId, known.AccountId, StringComparison.Ordinal))
+            return;
+        int ticket = System.Threading.Volatile.Read(ref _accountRefresh);
+
+        _ = Task.Run(async () =>
+        {
+            AccountCard? card = null;
+            try
+            {
+                var answer = await client.GetPlatformUserAsync(known.AccountId);
+                if (answer.Success)
+                    card = AccountCard.From(answer.Data);
+            }
+            catch (Exception ex)
+            {
+                LumoraLogger.Warn($"Engine: could not reread our own account card ({ex.Message})");
+            }
+            if (card == null || card.AccountId != known.AccountId
+                || ticket != System.Threading.Volatile.Read(ref _accountRefresh) || !ReferenceEquals(known, LocalAccount))
+                return;
+            if (card.IsSupporter == known.IsSupporter && card.SupporterTier == known.SupporterTier
+                && card.SupporterColor.Equals(known.SupporterColor) && card.SupporterStyle == known.SupporterStyle)
+                return;
+
+            LocalAccount = card;
+            LumoraLogger.Log($"Engine: supporter state is now {(card.IsSupporter ? "'" + card.SupporterTier + "'" : "none")}");
+            ApplyLocalAccountToWorlds();
+        });
+    }
+
     public World GetPendingUserSpaceSetup() => _pendingUserSpaceSetup;
 
     public void ClearPendingUserSpaceSetup() => _pendingUserSpaceSetup = null!;
@@ -756,6 +832,7 @@ public class Engine : IDisposable
 
     public void Update(double delta)
     {
+        using var frameStage = MainThreadWatch.Enter("engine update callbacks");
         if (State != EngineState.Running)
             return;
 
@@ -780,26 +857,32 @@ public class Engine : IDisposable
             }
             else
             {
+                MainThreadWatch.SetStage("input update");
                 InputInterface?.ProcessInput(delta);
                 msInput = Lap();
             }
 
+            MainThreadWatch.SetStage("coroutines and queued actions");
             CoroutineManager?.Update((float)delta);
             RunQueuedUpdateWork();
             double msCoroutines = Lap();
 
             // before the worlds, outputs fold group volumes into their gain while building params so those have to be this frames
+            MainThreadWatch.SetStage("audio update");
             AudioSystem?.Update();
 
+            MainThreadWatch.SetStage("worlds and component hooks");
             WorldManager?.Update(delta);
             double msWorlds = Lap();
 
+            MainThreadWatch.SetStage("settings and fixed updates");
             EngineSettings.SaveIfDue();
 
             ProcessFixedUpdates(delta);
             InputInterface?.SyncTrackingSpaceToFocusedLocalUser();
             double msFixed = Lap();
 
+            MainThreadWatch.SetStage("asset update");
             AssetManager?.Update((float)delta);
             double msAssets = Lap();
 
@@ -811,6 +894,7 @@ public class Engine : IDisposable
             if (ShowDebug) LumoraLogger.Error(ex.StackTrace ?? ex.Message);
         }
 
+        MainThreadWatch.SetStage("post-update callbacks and metrics");
         OnPostUpdate?.Invoke(delta);
         GcPacer.EndFrame();
         MemoryWatch.Tick();
@@ -897,6 +981,7 @@ public class Engine : IDisposable
 
     public void LateUpdate(double delta)
     {
+        using var frameStage = MainThreadWatch.Enter("world late update");
         if (State != EngineState.Running)
             return;
 
@@ -948,6 +1033,12 @@ public class Engine : IDisposable
             WorldManager.WorldFocused -= _worldFocused;
             _worldFocused = null;
         }
+        if (_ownProfileSource != null && _ownProfileChanged != null)
+        {
+            _ownProfileSource.ProfileChanged -= _ownProfileChanged;
+            _ownProfileChanged = null;
+            _ownProfileSource = null;
+        }
 
         DisposeSubsystem("CaptureWatch", Photos.CaptureWatch.Stop);
 
@@ -967,6 +1058,7 @@ public class Engine : IDisposable
         // social feed and presence reports stop before the client they go through
         DisposeSubsystem("Social", () => { (Social as IDisposable)?.Dispose(); Social = null; });
         // queue stops before its client, anything unsent waits for the next run
+        DisposeSubsystem("ShareInbox", ShareInbox.Stop);
         DisposeSubsystem("InventorySync", () => InventorySync.Use(null));
         DisposeSubsystem("OnlinePresence", OnlinePresence.Stop);
         DisposeSubsystem("ContentCache", () => { AssetCacheBudget.Stop(); CacheSealing.Stop(); ContentCache?.Dispose(); ContentCache = null; CDNClient?.Dispose(); CDNClient = null; });

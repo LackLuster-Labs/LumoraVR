@@ -38,7 +38,7 @@ public class FieldHook<T> : LinkBase<IField<T>>
     {
         if (HookSetup)
         {
-            throw new InvalidOperationException("Hook method can be setup only once!");
+            throw new InvalidOperationException("This hook is set already");
         }
         _fieldHook = hook;
     }

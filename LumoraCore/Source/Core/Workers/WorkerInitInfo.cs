@@ -17,7 +17,7 @@ public sealed class WorkerInitInfo
     public MethodInfo[] ListedMethods = null!;
     public Dictionary<string, int> ListedMethodNameToIndex = null!;
     public bool[] SyncMemberNonpersistent = null!;
-    public bool[] SyncMemberNondrivable = null!;
+    public bool[] SyncMemberNonDrivable = null!;
     public bool[] SyncMemberDontCopy = null!;
     public string[] SyncMemberNames = null!;
     public Dictionary<string, int> SyncMemberNameToIndex = null!;

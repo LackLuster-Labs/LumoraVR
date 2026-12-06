@@ -29,7 +29,6 @@ public sealed class WorldSettings : Component
     internal bool SeededByEngine;
 
     public readonly Sync<bool> MobileFriendly = new();
-    public readonly Sync<bool> EditMode = new();
     [Group("Session")]
     public readonly Sync<bool> HideFromSessionLists = new();
     public readonly Sync<bool> AutoKickAFK = new();
@@ -92,7 +91,6 @@ public sealed class WorldSettings : Component
         HostGroupId.Value = string.Empty;
         Mode.Value = WorldMode.Builder;
         MobileFriendly.Value = false;
-        EditMode.Value = false;
         HideFromSessionLists.Value = false;
         AutoKickAFK.Value = false;
         MaxAFKMinutes.Value = 30;

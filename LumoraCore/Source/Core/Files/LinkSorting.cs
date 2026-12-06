@@ -21,10 +21,10 @@ public enum LinkOutcome
 public readonly struct LinkSort
 {
     public readonly LinkOutcome Outcome;
-    public readonly AssetClass Kind;
+    public readonly AssetKind Kind;
     public readonly string Name;
 
-    public LinkSort(LinkOutcome outcome, AssetClass kind, string name)
+    public LinkSort(LinkOutcome outcome, AssetKind kind, string name)
     {
         Outcome = outcome;
         Kind = kind;
@@ -40,100 +40,100 @@ public static class LinkSorting
 {
     private const string Fallback = "download";
 
-    private static readonly Dictionary<string, (AssetClass Kind, string Ext)> ByMediaType = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, (AssetKind Kind, string Ext)> ByMediaType = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["image/png"] = (AssetClass.Texture, ".png"),
-        ["image/apng"] = (AssetClass.Texture, ".png"),
-        ["image/jpeg"] = (AssetClass.Texture, ".jpg"),
-        ["image/jpg"] = (AssetClass.Texture, ".jpg"),
-        ["image/pjpeg"] = (AssetClass.Texture, ".jpg"),
-        ["image/gif"] = (AssetClass.Texture, ".gif"),
-        ["image/webp"] = (AssetClass.Texture, ".webp"),
-        ["image/bmp"] = (AssetClass.Texture, ".bmp"),
-        ["image/x-bmp"] = (AssetClass.Texture, ".bmp"),
-        ["image/x-ms-bmp"] = (AssetClass.Texture, ".bmp"),
-        ["image/tiff"] = (AssetClass.Texture, ".tif"),
-        ["image/x-tga"] = (AssetClass.Texture, ".tga"),
-        ["image/x-targa"] = (AssetClass.Texture, ".tga"),
-        ["image/tga"] = (AssetClass.Texture, ".tga"),
-        ["image/vnd.radiance"] = (AssetClass.Texture, ".hdr"),
-        ["image/x-hdr"] = (AssetClass.Texture, ".hdr"),
-        ["image/x-exr"] = (AssetClass.Texture, ".exr"),
-        ["image/aces"] = (AssetClass.Texture, ".exr"),
-        ["image/vnd.adobe.photoshop"] = (AssetClass.Texture, ".psd"),
+        ["image/png"] = (AssetKind.Texture, ".png"),
+        ["image/apng"] = (AssetKind.Texture, ".png"),
+        ["image/jpeg"] = (AssetKind.Texture, ".jpg"),
+        ["image/jpg"] = (AssetKind.Texture, ".jpg"),
+        ["image/pjpeg"] = (AssetKind.Texture, ".jpg"),
+        ["image/gif"] = (AssetKind.Texture, ".gif"),
+        ["image/webp"] = (AssetKind.Texture, ".webp"),
+        ["image/bmp"] = (AssetKind.Texture, ".bmp"),
+        ["image/x-bmp"] = (AssetKind.Texture, ".bmp"),
+        ["image/x-ms-bmp"] = (AssetKind.Texture, ".bmp"),
+        ["image/tiff"] = (AssetKind.Texture, ".tif"),
+        ["image/x-tga"] = (AssetKind.Texture, ".tga"),
+        ["image/x-targa"] = (AssetKind.Texture, ".tga"),
+        ["image/tga"] = (AssetKind.Texture, ".tga"),
+        ["image/vnd.radiance"] = (AssetKind.Texture, ".hdr"),
+        ["image/x-hdr"] = (AssetKind.Texture, ".hdr"),
+        ["image/x-exr"] = (AssetKind.Texture, ".exr"),
+        ["image/aces"] = (AssetKind.Texture, ".exr"),
+        ["image/vnd.adobe.photoshop"] = (AssetKind.Texture, ".psd"),
 
-        ["audio/mpeg"] = (AssetClass.Audio, ".mp3"),
-        ["audio/mp3"] = (AssetClass.Audio, ".mp3"),
-        ["audio/wav"] = (AssetClass.Audio, ".wav"),
-        ["audio/x-wav"] = (AssetClass.Audio, ".wav"),
-        ["audio/wave"] = (AssetClass.Audio, ".wav"),
-        ["audio/vnd.wave"] = (AssetClass.Audio, ".wav"),
-        ["audio/ogg"] = (AssetClass.Audio, ".ogg"),
-        ["audio/vorbis"] = (AssetClass.Audio, ".ogg"),
-        ["audio/opus"] = (AssetClass.Audio, ".opus"),
-        ["audio/flac"] = (AssetClass.Audio, ".flac"),
-        ["audio/x-flac"] = (AssetClass.Audio, ".flac"),
-        ["audio/mp4"] = (AssetClass.Audio, ".m4a"),
-        ["audio/x-m4a"] = (AssetClass.Audio, ".m4a"),
-        ["audio/m4a"] = (AssetClass.Audio, ".m4a"),
-        ["audio/aac"] = (AssetClass.Audio, ".aac"),
-        ["audio/x-aac"] = (AssetClass.Audio, ".aac"),
-        ["audio/aiff"] = (AssetClass.Audio, ".aiff"),
-        ["audio/x-aiff"] = (AssetClass.Audio, ".aiff"),
+        ["audio/mpeg"] = (AssetKind.Audio, ".mp3"),
+        ["audio/mp3"] = (AssetKind.Audio, ".mp3"),
+        ["audio/wav"] = (AssetKind.Audio, ".wav"),
+        ["audio/x-wav"] = (AssetKind.Audio, ".wav"),
+        ["audio/wave"] = (AssetKind.Audio, ".wav"),
+        ["audio/vnd.wave"] = (AssetKind.Audio, ".wav"),
+        ["audio/ogg"] = (AssetKind.Audio, ".ogg"),
+        ["audio/vorbis"] = (AssetKind.Audio, ".ogg"),
+        ["audio/opus"] = (AssetKind.Audio, ".opus"),
+        ["audio/flac"] = (AssetKind.Audio, ".flac"),
+        ["audio/x-flac"] = (AssetKind.Audio, ".flac"),
+        ["audio/mp4"] = (AssetKind.Audio, ".m4a"),
+        ["audio/x-m4a"] = (AssetKind.Audio, ".m4a"),
+        ["audio/m4a"] = (AssetKind.Audio, ".m4a"),
+        ["audio/aac"] = (AssetKind.Audio, ".aac"),
+        ["audio/x-aac"] = (AssetKind.Audio, ".aac"),
+        ["audio/aiff"] = (AssetKind.Audio, ".aiff"),
+        ["audio/x-aiff"] = (AssetKind.Audio, ".aiff"),
 
-        ["model/gltf-binary"] = (AssetClass.Model, ".glb"),
-        ["model/gltf+json"] = (AssetClass.Model, ".gltf"),
-        ["model/obj"] = (AssetClass.Model, ".obj"),
-        ["model/stl"] = (AssetClass.Model, ".stl"),
-        ["application/sla"] = (AssetClass.Model, ".stl"),
-        ["model/vnd.collada+xml"] = (AssetClass.Model, ".dae"),
-        ["model/x3d+xml"] = (AssetClass.Model, ".x3d"),
-        ["application/x-fbx"] = (AssetClass.Model, ".fbx"),
+        ["model/gltf-binary"] = (AssetKind.Model, ".glb"),
+        ["model/gltf+json"] = (AssetKind.Model, ".gltf"),
+        ["model/obj"] = (AssetKind.Model, ".obj"),
+        ["model/stl"] = (AssetKind.Model, ".stl"),
+        ["application/sla"] = (AssetKind.Model, ".stl"),
+        ["model/vnd.collada+xml"] = (AssetKind.Model, ".dae"),
+        ["model/x3d+xml"] = (AssetKind.Model, ".x3d"),
+        ["application/x-fbx"] = (AssetKind.Model, ".fbx"),
 
-        ["text/plain"] = (AssetClass.Text, ".txt"),
-        ["text/markdown"] = (AssetClass.Text, ".md"),
-        ["text/x-markdown"] = (AssetClass.Text, ".md"),
-        ["text/csv"] = (AssetClass.Text, ".csv"),
-        ["text/tab-separated-values"] = (AssetClass.Text, ".tsv"),
-        ["application/json"] = (AssetClass.Text, ".json"),
-        ["text/json"] = (AssetClass.Text, ".json"),
-        ["application/xml"] = (AssetClass.Text, ".xml"),
-        ["text/xml"] = (AssetClass.Text, ".xml"),
-        ["application/yaml"] = (AssetClass.Text, ".yaml"),
-        ["application/x-yaml"] = (AssetClass.Text, ".yaml"),
-        ["text/yaml"] = (AssetClass.Text, ".yaml"),
-        ["application/toml"] = (AssetClass.Text, ".toml"),
-        ["text/css"] = (AssetClass.Text, ".css"),
-        ["text/x-python"] = (AssetClass.Text, ".py"),
-        ["text/x-lua"] = (AssetClass.Text, ".lua"),
+        ["text/plain"] = (AssetKind.Text, ".txt"),
+        ["text/markdown"] = (AssetKind.Text, ".md"),
+        ["text/x-markdown"] = (AssetKind.Text, ".md"),
+        ["text/csv"] = (AssetKind.Text, ".csv"),
+        ["text/tab-separated-values"] = (AssetKind.Text, ".tsv"),
+        ["application/json"] = (AssetKind.Text, ".json"),
+        ["text/json"] = (AssetKind.Text, ".json"),
+        ["application/xml"] = (AssetKind.Text, ".xml"),
+        ["text/xml"] = (AssetKind.Text, ".xml"),
+        ["application/yaml"] = (AssetKind.Text, ".yaml"),
+        ["application/x-yaml"] = (AssetKind.Text, ".yaml"),
+        ["text/yaml"] = (AssetKind.Text, ".yaml"),
+        ["application/toml"] = (AssetKind.Text, ".toml"),
+        ["text/css"] = (AssetKind.Text, ".css"),
+        ["text/x-python"] = (AssetKind.Text, ".py"),
+        ["text/x-lua"] = (AssetKind.Text, ".lua"),
 
-        ["text/vtt"] = (AssetClass.Subtitle, ".vtt"),
-        ["application/x-subrip"] = (AssetClass.Subtitle, ".srt"),
+        ["text/vtt"] = (AssetKind.Subtitle, ".vtt"),
+        ["application/x-subrip"] = (AssetKind.Subtitle, ".srt"),
 
-        ["font/ttf"] = (AssetClass.Font, ".ttf"),
-        ["font/otf"] = (AssetClass.Font, ".otf"),
-        ["font/woff"] = (AssetClass.Font, ".woff"),
-        ["font/woff2"] = (AssetClass.Font, ".woff2"),
-        ["font/collection"] = (AssetClass.Font, ".ttc"),
-        ["application/x-font-ttf"] = (AssetClass.Font, ".ttf"),
+        ["font/ttf"] = (AssetKind.Font, ".ttf"),
+        ["font/otf"] = (AssetKind.Font, ".otf"),
+        ["font/woff"] = (AssetKind.Font, ".woff"),
+        ["font/woff2"] = (AssetKind.Font, ".woff2"),
+        ["font/collection"] = (AssetKind.Font, ".ttc"),
+        ["application/x-font-ttf"] = (AssetKind.Font, ".ttf"),
 
-        ["application/pdf"] = (AssetClass.Document, ".pdf"),
+        ["application/pdf"] = (AssetKind.Document, ".pdf"),
     };
 
     // what the bytes start with, and every extension that spells the same thing
-    private static readonly Dictionary<string, (AssetClass Kind, string[] Exts)> ByMagic = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, (AssetKind Kind, string[] Exts)> ByMagic = new(StringComparer.Ordinal)
     {
-        ["png"] = (AssetClass.Texture, new[] { ".png" }),
-        ["jpeg"] = (AssetClass.Texture, new[] { ".jpg", ".jpeg", ".jfif", ".jpe" }),
-        ["gif"] = (AssetClass.Texture, new[] { ".gif" }),
-        ["webp"] = (AssetClass.Texture, new[] { ".webp" }),
-        ["bmp"] = (AssetClass.Texture, new[] { ".bmp" }),
-        ["tiff"] = (AssetClass.Texture, new[] { ".tif", ".tiff" }),
-        ["mp3"] = (AssetClass.Audio, new[] { ".mp3" }),
-        ["wav"] = (AssetClass.Audio, new[] { ".wav", ".wave" }),
-        ["flac"] = (AssetClass.Audio, new[] { ".flac" }),
-        ["glb"] = (AssetClass.Model, new[] { ".glb", ".vrm" }),
-        ["fbx"] = (AssetClass.Model, new[] { ".fbx" }),
+        ["png"] = (AssetKind.Texture, new[] { ".png" }),
+        ["jpeg"] = (AssetKind.Texture, new[] { ".jpg", ".jpeg", ".jfif", ".jpe" }),
+        ["gif"] = (AssetKind.Texture, new[] { ".gif" }),
+        ["webp"] = (AssetKind.Texture, new[] { ".webp" }),
+        ["bmp"] = (AssetKind.Texture, new[] { ".bmp" }),
+        ["tiff"] = (AssetKind.Texture, new[] { ".tif", ".tiff" }),
+        ["mp3"] = (AssetKind.Audio, new[] { ".mp3" }),
+        ["wav"] = (AssetKind.Audio, new[] { ".wav", ".wave" }),
+        ["flac"] = (AssetKind.Audio, new[] { ".flac" }),
+        ["glb"] = (AssetKind.Model, new[] { ".glb", ".vrm" }),
+        ["fbx"] = (AssetKind.Model, new[] { ".fbx" }),
     };
 
     private static readonly HashSet<string> Archives = new(StringComparer.Ordinal)
@@ -143,20 +143,20 @@ public static class LinkSorting
 
     // the class the address names by itself, the path first then any query value that reads as a file name
     // decides a video before anything is fetched
-    public static AssetClass ClassOfAddress(Uri? url)
+    public static AssetKind ClassOfAddress(Uri? url)
     {
         if (url == null || !url.IsAbsoluteUri)
-            return AssetClass.Unknown;
+            return AssetKind.Unknown;
         var kind = OwnClass(Unescape(url.AbsolutePath));
-        if (kind != AssetClass.Unknown)
+        if (kind != AssetKind.Unknown)
             return kind;
         foreach (var value in QueryValues(url))
         {
             kind = OwnClass(value);
-            if (kind != AssetClass.Unknown)
+            if (kind != AssetKind.Unknown)
                 return kind;
         }
-        return AssetClass.Unknown;
+        return AssetKind.Unknown;
     }
 
     // what the download is called. the servers own name first, then whichever address names a file, the one it ended
@@ -172,14 +172,14 @@ public static class LinkSorting
         foreach (var url in new[] { landed, pasted })
         {
             var segment = LastSegment(url);
-            if (segment != null && OwnClass(segment) != AssetClass.Unknown)
+            if (segment != null && OwnClass(segment) != AssetKind.Unknown)
                 return FileNames.Clean(segment);
         }
         foreach (var url in new[] { landed, pasted })
         {
             foreach (var value in QueryValues(url))
             {
-                if (OwnClass(value) != AssetClass.Unknown)
+                if (OwnClass(value) != AssetKind.Unknown)
                     return FileNames.Clean(value);
             }
         }
@@ -201,7 +201,7 @@ public static class LinkSorting
 
         // a program under any name stays a plain file, the card calls it out and nothing here ever runs it
         if (FileSniff.IsProgram(token))
-            return new LinkSort(LinkOutcome.File, AssetClass.Unknown, name);
+            return new LinkSort(LinkOutcome.File, AssetKind.Unknown, name);
 
         if (ByMagic.TryGetValue(token, out var magic) && !(token == "bmp" && text))
             return new LinkSort(LinkOutcome.File, magic.Kind, Spelled(name, magic.Exts));
@@ -209,51 +209,51 @@ public static class LinkSorting
         switch (token)
         {
             case "ogg":
-                if (nameKind == AssetClass.Video || mediaVideo)
-                    return new LinkSort(LinkOutcome.Video, AssetClass.Video, name);
-                return new LinkSort(LinkOutcome.File, AssetClass.Audio, Spelled(name, ".ogg", ".oga", ".opus"));
+                if (nameKind == AssetKind.Video || mediaVideo)
+                    return new LinkSort(LinkOutcome.Video, AssetKind.Video, name);
+                return new LinkSort(LinkOutcome.File, AssetKind.Audio, Spelled(name, ".ogg", ".oga", ".opus"));
             case "mp4":
-                if (nameKind == AssetClass.Audio || mediaAudio)
-                    return new LinkSort(LinkOutcome.File, AssetClass.Audio, Spelled(name, ".m4a", ".aac", ".mp4"));
-                return new LinkSort(LinkOutcome.Video, AssetClass.Video, name);
+                if (nameKind == AssetKind.Audio || mediaAudio)
+                    return new LinkSort(LinkOutcome.File, AssetKind.Audio, Spelled(name, ".m4a", ".aac", ".mp4"));
+                return new LinkSort(LinkOutcome.Video, AssetKind.Video, name);
             case "matroska":
             case "avi":
-                return new LinkSort(LinkOutcome.Video, AssetClass.Video, name);
+                return new LinkSort(LinkOutcome.Video, AssetKind.Video, name);
         }
 
         if (Archives.Contains(token))
         {
             // a unitypackage is a gzip and a package a zip, only the name tells which archive is which
-            if (nameKind is AssetClass.Package or AssetClass.Object or AssetClass.Document)
+            if (nameKind is AssetKind.Package or AssetKind.Object or AssetKind.Document)
                 return new LinkSort(LinkOutcome.File, nameKind, name);
-            return new LinkSort(LinkOutcome.File, token == "pdf" ? AssetClass.Document : AssetClass.Unknown,
+            return new LinkSort(LinkOutcome.File, token == "pdf" ? AssetKind.Document : AssetKind.Unknown,
                 token == "pdf" ? Spelled(name, ".pdf") : name);
         }
 
         // explicit HTML MIME wins but text/plain HTML remains displayed source - xlinka
         if (media is "text/html" or "application/xhtml+xml")
-            return new LinkSort(LinkOutcome.Page, AssetClass.Unknown, name);
+            return new LinkSort(LinkOutcome.Page, AssetKind.Unknown, name);
         if ((media is "" or "application/octet-stream" or "binary/octet-stream") && LooksLikeHtml(head))
-            return new LinkSort(LinkOutcome.Page, AssetClass.Unknown, name);
+            return new LinkSort(LinkOutcome.Page, AssetKind.Unknown, name);
 
-        if (mediaVideo || nameKind == AssetClass.Video)
-            return new LinkSort(LinkOutcome.Video, AssetClass.Video, name);
+        if (mediaVideo || nameKind == AssetKind.Video)
+            return new LinkSort(LinkOutcome.Video, AssetKind.Video, name);
 
         if (text)
         {
             // obj, gltf, srt, a shader, csv and the rest have no magic, their text name is the only word on it
-            if (nameKind != AssetClass.Unknown && !IsBinaryKind(nameKind))
+            if (nameKind != AssetKind.Unknown && !IsBinaryKind(nameKind))
                 return new LinkSort(LinkOutcome.File, nameKind, name);
-            if (byMedia.Kind != AssetClass.Unknown && !IsBinaryKind(byMedia.Kind))
+            if (byMedia.Kind != AssetKind.Unknown && !IsBinaryKind(byMedia.Kind))
                 return new LinkSort(LinkOutcome.File, byMedia.Kind, Spelled(name, byMedia.Ext));
-            return new LinkSort(LinkOutcome.File, AssetClass.Text, Spelled(name, ".txt"));
+            return new LinkSort(LinkOutcome.File, AssetKind.Text, Spelled(name, ".txt"));
         }
 
-        if (nameKind != AssetClass.Unknown)
+        if (nameKind != AssetKind.Unknown)
             return new LinkSort(LinkOutcome.File, nameKind, name);
-        if (byMedia.Kind != AssetClass.Unknown)
+        if (byMedia.Kind != AssetKind.Unknown)
             return new LinkSort(LinkOutcome.File, byMedia.Kind, Spelled(name, byMedia.Ext));
-        return new LinkSort(LinkOutcome.File, AssetClass.Unknown, name);
+        return new LinkSort(LinkOutcome.File, AssetKind.Unknown, name);
     }
 
     // no NULs and good UTF-8, or a UTF-16 mark. a stray control char or two is fine, a run of them is binary
@@ -308,14 +308,14 @@ public static class LinkSorting
     }
 
     // a shortcut file brought down off the web is kept as a file, a link to a link to a link goes nowhere good
-    private static AssetClass OwnClass(string? name)
+    private static AssetKind OwnClass(string? name)
     {
         var kind = AssetHelper.ClassifyName(name);
-        return kind == AssetClass.Link ? AssetClass.Unknown : kind;
+        return kind == AssetKind.Link ? AssetKind.Unknown : kind;
     }
 
-    private static bool IsBinaryKind(AssetClass kind)
-        => kind is AssetClass.Texture or AssetClass.Audio or AssetClass.Video or AssetClass.Font or AssetClass.Package or AssetClass.Document;
+    private static bool IsBinaryKind(AssetKind kind)
+        => kind is AssetKind.Texture or AssetKind.Audio or AssetKind.Video or AssetKind.Font or AssetKind.Package or AssetKind.Document;
 
     // the name with an extension that matches the bytes. a known extension of another kind is swapped, anything else
     // like report.php keeps its own and gets the right one after it
@@ -327,7 +327,7 @@ public static class LinkSorting
             if (string.Equals(ext, good, StringComparison.OrdinalIgnoreCase))
                 return name;
         }
-        string stem = !string.IsNullOrEmpty(ext) && AssetHelper.ClassifyName(name) != AssetClass.Unknown
+        string stem = !string.IsNullOrEmpty(ext) && AssetHelper.ClassifyName(name) != AssetKind.Unknown
             ? Path.GetFileNameWithoutExtension(name)
             : name;
         return FileNames.Clean(stem + accepted[0]);

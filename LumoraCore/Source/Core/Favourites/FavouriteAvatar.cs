@@ -46,7 +46,7 @@ public static class FavouriteAvatar
 
     private static void Wear(World world)
     {
-        if (world.IsDestroyed || Wearing.Contains(world))
+        if (world.IsDestroyed || Wearing.Contains(world) || !Favourites.Has(FavouriteKind.Avatar))
             return;
         // hosted world gets its mode just before Running, a body can build earlier, only read this once running
         if (world.State != World.WorldState.Running)
@@ -55,7 +55,13 @@ public static class FavouriteAvatar
             return;
         }
         var manager = ManagerIn(world);
-        if (manager == null || !manager.IsUsingDefaultAvatar.Value || !AvatarAssembler.FavouriteAllowed(world))
+        if (manager == null || manager.IsDestroyed)
+        {
+            // the body can turn up before its equip manager
+            world.RunInUpdates(10, () => Wear(world));
+            return;
+        }
+        if (!manager.IsUsingDefaultAvatar.Value || !AvatarAssembler.FavouriteAllowed(world))
             return;
         Wearing.Add(world);
         _ = FetchThenWear(world);
@@ -77,9 +83,15 @@ public static class FavouriteAvatar
         world.RunSynchronously(() =>
         {
             var manager = ManagerIn(world);
-            if (fetched == null || world.IsDestroyed || manager == null || manager.IsDestroyed)
+            if (fetched == null || world.IsDestroyed)
             {
                 Wearing.Remove(world);
+                return;
+            }
+            if (manager == null || manager.IsDestroyed)
+            {
+                Wearing.Remove(world);
+                Wear(world);
                 return;
             }
             if (fetched.Tree == null)
@@ -102,14 +114,21 @@ public static class FavouriteAvatar
                 var wearer = manager.IsDestroyed ? ManagerIn(world) : manager;
                 if (loaded == null)
                 {
-                    if (manager.IsDestroyed && wearer is { IsDestroyed: false })
+                    if (manager.IsDestroyed && !world.IsDestroyed)
                         Wear(world);
                     else
                         FavouriteNotice.Show(world, null, FavouriteSpawn.BuiltIn(FavouriteKind.Avatar), FavouriteLocale.DidNotLoad(FavouriteKind.Avatar, name).Resolve());
                     return;
                 }
                 // the world's pick can land after the fetch started
-                if (wearer == null || wearer.IsDestroyed || !wearer.IsUsingDefaultAvatar.Value || !AvatarAssembler.FavouriteAllowed(world))
+                if (wearer == null || wearer.IsDestroyed)
+                {
+                    if (!loaded.IsDestroyed)
+                        loaded.Destroy();
+                    Wear(world);
+                    return;
+                }
+                if (!wearer.IsUsingDefaultAvatar.Value || !AvatarAssembler.FavouriteAllowed(world))
                 {
                     loaded.Destroy();
                     return;

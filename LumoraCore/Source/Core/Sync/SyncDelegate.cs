@@ -37,7 +37,7 @@ public class SyncDelegate<T> : SyncField<WorldDelegate>, IWorldElementReceiver, 
     {
         if (!typeof(Delegate).IsAssignableFrom(typeof(T)))
         {
-            throw new Exception($"{typeof(T)} isn't a delegate type");
+            throw new Exception($"{typeof(T)} is not a delegate");
         }
     }
 
@@ -102,7 +102,7 @@ public class SyncDelegate<T> : SyncField<WorldDelegate>, IWorldElementReceiver, 
                                 throw new ArgumentException("Delegate target must be a world element");
 
                 if (targetElement.World != World)
-                    throw new ArgumentException("Delegate target belongs to a different world");
+                    throw new ArgumentException("That method lives in another world");
 
                 info = new WorldDelegate(targetElement.ReferenceID, methodName, null!);
             }
@@ -360,6 +360,9 @@ public class SyncDelegate<T> : SyncField<WorldDelegate>, IWorldElementReceiver, 
         var method = dictionary.ExtractOrDefault("Method", string.Empty);
         var typeName = dictionary.ExtractOrDefault("Type", string.Empty);
         var type = string.IsNullOrEmpty(typeName) ? null : Type.GetType(typeName);
+        // a type renamed since still resolves, by its full name without the assembly part -xlinka
+        if (type == null && !string.IsNullOrEmpty(typeName) && WorkerManager.TryGetType(typeName.Split(',')[0].Trim(), out var renamed))
+            type = renamed;
         // seed method and type first, the delegate rebinds when the target ref resolves
         ((ISyncDelegate)this).SetMethod(method, type);
         if (dictionary.TryGetNode("Target") is { } targetNode)

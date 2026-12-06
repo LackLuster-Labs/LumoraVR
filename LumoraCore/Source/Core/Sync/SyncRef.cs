@@ -169,19 +169,19 @@ public class SyncRef<T> : SyncField<RefID>, ISyncRef<T>, ISyncRef, IWorldElement
                 if (value.IsDestroyed)
                 {
                     throw new ArgumentException(
-                        $"Target is destroyed!\nReference:\n{this.ParentHierarchyToString()}\n" +
+                        $"The target is gone\nFrom:\n{this.ParentHierarchyToString()}\n" +
                         $"Target:\n{value.ParentHierarchyToString()}");
                 }
                 throw new ArgumentException(
-                    $"Target belongs to a different world.\nTarget World: {value.World}\n" +
-                    $"Reference World: {World}\nTarget:\n{value.ParentHierarchyToString()}");
+                    $"The target lives in {value.World}\n" +
+                    $"This reference lives in {World}\nTarget:\n{value.ParentHierarchyToString()}");
             }
 
             // no local check while World is null, IsLocalElement needs the ReferenceID that Initialize() sets
             if (World != null && value.IsLocalElement && !IsLocalElement)
             {
                 throw new ArgumentException(
-                    $"Cannot reference local targets from non-local reference.\n" +
+                    $"A shared reference cannot point at something local\n" +
                     $"Target: {value.ParentHierarchyToString()}\nReference: {this.ParentHierarchyToString()}");
             }
 

@@ -10,8 +10,8 @@ using Lumora.Core.Logging;
 
 namespace Lumora.Core;
 
-// only one thread may hold the platform main-thread role
-// return it on parking, real-main-thread calls and frame end; while lent out, main handles only synchronous window sends
+// only one thread may hold the platform main thread role, its handed back on parking, real main thread calls
+// and frame end. while its lent out main only handles synchronous window sends
 // Yield parks after the deadline so main can draw the last state - xlinka
 public sealed class WorldStepper : IDisposable
 {
@@ -30,6 +30,12 @@ public sealed class WorldStepper : IDisposable
     private const int WaitSliceMs = 250;
     // a take that fails is a bug in the hand over, the thread still holding it gets this long to let go
     private const int TakeGraceMs = 100;
+    // main gets this long to pick up a call from the world frame, past it the frame takes the call back - xlinka
+    private const int CallPickupMs = 10000;
+    private const int CallLookMs = 2000;
+    private const int CallQueued = 0;
+    private const int CallTaken = 1;
+    private const int CallDropped = 2;
 
     private static readonly double[] StuckLookSeconds = { 2.0, 5.0, 15.0, 30.0 };
 
@@ -37,12 +43,14 @@ public sealed class WorldStepper : IDisposable
     [ThreadStatic] private static int t_holdDepth;
     // world thread only, how long it has spent parked in total
     private static long s_parkedTicks;
+    private static int s_heldCallNoted;
 
     private sealed class MainCall
     {
         public readonly Action Work;
         public readonly ManualResetEventSlim Done = new(false);
         public Exception? Error;
+        public int Stage;
 
         public MainCall(Action work) => Work = work;
     }
@@ -54,6 +62,7 @@ public sealed class WorldStepper : IDisposable
     private readonly ConcurrentQueue<MainCall> _calls = new();
     private readonly ConcurrentQueue<Action> _posted = new();
     private readonly int _mainThreadId;
+    private readonly uint _mainNativeId;
     private volatile int _worldThreadId;
     private uint _worldNativeId;
     private volatile int _state;
@@ -101,6 +110,7 @@ public sealed class WorldStepper : IDisposable
     {
         _role = role;
         _mainThreadId = Environment.CurrentManagedThreadId;
+        _mainNativeId = StuckThreadReport.CurrentThreadId();
         _thread = new Thread(Run, stackBytes) { IsBackground = true, Name = "Lumora world" };
         s_current = this;
         _thread.Start();
@@ -381,11 +391,31 @@ public sealed class WorldStepper : IDisposable
     // world thread. the role goes to main for the call and comes back after, the world thread waits in between
     private void CallMain(Action work)
     {
+        // held means a lock main may want, the 12-02 save hang was exactly this with main reading the world it waited on - xlinka
+        if (t_holdDepth > 0 && Interlocked.Exchange(ref s_heldCallNoted, 1) == 0)
+            Logger.Log($"WorldStepper: a world frame waits on main while holding a lock main may want, the call must not touch world locks\n{Environment.StackTrace}");
         var call = new MainCall(work);
         WorldGives();
         _calls.Enqueue(call);
         _wake.Set();
-        call.Done.Wait();
+        if (!call.Done.Wait(CallPickupMs))
+        {
+            if (Interlocked.CompareExchange(ref call.Stage, CallDropped, CallQueued) == CallQueued)
+            {
+                WorldTakes();
+                throw new TimeoutException($"main did not pick up a call from the world frame within {CallPickupMs} ms");
+            }
+            // main is running it and has the role, leaving now would put two threads on the platform, so it reports instead - xlinka
+            uint main = _mainNativeId;
+            for (int looks = 1; !call.Done.Wait(CallLookMs); looks++)
+            {
+                if (looks is not (1 or 3 or 8) && looks % 30 != 0)
+                    continue;
+                double seconds = (CallPickupMs + looks * (double)CallLookMs) / 1000.0;
+                Logger.Warn($"WorldStepper: a call the world frame handed to main has waited {seconds:0} s, the stuck report below is main");
+                ThreadPool.UnsafeQueueUserWorkItem(_ => StuckThreadReport.Write(main, seconds), null);
+            }
+        }
         call.Done.Dispose();
         WorldTakes();
         if (call.Error != null)
@@ -398,6 +428,8 @@ public sealed class WorldStepper : IDisposable
         bool any = false;
         while (_calls.TryDequeue(out var call))
         {
+            if (Interlocked.CompareExchange(ref call.Stage, CallTaken, CallQueued) != CallQueued)
+                continue;
             any = true;
             MainTakes();
             try

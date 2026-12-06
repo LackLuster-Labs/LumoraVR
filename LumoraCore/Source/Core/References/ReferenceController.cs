@@ -45,6 +45,9 @@ public class ReferenceController : IDisposable
     }
 
     private readonly RefIdMap<IWorldElement> _objects = new();
+
+    // bumped by every object registered or let go, so a reader can tell nothing came or went since it last looked
+    public long ElementChanges { get; private set; }
     
     private readonly Dictionary<RefID, List<IWorldElementReceiver>> _pendingRequests = new();
     
@@ -115,6 +118,7 @@ public class ReferenceController : IDisposable
         }
         
         _objects[id] = element;
+        ElementChanges++;
 
         ulong position = id.GetPosition();
         byte userByte = id.GetUserByte();
@@ -142,11 +146,13 @@ public class ReferenceController : IDisposable
     {
         if (element == null) return;
         _objects.Remove(element.ReferenceID);
+        ElementChanges++;
     }
     
     public void UnregisterObject(in RefID id)
     {
         _objects.Remove(id);
+        ElementChanges++;
     }
 
     // purge user records without removing surviving spawned objects or host references break
@@ -168,6 +174,7 @@ public class ReferenceController : IDisposable
 
         foreach (var key in toRemove)
             _objects.Remove(key);
+        ElementChanges++;
 
         LumoraLogger.Log($"ReferenceController: purged {toRemove.Count} leftover objects for user byte {userByte}");
         return toRemove.Count;
@@ -401,7 +408,7 @@ public class ReferenceController : IDisposable
     }
 
     // host only, everything minted inside lands in the users script range and the range moves past it on close no
-    // matter what happened inside
+    // matter what happened inside - xlinka
     public AllocationScope ScriptAllocationScope(byte userByte)
     {
         if (!RefIDConstants.IsValidUserByte(userByte) || _scriptFence[userByte] == 0)
@@ -484,7 +491,7 @@ public class ReferenceController : IDisposable
             throw new ArgumentOutOfRangeException(nameof(userByte), "Owned block requires a real user byte (1-253)");
 
         // never resume a context at or past the script fence, thats a decode of host-made script objects and minting
-        // from there nicks ids the host is about to use
+        // from there nicks ids the host is about to use - xlinka
         if (_currentAllocation.UserByte == userByte
             && (_scriptFence[userByte] == 0 || _currentAllocation.Position < _scriptFence[userByte]))
         {
@@ -710,8 +717,8 @@ public class ReferenceController : IDisposable
         if (BlockAllocations)
         {
             throw new InvalidOperationException(
-                "New RefID allocations are currently blocked. Are you accidentally " +
-                "creating new objects in the wrong context?");
+                "No new reference IDs are handed out right now. Something is being " +
+                "made in the wrong place");
         }
     }
     
