@@ -47,6 +47,7 @@ public class LocomotionController : Component
     private UserRoot _userRoot = null!;
     private UserInputState _inputState = null!;
     private DesktopHeadDrive _headDrive = null!;
+    private readonly DesktopFreeLook _freeLook = new();
     private DesktopViewMode _viewMode = DesktopViewMode.FirstPerson;
     private Mouse _mouse = null!;
     private IKeyboardDriver _keyboardDriver = null!;
@@ -67,13 +68,17 @@ public class LocomotionController : Component
 
     public UserInputState InputState => _inputState;
 
+    // the free look key's turn on a first person screen view, zero otherwise. a posed head takes it too -xlinka
+    public float FreeLookYaw => _viewMode == DesktopViewMode.FirstPerson ? _freeLook.Yaw : 0f;
+    public float FreeLookPitch => _viewMode == DesktopViewMode.FirstPerson ? _freeLook.Pitch : 0f;
+
     // local body lifetime only and leaves look and pull controls active - xlinka
     public bool HeldStill { get; set; }
     public LocomotionModule ActiveModule => _activeModule;
     public System.Collections.Generic.IReadOnlyList<LocomotionModule> Modules => _modules;
 
     // installed locomotions live in a slot of this name on the root, beside the user's own
-    public const string ModulesRootName = "Locomotion Modules";
+    public const string ModulesRootName = "Movement Modes";
     private double _nextModuleLook;
 
     // modules kept in registration order (Walk, Noclip, ...), switching is by list position, not priority
@@ -136,6 +141,7 @@ public class LocomotionController : Component
         // suspend the module too so a pending blink/turn can't commit on return
         if (World?.IsFocused != true)
         {
+            _freeLook.Lapse();
             SuspendInput();
             return;
         }
@@ -169,14 +175,14 @@ public class LocomotionController : Component
         RefreshModules();
         EnsurePlatformModule();
 
+        StepFreeLook(delta);
         HandleMouseLook(delta);
 
         // head/body rotation before movement so the basis uses the latest look
         UpdateHead();
 
         HandleDesktopScaling();
-        HandleEditModeKey();
-        LocomotionInputHelper.UpdateSprintToggle(_inputInterface!, delta);
+        MovementInputs.UpdateSprintToggle(_inputInterface!, delta);
         UpdateSlowWalk();
 
         if (HeldStill)
@@ -213,11 +219,11 @@ public class LocomotionController : Component
 
     private void UpdateSlowWalk()
     {
-        bool held = LocomotionInputHelper.ReadSlowWalk(_inputInterface);
+        bool held = MovementInputs.ReadSlowWalk(_inputInterface);
         if (held && !_slowWalkHeld)
             SlowWalk = !SlowWalk;
         _slowWalkHeld = held;
-        if (SlowWalk && LocomotionInputHelper.ReadSprint(_inputInterface))
+        if (SlowWalk && MovementInputs.ReadSprint(_inputInterface))
             SlowWalk = false;
     }
 
@@ -233,8 +239,8 @@ public class LocomotionController : Component
             _heldReported = false;
             return;
         }
-        float turn = MathF.Abs(LocomotionInputHelper.ReadTurnAxis(_inputInterface));
-        float move = LocomotionInputHelper.ReadMovementAxis(_inputInterface).Length;
+        float turn = MathF.Abs(MovementInputs.ReadTurnAxis(_inputInterface));
+        float move = MovementInputs.ReadMovementAxis(_inputInterface).Length;
         if (turn < 0.5f && move < 0.5f)
         {
             _heldPush = 0f;
@@ -280,13 +286,6 @@ public class LocomotionController : Component
         var feet = _userRoot.FeetPosition;
         _userRoot.GlobalScale = ClampUserScale(_userRoot.GlobalScale * factor);
         _userRoot.ShiftBy(feet - _userRoot.FeetPosition);
-    }
-
-    private void HandleEditModeKey()
-    {
-        if (_inputInterface?.Actions?.Editing.ToggleEditMode.Pressed != true || World?.Focus != World.WorldFocus.Focused)
-            return;
-        UserEditMode.Switch(World);
     }
 
     private bool TryInitializeLocalUser()
@@ -543,11 +542,30 @@ public class LocomotionController : Component
             look += _inputInterface.StickLook.Delta;
         if (look == float2.Zero)
             return;
+        // a zoomed lens turns slower by the same amount or the crosshair skates past what you zoomed in on - xlinka
+        look *= _inputInterface?.ViewZoom.LookScale ?? 1f;
 
+        float maxPitchRad = MaxPitch * (float)System.Math.PI / 180f;
+        // free look turns the head and the view on their own, the body keeps its heading -xlinka
+        if (_freeLook.Engaged)
+        {
+            _freeLook.Turn(look, _pitch, maxPitchRad);
+            return;
+        }
         _yaw -= look.x;
         _pitch -= look.y;
-        float maxPitchRad = MaxPitch * (float)System.Math.PI / 180f;
         _pitch = System.Math.Clamp(_pitch, -maxPitchRad, maxPitchRad);
+    }
+
+    // a screen only, the free camera and a focused panel already hold the body. the head drive carries it to every
+    // machine so their avatars keep the root's heading too -xlinka
+    private void StepFreeLook(float delta)
+    {
+        bool allowed = !IsVRActive() && _inputState?.FreeCamActive != true;
+        _freeLook.Step(_inputInterface, allowed, _viewMode == DesktopViewMode.FirstPerson, delta);
+        var drive = _headDrive;
+        if (drive != null && !drive.IsDestroyed && drive.FreeLook.Value != _freeLook.Holds)
+            drive.FreeLook.Value = _freeLook.Holds;
     }
 
     // third person is camera state, external camera not free-cam
@@ -574,8 +592,20 @@ public class LocomotionController : Component
             // mouse resumes from the heads heading not the bodys
             if (mode == DesktopViewMode.FirstPerson)
             {
-                _yaw = drive.HeadYaw;
-                _pitch = drive.HeadPitch;
+                // unless free look holds the body, then the head's turn is the free look's and eases back -xlinka
+                if (_freeLook.Holds)
+                {
+                    _freeLook.Take(drive.HeadYaw - _yaw, drive.HeadPitch - _pitch);
+                }
+                else
+                {
+                    _yaw = drive.HeadYaw;
+                    _pitch = drive.HeadPitch;
+                }
+            }
+            else if (mode == DesktopViewMode.ThirdPerson)
+            {
+                _freeLook.Drop();
             }
             _viewMode = mode;
         }
@@ -588,9 +618,10 @@ public class LocomotionController : Component
         {
             Mode = mode,
             Delta = dt,
-            LookYaw = _yaw,
-            LookPitch = _pitch,
+            LookYaw = _yaw + _freeLook.Yaw,
+            LookPitch = _pitch + _freeLook.Pitch,
             BodyYaw = _yaw,
+            HoldFace = _freeLook.Engaged,
         };
         if (mode == DesktopViewMode.ThirdPerson)
         {
@@ -618,7 +649,7 @@ public class LocomotionController : Component
         if (_inputState.FreeCamActive || _inputState.DesktopInputSuppressed || _inputState.MovementSuppressed)
             return float3.Zero;
 
-        var axis = LocomotionInputHelper.ShapeMovement(LocomotionInputHelper.ReadMovementAxis(_inputInterface));
+        var axis = MovementInputs.ShapeMovement(MovementInputs.ReadMovementAxis(_inputInterface));
         if (axis.LengthSquared <= 1e-6f)
             return float3.Zero;
 
@@ -652,15 +683,15 @@ public class LocomotionController : Component
     // jumps. that stepping IS the mouse-look jitter -xlinka
     private const float ROT_THRESHOLD = 0.0000001f;
 
-    private TransformStreamDriver _rootStreamDriver = null!;
+    private StreamedTransform _rootStreamDriver = null!;
 
-    // TransformStreamDriver on the root slot, the Root stream carries root rotation so turn writes must be SILENT or
+    // StreamedTransform on the root slot, the Root stream carries root rotation so turn writes must be SILENT or
     // it replicates over BOTH stream and delta
     // re-checks till found (attached during avatar build) then caches -xlinka
     private bool RootIsStreamed()
     {
         if (_rootStreamDriver == null || _rootStreamDriver.IsDestroyed)
-            _rootStreamDriver = Slot?.GetComponent<TransformStreamDriver>()!;
+            _rootStreamDriver = Slot?.GetComponent<StreamedTransform>()!;
         return _rootStreamDriver != null && !_rootStreamDriver.IsDestroyed;
     }
 
@@ -773,7 +804,7 @@ public class LocomotionController : Component
 
     private Slot? _leftControllerSlot;
     private Slot? _rightControllerSlot;
-    private Interaction.InteractionLaser? _rightLaserCache;
+    private Interaction.InteractionBeam? _rightLaserCache;
 
     // 1/s ease of the pointing hand onto the view aim. beam lands where you look in a couple of frames, a mouse flick
     // doesn't snap the arm
@@ -809,26 +840,26 @@ public class LocomotionController : Component
         return true;
     }
 
-    private Interaction.InteractionLaser? ResolveRightLaser(Slot? controller)
+    private Interaction.InteractionBeam? ResolveRightLaser(Slot? controller)
     {
         if (controller == null || controller.IsDestroyed)
             return null;
         if (_rightLaserCache == null || _rightLaserCache.IsDestroyed)
-            _rightLaserCache = controller.GetComponentInChildren<Interaction.InteractionLaser>();
+            _rightLaserCache = controller.GetComponentInChildren<Interaction.InteractionBeam>();
         return _rightLaserCache;
     }
 
     private Slot? ResolveControllerSlot(ref Slot? cache, Input.BodyNode node)
     {
         if (cache == null || cache.IsDestroyed)
-            cache = _userRoot?.GetRegisteredComponent<TrackedDevicePositioner>(p => p.AutoBodyNode.Value == node)?.Slot;
+            cache = _userRoot?.GetRegisteredComponent<TrackedDeviceDriver>(p => p.PreferredNode.Value == node)?.Slot;
         return cache;
     }
 
     // a streamed controller gets written silently since the stream is its transport. a plain write would send the
     // desktop hands a second time every frame, and a watcher holds a stream on a plain write. same rule as
-    // TrackedDevicePositioner -xlinka
-    private static bool Streamed(Slot slot) => slot.GetComponent<TransformStreamDriver>() is { IsDestroyed: false };
+    // TrackedDeviceDriver -xlinka
+    private static bool Streamed(Slot slot) => slot.GetComponent<StreamedTransform>() is { IsDestroyed: false };
 
     private static void SetIfChanged(Slot slot, Sync<float3> field, in float3 value)
     {
@@ -974,7 +1005,12 @@ public class LocomotionController : Component
 
     public void GetMovementBasis(out float3 forward, out float3 right)
     {
-        if (IsThirdPerson && _inputInterface?.DesktopCameraPoseValid == true)
+        // free looking walks where the body faces, not where the head turned -xlinka
+        if (_freeLook.Holds && _userRoot != null)
+        {
+            forward = Slot.GlobalRotation * float3.Backward;
+        }
+        else if (IsThirdPerson && _inputInterface?.DesktopCameraPoseValid == true)
         {
             forward = _inputInterface.DesktopCameraRotation * float3.Backward;
         }
@@ -1015,6 +1051,22 @@ public class LocomotionController : Component
             if (handForward.LengthSquared >= 1e-4f)
                 forward = handForward.Normalized;
         }
+    }
+
+    // fly and noclip, pitch kept. third person goes where the camera looks like walking does, the head there turns
+    // to an open menu or the laser target and took the flight sideways with it - xlinka
+    public float3 GetFlyLook()
+    {
+        // free looking flies the body's way too, first person keeps the pitch it had when the key went down -xlinka
+        if (_freeLook.Holds)
+        {
+            float3 body = Stand * floatQ.Euler(_yaw, IsThirdPerson ? 0f : _pitch, 0f) * float3.Backward;
+            return body.LengthSquared < 1e-6f ? float3.Backward : body.Normalized;
+        }
+        float3 look = IsThirdPerson && _inputInterface?.DesktopCameraPoseValid == true
+            ? _inputInterface.DesktopCameraRotation * float3.Backward
+            : _userRoot != null ? _userRoot.HeadFacingRotation * float3.Backward : float3.Backward;
+        return look.LengthSquared < 1e-6f ? float3.Backward : look.Normalized;
     }
 
     // each walking stick steers with its own hand, two at once blend by how hard each pushes forward/back
@@ -1070,6 +1122,14 @@ public class LocomotionController : Component
         if (map == null)
             return;
 
+        if (map.TankControlHand != Chirality.None)
+        {
+            float push = MathF.Abs(map.Locomotion.Move.Value.y);
+            if (map.TankControlHand == Chirality.Left) left = push;
+            else right = push;
+            return;
+        }
+
         var bindings = map.Locomotion.Move.Bindings;
         for (int i = 0; i < bindings.Count; i++)
         {
@@ -1107,11 +1167,11 @@ public class LocomotionController : Component
         }
     }
 
-    private Interaction.InteractionLaser? _leftLaserCache;
+    private Interaction.InteractionBeam? _leftLaserCache;
 
-    private Interaction.InteractionLaser? ResolveHandLaser(Chirality side)
+    private Interaction.InteractionBeam? ResolveHandLaser(Chirality side)
     {
-        Interaction.InteractionLaser? laser;
+        Interaction.InteractionBeam? laser;
         if (side == Chirality.Right)
         {
             laser = ResolveRightLaser(ResolveControllerSlot(ref _rightControllerSlot, Input.BodyNode.RightController));
@@ -1122,7 +1182,7 @@ public class LocomotionController : Component
             if (controller == null || controller.IsDestroyed)
                 return null;
             if (_leftLaserCache == null || _leftLaserCache.IsDestroyed)
-                _leftLaserCache = controller.GetComponentInChildren<Interaction.InteractionLaser>();
+                _leftLaserCache = controller.GetComponentInChildren<Interaction.InteractionBeam>();
             laser = _leftLaserCache;
         }
 

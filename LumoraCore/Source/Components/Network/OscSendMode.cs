@@ -5,6 +5,8 @@ namespace Lumora.Core.Components.Network;
 
 public enum OscSendMode
 {
-    SendIndividually,
-    SendAsBundles,
+    [OldName("SendIndividually")]
+    OneByOne,
+    [OldName("SendAsBundles")]
+    Bundled,
 }

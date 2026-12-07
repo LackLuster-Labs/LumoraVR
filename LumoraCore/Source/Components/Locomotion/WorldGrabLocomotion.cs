@@ -9,7 +9,7 @@ namespace Lumora.Core.Components;
 [ComponentCategory("Users/Locomotion")]
 public class WorldGrabLocomotion : LocomotionModule
 {
-    public readonly TurnSubmodule Turn = new TurnSubmodule();
+    public readonly TurnStep Turn = new TurnStep();
 
     public readonly SyncRef<Slot> Visual = new();
 
@@ -19,7 +19,7 @@ public class WorldGrabLocomotion : LocomotionModule
     private bool _leftWasHeld;
     private bool _rightWasHeld;
 
-    protected override string StockName => "Grab World";
+    protected override string StockName => "Drag World";
 
     public override bool CanActivate()
     {
@@ -57,7 +57,7 @@ public class WorldGrabLocomotion : LocomotionModule
             _hold.End();
             ShowVisual(false);
             if (MovementBlocked && !InputBlocked)
-                Turn.Update(LocomotionInputHelper.ReadTurnAxis(_input!), delta);
+                Turn.Update(MovementInputs.ReadTurnAxis(_input!), delta);
             return;
         }
 
@@ -79,7 +79,7 @@ public class WorldGrabLocomotion : LocomotionModule
             _hold.Pull(root, delta);
         ShowVisual(_hold.Holding);
 
-        Turn.Update(LocomotionInputHelper.ReadTurnAxis(_input!), delta);
+        Turn.Update(MovementInputs.ReadTurnAxis(_input!), delta);
     }
 
     private void TakeHold(UserRoot root, Chirality side)

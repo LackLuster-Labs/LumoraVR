@@ -34,13 +34,18 @@ public sealed class UserControllerFeed : UserComponent
 
     private FloatArrayValueStream? _axes;
     private UShortValueStream? _flags;
+    // the extra buttons go in a separate stream, a feed from a build without it reads them as never pressed
+    // - xlinka
+    private UShortValueStream? _extra;
     private ControllerSample _sent = ControllerSample.Rest;
     private double _nextMove;
     private double _nextProfile;
     private double _nextLook;
+    private double _nextExtraLook;
 
     private string AxesName => Right.Value ? "Controller.Right.Axes" : "Controller.Left.Axes";
     private string FlagsName => Right.Value ? "Controller.Right.Flags" : "Controller.Left.Flags";
+    private string ExtraName => Right.Value ? "Controller.Right.Extra" : "Controller.Left.Extra";
 
     public static UserControllerFeed? Find(User user, bool right)
         => user.GetComponent(right ? IsRight : IsLeft) as UserControllerFeed;
@@ -122,6 +127,11 @@ public sealed class UserControllerFeed : UserComponent
             s.SetUpdatePeriod(KeepAliveTicks, 0);
             s.Group = StreamGroupName;
         });
+        _extra ??= User.GetStreamOrAdd<UShortValueStream>(ExtraName, s =>
+        {
+            s.SetUpdatePeriod(KeepAliveTicks, 0);
+            s.Group = StreamGroupName;
+        });
     }
 
     private void Write(in ControllerSample now, InputInterface? input)
@@ -136,12 +146,14 @@ public sealed class UserControllerFeed : UserComponent
         axes[PadYAxis] = now.Touchpad.y;
         axes[BatteryAxis] = now.Battery;
         _flags!.Value = now.Flags;
+        _extra!.Value = now.Extra;
 
         double time = World.Time.TotalTime;
-        if (now.Flags != _sent.Flags || (time >= _nextMove && Moved(now, _sent)))
+        if (now.Flags != _sent.Flags || now.Extra != _sent.Extra || (time >= _nextMove && Moved(now, _sent)))
         {
             axes.ForceUpdate();
             _flags.ForceUpdate();
+            _extra.ForceUpdate();
             _sent = now;
             _nextMove = time + MoveSpacing;
         }
@@ -179,8 +191,22 @@ public sealed class UserControllerFeed : UserComponent
                 Touchpad = new Math.float2(Axis(axes, PadXAxis), Axis(axes, PadYAxis)),
                 Battery = axes.Count > BatteryAxis ? axes[BatteryAxis] : -1f,
                 Flags = _flags.Value,
+                Extra = ExtraValue(),
             };
         }
+    }
+
+    private ushort ExtraValue()
+    {
+        if (_extra is { IsDestroyed: false } extra)
+            return extra.Value;
+        double time = World.Time.TotalTime;
+        if (time < _nextExtraLook)
+            return 0;
+        _nextExtraLook = time + LookSpacing;
+        string name = ExtraName;
+        _extra = User.GetStream<UShortValueStream>(s => s.Name == name);
+        return _extra?.Value ?? 0;
     }
 
     private static float Axis(FloatArrayValueStream axes, int axis)

@@ -82,7 +82,7 @@ internal sealed class AwayLook
         _walked.Clear();
         _parts.Clear();
 
-        // dropped since the last look, a swapped or dequipped part goes back to its own materials
+        // dropped since the last look, a swapped or unequipped part goes back to its own materials
         foreach (var renderer in _shown)
         {
             if (!_found.Contains(renderer))

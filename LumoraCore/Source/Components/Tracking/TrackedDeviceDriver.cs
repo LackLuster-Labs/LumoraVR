@@ -11,36 +11,43 @@ namespace Lumora.Core.Components;
 
 [ComponentCategory("Users")]
 [DefaultUpdateOrder(-1000000)] 
-public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
+public class TrackedDeviceDriver : UserRootPart, IInputUpdateReceiver
 {
     public readonly Sync<int> DeviceIndex = null!;
 
-    public readonly Sync<BodyNode> CorrespondingBodyNode = null!;
+    [OldName("CorrespondingBodyNode")]
+    public readonly Sync<BodyNode> Node = null!;
 
     // overrides DeviceIndex when set
-    public readonly Sync<BodyNode?> AutoBodyNode = null!;
+    [OldName("AutoBodyNode")]
+    public readonly Sync<BodyNode?> PreferredNode = null!;
 
-    public readonly Sync<bool> AlwaysRenderModel = null!;
+    [OldName("AlwaysRenderModel")]
+    public readonly Sync<bool> ShowModelAlways = null!;
 
-    public readonly SyncRef<Slot> ReferenceModel = null!;
+    [OldName("ReferenceModel")]
+    public readonly SyncRef<Slot> Model = null!;
 
-    public readonly SyncRef<Slot> BodyNodeRoot = null!;
+    [OldName("BodyNodeRoot")]
+    public readonly SyncRef<Slot> NodeRoot = null!;
 
-    public readonly SyncRef<AvatarSocket> ObjectSlot = null!;
+    [OldName("ObjectSlot")]
+    public readonly SyncRef<AvatarSocket> Socket = null!;
 
     public readonly Sync<bool> IsTracking = null!;
 
     public readonly Sync<bool> IsActive = null!;
 
-    public readonly Sync<bool> CreateAvatarObjectSlot = null!;
+    [OldName("CreateAvatarObjectSlot")]
+    public readonly Sync<bool> CreateSocket = null!;
 
     private UserRoot _userRoot = null!;
     private bool _isRegistered;
-    private TransformStreamDriver _streamDriver = null!;
+    private StreamedTransform _streamDriver = null!;
     private bool _streamDriverChecked;
 
-    // pure read, never writes synced fields so property reads, remote or inspector, have no replication side effects
-    // DeviceIndex/CorrespondingBodyNode are only written from the update path
+    // pure read, never writes a synced field so reading it remotely or from the inspector cant replicate anything
+    // DeviceIndex and Node only get written from the update path
     public ITrackedDevice TrackedDevice
     {
         get
@@ -52,10 +59,10 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
             if (input == null)
                 return null!;
 
-            if (AutoBodyNode.Value.HasValue)
+            if (PreferredNode.Value.HasValue)
             {
-                var device = input.GetBodyNode(AutoBodyNode.Value.Value);
-                if (device != null && device.CorrespondingBodyNode == AutoBodyNode.Value.Value)
+                var device = input.GetBodyNode(PreferredNode.Value.Value);
+                if (device != null && device.CorrespondingBodyNode == PreferredNode.Value.Value)
                     return device;
 
                 return null!;
@@ -100,8 +107,8 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
     {
         base.OnInit();
         DeviceIndex.Value = -1;
-        CorrespondingBodyNode.Value = BodyNode.NONE;
-        CreateAvatarObjectSlot.Value = true;
+        Node.Value = BodyNode.NONE;
+        CreateSocket.Value = true;
     }
 
     public override void OnStart()
@@ -112,7 +119,6 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
         TryRegisterWithInput();
     }
 
-    // handles late SyncRef resolution
     public override void OnUpdate(float delta)
     {
         base.OnUpdate(delta);
@@ -125,7 +131,7 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
         }
 
         // no waiting on focus, input frames skip background worlds and an avatar put on with no socket gets no IK -xlinka
-        if (BodyNodeRoot.Target == null && CreateAvatarObjectSlot.Value && AutoBodyNode.Value.HasValue && IsUnderLocalUser
+        if (NodeRoot.Target == null && CreateSocket.Value && PreferredNode.Value.HasValue && IsUnderLocalUser
             && World.IsLocalAllocationReady)
         {
             using (World.EnterLocalUserAllocation())
@@ -146,7 +152,7 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
         {
             input.RegisterInputEventReceiver(this);
             _isRegistered = true;
-            LumoraLogger.Debug($"TrackedDevicePositioner: Registered for input on '{Slot.SlotName.Value}' (node: {AutoBodyNode.Value})");
+            LumoraLogger.Debug($"TrackedDeviceDriver: Registered for input on '{Slot.SlotName.Value}' (node: {PreferredNode.Value})");
         }
     }
 
@@ -169,65 +175,64 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
 
     private void RemoveBodyNode()
     {
-        var socket = ObjectSlot.Target;
+        var socket = Socket.Target;
         var freed = socket?.Equipped.Target?.Node ?? BodyNode.NONE;
         if (socket != null && socket.HasEquipped)
         {
-            socket.Dequip(new System.Collections.Generic.HashSet<Avatar.IAvatarEquippable>());
+            socket.Unequip(new System.Collections.Generic.HashSet<Avatar.IAvatarEquippable>());
         }
-        BodyNodeRoot.Target?.Destroy();
-        if (BodyNodeRoot.Target != null)
-            BodyNodeRoot.Target = null!;
-        if (ObjectSlot.Target != null)
-            ObjectSlot.Target = null!;
+        NodeRoot.Target?.Destroy();
+        if (NodeRoot.Target != null)
+            NodeRoot.Target = null!;
+        if (Socket.Target != null)
+            Socket.Target = null!;
         if (freed != BodyNode.NONE)
             OfferFreedDriver(freed, socket!);
     }
 
     private void UpdateObjectSlot()
     {
-        if (BodyNodeRoot.Target == null)
+        if (NodeRoot.Target == null)
         {
-            BodyNodeRoot.Target = Slot.AddSlot("BodyNode");
+            NodeRoot.Target = Slot.AddSlot("BodyNode");
 
-            var objectSlot = BodyNodeRoot.Target.AttachComponent<AvatarSocket>();
-            ObjectSlot.Target = objectSlot;
+            var objectSlot = NodeRoot.Target.AttachComponent<AvatarSocket>();
+            Socket.Target = objectSlot;
 
         }
 
-        if (AutoBodyNode.Value.HasValue && ObjectSlot.Target != null)
+        if (PreferredNode.Value.HasValue && Socket.Target != null)
         {
-            ObjectSlot.Target.Node.Value = AutoBodyNode.Value.Value;
+            Socket.Target.Node.Value = PreferredNode.Value.Value;
         }
     }
 
     private void UpdateBodyNode()
     {
         var device = TrackedDevice;
-        if (CreateAvatarObjectSlot.Value)
+        if (CreateSocket.Value)
         {
             UpdateObjectSlot();
         }
 
-        if (device != null && BodyNodeRoot.Target != null)
+        if (device != null && NodeRoot.Target != null)
         {
-            // no tracking, offset must be identity or stale desktop writes stack another bloody head height under
-            // Head
-            // a body tracker keeps its calibrated offset so an occluded puck doesnt flap synced writes
+            // no tracking, offset must be identity or stale desktop writes stack another bloody head height under Head
+            // a body tracker keeps its calibrated offset so an occluded puck doesnt flap synced writes - xlinka
             if (device.IsTracking)
             {
-                SetIfChanged(BodyNodeRoot.Target.LocalPosition, device.BodyNodePositionOffset);
-                SetIfChanged(BodyNodeRoot.Target.LocalRotation, device.BodyNodeRotationOffset);
+                SetIfChanged(NodeRoot.Target.LocalPosition, device.BodyNodePositionOffset);
+                SetIfChanged(NodeRoot.Target.LocalRotation, device.BodyNodeRotationOffset);
             }
             else if (device is not ITracker)
             {
-                SetIfChanged(BodyNodeRoot.Target.LocalPosition, float3.Zero);
-                SetIfChanged(BodyNodeRoot.Target.LocalRotation, floatQ.Identity);
+                SetIfChanged(NodeRoot.Target.LocalPosition, float3.Zero);
+                SetIfChanged(NodeRoot.Target.LocalRotation, floatQ.Identity);
             }
 
-            if (ObjectSlot.Target != null)
+            if (Socket.Target != null)
             {
-                var socket = ObjectSlot.Target;
+                var socket = Socket.Target;
                 var node = device.CorrespondingBodyNode;
                 if (socket.Node.Value != node)
                 {
@@ -235,7 +240,7 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
                     // freed driver goes to an empty socket waiting for that part, like two pucks swapping joints -xlinka
                     var freed = socket.Equipped.Target?.Node ?? BodyNode.NONE;
                     if (socket.HasEquipped)
-                        socket.Dequip(new System.Collections.Generic.HashSet<Avatar.IAvatarEquippable>());
+                        socket.Unequip(new System.Collections.Generic.HashSet<Avatar.IAvatarEquippable>());
                     socket.Node.Value = node;
                     if (freed != BodyNode.NONE && freed != node)
                         OfferFreedDriver(freed, socket);
@@ -267,9 +272,9 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
     // tracked poses go into the parent frame before the transform stream publishes
     public void BeforeInputUpdate()
     {
-        // tracking space belongs to the focused user. applied in another world it teleports that world's
-        // head/controllers toward the focused avatar
-        // overlay rigs still need tracking for the dash and detached panels
+        // tracking space belongs to the focused user, applied in another world it yanks that worlds head and controllers
+        // over to the focused avatar, absolute mess
+        // overlay rigs still need tracking for the dash and detached panels - xlinka
         if (World == null || World.Focus == World.WorldFocus.Background || !IsUnderLocalUser)
             return;
 
@@ -279,7 +284,7 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
         bool isActive = false;
         float3 pos = float3.Zero;
         floatQ rot = floatQ.Identity;
-        BodyNode node = AutoBodyNode.Value ?? BodyNode.NONE;
+        BodyNode node = PreferredNode.Value ?? BodyNode.NONE;
 
         if (device != null)
         {
@@ -314,11 +319,11 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
             }
 
             node = device.CorrespondingBodyNode;
-            SetIfChanged(CorrespondingBodyNode, node);
+            SetIfChanged(Node, node);
 
             // resolved index goes into the synced field here so the TrackedDevice getter stays read-only
-            // only with AutoBodyNode, otherwise DeviceIndex is the authored input
-            if (AutoBodyNode.Value.HasValue)
+            // only with PreferredNode, otherwise DeviceIndex is the authored input
+            if (PreferredNode.Value.HasValue)
                 SetIfChanged(DeviceIndex, device is InputDevice inputDev ? inputDev.DeviceIndex : -1);
         }
         else
@@ -347,11 +352,11 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
         float qw = rot.w - side * currentRot.w;
         float rotDeltaSq = qx * qx + qy * qy + qz * qz + qw * qw;
 
-        // TransformStreamDriver on this slot is the transport, synced writes send each pose twice
-        // silent writes keep change events, Godot hook, stream sampling
+        // StreamedTransform on this slot is the transport, a synced write would send each pose twice
+        // silent writes still fire change events, the Godot hook and stream sampling
         if (!_streamDriverChecked)
         {
-            _streamDriver = Slot.GetComponent<TransformStreamDriver>()!;
+            _streamDriver = Slot.GetComponent<StreamedTransform>()!;
             _streamDriverChecked = true;
         }
         bool streamed = _streamDriver != null && !_streamDriver.IsDestroyed;
@@ -383,9 +388,9 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
             RemoveBodyNode();
         }
 
-        if (ReferenceModel.Target != null)
+        if (Model.Target != null)
         {
-            ReferenceModel.Target.ActiveSelf.Value = ShouldShowReferenceModel(device!, tracking);
+            Model.Target.ActiveSelf.Value = ShouldShowReferenceModel(device!, tracking);
         }
     }
 
@@ -395,7 +400,7 @@ public class TrackedDevicePositioner : UserRootComponent, IInputUpdateReceiver
 
     private bool ShouldShowReferenceModel(ITrackedDevice device, bool isTracking)
     {
-        if (AlwaysRenderModel.Value)
+        if (ShowModelAlways.Value)
             return true;
 
         if (!isTracking)

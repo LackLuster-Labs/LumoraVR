@@ -8,9 +8,9 @@ namespace Lumora.Core.Components;
 public static class UsersLocale
 {
     public static readonly LocaleText Profile = "Menu.Person.Profile".AsLocale("Profile");
-    public static readonly LocaleText ResetScale = "Menu.Self.ResetScale".AsLocale("Reset Scale");
-    public static readonly LocaleText ScalingOn = "Menu.Self.Scaling.On".AsLocale("Scaling Enabled");
-    public static readonly LocaleText ScalingOff = "Menu.Self.Scaling.Off".AsLocale("Scaling Disabled");
+    public static readonly LocaleText ResetScale = "Menu.Self.ResetScale".AsLocale("Normal Size");
+    public static readonly LocaleText ScalingOn = "Menu.Self.Scaling.On".AsLocale("Resizing On");
+    public static readonly LocaleText ScalingOff = "Menu.Self.Scaling.Off".AsLocale("Resizing Off");
     public static readonly LocaleText ScalingHint = "Menu.Self.Scaling.Hint".AsLocale("On, grip both");
     public static readonly LocaleText Calibrate = "Menu.Self.Calibrate".AsLocale("Calibrate Body");
     public static readonly LocaleText CancelCalibration = "Menu.Self.Calibrate.Cancel".AsLocale("Cancel Calibration");

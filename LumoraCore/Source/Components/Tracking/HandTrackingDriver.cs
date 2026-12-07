@@ -11,7 +11,7 @@ namespace Lumora.Core.Components;
 // runs after the parent controller's positioner, publishes the local transform through the hand's normal tracking streams
 [ComponentCategory("Users")]
 [DefaultUpdateOrder(-900000)]
-public sealed class HandTrackingDriver : UserRootComponent, IInputUpdateReceiver
+public sealed class HandTrackingDriver : UserRootPart, IInputUpdateReceiver
 {
     public readonly Sync<Chirality> Side = new();
     [Quantity(typeof(DistanceKind))]

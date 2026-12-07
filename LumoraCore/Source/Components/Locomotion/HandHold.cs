@@ -66,8 +66,8 @@ internal sealed class HandHold
                 continue;
             foreach (var collider in slot.GetComponents<Collider>())
             {
-                if (!collider.IsDestroyed && collider.Enabled.Value && collider.CharacterCollider.Value
-                    && collider.Type.Value is not (ColliderType.Trigger or ColliderType.NoCollision))
+                if (!collider.IsDestroyed && collider.Enabled.Value && collider.StopsCharacters
+                    && collider.Type.Value is not (ColliderType.Trigger or ColliderType.Passthrough))
                 {
                     solid = true;
                     break;

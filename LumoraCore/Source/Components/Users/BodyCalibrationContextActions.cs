@@ -7,7 +7,7 @@ using Lumora.Core.Components.UI;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Users")]
-public class BodyCalibrationContextActions : ContextMenuItemSource
+public class BodyCalibrationContextActions : ContextMenuOffer
 {
     private static readonly float[] CalibrateFill = { 0.10f, 0.22f, 0.30f, 0.92f };
     private static readonly float[] CancelFill = { 0.32f, 0.10f, 0.10f, 0.92f };
@@ -33,6 +33,7 @@ public class BodyCalibrationContextActions : ContextMenuItemSource
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Self,
+            Colour = ActionColour.Calibrate,
             Label = (cancels ? UsersLocale.CancelCalibration : UsersLocale.Calibrate).Resolve(),
             IconPath = cancels ? null : "avatar",
             FillColor = cancels ? CancelFill : CalibrateFill,

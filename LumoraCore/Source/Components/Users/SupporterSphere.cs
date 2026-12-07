@@ -18,7 +18,7 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components;
 
-// Local slots never sync or save. Server ordering keeps each peer layout consistent.
+// local slots never synced or saved, the servers ordering keeps every peer laid out the same
 [ComponentCategory("Users")]
 public sealed class SupporterSphere : Component
 {
@@ -182,7 +182,7 @@ public sealed class SupporterSphere : Component
         EnsureShared();
         var cards = Slot.AddLocalSlot("Cards");
         cards.Persistent.Value = false;
-        var aligner = cards.AttachComponent<SphereAligner>();
+        var aligner = cards.AttachComponent<ArrangeOnSphere>();
         float radius = System.Math.Clamp(0.41f * MathF.Sqrt(list.Count), 4f, 14f);
         aligner.Radius.Value = radius;
         _nameSize = MathF.Min(NameSizeCap, NameSize * MathF.Max(1f, radius / 4f));
@@ -237,7 +237,7 @@ public sealed class SupporterSphere : Component
     {
         if (generation != _generation || cards.IsDestroyed)
             return;
-        if (cards.GetComponent<SphereAligner>() is not { } aligner)
+        if (cards.GetComponent<ArrangeOnSphere>() is not { } aligner)
             return;
         if (aligner.ItemCount >= cards.ChildCount && AllPlaced(cards))
             aligner.Enabled.Value = false;
@@ -278,7 +278,7 @@ public sealed class SupporterSphere : Component
         style.Culling.Value = Culling.Back;
         style.OutlineColor.Value = new colorHDR(NameplateTheme.NameOutline.r, NameplateTheme.NameOutline.g,
             NameplateTheme.NameOutline.b, NameplateTheme.NameOutline.a);
-        style.OutlineThickness.Value = 0.6f;
+        style.OutlineWidth.Value = 0.6f;
         style.Shimmer.Value = shimmer;
         style.ShimmerColor.Value = shimmerColor;
         return style;

@@ -11,7 +11,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Users")]
-public class SimpleUserSpawn : Component, IWorldEventReceiver
+public class UserSpawnPoint : Component, IWorldEventReceiver
 {
     private readonly Dictionary<User, Slot> _userSlots = new();
     // local equipment build waits for the host-built scaffold to sync in and the User<->UserRoot link, retried from
@@ -59,11 +59,11 @@ public class SimpleUserSpawn : Component, IWorldEventReceiver
         if (_userSlots.TryGetValue(user, out var existing))
         {
             if (existing != null && !existing.IsRemoved)
-                return; // already spawned
-            _userSlots.Remove(user); // stale, rebuild
+                return;
+            _userSlots.Remove(user);
         }
 
-        LumoraLogger.Debug($"SimpleUserSpawn: [Authority] Building scaffold for '{user.UserName.Value ?? "(null)"}', RefID={user.ReferenceID}");
+        LumoraLogger.Debug($"UserSpawnPoint: [Authority] Building scaffold for '{user.UserName.Value ?? "(null)"}', RefID={user.ReferenceID}");
         try
         {
             using var setup = EnterUserSetup();
@@ -74,13 +74,13 @@ public class SimpleUserSpawn : Component, IWorldEventReceiver
             var userSlot = World.RootSlot.AddSlot($"User {userName}");
             userSlot.Persistent.Value = false;
 
-            // a CommonSpawnArea here or anywhere in the world picks a point away from other users. without one
+            // a SpawnZone here or anywhere in the world picks a point away from other users. without one
             // users stack on this slot
-            var area = Slot.GetComponent<CommonSpawnArea>() ?? World.RootSlot.GetComponentInChildren<CommonSpawnArea>();
+            var area = Slot.GetComponent<SpawnZone>() ?? World.RootSlot.GetComponentInChildren<SpawnZone>();
             if (area != null && area.CanSpawnUser())
             {
                 userSlot.LocalPosition.Value = World.RootSlot.GlobalPointToLocal(area.PickSpawnPoint());
-                userSlot.LocalRotation.Value = area.OrientUser.Value
+                userSlot.LocalRotation.Value = area.TurnUser.Value
                     ? World.RootSlot.GlobalRotationToLocal(area.SpawnRotation)
                     : Slot.LocalRotation.Value;
             }
@@ -97,7 +97,7 @@ public class SimpleUserSpawn : Component, IWorldEventReceiver
         }
         catch (Exception ex)
         {
-            LumoraLogger.Error($"SimpleUserSpawn: Failed to build scaffold for '{user.UserName.Value}': {ex.Message}\n{ex.StackTrace}");
+            LumoraLogger.Error($"UserSpawnPoint: Failed to build scaffold for '{user.UserName.Value}': {ex.Message}\n{ex.StackTrace}");
         }
     }
 
@@ -112,7 +112,7 @@ public class SimpleUserSpawn : Component, IWorldEventReceiver
             return;
         _respawnedAt[user] = now;
 
-        LumoraLogger.Log($"SimpleUserSpawn: Respawning '{user.UserName.Value}'");
+        LumoraLogger.Log($"UserSpawnPoint: Respawning '{user.UserName.Value}'");
         using (EnterUserSetup())
         {
             if (_userSlots.TryGetValue(user, out var tracked) && tracked != null && !tracked.IsDestroyed)
@@ -143,10 +143,10 @@ public class SimpleUserSpawn : Component, IWorldEventReceiver
     private void TryBuildOwnedEquipment(User user)
     {
         var root = user.Root;
-        var leftController = root?.Slot?.FindChild("Body Nodes", recursive: false)?.FindChild("LeftController", recursive: false);
+        var leftController = root?.Slot?.FindChild("Tracking Space", recursive: false)?.FindChild("LeftController", recursive: false);
         if (root == null || root.Slot == null || leftController == null)
         {
-            _pendingOwnedEquip.Add(user); // scaffold/root not ready yet
+            _pendingOwnedEquip.Add(user);
             return;
         }
 

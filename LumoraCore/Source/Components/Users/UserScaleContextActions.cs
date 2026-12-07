@@ -7,9 +7,9 @@ using Lumora.Core.Components.UI;
 
 namespace Lumora.Core.Components;
 
-// Default scale uses the worn avatar when present.
+// default scale comes from the worn avatar if theres one
 [ComponentCategory("Users")]
-public class UserScaleContextActions : ContextMenuItemSource
+public class UserScaleContextActions : ContextMenuOffer
 {
     private const float ScaleTolerance = 0.01f;
 
@@ -40,6 +40,7 @@ public class UserScaleContextActions : ContextMenuItemSource
             var toggle = new ContextMenuItem
             {
                 Group = ContextMenuGroup.Self,
+                Colour = ActionColour.Scaling,
                 IsToggle = true,
                 KeepsOpen = true,
                 OnPressed = _ =>
@@ -57,6 +58,7 @@ public class UserScaleContextActions : ContextMenuItemSource
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Self,
+            Colour = ActionColour.ResetScale,
             Label = UsersLocale.ResetScale.Resolve(),
             FillColor = new[] { 0.32f, 0.19f, 0.10f, 0.92f },
             OnPressed = _ =>

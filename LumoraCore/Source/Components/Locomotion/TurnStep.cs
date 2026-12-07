@@ -4,7 +4,7 @@
 namespace Lumora.Core.Components;
 
 // yaw delta goes through the controller's head-preserving rotation -xlinka
-public sealed class TurnSubmodule
+public sealed class TurnStep
 {
     public enum Mode { Snap, Smooth }
 

@@ -9,26 +9,29 @@ using Lumora.Script;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Users")]
-public class CommonSpawnArea : Component
+public class SpawnZone : Component
 {
     private const int MaxCollisionRetries = 20;
 
-    public readonly SyncRef<IPointGenerator> SpawnPointGenerator;
+    [OldName("SpawnPointGenerator")]
+    public readonly SyncRef<IPointSource> Points;
 
     // radius around a candidate point that must be free of other users, 0 disables
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> OtherUserCheckRadius;
+    [OldName("OtherUserCheckRadius")]
+    public readonly Sync<float> Clearance;
 
-    public readonly Sync<bool> OrientUser;
+    [OldName("OrientUser")]
+    public readonly Sync<bool> TurnUser;
 
     // negative = unlimited
     public readonly Sync<int> Capacity;
 
-    public CommonSpawnArea()
+    public SpawnZone()
     {
-        SpawnPointGenerator = new SyncRef<IPointGenerator>(this);
-        OtherUserCheckRadius = new Sync<float>(this, 0.5f);
-        OrientUser = new Sync<bool>(this, true);
+        Points = new SyncRef<IPointSource>(this);
+        Clearance = new Sync<float>(this, 0.5f);
+        TurnUser = new Sync<bool>(this, true);
         Capacity = new Sync<int>(this, -1);
     }
 
@@ -43,7 +46,7 @@ public class CommonSpawnArea : Component
 
     public float3 PickSpawnPoint()
     {
-        float checkRadius = OtherUserCheckRadius.Value;
+        float checkRadius = Clearance.Value;
         float3 point = GeneratePoint();
         if (checkRadius <= 0f)
             return point;
@@ -63,7 +66,7 @@ public class CommonSpawnArea : Component
     public floatQ SpawnRotation => Slot.GlobalRotation;
 
     private float3 GeneratePoint()
-        => SpawnPointGenerator.Target?.GeneratePoint() ?? Slot.GlobalPosition;
+        => Points.Target?.GeneratePoint() ?? Slot.GlobalPosition;
 
     private static bool AnyUserIn(List<Slot> slots)
     {

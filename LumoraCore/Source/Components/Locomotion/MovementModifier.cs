@@ -6,10 +6,10 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// read off the ground a body last stood on. TractionForce and SlidingForce load but do sod all, traction is instant
+// read off the ground a body last stood on. WalkForce and SlideForce load but do sod all, traction is instant
 // and sliding steers at a set pull -xlinka
 [ComponentCategory("Users/Locomotion/Modifiers")]
-public abstract class CharacterControllerModifier : Component
+public abstract class MovementModifier : Component
 {
     public enum Mode
     {
@@ -18,19 +18,20 @@ public abstract class CharacterControllerModifier : Component
         Multiply
     }
 
-    public readonly Sync<CharacterControllerParameter> Parameter;
-    public readonly Sync<Mode> ModificationMode;
+    public readonly Sync<MovementParameter> Parameter;
+    [OldName("ModificationMode")]
+    public readonly Sync<Mode> Combine;
 
-    protected CharacterControllerModifier()
+    protected MovementModifier()
     {
-        Parameter = new Sync<CharacterControllerParameter>(this, CharacterControllerParameter.TractionSpeed);
-        ModificationMode = new Sync<Mode>(this, Mode.Multiply);
+        Parameter = new Sync<MovementParameter>(this, MovementParameter.WalkSpeed);
+        Combine = new Sync<Mode>(this, Mode.Multiply);
     }
 
     public void ComputeParameter(ref float value, in float3 contactPosition, in float3 contactNormal)
     {
         float baseValue = ComputeBaseParameter(in contactPosition, in contactNormal);
-        switch (ModificationMode.Value)
+        switch (Combine.Value)
         {
             case Mode.Override:
                 value = baseValue;

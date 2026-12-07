@@ -10,11 +10,12 @@ using Lumora.Core.Networking.Streams;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Users")]
-public class UserAudioStream : Component, IWorldAudioDataSource
+public class UserAudioStream : Component, IWorldAudioFeed
 {
     public readonly SyncRef<AudioStream> Stream;
 
-    public readonly Sync<bool> UseFilteredData;
+    [OldName("UseFilteredData")]
+    public readonly Sync<bool> Filtered;
 
     // off for device streams, a non-voice capture ignores the voice mute and the host silencing this users mic
     public readonly Sync<bool> IsVoiceCapture;
@@ -51,7 +52,7 @@ public class UserAudioStream : Component, IWorldAudioDataSource
     public UserAudioStream()
     {
         Stream = new SyncRef<AudioStream>(this);
-        UseFilteredData = new Sync<bool>(this, true);
+        Filtered = new Sync<bool>(this, true);
         IsVoiceCapture = new Sync<bool>(this, true);
         Paused = new Sync<bool>(this, false);
         FirstInputChannel = new Sync<int>(this, 0);
@@ -153,7 +154,7 @@ public class UserAudioStream : Component, IWorldAudioDataSource
         }
 
         var input = voice ? CaptureInput : PickedInput(CaptureInput, stream);
-        bool filtered = UseFilteredData.Value;
+        bool filtered = Filtered.Value;
         if (!ReferenceEquals(input, _subscribedInput) || filtered != _subscribedFiltered)
         {
             Unsubscribe();

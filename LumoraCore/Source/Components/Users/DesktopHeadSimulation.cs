@@ -63,6 +63,8 @@ public sealed class DesktopHeadSimulation
         // a hand points at something it can act on, plus its flat world aim direction
         public bool HandReady;
         public float3 HandAimDirection;
+        // the free look key holds the body's heading, the face never aligns while it is down
+        public bool HoldFace;
     }
 
     public DesktopViewMode Mode { get; private set; } = DesktopViewMode.FirstPerson;
@@ -195,7 +197,7 @@ public sealed class DesktopHeadSimulation
         float moveMagnitude = movement.Length;
         bool moving = moveMagnitude > dt * MovingPerSecond;
 
-        if (moving)
+        if (moving && !frame.HoldFace)
         {
             if (MathF.Abs(Wrap(_orbitYaw - FaceYaw)) < FaceAlignAngle)
             {

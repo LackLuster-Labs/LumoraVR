@@ -7,11 +7,11 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Users/Locomotion/Modifiers")]
-public class ConstantCharacterControllerModifier : CharacterControllerModifier
+public class ConstantMovementModifier : MovementModifier
 {
     public readonly Sync<float> Value;
 
-    public ConstantCharacterControllerModifier()
+    public ConstantMovementModifier()
     {
         Value = new Sync<float>(this, 1f);
     }

@@ -6,7 +6,7 @@ using Lumora.Core.Components.UI;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Users/Locomotion")]
-public class LocomotionContextActions : ContextMenuItemSource
+public class LocomotionContextActions : ContextMenuOffer
 {
     public override void PopulateContextMenu(ContextMenuPage page, ContextMenuContext context)
     {
@@ -39,6 +39,7 @@ public class LocomotionContextActions : ContextMenuItemSource
                 Group = ContextMenuGroup.Self,
                 Label = module.DisplayName,
                 IsToggle = true,
+                IsChoice = true,
                 IsToggled = isActive,
                 KeepsOpen = true,
                 FillColor = new[] { 0.13f, 0.16f, 0.24f, 0.92f },
@@ -60,6 +61,7 @@ public class LocomotionContextActions : ContextMenuItemSource
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Self,
+            Colour = ActionColour.Locomotion,
             Label = LocomotionLocale.Menu.Resolve(),
             FillColor = new[] { 0.13f, 0.16f, 0.24f, 0.92f },
             SubPage = subPage,

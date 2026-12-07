@@ -119,7 +119,7 @@ public class SelfScaleGesture : Component
             }
         }
         if (_menu == null || _menu.IsDestroyed)
-            _menu = OwnParts.Component<ContextMenuSystem>(rootSlot);
+            _menu = ContextMenuSystem.Of(rootSlot);
     }
 
     // both hands empty and the user's own, no ring up, scaling allowed. an equipped tool only counts while the grip

@@ -180,7 +180,7 @@ public sealed class UserCarrier : Component
         var rootComponents = rootSlot.Components;
         for (int i = 0; i < rootComponents.Count; i++)
         {
-            if (rootComponents[i] is CapsuleCollider { IsDestroyed: false } capsule && capsule.Type.Value == ColliderType.CharacterController
+            if (rootComponents[i] is CapsuleCollider { IsDestroyed: false } capsule && capsule.Type.Value == ColliderType.CharacterOnly
                 && capsule.Radius.Value > 0f)
             {
                 radius = capsule.Radius.Value * size;
@@ -208,7 +208,7 @@ public sealed class UserCarrier : Component
 
     private bool Counts(Collider? collider)
         => collider is { IsDestroyed: false } && collider.Enabled.Value
-           && (TriggersOnly.Value ? collider.Type.Value == ColliderType.Trigger : collider.Type.Value != ColliderType.NoCollision);
+           && (TriggersOnly.Value ? collider.Type.Value == ColliderType.Trigger : collider.Type.Value != ColliderType.Passthrough);
 
     // segment within reach of the collider shape, done in the slot's frame
     private static bool Reaches(Collider collider, in float3 a, in float3 b, float reach)

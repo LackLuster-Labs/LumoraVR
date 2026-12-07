@@ -41,19 +41,16 @@ public class NoclipLocomotion : SmoothLocomotionBase
 
         if (MovementBlocked)
         {
-            Turn.Update(LocomotionInputHelper.ReadTurnAxis(InputInterface), delta);
+            Turn.Update(MovementInputs.ReadTurnAxis(InputInterface), delta);
             return;
         }
 
-        var rawAxis = LocomotionInputHelper.ReadMovementAxis(InputInterface);
-        var axis = LocomotionInputHelper.ShapeMovement(rawAxis, MovementDeadzone, MovementExponent);
-        float vertical = LocomotionInputHelper.ReadVerticalAxis(InputInterface);
+        var rawAxis = MovementInputs.ReadMovementAxis(InputInterface);
+        var axis = MovementInputs.ShapeMovement(rawAxis, MovementDeadzone, MovementExponent);
+        float vertical = MovementInputs.ReadVerticalAxis(InputInterface);
 
         // full view direction with pitch, looking up flies up
-        float3 headForward = userRoot.HeadFacingRotation * float3.Backward;
-        if (headForward.LengthSquared < 1e-6f)
-            headForward = float3.Backward;
-        headForward = headForward.Normalized;
+        float3 headForward = Owner.GetFlyLook();
 
         // hand-follow, the move sticks hand aims the flight pitch included. strafe stays on the head either way
         float3 forward = Owner.TryGetHandMoveDirection(out var handForward) ? handForward : headForward;
@@ -70,14 +67,14 @@ public class NoclipLocomotion : SmoothLocomotionBase
         if (move.LengthSquared < 1e-5f)
         {
             // turn still runs with no translation
-            Turn.Update(LocomotionInputHelper.ReadTurnAxis(InputInterface), delta);
+            Turn.Update(MovementInputs.ReadTurnAxis(InputInterface), delta);
             return;
         }
         if (move.LengthSquared > 1f)
             move = move.Normalized;
 
         float speed = EngineSettings.NoclipSpeed;
-        if (LocomotionInputHelper.ReadSprint(InputInterface))
+        if (MovementInputs.ReadSprint(InputInterface))
             speed *= SprintMultiplier;
         else if (Owner.SlowWalk)
             speed *= LocomotionController.SlowWalkPace;
@@ -87,7 +84,7 @@ public class NoclipLocomotion : SmoothLocomotionBase
         userRoot.Slot.GlobalPosition += move * scaledSpeed * delta;
 
         // turn still applies (VR right stick X, desktop yaw is mouse look)
-        Turn.Update(LocomotionInputHelper.ReadTurnAxis(InputInterface), delta);
+        Turn.Update(MovementInputs.ReadTurnAxis(InputInterface), delta);
     }
 
     private bool IsVRActive()

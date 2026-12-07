@@ -3,7 +3,7 @@
 
 namespace Lumora.Core.Components;
 
-public abstract class UserRootComponent : Component
+public abstract class UserRootPart : Component
 {
     private UserRoot _registeredUserRoot = null!;
 

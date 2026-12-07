@@ -7,11 +7,11 @@ namespace Lumora.Core.Components;
 
 public abstract class SmoothLocomotionBase : LocomotionModule
 {
-    public readonly TurnSubmodule Turn = new TurnSubmodule();
+    public readonly TurnStep Turn = new TurnStep();
 
-    public float MovementDeadzone { get; set; } = LocomotionInputHelper.DefaultDeadzone;
+    public float MovementDeadzone { get; set; } = MovementInputs.DefaultDeadzone;
     // pace = push ^ this, 1 is linear
-    public float MovementExponent { get; set; } = LocomotionInputHelper.DefaultExponent;
+    public float MovementExponent { get; set; } = MovementInputs.DefaultExponent;
     public bool ExclusiveAxisMode { get; set; } = false;
 
     protected InputInterface InputInterface { get; private set; } = null!;

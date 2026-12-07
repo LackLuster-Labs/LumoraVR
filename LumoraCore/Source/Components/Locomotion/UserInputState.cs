@@ -227,35 +227,6 @@ public class UserInputState : Component
         }
     }
 
-    // VR version of the wheel capture, stick click is the scale modifier during a laser carry and jump is on the same
-    // click
-    // raised by the carrying hand tool in VR only, jump reads rest while its up so starting a scale doesnt hop the user -xlinka
-    private readonly object _stickPressCaptureLock = new();
-    private readonly HashSet<object> _stickPressCaptureRequests = new();
-
-    public bool StickPressCaptured
-    {
-        get
-        {
-            lock (_stickPressCaptureLock)
-                return _stickPressCaptureRequests.Count > 0;
-        }
-    }
-
-    public void SetStickPressCaptured(object requester, bool value)
-    {
-        if (requester == null)
-            return;
-
-        lock (_stickPressCaptureLock)
-        {
-            if (value)
-                _stickPressCaptureRequests.Add(requester);
-            else
-                _stickPressCaptureRequests.Remove(requester);
-        }
-    }
-
     // capture holder owns the primary trigger, not the lasers. body calibration confirms on both triggers with beams
     // sideways, so hand tools press nothing in the world, except through a context menu open on that hand -xlinka
     private readonly object _triggerCaptureLock = new();
@@ -293,8 +264,6 @@ public class UserInputState : Component
             _turnRequests.Clear();
         lock (_wheelCaptureLock)
             _wheelCaptureRequests.Clear();
-        lock (_stickPressCaptureLock)
-            _stickPressCaptureRequests.Clear();
         lock (_triggerCaptureLock)
         {
             _triggerCaptureRequests.Clear();
@@ -327,5 +296,4 @@ public class UserInputState : Component
     public static bool FocusedViewHeld => ForFocusedLocalUser?.ViewHeld ?? false;
     public static bool FocusedExternalCameraActive => ForFocusedLocalUser?.ExternalCameraActive ?? false;
     public static bool FocusedScrollWheelCaptured => ForFocusedLocalUser?.ScrollWheelCaptured ?? false;
-    public static bool FocusedStickPressCaptured => ForFocusedLocalUser?.StickPressCaptured ?? false;
 }

@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using Lumora.Core.Components.Interaction;
+using Lumora.Core.Components.Chat;
 using Lumora.Core.Components.UI;
 using Lumora.Core.Math;
 using Lumora.Core.Social;
@@ -11,7 +12,7 @@ using Lumora.Core.Social;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Users")]
-public class UserContextActions : ContextMenuItemSource
+public class UserContextActions : ContextMenuOffer
 {
     // how far off the beam a head may sit, at least, and per metre out
     private const float NearMiss = 0.25f;
@@ -33,6 +34,15 @@ public class UserContextActions : ContextMenuItemSource
         if (world == null || local == null || Slot?.ActiveUserRoot?.ActiveUser != local)
             return;
 
+        page.AddItem(new ContextMenuItem
+        {
+            Group = ContextMenuGroup.Self,
+            Colour = ActionColour.Send,
+            Label = ChatLocale.Title.Resolve(),
+            Detail = ChatLocale.OpenHint.Resolve(),
+            IconPath = "chat",
+            OnPressed = _ => WorldChatPanel.Open(),
+        });
         var person = HitPerson(context?.Target, local) ?? PersonOnBeam(context, world, local);
         if (person == null)
             return;
@@ -46,6 +56,7 @@ public class UserContextActions : ContextMenuItemSource
             page.AddItem(new ContextMenuItem
             {
                 Group = ContextMenuGroup.Content,
+                Colour = ActionColour.Profile,
                 Label = UsersLocale.Profile.Resolve(),
                 Detail = name,
                 IconPath = "avatar",
@@ -72,6 +83,7 @@ public class UserContextActions : ContextMenuItemSource
         return new ContextMenuItem
         {
             Group = ContextMenuGroup.Content,
+            Colour = ActionColour.Jump,
             Label = JumpLocale.Jump.Resolve(),
             Detail = can ? name : JumpLocale.Why(bar).Resolve(),
             IconPath = "compass",
@@ -89,6 +101,7 @@ public class UserContextActions : ContextMenuItemSource
         return new ContextMenuItem
         {
             Group = ContextMenuGroup.Content,
+            Colour = ActionColour.Report,
             Label = ReportLocale.Report.Resolve(),
             Detail = guest ? ReportLocale.SignInToReport.Resolve() : name,
             IconPath = "alert",
@@ -105,7 +118,7 @@ public class UserContextActions : ContextMenuItemSource
 
     private User? PersonOnBeam(ContextMenuContext? context, World world, User local)
     {
-        var laser = context?.Pointer?.GetComponent<InteractionLaser>();
+        var laser = context?.Pointer?.GetComponent<InteractionBeam>();
         if (laser == null)
             return null;
         var origin = laser.RayOrigin;

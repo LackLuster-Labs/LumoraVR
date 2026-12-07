@@ -9,9 +9,9 @@ using Lumora.Core.Math;
 using Lumora.Script;
 using AudioListener = Lumora.Core.Components.Audio.AudioListener;
 using AudioOutput = Lumora.Core.Components.Audio.AudioOutput;
-using AvatarAudioOutputManager = Lumora.Core.Components.Audio.AvatarAudioOutputManager;
-using AvatarVoiceInfo = Lumora.Core.Components.Audio.AvatarVoiceInfo;
-using AudioTypeGroup = Lumora.Core.Audio.AudioTypeGroup;
+using AvatarVoiceOutput = Lumora.Core.Components.Audio.AvatarVoiceOutput;
+using AvatarVoiceSource = Lumora.Core.Components.Audio.AvatarVoiceSource;
+using AudioMixGroup = Lumora.Core.Audio.AudioMixGroup;
 using OpusStream = Lumora.Core.Networking.Streams.OpusStream;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
@@ -41,9 +41,9 @@ public class UserRoot : Component
     public readonly SyncRef<Slot> TrackingSpaceRoot = new();
 
     public Slot TrackingSpaceSlot => TrackingSpaceRoot.Target is { IsDestroyed: false } space
-        ? space : Slot.FindChild("Body Nodes", recursive: false) ?? Slot;
+        ? space : Slot.FindChild("Tracking Space", recursive: false) ?? Slot;
 
-    // AvatarRenderSettings registers on equip, clears on dequip. empty = engine default clip planes
+    // AvatarRenderSettings registers on equip, clears on unequip. empty = engine default clip planes
     public readonly SyncRef<Avatar.IRenderSettingsSource> RenderSettings = new();
 
     public Avatar.IRenderSettingsSource? ActiveRenderSettings
@@ -146,7 +146,7 @@ public class UserRoot : Component
             int structure = Slot.StructureEpoch;
             if (structure != _menuSearchedAt)
             {
-                _menu = OwnParts.Component<UI.ContextMenuSystem>(Slot);
+                _menu = UI.ContextMenuSystem.Of(Slot);
                 _menuSearchedAt = structure;
             }
             return _menu;
@@ -187,7 +187,7 @@ public class UserRoot : Component
 
         if (cache != null && !cache.IsDestroyed)
         {
-            // cache the positioners Slot not BodyNodeRoot, that child double-applies desktop head height, lovely
+            // cache the positioners Slot not NodeRoot, that child double-applies desktop head height, lovely
             if (resolved == null || ReferenceEquals(cache, resolved))
                 return cache;
         }
@@ -208,9 +208,9 @@ public class UserRoot : Component
     // allocations per call
     private Slot? PositionerSlot(Input.BodyNode node)
     {
-        foreach (var positioner in GetComponentsOfType<TrackedDevicePositioner>())
+        foreach (var positioner in GetComponentsOfType<TrackedDeviceDriver>())
         {
-            if (!positioner.IsDestroyed && positioner.AutoBodyNode.Value == node)
+            if (!positioner.IsDestroyed && positioner.PreferredNode.Value == node)
                 return positioner.Slot;
         }
         return null;
@@ -250,7 +250,7 @@ public class UserRoot : Component
         if (miss.Structure == structure && now >= miss.At && now - miss.At < 1.0)
             return null!;
 
-        cache = (Slot.FindChild("Body Nodes", recursive: false)?.FindChild(name, recursive: false) ??
+        cache = (Slot.FindChild("Tracking Space", recursive: false)?.FindChild(name, recursive: false) ??
                  Slot.FindChild(name, recursive: false) ??
                  Slot.FindChild("Avatar", recursive: false)?.FindChild(name, recursive: false))!;
         miss = cache == null ? new LookupMiss { Structure = structure, At = now } : new LookupMiss { Structure = -1 };
@@ -319,7 +319,7 @@ public class UserRoot : Component
 
     private UserAudioStream _voiceStream = null!;
     private AudioOutput _voiceOutput = null!;
-    private AvatarAudioOutputManager _voiceOutputManager = null!;
+    private AvatarVoiceOutput _voiceOutputManager = null!;
     private bool _voiceWired;
 
     public UserAudioStream VoiceStream
@@ -377,7 +377,7 @@ public class UserRoot : Component
         }
 
         if (_voiceOutputManager == null || _voiceOutputManager.IsDestroyed)
-            _voiceOutputManager = head.GetComponent<AvatarAudioOutputManager>()!;
+            _voiceOutputManager = head.GetComponent<AvatarVoiceOutput>()!;
 
         if (!authority)
             return;
@@ -396,13 +396,13 @@ public class UserRoot : Component
 
         // voice source published on the root registry so a mouth visualiser or level meter finds it without guessing
         // a slot name
-        var info = GetRegisteredComponent<AvatarVoiceInfo>();
-        if (info == null || info.AudioSource.Target != _voiceStream)
+        var info = GetRegisteredComponent<AvatarVoiceSource>();
+        if (info == null || info.Source.Target != _voiceStream)
         {
             using (EnterScaffoldScope())
             {
-                info ??= Slot.AttachComponent<AvatarVoiceInfo>();
-                info.AudioSource.Target = _voiceStream;
+                info ??= Slot.AttachComponent<AvatarVoiceSource>();
+                info.Source.Target = _voiceStream;
             }
         }
 
@@ -411,7 +411,7 @@ public class UserRoot : Component
             using (EnterScaffoldScope())
             {
                 if (_voiceOutputManager == null || _voiceOutputManager.IsDestroyed)
-                    _voiceOutputManager = head.AttachComponent<AvatarAudioOutputManager>();
+                    _voiceOutputManager = head.AttachComponent<AvatarVoiceOutput>();
                 if (_voiceOutputManager.AudioOutput.Target != _voiceOutput)
                     _voiceOutputManager.BindTo(_voiceOutput);
             }
@@ -423,7 +423,7 @@ public class UserRoot : Component
 
     private static void ConfigureVoiceOutput(AudioOutput output)
     {
-        output.AudioTypeGroup.Value = AudioTypeGroup.Voice;
+        output.MixGroup.Value = AudioMixGroup.Voice;
         // VR head speed pitch-shifts a voice audibly. manager drives this too
         // but the attach value applies until drive links are granted
         output.DopplerLevel.Value = 0f;
@@ -562,12 +562,12 @@ public class UserRoot : Component
     // slot of the tracker on that body part while it's tracking, else null
     private Slot? TrackedPart(Input.BodyNode node)
     {
-        foreach (var positioner in GetComponentsOfType<TrackedDevicePositioner>())
+        foreach (var positioner in GetComponentsOfType<TrackedDeviceDriver>())
         {
             if (positioner.IsDestroyed || !positioner.IsTracking.Value
-                || (positioner.AutoBodyNode.Value ?? positioner.CorrespondingBodyNode.Value) != node)
+                || (positioner.PreferredNode.Value ?? positioner.Node.Value) != node)
                 continue;
-            var part = positioner.BodyNodeRoot.Target;
+            var part = positioner.NodeRoot.Target;
             return part is { IsDestroyed: false } ? part : positioner.Slot;
         }
         return null;
@@ -631,14 +631,14 @@ public class UserRoot : Component
         Slot.LocalScale.Value = now;
     }
 
-    private TransformStreamDriver _rootStreamDriver = null!;
+    private StreamedTransform _rootStreamDriver = null!;
 
-    // a TransformStreamDriver on the root slot is the transport so write turns silently or the rotation goes out on
+    // a StreamedTransform on the root slot is the transport so write turns silently or the rotation goes out on
     // stream and delta a frame apart. re-checks until found, its attached during the avatar build, then caches -xlinka
     private bool RootIsStreamed()
     {
         if (_rootStreamDriver == null || _rootStreamDriver.IsDestroyed)
-            _rootStreamDriver = Slot?.GetComponent<TransformStreamDriver>()!;
+            _rootStreamDriver = Slot?.GetComponent<StreamedTransform>()!;
         return _rootStreamDriver != null && !_rootStreamDriver.IsDestroyed;
     }
 
@@ -788,7 +788,7 @@ public class UserRoot : Component
                     return true;
             }
 
-            var headPositioner = HeadSlot?.GetComponent<TrackedDevicePositioner>();
+            var headPositioner = HeadSlot?.GetComponent<TrackedDeviceDriver>();
             if (headPositioner != null)
                 return headPositioner.IsTracking.Value;
 
@@ -805,7 +805,7 @@ public class UserRoot : Component
 
     // INITIALIZATION
 
-    // called by SimpleUserSpawn after attaching the component
+    // called by UserSpawnPoint after attaching the component
     public void Initialize(User user)
     {
         if (user == null)

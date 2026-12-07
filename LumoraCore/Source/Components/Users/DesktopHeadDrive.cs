@@ -6,8 +6,12 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Users")]
-public class DesktopHeadDrive : UserRootComponent
+public class DesktopHeadDrive : UserRootPart
 {
+    // the wearer is on the free look key, every machine keeps the avatar's body on the root's heading while the head
+    // turns on its own. the wearer writes it only when it changes -xlinka
+    public readonly Sync<bool> FreeLook = new();
+
     private const float PositionThresholdSq = 0.0001f * 0.0001f;
     private const float RotationThreshold = 0.0000001f;
 
@@ -47,7 +51,7 @@ public class DesktopHeadDrive : UserRootComponent
         if (!ReferenceEquals(_streamCheckedFor, head) || !_headStreamed)
         {
             _streamCheckedFor = head;
-            _headStreamed = head.GetComponent<TransformStreamDriver>() is { IsDestroyed: false };
+            _headStreamed = head.GetComponent<StreamedTransform>() is { IsDestroyed: false };
         }
 
         if ((localPosition - head.LocalPosition.Value).LengthSquared > PositionThresholdSq)

@@ -168,8 +168,7 @@ public class PhysicalLocomotion : SmoothLocomotionBase
         ApplyActions();
     }
 
-    // true while a hand holds on. a grip closing with something solid in reach takes hold, letting go or the other
-    // hand grabbing ends it
+    // true while a hand holds on, letting go or the other hand grabbing ends it - xlinka
     private bool UpdateClimb(float delta)
     {
         var root = Owner.UserRoot;
@@ -226,15 +225,17 @@ public class PhysicalLocomotion : SmoothLocomotionBase
 
     private void ApplyMovement()
     {
-        var rawAxis = LocomotionInputHelper.ReadMovementAxis(InputInterface);
+        var rawAxis = MovementInputs.ReadMovementAxis(InputInterface);
         if (ExclusiveAxisMode)
-            rawAxis = LocomotionInputHelper.SnapToDominantAxis(rawAxis);
-        var axis = LocomotionInputHelper.ShapeMovement(rawAxis, MovementDeadzone, MovementExponent);
+            rawAxis = MovementInputs.SnapToDominantAxis(rawAxis);
+        var axis = MovementInputs.ShapeMovement(rawAxis, MovementDeadzone, MovementExponent);
 
+        bool grounded = _characterController.IsGrounded();
         // weightless and off the ground, no floor to walk on so the stick is the only way back
-        if (Fly.Value || (_characterController.Weightless && !_characterController.IsGrounded()))
+        if (Fly.Value || (_characterController.Weightless && !grounded))
         {
-            _characterController.SetMovementDirection(FlyDirection(axis));
+            var fly = FlyDirection(axis);
+            _characterController.SetMovementDirection(Fly.Value ? fly : fly * AirSteering());
             return;
         }
 
@@ -249,18 +250,27 @@ public class PhysicalLocomotion : SmoothLocomotionBase
             if (Owner.SlowWalk)
                 moveDir *= LocomotionController.SlowWalkPace;
         }
-        _characterController.SetMovementDirection(moveDir);
+        _characterController.SetMovementDirection(grounded ? moveDir : moveDir * AirSteering());
     }
 
-    // head direction with pitch, or the hand with hand-follow on. the fly axis adds straight up/down
+    // airborne the stick steers no faster than walk pace so a swim script stilling the walk stills the steering too
+    // under HeldPace the stick lets go, a pace that small would only brake the drift the world set going - xlinka
+    private const float HeldPace = 0.01f;
+
+    private float AirSteering()
+    {
+        float walk = _characterController.Speed;
+        float air = _characterController.AirSpeed;
+        if (!(walk >= HeldPace))
+            return 0f;
+        return air > walk ? walk / air : 1f;
+    }
+
+    // the view with pitch, or the hand with hand-follow on. the fly axis adds straight up/down
     private float3 FlyDirection(float2 axis)
     {
-        float vertical = LocomotionInputHelper.ReadVerticalAxis(InputInterface);
-        var root = Owner.UserRoot;
-        float3 look = root != null ? root.HeadFacingRotation * float3.Backward : float3.Backward;
-        if (look.LengthSquared < 1e-6f)
-            look = float3.Backward;
-        look = look.Normalized;
+        float vertical = MovementInputs.ReadVerticalAxis(InputInterface);
+        float3 look = Owner.GetFlyLook();
         float3 forward = Owner.TryGetHandMoveDirection(out var hand) ? hand : look;
         float3 up = _characterController.Up;
         float3 right = float3.Cross(look, up);
@@ -275,16 +285,16 @@ public class PhysicalLocomotion : SmoothLocomotionBase
 
     private void ApplyTurn(float delta)
     {
-        // desktop ReadTurnAxis is 0 and TurnSubmodule no-ops. VR feeds right stick X
-        float axis = LocomotionInputHelper.ReadTurnAxis(InputInterface);
+        // desktop ReadTurnAxis is 0 and TurnStep no-ops. VR feeds right stick X
+        float axis = MovementInputs.ReadTurnAxis(InputInterface);
         Turn.Update(axis, delta);
     }
 
-    // edges are watched everywhere so a key held through a seat or a text field is not a fresh press after it. only a
-    // walking press locks or lets go, the seat owns crouch while seated, and flying lets the lock go -xlinka
+    // edges get watched everywhere so a key held through a seat or a text field isnt a fresh press after. only a
+    // walking press locks or lets go, the seat owns crouch while seated and flying drops the lock - xlinka
     private void UpdateCrouchLock(bool walking)
     {
-        bool held = LocomotionInputHelper.ReadCrouch(InputInterface);
+        bool held = MovementInputs.ReadCrouch(InputInterface);
         double now = World?.Time.TotalTime ?? 0.0;
         if (Fly.Value)
             _crouchLocked = false;
@@ -309,7 +319,7 @@ public class PhysicalLocomotion : SmoothLocomotionBase
                 _isCrouching = false;
                 _characterController.SetCrouching(false);
             }
-            bool sprint = LocomotionInputHelper.ReadSprint(InputInterface);
+            bool sprint = MovementInputs.ReadSprint(InputInterface);
             if (sprint != _isSprinting)
             {
                 _isSprinting = sprint;
@@ -318,19 +328,19 @@ public class PhysicalLocomotion : SmoothLocomotionBase
             return;
         }
 
-        bool jumpPressed = LocomotionInputHelper.ReadJump(InputInterface);
+        bool jumpPressed = MovementInputs.ReadJump(InputInterface);
         if (jumpPressed && !_wasJumpPressed)
             _characterController.RequestJump();
         _wasJumpPressed = jumpPressed;
 
-        bool crouch = _crouchLocked || LocomotionInputHelper.ReadCrouch(InputInterface);
+        bool crouch = _crouchLocked || MovementInputs.ReadCrouch(InputInterface);
         if (crouch != _isCrouching)
         {
             _isCrouching = crouch;
             _characterController.SetCrouching(_isCrouching);
         }
 
-        bool sprintPressed = LocomotionInputHelper.ReadSprint(InputInterface);
+        bool sprintPressed = MovementInputs.ReadSprint(InputInterface);
         bool wantsSprint = sprintPressed && !_isCrouching;
         if (wantsSprint != _isSprinting)
         {

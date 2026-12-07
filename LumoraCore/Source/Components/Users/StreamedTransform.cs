@@ -8,7 +8,7 @@ namespace Lumora.Core.Components;
 
 [ComponentCategory("Users")]
 [DefaultUpdateOrder(-10000)]
-public class TransformStreamDriver : Component
+public class StreamedTransform : Component
 {
     public readonly SyncRef<Float3ValueStream> PositionStream = null!;
     public readonly SyncRef<FloatQValueStream> RotationStream = null!;
@@ -27,7 +27,7 @@ public class TransformStreamDriver : Component
         }
     }
 
-    private bool _rootChecked;
+    private int _rootStructure = -1;
     private bool _isRoot;
     private Float3ValueStream? _rootScale;
 
@@ -35,9 +35,10 @@ public class TransformStreamDriver : Component
     // the body jump -xlinka
     private Float3ValueStream? RootScale(User user)
     {
-        if (!_rootChecked)
+        // the driver can start updating before the body component turns up
+        if (_rootStructure != Slot.StructureEpoch)
         {
-            _rootChecked = true;
+            _rootStructure = Slot.StructureEpoch;
             _isRoot = Slot.GetComponent<UserRoot>() != null;
         }
         if (!_isRoot)
@@ -47,8 +48,8 @@ public class TransformStreamDriver : Component
         return _rootScale;
     }
 
-    // on watchers hold owner writes until a sample newer than the write; hold other writes until the owner resends
-    // the owner echoes accepted external writes with its own timestamp - xlinka
+    // on watchers an owner write holds until a sample newer than it arrives, any other write holds till the owner resends
+    // the owner echoes accepted outside writes with its own timestamp - xlinka
     private bool _driving;
     private bool _echoPosition;
     private bool _echoRotation;
@@ -120,12 +121,10 @@ public class TransformStreamDriver : Component
 
         if (currentUser.IsLocal)
         {
-            // local user: slot transform -> streams
             UpdateLocalStreams();
         }
         else
         {
-            // remote user: streams -> slot transform
             ApplyRemoteStreams();
         }
     }
@@ -150,7 +149,6 @@ public class TransformStreamDriver : Component
         if (User is { } user && RootScale(user) is { } scaleStream)
             scaleStream.Value = Slot.LocalScale.Value;
 
-        // someone else's write, sent again as ours
         if (_echoPosition)
         {
             _echoPosition = false;
@@ -181,14 +179,29 @@ public class TransformStreamDriver : Component
         }
     }
 
+    // metres a second at a size of one, scaled with the body. a root sample further from the one before than this,
+    // and several times the step before it, is a teleport, see Float3ValueStream.Jumps - xlinka
+    private const float JumpSpeed = 30f;
+
     private void ApplyRemoteStreamValues()
     {
         var positionStream = PositionStream?.Target;
         var rotationStream = RotationStream?.Target;
+        if (positionStream != null && User is { } owner)
+        {
+            var bodyScale = RootScale(owner);
+            if (_isRoot)
+            {
+                positionStream.JumpSpeed = JumpSpeed * System.MathF.Max(System.MathF.Abs(Slot.LocalScale.Value.x), 1e-3f);
+                if (rotationStream != null)
+                    rotationStream.StepsWithBody = true;
+                if (bodyScale != null)
+                    bodyScale.StepsWithBody = true;
+            }
+        }
 
-        // remote streamed pose, the writes actor resolves to the observer, GuestRole denies it and the avatar freezes
-        // solid
-        // host validated the stream upstream so bypass the per-actor gate -xlinka
+        // remote streamed pose, the writes actor resolves to the observer so GuestRole denies it and the avatar
+        // freezes solid. the host validated the stream upstream so bypass the per-actor gate - xlinka
         using var bypass = World?.DataModelPermissions?.EnterSystemBypass();
 
         // non-finite position, skip ONLY the position, dont return, that skips the rotation below and stalls the

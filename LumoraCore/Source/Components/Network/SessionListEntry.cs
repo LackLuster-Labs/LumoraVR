@@ -14,6 +14,10 @@ public class SessionListEntry
     // groups sessions on one world card, empty when the host named none
     public string WorldId { get; set; } = "";
 
+    // WorldId only when the session directory vouched for it, a LAN copy carries the host's own word. the one id a
+    // guest may keep anything per world under - xlinka
+    public string? ListedWorldId => Source == SessionSource.Internet && !string.IsNullOrEmpty(WorldId) ? WorldId : null;
+
     public bool Mature { get; set; }
 
     public bool HostIsWorldOwner { get; set; }

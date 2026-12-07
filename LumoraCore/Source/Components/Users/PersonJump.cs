@@ -25,7 +25,7 @@ public enum JumpBar
 
 public static class JumpLocale
 {
-    public static readonly LocaleText Jump = "Jump.Label".AsLocale("Jump to");
+    public static readonly LocaleText Jump = "Jump.Label".AsLocale("Go to");
     public static readonly LocaleText Refused = "Jump.Refused".AsLocale("Can't land");
     public static readonly LocaleText TheirBody = "Jump.Bar.TheirBody".AsLocale("They have no body here yet");
     public static readonly LocaleText OwnBody = "Jump.Bar.OwnBody".AsLocale("You have no body here yet");
@@ -48,7 +48,8 @@ public static class JumpLocale
     };
 }
 
-// Only the jumper machine moves its own body: land by the target shoulder on standable ground using jumper gravity, face the target, and preserve jumper scale.
+// only the jumpers machine moves its body. lands by the targets shoulder on standable ground with the jumpers
+// gravity, faces the target and keeps the jumpers scale
 public static class PersonJump
 {
     // metres at size one, room round the one arrived at plus room round the one arriving. near ring is for a ledge or
@@ -248,7 +249,7 @@ public static class PersonJump
 
         var physics = world.Physics;
         var skip = new List<Slot>(2) { own.Slot, theirs.Slot };
-        float slope = body?.MaximumTractionSlope.Value ?? 45f;
+        float slope = body?.WalkableSlope.Value ?? 45f;
         float3 chest = up * (theirHeight * ChestShare);
         float3 from = floor + chest;
         bool refused = false;
@@ -403,7 +404,7 @@ public static class PersonJump
         if (slot == null || slot.IsDestroyed || slot.ActiveUserRoot != null)
             return true;
         var collider = slot.GetComponent<Collider>();
-        return collider != null && (collider.IgnoreRaycasts.Value || collider.Type.Value is ColliderType.NoCollision or ColliderType.CharacterController);
+        return collider != null && (collider.SkipRaycasts.Value || collider.Type.Value is ColliderType.Passthrough or ColliderType.CharacterOnly);
     }
 
     // tagged landing beats every other rule, a LandingBlock refuses the spot, sensors and small loose things are

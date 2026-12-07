@@ -153,7 +153,7 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
 
     private readonly List<float3> _arcPoints = new(64);
     private readonly List<Slot> _rayExclude = new(2);
-    private readonly List<InteractionLaser> _laserBuffer = new(4);
+    private readonly List<InteractionBeam> _laserBuffer = new(4);
 
     public ArcResult LastResult => _result;
 
@@ -497,9 +497,9 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
         return true;
     }
 
-    private InteractionLaser? _cachedLaser;
+    private InteractionBeam? _cachedLaser;
 
-    private InteractionLaser? ResolveLaser(Chirality side)
+    private InteractionBeam? ResolveLaser(Chirality side)
     {
         if (_cachedLaser != null && !_cachedLaser.IsDestroyed
             && (side == Chirality.None || _cachedLaser.ControllerSide.Value == side))
@@ -667,9 +667,9 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
             return null;
 
         var collider = slot.GetComponent<Collider>();
-        if (collider != null && (collider.IgnoreRaycasts.Value
-                                 || collider.Type.Value == ColliderType.NoCollision
-                                 || collider.Type.Value == ColliderType.CharacterController))
+        if (collider != null && (collider.SkipRaycasts.Value
+                                 || collider.Type.Value == ColliderType.Passthrough
+                                 || collider.Type.Value == ColliderType.CharacterOnly))
             return null;
 
         var surface = slot.GetComponentInParents<LandingSurface>();
@@ -813,7 +813,7 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
 
     private float3 HeadGroundOffset(UserRoot userRoot, CharacterController? character)
     {
-        var head = character?.HeadReference.Target;
+        var head = character?.HeadSlot.Target;
         if (head == null || head.IsDestroyed)
             return float3.Zero;
 
@@ -877,8 +877,8 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
     private Slot? _visualRoot;
     private Slot? _arcRoot;
     private Slot? _ringSlot;
-    private OverlayUnlitMaterial? _arcMaterial;
-    private OverlayUnlitMaterial? _ringMaterial;
+    private UnlitOverlayMaterial? _arcMaterial;
+    private UnlitOverlayMaterial? _ringMaterial;
     private readonly List<SegmentMesh> _arcSegments = new(ArcVisualSegments);
     private readonly List<Slot> _arcSegmentSlots = new(ArcVisualSegments);
 
@@ -893,22 +893,22 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
 
         _visualRoot = host.FindChild("Blink Aim") ?? host.AddLocalSlot("Blink Aim");
 
-        _arcMaterial = _visualRoot.GetComponent<OverlayUnlitMaterial>() ?? _visualRoot.AttachComponent<OverlayUnlitMaterial>();
+        _arcMaterial = _visualRoot.GetComponent<UnlitOverlayMaterial>() ?? _visualRoot.AttachComponent<UnlitOverlayMaterial>();
         _arcMaterial.BlendMode.Value = BlendMode.Additive;
         _arcMaterial.Culling.Value = Culling.None;
         _arcMaterial.UseVertexColor.Value = true;
-        _arcMaterial.FrontTintColor.Value = colorHDR.White;
-        _arcMaterial.BehindTintColor.Value = new colorHDR(1f, 1f, 1f, 0.3f);
+        _arcMaterial.BaseColor.Value = colorHDR.White;
+        _arcMaterial.HiddenColor.Value = new colorHDR(1f, 1f, 1f, 0.3f);
         _arcMaterial.RenderQueue.Value = 4010;
 
         _arcRoot = _visualRoot.FindChild("Arc") ?? _visualRoot.AddLocalSlot("Arc");
 
         var ringMatSlot = _visualRoot.FindChild("Ring Material") ?? _visualRoot.AddLocalSlot("Ring Material");
-        _ringMaterial = ringMatSlot.GetComponent<OverlayUnlitMaterial>() ?? ringMatSlot.AttachComponent<OverlayUnlitMaterial>();
+        _ringMaterial = ringMatSlot.GetComponent<UnlitOverlayMaterial>() ?? ringMatSlot.AttachComponent<UnlitOverlayMaterial>();
         _ringMaterial.BlendMode.Value = BlendMode.Additive;
         _ringMaterial.Culling.Value = Culling.None;
         _ringMaterial.UseVertexColor.Value = false;
-        _ringMaterial.BehindTintColor.Value = new colorHDR(1f, 1f, 1f, 0.3f);
+        _ringMaterial.HiddenColor.Value = new colorHDR(1f, 1f, 1f, 0.3f);
         _ringMaterial.RenderQueue.Value = 4010;
 
         _ringSlot = _visualRoot.FindChild("Ring") ?? _visualRoot.AddLocalSlot("Ring");
@@ -985,10 +985,10 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
                 var segment = GetArcSegment(i);
                 if (segment == null)
                     break;
-                segment.PointA.Value = _arcPoints[a];
-                segment.PointB.Value = _arcPoints[b];
-                segment.PointAColor.Value = lineColor;
-                segment.PointBColor.Value = lineColor;
+                segment.From.Value = _arcPoints[a];
+                segment.To.Value = _arcPoints[b];
+                segment.FromColor.Value = lineColor;
+                segment.ToColor.Value = lineColor;
                 _arcSegmentSlots[i].ActiveSelf.Value = true;
                 drawn++;
             }
@@ -1007,7 +1007,7 @@ public class BlinkLocomotion : SmoothLocomotionBase, ICustomInspectorUI
                 _ringSlot.GlobalScale = float3.One * scale;
             }
             if (_ringMaterial != null)
-                _ringMaterial.FrontTintColor.Value = new colorHDR(lineColor.r, lineColor.g, lineColor.b, tint.a);
+                _ringMaterial.BaseColor.Value = new colorHDR(lineColor.r, lineColor.g, lineColor.b, tint.a);
         }
     }
 

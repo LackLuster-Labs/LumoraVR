@@ -82,7 +82,7 @@ public static class DesktopViewFraming
         var canvas = surface.GetComponent<Canvas>();
         if (canvas != null && !canvas.IsDestroyed)
         {
-            var rect = canvas.RootRectTransform?.LocalComputeRect;
+            var rect = canvas.RootRectTransform?.ArrangedRect;
             if (rect == null || rect.Value.IsEmpty)
                 return false;
             var r = rect.Value;

@@ -233,7 +233,7 @@ internal static class FootstepPlayback
             var player = slot.AttachComponent<AudioClipPlayer>();
             var output = slot.AttachComponent<AudioOutput>();
             output.Source.Target = player;
-            output.AudioTypeGroup.Value = AudioTypeGroup.SoundEffect;
+            output.MixGroup.Value = AudioMixGroup.Effects;
             output.Spatialize.Value = true;
             output.SpatialBlend.Value = 1f;
             output.DopplerLevel.Value = 0f;

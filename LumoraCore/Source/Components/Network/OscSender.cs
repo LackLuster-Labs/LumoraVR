@@ -13,8 +13,10 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Network;
 
-// No socket or packet before WebAccess approves the exact IPv4 address/port; a named local port needs its own approval.
-// IPv4 literals prevent later DNS changes from altering the approved destination. Paths send once at start, then on change or deadline.
+// no socket or packet until WebAccess approves the exact IPv4 address and port
+// a named local port needs its own approval
+// IPv4 literals only so a later DNS change cant swap the approved destination
+// paths send once at start then on change or deadline
 [ComponentCategory("Network/OSC")]
 public sealed class OscSender : OscHandler
 {
@@ -30,7 +32,7 @@ public sealed class OscSender : OscHandler
     [DontCopy]
     public readonly Sync<string> ConnectionError = new();
 
-    public readonly Sync<OscSendMode> SendMode = new(OscSendMode.SendIndividually);
+    public readonly Sync<OscSendMode> SendMode = new(OscSendMode.OneByOne);
 
     // seconds between resends of an unchanged value, infinity sends only on change
     [Quantity(typeof(TimeKind))]
@@ -189,7 +191,7 @@ public sealed class OscSender : OscHandler
         _sendEverything = false;
         if (_outgoing.Count == 0)
             return;
-        if (SendMode.Value == OscSendMode.SendAsBundles)
+        if (SendMode.Value == OscSendMode.Bundled)
             SendBundles();
         else
         {

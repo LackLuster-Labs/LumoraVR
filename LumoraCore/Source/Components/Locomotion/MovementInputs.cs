@@ -8,7 +8,7 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Components;
 
 // the open dash takes the keyboard, mouse and its own pad controls from these, headset sticks keep walking -xlinka
-public static class LocomotionInputHelper
+public static class MovementInputs
 {
     public static float2 ReadMovementAxis(InputInterface input)
         => input?.Actions?.Locomotion.Move.Value ?? float2.Zero;
@@ -17,14 +17,12 @@ public static class LocomotionInputHelper
     public static float ReadTurnAxis(InputInterface input)
         => input?.Actions?.Locomotion.Turn.Value ?? 0f;
 
-    // vertical fly axis for 3-axis modes (noclip), +1 up, -1 down
+    // vertical fly axis for 3 axis modes like noclip, +1 up -1 down
     public static float ReadVerticalAxis(InputInterface input)
         => input?.Actions?.Locomotion.Fly.Value ?? 0f;
 
-    // off during a laser carry, stick click is also that hands scale modifier. seat release paths share this read
-    // both hands clicks feed one action so the other sticks jump is off too -xlinka
     public static bool ReadJump(InputInterface input)
-        => input?.Actions?.Locomotion.Jump.Held == true && !UserInputState.FocusedStickPressCaptured;
+        => input?.Actions?.Locomotion.Jump.Held == true;
 
     public static bool ReadCrouch(InputInterface input)
         => input?.Actions?.Locomotion.Crouch.Held == true;
@@ -87,8 +85,7 @@ public static class LocomotionInputHelper
     public const float DefaultDeadzone = 0.1f;
     public const float DefaultExponent = 2f;
 
-    // deadzone cut out, the rest rescaled to 0..1 and raised to exponent, so a light push is a slow walk and only the
-    // end of the travel is full speed
+    // a light push is a slow walk and only the end of the travel is full speed
     // never longer than 1, a key is always a full push
     public static float2 ShapeMovement(float2 axis, float deadzone = DefaultDeadzone, float exponent = DefaultExponent)
     {
