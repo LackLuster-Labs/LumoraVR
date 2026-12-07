@@ -131,17 +131,17 @@ internal sealed class LaserTooltip
 
         // Text with no font renders fuck all so the label gets its own provider
         var font = _slot.AttachComponent<FontProvider>();
-        font.URL.Value = ImportDialog.ResolveFontUrl(_slot.World) ?? new Uri(FallbackFontPath);
+        font.URL.Value = ImportPanel.ResolveFontUrl(_slot.World) ?? new Uri(FallbackFontPath);
 
         // drawn over everything like the cursor, or it sinks into the panel it labels
         var style = _slot.AttachComponent<TextMaterial>();
-        style.ZTest.Value = ZTest.Always;
-        style.ZWrite.Value = ZWrite.Off;
+        style.DepthTest.Value = ZTest.Always;
+        style.DepthWrite.Value = ZWrite.Off;
         style.BlendMode.Value = BlendMode.Alpha;
         style.Culling.Value = Culling.None;
         style.RenderQueue.Value = RenderQueue;
         style.OutlineColor.Value = new colorHDR(0f, 0f, 0f, 0.92f);
-        style.OutlineThickness.Value = 1.1f;
+        style.OutlineWidth.Value = 1.1f;
 
         _text = _slot.AttachComponent<TextRenderer>();
         _text.Font.Target = font;

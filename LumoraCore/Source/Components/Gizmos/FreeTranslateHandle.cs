@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// Drag plane faces the beam and stays fixed from grab time.
+// drag plane faces the beam and stays fixed from grab time
 [ComponentCategory("Hidden")]
 public class FreeTranslateHandle : TransformHandle
 {
@@ -22,15 +22,17 @@ public class FreeTranslateHandle : TransformHandle
 
     protected override void BeginDrag(Slot target, float3 rayOrigin, float3 rayDirection)
     {
+        ReadDragRay(ref rayOrigin, ref rayDirection);
         // view-facing plane through the gizmo center, frozen for the whole drag
         _planeNormal = (rayDirection * -1f).Normalized;
-        _planeOrigin = CenterWorld;
-        _startPosition = target.GlobalPosition;
+        _planeOrigin = DragCenter;
+        _startPosition = DragPoint(target.GlobalPosition);
         _valid = RayPlane(rayOrigin, rayDirection, _planeOrigin, _planeNormal, out _startHit);
     }
 
     protected override void UpdateDrag(Slot target, float3 rayOrigin, float3 rayDirection)
     {
+        ReadDragRay(ref rayOrigin, ref rayDirection);
         if (!_valid)
             return;
         if (!RayPlane(rayOrigin, rayDirection, _planeOrigin, _planeNormal, out var hit))

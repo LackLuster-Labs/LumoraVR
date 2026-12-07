@@ -39,9 +39,10 @@ public class RotateHandle : TransformHandle
 
     protected override void BeginDrag(Slot target, float3 rayOrigin, float3 rayDirection)
     {
-        _axis = AxisWorld;
-        _center = CenterWorld;
-        _startRotation = target.GlobalRotation;
+        ReadDragRay(ref rayOrigin, ref rayDirection);
+        _axis = DragAxis;
+        _center = DragCenter;
+        _startRotation = DragRotation(target);
 
         // plane basis perpendicular to the axis, reference axis picked farthest from parallel
         var reference = MathF.Abs(float3.Dot(_axis, float3.Up)) > 0.9f ? float3.Right : float3.Up;
@@ -53,6 +54,7 @@ public class RotateHandle : TransformHandle
 
     protected override void UpdateDrag(Slot target, float3 rayOrigin, float3 rayDirection)
     {
+        ReadDragRay(ref rayOrigin, ref rayDirection);
         if (!_valid)
             return;
         if (!TryReadAngle(rayOrigin, rayDirection, out float angle))
@@ -73,7 +75,7 @@ public class RotateHandle : TransformHandle
     }
 
     // LASER HIT, ring in local XZ, normal +Y. a beam along the plane misses on purpose
-    public override bool TryGetLaserPointerHit(InteractionLaser laser, in float3 rayOrigin, in float3 rayDirection,
+    public override bool TryGetLaserPointerHit(InteractionBeam laser, in float3 rayOrigin, in float3 rayDirection,
         float maxDistance, out LaserPointerHit hit)
     {
         hit = default;

@@ -7,5 +7,5 @@ public interface IInteractionTarget
 {
     int InteractionTargetPriority { get; }
 
-    InteractionDescription GetInteractionDescription(InteractionLaser laser);
+    InteractionDescription GetInteractionDescription(InteractionBeam laser);
 }

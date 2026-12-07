@@ -105,7 +105,7 @@ public sealed class ScriptNodeTool : EquippableTool
     public static readonly Localization.LocaleText ShowWritesLabel = Localization.LocaleText.Keyed("Loom.Tool.ShowWrites", "Show writes");
     public static readonly Localization.LocaleText OverviewLabel = Localization.LocaleText.Keyed("Loom.Tool.Overview", "Overview");
     public static readonly Localization.LocaleText NoDriveMade = Localization.LocaleText.Keyed("Loom.Tool.NoDrive", "no drive was made");
-    public static readonly Localization.LocaleText PackInPlaceLabel = Localization.LocaleText.Keyed("Loom.Tool.PackInPlace", "Pack in place");
+    public static readonly Localization.LocaleText PackInPlaceLabel = Localization.LocaleText.Keyed("Loom.Tool.PackInPlace", "Pack here");
     public static readonly Localization.LocaleText PackIntoHint = Localization.LocaleText.Keyed("Loom.Tool.PackIntoHint", "Pack into...");
     public static readonly Localization.LocaleText TextLabel = Localization.LocaleText.Keyed("Loom.Tool.Text", "Text");
     private static readonly Localization.LocaleText NoText = Localization.LocaleText.Keyed("Loom.Tool.NoText", "those nodes are gone");
@@ -175,7 +175,7 @@ public sealed class ScriptNodeTool : EquippableTool
         }
     }
 
-    public static bool Drives(InteractionLaser? laser)
+    public static bool Drives(InteractionBeam? laser)
     {
         if (laser?.World is not { } world || !InWorld.TryGetValue(world, out var tools))
             return false;
@@ -290,7 +290,7 @@ public sealed class ScriptNodeTool : EquippableTool
     }
 
     // panels and buttons keep their presses. a card's bare face or anything grab-only counts as air
-    private static bool SomethingToPress(InteractionLaser laser)
+    private static bool SomethingToPress(InteractionBeam laser)
     {
         if (laser.CurrentRayTarget != null || laser.CurrentTarget is TouchControl)
             return true;
@@ -467,7 +467,7 @@ public sealed class ScriptNodeTool : EquippableTool
     private bool OfferConversions(ScriptCardHandle from, ScriptCardHandle to, List<ScriptConversion> conversions)
     {
         var world = World;
-        var menu = OwnParts.Component<ContextMenuSystem>(world?.LocalUser?.Root?.Slot);
+        var menu = ContextMenuSystem.Of(world?.LocalUser?.Root?.Slot);
         if (menu == null || menu.IsShown)
             return false;
 
@@ -588,7 +588,7 @@ public sealed class ScriptNodeTool : EquippableTool
         return true;
     }
 
-    public override void OnDequipped()
+    public override void OnUnequipped()
     {
         _wireFrom = null;
         _pointFrom = null;
@@ -600,7 +600,7 @@ public sealed class ScriptNodeTool : EquippableTool
         ShowReady(false);
         EndHold();
         ClearSelection();
-        base.OnDequipped();
+        base.OnUnequipped();
     }
 
     public override void OnUpdate(float delta)
@@ -684,6 +684,8 @@ public sealed class ScriptNodeTool : EquippableTool
         {
             Label = (_browser is { IsDestroyed: false } ? CloseBrowser : OpenBrowser).Resolve(),
             FillColor = ActiveFill,
+            IsToggle = true,
+            IsToggled = _browser is { IsDestroyed: false },
             OnPressed = _ => ToggleBrowser(),
         });
         // menu stays open so the lines can be compared on and off
@@ -765,6 +767,7 @@ public sealed class ScriptNodeTool : EquippableTool
         {
             page.AddItem(new ContextMenuItem
             {
+                Destructive = true,
                 Label = DeleteNode.Resolve(),
                 FillColor = ClearFill,
                 OnPressed = _ =>
@@ -951,7 +954,7 @@ public sealed class ScriptNodeTool : EquippableTool
         foreach (var grabbed in grabber.GrabbedObjects)
         {
             var slot = (grabbed as Component)?.Slot;
-            var card = slot?.GetComponent<ReferenceProxy>() ?? slot?.GetComponentInChildren<ReferenceProxy>();
+            var card = slot?.GetComponent<ReferenceGrip>() ?? slot?.GetComponentInChildren<ReferenceGrip>();
             if (card is { IsDestroyed: false } && card.Target.Target is Slot { IsDestroyed: false } target && !IsOutOfBounds(target))
                 return target;
         }
@@ -1004,7 +1007,7 @@ public sealed class ScriptNodeTool : EquippableTool
         return going;
     }
 
-    private static string PackIntoLabel(string name) => Localization.LocaleText.Keyed("Loom.Tool.PackInto", "Pack into {0}", name).Resolve();
+    private static string PackIntoLabel(string name) => Localization.LocaleText.Keyed("Loom.Tool.PackInto", "Pack inside {0}", name).Resolve();
 
     // FIELDS
     // what a card in the summoning hand stands for, a value or reference field gripped off its inspector row or a
@@ -1016,7 +1019,7 @@ public sealed class ScriptNodeTool : EquippableTool
         foreach (var grabbed in grabber.GrabbedObjects)
         {
             var slot = (grabbed as Component)?.Slot;
-            var card = slot?.GetComponent<ReferenceProxy>() ?? slot?.GetComponentInChildren<ReferenceProxy>();
+            var card = slot?.GetComponent<ReferenceGrip>() ?? slot?.GetComponentInChildren<ReferenceGrip>();
             if (card is { IsDestroyed: false } && string.IsNullOrEmpty(card.Method.Value) && card.Target.Target is { IsDestroyed: false } target
                 && ScriptFieldNodes.Offers(target).Count > 0)
                 return target;
@@ -1032,7 +1035,7 @@ public sealed class ScriptNodeTool : EquippableTool
         foreach (var grabbed in grabber.GrabbedObjects)
         {
             var slot = (grabbed as Component)?.Slot;
-            var card = slot?.GetComponent<ReferenceProxy>() ?? slot?.GetComponentInChildren<ReferenceProxy>();
+            var card = slot?.GetComponent<ReferenceGrip>() ?? slot?.GetComponentInChildren<ReferenceGrip>();
             if (ScriptFieldNodes.CallOf(card) is { } call)
                 return call;
         }
@@ -1047,9 +1050,10 @@ public sealed class ScriptNodeTool : EquippableTool
         foreach (var grabbed in grabber.GrabbedObjects)
         {
             var slot = (grabbed as Component)?.Slot;
-            var card = slot?.GetComponent<ReferenceProxy>() ?? slot?.GetComponentInChildren<ReferenceProxy>();
-            if (card is { IsDestroyed: false } && string.IsNullOrEmpty(card.Method.Value) && card.Target.Target is Networking.Sync.ISyncList list
-                && ScriptFieldNodes.ListOffers(card.Target.Target).Count > 0)
+            var card = slot?.GetComponent<ReferenceGrip>() ?? slot?.GetComponentInChildren<ReferenceGrip>();
+            // a shader array or matrix row stands for its entries
+            if (card is { IsDestroyed: false } && string.IsNullOrEmpty(card.Method.Value) && ScriptFieldNodes.ListOf(card.Target.Target) is { } list
+                && ScriptFieldNodes.ListOffers(list as IWorldElement).Count > 0)
                 return list;
         }
         return null;
@@ -1249,6 +1253,7 @@ public sealed class ScriptNodeTool : EquippableTool
         });
         page.AddItem(new ContextMenuItem
         {
+            Destructive = true,
             Label = DeleteSelected.Resolve(),
             FillColor = ClearFill,
             OnPressed = _ =>
@@ -1407,7 +1412,7 @@ public sealed class ScriptNodeTool : EquippableTool
         return RayMeets(laser, slot.GlobalPosition, slot.GlobalRotation * float3.Forward, out point);
     }
 
-    private static bool RayMeets(InteractionLaser laser, in float3 point, in float3 normal, out float3 hit)
+    private static bool RayMeets(InteractionBeam laser, in float3 point, in float3 normal, out float3 hit)
     {
         hit = default;
         float across = float3.Dot(laser.RayDirection, normal);
@@ -1607,7 +1612,7 @@ public sealed class ScriptNodeTool : EquippableTool
     }
 
     // CUTTING
-    private float3 Eye(InteractionLaser laser) => World?.LocalUser?.Root?.HeadPosition ?? laser.RayOrigin;
+    private float3 Eye(InteractionBeam laser) => World?.LocalUser?.Root?.HeadPosition ?? laser.RayOrigin;
 
     private void UpdateCut()
     {
@@ -1899,7 +1904,7 @@ public sealed class ScriptNodeTool : EquippableTool
     {
         var label = slot.AttachComponent<TextRenderer>();
         var font = slot.AddSlot("Font").AttachComponent<FontProvider>();
-        font.URL.Value = ImportDialog.ResolveFontUrl(world) ?? DashTheme.FontRegular;
+        font.URL.Value = ImportPanel.ResolveFontUrl(world) ?? DashTheme.FontRegular;
         label.Font.Target = font;
         label.Size.Value = 0.018f;
         label.Color.Value = tint;

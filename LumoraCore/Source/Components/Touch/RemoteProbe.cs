@@ -16,18 +16,18 @@ namespace Lumora.Core.Components.Touch;
 public class RemoteProbe : TouchProbe
 {
     // searched on this slot and up when empty
-    public readonly SyncRef<InteractionLaser> Laser;
+    public readonly SyncRef<InteractionBeam> Laser;
 
-    private InteractionLaser? _laserCache;
+    private InteractionBeam? _laserCache;
     private double _nextLaserSearch;
-    private readonly List<InteractionLaser> _laserBuffer = new(2);
+    private readonly List<InteractionBeam> _laserBuffer = new(2);
 
     // hand tool builds its beam lazily, a probe that starts first has to keep looking
     private const double LaserSearchInterval = 0.25;
 
     public RemoteProbe()
     {
-        Laser = new SyncRef<InteractionLaser>(this);
+        Laser = new SyncRef<InteractionBeam>(this);
     }
 
     public override TouchProbeKind Kind => TouchProbeKind.Remote;
@@ -36,7 +36,7 @@ public class RemoteProbe : TouchProbe
 
     public override float3 TipDirection => ResolveLaser()?.RayDirection ?? float3.Forward;
 
-    public InteractionLaser? ActiveLaser => ResolveLaser();
+    public InteractionBeam? ActiveLaser => ResolveLaser();
 
     public override void OnStart()
     {
@@ -70,7 +70,7 @@ public class RemoteProbe : TouchProbe
         return true;
     }
 
-    private InteractionLaser? ResolveLaser()
+    private InteractionBeam? ResolveLaser()
     {
         var explicitLaser = Laser.Target;
         if (explicitLaser != null && !explicitLaser.IsDestroyed)
@@ -86,7 +86,7 @@ public class RemoteProbe : TouchProbe
             return null;
         _nextLaserSearch = now + LaserSearchInterval;
 
-        var own = Slot?.GetComponent<InteractionLaser>();
+        var own = Slot?.GetComponent<InteractionBeam>();
         if (own != null && Matches(own))
         {
             _laserCache = own;
@@ -111,7 +111,7 @@ public class RemoteProbe : TouchProbe
         return null;
     }
 
-    private bool Matches(InteractionLaser laser)
+    private bool Matches(InteractionBeam laser)
     {
         if (laser.IsDestroyed)
             return false;

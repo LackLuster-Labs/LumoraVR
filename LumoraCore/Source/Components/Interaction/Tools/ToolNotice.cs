@@ -36,6 +36,7 @@ public sealed class ToolNotice : Component
 
     private readonly List<TextRenderer> _unlifted = new();
     private float _age;
+    private float _linger = Linger;
 
     // world thread only
     public static void Refused(World? world, string? toolName)
@@ -69,7 +70,15 @@ public sealed class ToolNotice : Component
         Show(world, title, text, accent);
     }
 
-    private static void Show(World world, string title, string text, color accent)
+    // a notice with more to read, or one the player cannot click away, stays up longer - xlinka
+    public static void Say(World? world, string title, string text, color accent, float linger)
+    {
+        if (world?.RootSlot == null || world.IsDestroyed || world.LocalUser == null)
+            return;
+        Show(world, title, text, accent, linger);
+    }
+
+    private static void Show(World world, string title, string text, color accent, float linger = Linger)
     {
         foreach (var old in world.RootSlot.LocalChildren)
         {
@@ -82,7 +91,9 @@ public sealed class ToolNotice : Component
         var slot = world.RootSlot.AddLocalSlot(SlotName);
         slot.Persistent.Value = false;
         slot.GlobalPosition = Where(world);
-        slot.AttachComponent<ToolNotice>().Compose(title, text, accent);
+        var notice = slot.AttachComponent<ToolNotice>();
+        notice._linger = linger > Linger ? linger : Linger;
+        notice.Compose(title, text, accent);
     }
 
     private static float3 Where(World world)
@@ -183,9 +194,9 @@ public sealed class ToolNotice : Component
         base.OnUpdate(delta);
         LiftLabels();
         _age += delta;
-        if (_age < Linger)
+        if (_age < _linger)
             return;
-        float left = 1f - (_age - Linger) / Fold;
+        float left = 1f - (_age - _linger) / Fold;
         if (left <= 0f)
         {
             Slot.Destroy();

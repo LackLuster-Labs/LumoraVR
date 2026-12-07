@@ -105,6 +105,8 @@ public sealed class MeshColliderTool : EquippableTool
                 ? LocaleText.Keyed("Tools.MeshCollider.Stops.On", "Stops People: On")
                 : LocaleText.Keyed("Tools.MeshCollider.Stops.Off", "Stops People: Off")).Resolve(),
             FillColor = StopsPeople.Value ? ActiveFill : ItemFill,
+            IsToggle = true,
+            IsToggled = StopsPeople.Value,
             OnPressed = _ => { if (!IsDestroyed) StopsPeople.Value = !StopsPeople.Value; },
         });
     }

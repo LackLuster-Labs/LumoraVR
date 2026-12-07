@@ -10,8 +10,8 @@ public interface IGrabbable : IInteractionTarget
 {
     bool IsGrabbed { get; }
     bool Scalable { get; }
-    bool Receivable { get; }
-    bool AllowOnlyPhysicalGrab { get; }
+    bool Droppable { get; }
+    bool HandGrabOnly { get; }
     int GrabPriority { get; }
     Grabber? Grabber { get; }
 

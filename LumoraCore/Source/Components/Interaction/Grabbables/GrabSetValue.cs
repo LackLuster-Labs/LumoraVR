@@ -8,13 +8,15 @@ namespace Lumora.Core.Components.Interaction;
 
 [ComponentCategory("Interaction/Grabbables")]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
-public class GrabValueSet<T> : GrabEventBehaviour
+public class GrabSetValue<T> : GrabEventBehaviour
 {
     public readonly SyncRef<IField<T>> Target;
 
-    public readonly Sync<T> GrabbedValue;
+    [OldName("GrabbedValue")]
+    public readonly Sync<T> HeldValue;
 
-    public readonly Sync<T> ReleasedValue;
+    [OldName("ReleasedValue")]
+    public readonly Sync<T> DroppedValue;
 
     public readonly Sync<bool> SetOnGrab;
 
@@ -22,11 +24,11 @@ public class GrabValueSet<T> : GrabEventBehaviour
 
     public static bool IsValidGenericType => DrivenValueTypes.IsPrimitive(typeof(T));
 
-    public GrabValueSet()
+    public GrabSetValue()
     {
         Target = new SyncRef<IField<T>>(this);
-        GrabbedValue = new Sync<T>(this, SyncCoder.GetDefault<T>());
-        ReleasedValue = new Sync<T>(this, SyncCoder.GetDefault<T>());
+        HeldValue = new Sync<T>(this, SyncCoder.GetDefault<T>());
+        DroppedValue = new Sync<T>(this, SyncCoder.GetDefault<T>());
         SetOnGrab = new Sync<bool>(this, true);
         SetOnRelease = new Sync<bool>(this, false);
     }
@@ -34,13 +36,13 @@ public class GrabValueSet<T> : GrabEventBehaviour
     protected override void OnGrabbed(Grabbable carrier)
     {
         if (SetOnGrab.Value)
-            Write(GrabbedValue.Value);
+            Write(HeldValue.Value);
     }
 
     protected override void OnReleased(Grabbable carrier)
     {
         if (SetOnRelease.Value)
-            Write(ReleasedValue.Value);
+            Write(DroppedValue.Value);
     }
 
     private void Write(T value)

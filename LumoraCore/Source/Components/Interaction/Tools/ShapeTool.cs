@@ -54,7 +54,7 @@ public sealed class ShapeTool : EquippableTool
     public override void OnInit()
     {
         base.OnInit();
-        EquipName.Value = "Shape Tool";
+        EquipName.Value = "Shape Maker";
         Shape.Value = ToolShape.Box;
         ShapeSize.Value = 0.25f;
         ShapeTint.Value = new colorHDR(0.72f, 0.76f, 0.82f, 1f);
@@ -137,9 +137,9 @@ public sealed class ShapeTool : EquippableTool
         return true;
     }
 
-    public override void OnDequipped()
+    public override void OnUnequipped()
     {
-        base.OnDequipped();
+        base.OnUnequipped();
         if (_hullSlot != null)
             FinishHull();
     }
@@ -170,6 +170,9 @@ public sealed class ShapeTool : EquippableTool
             {
                 Label = shape.ToString(),
                 FillColor = Shape.Value == shape ? ActiveFill : ItemFill,
+                IsToggle = true,
+                IsChoice = true,
+                IsToggled = Shape.Value == shape,
                 OnPressed = _ => { if (!IsDestroyed) Shape.Value = pick; },
             });
         }
@@ -194,7 +197,16 @@ public sealed class ShapeTool : EquippableTool
                 FillColor = HullFlatShading.Value ? ActiveFill : ItemFill,
                 IsToggle = true,
                 IsToggled = HullFlatShading.Value,
+                KeepsOpen = true,
                 OnPressed = _ => { if (!IsDestroyed) HullFlatShading.Value = !HullFlatShading.Value; },
+                Refresh = item =>
+                {
+                    bool on = !IsDestroyed && HullFlatShading.Value;
+                    if (item.IsToggled == on)
+                        return false;
+                    item.IsToggled = on;
+                    return true;
+                },
             });
             return;
         }
@@ -206,6 +218,9 @@ public sealed class ShapeTool : EquippableTool
             {
                 Label = ToolMenuLocale.SizeMetres(preset).Resolve(),
                 FillColor = MathF.Abs(ShapeSize.Value - preset) < 1e-4f ? ActiveFill : ItemFill,
+                IsToggle = true,
+                IsChoice = true,
+                IsToggled = MathF.Abs(ShapeSize.Value - preset) < 1e-4f,
                 OnPressed = _ => { if (!IsDestroyed) ShapeSize.Value = pick; },
             });
         }
@@ -224,8 +239,8 @@ public sealed class ShapeTool : EquippableTool
 
     private MeshRenderer AttachSurface(Slot slot)
     {
-        var material = slot.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = ShapeTint.Value;
+        var material = slot.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = ShapeTint.Value;
         material.Metallic.Value = 0.1f;
         material.Smoothness.Value = 0.35f;
 
@@ -460,8 +475,8 @@ public sealed class ShapeTool : EquippableTool
             case ToolShape.Cone:
             {
                 var mesh = slot.AttachComponent<ConeMesh>();
-                mesh.RadiusBase.Value = size * 0.5f;
-                mesh.RadiusTop.Value = 0f;
+                mesh.BottomRadius.Value = size * 0.5f;
+                mesh.TopRadius.Value = 0f;
                 mesh.Height.Value = size;
                 mesh.Segments.Value = 24;
                 return mesh;
@@ -479,7 +494,7 @@ public sealed class ShapeTool : EquippableTool
             {
                 var mesh = slot.AttachComponent<BoxMesh>();
                 mesh.Size.Value = float3.One * size;
-                mesh.ScaleUVWithSize.Value = true;
+                mesh.UVPerMetre.Value = true;
                 return mesh;
             }
         }

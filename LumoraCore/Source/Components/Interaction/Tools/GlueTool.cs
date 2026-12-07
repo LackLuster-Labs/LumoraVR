@@ -27,7 +27,7 @@ public sealed partial class GlueTool : EquippableTool
     public override void OnInit()
     {
         base.OnInit();
-        EquipName.Value = "Glue Tool";
+        EquipName.Value = "Glue Gun";
     }
 
     protected override void BuildVisualExtras(Slot visual)
@@ -78,9 +78,9 @@ public sealed partial class GlueTool : EquippableTool
         return true;
     }
 
-    public override void OnDequipped()
+    public override void OnUnequipped()
     {
-        base.OnDequipped();
+        base.OnUnequipped();
         Guarded(() => PendingChild.Target = null!);
         RefreshBead();
     }
@@ -160,9 +160,9 @@ public sealed partial class GlueTool : EquippableTool
 
     private static LocaleText ModeLabel(GlueToolMode mode) => mode switch
     {
-        GlueToolMode.GroupUnderNew => LocaleText.Keyed("Tools.Glue.Mode.Group", "Mode: Group Under New"),
-        GlueToolMode.BakeMeshes => LocaleText.Keyed("Tools.Glue.Mode.Bake", "Mode: Bake Meshes"),
-        _ => LocaleText.Keyed("Tools.Glue.Mode.Parent", "Mode: Parent Under"),
+        GlueToolMode.GroupUnderNew => LocaleText.Keyed("Tools.Glue.Mode.Group", "Glue: Into New Group"),
+        GlueToolMode.BakeMeshes => LocaleText.Keyed("Tools.Glue.Mode.Bake", "Glue: Bake Into One"),
+        _ => LocaleText.Keyed("Tools.Glue.Mode.Parent", "Glue: Under Target"),
     };
 
     private void NextMode()

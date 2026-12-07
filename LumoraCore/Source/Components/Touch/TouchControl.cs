@@ -16,8 +16,9 @@ public abstract class TouchControl : Component, ITouchTarget, IInteractionTarget
 
     public readonly Sync<bool> AcceptOutOfSightTouch;
 
-    // for build-tool controls, not world content
-    public readonly Sync<bool> EditModeOnly;
+    // only the host and people who can build here may touch it - xlinka
+    [OldName("EditModeOnly")]
+    public readonly Sync<bool> BuildersOnly;
 
     public readonly Sync<TouchUserFilter> UserFilter;
 
@@ -35,7 +36,7 @@ public abstract class TouchControl : Component, ITouchTarget, IInteractionTarget
         AcceptFingertipTouch = new Sync<bool>(this, true);
         AcceptRemoteTouch = new Sync<bool>(this, true);
         AcceptOutOfSightTouch = new Sync<bool>(this, false);
-        EditModeOnly = new Sync<bool>(this, false);
+        BuildersOnly = new Sync<bool>(this, false);
         UserFilter = new Sync<TouchUserFilter>(this, TouchUserFilter.Anyone);
         InteractionPriority = new Sync<int>(this, DefaultInteractionPriority);
         HoverHaptics = new Sync<TouchHaptics>(this, TouchHaptics.Light);
@@ -69,7 +70,7 @@ public abstract class TouchControl : Component, ITouchTarget, IInteractionTarget
         if (!(kind == TouchProbeKind.Fingertip ? AcceptFingertipTouch.Value : AcceptRemoteTouch.Value))
             return false;
 
-        if (EditModeOnly.Value && !UserEditMode.IsOn(user))
+        if (BuildersOnly.Value && !BuilderAccess.Allows(user))
             return false;
 
         // enforced on the authority only. a joiner lacks the host's role tables, so its result is a guess -xlinka
@@ -79,10 +80,10 @@ public abstract class TouchControl : Component, ITouchTarget, IInteractionTarget
         return UserFilter.Value.Allows(this, user);
     }
 
-    public virtual InteractionDescription GetInteractionDescription(InteractionLaser laser)
+    public virtual InteractionDescription GetInteractionDescription(InteractionBeam laser)
     {
         bool usable = AcceptRemoteTouch.Value
-            && (!EditModeOnly.Value || UserEditMode.IsOn(World?.LocalUser))
+            && (!BuildersOnly.Value || BuilderAccess.Allows(World?.LocalUser))
             && UserFilter.Value.Allows(this, World?.LocalUser);
 
         return new InteractionDescription

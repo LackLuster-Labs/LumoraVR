@@ -1,11 +1,12 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using Lumora.Core.Math;
+
 namespace Lumora.Core.Components.Interaction;
 
-// Stops the parent-chain grab search at this slot; descendants can remain grabbable.
-[ComponentCategory("Interaction")]
-[SingleInstancePerSlot]
-public sealed class GrabBlock : Component
+public interface IGripSource
 {
+    // null when there is nothing to pull
+    IGrabbable? TryCreateProxy(Grabber grabber, in float3 spawnPoint);
 }

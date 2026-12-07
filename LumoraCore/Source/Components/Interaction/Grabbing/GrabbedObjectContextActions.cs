@@ -12,7 +12,7 @@ using Lumora.Core.Security;
 namespace Lumora.Core.Components.Interaction;
 
 [ComponentCategory("Interaction")]
-public class GrabbedObjectContextActions : ContextMenuItemSource
+public class GrabbedObjectContextActions : ContextMenuOffer
 {
     public static readonly LocaleText SaveRefusedTitle = "Inventory.Refused.Title".AsLocale("You can't save this");
 
@@ -26,20 +26,22 @@ public class GrabbedObjectContextActions : ContextMenuItemSource
             return;
 
         // destroy also needs the right to destroy, holding isnt owning
-        bool canDestroy = AnyGrabbed(grabber, slot => !DestroyBlock.Blocks(slot) && slot.MayDestroy());
+        bool canDestroy = AnyGrabbed(grabber, slot => !DestroyGuard.Blocks(slot) && slot.MayDestroy());
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Held,
+            Destructive = true,
             Label = InteractionLocale.Destroy.Resolve(),
             IsEnabled = canDestroy,
             FillColor = new[] { 0.32f, 0.10f, 0.10f, 0.92f },
             OnPressed = canDestroy ? _ => DestroyGrabbed(grabber) : null,
         });
 
-        bool canDuplicate = AnyGrabbed(grabber, slot => !DuplicateBlock.Blocks(slot) && MayDuplicate(slot));
+        bool canDuplicate = AnyGrabbed(grabber, slot => !DuplicateGuard.Blocks(slot) && MayDuplicate(slot));
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Held,
+            Colour = ActionColour.Duplicate,
             Label = InteractionLocale.Duplicate.Resolve(),
             Detail = canDuplicate ? null : SealRefusal(grabber, SealRule.SaveCopy),
             IsEnabled = canDuplicate,
@@ -54,6 +56,7 @@ public class GrabbedObjectContextActions : ContextMenuItemSource
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Held,
+            Colour = ActionColour.Keep,
             Label = canSave || saveRefused ? InteractionLocale.SaveToInventory.Resolve() : saveRefusal ?? InteractionLocale.SaveBlocked.Resolve(),
             Detail = canSave ? SaveDetail()
                 : saveRefused ? HeldPictureActions.ShortRefusal(refusedSlot!, World!)
@@ -94,6 +97,7 @@ public class GrabbedObjectContextActions : ContextMenuItemSource
                 page.AddItem(new ContextMenuItem
                 {
                     Group = ContextMenuGroup.Held,
+                    Colour = ActionColour.EquipAvatar,
                     Label = InteractionLocale.EquipAvatar.Resolve(),
                     FillColor = new[] { 0.14f, 0.30f, 0.18f, 0.92f },
                     OnPressed = _ =>
@@ -154,7 +158,7 @@ public class GrabbedObjectContextActions : ContextMenuItemSource
         Slot? refusedSlot = null;
         string? refusal = null;
         bool sent = false;
-        foreach (var slot in CollectGrabbedSlots(grabber))
+        foreach (var slot in CollectSavedSlots(grabber, out _))
         {
             if (slot.IsDestroyed)
                 continue;
@@ -216,9 +220,9 @@ public class GrabbedObjectContextActions : ContextMenuItemSource
         refusal = null;
         refusedSlot = null;
         var actor = World?.LocalUser;
-        bool marked = false;
+        var saved = CollectSavedSlots(grabber, out bool marked);
 
-        foreach (var slot in CollectGrabbedSlots(grabber))
+        foreach (var slot in saved)
         {
             if (slot.IsDestroyed)
                 continue;
@@ -246,7 +250,7 @@ public class GrabbedObjectContextActions : ContextMenuItemSource
     internal static void DestroyGrabbed(Grabber grabber, UndoManager? manager)
     {
         var slots = CollectGrabbedSlots(grabber);
-        slots.RemoveAll(DestroyBlock.Blocks);
+        slots.RemoveAll(DestroyGuard.Blocks);
         slots.RemoveAll(NotTheirsToDestroy);
         if (slots.Count == 0)
             return;
@@ -270,7 +274,7 @@ public class GrabbedObjectContextActions : ContextMenuItemSource
             return;
 
         // destroyed for real either way, with an undo manager the batch keeps a snapshot to rebuild from
-        var batch = manager != null ? SlotExistenceUndoBatch.Destroy(grabber.World, slots) : null;
+        var batch = manager != null ? SlotExistenceUndoBatch.DestroyThroughPen(grabber.World, slots) : null;
         if (batch != null)
         {
             manager!.Record(batch);
@@ -303,7 +307,7 @@ public class GrabbedObjectContextActions : ContextMenuItemSource
 
         // nodes copy into their own graphs together so a wire between two of them joins the copies
         var held = CollectGrabbedSlots(grabber);
-        held.RemoveAll(slot => DuplicateBlock.Blocks(slot) || !MayDuplicate(slot));
+        held.RemoveAll(slot => DuplicateGuard.Blocks(slot) || !MayDuplicate(slot));
         var nodes = TakeGraphNodes(held);
         var duplicates = nodes.Count > 0 ? ScriptGraphEditing.CopyNodes(nodes) : new List<Slot>();
         var copied = new HashSet<Slot>();
@@ -311,7 +315,7 @@ public class GrabbedObjectContextActions : ContextMenuItemSource
         {
             if (slot.IsDestroyed || ObjectOf(slot, grabber) is not { } original || !copied.Add(original))
                 continue;
-            if (!ReferenceEquals(original, slot) && (DuplicateBlock.Blocks(original) || !MayDuplicate(original)))
+            if (!ReferenceEquals(original, slot) && (DuplicateGuard.Blocks(original) || !MayDuplicate(original)))
                 continue;
             var copy = original.Duplicate(CopyParent(original, grabber, root), preserveGlobalTransform: true);
             if (copy != null)
@@ -399,6 +403,23 @@ public class GrabbedObjectContextActions : ContextMenuItemSource
             var slot = (grabbable as Component)?.Slot;
             if (slot != null && !slot.IsDestroyed)
                 slots.Add(slot);
+        }
+        return slots;
+    }
+
+    // what a save keeps for each held thing, a card from the inspector gives the slot it names. skipped is set for a
+    // card naming part of someone else's body - xlinka
+    private static List<Slot> CollectSavedSlots(Grabber grabber, out bool skipped)
+    {
+        skipped = false;
+        var slots = new List<Slot>();
+        foreach (var held in CollectGrabbedSlots(grabber))
+        {
+            var saved = ReferenceGrip.SavedFor(held);
+            if (saved == null)
+                skipped = true;
+            else if (!saved.IsDestroyed && !slots.Contains(saved))
+                slots.Add(saved);
         }
         return slots;
     }

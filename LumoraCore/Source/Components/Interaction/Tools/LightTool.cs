@@ -37,7 +37,7 @@ public sealed class LightTool : EquippableTool
     public override void OnInit()
     {
         base.OnInit();
-        EquipName.Value = "Light Tool";
+        EquipName.Value = "Light Placer";
         Kind.Value = LightType.Point;
         Tint.Value = new color(1.00f, 0.72f, 0.42f, 1f);
         Intensity.Value = 3.2f;
@@ -98,7 +98,7 @@ public sealed class LightTool : EquippableTool
             mesh.Segments.Value = 16;
             mesh.Rings.Value = 10;
             var material = bulb.AttachComponent<UnlitMaterial>();
-            material.TintColor.Value = new colorHDR(Tint.Value.r, Tint.Value.g, Tint.Value.b, 1f);
+            material.BaseColor.Value = new colorHDR(Tint.Value.r, Tint.Value.g, Tint.Value.b, 1f);
             material.UseVertexColor.Value = false;
             var renderer = bulb.AttachComponent<MeshRenderer>();
             renderer.Mesh.Target = mesh;
@@ -151,9 +151,9 @@ public sealed class LightTool : EquippableTool
         return had;
     }
 
-    public override void OnDequipped()
+    public override void OnUnequipped()
     {
-        base.OnDequipped();
+        base.OnUnequipped();
         _placing = null;
     }
 
@@ -166,6 +166,9 @@ public sealed class LightTool : EquippableTool
             {
                 Label = kind.ToString(),
                 FillColor = Kind.Value == kind ? ActiveFill : ItemFill,
+                IsToggle = true,
+                IsChoice = true,
+                IsToggled = Kind.Value == kind,
                 OnPressed = _ => { if (!IsDestroyed) Kind.Value = pick; },
             });
         }

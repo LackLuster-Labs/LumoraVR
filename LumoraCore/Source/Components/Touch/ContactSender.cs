@@ -15,7 +15,7 @@ public class ContactSender : ContactVolume, IPlayerColliderSource
     public readonly Sync<bool> PushesBones;
 
     private ContactManager? _manager;
-    private DynamicBoneManager? _bones;
+    private SpringChainManager? _bones;
 
     public ContactSender()
     {
@@ -28,7 +28,7 @@ public class ContactSender : ContactVolume, IPlayerColliderSource
         base.OnStart();
         _manager = ContactManager.For(World);
         _manager?.Register(this);
-        _bones = DynamicBoneManager.For(World);
+        _bones = SpringChainManager.For(World);
         _bones?.Register(this);
     }
 
@@ -50,7 +50,7 @@ public class ContactSender : ContactVolume, IPlayerColliderSource
         manager.AddShape(ContactShape.Make(a, b, radius, TagIds, TagMask, owner, onAvatar, velocity));
     }
 
-    public void Contribute(DynamicBoneManager manager)
+    public void Contribute(SpringChainManager manager)
     {
         if (!PushesBones.Value || IsDestroyed)
             return;

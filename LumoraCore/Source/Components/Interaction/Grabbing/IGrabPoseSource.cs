@@ -5,7 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Interaction;
 
-public interface IGrabAlignable
+public interface IGrabPoseSource
 {
     // LOCAL pose to snap to, relative to the grabbed slot's parent (the grabber's holder once grabbed). false keeps
     // the grab offset -xlinka

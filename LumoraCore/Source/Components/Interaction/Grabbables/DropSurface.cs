@@ -13,7 +13,7 @@ namespace Lumora.Core.Components.Interaction;
 // hand is gone when the glide ends, hence Grabbable.BeginPlacing, only the resting pose replicates
 // needs a collider on this slot or a child, release finds drop targets with a sphere overlap around the hand -xlinka
 [ComponentCategory("Interaction/Grabbables")]
-public sealed class DropSurface : Component, IGrabbableReceiver, IReleaseReturnBlock
+public sealed class DropSurface : Component, IDropReceiver, IReleaseReturnBlock
 {
     private const int MaxCasts = 8;
     private const float StepPast = 0.001f;

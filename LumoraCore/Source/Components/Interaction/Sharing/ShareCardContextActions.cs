@@ -7,7 +7,7 @@ using Lumora.Core.Components.UI;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Hidden")]
-public sealed class ShareCardContextActions : ContextMenuItemSource
+public sealed class ShareCardContextActions : ContextMenuOffer
 {
     public readonly SyncRef<ShareCard> Card;
 
@@ -29,6 +29,7 @@ public sealed class ShareCardContextActions : ContextMenuItemSource
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Held,
+            Colour = ActionColour.OpenFile,
             Label = InteractionLocale.Open.Resolve(),
             Detail = card.Title.Value,
             FillColor = OpenFill,
@@ -37,6 +38,7 @@ public sealed class ShareCardContextActions : ContextMenuItemSource
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Held,
+            Colour = ActionColour.Keep,
             Label = InteractionLocale.AddToInventory.Resolve(),
             FillColor = KeepFill,
             OnPressed = _ => card.AddToInventory(),

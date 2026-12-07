@@ -8,7 +8,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// Local to the rig owner; selected mode lives on the owner-controlled rig.
+// local to the rig owner, the selected mode lives on the owner controlled rig
 [ComponentCategory("Utility/Gizmos")]
 public sealed class GizmoModeToolbar : Component
 {
@@ -43,7 +43,7 @@ public sealed class GizmoModeToolbar : Component
         var head = root?.HeadSlot;
         float userScale = MathF.Max(.01f, MathF.Abs(root?.GlobalScale ?? 1f));
         float distance = head == null ? userScale : (head.GlobalPosition - gizmo.Slot.GlobalPosition).Length;
-        float scale = MathF.Max(userScale, distance);
+        float scale = SlotGizmo.HandleScale(userScale, distance);
         Slot.GlobalPosition = gizmo.Slot.GlobalPosition + float3.Up * (.36f * scale);
         Slot.GlobalRotation = head?.GlobalRotation ?? floatQ.Identity;
         Slot.GlobalScale = float3.One * scale;
@@ -85,17 +85,17 @@ public sealed class GizmoModeToolbar : Component
         }
     }
 
-    private static OverlayUnlitMaterial Material(Slot slot, colorHDR tint)
+    private static UnlitOverlayMaterial Material(Slot slot, colorHDR tint)
     {
-        var material = slot.AttachComponent<OverlayUnlitMaterial>();
+        var material = slot.AttachComponent<UnlitOverlayMaterial>();
         material.BlendMode.Value = BlendMode.Alpha;
         material.Culling.Value = Culling.Back;
-        material.FrontTintColor.Value = tint;
-        material.BehindTintColor.Value = new colorHDR(tint.r, tint.g, tint.b, tint.a * .6f);
+        material.BaseColor.Value = tint;
+        material.HiddenColor.Value = new colorHDR(tint.r, tint.g, tint.b, tint.a * .6f);
         return material;
     }
 
-    private static void Render(Slot slot, ProceduralMesh mesh, OverlayUnlitMaterial material)
+    private static void Render(Slot slot, ProceduralMesh mesh, UnlitOverlayMaterial material)
     {
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
@@ -103,7 +103,7 @@ public sealed class GizmoModeToolbar : Component
         renderer.ShadowCastMode.Value = ShadowCastMode.Off;
     }
 
-    private static void Box(Slot parent, string name, float3 position, float3 size, OverlayUnlitMaterial material)
+    private static void Box(Slot parent, string name, float3 position, float3 size, UnlitOverlayMaterial material)
     {
         var slot = parent.AddSlot(name);
         slot.LocalPosition.Value = position;
@@ -112,7 +112,7 @@ public sealed class GizmoModeToolbar : Component
         Render(slot, mesh, material);
     }
 
-    private void WireBox(Slot parent, float size, OverlayUnlitMaterial material)
+    private void WireBox(Slot parent, float size, UnlitOverlayMaterial material)
     {
         var slot = parent.AddSlot("Outline");
         slot.LocalScale.Value = float3.One * size;
@@ -126,7 +126,7 @@ public sealed class GizmoModeToolbar : Component
         _ => floatQ.Identity,
     };
 
-    private static void AxisIcon(Slot parent, OverlayUnlitMaterial[] axes, bool scale)
+    private static void AxisIcon(Slot parent, UnlitOverlayMaterial[] axes, bool scale)
     {
         for (int axis = 0; axis < 3; axis++)
         {
@@ -151,7 +151,7 @@ public sealed class GizmoModeToolbar : Component
         }
     }
 
-    private static void Rings(Slot parent, OverlayUnlitMaterial[] axes)
+    private static void Rings(Slot parent, UnlitOverlayMaterial[] axes)
     {
         for (int axis = 0; axis < 3; axis++)
         {

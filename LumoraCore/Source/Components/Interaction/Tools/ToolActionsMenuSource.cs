@@ -6,9 +6,10 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Lives on the tool item slot so it is collected only while held. Actions follow equip and undo items on the holding hand root ring.
+// sits on the tool item slot so its only collected while held
+// the actions go after equip and undo on the holding hands root ring
 [ComponentCategory("Interaction/Tools")]
-public sealed class ToolActionsMenuSource : ContextMenuItemSource
+public sealed class ToolActionsMenuSource : ContextMenuOffer
 {
     public readonly SyncRef<EquippableTool> Tool;
 

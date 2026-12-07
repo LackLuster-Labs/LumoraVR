@@ -7,7 +7,7 @@ using Lumora.Core.Components.UI;
 namespace Lumora.Core.Components.Interaction;
 
 [ComponentCategory("Interaction")]
-public class ItemRemovalContextActions : ContextMenuItemSource
+public class ItemRemovalContextActions : ContextMenuOffer
 {
     private static readonly float[] RemoveFill = { 0.32f, 0.10f, 0.10f, 0.92f };
 
@@ -25,6 +25,7 @@ public class ItemRemovalContextActions : ContextMenuItemSource
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Content,
+            Destructive = true,
             Label = InteractionLocale.Remove.Resolve(),
             Detail = OwnerOf(world, item),
             FillColor = RemoveFill,

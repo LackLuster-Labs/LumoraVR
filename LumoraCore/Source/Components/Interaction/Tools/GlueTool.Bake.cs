@@ -14,7 +14,8 @@ using Lumora.Warden;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Bakes one mesh with unit scale and a centered pivot. Reused assets survive removal of the original; one undo restores it.
+// bakes to one mesh at unit scale with the pivot centred
+// reused assets outlive the original and one undo brings it back
 public sealed partial class GlueTool
 {
     private const float FlashSeconds = 0.5f;
@@ -201,8 +202,8 @@ public sealed partial class GlueTool
             collider.Mesh.Target = provider;
             bool stops = false;
             foreach (var existing in root.GetComponentsInChildren<Collider>())
-                stops |= existing.CharacterCollider.Value;
-            collider.CharacterCollider.Value = stops;
+                stops |= existing.CharacterSolid.Value;
+            collider.CharacterSolid.Value = stops;
             if (root.GetComponent<ObjectRoot>() != null)
                 baked.AttachComponent<ObjectRoot>();
         });

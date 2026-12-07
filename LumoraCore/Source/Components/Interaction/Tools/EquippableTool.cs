@@ -142,7 +142,7 @@ public abstract class EquippableTool : ToolItem
             return null;
         foreach (var held in grabbed)
         {
-            if (held is Component component && component.Slot?.GetComponent<ReferenceProxy>()?.Target.Target is T target)
+            if (held is Component component && component.Slot?.GetComponent<ReferenceGrip>()?.Target.Target is T target)
             {
                 card = component.Slot;
                 return target;
@@ -285,8 +285,8 @@ public abstract class EquippableTool : ToolItem
         _visualSlot.LocalScale.Value = float3.One;
 
         var cone = _visualSlot.GetComponent<ConeMesh>() ?? _visualSlot.AttachComponent<ConeMesh>();
-        cone.RadiusBase.Value = 0.012f;
-        cone.RadiusTop.Value = 0.004f;
+        cone.BottomRadius.Value = 0.012f;
+        cone.TopRadius.Value = 0.004f;
         cone.Height.Value = 0.045f;
         cone.Segments.Value = 14;
 
@@ -299,6 +299,7 @@ public abstract class EquippableTool : ToolItem
         renderer.Mesh.Target = cone;
         renderer.Material.Target = _visualMaterial;
         renderer.ShadowCastMode.Value = ShadowCastMode.Off;
+        ToolOutline.Ensure(_visualSlot, renderer);
 
         BuildVisualExtras(_visualSlot);
     }
@@ -310,7 +311,7 @@ public abstract class EquippableTool : ToolItem
     protected void ApplyVisualTint(colorHDR tint)
     {
         if (_visualMaterial != null && !_visualMaterial.IsDestroyed)
-            _visualMaterial.TintColor.Value = tint;
+            _visualMaterial.BaseColor.Value = tint;
     }
 
     // unlit tip bead, tools show state with it (armed, holding a pick, holding a material) without a second material family
@@ -325,7 +326,7 @@ public abstract class EquippableTool : ToolItem
         mesh.Rings.Value = 8;
 
         var material = slot.GetComponent<UnlitMaterial>() ?? slot.AttachComponent<UnlitMaterial>();
-        material.TintColor.Value = tint;
+        material.BaseColor.Value = tint;
         material.UseVertexColor.Value = false;
 
         var renderer = slot.GetComponent<MeshRenderer>() ?? slot.AttachComponent<MeshRenderer>();
@@ -339,6 +340,6 @@ public abstract class EquippableTool : ToolItem
     {
         var material = bead?.GetComponent<UnlitMaterial>();
         if (material != null && !material.IsDestroyed)
-            material.TintColor.Value = tint;
+            material.BaseColor.Value = tint;
     }
 }

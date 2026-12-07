@@ -31,7 +31,7 @@ public abstract class TransformHandle : Component, IGrabbable, ILaserPointerTarg
     public readonly Sync<float3> PickSize;
 
     private Grabber? _grabber;
-    private InteractionLaser? _laser;
+    private InteractionBeam? _laser;
     private SlotTransformUndoBatch? _poseUndo;
     private bool _toolDrag;
     private IGizmoDragHost? _owningGizmo;
@@ -46,6 +46,20 @@ public abstract class TransformHandle : Component, IGrabbable, ILaserPointerTarg
 
     // writes go through UserRoot cos the roots pose travels on a stream
     private UserRoot? _ownRoot;
+    private Slot? _dragParent;
+
+    protected float3 DragPoint(float3 point) => _dragParent?.GlobalPointToLocal(point) ?? point;
+    protected float3 DragCenter => DragPoint(CenterWorld);
+    protected float3 DragAxis => (_dragParent?.GlobalRotation.Inverse * AxisWorld ?? AxisWorld).Normalized;
+    protected floatQ DragRotation(Slot target) => _dragParent?.GlobalRotationToLocal(target.GlobalRotation) ?? target.GlobalRotation;
+
+    protected void ReadDragRay(ref float3 origin, ref float3 direction)
+    {
+        if (_dragParent == null)
+            return;
+        origin = _dragParent.GlobalPointToLocal(origin);
+        direction = _dragParent.GlobalDirectionToLocal(direction).Normalized;
+    }
 
     // what this drag moves and the gizmo riding it, drawn where the frame put them while it lasts, see RenderInPlace
     private readonly System.Collections.Generic.List<Slot> _inPlace = new(2);
@@ -117,15 +131,15 @@ public abstract class TransformHandle : Component, IGrabbable, ILaserPointerTarg
     // IGrabbable but never stolen, never dropped into receivers, never two-hand scaled. a handle is a control not an object
     public bool IsGrabbed => _grabber != null;
     public bool Scalable => false;
-    public bool Receivable => false;
-    public bool AllowOnlyPhysicalGrab => false;
+    public bool Droppable => false;
+    public bool HandGrabOnly => false;
     public int GrabPriority => 10000;
     public Grabber? Grabber => _grabber;
     public bool CanBeStolen => false;
 
     public int InteractionTargetPriority => 10000;
 
-    public InteractionDescription GetInteractionDescription(InteractionLaser laser) => new InteractionDescription
+    public InteractionDescription GetInteractionDescription(InteractionBeam laser) => new InteractionDescription
     {
         Name = Slot?.SlotName.Value,
         Cursor = LaserCursor.Grab,
@@ -135,14 +149,14 @@ public abstract class TransformHandle : Component, IGrabbable, ILaserPointerTarg
     // with a DevTip a handle is reachable through whatever it annotates. it only exists while its gizmo is up and its
     // mode group shows
     // and its whole job is editing the object its buried in so that object must never occlude it -xlinka
-    public bool PreferLaserHit(InteractionLaser laser) => DevToolItem.CanManipulateGizmos(laser) && TargetIsEditable;
+    public bool PreferLaserHit(InteractionBeam laser) => DevToolItem.CanManipulateGizmos(laser) && TargetIsEditable;
 
     protected bool TargetIsEditable
         => TargetSlot.Target is { IsDestroyed: false } target && !GizmoHelper.InAnotherPerson(target);
 
     // runs in the handle slots local space so the transform carries the rigs distance scaling
     // hit point goes back to world space, thats what the laser sorts hits on
-    public virtual bool TryGetLaserPointerHit(InteractionLaser laser, in float3 rayOrigin, in float3 rayDirection,
+    public virtual bool TryGetLaserPointerHit(InteractionBeam laser, in float3 rayOrigin, in float3 rayDirection,
         float maxDistance, out LaserPointerHit hit)
     {
         hit = default;
@@ -175,12 +189,12 @@ public abstract class TransformHandle : Component, IGrabbable, ILaserPointerTarg
     }
 
     // the drag session reads the laser ray itself every frame, no pointer state to route
-    public void UpdateLaserPointer(InteractionLaser laser, int pointerId, in float3 rayOrigin,
+    public void UpdateLaserPointer(InteractionBeam laser, int pointerId, in float3 rayOrigin,
         in float3 rayDirection, bool isPressed)
     {
     }
 
-    public void ClearLaserPointer(InteractionLaser laser, int pointerId)
+    public void ClearLaserPointer(InteractionBeam laser, int pointerId)
     {
     }
 
@@ -262,6 +276,7 @@ public abstract class TransformHandle : Component, IGrabbable, ILaserPointerTarg
         // the whole drag is ONE undo step, grip down -> grip up
         CloseUndo();
         EndDrag();
+        _dragParent = null;
         if (!suppressEvents)
             OnLocalReleased?.Invoke(this);
     }
@@ -269,7 +284,7 @@ public abstract class TransformHandle : Component, IGrabbable, ILaserPointerTarg
     // tool-primary drag, the equipped tools trigger/click drives the handle directly with no grabber
     // same session state and undo as a grip-grab so the two paths can never double-book a handle -xlinka
 
-    public bool BeginToolDrag(InteractionLaser laser)
+    public bool BeginToolDrag(InteractionBeam laser)
     {
         if (IsDragging || !DevToolItem.CanManipulateGizmos(laser) || !TargetIsEditable)
             return false;
@@ -297,6 +312,7 @@ public abstract class TransformHandle : Component, IGrabbable, ILaserPointerTarg
         OwningGizmo?.NotifyHandleDrag(false);
         CloseUndo();
         EndDrag();
+        _dragParent = null;
         OnLocalReleased?.Invoke(this);
     }
 
@@ -306,11 +322,23 @@ public abstract class TransformHandle : Component, IGrabbable, ILaserPointerTarg
     // tool-primary share one pair
     protected virtual void OpenUndo(Slot target)
     {
-        _poseUndo = SlotTransformUndoBatch.Begin(_ownRoot?.Slot ?? target, DragDescription);
+        BeginRect(target);
+        _poseUndo = _rect != null ? null : SlotTransformUndoBatch.Begin(_ownRoot?.Slot ?? target, DragDescription);
     }
 
     protected virtual void CloseUndo()
     {
+        if (_rect is { IsDestroyed: false } rect)
+        {
+            var moved = new RectMoveUndoBatch(rect, _rectMin, _rectMax, DragDescription);
+            _rect = null;
+            _rectCanvas = null;
+            if (moved.Moved)
+                InspectorUndo.Record(this, moved);
+            return;
+        }
+        _rect = null;
+        _rectCanvas = null;
         InspectorUndo.Record(this, _poseUndo?.Commit());
         _poseUndo = null;
     }
@@ -322,7 +350,8 @@ public abstract class TransformHandle : Component, IGrabbable, ILaserPointerTarg
 
         var target = TargetSlot.Target;
         if (target == null || target.IsDestroyed || _laser == null || !DevToolItem.CanManipulateGizmos(_laser)
-            || GizmoHelper.InAnotherPerson(target))
+            || GizmoHelper.InAnotherPerson(target)
+            || (_dragParent != null && (_dragParent.IsDestroyed || !ReferenceEquals(target.Parent, _dragParent))))
         {
             // go through the owning session's release so the undo batch still commits
             if (_grabber != null)
@@ -345,10 +374,13 @@ public abstract class TransformHandle : Component, IGrabbable, ILaserPointerTarg
         Carry(position, rotation, scale, target.GlobalPosition, target.GlobalRotation, UniformScale(target));
     }
 
-    private void BeginCarry(Slot target, InteractionLaser? laser)
+    private void BeginCarry(Slot target, InteractionBeam? laser)
     {
         _ownRoot = target.GetComponent<UserRoot>() is { IsLocalUserRoot: true } root ? root
             : PosesTarget ? WornBy(target) : null;
+        // local drags follow the parent, not the target being edited - xlinka
+        _dragParent = _ownRoot == null && PosesTarget && OwningGizmo is SlotGizmo gizmo && gizmo.IsLocalSpace.Value
+            ? target.Parent : null;
         var moved = _ownRoot?.Slot ?? target;
         _rayRides = laser?.Slot is { } source && source.IsDescendantOf(moved);
         _carryOffset = float3.Zero;
@@ -397,10 +429,45 @@ public abstract class TransformHandle : Component, IGrabbable, ILaserPointerTarg
         return (MathF.Abs(scale.x) + MathF.Abs(scale.y) + MathF.Abs(scale.z)) / 3f;
     }
 
+    // a canvas element moves by its rect, the slot stays where it is so the move is measured from the grab
+    private Helio.UI.RectTransform? _rect;
+    private Helio.UI.Canvas? _rectCanvas;
+    private float3 _rectFrom;
+    private float2 _rectMin, _rectMax;
+
+    private void BeginRect(Slot target)
+    {
+        _rect = null;
+        _rectCanvas = null;
+        if (this is not (TranslateHandle or PlaneTranslateHandle or FreeTranslateHandle) || _ownRoot != null
+            || !RectBounds.IsChild(target, out var rect, out var canvas))
+            return;
+        _rect = rect;
+        _rectCanvas = canvas;
+        _rectFrom = target.GlobalPosition;
+        _rectMin = rect.OffsetMin.Value;
+        _rectMax = rect.OffsetMax.Value;
+    }
+
+    private bool MoveRect(in float3 position)
+    {
+        if (_rect is not { IsDestroyed: false } rect || _rectCanvas is not { IsDestroyed: false } canvas)
+            return false;
+        var global = _dragParent?.LocalPointToGlobal(position) ?? position;
+        var by = RectBounds.ToCanvas(canvas, global - _rectFrom);
+        if (!float.IsFinite(by.x) || !float.IsFinite(by.y))
+            return true;
+        rect.OffsetMin.Value = _rectMin + by;
+        rect.OffsetMax.Value = _rectMax + by;
+        return true;
+    }
+
     protected void MoveTarget(Slot target, in float3 position)
     {
+        if (MoveRect(position))
+            return;
         if (_ownRoot is not { IsDestroyed: false } root)
-            target.GlobalPosition = position;
+            target.GlobalPosition = _dragParent?.LocalPointToGlobal(position) ?? position;
         else if (ReferenceEquals(root.Slot, target))
             root.SetGlobalPosition(UserRoot.UserNode.Root, position);
         else
@@ -412,7 +479,7 @@ public abstract class TransformHandle : Component, IGrabbable, ILaserPointerTarg
     {
         if (_ownRoot is not { IsDestroyed: false } root)
         {
-            target.GlobalRotation = rotation;
+            target.GlobalRotation = _dragParent?.LocalRotationToGlobal(rotation) ?? rotation;
             return;
         }
         if (ReferenceEquals(root.Slot, target))
@@ -442,7 +509,7 @@ public abstract class TransformHandle : Component, IGrabbable, ILaserPointerTarg
 
     // the dragging hands laser. grabber is on/under the hand rig so HandTool is an ancestor or found by matching
     // Grabber across the users hands
-    private static InteractionLaser? ResolveLaser(Grabber grabber)
+    private static InteractionBeam? ResolveLaser(Grabber grabber)
     {
         var hand = grabber.Slot?.GetComponentInParent<HandTool>(includeSelf: true);
         if (hand != null && ReferenceEquals(hand.Grabber, grabber))

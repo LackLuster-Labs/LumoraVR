@@ -35,7 +35,7 @@ public sealed class UserspacePointer : Component
     private static readonly UserspacePointer?[] _bySide = new UserspacePointer?[2];
 
     private Slot? _laserSlot;
-    private InteractionLaser? _laser;
+    private InteractionBeam? _laser;
     private Grabber? _grabber;
     private bool _prevGrabHeld;
     private bool _laserHold;
@@ -95,9 +95,9 @@ public sealed class UserspacePointer : Component
         // child slot not this one, the beam has to leave from the world hands point at the tool holder and this slot
         // is the tracked controller -xlinka
         _laserSlot = Slot.FindChild("Laser", recursive: false) ?? Slot.AddSlot("Laser");
-        _laser = _laserSlot.GetComponent<InteractionLaser>() ?? _laserSlot.AttachComponent<InteractionLaser>();
+        _laser = _laserSlot.GetComponent<InteractionBeam>() ?? _laserSlot.AttachComponent<InteractionBeam>();
         _laser.ControllerSide.Value = Side.Value;
-        _laser.SetRole(InteractionLaser.Role.Userspace);
+        _laser.SetRole(InteractionBeam.Role.Userspace);
         _laser.SetIgnoreRoot(Slot);        // never let the pointer trip over its own rig, held items included
         // VR draws the beam hand to panel off the world beam's tip, desktop is cursor only like the world laser
         _laser.ShowDesktopBeam.Value = false;
@@ -347,12 +347,12 @@ public sealed class UserspacePointer : Component
             var rect = canvas.RootRectTransform ?? canvas.Slot.GetComponent<RectTransform>();
             if (rect == null)
                 continue;
-            var face = rect.LocalComputeRect;
+            var face = rect.ArrangedRect;
             if (face.IsEmpty)
                 continue;
             for (int corner = 0; corner < 4; corner++)
             {
-                var local = new float3((corner & 1) == 0 ? face.xMin : face.xMax, (corner & 2) == 0 ? face.yMin : face.yMax, 0f);
+                var local = new float3((corner & 1) == 0 ? face.xMin : face.xMax, (corner & 2) == 0 ? face.yMin : face.yMax, 0f) * canvas.SlotPerUnit;
                 box.Encapsulate(slot.GlobalPointToLocal(canvas.Slot.LocalPointToGlobal(local)));
             }
         }
@@ -428,7 +428,7 @@ public sealed class UserspacePointer : Component
         if (Engine.Current?.InputInterface?.IsVRActive == true)
             angle += LaserCarry.DeltaAngle(_originalTwist, CurrentTwist(rootUp)) * 0.5f;
         float3 holderPosition = _laser.RayOrigin + _laser.RayDirection * _holdDistance;
-        return LaserCarry.UprightRotation(HandTool.LaserRotationMode.AxisY, rootUp, head, holderPosition, _laser.RayDirection,
+        return LaserCarry.UprightRotation(HandTool.BeamRotationMode.AxisY, rootUp, head, holderPosition, _laser.RayDirection,
             headRotation * float3.Right, headRotation * float3.Backward, angle);
     }
 

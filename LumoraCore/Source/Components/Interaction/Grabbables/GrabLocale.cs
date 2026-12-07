@@ -16,7 +16,7 @@ public static class GrabLocale
     public static readonly LocaleText State = "Inspector.Grab.State".AsLocale("State");
     public static readonly LocaleText Reach = "Inspector.Grab.Reach".AsLocale("Reach");
     public static readonly LocaleText Carrier = "Inspector.Grab.Carrier".AsLocale("Carrier");
-    public static readonly LocaleText WorldRoot = "Inspector.Grab.WorldRoot".AsLocale("world root");
+    public static readonly LocaleText WorldRoot = "Inspector.Grab.WorldRoot".AsLocale("world top level");
 
     public static readonly LocaleText Holder = "Inspector.Grab.Holder".AsLocale("Holder");
     public static readonly LocaleText User = "Inspector.Grab.User".AsLocale("User");

@@ -21,7 +21,7 @@ internal static class DevToolPick
     // a bigger mesh is tested as its box so a press never stalls on a dense import
     private const int MaxTestedTriangles = 250_000;
 
-    public static Slot? Pick(InteractionLaser? laser, bool tipPokes)
+    public static Slot? Pick(InteractionBeam? laser, bool tipPokes)
     {
         var world = laser?.World;
         if (laser == null || laser.IsDestroyed || world?.RootSlot == null || laser.YieldedToOtherSpace)
@@ -104,7 +104,7 @@ internal static class DevToolPick
         return gap <= SheetLift * scale && search.Thickness(normal) <= SheetThickness * scale;
     }
 
-    private static float UserScale(InteractionLaser laser)
+    private static float UserScale(InteractionBeam laser)
     {
         var scale = laser.Slot?.ActiveUserRoot?.Slot?.GlobalScale ?? float3.One;
         float s = (MathF.Abs(scale.x) + MathF.Abs(scale.y) + MathF.Abs(scale.z)) / 3f;
@@ -192,7 +192,7 @@ internal static class DevToolPick
             var components = slot.Components;
             for (int i = 0; i < components.Count; i++)
             {
-                if (components[i] is Grabber or ToolItem or HandTool or InteractionLaser or SlotGizmo or ComponentGizmo)
+                if (components[i] is Grabber or ToolItem or HandTool or InteractionBeam or SlotGizmo or ComponentGizmo)
                     return;
                 // skip whats hidden from the local view, the head especially cos a desktop beam starts inside it -xlinka
                 if (components[i] is Avatar.LocalViewOverride { Enabled.Value: true, HidesFromOwnView: true })

@@ -12,7 +12,7 @@ namespace Lumora.Core.Components.Interaction;
 // magnet socket outranks going home. glide frames use silent setters, only the final pose replicates
 // no destination write up front, a delta carries the value at flush time so the bloody rewind would ship -xlinka
 [ComponentCategory("Interaction/Grabbables")]
-public class GrabTransformReset : GrabEventBehaviour, ICustomInspectorUI
+public class GrabReturnHome : GrabEventBehaviour, ICustomInspectorUI
 {
     // empty leaves the parent alone
     public readonly SyncRef<Slot> OriginParent;
@@ -24,7 +24,7 @@ public class GrabTransformReset : GrabEventBehaviour, ICustomInspectorUI
 
     public readonly Sync<float3> OriginScale;
 
-    // 0 snaps.
+    // 0 snaps
     [Quantity(typeof(TimeKind))]
     public readonly Sync<float> SmoothTime;
 
@@ -44,7 +44,7 @@ public class GrabTransformReset : GrabEventBehaviour, ICustomInspectorUI
     private floatQ _startRotation;
     private float3 _startScale;
 
-    public GrabTransformReset()
+    public GrabReturnHome()
     {
         OriginParent = new SyncRef<Slot>(this);
         OriginPosition = new Sync<float3>(this, float3.Zero);

@@ -14,15 +14,19 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
 {
     public readonly Sync<bool> AllowGrab = new();
     public readonly Sync<bool> Scalable = new();
-    public readonly Sync<bool> Receivable = new();
-    public readonly Sync<bool> AllowOnlyPhysicalGrab = new();
+    [OldName("Receivable")]
+    public readonly Sync<bool> Droppable = new();
+    [OldName("AllowOnlyPhysicalGrab")]
+    public readonly Sync<bool> HandGrabOnly = new();
     public readonly Sync<int> GrabPriority = new();
     public readonly Sync<int> InteractionPriority = new();
 
-    public readonly Sync<bool> AllowSteal = new();
+    [OldName("AllowSteal")]
+    public readonly Sync<bool> AllowSnatch = new();
 
     // disabled while held means let go, dont stay stuck under the hand -xlinka
-    public readonly Sync<bool> DropOnDisable = new();
+    [OldName("DropOnDisable")]
+    public readonly Sync<bool> ReleaseOnDisable = new();
 
     public readonly Sync<bool> BlockWhenWorn = new();
 
@@ -30,13 +34,16 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     public readonly Sync<bool> ReturnToParent = new();
 
     // destroyed on release. the authority does it when the release lands so it works for guests on world content too
-    public readonly Sync<bool> DestroyOnRelease = new();
+    [OldName("DestroyOnRelease")]
+    public readonly Sync<bool> DiscardOnRelease = new();
 
-    public readonly Sync<bool> EditModeOnly = new();
+    [OldName("EditModeOnly")]
+    public readonly Sync<bool> BuildersOnly = new();
 
     public readonly Sync<GrabUserFilter> UserFilter = new();
 
-    public readonly SyncRefList<User> OnlyUsers = new();
+    [OldName("OnlyUsers")]
+    public readonly SyncRefList<User> AllowedUsers = new();
 
     // priority while already held, null keeps GrabPriority
     public readonly Sync<int?> HeldGrabPriority = new();
@@ -140,7 +147,7 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
 
     private static bool Holds(Networking.Sync.SyncElement field) => field.IsDriven && !field.IsHooked;
 
-    bool IPermissionGrabSurface.AllowsSteal => AllowSteal.Value;
+    bool IPermissionGrabSurface.AllowsSteal => AllowSnatch.Value;
 
     IPermissionActor? IPermissionGrabSurface.CurrentHolder => GrabberRef.Target?.OwningUser;
 
@@ -164,17 +171,17 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     bool ISlotGrabSurface.MovesSlotMember(Slot slot, IPermissionTarget member) => ReferenceEquals(slot, Slot);
 
     bool IGrabbable.Scalable => Scalable.Value;
-    bool IGrabbable.Receivable => Receivable.Value;
-    bool IGrabbable.AllowOnlyPhysicalGrab => AllowOnlyPhysicalGrab.Value;
+    bool IGrabbable.Droppable => Droppable.Value;
+    bool IGrabbable.HandGrabOnly => HandGrabOnly.Value;
     int IGrabbable.GrabPriority => IsGrabbed && HeldGrabPriority.Value is int held ? held : GrabPriority.Value;
-    bool IGrabbable.CanBeStolen => AllowSteal.Value;
+    bool IGrabbable.CanBeStolen => AllowSnatch.Value;
 
     public int InteractionTargetPriority => InteractionPriority.Value;
 
-    public InteractionDescription GetInteractionDescription(InteractionLaser laser)
+    public InteractionDescription GetInteractionDescription(InteractionBeam laser)
     {
         // grab cursor only when a grab would work, allowed AND free or stealable. a locked held object reads disabled -xlinka
-        bool grabbable = AllowGrab.Value && (!IsGrabbed || AllowSteal.Value)
+        bool grabbable = AllowGrab.Value && (!IsGrabbed || AllowSnatch.Value)
             && !(BlockWhenWorn.Value && Slot?.ActiveUserRoot != null)
             && PassesUserGates(World?.LocalUser);
         // in the users other hand and resizable, a grip from this beam stretches it
@@ -214,16 +221,16 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         base.OnInit();
         AllowGrab.Value = true;
         Scalable.Value = true;
-        Receivable.Value = true;
-        AllowOnlyPhysicalGrab.Value = false;
+        Droppable.Value = true;
+        HandGrabOnly.Value = false;
         GrabPriority.Value = 0;
         InteractionPriority.Value = 0;
-        AllowSteal.Value = false;
-        DropOnDisable.Value = true;
+        AllowSnatch.Value = false;
+        ReleaseOnDisable.Value = true;
         BlockWhenWorn.Value = false;
         ReturnToParent.Value = true;
-        DestroyOnRelease.Value = false;
-        EditModeOnly.Value = false;
+        DiscardOnRelease.Value = false;
+        BuildersOnly.Value = false;
         UserFilter.Value = GrabUserFilter.Anyone;
         KeepMomentum.Value = true;
         ThrowMultiplier.Value = 1f;
@@ -252,7 +259,7 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         // disabled while held, let go so it goes back to the restore parent not dangling under the holder slot
         // grab the holder first, Release nulls it -xlinka
         var holder = GrabberRef.Target;
-        if (holder != null && DropOnDisable.Value)
+        if (holder != null && ReleaseOnDisable.Value)
         {
             Release(holder);
         }
@@ -289,7 +296,7 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         if (current != null)
         {
             // own is the grabber's user, valid when this machine checks a remote hand - xlinka
-            if (!AllowSteal.Value) return false;
+            if (!AllowSnatch.Value) return false;
             if (ReferenceEquals(current, grabber)) return false;
             var holdingUser = current.OwningUser;
             if (holdingUser != null && ReferenceEquals(holdingUser, grabber.OwningUser ?? World?.LocalUser)) return false;
@@ -427,7 +434,7 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         if (oldHolder != null && newHolder == null)
         {
             RunInUpdates(1, ApplyReleaseMomentum);
-            if (DestroyOnRelease.Value && World?.IsAuthority == true)
+            if (DiscardOnRelease.Value && World?.IsAuthority == true)
                 RunInUpdates(1, DestroyReleased);
         }
 
@@ -448,7 +455,7 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     // so it runs in the authored-content scope which only reaches the worlds own things -xlinka
     private void DestroyReleased()
     {
-        if (IsDestroyed || IsGrabbed || !DestroyOnRelease.Value || Slot is not { IsDestroyed: false } slot || slot.IsProtected)
+        if (IsDestroyed || IsGrabbed || !DiscardOnRelease.Value || Slot is not { IsDestroyed: false } slot || slot.IsProtected)
             return;
         using (World?.DataModelPermissions?.EnterAuthoredContentScope(this))
             slot.Destroy();
@@ -456,16 +463,16 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
 
     private bool PassesUserGates(User? user)
     {
-        if (EditModeOnly.Value && !UserEditMode.IsOn(user))
+        if (BuildersOnly.Value && !BuilderAccess.Allows(user))
             return false;
         if (!UserFilter.Value.Allows(Slot, user))
             return false;
         // the roles Grab switch, picking up what isnt theirs. hinges and sliders are the worlds controls and stay out of it
         if (World?.DataModelPermissions?.AllowsGrabOf(user, Slot) == false)
             return false;
-        if (OnlyUsers.Count == 0)
+        if (AllowedUsers.Count == 0)
             return true;
-        foreach (var listed in OnlyUsers)
+        foreach (var listed in AllowedUsers)
         {
             if (listed != null && ReferenceEquals(listed, user))
                 return true;

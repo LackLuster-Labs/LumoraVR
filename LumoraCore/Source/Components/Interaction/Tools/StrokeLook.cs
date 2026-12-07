@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Material ownership stays with each stroke so later brush edits and standalone saves preserve its appearance.
+// each stroke owns its material so later brush edits and saving the stroke on its own dont change how it looks
 public static class StrokeLook
 {
     public static void Apply(Slot slot, MeshRenderer renderer, BrushTip tip, colorHDR colour)
@@ -17,8 +17,8 @@ public static class StrokeLook
             case BrushTip.Fill:
             {
                 // flat things are seen from both sides, and lit as the side you are looking at
-                var material = slot.AttachComponent<PBS_TwoSided>();
-                material.AlbedoColor.Value = colour;
+                var material = slot.AttachComponent<LitTwoSidedMaterial>();
+                material.BaseColor.Value = colour;
                 material.Smoothness.Value = tip == BrushTip.Fill ? 0.3f : 0.45f;
                 material.Metallic.Value = 0f;
                 renderer.Materials.Add(material);
@@ -27,8 +27,8 @@ public static class StrokeLook
             case BrushTip.Confetti:
             {
                 // chips carry their own vertex colours, albedo stays white so they come through as is
-                var material = slot.AttachComponent<PBS_TwoSided>();
-                material.AlbedoColor.Value = new colorHDR(1f, 1f, 1f, 1f);
+                var material = slot.AttachComponent<LitTwoSidedMaterial>();
+                material.BaseColor.Value = new colorHDR(1f, 1f, 1f, 1f);
                 material.VertexColors.Value = VertexColorTarget.Albedo;
                 material.Smoothness.Value = 0.7f;
                 material.Metallic.Value = 0.25f;
@@ -45,15 +45,15 @@ public static class StrokeLook
                     (colour.r * 0.65f + 0.35f) * 2.4f,
                     (colour.g * 0.65f + 0.35f) * 2.4f,
                     (colour.b * 0.65f + 0.35f) * 2.4f, 1f);
-                core.TintColor.Value = hot;
+                core.BaseColor.Value = hot;
                 core.UseVertexColor.Value = false;
 
-                var glow = slot.AttachComponent<FresnelMaterial>();
-                glow.NearColor.Value = new colorHDR(colour.r * 1.1f, colour.g * 1.1f, colour.b * 1.1f, 1f);
-                glow.FarColor.Value = new colorHDR(0f, 0f, 0f, 0f);
-                glow.Exponent.Value = 1.4f;
+                var glow = slot.AttachComponent<UnlitFresnelMaterial>();
+                glow.FacingColor.Value = new colorHDR(colour.r * 1.1f, colour.g * 1.1f, colour.b * 1.1f, 1f);
+                glow.EdgeColor.Value = new colorHDR(0f, 0f, 0f, 0f);
+                glow.FresnelExponent.Value = 1.4f;
                 glow.BlendMode.Value = BlendMode.Additive;
-                glow.ZWrite.Value = ZWrite.Off;
+                glow.DepthWrite.Value = ZWrite.Off;
                 glow.UseVertexColor.Value = false;
 
                 renderer.Materials.Add(core);
@@ -62,8 +62,8 @@ public static class StrokeLook
             }
             case BrushTip.Spline:
             {
-                var material = slot.AttachComponent<PBS_Metallic>();
-                material.AlbedoColor.Value = colour;
+                var material = slot.AttachComponent<LitMaterial>();
+                material.BaseColor.Value = colour;
                 material.Smoothness.Value = 0.8f;
                 material.Metallic.Value = 0.35f;
                 renderer.Materials.Add(material);
@@ -71,8 +71,8 @@ public static class StrokeLook
             }
             default:
             {
-                var material = slot.AttachComponent<PBS_Metallic>();
-                material.AlbedoColor.Value = colour;
+                var material = slot.AttachComponent<LitMaterial>();
+                material.BaseColor.Value = colour;
                 material.Smoothness.Value = 0.55f;
                 material.Metallic.Value = 0.05f;
                 renderer.Materials.Add(material);

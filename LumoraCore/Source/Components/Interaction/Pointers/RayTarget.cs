@@ -28,7 +28,7 @@ public sealed class RayTarget : Component, IInteractionTarget
 
     public int InteractionTargetPriority => InteractionPriority.Value;
 
-    public InteractionDescription GetInteractionDescription(InteractionLaser laser)
+    public InteractionDescription GetInteractionDescription(InteractionBeam laser)
     {
         return new InteractionDescription
         {

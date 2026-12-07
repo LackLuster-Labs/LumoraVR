@@ -13,7 +13,7 @@ namespace Lumora.Core.Components.Interaction;
 // equip deferred one beat, the grab event fires before the hand records its pickup and equipping there leaves a tool
 // held and docked at once -xlinka
 [ComponentCategory("Interaction/Grabbables")]
-public class ToolSnapper : Component, IGrabbableReceiver, IReparentBlock, ICustomInspectorUI
+public class ToolSnapper : Component, IDropReceiver, IReparentBlock, ICustomInspectorUI
 {
     // empty uses this slot
     public readonly SyncRef<Slot> SnapPoint;

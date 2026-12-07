@@ -8,7 +8,7 @@ namespace Lumora.Core.Components.Interaction;
 
 [ComponentCategory("Interaction/Grabbables")]
 [SingleInstancePerSlot]
-public class UIGrabSpawner : GrabSpawnerBase, IProxySource, ICustomInspectorUI
+public class UIGrabSpawner : GrabSpawnerBase, IGripSource, ICustomInspectorUI
 {
     // copy faces like the panel, not the template
     public readonly Sync<bool> FaceLikePanel;

@@ -23,14 +23,14 @@ public static class DesktopAutoscroll
 
     private static readonly object Owner = new();
 
-    private static InteractionLaser? _offerLaser;
+    private static InteractionBeam? _offerLaser;
     private static ScrollRect? _offerScroll;
     private static Slot? _offerSurface;
     private static float3 _offerPoint;
     private static bool _offerUserspace;
 
     private static bool _active;
-    private static InteractionLaser? _laser;
+    private static InteractionBeam? _laser;
     private static ScrollRect? _scroll;
     private static Slot? _surface;
     private static float3 _anchor;
@@ -47,7 +47,7 @@ public static class DesktopAutoscroll
     // last scroll speed, wheel notches per second
     public static float NotchesPerSecond { get; private set; }
 
-    public static bool IsDrivenBy(InteractionLaser laser) => _active && ReferenceEquals(_laser, laser);
+    public static bool IsDrivenBy(InteractionBeam laser) => _active && ReferenceEquals(_laser, laser);
 
     // notches per second for a cursor this far off the start, zero in the dead zone, slow at first, fast once well away
     public static float SpeedFor(float degrees)
@@ -60,7 +60,7 @@ public static class DesktopAutoscroll
 
     // desktop pointer hover each frame, from the laser's update. only hovers over something scrollable count
     // the dash is in front of the world so it wins over a world panel behind it
-    internal static void Offer(InteractionLaser laser, bool userspace, ILaserPointerTarget? target, int pointerId, in float3 hitPoint)
+    internal static void Offer(InteractionBeam laser, bool userspace, ILaserPointerTarget? target, int pointerId, in float3 hitPoint)
     {
         if (_active || target is not ILaserAxisTarget axis)
             return;
@@ -78,7 +78,7 @@ public static class DesktopAutoscroll
 
     // an idle crosshair beam hovers nothing but still rests on a panel
     // find the list there with a plain hit test so a middle click scrolls and doesn't open the menu
-    internal static void OfferResting(InteractionLaser laser, Canvas canvas, in float3 origin, in float3 direction, in float3 hitPoint)
+    internal static void OfferResting(InteractionBeam laser, Canvas canvas, in float3 origin, in float3 direction, in float3 hitPoint)
     {
         if (_active || _offerLaser != null)
             return;
@@ -153,7 +153,7 @@ public static class DesktopAutoscroll
             End(input);
     }
 
-    private static void Begin(InputInterface input, InteractionLaser laser, ScrollRect scroll, Slot surface, in float3 anchor)
+    private static void Begin(InputInterface input, InteractionBeam laser, ScrollRect scroll, Slot surface, in float3 anchor)
     {
         _active = true;
         _laser = laser;
@@ -197,7 +197,7 @@ public static class DesktopAutoscroll
         _surface = null;
     }
 
-    internal static void Drive(InteractionLaser laser, float delta, in float3 origin, in float3 direction)
+    internal static void Drive(InteractionBeam laser, float delta, in float3 origin, in float3 direction)
     {
         if (!IsDrivenBy(laser))
             return;
@@ -243,7 +243,7 @@ public static class DesktopAutoscroll
         if (length < 1e-6f)
             return;
         float step = speed * delta / length;
-        scroll.ProcessAxis(default, new float2(x * step, y * step));
+        scroll.ProcessAxisUnscaled(new float2(x * step, y * step));
     }
 
     // local, fixed apparent size. room only cos dash panels draw over the mark at any draw band, it only shows
@@ -263,14 +263,14 @@ public static class DesktopAutoscroll
             picture.URL.Value = new Uri(MarkerIcon);
             var quad = marker.AttachComponent<QuadMesh>();
             quad.Size.Value = float2.One;
-            var material = marker.AttachComponent<OverlayUnlitMaterial>();
+            var material = marker.AttachComponent<UnlitOverlayMaterial>();
             material.BlendMode.Value = BlendMode.Alpha;
             material.Culling.Value = Culling.None;
-            material.Texture.Target = picture;
+            material.BaseTexture.Target = picture;
             // same tint front and behind, it's a mark ON the panel
             var ink = new colorHDR(UI.DashTheme.Accent.r, UI.DashTheme.Accent.g, UI.DashTheme.Accent.b, 1f);
-            material.FrontTintColor.Value = ink;
-            material.BehindTintColor.Value = ink;
+            material.BaseColor.Value = ink;
+            material.HiddenColor.Value = ink;
             var renderer = marker.AttachComponent<MeshRenderer>();
             renderer.Mesh.Target = quad;
             renderer.Material.Target = material;

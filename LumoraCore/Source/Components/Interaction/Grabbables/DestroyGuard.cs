@@ -3,16 +3,15 @@
 
 namespace Lumora.Core.Components.Interaction;
 
-// Blocks ordinary held-menu duplication in this subtree, not other edit paths.
 [ComponentCategory("Interaction/Grabbables")]
 [SingleInstancePerSlot]
-public sealed class DuplicateBlock : Component
+public sealed class DestroyGuard : Component
 {
     public static bool Blocks(Slot? slot)
     {
         for (var current = slot; current != null && !current.IsDestroyed; current = current.Parent)
         {
-            if (current.GetComponent<DuplicateBlock>() is { IsDestroyed: false } block && block.Enabled.Value)
+            if (current.GetComponent<DestroyGuard>() is { IsDestroyed: false } block && block.Enabled.Value)
                 return true;
         }
         return false;

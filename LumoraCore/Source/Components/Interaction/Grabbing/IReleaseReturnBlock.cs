@@ -12,7 +12,7 @@ public interface IReleaseReturnBlock
 }
 
 // walk stops at the first block, covering or not, the nearest block decides for its subtree
-// also stops at a SearchBlock (another rig's boundary). runs once per release
+// also stops at a SearchStop (another rig's boundary). runs once per release
 public static class ReleaseReturnGuard
 {
     public static bool Blocks(Slot? parent)
@@ -26,7 +26,7 @@ public static class ReleaseReturnGuard
                 if (components[i] is IReleaseReturnBlock block && !components[i].IsDestroyed)
                     return block.BlocksReturn && depth <= block.ReturnBlockDepth;
             }
-            if (slot.GetComponent<SearchBlock>() is { IsDestroyed: false } search && search.Enabled.Value)
+            if (slot.GetComponent<SearchStop>() is { IsDestroyed: false } search && search.Enabled.Value)
                 return false;
         }
         return false;

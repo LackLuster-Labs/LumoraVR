@@ -82,7 +82,7 @@ public static class LaserCarry
 
     public static float ScaleFactor(float scaleStep) => MathF.Max(0.05f, 1f + scaleStep);
 
-    public static floatQ UprightRotation(HandTool.LaserRotationMode mode, float3 rootUp, float3 headPosition, float3 holderPosition,
+    public static floatQ UprightRotation(HandTool.BeamRotationMode mode, float3 rootUp, float3 headPosition, float3 holderPosition,
         float3 beam, float3 rightAxis, float3 fallbackForward, float angle)
     {
         rootUp = Unit(rootUp, float3.Up);
@@ -96,20 +96,20 @@ public static class LaserCarry
     }
 
     // rotate the facing by angle about the modes axis, side axis, users up or the facing itself
-    public static floatQ TurnedFacing(HandTool.LaserRotationMode mode, float3 forward, float3 rootUp, float3 rightAxis, float angle)
+    public static floatQ TurnedFacing(HandTool.BeamRotationMode mode, float3 forward, float3 rootUp, float3 rightAxis, float angle)
     {
         forward = Unit(forward, float3.Backward);
         rootUp = Unit(rootUp, float3.Up);
         rightAxis = Unit(rightAxis, float3.Right);
         switch (mode)
         {
-            case HandTool.LaserRotationMode.AxisX:
+            case HandTool.BeamRotationMode.AxisX:
                 forward = (floatQ.AxisAngle(rightAxis, angle) * forward).Normalized;
                 break;
-            case HandTool.LaserRotationMode.AxisY:
+            case HandTool.BeamRotationMode.AxisY:
                 forward = (floatQ.AxisAngle(rootUp, angle) * forward).Normalized;
                 break;
-            case HandTool.LaserRotationMode.AxisZ:
+            case HandTool.BeamRotationMode.AxisZ:
                 rootUp = (floatQ.AxisAngle(forward, angle) * rootUp).Normalized;
                 break;
         }

@@ -26,7 +26,7 @@ public sealed class CameraLeaveOutTool : EquippableTool
     private static readonly colorHDR FlashTint = new(0.2f, 0.95f, 1f, 1f);
 
     private Slot? _marks;
-    private OverlayUnlitMaterial? _flashMaterial;
+    private UnlitOverlayMaterial? _flashMaterial;
     private readonly List<(Slot Source, Slot Copy)> _flash = new();
     private double _flashStart;
     private Slot? _noticeSlot;
@@ -161,7 +161,7 @@ public sealed class CameraLeaveOutTool : EquippableTool
             return;
         if (_flashMaterial is not { IsDestroyed: false } material)
         {
-            material = marks.AttachComponent<OverlayUnlitMaterial>();
+            material = marks.AttachComponent<UnlitOverlayMaterial>();
             material.UseVertexColor.Value = false;
             _flashMaterial = material;
         }
@@ -180,7 +180,7 @@ public sealed class CameraLeaveOutTool : EquippableTool
         UpdateFlash(1f);
     }
 
-    private void CopyMeshes(Slot slot, Slot marks, OverlayUnlitMaterial material)
+    private void CopyMeshes(Slot slot, Slot marks, UnlitOverlayMaterial material)
     {
         if (slot.IsDestroyed || !slot.IsActive || _flash.Count >= FlashPartLimit)
             return;
@@ -200,7 +200,7 @@ public sealed class CameraLeaveOutTool : EquippableTool
             CopyMeshes(child, marks, material);
     }
 
-    private static void Draw(Slot slot, Component mesh, int surfaces, OverlayUnlitMaterial material)
+    private static void Draw(Slot slot, Component mesh, int surfaces, UnlitOverlayMaterial material)
     {
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
@@ -213,9 +213,9 @@ public sealed class CameraLeaveOutTool : EquippableTool
     {
         if (_flashMaterial is { IsDestroyed: false } material)
         {
-            material.FrontTintColor.Value = new colorHDR(FlashTint.r * strength, FlashTint.g * strength, FlashTint.b * strength, strength);
+            material.BaseColor.Value = new colorHDR(FlashTint.r * strength, FlashTint.g * strength, FlashTint.b * strength, strength);
             float behind = strength * 0.4f;
-            material.BehindTintColor.Value = new colorHDR(FlashTint.r * behind, FlashTint.g * behind, FlashTint.b * behind, behind);
+            material.HiddenColor.Value = new colorHDR(FlashTint.r * behind, FlashTint.g * behind, FlashTint.b * behind, behind);
         }
         // marks slot sits at the world origin, so a copy's local pose = its source's world pose
         foreach (var (source, copy) in _flash)
@@ -250,7 +250,7 @@ public sealed class CameraLeaveOutTool : EquippableTool
             _noticeSlot = marks.AddLocalSlot("Notice");
             _notice = _noticeSlot.AttachComponent<TextRenderer>();
             var font = _noticeSlot.AttachComponent<FontProvider>();
-            font.URL.Value = ImportDialog.ResolveFontUrl(World) ?? DashTheme.FontRegular;
+            font.URL.Value = ImportPanel.ResolveFontUrl(World) ?? DashTheme.FontRegular;
             _notice.Font.Target = font;
             _notice.Size.Value = 0.018f;
             _notice.Color.Value = DashTheme.Warning;

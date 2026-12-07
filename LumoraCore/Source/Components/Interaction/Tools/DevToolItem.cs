@@ -28,7 +28,7 @@ public sealed class DevToolItem : ToolItem, ILaserHitClassifier
     private TransformHandle? _activeHandle;
     internal bool IsDraggingGizmo => _activeHandle is { IsDestroyed: false, IsDragging: true };
     private Slot? _visualSlot;
-    private OverlayFresnelMaterial? _visualMaterial;
+    private UnlitFresnelOverlayMaterial? _visualMaterial;
 
     public override Slot? HeldVisual => _visualSlot;
 
@@ -82,7 +82,7 @@ public sealed class DevToolItem : ToolItem, ILaserHitClassifier
            && ReferenceEquals(ActiveTool, hand) && ReferenceEquals(hand.ActiveToolItem.Target, this)
            && AllowsEquip(World?.LocalUser);
 
-    internal static bool CanManipulateGizmos(InteractionLaser? laser)
+    internal static bool CanManipulateGizmos(InteractionBeam? laser)
     {
         if (laser == null || laser.IsDestroyed)
             return false;
@@ -93,10 +93,10 @@ public sealed class DevToolItem : ToolItem, ILaserHitClassifier
 
     // only gizmo controls take priority through geometry, the Developer tag also covers tools and panels
     // which must obey occlusion or tools behind an inspector steal its fucking clicks
-    public LaserHitClass ClassifyLaserHit(InteractionLaser laser, Slot hitSlot, IInteractionTarget target)
+    public BeamHitKind ClassifyLaserHit(InteractionBeam laser, Slot hitSlot, IInteractionTarget target)
     {
         if (!CanManipulateGizmos(laser) || hitSlot == null || hitSlot.IsDestroyed)
-            return LaserHitClass.Allow;
+            return BeamHitKind.Allow;
         Slot? annotated;
         if (target is TransformHandle handle)
             annotated = handle.TargetSlot.Target;
@@ -105,9 +105,9 @@ public sealed class DevToolItem : ToolItem, ILaserHitClassifier
         else if (hitSlot.GetComponentInParents<ComponentGizmo>() is { } componentGizmo)
             annotated = componentGizmo.TargetComponent?.Slot;
         else
-            return LaserHitClass.Allow;
+            return BeamHitKind.Allow;
         // a rig on another user is view only, it doesn't reach through what's in front of it
-        return GizmoHelper.InAnotherPerson(annotated) ? LaserHitClass.Allow : LaserHitClass.Prefer;
+        return GizmoHelper.InAnotherPerson(annotated) ? BeamHitKind.Allow : BeamHitKind.Prefer;
     }
 
     public override bool OnPrimaryPress()
@@ -180,6 +180,7 @@ public sealed class DevToolItem : ToolItem, ILaserHitClassifier
 
         var laser = ActiveTool?.Laser;
         var target = ResolveSelectableSlot(DevToolPick.Pick(laser, Engine.Current?.InputInterface?.IsVRActive == true));
+        target = ElementOf(target, laser) ?? target;
         if (target == null)
         {
             return false;
@@ -257,7 +258,7 @@ public sealed class DevToolItem : ToolItem, ILaserHitClassifier
             ClearSelection();
     }
 
-    public override void OnDequipped()
+    public override void OnUnequipped()
     {
         _activeHandle?.EndToolDrag();
         _activeHandle = null;
@@ -304,6 +305,24 @@ public sealed class DevToolItem : ToolItem, ILaserHitClassifier
         // a panel selects whole, dragging its canvas alone slides it off the backing
         target = target?.GetComponentInParents<Lumora.Core.Components.UI.PanelShell>()?.Slot ?? target;
         return target == null || RefusesSelection(target) ? null : target;
+    }
+
+    // a canvas the world built picks the element under the beam so its own rect shows, Select Parent climbs back to
+    // the canvas. panels of ours select whole like before
+    private Slot? ElementOf(Slot? picked, InteractionBeam? laser)
+    {
+        if (picked == null || laser == null || laser.IsDestroyed
+            || picked.GetComponent<Helio.UI.Canvas>() is not { IsDestroyed: false } canvas
+            || picked.GetComponent<Lumora.Core.Components.UI.PanelShell>() != null)
+            return null;
+        var direction = laser.CastDirection;
+        if (direction.LengthSquared < 1e-8f)
+            return null;
+        var element = Gizmos.RectBounds.ElementUnder(canvas, laser.CastOrigin, direction.Normalized);
+        if (element == null || ReferenceEquals(element, picked) || element.IsLocalElement || RefusesSelection(element)
+            || IsInActiveToolHierarchy(element))
+            return null;
+        return element;
     }
 
     private static bool RefusesSelection(Slot target)
@@ -376,18 +395,22 @@ public sealed class DevToolItem : ToolItem, ILaserHitClassifier
         _visualSlot.LocalScale.Value = float3.One;
 
         // overlay fresnel cos a plain unlit alpha cone gets covered by the hand -xlinka
+        // blended not added, an added dark core vanished on a bright sky. the core is a deep red so it shows on a dark
+        // floor too, front faces only so the far side never paints over it - xlinka
         var cone = _visualSlot.GetComponent<ConeMesh>() ?? _visualSlot.AttachComponent<ConeMesh>();
-        cone.RadiusBase.Value = 0.015f;
-        cone.RadiusTop.Value = 0.0025f;
+        cone.BottomRadius.Value = 0.015f;
+        cone.TopRadius.Value = 0.0025f;
         cone.Height.Value = 0.05f;
         cone.Segments.Value = 16;
 
-        _visualMaterial = _visualSlot.GetComponent<OverlayFresnelMaterial>() ?? _visualSlot.AttachComponent<OverlayFresnelMaterial>();
-        _visualMaterial.Exponent.Value = 1f;
-        _visualMaterial.FrontNearColor.Value = new colorHDR(0f, 0f, 0f, 1f);
-        _visualMaterial.FrontFarColor.Value = new colorHDR(1f, 0f, 0f, 1f);
-        _visualMaterial.BehindNearColor.Value = new colorHDR(0f, 0f, 0f, 0.25f);
-        _visualMaterial.BehindFarColor.Value = new colorHDR(0.8f, 0f, 0f, 0.25f);
+        _visualMaterial = _visualSlot.GetComponent<UnlitFresnelOverlayMaterial>() ?? _visualSlot.AttachComponent<UnlitFresnelOverlayMaterial>();
+        _visualMaterial.FresnelExponent.Value = 1f;
+        _visualMaterial.BlendMode.Value = BlendMode.Alpha;
+        _visualMaterial.Culling.Value = Culling.Back;
+        _visualMaterial.FacingColor.Value = new colorHDR(0.2f, 0.01f, 0.01f, 1f);
+        _visualMaterial.EdgeColor.Value = new colorHDR(1f, 0f, 0f, 1f);
+        _visualMaterial.HiddenFacingColor.Value = new colorHDR(0f, 0f, 0f, 0.25f);
+        _visualMaterial.HiddenEdgeColor.Value = new colorHDR(0.8f, 0f, 0f, 0.25f);
 
         var renderer = _visualSlot.GetComponent<MeshRenderer>() ?? _visualSlot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = cone;

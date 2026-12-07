@@ -21,15 +21,17 @@ public class TranslateHandle : TransformHandle
 
     protected override void BeginDrag(Slot target, float3 rayOrigin, float3 rayDirection)
     {
-        _axis = AxisWorld;
-        _lineOrigin = CenterWorld; // frozen at grab so the axis line doesnt chase the object it moves
-        _startPosition = target.GlobalPosition;
+        ReadDragRay(ref rayOrigin, ref rayDirection);
+        _axis = DragAxis;
+        _lineOrigin = DragCenter; // frozen at grab so the axis line doesnt chase the object it moves
+        _startPosition = DragPoint(target.GlobalPosition);
         _startParam = ClosestLineParam(_lineOrigin, _axis, rayOrigin, rayDirection);
         _valid = !float.IsNaN(_startParam);
     }
 
     protected override void UpdateDrag(Slot target, float3 rayOrigin, float3 rayDirection)
     {
+        ReadDragRay(ref rayOrigin, ref rayDirection);
         if (!_valid)
             return;
         float param = ClosestLineParam(_lineOrigin, _axis, rayOrigin, rayDirection);

@@ -20,7 +20,7 @@ public sealed class BeamListener : IInteractionTarget
 
     public int InteractionTargetPriority => 0;
 
-    public InteractionDescription GetInteractionDescription(InteractionLaser laser) => new()
+    public InteractionDescription GetInteractionDescription(InteractionBeam laser) => new()
     {
         Name = Slot.SlotName.Value,
         Cursor = LaserCursor.Default,

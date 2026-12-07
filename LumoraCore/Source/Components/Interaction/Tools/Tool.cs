@@ -19,7 +19,7 @@ public abstract class Tool : Component
 
     public virtual Grabber? Grabber => null;
 
-    public virtual InteractionLaser? Laser => null;
+    public virtual InteractionBeam? Laser => null;
 
     public virtual bool PrimaryHeld => false;
 

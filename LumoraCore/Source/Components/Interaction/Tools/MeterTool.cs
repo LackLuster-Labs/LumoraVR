@@ -36,7 +36,7 @@ public sealed class MeterTool : EquippableTool
     public override void OnInit()
     {
         base.OnInit();
-        EquipName.Value = "Meter Tool";
+        EquipName.Value = "Tape Measure";
     }
 
     protected override void BuildVisualExtras(Slot visual)
@@ -73,9 +73,9 @@ public sealed class MeterTool : EquippableTool
         return true;
     }
 
-    public override void OnDequipped()
+    public override void OnUnequipped()
     {
-        base.OnDequipped();
+        base.OnUnequipped();
         ClearReadout();
     }
 
@@ -121,10 +121,10 @@ public sealed class MeterTool : EquippableTool
         var segment = lineSlot.AttachComponent<SegmentMesh>();
         segment.Radius.Value = LineRadius;
         segment.Sides.Value = 6;
-        segment.PointA.Value = lineSlot.GlobalPointToLocal(a);
-        segment.PointB.Value = lineSlot.GlobalPointToLocal(b);
+        segment.From.Value = lineSlot.GlobalPointToLocal(a);
+        segment.To.Value = lineSlot.GlobalPointToLocal(b);
         var lineMaterial = lineSlot.AttachComponent<UnlitMaterial>();
-        lineMaterial.TintColor.Value = ReadoutTint;
+        lineMaterial.BaseColor.Value = ReadoutTint;
         lineMaterial.UseVertexColor.Value = false;
         var lineRenderer = lineSlot.AttachComponent<MeshRenderer>();
         lineRenderer.Mesh.Target = segment;
@@ -145,7 +145,7 @@ public sealed class MeterTool : EquippableTool
         mesh.Rings.Value = 8;
 
         var material = slot.AttachComponent<UnlitMaterial>();
-        material.TintColor.Value = ReadoutTint;
+        material.BaseColor.Value = ReadoutTint;
         material.UseVertexColor.Value = false;
 
         var renderer = slot.AttachComponent<MeshRenderer>();
@@ -163,7 +163,7 @@ public sealed class MeterTool : EquippableTool
         // Text with no font renders fuck all so the label brings its own provider
         // the dash registers a font URL at startup, anything without it (no dash, a template spawning this) uses the fallback
         var font = slot.AttachComponent<FontProvider>();
-        font.URL.Value = ImportDialog.ResolveFontUrl(World) ?? new Uri(FallbackFontPath);
+        font.URL.Value = ImportPanel.ResolveFontUrl(World) ?? new Uri(FallbackFontPath);
 
         var text = slot.AttachComponent<TextRenderer>();
         text.Text.Value = $"{distance:0.###} m";

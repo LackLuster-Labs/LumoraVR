@@ -8,8 +8,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Candidate selection is external to Grabber.
-// TODO externally-held items -xlinka
+// candidate selection happens outside Grabber
+// TODO - xlinka: no support for items held externally
 [ComponentCategory("Interaction")]
 public class Grabber : Component
 {
@@ -285,19 +285,19 @@ public class Grabber : Component
         return false;
     }
 
-    // first takeable grabbable up from the hit slot. stops at a SearchBlock, another rigs boundary, except on the hit
+    // first takeable grabbable up from the hit slot. stops at a SearchStop, another rigs boundary, except on the hit
     // slot itself
-    // like HandTool.FindBestGrabbable but does NOT exclude AllowOnlyPhysicalGrab, touch is the physical path -xlinka
+    // like HandTool.FindBestGrabbable but does NOT exclude HandGrabOnly, touch is the physical path -xlinka
     private IGrabbable? FindGrabbableInParents(Slot? hitSlot)
     {
         var current = hitSlot;
         while (current != null && !current.IsRemoved && !current.IsRootSlot)
         {
-            if (!ReferenceEquals(current, hitSlot) && current.GetComponent<SearchBlock>() != null)
+            if (!ReferenceEquals(current, hitSlot) && current.GetComponent<SearchStop>() != null)
                 break;
 
             // nothing at or above a grab block is offered from below it
-            if (current.GetComponent<GrabBlock>() is { IsDestroyed: false } block && block.Enabled.Value)
+            if (current.GetComponent<GrabGuard>() is { IsDestroyed: false } block && block.Enabled.Value)
                 return null;
 
             foreach (var g in current.GetComponentsImplementing<IGrabbable>())
@@ -615,7 +615,7 @@ public class Grabber : Component
     // runs on the releasing peer, the receiver's Receive() handles replicated state -xlinka
     private void InformOfReleasedObjects(List<IGrabbable> objects)
     {
-        objects.RemoveAll(g => g == null || !g.Receivable);
+        objects.RemoveAll(g => g == null || !g.Droppable);
         if (objects.Count == 0) return;
 
         var holder = _holderSlot;
@@ -637,7 +637,7 @@ public class Grabber : Component
         // receivers often sit on Trigger colliders, include triggers or the overlap finds nothing -xlinka
         world.Physics.OverlapSphere(point, radius, hits, hitTriggers: true);
 
-        var receivers = new HashSet<IGrabbableReceiver>();
+        var receivers = new HashSet<IDropReceiver>();
         foreach (var slot in hits)
         {
             var recv = FindReceiverInParents(slot);
@@ -648,7 +648,7 @@ public class Grabber : Component
         foreach (var obj in objects)
         {
             float best = float.MaxValue;
-            IGrabbableReceiver? winner = null;
+            IDropReceiver? winner = null;
             foreach (var recv in receivers)
             {
                 var d = recv.GetReceiveDistance(obj, this);
@@ -658,13 +658,13 @@ public class Grabber : Component
         }
     }
 
-    private static IGrabbableReceiver? FindReceiverInParents(Slot? slot)
+    private static IDropReceiver? FindReceiverInParents(Slot? slot)
     {
         while (slot != null && !slot.IsRemoved)
         {
             if (slot.IsActive)
             {
-                foreach (var recv in slot.GetComponentsImplementing<IGrabbableReceiver>())
+                foreach (var recv in slot.GetComponentsImplementing<IDropReceiver>())
                 {
                     if (recv is Component c && c.Enabled.Value && !c.IsDestroyed)
                         return recv;

@@ -17,7 +17,7 @@ namespace Lumora.Core.Components.Interaction;
 
 [ComponentCategory("Users")]
 [DefaultUpdateOrder(-900)]
-public sealed class InteractionLaser : Component
+public sealed class InteractionBeam : Component
 {
     public enum HoldReference { Hand, View, Panel }
 
@@ -81,7 +81,7 @@ public sealed class InteractionLaser : Component
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MaxDistance = new();
 
-    // drawn beam length on a miss, separate from the reach (MaxDistance)
+    // drawn beam length on a miss, separate from the MaxDistance reach
     private const float BeamIdleLength = 8f;
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> BeamRadius = new();
@@ -98,11 +98,14 @@ public sealed class InteractionLaser : Component
     public readonly Sync<float> VisualSmoothing = new();
     public readonly Sync<float> SmoothSpeed = new();
     [Quantity(typeof(AngleKind), "°", Stored = "deg")]
-    public readonly Sync<float> SmoothModulateStartAngle = new();
+    [OldName("SmoothModulateStartAngle")]
+    public readonly Sync<float> SteadyStartAngle = new();
     [Quantity(typeof(AngleKind), "°", Stored = "deg")]
-    public readonly Sync<float> SmoothModulateEndAngle = new();
+    [OldName("SmoothModulateEndAngle")]
+    public readonly Sync<float> SteadyEndAngle = new();
     public readonly Sync<float> SmoothModulateExponent = new();
-    public readonly Sync<float> SmoothModulateMultiplier = new();
+    [OldName("SmoothModulateMultiplier")]
+    public readonly Sync<float> SteadyStrength = new();
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> CursorSize = new();
     public readonly Sync<bool> ShowDesktopBeam = new();
@@ -121,10 +124,10 @@ public sealed class InteractionLaser : Component
     private Slot? _directCursorSlot;
     private Slot? _directLineSlot;
     private CurvedBeamMesh? _beamMesh;
-    private OverlayUnlitMaterial? _beamMaterial;
-    private OverlayUnlitMaterial? _cursorMaterial;
-    private OverlayUnlitMaterial? _directCursorMaterial;
-    private OverlayUnlitMaterial? _directLineMaterial;
+    private UnlitOverlayMaterial? _beamMaterial;
+    private UnlitOverlayMaterial? _cursorMaterial;
+    private UnlitOverlayMaterial? _directCursorMaterial;
+    private UnlitOverlayMaterial? _directLineMaterial;
     private SegmentMesh? _directLineMesh;
     private MeshRenderer? _beamRenderer;
     private MeshRenderer? _cursorRenderer;
@@ -146,6 +149,8 @@ public sealed class InteractionLaser : Component
     private bool _hasSmoothedHitPoint;
     private bool _toolPrimaryPressed;
     private bool _toolBlocksPointerActions;
+    private bool _allowHeldCardScroll;
+    private readonly TouchpadScroll _touchpadScroll = new();
     private float3 _rayOrigin;
     private float3 _rayDirection = float3.Backward;
     private float3 _castOrigin;
@@ -190,7 +195,6 @@ public sealed class InteractionLaser : Component
     private float3 _pressDirectionLocal = float3.Backward;
     private readonly LaserTooltip _tooltip = new();
 
-    // LASER ACTIVITY -xlinka
     private const float LaserTimeoutSeconds = 2f;
     private const float LaserFadeRate = 6f;
     private const float TriggerActivationStrength = 0.1f;
@@ -304,7 +308,7 @@ public sealed class InteractionLaser : Component
             if (target is not Helio.UI.Canvas canvas || !canvas.Enabled.Value || canvas.IsDestroyed)
                 continue;
             var slot = canvas.Slot;
-            if (slot == null || !slot.IsActive || IsSlotOnThisHierarchy(slot) || IsCarriedCard(slot) || ClassifyHit(canvas, slot) == LaserHitClass.Ignore)
+            if (slot == null || !slot.IsActive || IsSlotOnThisHierarchy(slot) || IsCarriedCard(slot) || ClassifyHit(canvas, slot) == BeamHitKind.Ignore)
                 continue;
             if (canvas.TryGetLaserPointerHit(this, _castOrigin, _castDirection, reach, out var hit) && hit.Distance < nearestDistance)
             {
@@ -381,10 +385,10 @@ public sealed class InteractionLaser : Component
         VisualSmoothing.Value = 12f;
         // armed only while a tool carries on this laser. SmoothSpeed = exponential rate in 1/s -xlinka
         SmoothSpeed.Value = 12f;
-        SmoothModulateStartAngle.Value = 2f;
-        SmoothModulateEndAngle.Value = 45f;
+        SteadyStartAngle.Value = 2f;
+        SteadyEndAngle.Value = 45f;
         SmoothModulateExponent.Value = 0.75f;
-        SmoothModulateMultiplier.Value = 8f;
+        SteadyStrength.Value = 8f;
         CursorSize.Value = 0.018f;
         ShowDesktopBeam.Value = false;
         ShowDirectCursor.Value = true;
@@ -393,8 +397,7 @@ public sealed class InteractionLaser : Component
     public override void OnStart()
     {
         base.OnStart();
-        // joining owner cant be confirmed till the User<->UserRoot link lands so wait, dont throw into startup retry
-        // -xlinka
+        // joining owner cant be confirmed till the User<->UserRoot link lands so wait, dont throw into startup retry - xlinka
         try
         {
             BuildBeamVisual();
@@ -403,7 +406,7 @@ public sealed class InteractionLaser : Component
         {
             _awaitingBeam = true;
         }
-        LumoraLogger.Debug($"InteractionLaser: Started on '{Slot.SlotName.Value}' side={ControllerSide.Value}");
+        LumoraLogger.Debug($"InteractionBeam: Started on '{Slot.SlotName.Value}' side={ControllerSide.Value}");
     }
 
     public override void OnUpdate(float delta)
@@ -431,13 +434,16 @@ public sealed class InteractionLaser : Component
         _hitClassifier = classifier;
     }
 
-    public void SetToolState(bool primaryPressed, bool blockPointerActions)
+    public void SetToolState(bool primaryPressed, bool blockPointerActions, bool allowHeldCardScroll = false)
     {
         _toolPrimaryPressed = primaryPressed;
         _toolBlocksPointerActions = blockPointerActions;
+        _allowHeldCardScroll = allowHeldCardScroll;
+        HeldCardScrollActive = false;
     }
 
     public bool ToolPrimaryPressed => _toolPrimaryPressed;
+    internal bool HeldCardScrollActive { get; private set; }
 
     // context menu open freezes the camera, so the mouse deflects the ray off head-forward instead. yaw, pitch in
     // radians. the laser cursor stays the only cursor -xlinka
@@ -464,6 +470,8 @@ public sealed class InteractionLaser : Component
     public void SetDormant(bool dormant)
     {
         _dormant = dormant;
+        if (dormant)
+            _touchpadScroll.Reset();
     }
 
     // desktop userspace pointer with the dash open holds the cursor whether it hits or not
@@ -527,8 +535,7 @@ public sealed class InteractionLaser : Component
 
         if (_externalAim && _hasAimPoint)
         {
-            // re-aim from the hand at the casts point. cursor sizing keeps CAST distance, reticle measures from the
-            // eye -xlinka
+            // re-aim from the hand at the casts point, cursor size keeps CAST distance, reticle measures from the eye - xlinka
             if (_holdDistance is float held)
                 _aimPoint = TryGetViewHoldPoint(held, out var viewPoint) ? viewPoint
                     : _castOrigin + _castDirection * AlongRayAtHandReach(_castOrigin, _castDirection, held);
@@ -619,8 +626,8 @@ public sealed class InteractionLaser : Component
         if (advance)
         {
             float angle = float3.Angle(_smoothedRayDirectionLocal, rawDirection) * (180f / MathF.PI);
-            float start = SmoothModulateStartAngle.Value;
-            float end = SmoothModulateEndAngle.Value;
+            float start = SteadyStartAngle.Value;
+            float end = SteadyEndAngle.Value;
             float x = end > start
                 ? System.Math.Clamp((angle - start) / (end - start), 0f, 1f)
                 : (angle > start ? 1f : 0f);
@@ -630,7 +637,7 @@ public sealed class InteractionLaser : Component
                 x = 0f;
             }
 
-            float multiplier = MathF.Max(SmoothModulateMultiplier.Value, 1f);
+            float multiplier = MathF.Max(SteadyStrength.Value, 1f);
             float speed = baseSpeed * (1f + (multiplier - 1f) * x);
             float t = System.Math.Clamp(1f - MathF.Exp(-speed * MathF.Max(delta, 0f)), 0f, 1f);
 
@@ -672,6 +679,7 @@ public sealed class InteractionLaser : Component
 
         if (IsRemoteUserLaser())
         {
+            _touchpadScroll.Reset();
             HideLocalCursor();
             ApplyRemoteBeamGate();
             return;
@@ -680,8 +688,7 @@ public sealed class InteractionLaser : Component
         CastAndUpdate(delta);
     }
 
-    // beam visibility fields replicate as the owner sees them so gate on a local renderer property, view range
-    // -xlinka
+    // beam visibility fields replicate as the owner sees them so gate on a local renderer property, the view range - xlinka
     private void ApplyRemoteBeamGate()
     {
         if (_beamRenderer == null || _beamRenderer.IsDestroyed)
@@ -778,15 +785,15 @@ public sealed class InteractionLaser : Component
         _beamMesh.Segments.Value = 16;
         _beamMesh.Capped.Value = true;
         _beamMesh.StartPoint.Value = float3.Zero;
-        _beamMesh.DirectTargetPoint.Value = float3.Backward * BeamIdleLength;
-        _beamMesh.ActualTargetPoint.Value = float3.Backward * BeamIdleLength;
-        _beamMesh.StartPointColor.Value = IdleColor.Value.ToLDR();
-        _beamMesh.EndPointColor.Value = IdleColor.Value.ToLDR();
+        _beamMesh.AimPoint.Value = float3.Backward * BeamIdleLength;
+        _beamMesh.EndPoint.Value = float3.Backward * BeamIdleLength;
+        _beamMesh.StartColor.Value = IdleColor.Value.ToLDR();
+        _beamMesh.EndColor.Value = IdleColor.Value.ToLDR();
 
         var matSlot = _beamSlot.AddSlot("InteractionLaserMaterial");
-        _beamMaterial = matSlot.AttachComponent<OverlayUnlitMaterial>();
-        _beamMaterial.FrontTintColor.Value = colorHDR.White;
-        _beamMaterial.BehindTintColor.Value = new colorHDR(0.5f, 0.5f, 0.5f, 0.35f);
+        _beamMaterial = matSlot.AttachComponent<UnlitOverlayMaterial>();
+        _beamMaterial.BaseColor.Value = colorHDR.White;
+        _beamMaterial.HiddenColor.Value = new colorHDR(0.5f, 0.5f, 0.5f, 0.35f);
         _beamMaterial.UseVertexColor.Value = true;
         _beamMaterial.BlendMode.Value = BlendMode.Additive;
         _beamMaterial.Culling.Value = Culling.None;
@@ -812,7 +819,7 @@ public sealed class InteractionLaser : Component
         _beamSlot = existing;
         _beamMesh = existing.GetComponent<CurvedBeamMesh>();
         _beamRenderer = existing.GetComponent<MeshRenderer>();
-        _beamMaterial = existing.FindChild("InteractionLaserMaterial")?.GetComponent<OverlayUnlitMaterial>();
+        _beamMaterial = existing.FindChild("InteractionLaserMaterial")?.GetComponent<UnlitOverlayMaterial>();
         _pointSlot = existing.FindChild("Point");
         return true;
     }
@@ -842,10 +849,10 @@ public sealed class InteractionLaser : Component
         if (_cursorSlot == null)
         {
             _cursorSlot = _pointSlot.AddLocalSlot("Cursor");
-            _cursorMaterial = _cursorSlot.AttachComponent<OverlayUnlitMaterial>();
+            _cursorMaterial = _cursorSlot.AttachComponent<UnlitOverlayMaterial>();
             _cursorMaterial.BlendMode.Value = BlendMode.Additive;
-            _cursorMaterial.FrontTintColor.Value = colorHDR.White;
-            _cursorMaterial.BehindTintColor.Value = new colorHDR(1f, 1f, 1f, 0.35f);
+            _cursorMaterial.BaseColor.Value = colorHDR.White;
+            _cursorMaterial.HiddenColor.Value = new colorHDR(1f, 1f, 1f, 0.35f);
             _cursorMaterial.UseVertexColor.Value = true;
             _cursorMaterial.RenderQueue.Value = CursorRenderQueue;
 
@@ -853,7 +860,7 @@ public sealed class InteractionLaser : Component
             var cursorMesh = _cursorRootSlot.AttachComponent<QuadMesh>();
             _vrCursorMesh = cursorMesh;
             cursorMesh.Size.Value = float2.One * CursorSize.Value;
-            cursorMesh.DualSided.Value = true;
+            cursorMesh.DoubleSided.Value = true;
             cursorMesh.Color = color.White;
 
             _cursorRenderer = _cursorRootSlot.AttachComponent<MeshRenderer>();
@@ -865,7 +872,7 @@ public sealed class InteractionLaser : Component
         }
         else
         {
-            _cursorMaterial = _cursorSlot.GetComponent<OverlayUnlitMaterial>();
+            _cursorMaterial = _cursorSlot.GetComponent<UnlitOverlayMaterial>();
             _cursorRootSlot = _cursorSlot.FindChild("Image");
             _cursorRenderer = _cursorRootSlot?.GetComponent<MeshRenderer>();
             _vrCursorMesh = _cursorRootSlot?.GetComponent<QuadMesh>();
@@ -877,16 +884,16 @@ public sealed class InteractionLaser : Component
         if (_directCursorSlot == null)
         {
             _directCursorSlot = _beamSlot.AddLocalSlot("DirectCursor");
-            _directCursorMaterial = _directCursorSlot.AttachComponent<OverlayUnlitMaterial>();
+            _directCursorMaterial = _directCursorSlot.AttachComponent<UnlitOverlayMaterial>();
             _directCursorMaterial.BlendMode.Value = BlendMode.Additive;
-            _directCursorMaterial.FrontTintColor.Value = new colorHDR(1f, 1f, 1f, 0.25f);
-            _directCursorMaterial.BehindTintColor.Value = new colorHDR(1f, 1f, 1f, 0.15f);
+            _directCursorMaterial.BaseColor.Value = new colorHDR(1f, 1f, 1f, 0.25f);
+            _directCursorMaterial.HiddenColor.Value = new colorHDR(1f, 1f, 1f, 0.15f);
             _directCursorMaterial.UseVertexColor.Value = true;
             _directCursorMaterial.RenderQueue.Value = DirectCursorRenderQueue;
 
             var directCursorMesh = _directCursorSlot.AttachComponent<QuadMesh>();
             directCursorMesh.Size.Value = float2.One * (CursorSize.Value * 0.75f);
-            directCursorMesh.DualSided.Value = true;
+            directCursorMesh.DoubleSided.Value = true;
             directCursorMesh.Color = new color(1f, 1f, 1f, 0.25f);
 
             _directCursorRenderer = _directCursorSlot.AttachComponent<MeshRenderer>();
@@ -897,7 +904,7 @@ public sealed class InteractionLaser : Component
         }
         else
         {
-            _directCursorMaterial = _directCursorSlot.GetComponent<OverlayUnlitMaterial>();
+            _directCursorMaterial = _directCursorSlot.GetComponent<UnlitOverlayMaterial>();
             _directCursorRenderer = _directCursorSlot.GetComponent<MeshRenderer>();
         }
 
@@ -908,15 +915,15 @@ public sealed class InteractionLaser : Component
             _directLineMesh = _directLineSlot.AttachComponent<SegmentMesh>();
             _directLineMesh.Radius.Value = BeamRadius.Value * 0.75f * VisualScale();
             _directLineMesh.Sides.Value = 6;
-            _directLineMesh.PointA.Value = float3.Backward * BeamIdleLength;
-            _directLineMesh.PointB.Value = float3.Backward * BeamIdleLength;
-            _directLineMesh.PointAColor.Value = new color(1f, 1f, 1f, 0.18f);
-            _directLineMesh.PointBColor.Value = new color(1f, 1f, 1f, 0.18f);
+            _directLineMesh.From.Value = float3.Backward * BeamIdleLength;
+            _directLineMesh.To.Value = float3.Backward * BeamIdleLength;
+            _directLineMesh.FromColor.Value = new color(1f, 1f, 1f, 0.18f);
+            _directLineMesh.ToColor.Value = new color(1f, 1f, 1f, 0.18f);
 
-            _directLineMaterial = _directLineSlot.AttachComponent<OverlayUnlitMaterial>();
+            _directLineMaterial = _directLineSlot.AttachComponent<UnlitOverlayMaterial>();
             _directLineMaterial.BlendMode.Value = BlendMode.Additive;
-            _directLineMaterial.FrontTintColor.Value = colorHDR.White;
-            _directLineMaterial.BehindTintColor.Value = new colorHDR(1f, 1f, 1f, 0.35f);
+            _directLineMaterial.BaseColor.Value = colorHDR.White;
+            _directLineMaterial.HiddenColor.Value = new colorHDR(1f, 1f, 1f, 0.35f);
             _directLineMaterial.UseVertexColor.Value = true;
             _directLineMaterial.RenderQueue.Value = 4000;
 
@@ -929,7 +936,7 @@ public sealed class InteractionLaser : Component
         else
         {
             _directLineMesh = _directLineSlot.GetComponent<SegmentMesh>();
-            _directLineMaterial = _directLineSlot.GetComponent<OverlayUnlitMaterial>();
+            _directLineMaterial = _directLineSlot.GetComponent<UnlitOverlayMaterial>();
             _directLineRenderer = _directLineSlot.GetComponent<MeshRenderer>();
         }
 
@@ -979,9 +986,8 @@ public sealed class InteractionLaser : Component
         BuildRayExclude();
         _externalAim = UseExternalCameraAim(Engine.Current?.InputInterface);
         ResolveRayPose(out float3 origin, out float3 direction);
-        // read only, RefreshHeldAim steps it. a second step doubles the rate and damping goes frame-order dependent,
-        // shit
-        // external camera = cast stays crosshair-exact, smoothing moves to the hand ray -xlinka
+        // read only, RefreshHeldAim steps it, a second step doubles the rate and damping goes frame order dependent, shit
+        // external camera = cast stays crosshair exact, smoothing moves to the hand ray - xlinka
         if (!_externalAim)
         {
             ApplyRaySmoothing(ref origin, ref direction, delta, advance: false);
@@ -1014,8 +1020,7 @@ public sealed class InteractionLaser : Component
         }
 
         // THE POINTER RAY
-        // target comes off the raw ray and holds. steadied ray is only tested against that target, not cast again
-        // -xlinka
+        // target comes off the raw ray and holds, the steadied ray is only tested against it and never cast again - xlinka
         bool vrAim = Engine.Current?.InputInterface?.IsVRActive == true && !_externalAim;
         bool carrySmoothed = _raySmoothSpeed != null;
         StepPointerSmoothing(origin, direction, delta,
@@ -1024,9 +1029,8 @@ public sealed class InteractionLaser : Component
 
         bool exclusive = _exclusiveRoot != null && !_exclusiveRoot.IsDestroyed;
 
-        // one cast feeds both the blocking distance and the shape-hit resolve, same ray same args
-        // two casts double physics cost per hand per frame and each can re-issue up to RaycastSkipLimit times on
-        // filtered hits -xlinka
+        // one cast feeds both the blocking distance and the shape hit resolve, same ray same args, two casts double the
+        // physics cost per hand per frame and each can re-issue up to RaycastSkipLimit times on filtered hits - xlinka
         _castHitValid = false;
         float blockingDistance = castDist;
         _colliderHitSlot = null;
@@ -1052,8 +1056,10 @@ public sealed class InteractionLaser : Component
             }
         }
 
-        // direct panel hits beat ordinary hover spheres behind them
-        // preferred editor spheres remain exempt - xlinka
+        if (_role == Role.Userspace)
+            KeepDrawnOnTop();
+
+        // direct panel hits beat ordinary hover spheres behind them, preferred editor spheres stay exempt - xlinka
         float panelDistance = float.PositiveInfinity;
         for (int i = 0; i < _hitBuffer.Count; i++)
         {
@@ -1188,9 +1194,8 @@ public sealed class InteractionLaser : Component
             hoveredPreferred = _currentHitPreferred;
         }
 
-        // HAND OWNERSHIP BETWEEN THE TWO SPACES (VR, per hand)
-        // userspace laser owns the hand while on anything in userspace however near the world hit. it casts first
-        // -xlinka
+        // HAND OWNERSHIP BETWEEN THE TWO SPACES, VR and per hand
+        // the userspace laser casts first and owns the hand while on anything in userspace, however near the world hit - xlinka
         _rawHitFound = hoveredTarget != null || _colliderHitSlot != null || holdingOnBeam;
         bool yield = false;
         float yieldClamp = -1f;
@@ -1336,9 +1341,8 @@ public sealed class InteractionLaser : Component
             AnchorRayAtHand(beamEndPoint, delta, advance: false);
             _currentHitDistance = (beamEndPoint - _rayOrigin).Length;
 
-            // reticle sizing is distance from the EYE and the cast origin sits off the lens by the body skip
-            // measure from the camera or the cursor is undersized by however far the view sits behind the avatar
-            // -xlinka
+            // reticle sizing is distance from the EYE and the cast origin sits off the lens by the body skip, so measure from
+            // the camera or the cursor is undersized by however far the view sits behind the avatar - xlinka
             var aimInput = Engine.Current?.InputInterface;
             if (aimInput != null && aimInput.DesktopCameraPoseValid)
             {
@@ -1346,8 +1350,8 @@ public sealed class InteractionLaser : Component
             }
         }
 
-        // desktop ray starts at the head. beam slot replicates so anchor at the hand or peers see it leave the head
-        // -xlinka
+        // desktop ray starts at the head and the beam slot replicates
+        // anchor it at the hand or peers see it leave the head - xlinka
         float3 visualOrigin = origin;
         var beamInput = Engine.Current?.InputInterface;
         if (beamInput != null && !beamInput.IsVRActive && Slot != null)
@@ -1362,8 +1366,6 @@ public sealed class InteractionLaser : Component
 
         if (_beamMesh != null)
         {
-            // beam + reticle colour from the hovered target's interaction description (grab/scale/receive/disabled),
-            // idle colour when nothing is hovered -xlinka
             color wantedColor;
             string? tipText = null;
             if (hoveredTarget != null)
@@ -1379,8 +1381,7 @@ public sealed class InteractionLaser : Component
                 wantedColor = IdleColor.Value.ToLDR();
             }
             SetIfChanged(_beamMesh.Radius, BeamRadius.Value * VisualScale());
-            // visual distance not cast, on a miss the cast runs to full reach and the cursor fills the bloody screen
-            // -xlinka
+            // visual distance not cast, on a miss the cast runs to full reach and the cursor fills the bloody screen - xlinka
             float visualDistance = cappedMiss
                 ? MathF.Min(_lastCastDistance, BeamIdleLength)
                 : _lastCastDistance;
@@ -1421,7 +1422,6 @@ public sealed class InteractionLaser : Component
         Touch.Haptics.Pulse(Slot?.ActiveUser, ControllerSide.Value, Touch.TouchHaptics.Light);
     }
 
-    // rule is in the LASER ACTIVITY block, this is the evaluation order plus the timeout bookkeeping -xlinka
     private bool ResolveLaserActive(float delta, bool hasTarget, InputInterface? input, bool isVr)
     {
         var side = ControllerSide.Value;
@@ -1439,9 +1439,8 @@ public sealed class InteractionLaser : Component
         bool active;
         if (!isVr)
         {
-            // mouse and arrow are the right hands, the desktop buttons bind there. off hand still casts but doesnt
-            // hover
-            // its hover timeout would clear the right hands highlight on the same button -xlinka
+            // mouse and arrow are the right hands, the desktop buttons bind there, the off hand still casts but doesnt hover
+            // or its hover timeout would clear the right hands highlight on the same button - xlinka
             bool pointerHand = side == Chirality.Right;
             if (pointerHand && input != null && HasDesktopActivity(input, side))
                 _desktopActivity = DesktopActivityWindow;
@@ -1493,8 +1492,7 @@ public sealed class InteractionLaser : Component
     private static float ReadTriggerStrength(InputInterface? input, Chirality side)
         => input?.Actions?.Interaction(side).PressStrength ?? 0f;
 
-    // mouse motion, held button or wheel notch on this hand's actions. no dash check, the laser is parked while it's
-    // open
+    // mouse motion, held button or wheel notch on this hands actions, no dash check, the laser is parked while its open
     private static bool HasDesktopActivity(InputInterface input, Chirality side)
     {
         var mouse = input.Mouse;
@@ -1675,8 +1673,8 @@ public sealed class InteractionLaser : Component
 
         color startColor = color.Lerp(_currentStartColor, color.White, 0.25f) * startVisibility;
         color endColor = color.Lerp(_currentEndColor, color.White, 0.25f) * endVisibility;
-        SetIfChanged(_beamMesh!.StartPointColor, startColor);
-        SetIfChanged(_beamMesh.EndPointColor, endColor);
+        SetIfChanged(_beamMesh!.StartColor, startColor);
+        SetIfChanged(_beamMesh.EndColor, endColor);
 
         // reticle stays bright but keeps the target colour, not washed to white -xlinka
         color cursorColor = color.Lerp(_currentEndColor, color.White, isVr ? 0.55f : 0.15f);
@@ -1684,30 +1682,30 @@ public sealed class InteractionLaser : Component
         if (_cursorMaterial != null)
         {
             var tint = new colorHDR(cursorColor.r, cursorColor.g, cursorColor.b, cursorColor.a);
-            SetIfChanged(_cursorMaterial.FrontTintColor, tint);
-            SetIfChanged(_cursorMaterial.BehindTintColor, new colorHDR(cursorColor.r, cursorColor.g, cursorColor.b, cursorColor.a * 0.5f));
+            SetIfChanged(_cursorMaterial.BaseColor, tint);
+            SetIfChanged(_cursorMaterial.HiddenColor, new colorHDR(cursorColor.r, cursorColor.g, cursorColor.b, cursorColor.a * 0.5f));
         }
 
         if (_directCursorMaterial != null)
         {
             var directTint = new colorHDR(cursorColor.r, cursorColor.g, cursorColor.b, cursorColor.a * 0.25f);
-            SetIfChanged(_directCursorMaterial.FrontTintColor, directTint);
-            SetIfChanged(_directCursorMaterial.BehindTintColor, new colorHDR(cursorColor.r, cursorColor.g, cursorColor.b, cursorColor.a * 0.15f));
+            SetIfChanged(_directCursorMaterial.BaseColor, directTint);
+            SetIfChanged(_directCursorMaterial.HiddenColor, new colorHDR(cursorColor.r, cursorColor.g, cursorColor.b, cursorColor.a * 0.15f));
         }
 
         if (_directLineMaterial != null)
         {
             var lineTint = new colorHDR(cursorColor.r, cursorColor.g, cursorColor.b, cursorColor.a * 0.25f);
-            SetIfChanged(_directLineMaterial.FrontTintColor, lineTint);
-            SetIfChanged(_directLineMaterial.BehindTintColor, new colorHDR(cursorColor.r, cursorColor.g, cursorColor.b, cursorColor.a * 0.15f));
+            SetIfChanged(_directLineMaterial.BaseColor, lineTint);
+            SetIfChanged(_directLineMaterial.HiddenColor, new colorHDR(cursorColor.r, cursorColor.g, cursorColor.b, cursorColor.a * 0.15f));
         }
 
         OrientCursor(pointDistance);
         _laserTextureOffset += new float2(0f, delta * 2f);
         if (_beamMaterial != null)
         {
-            SetIfChanged(_beamMaterial.FrontTextureOffset, _laserTextureOffset);
-            SetIfChanged(_beamMaterial.BehindTextureOffset, _laserTextureOffset);
+            SetIfChanged(_beamMaterial.TilingOffset, _laserTextureOffset);
+            SetIfChanged(_beamMaterial.HiddenTilingOffset, _laserTextureOffset);
         }
     }
 
@@ -1804,7 +1802,6 @@ public sealed class InteractionLaser : Component
         if (_desktopCursorMesh.Shape.Value != EngineSettings.ReticleStyle)
             _desktopCursorMesh.Shape.Value = EngineSettings.ReticleStyle;
         SetIfChanged(_desktopCursorMesh.Radius, EngineSettings.ReticleSize);
-        // ring style gets 1.25x thickness, radius unchanged
         float thickness = EngineSettings.ReticleThickness
             * (EngineSettings.ReticleStyle == EngineSettings.ReticleShape.Ring ? 1.25f : 1f);
         SetIfChanged(_desktopCursorMesh.Thickness, thickness);
@@ -1864,6 +1861,7 @@ public sealed class InteractionLaser : Component
         int pointerId = GetPointerId();
         if (!ReferenceEquals(pointerTarget, _currentPointerTarget))
         {
+            _touchpadScroll.Reset();
             _currentPointerTarget?.ClearLaserPointer(this, pointerId);
             _currentPointerTarget = pointerTarget;
         }
@@ -1877,6 +1875,10 @@ public sealed class InteractionLaser : Component
     private void ProcessPointerActions(float delta)
     {
         int pointerId = GetPointerId();
+        // keep scrolling priority at the edge or the stick starts moving the held card - xlinka
+        HeldCardScrollActive = _toolBlocksPointerActions && _allowHeldCardScroll
+            && _currentPointerTarget is ILaserAxisTarget scrollTarget
+            && scrollTarget.ScrollUnderLaser(this, pointerId) is { CanInteract: true };
 
         // desktop pointer is the right hand, world and dash
         var desktop = Engine.Current?.InputInterface;
@@ -1890,19 +1892,26 @@ public sealed class InteractionLaser : Component
                 DesktopAutoscroll.OfferResting(this, resting, _rayOrigin, _rayDirection, _restingPoint);
         }
 
-        if (!_toolBlocksPointerActions && _currentPointerTarget is ILaserAxisTarget axisTarget)
+        if ((!_toolBlocksPointerActions || HeldCardScrollActive) && _currentPointerTarget is ILaserAxisTarget axisTarget)
         {
             float2 axis = ReadPointerAxis();
             var input = Engine.Current?.InputInterface;
             // the stick scrolls whatever is under the beam and still walks and turns, a panel never takes it or
             // pointing at a list stops you dead -xlinka
             if (input?.IsVRActive == true)
+            {
                 axis = new float2(StickNotches(axis.x, delta), StickNotches(axis.y, delta));
+                axis += ReadTouchpadAxis(input, axisTarget, pointerId);
+            }
+            else
+                _touchpadScroll.Reset();
             if (axis != float2.Zero)
             {
                 axisTarget.ProcessLaserAxis(this, pointerId, in axis);
             }
         }
+        else
+            _touchpadScroll.Reset();
 
         bool secondaryNow = ReadSecondaryPressed();
         if (!_toolBlocksPointerActions && secondaryNow && !_prevSecondaryState &&
@@ -1915,6 +1924,8 @@ public sealed class InteractionLaser : Component
 
     private void ClearPointerTarget()
     {
+        _touchpadScroll.Reset();
+        HeldCardScrollActive = false;
         if (_currentPointerTarget == null) return;
 
         _currentPointerTarget.ClearLaserPointer(this, GetPointerId());
@@ -1934,7 +1945,7 @@ public sealed class InteractionLaser : Component
         Activated?.Invoke(target, point);
     }
 
-    // stops at a SearchBlock on any ancestor past the hit slot -xlinka
+    // stops at a SearchStop on any ancestor past the hit slot -xlinka
     private static IInteractionTarget PromoteToHighestPriority(IInteractionTarget seed, Slot hitSlot)
     {
         // a heard slot keeps its own click, a canvas or grabbable over it would take it and the graph never hears it
@@ -1945,7 +1956,7 @@ public sealed class InteractionLaser : Component
         var current = hitSlot;
         while (current != null)
         {
-            if (!ReferenceEquals(current, hitSlot) && current.GetComponent<SearchBlock>() != null)
+            if (!ReferenceEquals(current, hitSlot) && current.GetComponent<SearchStop>() != null)
             {
                 break;
             }
@@ -1993,9 +2004,9 @@ public sealed class InteractionLaser : Component
         => _toolPrimaryPressed && _pressWasDown && _pressTarget != null
             && ReferenceEquals(_pressTarget, _currentTarget) && CanHoldCurrent(exclusive, pointerTargetsOnly);
 
-    // press target = pointer target under the beam on the press-down frame. lasts till release or the target is lost
-    // (dash takes the hand, beam goes dark)
-    // never re-picked mid-press except by a deep pull which counts as its own press
+    // press target = pointer target under the beam on the press down frame, lasts till release or till the target is
+    // lost when the dash takes the hand or the beam goes dark
+    // never re-picked mid press except by a deep pull which counts as its own press
     private void TrackPressTarget(IInteractionTarget? hovered, bool deepPressed, float3 direction)
     {
         if (_toolPrimaryPressed && !_pressWasDown)
@@ -2045,7 +2056,6 @@ public sealed class InteractionLaser : Component
         return float3.Angle(_pressDirectionLocal, now.Normalized) * (180f / MathF.PI) > PressDragAngle;
     }
 
-    // current target is still nearest on the ray, within the depth hold
     private bool CurrentIsNearest(float nearestDistance)
     {
         int current = IndexOfCurrentTarget();
@@ -2067,9 +2077,9 @@ public sealed class InteractionLaser : Component
         released = primary.DeepReleased;
     }
 
-    // BARE POINTER STEADYING (VR)
+    // BARE POINTER STEADYING, VR
     // EngineSettings.LaserSmoothing is this viewers taste, read at cast time, written nowhere, log scale
-    // direction only in user root space so turning and walking arent aim -xlinka
+    // direction only in user root space so turning and walking arent aim - xlinka
     private const float PointerSmoothFastRate = 40f;
     private const float PointerSmoothSlowRate = 4f;
     private const float PointerSmoothStartAngle = 0.5f;
@@ -2154,12 +2164,12 @@ public sealed class InteractionLaser : Component
         var current = hitSlot;
         while (current != null)
         {
-            if (!ReferenceEquals(current, hitSlot) && current.GetComponent<SearchBlock>() != null)
+            if (!ReferenceEquals(current, hitSlot) && current.GetComponent<SearchStop>() != null)
             {
                 break;
             }
 
-            foreach (var modifier in current.GetComponentsImplementing<ILaserInteractionModifier>())
+            foreach (var modifier in current.GetComponentsImplementing<IBeamModifier>())
             {
                 if (modifier is Component comp && (!comp.Enabled.Value || comp.IsDestroyed)) continue;
                 if (!modifier.IsInteractionHit(filteredPoint, direction)) return false;
@@ -2192,12 +2202,12 @@ public sealed class InteractionLaser : Component
         var current = hitSlot;
         while (current != null)
         {
-            if (!ReferenceEquals(current, hitSlot) && current.GetComponent<SearchBlock>() != null)
+            if (!ReferenceEquals(current, hitSlot) && current.GetComponent<SearchStop>() != null)
             {
                 break;
             }
 
-            foreach (var modifier in current.GetComponentsImplementing<ILaserInteractionModifier>())
+            foreach (var modifier in current.GetComponentsImplementing<IBeamModifier>())
             {
                 if (modifier is Component comp && (!comp.Enabled.Value || comp.IsDestroyed)) continue;
                 float? speed = modifier.GetSmoothSpeed(this, newPoint, _smoothedHitPoint);
@@ -2247,8 +2257,8 @@ public sealed class InteractionLaser : Component
                 if (!pointerTarget.TryGetLaserPointerHit(this, origin, direction, maxDist, out var pointerHit)) continue;
                 if (IsSlotOnThisHierarchy(slot) || IsCarriedCard(slot)) continue;
                 var pointerClass = ClassifyHit(target, slot);
-                if (pointerClass == LaserHitClass.Ignore) continue;
-                bool pointerPreferred = pointerClass == LaserHitClass.Prefer;
+                if (pointerClass == BeamHitKind.Ignore) continue;
+                bool pointerPreferred = pointerClass == BeamHitKind.Prefer;
                 if (!pointerPreferred && pointerHit.Distance > blockingDistance) continue;
 
                 _hitBuffer.Add(new TargetHit(target, slot, pointerHit.Distance, pointerHit.Point, pointerPreferred));
@@ -2260,10 +2270,9 @@ public sealed class InteractionLaser : Component
 
             float radius = target is RayTarget rayTarget ? MathF.Max(rayTarget.HoverRadius.Value, 0f) : defaultRadius;
             if (radius <= 0f) continue;
-            // skip targets that can never take a hover sphere before reading position
-            // a crowd brings hundreds of fucking dynamic bone chains, all hand-only grabs on bones moving every frame
-            // -xlinka
-            if (target is IGrabbable { AllowOnlyPhysicalGrab: true } || target is Grabbable { AllowGrab.Value: false }) continue;
+            // skip targets that can never take a hover sphere before reading position, a crowd brings hundreds of fucking
+            // spring chains, all hand only grabs on bones moving every frame - xlinka
+            if (target is IGrabbable { HandGrabOnly: true } || target is Grabbable { AllowGrab.Value: false }) continue;
 
             float3 center = slot.GlobalPosition;
             if (!RaySphereIntersect(origin, direction, center, radius, out float distance)) continue;
@@ -2271,8 +2280,8 @@ public sealed class InteractionLaser : Component
             if (IsSlotOnThisHierarchy(slot) || IsCarriedCard(slot)) continue;
             if (!HoverSphereApplies(target, slot, origin, center, radius)) continue;
             var sphereClass = ClassifyHit(target, slot);
-            if (sphereClass == LaserHitClass.Ignore) continue;
-            bool spherePreferred = sphereClass == LaserHitClass.Prefer;
+            if (sphereClass == BeamHitKind.Ignore) continue;
+            bool spherePreferred = sphereClass == BeamHitKind.Prefer;
             if (!spherePreferred && distance > blockingDistance) continue;
 
             var hitPoint = new float3(
@@ -2298,20 +2307,50 @@ public sealed class InteractionLaser : Component
                 // behind a wall
                 // to hit through a wall hit-test the beam directly like the gizmo handles do -xlinka
                 var shapeClass = ClassifyHit(ctarget, shapeHit.Slot);
-                if (shapeClass != LaserHitClass.Ignore)
+                if (shapeClass != BeamHitKind.Ignore)
                 {
                     _hitBuffer.Add(new TargetHit(ctarget, shapeHit.Slot, shapeHit.Distance, shapeHit.Point,
-                        shapeClass == LaserHitClass.Prefer));
+                        shapeClass == BeamHitKind.Prefer));
                 }
             }
         }
     }
 
-    private LaserHitClass ClassifyHit(IInteractionTarget target, Slot slot)
+    // the dash and userspace panels skip the depth test so the draw order says whats on top, not the distance
+    // the dash drawn flat over the window covers every panel, otherwise a camera panel nearer than its pointer plane
+    // takes the clicks through it
+    // drawn in the view the dash sorts under the panels, so a panel there takes the beam even from behind it - xlinka
+    private void KeepDrawnOnTop()
+    {
+        int dash = -1;
+        bool panel = false;
+        for (int i = 0; i < _hitBuffer.Count; i++)
+        {
+            var target = _hitBuffer[i].Target;
+            if (target is DashSurfacePortal)
+                dash = i;
+            else if (target is PanelSurfacePortal)
+                panel = true;
+        }
+        if (dash < 0)
+            return;
+        var top = _hitBuffer[dash];
+        if (top.Target is DashSurfacePortal { DrawnOverView: true })
+        {
+            _hitBuffer.Clear();
+            _hitBuffer.Add(top);
+        }
+        else if (panel)
+        {
+            _hitBuffer.RemoveAt(dash);
+        }
+    }
+
+    private BeamHitKind ClassifyHit(IInteractionTarget target, Slot slot)
     {
         var result = target is ILaserPreferredTarget preferred && preferred.PreferLaserHit(this)
-            ? LaserHitClass.Prefer
-            : LaserHitClass.Allow;
+            ? BeamHitKind.Prefer
+            : BeamHitKind.Allow;
 
         var classifier = _hitClassifier;
         if (classifier == null)
@@ -2320,25 +2359,25 @@ public sealed class InteractionLaser : Component
             return result;
 
         var toolClass = classifier.ClassifyLaserHit(this, slot, target);
-        if (toolClass == LaserHitClass.Ignore)
-            return LaserHitClass.Ignore;
-        return toolClass == LaserHitClass.Prefer ? LaserHitClass.Prefer : result;
+        if (toolClass == BeamHitKind.Ignore)
+            return BeamHitKind.Ignore;
+        return toolClass == BeamHitKind.Prefer ? BeamHitKind.Prefer : result;
     }
 
-    // stops at a SearchBlock so a contained sub-object doesn't resolve past its boundary -xlinka
+    // stops at a SearchStop so a contained sub-object doesn't resolve past its boundary -xlinka
     private static IInteractionTarget? FindInteractionTargetInParents(Slot? slot)
     {
         var current = slot;
         while (current != null)
         {
-            // indexed, LINQ made an iterator per slot per hit per frame
+            // indexed loop, LINQ would make an iterator per slot per hit per frame
             var components = current.Components;
             for (int i = 0; i < components.Count; i++)
             {
                 if (components[i] is IInteractionTarget t)
                     return t;
             }
-            if (current.GetComponent<SearchBlock>() != null)
+            if (current.GetComponent<SearchStop>() != null)
                 break;
             current = current.Parent;
         }
@@ -2366,7 +2405,7 @@ public sealed class InteractionLaser : Component
             }
             if (heard.TryGetValue(current, out var listener))
                 return listener;
-            if (current.GetComponent<SearchBlock>() != null)
+            if (current.GetComponent<SearchStop>() != null)
                 break;
             current = current.Parent;
         }
@@ -2384,7 +2423,7 @@ public sealed class InteractionLaser : Component
     {
         if (float3.DistanceSquared(origin, center) <= radius * radius)
             return false;
-        if (target is IGrabbable { AllowOnlyPhysicalGrab: true })
+        if (target is IGrabbable { HandGrabOnly: true })
             return false;
         // ungrabbable targets don't block
         if (target is Grabbable { AllowGrab.Value: false })
@@ -2430,8 +2469,8 @@ public sealed class InteractionLaser : Component
         {
             if (!collider.Enabled.Value)
                 continue;
-            if (collider.IgnoreRaycasts.Value
-                || collider.Type.Value != ColliderType.CharacterController)
+            if (collider.SkipRaycasts.Value
+                || collider.Type.Value != ColliderType.CharacterOnly)
                 return true;
         }
         return false;
@@ -2517,9 +2556,8 @@ public sealed class InteractionLaser : Component
                 return;
             }
 
-            // third person or free cam, head-forward isnt the view. aim through screen centre, cast starts past the
-            // body
-            // userspace rigs head only tracks the HMD, no desktop mouse look, so detached panels use the actual view
+            // third person or free cam, head forward isnt the view, aim through screen centre and start the cast past the body
+            // the userspace rigs head only tracks the HMD with no desktop mouse look, so detached panels use the actual view
             if ((_role == Role.Userspace || UseExternalCameraAim(input)) &&
                 input.TryGetDesktopViewRay(float2.Zero, out float3 viewOrigin, out float3 viewDirection))
             {
@@ -2643,8 +2681,8 @@ public sealed class InteractionLaser : Component
         return _castHitFound;
     }
 
-    // platform doesnt filter IgnoreRaycasts or own-hierarchy slots ffs, nudge past a filtered hit and re-cast,
-    // bounded -xlinka
+    // the platform doesnt filter SkipRaycasts or own hierarchy slots ffs
+    // nudge past a filtered hit and re-cast, bounded - xlinka
     private const int RaycastSkipLimit = 8;
 
     private bool TryPhysicsRaycast(float3 origin, float3 direction, float maxDistance, out PhysicsRaycastHit hit)
@@ -2738,10 +2776,9 @@ public sealed class InteractionLaser : Component
         return hands;
     }
 
-    // filters the platform raycast doesnt bother with, raycast opt-out colliders, this lasers own hierarchy (backs up
-    // the exclude list), the users own body
-    // NoCollision colliders still count as surfaces to the beam, nothing bumps them but they can be pointed at
-    // -xlinka
+    // filters the platform raycast doesnt bother with, raycast opt out colliders, this lasers own hierarchy backing
+    // up the exclude list, and the users own body
+    // Passthrough colliders still count as surfaces to the beam, nothing bumps them but they can be pointed at - xlinka
     private bool IsPhysicsHitFiltered(Slot slot)
     {
         if (IsSlotOnThisHierarchy(slot))
@@ -2749,7 +2786,7 @@ public sealed class InteractionLaser : Component
         if (IsOwnBody(slot) || IsCarriedCard(slot))
             return true;
         var collider = slot.GetComponent<Collider>();
-        if (collider != null && collider.IgnoreRaycasts.Value)
+        if (collider != null && collider.SkipRaycasts.Value)
             return true;
         // old particle recipes carry an invisible grab sphere, its an editing handle not a surface and stopping on it
         // jumps the beam onto the emitter mid-air
@@ -2788,8 +2825,7 @@ public sealed class InteractionLaser : Component
         return BeamListener.In(slot.World) is not { } heard || BeamListener.ForTrigger(heard, slot) == null;
     }
 
-    // under this laser's user root and not in that user's hands. held objects are cargo, the beam can land on them
-    // -xlinka
+    // under this lasers user root and not in that users hands, held objects are cargo the beam can land on - xlinka
     private bool IsOwnBody(Slot slot)
     {
         var ownRoot = Slot?.ActiveUserRoot?.Slot;
@@ -2862,8 +2898,8 @@ public sealed class InteractionLaser : Component
 
         _lastDirectHitDistance = length;
         SetIfChanged(_beamMesh.StartPoint, float3.Zero);
-        SetIfChanged(_beamMesh.DirectTargetPoint, localDirect);
-        SetIfChanged(_beamMesh.ActualTargetPoint, _visualActualPoint);
+        SetIfChanged(_beamMesh.AimPoint, localDirect);
+        SetIfChanged(_beamMesh.EndPoint, _visualActualPoint);
 
         if (_pointSlot != null)
         {
@@ -2878,8 +2914,8 @@ public sealed class InteractionLaser : Component
         if (_directLineMesh != null)
         {
             SetIfChanged(_directLineMesh.Radius, BeamRadius.Value * 0.75f * VisualScale());
-            SetIfChanged(_directLineMesh.PointA, localDirect);
-            SetIfChanged(_directLineMesh.PointB, _visualActualPoint);
+            SetIfChanged(_directLineMesh.From, localDirect);
+            SetIfChanged(_directLineMesh.To, _visualActualPoint);
         }
     }
 
@@ -2912,7 +2948,7 @@ public sealed class InteractionLaser : Component
         current = Slot!.Parent;
         while (current != null)
         {
-            if (current.Name.Value == "Body Nodes")
+            if (current.Name.Value == "Tracking Space")
             {
                 foreach (var child in current.Children)
                 {
@@ -2929,6 +2965,36 @@ public sealed class InteractionLaser : Component
     {
         return Engine.Current?.InputInterface?.Actions?.Interaction(ControllerSide.Value).Pointer.Value
             ?? float2.Zero;
+    }
+
+    private float2 ReadTouchpadAxis(InputInterface input, ILaserAxisTarget target, int pointerId)
+    {
+        var side = ControllerSide.Value;
+        var hand = input.Actions?.Interaction(side);
+        var controller = side == Chirality.Left ? input.LeftController : input.RightController;
+        if (hand?.TouchScroll.Held != true || controller is not { IsDeviceActive: true, IsTracked: true })
+        {
+            _touchpadScroll.Reset();
+            return float2.Zero;
+        }
+
+        // an explicit pad axis binding already scrolls by position, dont also apply its movement - xlinka
+        foreach (var binding in hand.Pointer.Bindings)
+        {
+            if (binding.Control.Device == InputDeviceKind.VRController && binding.Control.Side == side
+                && binding.Control.Control == InputControlCatalog.VRPad)
+            {
+                _touchpadScroll.Reset();
+                return float2.Zero;
+            }
+        }
+
+        var scroll = target.ScrollUnderLaser(this, pointerId);
+        var driver = input.ActiveVRDriver;
+        var profile = side == Chirality.Left ? driver?.LeftInteractionProfile : driver?.RightInteractionProfile;
+        var position = controller.TouchpadPosition;
+        return _touchpadScroll.Read(controller, scroll is { IsDestroyed: false, CanInteract: true } ? scroll : null,
+            profile, controller.TouchpadTouched, new float2(position.X, position.Y));
     }
 
     private static float StickNotches(float value, float delta)
@@ -2972,7 +3038,7 @@ public sealed class InteractionLaser : Component
     // carried card is headed for a field so no laser hits it, not the holding hand, not the other hand, not other
     // users -xlinka
     private static bool IsCarriedCard(Slot slot)
-        => slot.GetComponent<ReferenceProxy>() is { IsCarried: true } || slot.GetComponent<ValueProxy>() is { IsCarried: true };
+        => slot.GetComponent<ReferenceGrip>() is { IsCarried: true } || slot.GetComponent<ValueGrip>() is { IsCarried: true };
 
     private bool IsSlotOnThisHierarchy(Slot candidate)
     {

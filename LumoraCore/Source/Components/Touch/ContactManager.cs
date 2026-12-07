@@ -23,6 +23,7 @@ public sealed class ContactManager
     private readonly List<ContactSender> _senders = new();
     private readonly List<ContactReceiver> _receivers = new();
     private readonly List<UserContactSenders> _bodies = new();
+    private readonly List<IContactShapeSource> _sources = new();
 
     private ContactShape[] _shapes = new ContactShape[64];
     private int _shapeCount;
@@ -79,6 +80,14 @@ public sealed class ContactManager
     }
 
     internal void Unregister(UserContactSenders body) => _bodies.Remove(body);
+
+    internal void Register(IContactShapeSource source)
+    {
+        if (source != null && !_sources.Contains(source))
+            _sources.Add(source);
+    }
+
+    internal void Unregister(IContactShapeSource source) => _sources.Remove(source);
 
     internal void AddShape(in ContactShape shape)
     {
@@ -137,6 +146,16 @@ public sealed class ContactManager
                 continue;
             }
             body.Contribute(this, frame, delta);
+        }
+        for (int i = _sources.Count - 1; i >= 0; i--)
+        {
+            var source = _sources[i];
+            if (source == null || source.IsDestroyed)
+            {
+                _sources.RemoveAt(i);
+                continue;
+            }
+            source.Contribute(this, frame, delta);
         }
         LastShapes = _shapeCount;
         BuildGrid();

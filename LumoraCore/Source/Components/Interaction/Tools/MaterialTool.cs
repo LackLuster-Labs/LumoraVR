@@ -58,7 +58,7 @@ public sealed class MaterialTool : EquippableTool
     public override void OnInit()
     {
         base.OnInit();
-        EquipName.Value = "Material Tool";
+        EquipName.Value = "Material Brush";
         AreaRadius.Value = DefaultAreaRadius;
     }
 
@@ -93,17 +93,18 @@ public sealed class MaterialTool : EquippableTool
         cone.GetComponent<UnlitMaterial>()?.Destroy();
 
         var coneMesh = cone.GetComponent<ConeMesh>() ?? cone.AttachComponent<ConeMesh>();
-        coneMesh.RadiusBase.Value = 0.03f;
-        coneMesh.RadiusTop.Value = 0.005f;
+        coneMesh.BottomRadius.Value = 0.03f;
+        coneMesh.TopRadius.Value = 0.005f;
         coneMesh.Height.Value = 0.05f;
         coneMesh.Segments.Value = 24;
-        var coneMaterial = cone.GetComponent<PBS_Metallic>() ?? cone.AttachComponent<PBS_Metallic>();
-        coneMaterial.AlbedoColor.Value = new colorHDR(1f, 1f, 1f, 1f);
+        var coneMaterial = cone.GetComponent<LitMaterial>() ?? cone.AttachComponent<LitMaterial>();
+        coneMaterial.BaseColor.Value = new colorHDR(1f, 1f, 1f, 1f);
         coneMaterial.Metallic.Value = 0.05f;
         coneMaterial.Smoothness.Value = 0.05f;
         var coneRenderer = cone.GetComponent<MeshRenderer>() ?? cone.AttachComponent<MeshRenderer>();
         coneRenderer.Mesh.Target = coneMesh;
         SetFirstMaterial(coneRenderer, coneMaterial);
+        ToolOutline.Ensure(cone, coneRenderer);
 
         var socketSlot = Slot.FindChild("OrbSlot", recursive: false) ?? Slot.AddSlot("OrbSlot");
         socketSlot.LocalPosition.Value = float3.Backward * SocketDistance;
@@ -118,9 +119,9 @@ public sealed class MaterialTool : EquippableTool
         if (!tagged)
             socket.TagWhitelist.Add(MaterialOrb.MagnetTag);
 
-        var glass = socketSlot.GetComponent<FresnelMaterial>() ?? socketSlot.AttachComponent<FresnelMaterial>();
-        glass.FarColor.Value = new colorHDR(1f, 1f, 1f, 1f);
-        glass.NearColor.Value = new colorHDR(1f, 1f, 1f, 0f);
+        var glass = socketSlot.GetComponent<UnlitFresnelMaterial>() ?? socketSlot.AttachComponent<UnlitFresnelMaterial>();
+        glass.EdgeColor.Value = new colorHDR(1f, 1f, 1f, 1f);
+        glass.FacingColor.Value = new colorHDR(1f, 1f, 1f, 0f);
         glass.BlendMode.Value = BlendMode.Alpha;
         var bubble = socketSlot.GetComponent<SphereMesh>() ?? socketSlot.AttachComponent<SphereMesh>();
         bubble.Radius.Value = SocketRadius;
@@ -152,9 +153,9 @@ public sealed class MaterialTool : EquippableTool
             slot = Slot.FindChild("AreaIndicator", recursive: false) ?? Slot.AddSlot("AreaIndicator");
             var mesh = slot.GetComponent<SphereMesh>() ?? slot.AttachComponent<SphereMesh>();
             mesh.Radius.Value = 1f;
-            var glass = slot.GetComponent<FresnelMaterial>() ?? slot.AttachComponent<FresnelMaterial>();
-            glass.FarColor.Value = new colorHDR(0.3f, 0.6f, 1f, 0.9f);
-            glass.NearColor.Value = new colorHDR(0.3f, 0.6f, 1f, 0f);
+            var glass = slot.GetComponent<UnlitFresnelMaterial>() ?? slot.AttachComponent<UnlitFresnelMaterial>();
+            glass.EdgeColor.Value = new colorHDR(0.3f, 0.6f, 1f, 0.9f);
+            glass.FacingColor.Value = new colorHDR(0.3f, 0.6f, 1f, 0f);
             glass.BlendMode.Value = BlendMode.Alpha;
             var renderer = slot.GetComponent<MeshRenderer>() ?? slot.AttachComponent<MeshRenderer>();
             renderer.Mesh.Target = mesh;
@@ -222,9 +223,9 @@ public sealed class MaterialTool : EquippableTool
         return true;
     }
 
-    public override void OnDequipped()
+    public override void OnUnequipped()
     {
-        base.OnDequipped();
+        base.OnUnequipped();
         EndStroke();
     }
 
@@ -295,7 +296,7 @@ public sealed class MaterialTool : EquippableTool
         }
     }
 
-    private bool PaintRelay(MeshRendererMaterialRelay relay, Slot hitSlot, IAssetProvider<MaterialAsset> material)
+    private bool PaintRelay(RendererMaterialLink relay, Slot hitSlot, IAssetProvider<MaterialAsset> material)
     {
         if (Mode.Value is MaterialToolMode.Object or MaterialToolMode.Scene)
         {
@@ -308,7 +309,7 @@ public sealed class MaterialTool : EquippableTool
         return MaterialPaintPolicy.Allows(relay.Slot) && ApplyRelay(relay, material) > 0;
     }
 
-    private int ApplyRelay(MeshRendererMaterialRelay relay, IAssetProvider<MaterialAsset> material)
+    private int ApplyRelay(RendererMaterialLink relay, IAssetProvider<MaterialAsset> material)
     {
         int recorded = 0;
         Guarded(() =>
@@ -497,7 +498,7 @@ public sealed class MaterialTool : EquippableTool
                 continue;
             return Load("Gradient Sky", slot =>
             {
-                var copy = slot.AttachComponent<GradientSkyMaterial>();
+                var copy = slot.AttachComponent<SkyGradientMaterial>();
                 copy.CopyFrom(gradient);
                 return copy;
             }) != null;
@@ -725,14 +726,14 @@ public sealed class MaterialTool : EquippableTool
     // TARGETS
 
     // relay at or above the hit goes first, a collider tree beside a mesh has no renderer above it
-    private MeshRendererMaterialRelay? FindRelay(Slot? hitSlot)
+    private RendererMaterialLink? FindRelay(Slot? hitSlot)
     {
         var current = hitSlot;
         for (int depth = 0; current != null && depth < MaxParentWalk; depth++, current = current.Parent)
         {
             if (current.IsDestroyed || !Paintable(current))
                 return null;
-            var relay = current.GetComponent<MeshRendererMaterialRelay>();
+            var relay = current.GetComponent<RendererMaterialLink>();
             if (relay != null && !relay.IsDestroyed && relay.Enabled.Value && relay.StandsForAnything)
                 return relay;
         }

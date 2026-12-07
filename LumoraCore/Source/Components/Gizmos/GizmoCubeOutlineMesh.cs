@@ -25,7 +25,7 @@ public sealed class GizmoCubeOutlineMesh : ProceduralMesh
             Edge(new float3(a, 0, b), new float3(width, 1, width));
             Edge(new float3(a, b, 0), new float3(width, width, 1));
         }
-        uploadHint[MeshUploadHint.Flag.Geometry] = true;
+        meshChanges[MeshChanges.Part.Geometry] = true;
 
         void Edge(float3 position, float3 size)
             => new PhosBox(submesh) { Position = position, Size = size }.Update();

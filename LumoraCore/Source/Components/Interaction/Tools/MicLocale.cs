@@ -18,7 +18,7 @@ public static class MicLocale
     public static readonly LocaleText LimitTitle = LocaleText.Keyed("Tools.Mic.Limit.Title", "Recording stopped");
     public static LocaleText LimitText(int minutes) => LocaleText.Keyed("Tools.Mic.Limit.Text", "A recording runs {0} minutes at most. It's in front of you.", minutes);
 
-    public static LocaleText RecordingName(string who, string when) => LocaleText.Keyed("Tools.Mic.RecordingName", "Recording by {0}, {1}", who, when);
+    public static LocaleText RecordingName(string who, string when) => LocaleText.Keyed("Tools.Mic.RecordingName", "{0}'s recording, {1}", who, when);
 
     public static LocaleText FormatName(RecordingFormat format) => format switch
     {

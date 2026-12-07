@@ -17,12 +17,16 @@ namespace Lumora.Core.Components.Interaction;
 public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHolderSurface
 {
     public readonly Sync<bool> AllowGrab;
-    public readonly Sync<bool> AllowSteal;
-    public readonly Sync<bool> AllowOnlyPhysicalGrab;
+    [OldName("AllowSteal")]
+    public readonly Sync<bool> AllowSnatch;
+    [OldName("AllowOnlyPhysicalGrab")]
+    public readonly Sync<bool> HandGrabOnly;
     public readonly Sync<int> GrabPriority;
-    public readonly Sync<bool> DropOnDisable;
+    [OldName("DropOnDisable")]
+    public readonly Sync<bool> ReleaseOnDisable;
 
-    public readonly Sync<bool> EditModeOnly;
+    [OldName("EditModeOnly")]
+    public readonly Sync<bool> BuildersOnly;
     public readonly Sync<GrabUserFilter> UserFilter;
 
     public readonly Sync<float3> Axis;
@@ -77,11 +81,11 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     public GrabHinge()
     {
         AllowGrab = new Sync<bool>(this, true);
-        AllowSteal = new Sync<bool>(this, false);
-        AllowOnlyPhysicalGrab = new Sync<bool>(this, false);
+        AllowSnatch = new Sync<bool>(this, false);
+        HandGrabOnly = new Sync<bool>(this, false);
         GrabPriority = new Sync<int>(this, 0);
-        DropOnDisable = new Sync<bool>(this, true);
-        EditModeOnly = new Sync<bool>(this, false);
+        ReleaseOnDisable = new Sync<bool>(this, true);
+        BuildersOnly = new Sync<bool>(this, false);
         UserFilter = new Sync<GrabUserFilter>(this, GrabUserFilter.Anyone);
         Axis = new Sync<float3>(this, float3.Up);
         TwistReference = new Sync<float3>(this, float3.Forward);
@@ -103,10 +107,10 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     public bool IsGrabbed => GrabberRef.Target != null;
     public Grabber? Grabber => GrabberRef.Target;
     public bool Scalable => false;
-    public bool Receivable => false;
-    bool IGrabbable.AllowOnlyPhysicalGrab => AllowOnlyPhysicalGrab.Value;
+    public bool Droppable => false;
+    bool IGrabbable.HandGrabOnly => HandGrabOnly.Value;
     int IGrabbable.GrabPriority => GrabPriority.Value;
-    public bool CanBeStolen => AllowSteal.Value;
+    public bool CanBeStolen => AllowSnatch.Value;
     public int InteractionTargetPriority => 0;
 
     // true while the spring back plays on this machine
@@ -118,7 +122,7 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     bool IPermissionGrabSurface.AllowsGrab => !IsDestroyed && Enabled.Value && AllowGrab.Value;
     bool IPermissionGrabSurface.AllowsGrabBy(IPermissionActor actor)
         => actor is User user && PassesUserGates(user) && Slot?.Parent != null && !Slot.LocalRotation.IsDriven;
-    bool IPermissionGrabSurface.AllowsSteal => AllowSteal.Value;
+    bool IPermissionGrabSurface.AllowsSteal => AllowSnatch.Value;
     IPermissionActor? IPermissionGrabSurface.CurrentHolder => GrabberRef.Target?.OwningUser;
     RefID IGrabHolderSurface.GrabHolderRefId => GrabberRef.ReferenceID;
 
@@ -131,10 +135,10 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     bool ISlotGrabSurface.MovesSlotMember(Slot slot, IPermissionTarget member)
         => ReferenceEquals(slot, Slot) && ReferenceEquals(member, slot.LocalRotation);
 
-    public InteractionDescription GetInteractionDescription(InteractionLaser laser) => new()
+    public InteractionDescription GetInteractionDescription(InteractionBeam laser) => new()
     {
         Name = Slot?.SlotName.Value,
-        Cursor = AllowGrab.Value && (!IsGrabbed || AllowSteal.Value) && PassesUserGates(World?.LocalUser) ? LaserCursor.Grab : LaserCursor.Disabled,
+        Cursor = AllowGrab.Value && (!IsGrabbed || AllowSnatch.Value) && PassesUserGates(World?.LocalUser) ? LaserCursor.Grab : LaserCursor.Disabled,
         ForceActivate = false,
     };
 
@@ -163,7 +167,7 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         var current = GrabberRef.Target;
         if (current == null)
             return true;
-        if (!AllowSteal.Value || ReferenceEquals(current, grabber))
+        if (!AllowSnatch.Value || ReferenceEquals(current, grabber))
             return false;
         var holder = current.OwningUser;
         return holder == null || !ReferenceEquals(holder, grabber.OwningUser ?? World?.LocalUser);
@@ -209,7 +213,7 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     public override void OnDisabled()
     {
         base.OnDisabled();
-        if (GrabberRef.Target is { } holder && DropOnDisable.Value)
+        if (GrabberRef.Target is { } holder && ReleaseOnDisable.Value)
             Release(holder);
     }
 
@@ -336,7 +340,7 @@ public sealed class GrabHinge : Component, IGrabbable, ISlotGrabSurface, IGrabHo
 
     private bool PassesUserGates(User? user)
     {
-        if (EditModeOnly.Value && !UserEditMode.IsOn(user))
+        if (BuildersOnly.Value && !BuilderAccess.Allows(user))
             return false;
         return UserFilter.Value.Allows(Slot, user);
     }

@@ -390,7 +390,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         ApplyControlStyle();
     }
 
-    private static void AttachVisual(Slot slot, Meshes.ProceduralMesh mesh, Lumora.Core.Assets.OverlayUnlitMaterial? material)
+    private static void AttachVisual(Slot slot, Meshes.ProceduralMesh mesh, Lumora.Core.Assets.UnlitOverlayMaterial? material)
     {
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
@@ -400,7 +400,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
     }
 
     private void BuildArrow(Slot parent, Slot target, string name, float3 axis, floatQ orientation,
-        Lumora.Core.Assets.OverlayUnlitMaterial? material)
+        Lumora.Core.Assets.UnlitOverlayMaterial? material)
     {
         var handle = parent.AddSlot($"Translate{name}");
         handle.LocalRotation.Value = orientation;
@@ -430,7 +430,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
 
     // small square between two arrows, drags the target in that plane. axis = the planes NORMAL
     private void BuildPlanePad(Slot parent, Slot target, string name, float3 normal, floatQ orientation,
-        Lumora.Core.Assets.OverlayUnlitMaterial? material)
+        Lumora.Core.Assets.UnlitOverlayMaterial? material)
     {
         var handle = parent.AddSlot($"Plane{name}");
         handle.LocalRotation.Value = orientation; // local +Y = plane normal, pad lies in local XZ
@@ -451,7 +451,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         component.SetPickBox(padSlot.LocalPosition.Value, new float3(0.03f, 0.012f, 0.03f));
     }
 
-    private void BuildFreeCube(Slot parent, Slot target, Lumora.Core.Assets.OverlayUnlitMaterial? material)
+    private void BuildFreeCube(Slot parent, Slot target, Lumora.Core.Assets.UnlitOverlayMaterial? material)
     {
         var handle = parent.AddSlot("FreeMove");
 
@@ -468,7 +468,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
     }
 
     private void BuildRing(Slot parent, Slot target, string name, float3 axis, floatQ orientation,
-        Lumora.Core.Assets.OverlayUnlitMaterial? material)
+        Lumora.Core.Assets.UnlitOverlayMaterial? material)
     {
         var ring = parent.AddSlot($"Rotate{name}");
         ring.LocalRotation.Value = orientation;
@@ -492,7 +492,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
 
     // axis-scale cube out along the axis on a thin connector, dragging it stretches that ONE local-scale component
     private void BuildAxisScaleCube(Slot parent, Slot target, string name, int axisIndex, float3 axis,
-        floatQ orientation, Lumora.Core.Assets.OverlayUnlitMaterial? material)
+        floatQ orientation, Lumora.Core.Assets.UnlitOverlayMaterial? material)
     {
         var handle = parent.AddSlot($"Scale{name}");
         handle.LocalRotation.Value = orientation;
@@ -522,7 +522,7 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         component.SetPickBox(cubeSlot.LocalPosition.Value, float3.One * 0.04f);
     }
 
-    private void BuildScaleCube(Slot parent, Slot target, Lumora.Core.Assets.OverlayUnlitMaterial? material)
+    private void BuildScaleCube(Slot parent, Slot target, Lumora.Core.Assets.UnlitOverlayMaterial? material)
     {
         var handle = parent.AddSlot("ScaleUniform");
 
@@ -624,9 +624,11 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         ApplyChromeVisibility();
     }
 
-    // CONSTANT APPARENT SIZE: scale = max(user scale, viewer distance)
+    // smaller at arm's reach, with a gentler distance floor for laser editing - xlinka
     // each peer sizes for its own head with a local drive, a plain write hands every peer the writers size
     // deadband cos a write costs a transform push and under a couple of percent its less than a pixel anyway -xlinka
+    internal static float HandleScale(float userScale, float distance) => MathF.Max(userScale * 0.5f, distance * 0.35f);
+
     private const float ScaleDeadband = 0.02f;
     private float _chromeDistance = -1f;
     private float _chromeUserScale = -1f;
@@ -677,19 +679,19 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
 
         var delta = _headSlot.GlobalPosition - Slot.GlobalPosition;
         float distance = MathF.Sqrt(delta.LengthSquared);
-        float userScale = userRoot.Slot?.GlobalScale.x ?? 1f;
+        float userScale = ScaleOf(userRoot);
 
         // a full state for the rig lands on a driven field too so the deadband only holds while the field still has
         // the local size
         if (_chromeDistance > 0f
             && MathF.Abs(distance - _chromeDistance) <= _chromeDistance * ScaleDeadband
             && MathF.Abs(userScale - _chromeUserScale) <= _chromeUserScale * ScaleDeadband
-            && MathF.Abs(drive.DrivenValue.x - MathF.Max(_chromeUserScale, _chromeDistance)) < 1e-5f)
+            && MathF.Abs(drive.DrivenValue.x - HandleScale(_chromeUserScale, _chromeDistance)) < 1e-5f)
             return;
 
         _chromeDistance = distance;
         _chromeUserScale = userScale;
-        drive.SetValue(float3.One * MathF.Max(userScale, distance));
+        drive.SetValue(float3.One * HandleScale(userScale, distance));
     }
 
     // BOUNDS: cached in target local space, re-measured on subtree or component change, deferred, rate limited
@@ -699,6 +701,8 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
     private static readonly BoundingBox FallbackBounds = new(new float3(-0.1f, -0.1f, -0.1f), new float3(0.1f, 0.1f, 0.1f));
 
     private bool _boundsAnimated;
+    // a canvas element, its box follows its rect which moves with layout and fires nothing the gizmo hears
+    private bool _boundsRect;
     private readonly List<Component> _boundsSources = new();
     private BoundingBox _localBounds = FallbackBounds;
     private bool _boundsDirty;
@@ -739,7 +743,13 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
             return;
         }
 
-        if (!SlotBoundsHelper.TryComputeLocalBounds(target, out var bounds, _boundsSources, out _boundsAnimated))
+        _boundsRect = RectBounds.TryLocalBounds(target, out var bounds);
+        if (_boundsRect)
+        {
+            _boundsAnimated = false;
+            _boundsSources.Clear();
+        }
+        else if (!SlotBoundsHelper.TryComputeLocalBounds(target, out bounds, _boundsSources, out _boundsAnimated))
         {
             bounds = FallbackBounds;
             _boundsSources.Clear();
@@ -1076,6 +1086,9 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         RefreshHeadFlags(target);
         if (_standsOff && Owner?.Target?.Root is { } ownerRoot && ownerRoot.HeadSlot is { IsDestroyed: false } head)
             return StandOffPoint(ownerRoot, head);
+        // a canvas element's rig sits on its rect, its slot is usually the canvas origin
+        if (RectBounds.IsChild(target, out var rect, out var canvas))
+            return RectBounds.Center(rect, canvas);
         if (target.GetComponent<Lumora.Core.Components.UI.PanelShell>() is not { } panel)
             return target.GlobalPosition;
         var half = panel.Size.Value * 0.5f;
@@ -1346,6 +1359,12 @@ public class SlotGizmo : ImplementableComponent, IGizmo, IGizmoDragHost
         double now = World?.Time?.TotalTime ?? 0.0;
         if (_boundsAnimated && _chromeVisible && now - _lastBoundsTime >= AnimatedBoundsInterval)
             _boundsDirty = true;
+        // held, the rig rides the rect every frame, else ten times a second
+        if (_boundsRect && _chromeVisible && (IsInteracting || now - _lastBoundsTime >= BoundsRecomputeInterval))
+        {
+            _boundsDirty = true;
+            FollowTarget();
+        }
         if (_boundsDirty && now - _lastBoundsTime >= BoundsRecomputeInterval)
             RecomputeBounds();
 

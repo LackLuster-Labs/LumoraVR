@@ -8,7 +8,7 @@ using Lumora.Core.Networking.Sync;
 namespace Lumora.Core.Components.Gizmos;
 
 [ComponentCategory("Utility/Gizmos")]
-public class GizmoModeMenuSource : ContextMenuItemSource
+public class GizmoModeMenuSource : ContextMenuOffer
 {
     public readonly SyncRef<Interaction.DevToolItem> Tool;
 
@@ -28,7 +28,7 @@ public class GizmoModeMenuSource : ContextMenuItemSource
     private static readonly Localization.LocaleText SelectParentLabel = Localization.LocaleText.Keyed("Gizmo.SelectParent", "Select Parent");
     private static readonly Localization.LocaleText SingleLabel = Localization.LocaleText.Keyed("Tools.Dev.SelectionSingle", "Select: One");
     private static readonly Localization.LocaleText MultiLabel = Localization.LocaleText.Keyed("Tools.Dev.SelectionMulti", "Select: Many");
-    private static readonly Localization.LocaleText DestroyLabel = Localization.LocaleText.Keyed("Tools.Dev.DestroySelected", "Destroy Selected");
+    private static readonly Localization.LocaleText DestroyLabel = Localization.LocaleText.Keyed("Gizmo.Menu.DestroySelection", "Destroy selection");
     private static readonly Localization.LocaleText DestroyConfirmLabel = Localization.LocaleText.Keyed("Tools.Dev.DestroyConfirm", "Destroy {0}");
     private static readonly Localization.LocaleText CancelLabel = Localization.LocaleText.Keyed("Tools.Dev.Cancel", "Cancel");
     private static readonly Localization.LocaleText GizmoLabel = Localization.LocaleText.Keyed("Gizmo.Menu.Title", "Gizmo");
@@ -62,6 +62,7 @@ public class GizmoModeMenuSource : ContextMenuItemSource
         {
             page.AddItem(new ContextMenuItem
             {
+                Colour = ActionColour.Gizmo,
                 Label = GizmoLabel.Resolve(),
                 FillColor = GizmoFill,
                 SubPage = gizmos,
@@ -69,6 +70,16 @@ public class GizmoModeMenuSource : ContextMenuItemSource
         }
 
         page.AddItem(SelectionItem(tool));
+        page.AddItem(new ContextMenuItem
+        {
+            Label = DeselectAllLabel.Resolve(),
+            FillColor = ClearFill,
+            OnPressed = _ =>
+            {
+                if (!tool.IsDestroyed)
+                    tool.DeselectAll();
+            },
+        });
 
         if (AskItem(tool) is { } ask)
             page.AddItem(ask);
@@ -84,6 +95,7 @@ public class GizmoModeMenuSource : ContextMenuItemSource
             => (t.Selection.Value == Interaction.DevToolItem.SelectionMode.Multi ? MultiLabel : SingleLabel).Resolve();
         return new ContextMenuItem
         {
+            Colour = ActionColour.Selection,
             Label = Label(tool),
             FillColor = ItemFill,
             KeepsOpen = true,
@@ -113,16 +125,26 @@ public class GizmoModeMenuSource : ContextMenuItemSource
     {
         if (tool.DestroyableSelection is not { } slot)
             return null;
-        var confirm = new ContextMenuPage(DestroyLabel.Resolve());
+        // cancel is this page's way back, so no second Back from the ring
+        var confirm = new ContextMenuPage(DestroyLabel.Resolve()) { ShowsBack = false };
         confirm.AddItem(new ContextMenuItem
         {
+            Destructive = true,
             Label = DestroyConfirmLabel.WithArgs(slot.Name.Value ?? "").Resolve(),
             FillColor = DangerFill,
             OnPressed = _ => { if (!tool.IsDestroyed) tool.DestroySelected(slot); },
         });
-        confirm.AddItem(new ContextMenuItem { Label = CancelLabel.Resolve(), FillColor = CancelFill });
+        confirm.AddItem(new ContextMenuItem
+        {
+            Colour = ActionColour.Back,
+            Label = CancelLabel.Resolve(),
+            FillColor = CancelFill,
+            KeepsOpen = true,
+            OnPressed = _ => tool.Slot?.ActiveUserRoot?.ContextMenu?.PopPage(),
+        });
         return new ContextMenuItem
         {
+            Destructive = true,
             Label = DestroyLabel.Resolve(),
             Detail = slot.Name.Value,
             FillColor = ClearFill,
@@ -143,6 +165,7 @@ public class GizmoModeMenuSource : ContextMenuItemSource
             return null;
         return new ContextMenuItem
         {
+            Colour = ActionColour.AskToEdit,
             Label = RingLabel(state),
             Detail = SessionPermissionsPanel.DisplayName(person),
             FillColor = AskFill,
@@ -162,8 +185,7 @@ public class GizmoModeMenuSource : ContextMenuItemSource
         _ => EditConsentLocale.WaitItem,
     }).Resolve();
 
-    // gizmo page = modes, space, step up to parent, clear selection. empty while this user has no rig of their own,
-    // everyone elses rigs are theirs to switch and clear
+    // only this user's rig supplies the mode, space and parent actions - xlinka
     private ContextMenuPage GizmoPage()
     {
         var modes = new ContextMenuPage(GizmoLabel.Resolve());
@@ -218,17 +240,6 @@ public class GizmoModeMenuSource : ContextMenuItemSource
         if (tool != null && DestroyItem(tool) is { } destroy)
             modes.AddItem(destroy);
 
-        modes.AddItem(new ContextMenuItem
-        {
-            Label = DeselectAllLabel.Resolve(),
-            FillColor = ClearFill,
-            OnPressed = _ =>
-            {
-                GizmoHelper.DeselectAll(World);
-                if (tool is { IsDestroyed: false })
-                    tool.ClearSelection();
-            },
-        });
         return modes;
     }
 
@@ -241,6 +252,7 @@ public class GizmoModeMenuSource : ContextMenuItemSource
             Label = label,
             FillColor = ItemFill,
             IsToggle = true,
+            IsChoice = true,
             IsToggled = gizmo.ActiveMode.Value == mode,
             KeepsOpen = true,
             OnPressed = _ => { if (!gizmo.IsDestroyed) switchTo(gizmo); },

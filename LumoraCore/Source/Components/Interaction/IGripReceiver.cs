@@ -5,8 +5,8 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Releasing grip offers held objects in order; the first compatible reference is accepted.
-public interface IProxyReceiver
+// letting go of grip offers the held objects in order and the first compatible one is taken
+public interface IGripReceiver
 {
     // true when one was consumed
     bool TryReceiveProxy(IReadOnlyList<IGrabbable> held, Grabber grabber);

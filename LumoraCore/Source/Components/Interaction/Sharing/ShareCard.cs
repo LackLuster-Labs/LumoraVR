@@ -14,7 +14,8 @@ using Lumora.Core.Physics;
 
 namespace Lumora.Core.Components;
 
-// Access follows the share: open links admit any user; other links require existing access. Link fields sync; local visuals and button actions belong to each pressing peer.
+// access follows the share, an open link lets anyone in and any other link needs access already
+// link fields sync, the visuals and button actions stay local to whoever pressed
 [ComponentCategory("Interaction/Grabbables")]
 public sealed class ShareCard : Component, IHeldActivatable
 {
@@ -61,8 +62,9 @@ public sealed class ShareCard : Component, IHeldActivatable
 
     // SPAWN
 
-    // caller can be on any thread, the card is made on the world's
-    public static bool Spawn(World world, InventoryEntry entry, string ownerName, out string? refusal)
+    // caller can be on any thread, the card is made on the world's. placed hears the card there, or null when the
+    // user had gone by then
+    public static bool Spawn(World world, InventoryEntry entry, string ownerName, out string? refusal, Action<Slot?>? placed = null)
     {
         refusal = null;
         if (!WorldLink.CanSpawnIn(world, out var reason))
@@ -84,18 +86,21 @@ public sealed class ShareCard : Component, IHeldActivatable
         {
             var root = world.LocalUser?.Root;
             if (world.IsDestroyed || root?.HeadSlot == null)
+            {
+                placed?.Invoke(null);
                 return;
+            }
             using var own = world.EnterSpawnAllocation();
             var slot = world.RootSlot.AddSlot("Link to " + name);
-            var forward = root.HeadRotation * float3.Backward;
-            slot.GlobalPosition = root.HeadPosition + new float3(forward.x, 0f, forward.z).Normalized * 0.55f - float3.Up * 0.12f;
-            slot.GlobalRotation = floatQ.AxisAngle(float3.Up, MathF.Atan2(-forward.x, -forward.z));
+            // where panels and nodes go, at the users size, readable face (+Z) to the eyes
+            InspectorSpawnPose.PlaceInFront(slot, world, 1f);
             var card = slot.AttachComponent<ShareCard>();
             card.Address.Value = link;
             card.Title.Value = name;
             card.OwnerName.Value = ownerName;
             card.ItemKind.Value = kind;
             card.PictureHash.Value = picture;
+            placed?.Invoke(slot);
         });
         return true;
     }
@@ -158,6 +163,7 @@ public sealed class ShareCard : Component, IHeldActivatable
         rect.OffsetMin.Value = new float2(-Width * 0.5f, -Height * 0.5f);
         rect.OffsetMax.Value = new float2(Width * 0.5f, Height * 0.5f);
         body.AttachComponent<Canvas>();
+        BuildRear();
 
         var back = BrowserParts.Child(body, "Back");
         BrowserParts.Panel(back, DashTheme.Panel, DashTheme.RadiusPanel, InventoryCard.ShareInk.WithAlpha(0.55f), 2f);
@@ -199,6 +205,39 @@ public sealed class ShareCard : Component, IHeldActivatable
 
         _appliedTitle = _appliedOwner = _appliedKind = _appliedPicture = null;
         Apply();
+    }
+
+    // the canvas only draws its front, seen from behind the card was see-through. a solid plate facing the other way
+    // with the share stripe across its top - xlinka
+    private void BuildRear()
+    {
+        if (_visual == null || _visual.IsDestroyed)
+            return;
+        var theme = Avatar.NameplateTheme.For(World);
+        var rear = _visual.AddSlot("Rear");
+        rear.LocalPosition.Value = new float3(0f, 0f, -0.0015f);
+        rear.LocalRotation.Value = floatQ.AxisAngle(float3.Up, MathF.PI);
+        RearQuad(rear, "Plate", new float2(Width, Height) * PixelSize, float3.Zero, DashTheme.Panel,
+            DashTheme.RadiusPanel * PixelSize, theme);
+        RearQuad(rear, "Stripe", new float2(Width - DashTheme.RadiusPanel * 2f, 5f) * PixelSize,
+            new float3(0f, (Height * 0.5f - 6f) * PixelSize, 0.0004f), InventoryCard.ShareInk.WithAlpha(0.9f),
+            2.5f * PixelSize, theme);
+    }
+
+    private static void RearQuad(Slot parent, string name, in float2 size, in float3 at, in color tint, float radius,
+        Avatar.NameplateTheme? theme)
+    {
+        var slot = parent.AddSlot(name);
+        slot.LocalPosition.Value = at;
+        var mesh = slot.AttachComponent<Meshes.RoundedQuadMesh>();
+        mesh.Size.Value = size;
+        mesh.CornerRadius.Value = radius;
+        mesh.Color = tint;
+        var renderer = slot.AttachComponent<MeshRenderer>();
+        renderer.Mesh.Target = mesh;
+        if (theme?.PlateMaterial != null)
+            renderer.Material.Target = theme.PlateMaterial;
+        renderer.ShadowCastMode.Value = ShadowCastMode.Off;
     }
 
     private static IAssetProvider<FontSet> Font(Slot visual, string name, Uri url)

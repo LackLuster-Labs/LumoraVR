@@ -316,7 +316,7 @@ public abstract class TouchProbe : Component, ICustomInspectorUI
                 return candidate;
             }
 
-            if (!ReferenceEquals(current, slot) && current.GetComponent<Interaction.SearchBlock>() != null)
+            if (!ReferenceEquals(current, slot) && current.GetComponent<Interaction.SearchStop>() != null)
                 break;
 
             current = current.Parent;

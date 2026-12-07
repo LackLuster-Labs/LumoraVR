@@ -27,9 +27,9 @@ public abstract class ToolItem : Component
 
     public virtual Slot? HeldVisual => null;
 
-    // world space. docked tools aim down local -Z like the beam and holder (DefaultLocalTip is Backward * 0.075 on
-    // every laser tool)
-    // so the reference slot's Backward is forward here, not its Forward -xlinka
+    // world space. docked tools aim down local -Z like the beam and holder, DefaultLocalTip is Backward * 0.075 on
+    // every laser tool, so TipReference's Backward is forward here not its Forward
+    // confusing as hell, dont flip it - xlinka
     public virtual float3 TipForward => TipReference.Target?.Backward ?? Slot.Backward;
 
     public virtual bool HasTipReference => UsesLaser;
@@ -96,13 +96,38 @@ public abstract class ToolItem : Component
         // only the creator adds RayTarget and other peers wait for it to arrive - xlinka
         if (!HookRayTarget())
             Slot.OnComponentAdded += OnPartArrived;
+        RecheckColliders();
     }
 
     public override void OnDestroy()
     {
         if (Slot != null)
             Slot.OnComponentAdded -= OnPartArrived;
+        RecheckColliders();
         base.OnDestroy();
+    }
+
+    // the tool or anything under it, its colliders stay off the character layer
+    internal static bool Carries(Slot? slot)
+    {
+        for (var current = slot; current != null && !current.IsRootSlot; current = current.Parent)
+        {
+            if (current.GetComponent<ToolItem>() is { IsDestroyed: false })
+                return true;
+        }
+        return false;
+    }
+
+    // a collider that came before this tool, or a saved one, took the character layer. both look again - xlinka
+    private void RecheckColliders()
+    {
+        if (Slot == null || Slot.IsDestroyed)
+            return;
+        foreach (var collider in Slot.GetComponentsInChildren<Collider>())
+        {
+            collider.MarkChangeDirty();
+            RigidBody.Above(collider.Slot)?.MarkCollidersDirty();
+        }
     }
 
     private RayTarget? _hookedTarget;
@@ -176,7 +201,7 @@ public abstract class ToolItem : Component
         if (owner == null)
             return;
 
-        var menu = OwnParts.Component<UI.ContextMenuSystem>(userRootSlot);
+        var menu = UI.ContextMenuSystem.Of(userRootSlot);
         if (menu == null)
         {
             owner.EquipToolItem(this);
@@ -260,7 +285,7 @@ public abstract class ToolItem : Component
     {
     }
 
-    public virtual void OnDequipped()
+    public virtual void OnUnequipped()
     {
     }
 }

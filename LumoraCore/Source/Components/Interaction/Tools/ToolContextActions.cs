@@ -8,7 +8,7 @@ namespace Lumora.Core.Components.Interaction;
 
 // Create New stays available with any tool equipped, whatever the selection -xlinka
 [ComponentCategory("Interaction")]
-public class ToolContextActions : ContextMenuItemSource
+public class ToolContextActions : ContextMenuOffer
 {
     private CreateNewPanel? _createPanel;
     private string _createCategory = "";
@@ -45,17 +45,22 @@ public class ToolContextActions : ContextMenuItemSource
         {
             if (World?.AllowsWorldEditing == true)
             {
+                // opens and closes the panel, so it shows lit while the panel is up
                 page.AddItem(new ContextMenuItem
                 {
                     Group = ContextMenuGroup.Tool,
+                    Colour = ActionColour.CreateNew,
                     Label = InteractionLocale.CreateNew.Resolve(),
                     FillColor = new[] { 0.35f, 0.28f, 0.62f, 0.95f },
+                    IsToggle = true,
+                    IsToggled = _createPanel is { IsDestroyed: false },
                     OnPressed = _ => ToggleCreateNew(),
                 });
             }
             page.AddItem(new ContextMenuItem
             {
                 Group = ContextMenuGroup.Equip,
+                Colour = ActionColour.UnequipTool,
                 Label = InteractionLocale.UnequipTool.Resolve(),
                 FillColor = new[] { 0.30f, 0.22f, 0.12f, 0.92f },
                 OnPressed = _ => hand.EquipToolItem(null),
@@ -82,6 +87,7 @@ public class ToolContextActions : ContextMenuItemSource
             page.AddItem(new ContextMenuItem
             {
                 Group = ContextMenuGroup.Equip,
+                Colour = ActionColour.EquipTool,
                 Label = InteractionLocale.EquipTool.Resolve(),
                 Detail = mayEquip ? null : (World?.AllowsWorldEditing == false ? InteractionLocale.ToolsOffHere : InteractionLocale.NotForRole).Resolve(),
                 IsEnabled = mayEquip,

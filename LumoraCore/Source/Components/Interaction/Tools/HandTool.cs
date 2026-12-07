@@ -15,19 +15,20 @@ namespace Lumora.Core.Components.Interaction;
 [DefaultUpdateOrder(-1000)]
 public sealed class HandTool : Tool
 {
-    public enum LaserRotationMode
+    public enum BeamRotationMode
     {
         AxisX,
         AxisY,
         AxisZ,
-        Unconstrained
+        [OldName("Unconstrained")]
+        Free
     }
 
     public readonly Sync<float> HoldScrollStep = new();
     public readonly Sync<float> HoldScaleStep = new();
     public readonly Sync<float> HoldRotationSensitivity = new();
     public readonly Sync<float> GrabSmoothing = new();
-    public readonly Sync<LaserRotationMode> RotationMode = new();
+    public readonly Sync<BeamRotationMode> RotationMode = new();
     public readonly SyncRef<ToolItem> ActiveToolItem = new();
 
     // DESKTOP TOOL HOLD
@@ -44,7 +45,7 @@ public sealed class HandTool : Tool
     private Slot? _toolHolderSlot;
     private Slot? _toolCacheSlot;
     private Grabber? _grabber;
-    private InteractionLaser? _laser;
+    private InteractionBeam? _laser;
 
     // AVATAR TOOL ANCHORS
     // no re-parent, ToolSnapper ResolveLaser EnsureRig need the rig here
@@ -101,7 +102,7 @@ public sealed class HandTool : Tool
     // where this beam took hold of the load it stretches, local to the part it hit
     private Slot? _stretchSpot;
     private float3 _stretchSpotLocal;
-    private InteractionLaser.HoldReference _holdSpace;
+    private InteractionBeam.HoldReference _holdSpace;
     private Slot? _carryPoseSpace;
     private float3 _carryPosition;
     private floatQ _carryRotation;
@@ -123,14 +124,12 @@ public sealed class HandTool : Tool
     private float _originalTwistOffset;
     private bool _desktopInputSuppressed;
     private bool _scrollWheelCaptured;
-    private bool _stickPressCaptured;
     private bool _carryStickHeld;
     private bool _alignOnClick;
     private readonly LaserCarry.Straightener _straightener = new();
     // release on the input state the hold was raised on, a world switch mid-hold strands it otherwise
     private UserInputState? _desktopSuppressedOn;
     private UserInputState? _wheelCapturedOn;
-    private UserInputState? _stickPressCapturedOn;
     private double _lastAlignPress = -1000.0;
     private long _holdPoseFrame = long.MinValue;
     private long _holdPoseWrittenFrame = long.MinValue;
@@ -143,7 +142,7 @@ public sealed class HandTool : Tool
     private bool _hasRestPose;
     private bool _wroteHoldPose;
     private Slot? _bodyNodeSlot;
-    private TransformStreamDriver? _bodyNodeStream;
+    private StreamedTransform? _bodyNodeStream;
     private bool _bodyNodeStreamChecked;
     private bool _holdWanted;
     private float _ikHandWeight = -1f;
@@ -173,7 +172,7 @@ public sealed class HandTool : Tool
     internal void ReportIKHandWeight(float weight) => _ikHandWeight = weight;
 
     public override Grabber? Grabber => _grabber;
-    public override InteractionLaser? Laser => _laser;
+    public override InteractionBeam? Laser => _laser;
     public override bool PrimaryHeld => _primaryHeld;
     public override bool SecondaryHeld => _secondaryHeld;
     public override bool GripHeld => _gripHeld;
@@ -208,20 +207,20 @@ public sealed class HandTool : Tool
         HoldRotationSensitivity.Value = MathF.PI * 2f;
         // 1/s, 1/8 s time constant. below bare-pointer SmoothSpeed cos a load on a long ray magnifies sampling noise -xlinka
         GrabSmoothing.Value = 8f;
-        RotationMode.Value = LaserRotationMode.AxisY;
+        RotationMode.Value = BeamRotationMode.AxisY;
     }
 
     public override void OnStart()
     {
         base.OnStart();
-        BindCarryInput();
+        BindInteractionInput();
         EnsureRig();
     }
 
     public override void OnUpdate(float delta)
     {
         base.OnUpdate(delta);
-        BindCarryInput();
+        BindInteractionInput();
         EnsureRig();
         LocomotionGripHeld = false;
 
@@ -265,7 +264,6 @@ public sealed class HandTool : Tool
             SetScrollWheelCapture(false);
             PublishToolUse(false);
             HoldCarryStick(false);
-            SetStickPressCapture(false);
             return;
         }
 
@@ -285,7 +283,8 @@ public sealed class HandTool : Tool
         else if (!vrActive && inputInterface?.IsDashboardOpen == true)
             exclusiveRoot = UI.UserspaceDashboard.LocalInstance?.SurfaceSlot;
         _laser.SetExclusiveRoot(exclusiveRoot);
-        bool uiPress = _primaryHeld && (menuVisible || !IsHoldingObjectsWithLaser)
+        var heldSlot = HeldSlotInspector.Find(this);
+        bool uiPress = _primaryHeld && (menuVisible || !IsHoldingObjectsWithLaser && heldSlot == null)
             && EyedropperFor(_laser) == null;
         // VR the carry survives the menu, the load rides the beam pushed behind the ring (see UpdateMenuPush) and the
         // beam picks wedges touching only the ring
@@ -295,11 +294,12 @@ public sealed class HandTool : Tool
         // a bare VR pointer is steadied inside the laser on its current target (StepPointerSmoothing), with the
         // desktop menu open the mouse IS the pointer
         _laser.ArmRaySmoothing(carryingOnLaser, GrabSmoothing.Value);
-        _laser.SetToolState(uiPress, carryingOnLaser);
+        bool carryingCard = carryingOnLaser && CarriesCard();
+        _laser.SetToolState(uiPress, carryingOnLaser, allowHeldCardScroll: carryingCard && !menuVisible);
         // distance here is last frame's, the late pass below pushes the fresh one before placing the holder -xlinka
         var equipped = ActiveToolItem.Target;
         _laser.SetHandState(equipped != null, equipped?.UsesLaser == true, menuVisible);
-        _laser.SetHoldDistance(carryingOnLaser ? _laserGrabDistance : null, seesPanels: carryingOnLaser && CarriesCard());
+        _laser.SetHoldDistance(carryingOnLaser ? _laserGrabDistance : null, seesPanels: carryingCard);
         _laser.SetHoldMark(carryingOnLaser && IsScalingObjects ? _stretchSpot : null, _stretchSpotLocal);
         // pushed per frame not on equip, the beam is built lazily and an equip can land before it exists
         // null under a modal menu, the beam may only touch the menu -xlinka
@@ -307,7 +307,7 @@ public sealed class HandTool : Tool
         _menuOpenAtCast = menuVisible;
         _laser.RefreshNow(delta);
         carryingOnLaser = IsHoldingObjectsWithLaser && (!menuVisible || vrActive);
-        ProcessPrimary(_laser);
+        ProcessPrimary(_laser, heldSlot);
         ProcessMenuKey(_laser);
         ProcessSelection(_laser);
         ProcessSecondary(_laser);
@@ -322,8 +322,6 @@ public sealed class HandTool : Tool
 
         // capture the wheel while holding on the laser, or third-person orbit zooms on the same notch -xlinka
         SetScrollWheelCapture(!vrActive && IsHoldingObjectsWithLaser && !menuVisible);
-        // selection and carried-object scaling share the stick click with jump
-        RefreshStickPressCapture();
         // the stick too, slide and twist on a carry use the same stick that turns, walks and hops
         // kept past the drop till the stick is centred or one still pushed at release turns or walks the moment the
         // load is gone -xlinka
@@ -454,7 +452,7 @@ public sealed class HandTool : Tool
 
         if (_holdWeight <= 0f)
         {
-            // give the node back exactly once. leaving it parked strands the arm up after a dequip
+            // give the node back exactly once. leaving it parked strands the arm up after an unequip
             // rewriting rest every frame fights anything else driving this node
             if (_wroteHoldPose)
             {
@@ -694,7 +692,7 @@ public sealed class HandTool : Tool
             return null;
         }
 
-        var node = parent.GetComponent<TrackedDevicePositioner>()?.AutoBodyNode.Value;
+        var node = parent.GetComponent<TrackedDeviceDriver>()?.PreferredNode.Value;
         if (node != BodyNode.LeftController && node != BodyNode.RightController)
         {
             return null;
@@ -739,13 +737,13 @@ public sealed class HandTool : Tool
         return floatQ.AxisAngle(axis, angle);
     }
 
-    // a TransformStreamDriver on the body node IS the transport for its pose, write silently when one's there
-    // a plain assignment sends every frame's pose twice. same rule as TrackedDevicePositioner on that slot -xlinka
+    // a StreamedTransform on the body node IS the transport for its pose, write silently when one's there
+    // a plain assignment sends every frame's pose twice. same rule as TrackedDeviceDriver on that slot -xlinka
     private void WriteBodyNode(Slot node, float3 localPosition, floatQ localRotation)
     {
         if (!_bodyNodeStreamChecked)
         {
-            _bodyNodeStream = node.GetComponent<TransformStreamDriver>();
+            _bodyNodeStream = node.GetComponent<StreamedTransform>();
             _bodyNodeStreamChecked = true;
         }
 
@@ -1133,6 +1131,15 @@ public sealed class HandTool : Tool
             GrabbedObjectContextActions.DestroyGrabbed(_grabber, history);
         }
 
+        // the dev tool's inspector the way its menu item opens one, or the node tool's own browser (issue 361) - xlinka
+        if (actions.Editing.Inspect.Pressed && World is { } world)
+        {
+            if (ActiveToolItem.Target is DevToolItem devTool && devTool.IsEquippedInHand(this))
+                InspectorContextActions.Open(world, devTool);
+            else if (ActiveToolItem.Target is ScriptNodeTool nodeTool)
+                nodeTool.ToggleBrowser();
+        }
+
         var tools = actions.Tools.ByKey;
         for (int i = 0; i < ShortcutTools.Length && i < tools.Count; i++)
         {
@@ -1142,7 +1149,7 @@ public sealed class HandTool : Tool
             var toolType = ShortcutTools[i];
             if (toolType == null)
             {
-                StashOrDequipTool();
+                StashOrUnequipTool();
                 continue;
             }
 
@@ -1170,7 +1177,7 @@ public sealed class HandTool : Tool
         int next = at < 0 ? (step > 0 ? 0 : ToolCycle.Length - 1) : at + step;
         if (next < 0 || next >= ToolCycle.Length)
         {
-            StashOrDequipTool();
+            StashOrUnequipTool();
             return;
         }
         var toolType = ShortcutTools[ToolCycle[next]];
@@ -1185,7 +1192,7 @@ public sealed class HandTool : Tool
 
         if (ActiveToolItem.Target != null && ActiveToolItem.Target.GetType() == toolType)
         {
-            StashOrDequipTool();
+            StashOrUnequipTool();
             return;
         }
 
@@ -1237,7 +1244,7 @@ public sealed class HandTool : Tool
         return _toolCacheSlot;
     }
 
-    private void StashOrDequipTool()
+    private void StashOrUnequipTool()
     {
         if (ActiveToolItem.Target == null)
             return;
@@ -1259,8 +1266,8 @@ public sealed class HandTool : Tool
 
     public override void OnDestroy()
     {
-        if (_carryInput != null) _carryInput.BeforeEvaluate -= CaptureCarryInput;
-        _carryInput = null;
+        if (_interactionInput != null) _interactionInput.BeforeEvaluate -= CaptureInteractionInput;
+        _interactionInput = null;
         ResetInteraction(releaseHeld: true);
         // the published tip pose belongs to this world, the next focused hand republishes on its first frame
         if (IsUnderLocalUser)
@@ -1310,9 +1317,9 @@ public sealed class HandTool : Tool
 
         if (_grabberSlot != null)
         {
-            if (owner && _grabberSlot.GetComponent<SearchBlock>() == null)
+            if (owner && _grabberSlot.GetComponent<SearchStop>() == null)
             {
-                _grabberSlot.AttachComponent<SearchBlock>();
+                _grabberSlot.AttachComponent<SearchStop>();
             }
             _grabber = RigPart(_grabber, _grabberSlot, owner);
         }
@@ -1334,13 +1341,13 @@ public sealed class HandTool : Tool
         {
             return;
         }
-        if (_toolHolderSlot.GetComponent<GrabBlock>() == null)
+        if (_toolHolderSlot.GetComponent<GrabGuard>() == null)
         {
-            _toolHolderSlot.AttachComponent<GrabBlock>();
+            _toolHolderSlot.AttachComponent<GrabGuard>();
         }
-        if (_toolHolderSlot.GetComponent<SearchBlock>() == null)
+        if (_toolHolderSlot.GetComponent<SearchStop>() == null)
         {
-            _toolHolderSlot.AttachComponent<SearchBlock>();
+            _toolHolderSlot.AttachComponent<SearchStop>();
         }
 
         if (ActiveToolItem.Target == null)
@@ -1434,7 +1441,7 @@ public sealed class HandTool : Tool
                 _activeSecondaryToolItem = null;
                 previous.OnSecondaryRelease();
             }
-            previous.OnDequipped();
+            previous.OnUnequipped();
             previous.SetActiveTool(null);
             ReleaseFromHolder(previous, stashPrevious, popOff, putUnder);
             ForgetGripEquip();
@@ -1449,8 +1456,6 @@ public sealed class HandTool : Tool
             if (pulse)
                 Haptics.Pulse(Slot?.ActiveUser, Side.Value, TouchHaptics.Medium);
         }
-        // Locomotion runs before hand updates so reserve the click on equip, before its first press
-        RefreshStickPressCapture();
     }
 
     // move the equipped item into the Tool Holder, the equip link alone moves nothing so a world tool would stay put
@@ -1477,7 +1482,7 @@ public sealed class HandTool : Tool
         itemSlot.LocalScale.Value = float3.One;
     }
 
-    // dequip must move the item out of the Tool Holder or EnsureRig's auto-equip finds it next update, snaps it back
+    // unequip must move the item out of the Tool Holder or EnsureRig's auto-equip finds it next update, snaps it back
     // ffs
     // shortcuts put it away, explicit world-tool unequips drop it just off the hand
     private void ReleaseFromHolder(ToolItem item, bool stash, bool popOff, Slot? putUnder)
@@ -1540,7 +1545,7 @@ public sealed class HandTool : Tool
         return toolItem;
     }
 
-    private void SampleInput(InteractionLaser laser)
+    private void SampleInput(InteractionBeam laser)
     {
         bool claimed = Engine.Current?.InputInterface?.IsHandClaimed(Side.Value) == true;
         // a captured trigger only presses this hand's own menu, the way out of the capture
@@ -1567,7 +1572,7 @@ public sealed class HandTool : Tool
     private bool DashOwnsThisHand()
         => Engine.Current?.InputInterface?.IsUserspaceLaserActive(Side.Value) == true;
 
-    private void ProcessPrimary(InteractionLaser laser)
+    private void ProcessPrimary(InteractionBeam laser, ReferenceGrip? heldSlot)
     {
         // edge tracking still advances so a press that began on the dash stays spent when the hand leaves it
         // a tool press or handle drag that began in the world lets go, never keeps running under the dash -xlinka
@@ -1591,6 +1596,18 @@ public sealed class HandTool : Tool
 
         if (_primaryHeld && !_prevPrimaryHeld && TryEyedropperPress(laser))
         {
+            _prevPrimaryHeld = _primaryHeld;
+            return;
+        }
+
+        if (_primaryHeld && !_prevPrimaryHeld && heldSlot != null)
+        {
+            _primaryHeldOff = true;
+            _pressTakenByHeld = true;
+            _alignOnClick = false;
+            if (!TryDropProxyOnUI(laser, pastLoad: true) && !_cardTurnedDown)
+                HeldSlotInspector.Open(this, heldSlot);
+            laser.ResetLaserTimeout();
             _prevPrimaryHeld = _primaryHeld;
             return;
         }
@@ -1675,7 +1692,7 @@ public sealed class HandTool : Tool
 
     // armed = next world press samples and stops, no tool, held object or canvas under the pointer (see uiPress)
     // exception on both paths is the armed panels own surface or Cancel, Save and Pick cant be clicked -xlinka
-    private static ColorPickerPanel? EyedropperFor(InteractionLaser laser)
+    private static ColorPickerPanel? EyedropperFor(InteractionBeam laser)
     {
         var sampler = ColorPickerPanel.ActiveSampler;
         if (sampler == null || sampler.IsDestroyed || !sampler.IsSampling)
@@ -1694,7 +1711,7 @@ public sealed class HandTool : Tool
     }
 
     // a miss leaves the picker's value but still ends the mode, staying armed after a press that did nothing looks broken
-    private static bool TryEyedropperPress(InteractionLaser laser)
+    private static bool TryEyedropperPress(InteractionBeam laser)
     {
         if (EyedropperFor(laser) is not { } sampler)
         {
@@ -1748,7 +1765,7 @@ public sealed class HandTool : Tool
         return false;
     }
 
-    private void ProcessSelection(InteractionLaser laser)
+    private void ProcessSelection(InteractionBeam laser)
     {
         var input = Engine.Current?.InputInterface;
         if (input?.IsVRActive != true || IsHoldingObjects || IsScalingObjects || _triggerCaptured || DashOwnsThisHand()
@@ -1759,9 +1776,9 @@ public sealed class HandTool : Tool
             dev.SelectTarget();
     }
 
-    private void ProcessSecondary(InteractionLaser laser)
+    private void ProcessSecondary(InteractionBeam laser)
     {
-        // saved bindings can overlap; the menu must win over secondary input - xlinka
+        // saved bindings can overlap so the menu has to win over secondary input - xlinka
         if (DashOwnsThisHand() || _menuOpenAtCast || IsContextMenuOpenByThisHand()
             || Engine.Current?.InputInterface?.Actions?.Interaction(Side.Value).ContextMenu.Pressed == true)
         {
@@ -1833,39 +1850,6 @@ public sealed class HandTool : Tool
     private bool ProfileGrips(InputInterface input)
         => ControllerSample.ProfileOf(input, Side.Value == Chirality.Right).Contains("hand_interaction", StringComparison.OrdinalIgnoreCase);
 
-    // EDIT MODE BY HAND
-    // both hands up by the head, one holding its menu button while the other presses its own twice quickly
-    // toggles the users edit mode. presses that make the gesture open no menu -xlinka
-    private const float NearHeadReach = 0.25f;
-    private const double EditPressWindow = 0.25;
-    private double _editPressAt = double.NegativeInfinity;
-
-    private bool TryEditModeGesture()
-    {
-        var world = World;
-        if (world == null || ReferenceEquals(world, world.WorldManager?.UserspaceWorld))
-            return false;
-        var other = OtherHand();
-        if (other == null || Engine.Current?.InputInterface?.Actions?.Interaction(other.Side.Value).ContextMenu.Held != true
-            || !NearHead() || !other.NearHead())
-            return false;
-        double now = world.Time.TotalTime;
-        if (now - _editPressAt > EditPressWindow)
-        {
-            _editPressAt = now;
-            Haptics.Pulse(Slot?.ActiveUser, Side.Value, TouchHaptics.Light);
-            return true;
-        }
-        _editPressAt = double.NegativeInfinity;
-        if (UserEditMode.Switch(world))
-        {
-            FindContextMenu()?.Close();
-            Haptics.Pulse(Slot?.ActiveUser, Side.Value, TouchHaptics.Medium);
-            Haptics.Pulse(Slot?.ActiveUser, other.Side.Value, TouchHaptics.Medium);
-        }
-        return true;
-    }
-
     private HandTool? OtherHand()
     {
         var root = FindUserRootSlot();
@@ -1879,19 +1863,7 @@ public sealed class HandTool : Tool
         return null;
     }
 
-    // within reach of the head, scaled by the user's size
-    private bool NearHead()
-    {
-        var root = Slot?.ActiveUserRoot;
-        var rootSlot = root?.Slot;
-        if (root == null || rootSlot == null || Slot == null)
-            return false;
-        var hand = rootSlot.GlobalPointToLocal(Slot.GlobalPosition);
-        var head = rootSlot.GlobalPointToLocal(root.HeadPosition);
-        return (hand - head).Length < NearHeadReach;
-    }
-
-    private void ToggleContextMenu(InteractionLaser laser)
+    private void ToggleContextMenu(InteractionBeam laser)
     {
         var menu = FindContextMenu();
         if (menu == null)
@@ -1938,7 +1910,7 @@ public sealed class HandTool : Tool
         _laser.SetDesktopAimOffset(_menuAim);
     }
 
-    private void ProcessMenuKey(InteractionLaser laser)
+    private void ProcessMenuKey(InteractionBeam laser)
     {
         var input = Engine.Current?.InputInterface;
         if (input == null || (!input.IsVRActive && Side.Value != Chirality.Right)
@@ -1949,7 +1921,7 @@ public sealed class HandTool : Tool
 
         if (input.Actions?.Interaction(Side.Value).ContextMenu.Pressed == true)
         {
-            if (TryCancelEyedropper() || (input.IsVRActive && TryEditModeGesture()))
+            if (TryCancelEyedropper())
                 return;
             ToggleContextMenu(laser);
         }
@@ -1980,7 +1952,7 @@ public sealed class HandTool : Tool
         return menu.CurrentContext?.Side == Side.Value;
     }
 
-    private void ProcessGrip(InteractionLaser laser, float delta)
+    private void ProcessGrip(InteractionBeam laser, float delta)
     {
         // grip release must not drop the held object while the menu is open, or Destroy/Duplicate act on an empty hand
         // release edge runs after the menu closes
@@ -2078,7 +2050,7 @@ public sealed class HandTool : Tool
         }
     }
 
-    private void TryGrabCurrentTarget(InteractionLaser laser, IGrabbable? pulled = null)
+    private void TryGrabCurrentTarget(InteractionBeam laser, IGrabbable? pulled = null)
     {
         if (_grabber == null)
         {
@@ -2105,7 +2077,7 @@ public sealed class HandTool : Tool
         _holderAxisOffset = 0f;
         _holderRotationOffset = floatQ.Identity;
         _originalTwistOffset = TwistAngle(laser);
-        RotationMode.Value = LaserRotationMode.AxisY;
+        RotationMode.Value = BeamRotationMode.AxisY;
 
         holder.GlobalPosition = laser.CurrentHitPoint;
         holder.GlobalScale = float3.One;
@@ -2144,7 +2116,7 @@ public sealed class HandTool : Tool
     }
 
     // interactable hit test cant see labels or plain containers so resolve the exact row under the pointer -xlinka
-    private IGrabbable? TryPullProxyFromUI(InteractionLaser laser)
+    private IGrabbable? TryPullProxyFromUI(InteractionBeam laser)
     {
         if (_grabber == null || laser.CurrentTarget is not Helio.UI.Canvas canvas || canvas.Slot == null)
         {
@@ -2154,7 +2126,7 @@ public sealed class HandTool : Tool
         {
             return null;
         }
-        var source = FindUIBehavior<IProxySource>(uiSlot, canvas.Slot);
+        var source = FindUIBehavior<IGripSource>(uiSlot, canvas.Slot);
         return source?.TryCreateProxy(_grabber, CardStart(canvas.Slot, worldPoint, laser.CastOrigin));
     }
 
@@ -2189,7 +2161,7 @@ public sealed class HandTool : Tool
         for (int i = 0; i < held.Count; i++)
         {
             if (held[i] is Component { Slot: { } slot }
-                && (slot.GetComponent<ReferenceProxy>() is { Temporary.Value: true } || slot.GetComponent<ValueProxy>() != null))
+                && (slot.GetComponent<ReferenceGrip>() is { Temporary.Value: true } || slot.GetComponent<ValueGrip>() != null))
             {
                 return true;
             }
@@ -2199,7 +2171,7 @@ public sealed class HandTool : Tool
 
     // use the cursor cast ray rather than the hand origin under external cameras
     // pastLoad permits reaching the field behind the carried card - xlinka
-    private bool TryDropProxyOnUI(InteractionLaser laser, bool pastLoad = false)
+    private bool TryDropProxyOnUI(InteractionBeam laser, bool pastLoad = false)
     {
         _cardTurnedDown = false;
         if (_grabber == null || !_grabber.IsHoldingObjects)
@@ -2223,7 +2195,7 @@ public sealed class HandTool : Tool
         {
             return false;
         }
-        var receiver = FindUIBehavior<IProxyReceiver>(uiSlot, canvas.Slot) ?? RowEditorAt(uiSlot, canvas.Slot);
+        var receiver = FindUIBehavior<IGripReceiver>(uiSlot, canvas.Slot) ?? RowEditorAt(uiSlot, canvas.Slot);
         // snapshot the hold list, a receiver consumes its card by releasing and destroying it and mutates the
         // grabbers list mid-call -xlinka
         if (receiver == null)
@@ -2241,8 +2213,8 @@ public sealed class HandTool : Tool
     }
 
     // a member row counts as one field for a drop, label and chip sit beside the editor not in it
-    private static IProxyReceiver? RowEditorAt(Slot start, Slot canvasRoot)
-        => FindUIBehavior<MemberStateTint>(start, canvasRoot)?.Slot.GetComponentInChildren<MemberEditor>();
+    private static IGripReceiver? RowEditorAt(Slot start, Slot canvasRoot)
+        => FindUIBehavior<MemberStateTint>(start, canvasRoot)?.Slot.GetComponentInChildren<EditorRow>();
 
     // a panel that's part of something in this hand is the load, not a drop target
     private bool IsUnderHeld(Slot slot)
@@ -2416,7 +2388,7 @@ public sealed class HandTool : Tool
             _grabber?.HoldExternally(null);
     }
 
-    // snap a touch-grabbed object to its IGrabAlignable pose (holder relative) if it has one
+    // snap a touch-grabbed object to its IGrabPoseSource pose (holder relative) if it has one
     // no alignment leaves the grab offset alone, same as the laser path
     private void TryAlignGrabbed(IGrabbable grabbed)
     {
@@ -2431,7 +2403,7 @@ public sealed class HandTool : Tool
             return;
         }
 
-        foreach (var alignable in slot.GetComponentsImplementing<IGrabAlignable>())
+        foreach (var alignable in slot.GetComponentsImplementing<IGrabPoseSource>())
         {
             if (alignable.GetGrabAlignmentPose(_grabber, out var pos, out var rot, out var scale))
             {
@@ -2443,7 +2415,7 @@ public sealed class HandTool : Tool
         }
     }
 
-    private void ProcessLaserHold(InteractionLaser laser, float delta, bool menuOpen)
+    private void ProcessLaserHold(InteractionBeam laser, float delta, bool menuOpen)
     {
         if (_grabber == null || !(_grabber.IsHoldingObjects || _grabber.IsScaling))
         {
@@ -2493,7 +2465,7 @@ public sealed class HandTool : Tool
 
     // full rule is on the fields. measured once at open, the load rides rigid on the holder after that and a wedge
     // pick only turns the hand a few degrees -xlinka
-    private void UpdateMenuPush(InteractionLaser laser, Slot holder, float delta, bool menuOpen)
+    private void UpdateMenuPush(InteractionBeam laser, Slot holder, float delta, bool menuOpen)
     {
         if (!menuOpen || _grabber == null || !_grabber.IsHoldingObjects)
         {
@@ -2527,7 +2499,7 @@ public sealed class HandTool : Tool
     // reach of the held objects back from the holder toward the hand, along the beam
     // ring plane is normal to the beam so this is the only extent that can put geometry in front of it
     // renderer bounds, colliders when nothing renders, 0 when neither exists yet -xlinka
-    private float MeasureHeldReach(InteractionLaser laser, Slot holder)
+    private float MeasureHeldReach(InteractionBeam laser, Slot holder)
     {
         if (_grabber == null)
         {
@@ -2637,7 +2609,7 @@ public sealed class HandTool : Tool
     }
 
     // aim before placing, beam and carried object have to come off the same ray -xlinka
-    private void WriteHolderPose(InteractionLaser laser, Slot holder, float delta)
+    private void WriteHolderPose(InteractionBeam laser, Slot holder, float delta)
     {
         laser.SetHoldDistance(_laserGrabDistance);
         laser.RefreshHeldAim(delta);
@@ -2653,7 +2625,7 @@ public sealed class HandTool : Tool
         RememberCarryPose(holder);
     }
 
-    private void ApplyHoldInputs(InteractionLaser laser, Slot holder, float delta)
+    private void ApplyHoldInputs(InteractionBeam laser, Slot holder, float delta)
     {
         var input = Engine.Current?.InputInterface;
         if (input == null)
@@ -2672,23 +2644,27 @@ public sealed class HandTool : Tool
         if (input.IsVRActive)
         {
             SetDesktopInputSuppression(false);
-            ApplyVrHoldInputs(hand, delta, holder);
+            if (!laser.HeldCardScrollActive)
+                ApplyVrHoldInputs(hand, delta, holder);
             return;
         }
 
         bool freezeCursor = hand.HoldFreeze.Held;
         SetDesktopInputSuppression(freezeCursor);
 
-        LaserCarry.ApplyWheel(hand, HoldScrollStep.Value, HoldScaleStep.Value, CanScaleHeldObjects(), ref _laserGrabDistance, out float wheelScale);
-        if (wheelScale != 0f)
+        if (!laser.HeldCardScrollActive)
         {
-            ScaleHolder(holder, wheelScale);
-        }
+            LaserCarry.ApplyWheel(hand, HoldScrollStep.Value, HoldScaleStep.Value, CanScaleHeldObjects(), ref _laserGrabDistance, out float wheelScale);
+            if (wheelScale != 0f)
+            {
+                ScaleHolder(holder, wheelScale);
+            }
 
-        // pad d-pad pushes, pulls and with the modifier resizes at the headset sticks pace
-        if (hand.HoldAxis.Value != float2.Zero)
-        {
-            ApplyVrHoldInputs(hand, delta, holder);
+            // pad d-pad pushes, pulls and with the modifier resizes at the headset sticks pace
+            if (hand.HoldAxis.Value != float2.Zero)
+            {
+                ApplyVrHoldInputs(hand, delta, holder);
+            }
         }
 
         if (!freezeCursor)
@@ -2726,9 +2702,9 @@ public sealed class HandTool : Tool
         }
     }
 
-    private void UpdateHolderPosition(InteractionLaser laser, Slot holder)
+    private void UpdateHolderPosition(InteractionBeam laser, Slot holder)
     {
-        if (laser.HoldSpace != InteractionLaser.HoldReference.Hand)
+        if (laser.HoldSpace != InteractionBeam.HoldReference.Hand)
         {
             holder.GlobalPosition = laser.GetHoldPoint(_laserGrabDistance);
             return;
@@ -2743,9 +2719,9 @@ public sealed class HandTool : Tool
         holder.GlobalPosition = origin + direction.Normalized * _laserGrabDistance;
     }
 
-    private void UpdateHolderRotation(InteractionLaser laser, Slot holder)
+    private void UpdateHolderRotation(InteractionBeam laser, Slot holder)
     {
-        if (RotationMode.Value == LaserRotationMode.Unconstrained)
+        if (RotationMode.Value == BeamRotationMode.Free)
         {
             holder.GlobalRotation = Slot.GlobalRotation;
             return;
@@ -2792,7 +2768,7 @@ public sealed class HandTool : Tool
         holder.GlobalRotation = _holderRotationOffset * facing;
     }
 
-    private void ApplyFreeformRotation(InteractionLaser laser, float3 rotation)
+    private void ApplyFreeformRotation(InteractionBeam laser, float3 rotation)
     {
         if (_grabber == null || rotation.Length <= 0.0001f)
         {
@@ -2826,15 +2802,15 @@ public sealed class HandTool : Tool
 
     // one press straightens. a second inside the window toggles upright/free and straightens again, so a load
     // switched to free still comes out level -xlinka
-    private void ProcessAlignPress(InteractionLaser laser)
+    private void ProcessAlignPress(InteractionBeam laser)
     {
         double now = World?.TotalTime ?? 0.0;
         if (now - _lastAlignPress < LaserCarry.DoublePressWindow)
         {
             _straightener.Clear();
-            RotationMode.Value = RotationMode.Value == LaserRotationMode.AxisY
-                ? LaserRotationMode.Unconstrained
-                : LaserRotationMode.AxisY;
+            RotationMode.Value = RotationMode.Value == BeamRotationMode.AxisY
+                ? BeamRotationMode.Free
+                : BeamRotationMode.AxisY;
             PreserveHeldGlobalTransforms(() =>
             {
                 if (_grabber?.HolderSlot != null)
@@ -2851,7 +2827,7 @@ public sealed class HandTool : Tool
         _lastAlignPress = now;
     }
 
-    private void AlignHeldObjects(InteractionLaser laser)
+    private void AlignHeldObjects(InteractionBeam laser)
     {
         float3 rootUp = FindUserRootSlot()?.Up ?? float3.Up;
         bool vr = Engine.Current?.InputInterface?.IsVRActive == true;
@@ -2866,7 +2842,7 @@ public sealed class HandTool : Tool
         }
     }
 
-    private bool TryAlignUiSlot(InteractionLaser laser, Slot slot, float3 rootUp)
+    private bool TryAlignUiSlot(InteractionBeam laser, Slot slot, float3 rootUp)
     {
         if (slot.GetComponent<Helio.UI.Canvas>() == null && slot.GetComponent<Helio.UI.RectTransform>() == null)
         {
@@ -2917,7 +2893,6 @@ public sealed class HandTool : Tool
 
         SetDesktopInputSuppression(false);
         SetScrollWheelCapture(false);
-        SetStickPressCapture(false);
         _laser?.ArmRaySmoothing(false);
         _laser?.SetHoldDistance(null);
         _laser?.SetHoldMark(null, float3.Zero);
@@ -2935,7 +2910,7 @@ public sealed class HandTool : Tool
         _menuPushActive = false;
         _holderAxisOffset = 0f;
         _holderRotationOffset = floatQ.Identity;
-        RotationMode.Value = LaserRotationMode.AxisY;
+        RotationMode.Value = BeamRotationMode.AxisY;
         _primaryHeld = false;
         _prevPrimaryHeld = false;
         _secondaryHeld = false;
@@ -2967,22 +2942,22 @@ public sealed class HandTool : Tool
     private static IGrabbable? FindBestGrabbable(Grabber grabber, IInteractionTarget? target, Slot? hitSlot)
     {
         if (hitSlot == null)
-            return target is IGrabbable { AllowOnlyPhysicalGrab: false } own && own is not Component { Enabled.Value: false } ? own : null;
+            return target is IGrabbable { HandGrabOnly: false } own && own is not Component { Enabled.Value: false } ? own : null;
 
         for (var current = hitSlot; current != null && !current.IsRemoved && !current.IsRootSlot; current = current.Parent)
         {
-            if (!ReferenceEquals(current, hitSlot) && current.GetComponent<SearchBlock>() != null)
+            if (!ReferenceEquals(current, hitSlot) && current.GetComponent<SearchStop>() != null)
             {
                 break;
             }
-            if (current.GetComponent<GrabBlock>() is { IsDestroyed: false } block && block.Enabled.Value)
+            if (current.GetComponent<GrabGuard>() is { IsDestroyed: false } block && block.Enabled.Value)
             {
                 return null;
             }
 
             foreach (var grabbable in current.GetComponentsImplementing<IGrabbable>())
             {
-                if (grabbable.AllowOnlyPhysicalGrab || grabbable is Component { Enabled.Value: false })
+                if (grabbable.HandGrabOnly || grabbable is Component { Enabled.Value: false })
                 {
                     continue;
                 }
@@ -3001,7 +2976,7 @@ public sealed class HandTool : Tool
     private static floatQ FacingRotation(float3 forward, float3 up) => LaserCarry.FacingRotation(forward, up);
 
     // controller roll about the beam, root frame, radians
-    private float TwistAngle(InteractionLaser laser)
+    private float TwistAngle(InteractionBeam laser)
     {
         if (_laserSlot == null || _laserSlot.IsDestroyed)
             return 0f;
@@ -3011,7 +2986,7 @@ public sealed class HandTool : Tool
 
     private static float DeltaAngle(float from, float to) => LaserCarry.DeltaAngle(from, to);
 
-    private static floatQ? GetHeadFacingRotation(InteractionLaser laser, float3 rootUp)
+    private static floatQ? GetHeadFacingRotation(InteractionBeam laser, float3 rootUp)
     {
         var input = Engine.Current?.InputInterface;
         floatQ? view = input?.DesktopExternalCameraAim == true ? input.DesktopCameraRotation : laser.FindHeadSlot()?.GlobalRotation;
@@ -3034,7 +3009,7 @@ public sealed class HandTool : Tool
         return FacingRotation(forward.Normalized, rootUp);
     }
 
-    private void ResolveFallbackRay(InteractionLaser laser, out float3 origin, out float3 direction)
+    private void ResolveFallbackRay(InteractionBeam laser, out float3 origin, out float3 direction)
     {
         var input = Engine.Current?.InputInterface;
         if (input != null && !input.IsVRActive)
@@ -3096,59 +3071,21 @@ public sealed class HandTool : Tool
             _wheelCapturedOn = null;
     }
 
-    private void SetStickPressCapture(bool active)
-    {
-        if (_stickPressCaptured == active)
-        {
-            return;
-        }
-
-        _stickPressCaptured = active;
-        if (active)
-            _stickPressCapturedOn = OwnInputState();
-        _stickPressCapturedOn?.SetStickPressCaptured(this, active);
-        if (!active)
-            _stickPressCapturedOn = null;
-    }
-
-    private void RefreshStickPressCapture()
-    {
-        var input = Engine.Current?.InputInterface;
-        var tool = GetUsableToolItem();
-        var actions = input?.Actions?.Interaction(Side.Value);
-        var selection = tool is DevToolItem ? actions?.Select : tool?.UsesSecondary == true ? actions?.Secondary : null;
-        bool selectsWithStick = false;
-        if (input != null && selection != null)
-        {
-            foreach (var binding in selection.Bindings)
-            {
-                var control = binding.Control;
-                if (control.Device != InputDeviceKind.VRController)
-                    continue;
-                selectsWithStick |= control.Control == InputControlCatalog.VRStickPress
-                    || (control.Control == InputControlCatalog.VRSelectPress
-                        && !VRControllerSource.SelectionUsesTouchpad(input, control.Side));
-            }
-        }
-        SetStickPressCapture(IsUnderLocalUser && input?.IsVRActive == true
-            && (IsHoldingObjectsWithLaser || selectsWithStick));
-    }
-
     private void HoldCarryStick(bool carrying)
         => LaserCarry.HoldStickWhile(Engine.Current?.InputInterface?.Actions?.Interaction(Side.Value), carrying, ref _carryStickHeld);
 
-    private Input.Actions.InputBindingMap? _carryInput;
+    private Input.Actions.InputBindingMap? _interactionInput;
 
-    private void BindCarryInput()
+    private void BindInteractionInput()
     {
         var map = Engine.Current?.InputInterface?.Actions;
-        if (ReferenceEquals(map, _carryInput)) return;
-        if (_carryInput != null) _carryInput.BeforeEvaluate -= CaptureCarryInput;
-        _carryInput = map;
-        if (map != null) map.BeforeEvaluate += CaptureCarryInput;
+        if (ReferenceEquals(map, _interactionInput)) return;
+        if (_interactionInput != null) _interactionInput.BeforeEvaluate -= CaptureInteractionInput;
+        _interactionInput = map;
+        if (map != null) map.BeforeEvaluate += CaptureInteractionInput;
     }
 
-    private void CaptureCarryInput()
+    private void CaptureInteractionInput()
     {
         var input = Engine.Current?.InputInterface;
         if (IsDestroyed || !Enabled.Value || !Slot.IsActive || !IsUnderLocalUser
@@ -3160,6 +3097,37 @@ public sealed class HandTool : Tool
             return;
         }
         HoldCarryStick(UsesCarryStick);
+        if (UsesCarryStick)
+            input.Actions?.RequestFreeHandTankControls(Side.Value);
+        var map = input.Actions;
+        var hand = map?.Interaction(Side.Value);
+        if (map == null || hand == null)
+            return;
+        if (IsHoldingObjectsWithLaser)
+            map.HoldActionControls(hand.HoldModifier, InputDeviceKind.VRController);
+        if (input.IsHandClaimed(Side.Value))
+        {
+            map.HoldActionControls(hand.Primary, InputDeviceKind.VRController);
+            map.HoldActionControls(hand.Secondary, InputDeviceKind.VRController);
+            return;
+        }
+        if (DashOwnsThisHand())
+            return;
+
+        // the dev tool selects on the press a tool's secondary uses. a ring this hand opened leaves the tool in it, so
+        // the free hand stays on tank controls - xlinka
+        var tool = GetUsableToolItem();
+        var dev = tool as DevToolItem;
+        if (tool?.UsesSecondary == true || dev?.IsEquippedInHand(this) == true)
+            map.RequestFreeHandTankControls(Side.Value);
+        if (IsContextMenuOpenByThisHand())
+            return;
+        var selection = dev != null
+            ? !IsHoldingObjects && !IsScalingObjects && OwnInputState()?.TriggerCaptured != true && dev.IsEquippedInHand(this)
+                ? hand.Select : null
+            : tool?.UsesSecondary == true ? hand.Secondary : null;
+        if (selection != null)
+            map.HoldActionControls(selection, InputDeviceKind.VRController);
     }
 
     // desktop pad LB + d-pad resizes a carried object but LB is also the blink aim
@@ -3193,7 +3161,7 @@ public sealed class HandTool : Tool
 
     private static float3 ProjectOnPlane(float3 vector, float3 normal) => LaserCarry.ProjectOnPlane(vector, normal);
 
-    private static bool ReadPrimaryPressed(InteractionLaser laser)
+    private static bool ReadPrimaryPressed(InteractionBeam laser)
     {
         var input = Engine.Current?.InputInterface;
         if (input == null)
@@ -3204,13 +3172,13 @@ public sealed class HandTool : Tool
         return input.Actions?.Interaction(laser.ControllerSide.Value).Primary.Held == true;
     }
 
-    private static bool ReadPrimaryDeepPressed(InteractionLaser laser)
+    private static bool ReadPrimaryDeepPressed(InteractionBeam laser)
         => Engine.Current?.InputInterface?.Actions?.Interaction(laser.ControllerSide.Value).Primary.DeepPressed == true;
 
-    private static bool ReadPrimaryDeepHeld(InteractionLaser laser)
+    private static bool ReadPrimaryDeepHeld(InteractionBeam laser)
         => Engine.Current?.InputInterface?.Actions?.Interaction(laser.ControllerSide.Value).Primary.DeepHeld == true;
 
-    private static bool ReadGripPressed(InteractionLaser laser)
+    private static bool ReadGripPressed(InteractionBeam laser)
     {
         var input = Engine.Current?.InputInterface;
         if (input == null)
@@ -3221,7 +3189,7 @@ public sealed class HandTool : Tool
         return input.Actions?.Interaction(laser.ControllerSide.Value).Grab.Held == true;
     }
 
-    private static bool ReadSecondaryPressed(InteractionLaser laser)
+    private static bool ReadSecondaryPressed(InteractionBeam laser)
     {
         var input = Engine.Current?.InputInterface;
         if (input == null)

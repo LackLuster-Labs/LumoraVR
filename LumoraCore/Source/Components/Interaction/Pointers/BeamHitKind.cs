@@ -3,7 +3,7 @@
 
 namespace Lumora.Core.Components.Interaction;
 
-public enum LaserHitClass
+public enum BeamHitKind
 {
     // wins over any nearer Allow hit
     Prefer,
@@ -18,10 +18,10 @@ public interface ILaserPreferredTarget : IInteractionTarget
 {
     // false falls back to an ordinary occluded hit, so a target can drop the request when it is not
     // currently acting as a control
-    bool PreferLaserHit(InteractionLaser laser);
+    bool PreferLaserHit(InteractionBeam laser);
 }
 
 public interface ILaserHitClassifier
 {
-    LaserHitClass ClassifyLaserHit(InteractionLaser laser, Slot hitSlot, IInteractionTarget target);
+    BeamHitKind ClassifyLaserHit(InteractionBeam laser, Slot hitSlot, IInteractionTarget target);
 }

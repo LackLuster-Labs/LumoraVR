@@ -34,11 +34,11 @@ public class GrabSpawner : GrabSpawnerBase, IGrabbable, ICustomInspectorUI
     // never held, only its copies are
     public bool IsGrabbed => false;
     public bool Scalable => false;
-    public bool Receivable => false;
+    public bool Droppable => false;
     public bool CanBeStolen => false;
     public Grabber? Grabber => null;
 
-    bool IGrabbable.AllowOnlyPhysicalGrab => PhysicalOnly.Value;
+    bool IGrabbable.HandGrabOnly => PhysicalOnly.Value;
     int IGrabbable.GrabPriority => GrabPriority.Value;
     public int InteractionTargetPriority => InteractionPriority.Value;
 
@@ -51,7 +51,7 @@ public class GrabSpawner : GrabSpawnerBase, IGrabbable, ICustomInspectorUI
 
     public bool CanGrab(Grabber grabber) => grabber != null && CanSpawn;
 
-    public InteractionDescription GetInteractionDescription(InteractionLaser laser)
+    public InteractionDescription GetInteractionDescription(InteractionBeam laser)
     {
         bool ready = CanSpawn;
         return new InteractionDescription

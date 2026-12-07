@@ -10,7 +10,7 @@ using Lumora.Script;
 namespace Lumora.Core.Components.Touch;
 
 [ComponentCategory("Users/Avatar")]
-public class UserContactSenders : UserRootComponent
+public class UserContactSenders : UserRootPart
 {
     // radii in metres at 1:1 user scale, multiplied by user scale
     [Quantity(typeof(DistanceKind))]

@@ -9,11 +9,11 @@ public static class InteractionLocale
 {
     public static readonly LocaleText Destroy = "Menu.Held.Destroy".AsLocale("Destroy");
     public static readonly LocaleText Duplicate = "Menu.Held.Duplicate".AsLocale("Duplicate");
-    public static readonly LocaleText SaveToInventory = "Menu.Held.Save".AsLocale("Save to Inventory");
+    public static readonly LocaleText SaveToInventory = "Menu.Held.Save".AsLocale("Keep in Inventory");
     public static readonly LocaleText SaveBlocked = "Menu.Held.SaveBlocked".AsLocale("Save Blocked");
     public static readonly LocaleText Protected = "Menu.Held.Protected".AsLocale("Protected");
     public static readonly LocaleText NotSaveable = "Menu.Held.NotSaveable".AsLocale("Not Saveable");
-    public static readonly LocaleText EquipAvatar = "Menu.Held.EquipAvatar".AsLocale("Equip Avatar");
+    public static readonly LocaleText EquipAvatar = "Menu.Held.EquipAvatar".AsLocale("Wear Avatar");
     public static LocaleText IntoNotThere(string folder) => "Menu.Held.IntoNotThere".AsLocale("Into Inventory, not {0}", folder);
     public static readonly LocaleText There = "Menu.Held.There".AsLocale("there");
     public static LocaleText Into(string place) => "Menu.Held.Into".AsLocale("Into {0}", place);
@@ -22,7 +22,7 @@ public static class InteractionLocale
     public static LocaleText ItemOf(string user) => "Menu.Item.ItemOf".AsLocale("{0}'s item", user);
     public static readonly LocaleText SomeonesItem = "Menu.Item.Someones".AsLocale("Someone's item");
 
-    public static readonly LocaleText CreateNew = "Menu.Tool.CreateNew".AsLocale("Create New");
+    public static readonly LocaleText CreateNew = "Menu.Tool.CreateNew".AsLocale("Create...");
     public static readonly LocaleText UnequipTool = "Menu.Tool.Unequip".AsLocale("Unequip Tool");
     public static readonly LocaleText EquipTool = "Menu.Tool.Equip".AsLocale("Equip Tool");
     public static readonly LocaleText ToolsOffHere = "Menu.Tool.OffHere".AsLocale("Tools are off here");

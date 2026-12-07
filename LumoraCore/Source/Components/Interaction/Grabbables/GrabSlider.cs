@@ -10,18 +10,23 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Holder writes this slot position and Value; host updates Value for external position changes. The holder gate grants no other fields.
+// the holder writes this slots position and Value, the host updates Value when the position changes from outside
+// the holder gate grants nothing else
 [ComponentCategory("Interaction/Grabbables")]
 [SingleInstancePerSlot]
 public sealed class GrabSlider : Component, IGrabbable, ISlotGrabSurface, IGrabHolderSurface
 {
     public readonly Sync<bool> AllowGrab;
-    public readonly Sync<bool> AllowSteal;
-    public readonly Sync<bool> AllowOnlyPhysicalGrab;
+    [OldName("AllowSteal")]
+    public readonly Sync<bool> AllowSnatch;
+    [OldName("AllowOnlyPhysicalGrab")]
+    public readonly Sync<bool> HandGrabOnly;
     public readonly Sync<int> GrabPriority;
-    public readonly Sync<bool> DropOnDisable;
+    [OldName("DropOnDisable")]
+    public readonly Sync<bool> ReleaseOnDisable;
 
-    public readonly Sync<bool> EditModeOnly;
+    [OldName("EditModeOnly")]
+    public readonly Sync<bool> BuildersOnly;
     public readonly Sync<GrabUserFilter> UserFilter;
 
     // in the parent's space, Value 0 at Start and 1 a Length along Axis
@@ -57,11 +62,11 @@ public sealed class GrabSlider : Component, IGrabbable, ISlotGrabSurface, IGrabH
     public GrabSlider()
     {
         AllowGrab = new Sync<bool>(this, true);
-        AllowSteal = new Sync<bool>(this, false);
-        AllowOnlyPhysicalGrab = new Sync<bool>(this, false);
+        AllowSnatch = new Sync<bool>(this, false);
+        HandGrabOnly = new Sync<bool>(this, false);
         GrabPriority = new Sync<int>(this, 0);
-        DropOnDisable = new Sync<bool>(this, true);
-        EditModeOnly = new Sync<bool>(this, false);
+        ReleaseOnDisable = new Sync<bool>(this, true);
+        BuildersOnly = new Sync<bool>(this, false);
         UserFilter = new Sync<GrabUserFilter>(this, GrabUserFilter.Anyone);
         Start = new Sync<float3>(this, float3.Zero);
         Axis = new Sync<float3>(this, float3.Right);
@@ -79,10 +84,10 @@ public sealed class GrabSlider : Component, IGrabbable, ISlotGrabSurface, IGrabH
     public bool IsGrabbed => GrabberRef.Target != null;
     public Grabber? Grabber => GrabberRef.Target;
     public bool Scalable => false;
-    public bool Receivable => false;
-    bool IGrabbable.AllowOnlyPhysicalGrab => AllowOnlyPhysicalGrab.Value;
+    public bool Droppable => false;
+    bool IGrabbable.HandGrabOnly => HandGrabOnly.Value;
     int IGrabbable.GrabPriority => GrabPriority.Value;
-    public bool CanBeStolen => AllowSteal.Value;
+    public bool CanBeStolen => AllowSnatch.Value;
     public int InteractionTargetPriority => 0;
 
     public event Action<IGrabbable>? OnLocalGrabbed;
@@ -91,7 +96,7 @@ public sealed class GrabSlider : Component, IGrabbable, ISlotGrabSurface, IGrabH
     bool IPermissionGrabSurface.AllowsGrab => !IsDestroyed && Enabled.Value && AllowGrab.Value;
     bool IPermissionGrabSurface.AllowsGrabBy(IPermissionActor actor)
         => actor is User user && PassesUserGates(user) && Slot?.Parent != null && !Blocked;
-    bool IPermissionGrabSurface.AllowsSteal => AllowSteal.Value;
+    bool IPermissionGrabSurface.AllowsSteal => AllowSnatch.Value;
     IPermissionActor? IPermissionGrabSurface.CurrentHolder => GrabberRef.Target?.OwningUser;
     RefID IGrabHolderSurface.GrabHolderRefId => GrabberRef.ReferenceID;
 
@@ -106,10 +111,10 @@ public sealed class GrabSlider : Component, IGrabbable, ISlotGrabSurface, IGrabH
 
     private bool Blocked => Slot == null || Slot.LocalPosition.IsDriven || Value.IsDriven;
 
-    public InteractionDescription GetInteractionDescription(InteractionLaser laser) => new()
+    public InteractionDescription GetInteractionDescription(InteractionBeam laser) => new()
     {
         Name = Slot?.SlotName.Value,
-        Cursor = AllowGrab.Value && (!IsGrabbed || AllowSteal.Value) && PassesUserGates(World?.LocalUser) ? LaserCursor.Grab : LaserCursor.Disabled,
+        Cursor = AllowGrab.Value && (!IsGrabbed || AllowSnatch.Value) && PassesUserGates(World?.LocalUser) ? LaserCursor.Grab : LaserCursor.Disabled,
         ForceActivate = false,
     };
 
@@ -133,7 +138,7 @@ public sealed class GrabSlider : Component, IGrabbable, ISlotGrabSurface, IGrabH
         var current = GrabberRef.Target;
         if (current == null)
             return true;
-        if (!AllowSteal.Value || ReferenceEquals(current, grabber))
+        if (!AllowSnatch.Value || ReferenceEquals(current, grabber))
             return false;
         var holder = current.OwningUser;
         return holder == null || !ReferenceEquals(holder, grabber.OwningUser ?? World?.LocalUser);
@@ -174,7 +179,7 @@ public sealed class GrabSlider : Component, IGrabbable, ISlotGrabSurface, IGrabH
     public override void OnDisabled()
     {
         base.OnDisabled();
-        if (GrabberRef.Target is { } holder && DropOnDisable.Value)
+        if (GrabberRef.Target is { } holder && ReleaseOnDisable.Value)
             Release(holder);
     }
 
@@ -273,7 +278,7 @@ public sealed class GrabSlider : Component, IGrabbable, ISlotGrabSurface, IGrabH
 
     private bool PassesUserGates(User? user)
     {
-        if (EditModeOnly.Value && !UserEditMode.IsOn(user))
+        if (BuildersOnly.Value && !BuilderAccess.Allows(user))
             return false;
         return UserFilter.Value.Allows(Slot, user);
     }

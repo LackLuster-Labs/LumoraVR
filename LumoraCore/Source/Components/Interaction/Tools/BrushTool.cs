@@ -146,9 +146,9 @@ public sealed class BrushTool : EquippableTool
         UpdateNib();
     }
 
-    public override void OnDequipped()
+    public override void OnUnequipped()
     {
-        base.OnDequipped();
+        base.OnUnequipped();
         EndAll();
     }
 
@@ -401,7 +401,7 @@ public sealed class BrushTool : EquippableTool
                 mesh.Finished.Value = true;
                 var collider = slot.AttachComponent<MeshCollider>();
                 collider.Mesh.Target = mesh;
-                collider.CharacterCollider.Value = false;
+                collider.CharacterSolid.Value = false;
                 slot.AttachComponent<Grabbable>();
             });
         }
@@ -744,6 +744,9 @@ public sealed class BrushTool : EquippableTool
                 Label = BrushLocale.TipName(tip).Resolve(),
                 Detail = BrushLocale.TipDetail(tip).Resolve(),
                 FillColor = tip == current ? ActiveFill : ItemFill,
+                IsToggle = true,
+                IsChoice = true,
+                IsToggled = tip == current,
                 OnPressed = _ => { if (!IsDestroyed) Guarded(() => Kind.Value = pick); },
             });
         }
@@ -770,6 +773,10 @@ public sealed class BrushTool : EquippableTool
                 Label = "",
                 Detail = Hex(swatch),
                 FillColor = Rgba(swatch),
+                Swatch = true,
+                IsToggle = true,
+                IsChoice = true,
+                IsToggled = SameColour(swatch, Color.Value),
                 OnPressed = _ => { if (!IsDestroyed) Guarded(() => Color.Value = pick); },
             });
         }
@@ -784,6 +791,7 @@ public sealed class BrushTool : EquippableTool
             Label = BrushLocale.Colour.Resolve(),
             Detail = Hex(Color.Value),
             FillColor = Rgba(Color.Value),
+            Swatch = true,
             SubPage = colours,
         });
 
@@ -842,6 +850,9 @@ public sealed class BrushTool : EquippableTool
         => metres < 0.01f ? $"{metres * 1000f:0} mm" : $"{metres * 100f:0.#} cm";
 
     private string SmoothLabel() => BrushLocale.Smooth.WithArgs($"{Smoothing.Value * 100f:0}%").Resolve();
+
+    private static bool SameColour(colorHDR a, colorHDR b)
+        => MathF.Abs(a.r - b.r) < 0.002f && MathF.Abs(a.g - b.g) < 0.002f && MathF.Abs(a.b - b.b) < 0.002f;
 
     private static float[] Rgba(colorHDR c)
         => new[] { System.Math.Clamp(c.r, 0f, 1f), System.Math.Clamp(c.g, 0f, 1f), System.Math.Clamp(c.b, 0f, 1f), 0.95f };

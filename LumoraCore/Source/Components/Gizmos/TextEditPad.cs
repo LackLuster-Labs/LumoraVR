@@ -14,7 +14,7 @@ namespace Lumora.Core.Components.Gizmos;
 public sealed class TextEditPad : Component, ILaserPointerTarget, ILaserPreferredTarget
 {
     public readonly SyncRef<TextRenderer> Text = new();
-    public readonly SyncRef<OverlayUnlitMaterial> Face = new();
+    public readonly SyncRef<UnlitOverlayMaterial> Face = new();
 
     private readonly Dictionary<int, (bool Pressed, bool Armed, bool Ends)> _pointers = new();
     private bool _wasHot;
@@ -27,7 +27,7 @@ public sealed class TextEditPad : Component, ILaserPointerTarget, ILaserPreferre
     private bool CanUse => Enabled.Value && Slot.IsActive && Target != null
         && Slot.GetComponentInParents<TextGizmo>() is { IsVisible: true };
 
-    public InteractionDescription GetInteractionDescription(InteractionLaser laser) => new()
+    public InteractionDescription GetInteractionDescription(InteractionBeam laser) => new()
     {
         Name = TextEditSession.IsEditing(Target)
             ? "Gizmo.Text.Pad.Finish".AsLocale("Finish editing").Resolve()
@@ -35,9 +35,9 @@ public sealed class TextEditPad : Component, ILaserPointerTarget, ILaserPreferre
         Cursor = LaserCursor.Default,
     };
 
-    public bool PreferLaserHit(InteractionLaser laser) => CanUse;
+    public bool PreferLaserHit(InteractionBeam laser) => CanUse;
 
-    public bool TryGetLaserPointerHit(InteractionLaser laser, in float3 origin, in float3 direction,
+    public bool TryGetLaserPointerHit(InteractionBeam laser, in float3 origin, in float3 direction,
         float maxDistance, out LaserPointerHit hit)
     {
         hit = default;
@@ -57,7 +57,7 @@ public sealed class TextEditPad : Component, ILaserPointerTarget, ILaserPreferre
         return true;
     }
 
-    public void UpdateLaserPointer(InteractionLaser laser, int pointerId, in float3 origin,
+    public void UpdateLaserPointer(InteractionBeam laser, int pointerId, in float3 origin,
         in float3 direction, bool isPressed)
     {
         if (!TryGetLaserPointerHit(laser, origin, direction, float.MaxValue, out _))
@@ -83,7 +83,7 @@ public sealed class TextEditPad : Component, ILaserPointerTarget, ILaserPreferre
         RefreshLook();
     }
 
-    public void ClearLaserPointer(InteractionLaser laser, int pointerId)
+    public void ClearLaserPointer(InteractionBeam laser, int pointerId)
     {
         _pointers.Remove(pointerId);
         RefreshLook();
@@ -123,7 +123,7 @@ public sealed class TextEditPad : Component, ILaserPointerTarget, ILaserPreferre
         _painted = true;
         _wasHot = hot;
         var tint = hot ? new colorHDR(0.95f, 0.5f, 0.95f, 0.85f) : new colorHDR(0.16f, 0.12f, 0.22f, 0.7f);
-        material.FrontTintColor.Value = tint;
-        material.BehindTintColor.Value = new colorHDR(tint.r, tint.g, tint.b, tint.a * 0.6f);
+        material.BaseColor.Value = tint;
+        material.HiddenColor.Value = new colorHDR(tint.r, tint.g, tint.b, tint.a * 0.6f);
     }
 }

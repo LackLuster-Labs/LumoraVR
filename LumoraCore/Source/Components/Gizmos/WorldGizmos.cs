@@ -33,7 +33,7 @@ public sealed class WorldGizmos
     private readonly Dictionary<Slot, List<SlotGizmo>> _byTarget = new();
     private readonly Dictionary<User, List<SlotGizmo>> _byOwner = new();
     private readonly List<SlotGizmo> _pool = new();
-    private readonly Dictionary<GizmoMaterialKind, OverlayUnlitMaterial> _materials = new();
+    private readonly Dictionary<GizmoMaterialKind, UnlitOverlayMaterial> _materials = new();
 
     // no pool, each is a different type and a light gizmo cant be re-pointed at a collider -xlinka
     private readonly Dictionary<Component, List<ComponentGizmo>> _byComponent = new();
@@ -132,7 +132,7 @@ public sealed class WorldGizmos
 
     // every gizmo in the world shares the same eight providers, so a selection change allocates no material
     // components and the renderers batch
-    public OverlayUnlitMaterial? GetMaterial(World? world, GizmoMaterialKind kind)
+    public UnlitOverlayMaterial? GetMaterial(World? world, GizmoMaterialKind kind)
     {
         // through the container first, a parked or moved one takes its materials with it
         var root = Root(world);
@@ -152,18 +152,18 @@ public sealed class WorldGizmos
         // one slot cant be matched back to their tint
         string name = kind.ToString();
         var host = _chrome.FindChild(name, recursive: false) ?? _chrome.AddSlot(name);
-        var material = host.GetComponent<OverlayUnlitMaterial>();
+        var material = host.GetComponent<UnlitOverlayMaterial>();
         if (material == null)
         {
             var tint = TintFor(kind);
-            material = host.AttachComponent<OverlayUnlitMaterial>();
+            material = host.AttachComponent<UnlitOverlayMaterial>();
             // alpha blended never additive, a handle is a colour over the scene not light
             // additive stacks front and back faces onto whats behind, blows past white and the glow pass blooms it
             // across the room, green worst of all
             material.BlendMode.Value = BlendMode.Alpha;
             // never quite solid so the edge or corner being lined up still reads through a handle over it
-            material.FrontTintColor.Value = new colorHDR(tint.r, tint.g, tint.b, tint.a);
-            material.BehindTintColor.Value = new colorHDR(tint.r, tint.g, tint.b, tint.a * 0.3f);
+            material.BaseColor.Value = new colorHDR(tint.r, tint.g, tint.b, tint.a);
+            material.HiddenColor.Value = new colorHDR(tint.r, tint.g, tint.b, tint.a * 0.3f);
         }
         _materials[kind] = material;
         return material;

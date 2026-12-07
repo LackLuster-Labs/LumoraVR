@@ -13,7 +13,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components.Interaction;
 
-// RecordingUser syncs so every peer displays the recording indicator.
+// RecordingUser syncs so every peer shows the recording indicator
 [ComponentCategory("Interaction/Tools")]
 public sealed class MicTool : EquippableTool
 {
@@ -57,7 +57,7 @@ public sealed class MicTool : EquippableTool
     public override void OnInit()
     {
         base.OnInit();
-        EquipName.Value = "Microphone Tool";
+        EquipName.Value = "Voice Recorder";
         Format.Value = RecordingFormat.Opus;
         Press.Value = MicPress.Hold;
         Signal.Value = MicSignal.Voice;
@@ -87,8 +87,8 @@ public sealed class MicTool : EquippableTool
 
         var body = Part(visual, "Body", new float3(0f, 0.012f, 0f));
         var handle = body.GetComponent<ConeMesh>() ?? body.AttachComponent<ConeMesh>();
-        handle.RadiusBase.Value = 0.0105f;
-        handle.RadiusTop.Value = 0.0135f;
+        handle.BottomRadius.Value = 0.0105f;
+        handle.TopRadius.Value = 0.0135f;
         handle.Height.Value = 0.1f;
         handle.Segments.Value = 24;
         var metal = Metal(body, Graphite, 0.55f, 0.6f);
@@ -135,10 +135,10 @@ public sealed class MicTool : EquippableTool
         return slot;
     }
 
-    private static PBS_Metallic Metal(Slot slot, colorHDR albedo, float metallic, float smoothness)
+    private static LitMaterial Metal(Slot slot, colorHDR albedo, float metallic, float smoothness)
     {
-        var material = slot.GetComponent<PBS_Metallic>() ?? slot.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = albedo;
+        var material = slot.GetComponent<LitMaterial>() ?? slot.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = albedo;
         material.Metallic.Value = metallic;
         material.Smoothness.Value = smoothness;
         return material;
@@ -147,7 +147,7 @@ public sealed class MicTool : EquippableTool
     private static UnlitMaterial Glow(Slot slot, colorHDR tint)
     {
         var material = slot.GetComponent<UnlitMaterial>() ?? slot.AttachComponent<UnlitMaterial>();
-        material.TintColor.Value = tint;
+        material.BaseColor.Value = tint;
         material.UseVertexColor.Value = false;
         return material;
     }
@@ -173,16 +173,16 @@ public sealed class MicTool : EquippableTool
             _tally = visual?.FindChild("Tally", recursive: false)?.GetComponent<UnlitMaterial>();
         var ring = live ? Live(1.8f) : RingIdle;
         var tally = live ? Live(2.6f) : TallyIdle;
-        bool ringOff = _ring is { IsDestroyed: false } r && !r.TintColor.Value.Equals(ring);
-        bool tallyOff = _tally is { IsDestroyed: false } t && !t.TintColor.Value.Equals(tally);
+        bool ringOff = _ring is { IsDestroyed: false } r && !r.BaseColor.Value.Equals(ring);
+        bool tallyOff = _tally is { IsDestroyed: false } t && !t.BaseColor.Value.Equals(tally);
         if (!ringOff && !tallyOff)
             return;
         Guarded(() =>
         {
             if (ringOff)
-                _ring!.TintColor.Value = ring;
+                _ring!.BaseColor.Value = ring;
             if (tallyOff)
-                _tally!.TintColor.Value = tally;
+                _tally!.BaseColor.Value = tally;
         });
     }
 
@@ -204,9 +204,9 @@ public sealed class MicTool : EquippableTool
         return true;
     }
 
-    public override void OnDequipped()
+    public override void OnUnequipped()
     {
-        base.OnDequipped();
+        base.OnUnequipped();
         Finish(keep: true);
     }
 
@@ -341,7 +341,7 @@ public sealed class MicTool : EquippableTool
         Slot slot;
         try
         {
-            slot = world.AddSpawnSlot(root, "Audio Recording");
+            slot = world.AddSpawnSlot(root, "Voice Recording");
             slot.Persistent.Value = false;
             InspectorSpawnPose.PlaceInFront(slot, world, 1f);
         }
@@ -394,6 +394,8 @@ public sealed class MicTool : EquippableTool
         }
 
         var player = await FavouriteSpawn.FillAsync<AudioPlayer>(slot, FavouriteKind.AudioPlayer);
+        // a favourite lands in a later update, the rest goes on in the world's update and not between frames - xlinka
+        await WorldContext.ToWorld();
         if (slot.IsDestroyed)
             return;
         using (world.EnterSpawnAllocation())

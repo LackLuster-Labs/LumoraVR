@@ -5,11 +5,11 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Interaction;
 
-public interface ILaserInteractionModifier
+public interface IBeamModifier
 {
-    float? GetSmoothSpeed(InteractionLaser laser, in float3 newPoint, in float3 oldPoint);
+    float? GetSmoothSpeed(InteractionBeam laser, in float3 newPoint, in float3 oldPoint);
 
-    float3 FilterPoint(InteractionLaser laser, in float3 point);
+    float3 FilterPoint(InteractionBeam laser, in float3 point);
 
     bool IsInteractionHit(in float3 point, in float3 direction);
 }

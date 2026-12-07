@@ -94,7 +94,7 @@ public class TextGizmo : ComponentGizmo
         var quad = icon.AttachComponent<QuadMesh>();
         quad.Size.Value = float2.One;
         var ink = Overlay(icon, new colorHDR(1f, 0.92f, 1f, 1f));
-        ink.Texture.Target = picture;
+        ink.BaseTexture.Target = picture;
         Render(icon, quad, ink);
     }
 
@@ -132,17 +132,17 @@ public class TextGizmo : ComponentGizmo
         MarkShapeDirty();
     }
 
-    private static OverlayUnlitMaterial Overlay(Slot slot, in colorHDR tint)
+    private static UnlitOverlayMaterial Overlay(Slot slot, in colorHDR tint)
     {
-        var material = slot.AttachComponent<OverlayUnlitMaterial>();
+        var material = slot.AttachComponent<UnlitOverlayMaterial>();
         material.BlendMode.Value = BlendMode.Alpha;
         material.Culling.Value = Culling.None;
-        material.FrontTintColor.Value = tint;
-        material.BehindTintColor.Value = new colorHDR(tint.r, tint.g, tint.b, tint.a * 0.6f);
+        material.BaseColor.Value = tint;
+        material.HiddenColor.Value = new colorHDR(tint.r, tint.g, tint.b, tint.a * 0.6f);
         return material;
     }
 
-    private static void Render(Slot slot, ProceduralMesh mesh, OverlayUnlitMaterial material)
+    private static void Render(Slot slot, ProceduralMesh mesh, UnlitOverlayMaterial material)
     {
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;

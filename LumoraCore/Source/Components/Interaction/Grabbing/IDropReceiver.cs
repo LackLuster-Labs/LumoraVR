@@ -3,8 +3,8 @@
 
 namespace Lumora.Core.Components.Interaction;
 
-// Full release offers each object to the nearest accepting Component receiver.
-public interface IGrabbableReceiver
+// a full release offers each object to the nearest accepting Component receiver
+public interface IDropReceiver
 {
     // smaller distance wins, null declines -xlinka
     float? GetReceiveDistance(IGrabbable grabbable, Grabber grabber);

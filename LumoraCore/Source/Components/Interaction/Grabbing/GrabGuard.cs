@@ -3,8 +3,9 @@
 
 namespace Lumora.Core.Components.Interaction;
 
+// stops the parent chain grab search at this slot, descendants can still be grabbable
 [ComponentCategory("Interaction")]
 [SingleInstancePerSlot]
-public sealed class SearchBlock : Component
+public sealed class GrabGuard : Component
 {
 }

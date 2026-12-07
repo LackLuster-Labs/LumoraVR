@@ -17,7 +17,7 @@ using Lumora.Core.Security;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Clipboard and screenshot exports both require Save a copy permission.
+// clipboard and screenshot exports both need Save a copy permission
 public static class HeldPictureActions
 {
     // unpacked for the clipboard a side past this is hundreds of megabytes a copy
@@ -57,6 +57,7 @@ public static class HeldPictureActions
             page.AddItem(new ContextMenuItem
             {
                 Group = ContextMenuGroup.Held,
+                Colour = ActionColour.PictureSave,
                 Label = SteamLabel.Resolve(),
                 Detail = refused ?? (moving ? FirstFrame : SteamDetail).Resolve(),
                 FillColor = refused != null ? BlockedFill : SteamFill,
@@ -70,6 +71,7 @@ public static class HeldPictureActions
             page.AddItem(new ContextMenuItem
             {
                 Group = ContextMenuGroup.Held,
+                Colour = ActionColour.PictureCopy,
                 Label = CopyLabel.Resolve(),
                 Detail = unavailable ?? refused,
                 IsEnabled = unavailable == null,
