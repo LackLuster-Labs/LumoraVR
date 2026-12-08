@@ -7,7 +7,7 @@ using Lumora.Script;
 namespace Lumora.Core.Components.Meshes;
 
 // cylinder shaft along +Y from the origin, cone tip on top, total length = ShaftLength + TipLength
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class ArrowMesh : ProceduralMesh
 {
 
@@ -68,7 +68,7 @@ public class ArrowMesh : ProceduralMesh
         // Segment count is baked into the shape's topology, changing it rebuilds
         bool rebuild = arrow != null && arrow.Segments != System.Math.Max(3, _segments);
 
-        uploadHint[MeshUploadHint.Flag.Geometry] = arrow == null || rebuild;
+        meshChanges[MeshChanges.Part.Geometry] = arrow == null || rebuild;
 
         if (arrow == null || rebuild)
         {

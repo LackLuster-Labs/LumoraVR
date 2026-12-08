@@ -17,7 +17,8 @@ public class MeshRenderer : ImplementableComponent
     public readonly SyncRef<Component> Mesh;
 
     public readonly SyncAssetList<MaterialAsset> Materials;
-    public readonly SyncAssetList<MaterialPropertyBlockAsset> MaterialPropertyBlocks;
+    [OldName("MaterialPropertyBlocks")]
+    public readonly SyncAssetList<MaterialPropertyBlockAsset> SurfaceOverrides;
     public readonly SyncIntList SurfaceRenderPriorities;
 
     public readonly Sync<ShadowCastMode> ShadowCastMode;
@@ -28,6 +29,33 @@ public class MeshRenderer : ImplementableComponent
     // each surface is its own MeshInstance3D ordered by SortingOffset, gets round godots piss poor 256-level
     // render_priority cap -xlinka
     public bool PerSurfaceOrdering { get; set; }
+
+    private Slot? _transparencySortRoot;
+    public Slot? TransparencySortRoot
+    {
+        get => _transparencySortRoot;
+        set
+        {
+            if (ReferenceEquals(_transparencySortRoot, value))
+                return;
+            _transparencySortRoot = value;
+            RunApplyChanges();
+        }
+    }
+
+    // the group draws before every see-through thing of the same priority, see Canvas.SortsFirst
+    private bool _transparencySortFirst;
+    public bool TransparencySortFirst
+    {
+        get => _transparencySortFirst;
+        set
+        {
+            if (_transparencySortFirst == value)
+                return;
+            _transparencySortFirst = value;
+            RunApplyChanges();
+        }
+    }
 
     // surface key in that mode = SortingOrder * stride + index
     public const float PerSurfaceSortStride = 1024f;
@@ -127,7 +155,7 @@ public class MeshRenderer : ImplementableComponent
     }
 
     public bool MaterialsChanged { get; set; }
-    public bool MaterialPropertyBlocksChanged { get; set; }
+    public bool SurfaceOverridesChanged { get; set; }
     public bool SurfaceRenderPrioritiesChanged { get; set; }
     public bool SurfaceAssignmentsChanged { get; set; }
 
@@ -207,7 +235,7 @@ public class MeshRenderer : ImplementableComponent
     {
         Mesh = new SyncRef<Component>(this);
         Materials = new SyncAssetList<MaterialAsset>(this);
-        MaterialPropertyBlocks = new SyncAssetList<MaterialPropertyBlockAsset>(this);
+        SurfaceOverrides = new SyncAssetList<MaterialPropertyBlockAsset>(this);
         SurfaceRenderPriorities = new SyncIntList(this);
         ShadowCastMode = new Sync<ShadowCastMode>(this, Components.ShadowCastMode.On);
         SortingOrder = new Sync<int>(this, 0);
@@ -217,7 +245,7 @@ public class MeshRenderer : ImplementableComponent
     {
         base.OnAwake();
         Materials.OnChanged += OnMaterialsChanged;
-        MaterialPropertyBlocks.OnChanged += OnMaterialPropertyBlocksChanged;
+        SurfaceOverrides.OnChanged += OnSurfaceOverridesChanged;
         SurfaceRenderPriorities.OnChanged += OnSurfaceRenderPrioritiesChanged;
         // plain SyncRef<Component> doesnt re-fire on resolve, thanks for nothing, and a joiners provider can decode
         // after this -xlinka
@@ -253,7 +281,7 @@ public class MeshRenderer : ImplementableComponent
     private void ApplyDormant(bool dormant)
     {
         DormantDraw.Mark(Materials, dormant);
-        DormantDraw.Mark(MaterialPropertyBlocks, dormant);
+        DormantDraw.Mark(SurfaceOverrides, dormant);
         // woken surfaces count as loading again so the hook keeps them hidden till their pictures are back
         if (dormant)
             _loadingSurfaces.Reset();
@@ -276,11 +304,11 @@ public class MeshRenderer : ImplementableComponent
         RunApplyChanges();
     }
 
-    private void OnMaterialPropertyBlocksChanged(SyncAssetList<MaterialPropertyBlockAsset> list)
+    private void OnSurfaceOverridesChanged(SyncAssetList<MaterialPropertyBlockAsset> list)
     {
         if (Dormant)
             DormantDraw.Mark(list, true);
-        MaterialPropertyBlocksChanged = true;
+        SurfaceOverridesChanged = true;
         RunApplyChanges();
     }
 
@@ -294,7 +322,7 @@ public class MeshRenderer : ImplementableComponent
     {
         _dormancy?.Stop();
         Materials.OnChanged -= OnMaterialsChanged;
-        MaterialPropertyBlocks.OnChanged -= OnMaterialPropertyBlocksChanged;
+        SurfaceOverrides.OnChanged -= OnSurfaceOverridesChanged;
         SurfaceRenderPriorities.OnChanged -= OnSurfaceRenderPrioritiesChanged;
         base.OnDestroy();
     }

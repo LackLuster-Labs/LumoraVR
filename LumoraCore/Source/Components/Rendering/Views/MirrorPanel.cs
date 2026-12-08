@@ -74,11 +74,11 @@ public sealed class MirrorPanel : Component, IInspectorActionHandler
         rect.OffsetMax.Value = new float2(CanvasWidth / 2f, CanvasHeight / 2f);
         _controlsSlot.AttachComponent<Canvas>();
         _font = _controlsSlot.AddSlot("Font").AttachComponent<FontProvider>();
-        _font.URL.Value = ImportDialog.ResolveFontUrl(World) ?? DashTheme.FontRegular;
+        _font.URL.Value = ImportPanel.ResolveFontUrl(World) ?? DashTheme.FontRegular;
         _font.FallbackURLs.Add(DashTheme.FontRegular);
         _contentSlot = _controlsSlot.AddSlot("Content");
         FillRect(_contentSlot);
-        _contentSlot.AttachComponent<GraphicChunkRoot>();
+        _contentSlot.AttachComponent<DrawBatchRoot>();
         Layout();
         RebuildContent();
     }
@@ -107,7 +107,7 @@ public sealed class MirrorPanel : Component, IInspectorActionHandler
         var mesh = _frameSlot.GetOrAttachComponent<RoundedQuadMesh>();
         mesh.CornerRadius.Value = FrameMargin;
         mesh.CornerSegments.Value = 4;
-        mesh.DualSided.Value = false;
+        mesh.DoubleSided.Value = false;
         _frameSlot.LocalPosition.Value = new float3(0f, 0f, 0.004f);
         _frameSlot.LocalRotation.Value = floatQ.AxisAngleRad(float3.Up, MathF.PI);
         _frameSlot.GetOrAttachComponent<RenderLayerOverride>().Layer.Value = RenderLayerOverride.MirrorLayer;
@@ -179,15 +179,15 @@ public sealed class MirrorPanel : Component, IInspectorActionHandler
         background.OutlineThickness.Value = DashTheme.OutlineWidth;
         var contents = popup.AddSlot("Buttons");
         FillRect(contents);
-        contents.AttachComponent<GraphicChunkRoot>();
+        contents.AttachComponent<DrawBatchRoot>();
         ui = Builder(contents);
         var column = ui.VerticalLayout(8f, 16f);
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
         FillRect(ui.Current);
         int pixels = mirror.LocalResolution > 0 ? mirror.LocalResolution : mirror.Resolution.Value;
         // none lit while the reflection reaches as far as the viewer sees
-        float? distance = mirror.LocalRenderDistance ?? mirror.OverrideFarClip.Value;
+        float? distance = mirror.LocalRenderDistance ?? mirror.FarClip.Value;
         Label(ui, RenderingLocale.MirrorResolution);
         ui.PushStyle().MinHeight(56f).PreferredHeight(56f);
         ui.HorizontalLayout(8f);
@@ -195,7 +195,7 @@ public sealed class MirrorPanel : Component, IInspectorActionHandler
         Choice(ui, "2K", OnQualityHigh, pixels > 1024 && pixels <= 2048);
         Choice(ui, "4K", OnQualityUltra, pixels > 2048 && pixels <= 4096);
         Choice(ui, "8K", OnQualityMaximum, pixels > 4096);
-        ui.NestOut();
+        ui.Ascend();
         ui.PopStyle();
         ui.PushStyle().FontSize(18f).TextColor(DashTheme.TextDim).MinHeight(24f).PreferredHeight(24f);
         _resolutionStatus = ui.Text(string.Empty);
@@ -207,7 +207,7 @@ public sealed class MirrorPanel : Component, IInspectorActionHandler
         Choice(ui, "10 m", OnDistanceNear, distance <= 10f);
         Choice(ui, "40 m", OnDistanceRoom, distance > 10f && distance <= 40f);
         Choice(ui, "100 m", OnDistanceFar, distance > 40f);
-        ui.NestOut();
+        ui.Ascend();
         ui.PopStyle();
         Label(ui, RenderingLocale.MirrorAspect);
         ui.PushStyle().MinHeight(56f).PreferredHeight(56f);
@@ -217,7 +217,7 @@ public sealed class MirrorPanel : Component, IInspectorActionHandler
         Choice(ui, "4:3", OnAspectStandard, MathF.Abs(ratio - 4f / 3f) < .01f);
         Choice(ui, "16:9", OnAspectWide, MathF.Abs(ratio - 16f / 9f) < .01f);
         Choice(ui, "9:16", OnAspectPortrait, MathF.Abs(ratio - 9f / 16f) < .01f);
-        ui.NestOut();
+        ui.Ascend();
         ui.PopStyle();
         Label(ui, RenderingLocale.MirrorReflection);
         ui.PushStyle().MinHeight(56f).PreferredHeight(56f);
@@ -225,7 +225,7 @@ public sealed class MirrorPanel : Component, IInspectorActionHandler
         Choice(ui, mirror.ShadowsDisabled ? RenderingLocale.MirrorShadowsOff : RenderingLocale.MirrorShadowsOn, OnShadowsPressed, !mirror.ShadowsDisabled);
         Choice(ui, mirror.LightsDisabled ? RenderingLocale.MirrorLightsOff : RenderingLocale.MirrorLightsOn, OnLightsPressed, !mirror.LightsDisabled);
         Choice(ui, mirror.LocalUsersOnly ? RenderingLocale.MirrorLiteOn : RenderingLocale.MirrorLiteOff, OnUsersOnlyPressed, mirror.LocalUsersOnly);
-        ui.NestOut();
+        ui.Ascend();
         ui.PopStyle();
     }
 

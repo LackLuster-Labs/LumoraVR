@@ -20,7 +20,8 @@ public sealed class ParticleOrientByVelocity : ParticleModuleBase
 
     // speed band above the minimum where alignment fades in, 0 snaps
     [Quantity(typeof(SpeedKind))]
-    public readonly Sync<float> VelocityTransitionRange = new();
+    [OldName("VelocityTransitionRange")]
+    public readonly Sync<float> SpeedFadeRange = new();
 
     internal override bool RequiresRotationSimulation => true;
 
@@ -30,13 +31,13 @@ public sealed class ParticleOrientByVelocity : ParticleModuleBase
         Up.Value = float3.Up;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new OrientByVelocity();
+    internal override ParticleSimModule CreateSimModule() => new FaceVelocity();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var orient = (OrientByVelocity)module;
+        var orient = (FaceVelocity)module;
         orient.Up = Up.Value;
         orient.MinimumVelocity = MinimumVelocity.Value;
-        orient.VelocityTransitionRange = VelocityTransitionRange.Value;
+        orient.SpeedFadeRange = SpeedFadeRange.Value;
     }
 }

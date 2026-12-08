@@ -7,20 +7,23 @@ using Lumora.Core.Phos;
 namespace Lumora.Core.Components.Meshes;
 
 // front faces along cross(Vertex1 - Vertex0, Vertex2 - Vertex0), the default one faces -Z like a quad
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class TriangleMesh : ProceduralMesh
 {
-    public readonly ProceduralMeshVertex Vertex0;
-    public readonly ProceduralMeshVertex Vertex1;
-    public readonly ProceduralMeshVertex Vertex2;
+    public readonly MeshCorner Vertex0;
+    public readonly MeshCorner Vertex1;
+    public readonly MeshCorner Vertex2;
 
     // off = each vertexs own Normal, turned round on the back face
-    public readonly Sync<bool> AutoNormals;
+    [OldName("AutoNormals")]
+    public readonly Sync<bool> ComputeNormals;
 
     // off = each vertexs own Tangent
-    public readonly Sync<bool> AutoTangents;
+    [OldName("AutoTangents")]
+    public readonly Sync<bool> ComputeTangents;
 
-    public readonly Sync<bool> DualSided;
+    [OldName("DualSided")]
+    public readonly Sync<bool> DoubleSided;
 
     private PhosTriangleSubmesh? _submesh;
     private int _firstVertex;
@@ -37,15 +40,15 @@ public class TriangleMesh : ProceduralMesh
     public TriangleMesh()
     {
         // V counts down from the top so the picture stands upright on the default triangle
-        Vertex0 = new ProceduralMeshVertex(new float3(-1f, -1f, 0f), new float2(0f, 1f));
-        Vertex1 = new ProceduralMeshVertex(new float3(0f, 1f, 0f), new float2(0.5f, 0f));
-        Vertex2 = new ProceduralMeshVertex(new float3(1f, -1f, 0f), new float2(1f, 1f));
-        AutoNormals = new Sync<bool>(this, true);
-        AutoTangents = new Sync<bool>(this, true);
-        DualSided = new Sync<bool>(this, false);
+        Vertex0 = new MeshCorner(new float3(-1f, -1f, 0f), new float2(0f, 1f));
+        Vertex1 = new MeshCorner(new float3(0f, 1f, 0f), new float2(0.5f, 0f));
+        Vertex2 = new MeshCorner(new float3(1f, -1f, 0f), new float2(1f, 1f));
+        ComputeNormals = new Sync<bool>(this, true);
+        ComputeTangents = new Sync<bool>(this, true);
+        DoubleSided = new Sync<bool>(this, false);
     }
 
-    public ProceduralMeshVertex this[int index] => index switch
+    public MeshCorner this[int index] => index switch
     {
         0 => Vertex0,
         1 => Vertex1,
@@ -55,9 +58,9 @@ public class TriangleMesh : ProceduralMesh
     public override void OnAwake()
     {
         base.OnAwake();
-        SubscribeToChanges(AutoNormals);
-        SubscribeToChanges(AutoTangents);
-        SubscribeToChanges(DualSided);
+        SubscribeToChanges(ComputeNormals);
+        SubscribeToChanges(ComputeTangents);
+        SubscribeToChanges(DoubleSided);
         Vertex0.Listen(MeshChanged);
         Vertex1.Listen(MeshChanged);
         Vertex2.Listen(MeshChanged);
@@ -65,9 +68,9 @@ public class TriangleMesh : ProceduralMesh
 
     protected override void PrepareAssetUpdateData()
     {
-        _dualSided = DualSided.Value;
-        _autoNormals = AutoNormals.Value;
-        _autoTangents = AutoTangents.Value;
+        _dualSided = DoubleSided.Value;
+        _autoNormals = ComputeNormals.Value;
+        _autoTangents = ComputeTangents.Value;
         for (int i = 0; i < 3; i++)
         {
             var vertex = this[i];
@@ -123,7 +126,7 @@ public class TriangleMesh : ProceduralMesh
         }
         if (_autoTangents)
             PhosNormals.Tangents(mesh, _submesh!, 0, sides, _firstVertex, sides * 3);
-        uploadHint[MeshUploadHint.Flag.Geometry] = setup;
+        meshChanges[MeshChanges.Part.Geometry] = setup;
     }
 
     protected override void ClearMeshData()

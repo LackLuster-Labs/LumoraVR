@@ -16,8 +16,8 @@ public sealed class ParticleRotation3DInitializer : ParticleModuleBase
 
     public readonly Sync<float3> EulerAngles = new();
 
-    internal override ParticleSimModule CreateSimModule() => new Rotation3DConstantInitializer();
+    internal override ParticleSimModule CreateSimModule() => new InitialRotation();
 
     internal override void PushParameters(ParticleSimModule module)
-        => ((Rotation3DConstantInitializer)module).EulerAngles = EulerAngles.Value;
+        => ((InitialRotation)module).EulerAngles = EulerAngles.Value;
 }

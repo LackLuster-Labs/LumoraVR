@@ -7,7 +7,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class SphereMesh : ProceduralMesh
 {
 
@@ -22,7 +22,8 @@ public class SphereMesh : ProceduralMesh
 
     public readonly Sync<float2> UVScale;
 
-    public readonly Sync<bool> DualSided;
+    [OldName("DualSided")]
+    public readonly Sync<bool> DoubleSided;
 
     private PhosSphere? sphere;
     private PhosTriangleSubmesh? _submesh;
@@ -39,7 +40,7 @@ public class SphereMesh : ProceduralMesh
         Rings = new Sync<int>(this, 16);
         Shading = new Sync<SphereShading>(this, SphereShading.Smooth);
         UVScale = new Sync<float2>(this, float2.One);
-        DualSided = new Sync<bool>(this, false);
+        DoubleSided = new Sync<bool>(this, false);
     }
 
     public override void OnAwake()
@@ -51,7 +52,7 @@ public class SphereMesh : ProceduralMesh
         SubscribeToChanges(Rings);
         SubscribeToChanges(Shading);
         SubscribeToChanges(UVScale);
-        SubscribeToChanges(DualSided);
+        SubscribeToChanges(DoubleSided);
     }
 
     protected override bool BuildsOffThread => true;
@@ -90,7 +91,7 @@ public class SphereMesh : ProceduralMesh
 
         sphere.Update();
 
-        uploadHint[MeshUploadHint.Flag.Geometry] = geometryChanged;
+        meshChanges[MeshChanges.Part.Geometry] = geometryChanged;
     }
 
     protected override void ClearMeshData()

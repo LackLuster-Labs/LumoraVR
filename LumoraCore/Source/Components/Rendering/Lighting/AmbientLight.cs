@@ -114,6 +114,15 @@ public class AmbientLight : ImplementableComponent, ICustomInspectorUI
         }
     }
 
+    // the one this world shows, for a bake reading the world's ambient - xlinka
+    public static AmbientLight? ActiveIn(World? world)
+    {
+        foreach (var candidate in Snapshot(world))
+            if (candidate._isActive && !candidate.IsDestroyed)
+                return candidate;
+        return null;
+    }
+
     private static AmbientLight[] Snapshot(World? world)
     {
         if (world == null)

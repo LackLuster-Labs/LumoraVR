@@ -73,7 +73,8 @@ public class ReflectionProbe : ImplementableComponent, ICustomInspectorUI, IInsp
     public readonly Lumora.Core.Assets.AssetRef<Lumora.Core.Assets.CubemapAsset> Cubemap;
 
     // a Once probe rebakes when these change, changes close together make one bake a second
-    public readonly SyncRefList<IWorldElement> ChangesSources;
+    [OldName("ChangesSources")]
+    public readonly SyncRefList<IWorldElement> RebakeOnChange;
 
     private const float ChangeBakeSpacing = 1f;
     private readonly System.Collections.Generic.List<IChangeable> _watched = new();
@@ -82,7 +83,7 @@ public class ReflectionProbe : ImplementableComponent, ICustomInspectorUI, IInsp
     private bool _rebakeQueued;
     private double _rebakedAt = double.NegativeInfinity;
 
-    // Local capture-point radiance. Refreshed only while recently requested; never saved or synced.
+    // local capture point radiance, only refreshed while something asked for it recently and never saved or synced
     private sealed class CapturedLight
     {
         public readonly SphericalHarmonicsL2 Radiance;
@@ -130,7 +131,7 @@ public class ReflectionProbe : ImplementableComponent, ICustomInspectorUI, IInsp
         BakeGeneration = new Sync<int>(this, 0);
         DebugVisual = new Sync<bool>(this, false);
         Cubemap = new Lumora.Core.Assets.AssetRef<Lumora.Core.Assets.CubemapAsset>(this);
-        ChangesSources = new SyncRefList<IWorldElement>(this);
+        RebakeOnChange = new SyncRefList<IWorldElement>(this);
     }
 
     private const string DebugSphereName = "ProbeDebugSphere";
@@ -139,11 +140,11 @@ public class ReflectionProbe : ImplementableComponent, ICustomInspectorUI, IInsp
     {
         base.OnChanges();
         SyncDebugVisual();
-        WatchChangesSources();
+        WatchRebakeSources();
         RebakeIfAsked();
     }
 
-    private void WatchChangesSources()
+    private void WatchRebakeSources()
     {
         _sourceChanged ??= _ =>
         {
@@ -159,7 +160,7 @@ public class ReflectionProbe : ImplementableComponent, ICustomInspectorUI, IInsp
                 _watched.RemoveAt(i);
             }
         }
-        foreach (var entry in ChangesSources)
+        foreach (var entry in RebakeOnChange)
         {
             if (entry is IChangeable source && !source.IsDestroyed && !ReferenceEquals(source, this) && !_watched.Contains(source))
             {
@@ -171,7 +172,7 @@ public class ReflectionProbe : ImplementableComponent, ICustomInspectorUI, IInsp
 
     private bool Lists(IChangeable source)
     {
-        foreach (var entry in ChangesSources)
+        foreach (var entry in RebakeOnChange)
         {
             if (ReferenceEquals(entry, source))
                 return true;
@@ -225,8 +226,8 @@ public class ReflectionProbe : ImplementableComponent, ICustomInspectorUI, IInsp
             mesh.Segments.Value = 64;
             mesh.Rings.Value = 32;
             // fully metallic and smooth so it shows only what the probe captured
-            var material = existing.AttachComponent<Lumora.Core.Assets.PBS_Metallic>();
-            material.AlbedoColor.Value = colorHDR.White;
+            var material = existing.AttachComponent<Lumora.Core.Assets.LitMaterial>();
+            material.BaseColor.Value = colorHDR.White;
             material.Metallic.Value = 1f;
             material.Smoothness.Value = 1f;
             var renderer = existing.AttachComponent<MeshRenderer>();

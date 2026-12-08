@@ -11,7 +11,7 @@ using Lumora.Script;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Rendering")]
-public sealed class Mirror : CameraPortal
+public sealed class Mirror : PlanarView
 {
     public const int MinimumResolution = 128;
     public const int MaximumResolution = 8192;
@@ -20,7 +20,7 @@ public sealed class Mirror : CameraPortal
     public readonly Sync<float2> Size;
     public readonly Sync<int> Resolution;
     public readonly SyncRef<QuadMesh> Surface;
-    public readonly SyncRef<ReflectionMaterial> Material;
+    public readonly SyncRef<MirrorMaterial> Material;
     public readonly SyncRef<RenderTextureProvider> Texture;
 
     public Mirror()
@@ -28,7 +28,7 @@ public sealed class Mirror : CameraPortal
         Size = new Sync<float2>(this, new float2(2.6f, 2.2f));
         Resolution = new Sync<int>(this, 4096);
         Surface = new SyncRef<QuadMesh>(this);
-        Material = new SyncRef<ReflectionMaterial>(this);
+        Material = new SyncRef<MirrorMaterial>(this);
         Texture = new SyncRef<RenderTextureProvider>(this);
     }
 
@@ -40,16 +40,16 @@ public sealed class Mirror : CameraPortal
         glass.AttachComponent<RenderLayerOverride>().Layer.Value = RenderLayerOverride.MirrorLayer;
         Surface.Target = glass.AttachComponent<QuadMesh>();
         Texture.Target = glass.AttachComponent<RenderTextureProvider>();
-        Material.Target = glass.AttachComponent<ReflectionMaterial>();
-        Material.Target.ReflectionTexture.Target = Texture.Target;
+        Material.Target = glass.AttachComponent<MirrorMaterial>();
+        Material.Target.MirrorTexture.Target = Texture.Target;
         Material.Target.SurfaceUVSampling.Value = true;
         Material.Target.MirrorSampling.Value = false;
         Renderer.Target = glass.AttachComponent<MeshRenderer>();
         Renderer.Target.Mesh.Target = Surface.Target;
         Renderer.Target.Material.Target = Material.Target;
         Renderer.Target.ShadowCastMode.Value = ShadowCastMode.Off;
-        ReflectionTexture.Target = Texture.Target;
-        PlaneOffset.Value = 0f;
+        ViewTexture.Target = Texture.Target;
+        SurfaceOffset.Value = 0f;
         SyncSurface();
     }
 
@@ -85,8 +85,8 @@ public sealed class Mirror : CameraPortal
     public override void Load(DataTreeNode node, LoadControl control)
     {
         base.Load(node, control);
-        if (!UsersOnly.ValueCameFromData && OverrideFarClip.Value == OldFarClip)
-            OverrideFarClip.Value = null;
+        if (!UsersOnly.ValueCameFromData && FarClip.Value == OldFarClip)
+            FarClip.Value = null;
     }
 
     public override void OnChanges()

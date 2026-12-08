@@ -13,7 +13,7 @@ namespace Lumora.Core.Components;
 public sealed class ParticleRadialForce : ParticleModuleBase
 {
     public readonly Sync<float> Force = new();
-    public readonly Sync<RadialForceMode> Mode = new();
+    public readonly Sync<ForceFalloff> Mode = new();
 
     // falloff stops growing below this distance
     [Quantity(typeof(DistanceKind))]
@@ -27,20 +27,20 @@ public sealed class ParticleRadialForce : ParticleModuleBase
     {
         base.OnInit();
         Force.Value = 1f;
-        Mode.Value = RadialForceMode.InverseSquared;
+        Mode.Value = ForceFalloff.InverseSquare;
         MinDistance.Value = 0.05f;
         MaxDistance.Value = float.PositiveInfinity;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new RadialForce();
+    internal override ParticleSimModule CreateSimModule() => new PointForce();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var radial = (RadialForce)module;
+        var radial = (PointForce)module;
         var target = System.Target;
         radial.Center = target != null ? target.WorldPointToSimulation(Slot.GlobalPosition) : float3.Zero;
         radial.Force = Force.Value;
-        radial.Mode = Mode.Value;
+        radial.Mode = Mode.Value.ToSim();
         radial.MinDistance = MinDistance.Value;
         radial.MaxDistance = MaxDistance.Value;
     }

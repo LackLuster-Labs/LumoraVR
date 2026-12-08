@@ -6,7 +6,7 @@ using Lumora.Core.Assets;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Rendering")]
-public class MeshRendererMaterialRelay : Component
+public class RendererMaterialLink : Component
 {
     public readonly SyncRef<SkinnedMeshRenderer> Renderer = null!;
     public readonly SyncRefList<AssetRef<MaterialAsset>> Surfaces = null!;
@@ -26,7 +26,6 @@ public class MeshRendererMaterialRelay : Component
         }
     }
 
-    // material on the first surface this relay covers
     public IAssetProvider<MaterialAsset>? FirstMaterial
     {
         get

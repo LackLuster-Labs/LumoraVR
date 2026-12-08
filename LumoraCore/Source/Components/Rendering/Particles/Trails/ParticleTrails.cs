@@ -84,7 +84,8 @@ public sealed class ParticleTrails : ParticleModuleBase
 
     // trail mesh normals and tangents. lit materials need these to shade at all,
     // the built-in shader and unlit read neither, so off by default
-    public readonly Sync<bool> GenerateLightingData = new();
+    [OldName("GenerateLightingData")]
+    public readonly Sync<bool> BuildNormals = new();
 
     // lay the trails in world space even when the systems Space is System, move the system and what it already drew
     // stays in the air
@@ -129,11 +130,11 @@ public sealed class ParticleTrails : ParticleModuleBase
             TrailsFollowDrawnLook.Value = false;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new ParticleTrailsModule();
+    internal override ParticleSimModule CreateSimModule() => new TrailSim();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var trails = (ParticleTrailsModule)module;
+        var trails = (TrailSim)module;
         trails.MaxTrails = MaxTrails.Value;
         trails.MaxPointsPerTrail = MaxPointsPerTrail.Value;
         trails.Ratio = Ratio.Value;

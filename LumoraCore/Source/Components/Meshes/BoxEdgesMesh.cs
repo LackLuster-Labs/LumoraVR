@@ -7,8 +7,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-[ComponentCategory("Assets/Procedural Meshes")]
-public class TubeBoxMesh : ProceduralMesh
+[ComponentCategory("Assets/Meshes")]
+public class BoxEdgesMesh : ProceduralMesh
 {
     private const int Edges = 12;
 
@@ -16,10 +16,11 @@ public class TubeBoxMesh : ProceduralMesh
     public readonly Sync<float3> Size;
 
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> TubeRadius;
+    [OldName("TubeRadius")]
+    public readonly Sync<float> EdgeRadius;
 
-    // sides round each rod
-    public readonly Sync<int> SegmentPoints;
+    [OldName("SegmentPoints")]
+    public readonly Sync<int> EdgeSides;
 
     public readonly Sync<float2> UVScale;
 
@@ -34,11 +35,11 @@ public class TubeBoxMesh : ProceduralMesh
     private float2 _uvScale;
     private float2 _uvOffset;
 
-    public TubeBoxMesh()
+    public BoxEdgesMesh()
     {
         Size = new Sync<float3>(this, float3.One);
-        TubeRadius = new Sync<float>(this, 0.005f);
-        SegmentPoints = new Sync<int>(this, 6);
+        EdgeRadius = new Sync<float>(this, 0.005f);
+        EdgeSides = new Sync<int>(this, 6);
         UVScale = new Sync<float2>(this, float2.One);
         UVOffset = new Sync<float2>(this, float2.Zero);
     }
@@ -47,8 +48,8 @@ public class TubeBoxMesh : ProceduralMesh
     {
         base.OnAwake();
         SubscribeToChanges(Size);
-        SubscribeToChanges(TubeRadius);
-        SubscribeToChanges(SegmentPoints);
+        SubscribeToChanges(EdgeRadius);
+        SubscribeToChanges(EdgeSides);
         SubscribeToChanges(UVScale);
         SubscribeToChanges(UVOffset);
     }
@@ -57,9 +58,9 @@ public class TubeBoxMesh : ProceduralMesh
 
     protected override void PrepareAssetUpdateData()
     {
-        _sides = System.Math.Clamp(SegmentPoints.Value, 3, 64);
+        _sides = System.Math.Clamp(EdgeSides.Value, 3, 64);
         _size = Size.Value;
-        float radius = TubeRadius.Value;
+        float radius = EdgeRadius.Value;
         _radius = float.IsFinite(radius) ? System.MathF.Max(0f, radius) : 0f;
         _uvScale = UVScale.Value;
         _uvOffset = UVOffset.Value;
@@ -99,7 +100,7 @@ public class TubeBoxMesh : ProceduralMesh
         Edge(mesh, e++, perEdge, new float3(h.x, h.y, h.z), new float3(h.x, -h.y, h.z));
         Edge(mesh, e++, perEdge, new float3(h.x, -h.y, h.z), new float3(h.x, -h.y, -h.z));
         PhosNormals.Tangents(mesh, _submesh!, 0, CappedTube.TriangleCount(_sides) * Edges, _firstVertex, perEdge * Edges);
-        uploadHint[MeshUploadHint.Flag.Geometry] = setup;
+        meshChanges[MeshChanges.Part.Geometry] = setup;
     }
 
     private void Edge(PhosMesh mesh, int edge, int perEdge, float3 a, float3 b)
@@ -113,6 +114,6 @@ public class TubeBoxMesh : ProceduralMesh
     public void CreateBoxCollider()
     {
         var collider = Slot.AttachComponent<BoxCollider>();
-        collider.Size.CreateDrive(() => Size.Value + float3.One * (TubeRadius.Value * 2f));
+        collider.Size.CreateDrive(() => Size.Value + float3.One * (EdgeRadius.Value * 2f));
     }
 }

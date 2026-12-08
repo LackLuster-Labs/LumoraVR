@@ -35,19 +35,19 @@ public sealed class BoxEmitter : ParticleEmitterBase
         DirectionScaling.Value = EmitterDirectionScaling.Unit;
     }
 
-    internal override ParticleSimEmitter CreateSimEmitter() => new SimParticles.BoxEmitter();
+    internal override ParticleSimEmitter CreateSimEmitter() => new SimParticles.BoxShape();
 
     internal override void PushParameters(ParticleSimEmitter emitter, in float4x4 toSystemSpace)
     {
-        var box = (SimParticles.BoxEmitter)emitter;
+        var box = (SimParticles.BoxShape)emitter;
         box.Transform = toSystemSpace;
         box.Size = Size.Value;
         box.EmitFromShell = FromShell.Value;
         box.DirectionMode = FaceNormalDirection.Value
-            ? BoxEmitterDirection.ClosestFaceNormal
-            : BoxEmitterDirection.Fixed;
+            ? BoxShapeDirection.NearestFace
+            : BoxShapeDirection.Fixed;
         box.Direction = Direction.Value;
-        box.DirectionTransformMode = DirectionScaling.Value.ToSim();
-        box.RandomDirectionWeight = RandomDirectionWeight.Value;
+        box.DirectionScale = DirectionScaling.Value.ToSim();
+        box.DirectionRandomness = DirectionRandomness.Value;
     }
 }

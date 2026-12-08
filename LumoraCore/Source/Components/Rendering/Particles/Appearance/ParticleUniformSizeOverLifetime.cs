@@ -19,11 +19,11 @@ public sealed class ParticleUniformSizeOverLifetime : ParticleModuleBase
         StartSize.Value = 1f;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new UniformSizeOverLifetimeStartEnd();
+    internal override ParticleSimModule CreateSimModule() => new LifetimeUniformSizeBlend();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var size = (UniformSizeOverLifetimeStartEnd)module;
+        var size = (LifetimeUniformSizeBlend)module;
         size.StartSize = StartSize.Value;
         size.EndSize = EndSize.Value;
     }

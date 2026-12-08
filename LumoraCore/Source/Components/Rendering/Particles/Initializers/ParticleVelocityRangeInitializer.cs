@@ -23,11 +23,11 @@ public sealed class ParticleVelocityRangeInitializer : ParticleModuleBase
         MaxVelocity.Value = float3.One;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new VelocityRangeInitializer();
+    internal override ParticleSimModule CreateSimModule() => new InitialVelocityRange();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var velocity = (VelocityRangeInitializer)module;
+        var velocity = (InitialVelocityRange)module;
         velocity.MinVelocity = MinVelocity.Value;
         velocity.MaxVelocity = MaxVelocity.Value;
     }

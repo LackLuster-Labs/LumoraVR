@@ -6,12 +6,14 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Core.Components.Meshes;
 
-// Attribute lists align with Points; missing entries use defaults. Every visible box needs a nonzero size.
-[ComponentCategory("Assets/Procedural Meshes")]
+// attribute lists line up with Positions, missing entries take the defaults
+// a box only shows with a nonzero size
+[ComponentCategory("Assets/Meshes")]
 public class BoxArrayMesh : ProceduralMesh
 {
     // box centres, local space
-    public readonly SyncFieldList<float3> Points;
+    [OldName("Points")]
+    public readonly SyncFieldList<float3> Positions;
 
     // nothing past its end
     public readonly SyncFieldList<float3> Sizes;
@@ -41,7 +43,7 @@ public class BoxArrayMesh : ProceduralMesh
 
     public BoxArrayMesh()
     {
-        Points = new SyncFieldList<float3>(this);
+        Positions = new SyncFieldList<float3>(this);
         Sizes = new SyncFieldList<float3>(this);
         Rotations = new SyncFieldList<floatQ>(this);
         Colors = new SyncFieldList<color>(this);
@@ -52,7 +54,7 @@ public class BoxArrayMesh : ProceduralMesh
     {
         base.OnAwake();
         // each watch lives on through the list events it hangs off
-        new MeshListWatch<float3>(Points, MeshChanged);
+        new MeshListWatch<float3>(Positions, MeshChanged);
         new MeshListWatch<float3>(Sizes, MeshChanged);
         new MeshListWatch<floatQ>(Rotations, MeshChanged);
         new MeshListWatch<color>(Colors, MeshChanged);
@@ -63,7 +65,7 @@ public class BoxArrayMesh : ProceduralMesh
 
     protected override void PrepareAssetUpdateData()
     {
-        _count = MeshListWatch<float3>.Copy(Points, ref _points);
+        _count = MeshListWatch<float3>.Copy(Positions, ref _points);
         _sizeCount = MeshListWatch<float3>.Copy(Sizes, ref _sizes);
         _rotationCount = MeshListWatch<floatQ>.Copy(Rotations, ref _rotations);
         _colorCount = MeshListWatch<color>.Copy(Colors, ref _colors);

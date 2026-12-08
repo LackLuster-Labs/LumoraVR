@@ -23,9 +23,9 @@ public sealed class CircleEmitter : ParticleEmitterBase
     public readonly Sync<bool> FromShell = new();
 
     // plane of the disc, slot-local
-    public readonly Sync<CircleEmitterAlignment> Alignment = new();
+    public readonly Sync<CirclePlane> Alignment = new();
 
-    public readonly Sync<CircleEmitterDirection> DirectionMode = new();
+    public readonly Sync<CircleEmitDirection> DirectionMode = new();
 
     // Fixed modes only, slot-local
     public readonly Sync<float3> Direction = new();
@@ -37,25 +37,25 @@ public sealed class CircleEmitter : ParticleEmitterBase
         base.OnInit();
         Radius.Value = 1f;
         Scale.Value = float2.One;
-        Alignment.Value = CircleEmitterAlignment.XZ;
-        DirectionMode.Value = CircleEmitterDirection.RadialUniform;
+        Alignment.Value = CirclePlane.XZ;
+        DirectionMode.Value = CircleEmitDirection.Outward;
         Direction.Value = float3.Up;
         DirectionScaling.Value = EmitterDirectionScaling.Unit;
     }
 
-    internal override ParticleSimEmitter CreateSimEmitter() => new SimParticles.CircleEmitter();
+    internal override ParticleSimEmitter CreateSimEmitter() => new SimParticles.CircleShape();
 
     internal override void PushParameters(ParticleSimEmitter emitter, in float4x4 toSystemSpace)
     {
-        var circle = (SimParticles.CircleEmitter)emitter;
+        var circle = (SimParticles.CircleShape)emitter;
         circle.Transform = toSystemSpace;
         circle.Radius = Radius.Value;
         circle.Scale = Scale.Value;
         circle.EmitFromShell = FromShell.Value;
         circle.Alignment = Alignment.Value;
-        circle.DirectionMode = DirectionMode.Value;
+        circle.DirectionMode = DirectionMode.Value.ToSim();
         circle.Direction = Direction.Value;
-        circle.DirectionTransformMode = DirectionScaling.Value.ToSim();
-        circle.RandomDirectionWeight = RandomDirectionWeight.Value;
+        circle.DirectionScale = DirectionScaling.Value.ToSim();
+        circle.DirectionRandomness = DirectionRandomness.Value;
     }
 }

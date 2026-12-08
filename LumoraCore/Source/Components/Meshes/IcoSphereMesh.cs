@@ -7,8 +7,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// Triangle count is 20 * 4^Subdivisions, so subdivision level is capped.
-[ComponentCategory("Assets/Procedural Meshes")]
+// 20 * 4^Subdivisions triangles, which is why the level is capped
+[ComponentCategory("Assets/Meshes")]
 public class IcoSphereMesh : ProceduralMesh
 {
     [Quantity(typeof(DistanceKind))]
@@ -60,7 +60,7 @@ public class IcoSphereMesh : ProceduralMesh
     {
         // only subdivisions change the vertex count, flat shading swaps the normals written, triangles are unwelded either way
         bool rebuild = _sphere != null && _sphere.Subdivisions != _subdivisions;
-        uploadHint[MeshUploadHint.Flag.Geometry] = _sphere == null || rebuild;
+        meshChanges[MeshChanges.Part.Geometry] = _sphere == null || rebuild;
 
         if (_sphere == null || rebuild)
         {

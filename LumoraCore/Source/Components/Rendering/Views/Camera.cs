@@ -67,7 +67,8 @@ public class Camera : ImplementableComponent
 
     public readonly Sync<bool> WearerView = new();
 
-    public readonly Sync<bool> RenderPrivateUI = new();
+    [OldName("RenderPrivateUI")]
+    public readonly Sync<bool> ShowPrivateUI = new();
 
     // studio rig for this camera only, soft key over the lens left shoulder, rim behind, dim fill all round, on top
     // of the world lights

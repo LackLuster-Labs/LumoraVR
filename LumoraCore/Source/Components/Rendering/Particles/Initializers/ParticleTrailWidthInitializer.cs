@@ -19,8 +19,8 @@ public sealed class ParticleTrailWidthInitializer : ParticleModuleBase
         Width.Value = 1f;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new TrailWidthConstantInitializer();
+    internal override ParticleSimModule CreateSimModule() => new TrailInitialWidth();
 
     internal override void PushParameters(ParticleSimModule module)
-        => ((TrailWidthConstantInitializer)module).Width = Width.Value;
+        => ((TrailInitialWidth)module).Width = Width.Value;
 }

@@ -32,11 +32,13 @@ public sealed class ParticleSizeBySpeed : ParticleModuleBase
     public readonly Sync<bool> ApplyY = new();
     public readonly Sync<bool> ApplyZ = new();
 
-    [Group("Clamp")]
+    [Group("Size Limits")]
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float3> ResultClampMin = new();
+    [OldName("ResultClampMin")]
+    public readonly Sync<float3> MinSize = new();
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float3> ResultClampMax = new();
+    [OldName("ResultClampMax")]
+    public readonly Sync<float3> MaxSize = new();
 
     private readonly FloatCurve _curve = new();
     private int _lastRevision = -1;
@@ -49,8 +51,8 @@ public sealed class ParticleSizeBySpeed : ParticleModuleBase
         ApplyX.Value = true;
         ApplyY.Value = true;
         ApplyZ.Value = true;
-        ResultClampMin.Value = float3.Zero;
-        ResultClampMax.Value = new float3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+        MinSize.Value = float3.Zero;
+        MaxSize.Value = new float3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
     }
 
     internal override ParticleSimModule CreateSimModule() => new SizeMultiplierBySpeed();
@@ -65,8 +67,8 @@ public sealed class ParticleSizeBySpeed : ParticleModuleBase
         size.ApplyX = ApplyX.Value;
         size.ApplyY = ApplyY.Value;
         size.ApplyZ = ApplyZ.Value;
-        size.ResultClampMin = ResultClampMin.Value;
-        size.ResultClampMax = ResultClampMax.Value;
+        size.MinResult = MinSize.Value;
+        size.MaxResult = MaxSize.Value;
 
         ParticleCurveHelper.Rebuild(Times, Values, _curve, ref _lastRevision);
         size.Curve = _curve;

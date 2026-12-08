@@ -20,11 +20,11 @@ public sealed class ParticleSizeOverLifetime : ParticleModuleBase
         EndSize.Value = float3.Zero;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new SizeOverLifetimeStartEnd();
+    internal override ParticleSimModule CreateSimModule() => new LifetimeSizeBlend();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var size = (SizeOverLifetimeStartEnd)module;
+        var size = (LifetimeSizeBlend)module;
         size.StartSize = StartSize.Value;
         size.EndSize = EndSize.Value;
     }

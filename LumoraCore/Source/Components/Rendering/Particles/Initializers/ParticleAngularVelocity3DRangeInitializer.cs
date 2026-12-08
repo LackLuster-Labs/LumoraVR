@@ -24,11 +24,11 @@ public sealed class ParticleAngularVelocity3DRangeInitializer : ParticleModuleBa
         MaxAngularVelocity.Value = new float3(180f, 180f, 180f);
     }
 
-    internal override ParticleSimModule CreateSimModule() => new AngularVelocity3DRangeInitializer();
+    internal override ParticleSimModule CreateSimModule() => new InitialSpin3DRange();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var angular = (AngularVelocity3DRangeInitializer)module;
+        var angular = (InitialSpin3DRange)module;
         angular.MinAngularVelocity = MinAngularVelocity.Value * (MathF.PI / 180f);
         angular.MaxAngularVelocity = MaxAngularVelocity.Value * (MathF.PI / 180f);
     }

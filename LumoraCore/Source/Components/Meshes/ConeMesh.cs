@@ -12,16 +12,18 @@ namespace Lumora.Core.Components.Meshes;
 // v1 sides start at +Z and V runs from the top edge. older saves keep their old seam and V through LegacyLayout in
 // TypeMigrations, untick it for the corrected layout
 [SaveTypeVersion(1)]
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class ConeMesh : ProceduralMesh
 {
 
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> RadiusBase;
+    [OldName("RadiusBase")]
+    public readonly Sync<float> BottomRadius;
 
     // 0 = a point
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> RadiusTop;
+    [OldName("RadiusTop")]
+    public readonly Sync<float> TopRadius;
 
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Height;
@@ -50,8 +52,8 @@ public class ConeMesh : ProceduralMesh
 
     public ConeMesh()
     {
-        RadiusBase = new Sync<float>(this, 0.5f);
-        RadiusTop = new Sync<float>(this, 0f);
+        BottomRadius = new Sync<float>(this, 0.5f);
+        TopRadius = new Sync<float>(this, 0f);
         Height = new Sync<float>(this, 1f);
         Segments = new Sync<int>(this, 32);
         UVScale = new Sync<float2>(this, new float2(1f, 1f));
@@ -64,8 +66,8 @@ public class ConeMesh : ProceduralMesh
     {
         base.OnAwake();
 
-        SubscribeToChanges(RadiusBase);
-        SubscribeToChanges(RadiusTop);
+        SubscribeToChanges(BottomRadius);
+        SubscribeToChanges(TopRadius);
         SubscribeToChanges(Height);
         SubscribeToChanges(Segments);
         SubscribeToChanges(UVScale);
@@ -78,8 +80,8 @@ public class ConeMesh : ProceduralMesh
 
     protected override void PrepareAssetUpdateData()
     {
-        _radiusBase = RadiusBase.Value;
-        _radiusTop = RadiusTop.Value;
+        _radiusBase = BottomRadius.Value;
+        _radiusTop = TopRadius.Value;
         _height = Height.Value;
         _segments = System.Math.Max(3, Segments.Value);
         _uvScale = UVScale.Value;
@@ -92,7 +94,7 @@ public class ConeMesh : ProceduralMesh
     {
         bool segmentsChanged = cone != null && (cone.Segments != _segments || cone.Caps != _caps || cone.FlatShading != _flatShading
             || cone.LegacyLayout != _legacy);
-        uploadHint[MeshUploadHint.Flag.Geometry] = cone == null || segmentsChanged;
+        meshChanges[MeshChanges.Part.Geometry] = cone == null || segmentsChanged;
 
         if (cone == null || segmentsChanged)
         {
@@ -119,7 +121,7 @@ public class ConeMesh : ProceduralMesh
     public void CreateConeCollider()
     {
         var collider = Slot.AttachComponent<ConeCollider>();
-        collider.Radius.CreateDrive(() => RadiusBase.Value);
+        collider.Radius.CreateDrive(() => BottomRadius.Value);
         collider.Height.CreateDrive(() => Height.Value);
     }
 }

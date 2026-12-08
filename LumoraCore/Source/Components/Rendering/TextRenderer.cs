@@ -58,7 +58,8 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
     public readonly Sync<bool> RichText;
 
     // tags parsed regardless of RichText
-    public readonly Sync<string> NullText;
+    [OldName("NullText")]
+    public readonly Sync<string> FallbackText;
 
     // which block the vertical alignment lines up with the slot origin
     public readonly Sync<TextBlockMeasure> BlockMeasure;
@@ -120,6 +121,15 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
     private Slot _rendererSlot = null!;
     private MeshRenderer _renderer = null!;
     private TextMaterial _material = null!;
+    private HashSet<Component>? _hiddenBy;
+
+    // only the generated renderer changes, the authored text and slot still sync as normal - xlinka
+    internal void SetHiddenBy(Component source, bool hidden)
+    {
+        bool changed = hidden ? (_hiddenBy ??= new()).Add(source) : _hiddenBy?.Remove(source) == true;
+        if (changed && _rendererSlot is { IsDestroyed: false })
+            _rendererSlot.ActiveSelf.Value = _hiddenBy == null || _hiddenBy.Count == 0;
+    }
 
     // a material binds one atlas so one submesh + material each. pool grows to the high-water mark, reused each regen
     // submesh i = _materialPool[i] = Materials[i]. _material stays pool[0] -xlinka
@@ -144,7 +154,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         Style = new SyncRef<TextMaterial>(this);
         FaceBackward = new Sync<bool>(this, false);
         RichText = new Sync<bool>(this, false);
-        NullText = new Sync<string>(this, string.Empty);
+        FallbackText = new Sync<string>(this, string.Empty);
         BlockMeasure = new Sync<TextBlockMeasure>(this, TextBlockMeasure.LineBoxes);
         FullLineHeight = new Sync<bool>(this, false);
     }
@@ -160,7 +170,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         SubscribeToChanges(LineSpacing);
         SubscribeToChanges(FaceBackward);
         SubscribeToChanges(RichText);
-        SubscribeToChanges(NullText);
+        SubscribeToChanges(FallbackText);
         SubscribeToChanges(BlockMeasure);
         SubscribeToChanges(FullLineHeight);
         // outline is a material param, not geometry, forward it and don't re-mesh
@@ -217,29 +227,29 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         var style = Style.Target;
         if (style != null && style.IsDestroyed)
             style = null;
-        m.TintColor.Value = style?.TintColor.Value ?? colorHDR.White;
+        m.BaseColor.Value = style?.BaseColor.Value ?? colorHDR.White;
         m.OutlineColor.Value = style?.OutlineColor.Value ?? OutlineColor.Value;
-        m.OutlineThickness.Value = style?.OutlineThickness.Value ?? OutlineThickness.Value;
-        m.FaceDilate.Value = style?.FaceDilate.Value ?? 0f;
-        m.FaceSoftness.Value = style?.FaceSoftness.Value ?? 0f;
+        m.OutlineWidth.Value = style?.OutlineWidth.Value ?? OutlineThickness.Value;
+        m.Weight.Value = style?.Weight.Value ?? 0f;
+        m.EdgeSoftness.Value = style?.EdgeSoftness.Value ?? 0f;
         m.Shimmer.Value = style?.Shimmer.Value ?? Shimmer.Value;
         m.ShimmerColor.Value = style?.ShimmerColor.Value ?? ShimmerColor.Value;
-        m.AlphaClip.Value = style?.AlphaClip.Value ?? true;
+        m.UseAlphaCutoff.Value = style?.UseAlphaCutoff.Value ?? true;
         m.AlphaCutoff.Value = style?.AlphaCutoff.Value ?? 0.5f;
         m.BlendMode.Value = style?.BlendMode.Value ?? BlendMode.Alpha;
         m.Culling.Value = style?.Culling.Value ?? Culling.None;
-        m.ZWrite.Value = style?.ZWrite.Value ?? ZWrite.Auto;
-        m.ZTest.Value = style?.ZTest.Value ?? ZTest.LessOrEqual;
+        m.DepthWrite.Value = style?.DepthWrite.Value ?? ZWrite.Auto;
+        m.DepthTest.Value = style?.DepthTest.Value ?? ZTest.LessOrEqual;
         m.RenderQueue.Value = style?.RenderQueue.Value ?? 0;
-        m.ColorMask.Value = style?.ColorMask.Value ?? ColorMask.RGBA;
-        m.StencilComparison.Value = style?.StencilComparison.Value ?? StencilComparison.Always;
-        m.StencilOperation.Value = style?.StencilOperation.Value ?? StencilOperation.Keep;
-        m.StencilID.Value = style?.StencilID.Value ?? (byte)0;
+        m.ColorWriteMask.Value = style?.ColorWriteMask.Value ?? ColorMask.RGBA;
+        m.StencilCompare.Value = style?.StencilCompare.Value ?? StencilComparison.Always;
+        m.StencilAction.Value = style?.StencilAction.Value ?? StencilOperation.Keep;
+        m.StencilReference.Value = style?.StencilReference.Value ?? (byte)0;
         m.StencilWriteMask.Value = style?.StencilWriteMask.Value ?? byte.MaxValue;
         m.StencilReadMask.Value = style?.StencilReadMask.Value ?? byte.MaxValue;
-        m.OffsetFactor.Value = style?.OffsetFactor.Value ?? 0f;
-        m.OffsetUnits.Value = style?.OffsetUnits.Value ?? 0f;
-        m.AutoBackgroundColor.Value = style?.AutoBackgroundColor.Value ?? true;
+        m.DepthOffsetSlope.Value = style?.DepthOffsetSlope.Value ?? 0f;
+        m.DepthOffsetUnits.Value = style?.DepthOffsetUnits.Value ?? 0f;
+        m.AutoBackground.Value = style?.AutoBackground.Value ?? true;
         m.BackgroundColor.Value = style?.BackgroundColor.Value ?? new colorHDR(0f, 0f, 0f, 0f);
     }
 
@@ -321,6 +331,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
             return;
 
         _rendererSlot = Slot.AddLocalSlot("TextRenderer");
+        _rendererSlot.ActiveSelf.Value = _hiddenBy == null || _hiddenBy.Count == 0;
         _material = _rendererSlot.AttachComponent<TextMaterial>();
         _renderer = _rendererSlot.AttachComponent<MeshRenderer>();
         _renderer.Mesh.Target = this;
@@ -352,7 +363,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
 
     protected override void PrepareAssetUpdateData()
     {
-        _text = Text.Value ?? NullText.Value ?? string.Empty;
+        _text = Text.Value ?? FallbackText.Value ?? string.Empty;
         _richText = RichText.Value || Text.Value == null;
         _blockMeasure = BlockMeasure.Value;
         _fullLineHeight = FullLineHeight.Value;
@@ -367,7 +378,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
 
     protected override void UpdateMeshData(PhosMesh mesh)
     {
-        uploadHint.SetAll();
+        meshChanges.SetAll();
 
         mesh.Clear(); // also empties Submeshes, per-atlas ones are made lazily below
         mesh.HasColors = true;

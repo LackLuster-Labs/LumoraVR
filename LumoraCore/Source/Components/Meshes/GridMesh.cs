@@ -13,7 +13,7 @@ namespace Lumora.Core.Components.Meshes;
 // faces -Z with mean RGB displacement along +Z and texture top mapped to sheet top
 // LegacyLayout preserves older winding and V direction - xlinka
 [SaveTypeVersion(1)]
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class GridMesh : ProceduralMesh
 {
     [Quantity(typeof(DistanceKind))]
@@ -25,8 +25,10 @@ public class GridMesh : ProceduralMesh
     public readonly Sync<float2> UVScale;
     public readonly Sync<float2> UVOffset;
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> DisplacementMagnitude;
-    public readonly AssetRef<TextureAsset> DisplacementTexture;
+    [OldName("DisplacementMagnitude")]
+    public readonly Sync<float> HeightScale;
+    [OldName("DisplacementTexture")]
+    public readonly AssetRef<TextureAsset> HeightMap;
 
     // drawn from the +Z side with V counting up, how grids were saved before
     public readonly Sync<bool> LegacyLayout;
@@ -56,8 +58,8 @@ public class GridMesh : ProceduralMesh
         FlatShading = new Sync<bool>(this, false);
         UVScale = new Sync<float2>(this, new float2(1f, 1f));
         UVOffset = new Sync<float2>(this, float2.Zero);
-        DisplacementMagnitude = new Sync<float>(this, 1f);
-        DisplacementTexture = new AssetRef<TextureAsset>(this);
+        HeightScale = new Sync<float>(this, 1f);
+        HeightMap = new AssetRef<TextureAsset>(this);
         LegacyLayout = new Sync<bool>(this, false);
     }
 
@@ -71,15 +73,15 @@ public class GridMesh : ProceduralMesh
         SubscribeToChanges(FlatShading);
         SubscribeToChanges(UVScale);
         SubscribeToChanges(UVOffset);
-        SubscribeToChanges(DisplacementMagnitude);
+        SubscribeToChanges(HeightScale);
         SubscribeToChanges(LegacyLayout);
-        DisplacementTexture.OnChanged += _ => MeshChanged();
+        HeightMap.OnChanged += _ => MeshChanged();
     }
 
     // the texture's asset arriving or reloading shows up here as a change, not as a field write
     public override void OnChanges()
     {
-        var texture = DisplacementTexture.Asset;
+        var texture = HeightMap.Asset;
         int version = texture?.Version ?? 0;
         if (!ReferenceEquals(texture, _seenTexture) || version != _seenVersion)
         {
@@ -102,9 +104,9 @@ public class GridMesh : ProceduralMesh
         _legacy = LegacyLayout.Value;
         _uvScale = UVScale.Value;
         _uvOffset = UVOffset.Value;
-        float magnitude = DisplacementMagnitude.Value;
+        float magnitude = HeightScale.Value;
         _magnitude = float.IsFinite(magnitude) ? magnitude : 0f;
-        _pixels = ReadPixels(DisplacementTexture.Asset);
+        _pixels = ReadPixels(HeightMap.Asset);
     }
 
     // textures keep no pixels until requested, the first request decodes on the pool and then this rebuilds
@@ -120,7 +122,7 @@ public class GridMesh : ProceduralMesh
         texture.GetPixelsAsync().ContinueWith(_ => world?.RunSynchronously(() =>
         {
             _awaitedTexture = null;
-            if (!IsDestroyed && ReferenceEquals(DisplacementTexture.Asset, texture))
+            if (!IsDestroyed && ReferenceEquals(HeightMap.Asset, texture))
                 MeshChanged();
         }));
         return null;
@@ -130,7 +132,7 @@ public class GridMesh : ProceduralMesh
     {
         bool rebuild = _grid != null && (_grid.SegmentsX != _segX || _grid.SegmentsY != _segY || _grid.FlatShading != _flatShading
             || _grid.LegacyLayout != _legacy);
-        uploadHint[MeshUploadHint.Flag.Geometry] = _grid == null || rebuild;
+        meshChanges[MeshChanges.Part.Geometry] = _grid == null || rebuild;
 
         if (_grid == null || rebuild)
         {

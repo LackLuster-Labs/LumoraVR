@@ -7,8 +7,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// Local XZ plane around Y.
-[ComponentCategory("Assets/Procedural Meshes")]
+// local XZ plane round Y
+[ComponentCategory("Assets/Meshes")]
 public class TorusMesh : ProceduralMesh
 {
 
@@ -70,7 +70,7 @@ public class TorusMesh : ProceduralMesh
             && (torus.MajorSegments != System.Math.Max(3, _majorSegments)
                 || torus.MinorSegments != System.Math.Max(3, _minorSegments));
 
-        uploadHint[MeshUploadHint.Flag.Geometry] = torus == null || rebuild;
+        meshChanges[MeshChanges.Part.Geometry] = torus == null || rebuild;
 
         if (torus == null || rebuild)
         {

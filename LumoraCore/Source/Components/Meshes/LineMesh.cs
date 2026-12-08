@@ -9,8 +9,9 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// Width interpolates from StartWidth to EndWidth by distance along the line. Points use slot space unless WorldSpace transforms them into slot space on each build.
-[ComponentCategory("Assets/Procedural Meshes")]
+// width goes from StartWidth to EndWidth by distance along the line
+// points are slot space, with WorldSpace they get moved into slot space every build
+[ComponentCategory("Assets/Meshes")]
 public class LineMesh : ProceduralMesh
 {
     public const int MaxPoints = 1024;
@@ -131,10 +132,10 @@ public class LineMesh : ProceduralMesh
         }
         if (count > 0)
             BuildRings(mesh, count);
-        uploadHint[MeshUploadHint.Flag.Geometry] = topology;
-        uploadHint[MeshUploadHint.Flag.Normals] = true;
-        uploadHint[MeshUploadHint.Flag.Colors] = true;
-        uploadHint[MeshUploadHint.Flag.UV0] = true;
+        meshChanges[MeshChanges.Part.Geometry] = topology;
+        meshChanges[MeshChanges.Part.Normals] = true;
+        meshChanges[MeshChanges.Part.Colors] = true;
+        meshChanges[MeshChanges.Part.UV0] = true;
     }
 
     private void BuildRings(PhosMesh mesh, int count)

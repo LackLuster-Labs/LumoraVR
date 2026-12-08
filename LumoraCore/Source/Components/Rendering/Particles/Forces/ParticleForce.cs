@@ -21,12 +21,12 @@ public sealed class ParticleForce : ParticleModuleBase
         Force.Value = new float3(0f, -9.81f, 0f);
     }
 
-    internal override ParticleSimModule CreateSimModule() => new LinearForce();
+    internal override ParticleSimModule CreateSimModule() => new SteadyForce();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var force = (LinearForce)module;
-        force.Mode = ParticleForceMode.Additive;
+        var force = (SteadyForce)module;
+        force.Mode = ForceBlend.Add;
         force.Strength = 1f;
         force.Force = Force.Value;
     }

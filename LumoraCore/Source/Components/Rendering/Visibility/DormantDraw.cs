@@ -29,9 +29,11 @@ public sealed class DormantDraw
 
     public static bool On = true;
 
-    private readonly Component _owner;
-    private readonly Action<bool> _apply;
-    private readonly Func<bool>? _keep;
+    // let go of on Stop, the sleepers queue keeps a gone renderer's entry till its time comes round and the renderer
+    // held its slot, every parent up and whatever they were wired to. half a minute of a deleted loom table - xlinka
+    private Component? _owner;
+    private Action<bool>? _apply;
+    private Func<bool>? _keep;
     private readonly Action _wake;
     private Action<Slot>? _onActive;
     private Slot? _slot;
@@ -42,7 +44,7 @@ public sealed class DormantDraw
 
     public bool Dormant { get; private set; }
 
-    // apply runs on the world thread with true for sleep and false for wake; keep suppresses dormancy - xlinka
+    // apply runs on the world thread with true for sleep and false for wake, keep holds it awake - xlinka
     public DormantDraw(Component owner, Action<bool> apply, Func<bool>? keep = null)
     {
         _owner = owner;
@@ -54,8 +56,10 @@ public sealed class DormantDraw
     // OnStart, the slot sits where it loaded by then
     public void Start()
     {
-        AssetLoadOrder.Track(_owner);
-        if (!On || _slot != null || _owner.World is not { IsUserspace: false } world || _owner.Slot is not { } slot)
+        if (_owner is not { } owner)
+            return;
+        AssetLoadOrder.Track(owner);
+        if (!On || _slot != null || owner.World is not { IsUserspace: false } world || owner.Slot is not { } slot)
             return;
         _sleepers = All.GetValue(world, static w => new Sleepers(w));
         _slot = slot;
@@ -66,7 +70,8 @@ public sealed class DormantDraw
 
     public void Stop()
     {
-        AssetLoadOrder.Untrack(_owner);
+        if (_owner is { } owner)
+            AssetLoadOrder.Untrack(owner);
         var slot = _slot;
         _slot = null;
         if (slot != null && _onActive != null)
@@ -76,15 +81,18 @@ public sealed class DormantDraw
             lock (sleepers.Gate)
                 _hiddenSince = double.NaN;
         }
+        _owner = null;
+        _apply = null;
+        _keep = null;
     }
 
     // any thread, an active change can come off the sync thread
     public void Look()
     {
         var sleepers = _sleepers;
-        if (sleepers == null || _slot is not { } slot)
+        if (sleepers == null || _slot is not { } slot || _owner is not { } owner)
             return;
-        bool shown = _owner.IsDestroyed || (_owner.Enabled.Value && slot.IsActive);
+        bool shown = owner.IsDestroyed || (owner.Enabled.Value && slot.IsActive);
         lock (sleepers.Gate)
         {
             if (shown)
@@ -128,7 +136,7 @@ public sealed class DormantDraw
     private bool Due(double now, float wait, Sleepers sleepers)
     {
         _queued = false;
-        if (double.IsNaN(_hiddenSince) || Dormant || _slot == null || _owner.IsDestroyed)
+        if (double.IsNaN(_hiddenSince) || Dormant || _slot == null || _owner is not { IsDestroyed: false })
             return false;
         if (now - _hiddenSince < wait)
         {
@@ -147,11 +155,11 @@ public sealed class DormantDraw
     {
         try
         {
-            _apply(dormant);
+            _apply?.Invoke(dormant);
         }
         catch (Exception ex)
         {
-            LumoraLogger.Error($"DormantDraw: {(dormant ? "sleep" : "wake")} failed on '{_owner.Slot?.SlotName.Value}': {ex.Message}");
+            LumoraLogger.Error($"DormantDraw: {(dormant ? "sleep" : "wake")} failed on '{_owner?.Slot?.SlotName.Value}': {ex.Message}");
         }
     }
 
@@ -169,7 +177,8 @@ public sealed class DormantDraw
 
     private static readonly ConditionalWeakTable<World, Sleepers> All = new();
 
-    // At most one queue entry per renderer. Visibility toggles update its timestamp, checked when the entry is reached.
+    // one queue entry per renderer at most, a visibility toggle only bumps its timestamp and that gets checked when the
+    // entry comes up
     private sealed class Sleepers
     {
         public readonly World World;

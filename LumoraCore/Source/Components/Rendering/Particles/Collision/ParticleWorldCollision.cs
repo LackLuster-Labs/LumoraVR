@@ -6,7 +6,8 @@ using Lumora.Simulation.Particles.Modules;
 
 namespace Lumora.Core.Components;
 
-// Includes user capsules. One ray per particle per step reads a frame snapshot so steps can run off-thread; ParticleImpactSubEmitter can spawn particles on hits.
+// user capsules count too
+// one ray per particle per step against a frame snapshot so steps can run off thread
 [ComponentCategory("Rendering/Particles")]
 public sealed class ParticleWorldCollision : ParticleModuleBase
 {

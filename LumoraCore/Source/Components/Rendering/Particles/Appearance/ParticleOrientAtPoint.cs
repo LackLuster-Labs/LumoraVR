@@ -21,11 +21,11 @@ public sealed class ParticleOrientAtPoint : ParticleModuleBase
         Up.Value = float3.Up;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new OrientAtPoint();
+    internal override ParticleSimModule CreateSimModule() => new FacePoint();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var orient = (OrientAtPoint)module;
+        var orient = (FacePoint)module;
         var target = System.Target;
         orient.TargetPoint = target != null ? target.WorldPointToSimulation(Slot.GlobalPosition) : float3.Zero;
         orient.Up = Up.Value;

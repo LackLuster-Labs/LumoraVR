@@ -20,11 +20,11 @@ public sealed class ParticleTrailLifetimeRangeInitializer : ParticleModuleBase
         MaxLifetime.Value = 1f;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new TrailLifetimeRangeInitializer();
+    internal override ParticleSimModule CreateSimModule() => new TrailInitialLifetimeRange();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var lifetime = (TrailLifetimeRangeInitializer)module;
+        var lifetime = (TrailInitialLifetimeRange)module;
         lifetime.MinLifetime = MinLifetime.Value;
         lifetime.MaxLifetime = MaxLifetime.Value;
     }

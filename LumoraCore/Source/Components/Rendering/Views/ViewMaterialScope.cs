@@ -3,7 +3,7 @@
 
 namespace Lumora.Core.Components;
 
-// OwnEyes only counts while the override sits under the wearer, ExternalView while that same screen looks from outside
+// OwnEyes only counts while the override sits under the wearer, ThirdPerson while that same screen looks from outside
 // the head. OtherViews is every mirror, portal and camera at once, Mirror, Camera and Portal one kind alone
 public enum ViewMaterialScope
 {
@@ -12,5 +12,6 @@ public enum ViewMaterialScope
     Mirror,
     Camera,
     Portal,
-    ExternalView,
+    [OldName("ExternalView")]
+    ThirdPerson,
 }

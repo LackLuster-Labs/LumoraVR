@@ -11,7 +11,7 @@ namespace Lumora.Core.Components.Meshes;
 
 // append only, the array sends new points and the mesh redoes its tail. unsent points are a local tail on the drawing
 // machine -xlinka
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class StrokeMesh : ProceduralMesh
 {
     public readonly Sync<BrushTip> Tip;
@@ -168,7 +168,7 @@ public class StrokeMesh : ProceduralMesh
         _firstChanged = int.MaxValue;
         _geometry.Build(mesh, _tip, _tint, _seed, _points, _facing, first == int.MaxValue - 1 ? _points.Count : first);
         // a stroke being drawn changes every frame, hashing it for a shared copy is wasted
-        uploadHint[MeshUploadHint.Flag.Deforming] = !Finished.Value;
+        meshChanges[MeshChanges.Part.Deforming] = !Finished.Value;
     }
 
     protected override void ClearMeshData()

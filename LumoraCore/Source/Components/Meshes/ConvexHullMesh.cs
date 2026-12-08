@@ -11,7 +11,7 @@ namespace Lumora.Core.Components.Meshes;
 // full rebuild on every change and vertex count follows the input, so dont drive it per frame off a moving source for
 // fucks sake
 // point edits and source rebuilds gather into one rebuild in the change pass -xlinka
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class ConvexHullMesh : ProceduralMesh
 {
     // optional if Points is filled instead
@@ -184,7 +184,7 @@ public class ConvexHullMesh : ProceduralMesh
 
     protected override void UpdateMeshData(PhosMesh mesh)
     {
-        uploadHint.SetAll();
+        meshChanges.SetAll();
         LastResult = PhosConvexHull.Build(mesh, _gathered, _minPointDistance, _flatShading, _uvScale);
     }
 

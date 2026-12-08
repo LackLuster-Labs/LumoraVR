@@ -7,15 +7,16 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// Faces local -Z; center remains open.
-[ComponentCategory("Assets/Procedural Meshes")]
+// faces local -Z, the centre stays open
+[ComponentCategory("Assets/Meshes")]
 public class FrameMesh : ProceduralMesh
 {
     private const int VertexCount = 8;
     private const int TriangleCount = 8;
 
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float2> ContentSize;
+    [OldName("ContentSize")]
+    public readonly Sync<float2> OpeningSize;
 
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Thickness;
@@ -30,7 +31,7 @@ public class FrameMesh : ProceduralMesh
 
     public FrameMesh()
     {
-        ContentSize = new Sync<float2>(this, float2.One);
+        OpeningSize = new Sync<float2>(this, float2.One);
         Thickness = new Sync<float>(this, 0.1f);
         UVScale = new Sync<float2>(this, float2.One);
     }
@@ -38,7 +39,7 @@ public class FrameMesh : ProceduralMesh
     public override void OnAwake()
     {
         base.OnAwake();
-        SubscribeToChanges(ContentSize);
+        SubscribeToChanges(OpeningSize);
         SubscribeToChanges(Thickness);
         SubscribeToChanges(UVScale);
     }
@@ -47,7 +48,7 @@ public class FrameMesh : ProceduralMesh
 
     protected override void PrepareAssetUpdateData()
     {
-        var size = ContentSize.Value;
+        var size = OpeningSize.Value;
         _size = new float2(Finite(size.x), Finite(size.y));
         _thickness = Finite(Thickness.Value);
         _uvScale = UVScale.Value;
@@ -100,7 +101,7 @@ public class FrameMesh : ProceduralMesh
             mesh.RawNormals[v] = float3.Backward;
         }
         PhosNormals.Tangents(mesh, _submesh!, 0, TriangleCount, _firstVertex, VertexCount);
-        uploadHint[MeshUploadHint.Flag.Geometry] = setup;
+        meshChanges[MeshChanges.Part.Geometry] = setup;
     }
 
     private float Ratio(float content)
@@ -119,7 +120,7 @@ public class FrameMesh : ProceduralMesh
         var collider = Slot.AttachComponent<BoxCollider>();
         collider.Size.CreateDrive(() =>
         {
-            var size = ContentSize.Value;
+            var size = OpeningSize.Value;
             float border = Thickness.Value * 2f;
             return new float3(size.x + border, size.y + border, 0.01f);
         });

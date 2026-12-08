@@ -14,7 +14,7 @@ namespace Lumora.Core.Components.Meshes;
 public abstract class ProceduralMesh : ImplementableComponent, ICustomInspectorUI, IMeshSource
 {
     protected PhosMesh? phosMesh { get; private set; }
-    protected MeshUploadHint uploadHint;
+    protected MeshChanges meshChanges;
 
     private bool _isDirty = false;
 
@@ -31,12 +31,12 @@ public abstract class ProceduralMesh : ImplementableComponent, ICustomInspectorU
         }
     }
 
-    public MeshUploadHint UploadHint
+    public MeshChanges MeshChanges
     {
         get
         {
             Settle();
-            return uploadHint;
+            return meshChanges;
         }
     }
 
@@ -49,9 +49,11 @@ public abstract class ProceduralMesh : ImplementableComponent, ICustomInspectorU
         }
     }
 
-    public readonly Sync<bool> OverrideBoundingBox;
+    [OldName("OverrideBoundingBox")]
+    public readonly Sync<bool> UseCustomBounds;
 
-    public readonly Sync<BoundingBox> OverridenBoundingBox;
+    [OldName("OverridenBoundingBox")]
+    public readonly Sync<BoundingBox> CustomBounds;
 
     // unwelds the mesh and overwrites vertex colors
     // re-applied after every regeneration since a one-shot bake gets wiped on any field change -xlinka
@@ -62,8 +64,8 @@ public abstract class ProceduralMesh : ImplementableComponent, ICustomInspectorU
 
     protected ProceduralMesh()
     {
-        OverrideBoundingBox = new Sync<bool>(this, false);
-        OverridenBoundingBox = new Sync<BoundingBox>(this, new BoundingBox());
+        UseCustomBounds = new Sync<bool>(this, false);
+        CustomBounds = new Sync<BoundingBox>(this, new BoundingBox());
         WireframeBarycentrics = new Sync<bool>(this, false);
     }
 
@@ -138,7 +140,7 @@ public abstract class ProceduralMesh : ImplementableComponent, ICustomInspectorU
     {
         _pending = false;
         phosMesh ??= new PhosMesh();
-        uploadHint.SetAll();
+        meshChanges.SetAll();
 
         if (_barycentricsBaked)
         {
@@ -162,7 +164,7 @@ public abstract class ProceduralMesh : ImplementableComponent, ICustomInspectorU
         {
             _barycentricsBaked = PhosBarycentrics.Bake(phosMesh!);
             if (_barycentricsBaked)
-                uploadHint.SetAll();
+                meshChanges.SetAll();
         }
         _lastBuildTicks = Stopwatch.GetTimestamp() - start;
     }
@@ -343,16 +345,16 @@ public abstract class ProceduralMesh : ImplementableComponent, ICustomInspectorU
         return PhosMesh;
     }
 
-    public MeshUploadHint GetUploadHint()
+    public MeshChanges GetMeshChanges()
     {
-        return UploadHint;
+        return MeshChanges;
     }
 
     public BoundingBox GetBoundingBox()
     {
-        if (OverrideBoundingBox.Value)
+        if (UseCustomBounds.Value)
         {
-            return OverridenBoundingBox.Value;
+            return CustomBounds.Value;
         }
 
         var mesh = PhosMesh;

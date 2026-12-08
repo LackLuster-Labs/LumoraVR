@@ -7,6 +7,8 @@ public enum ShadowCastMode
 {
     Off = 0,
     On = 1,
-    ShadowOnly = 2,
-    DoubleSided = 3
+    [OldName("ShadowOnly")]
+    ShadowsOnly = 2,
+    [OldName("DoubleSided")]
+    TwoSided = 3
 }

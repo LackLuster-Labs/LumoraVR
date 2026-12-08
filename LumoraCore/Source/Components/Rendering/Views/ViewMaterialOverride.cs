@@ -6,7 +6,8 @@ using Lumora.Core.Components.Avatar;
 
 namespace Lumora.Core.Components;
 
-// One override per renderer/scope; duplicates would draw extra copies. The hook owns the renderer instance override.
+// one override per renderer and scope, a duplicate draws an extra copy
+// the hook owns the renderer instance override
 [ComponentCategory("Rendering")]
 public class ViewMaterialOverride : ImplementableComponent
 {
@@ -32,7 +33,7 @@ public class ViewMaterialOverride : ImplementableComponent
     public bool AppliesHere => View.Value switch
     {
         ViewMaterialScope.OwnEyes => Slot?.IsUnderLocalUser == true && !LocalViewOverride.ExternalViewShowsHead,
-        ViewMaterialScope.ExternalView => LocalViewOverride.ExternalViewShowsHead,
+        ViewMaterialScope.ThirdPerson => LocalViewOverride.ExternalViewShowsHead,
         _ => true,
     };
 
@@ -63,7 +64,7 @@ public class ViewMaterialOverride : ImplementableComponent
     public override void OnUpdate(float delta)
     {
         base.OnUpdate(delta);
-        if (View.Value is not (ViewMaterialScope.OwnEyes or ViewMaterialScope.ExternalView))
+        if (View.Value is not (ViewMaterialScope.OwnEyes or ViewMaterialScope.ThirdPerson))
             return;
         bool external = LocalViewOverride.ExternalViewShowsHead;
         if (external == _external)

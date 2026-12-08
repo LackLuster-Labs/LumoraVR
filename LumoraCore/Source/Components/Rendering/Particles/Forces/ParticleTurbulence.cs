@@ -6,7 +6,7 @@ using Lumora.Simulation.Particles.Modules;
 
 namespace Lumora.Core.Components;
 
-// Three phase-shifted sine octaves, not gradient noise.
+// three phase shifted sine octaves, not gradient noise
 [ComponentCategory("Rendering/Particles")]
 public sealed class ParticleTurbulence : ParticleModuleBase
 {
@@ -31,7 +31,7 @@ public sealed class ParticleTurbulence : ParticleModuleBase
     internal override void PushParameters(ParticleSimModule module)
     {
         var turbulence = (TurbulentForce)module;
-        turbulence.Mode = ParticleForceMode.Additive;
+        turbulence.Mode = ForceBlend.Add;
         turbulence.Strength = Strength.Value;
         turbulence.Frequency = Frequency.Value;
         turbulence.ScrollSpeed = ScrollSpeed.Value;

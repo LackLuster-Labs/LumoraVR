@@ -9,9 +9,9 @@ using Lumora.Script;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Rendering")]
-public class CameraPortal : ImplementableComponent
+public class PlanarView : ImplementableComponent
 {
-    public enum Mode
+    public enum ViewKind
     {
         Mirror,
         Portal
@@ -19,30 +19,42 @@ public class CameraPortal : ImplementableComponent
 
     public readonly SyncRef<MeshRenderer> Renderer;
 
-    public readonly AssetRef<RenderTexture> ReflectionTexture;
+    [OldName("ReflectionTexture")]
+    public readonly AssetRef<RenderTexture> ViewTexture;
 
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> PlaneOffset;
-    public readonly Sync<float3> PlaneNormal;
+    [OldName("PlaneOffset")]
+    public readonly Sync<float> SurfaceOffset;
+    [OldName("PlaneNormal")]
+    public readonly Sync<float3> SurfaceNormal;
 
-    public readonly Sync<Mode> RenderMode;
+    [OldName("RenderMode")]
+    public readonly Sync<ViewKind> Kind;
 
-    // Portal only. renders what the viewer would see standing at the target the way they stand at this one
-    public readonly SyncRef<Slot> PortalTarget;
+    // portal only, renders what the viewer would see standing at the target the way they stand at this one
+    [OldName("PortalTarget")]
+    public readonly SyncRef<Slot> Destination;
 
     // flag + value because a nullable enum has no save path here. off = the world's own sky
-    public readonly Sync<bool> OverrideClear;
-    public readonly Sync<ClearMode> Clear;
-    public readonly Sync<color> ClearColor;
+    [OldName("OverrideClear")]
+    public readonly Sync<bool> OwnBackground;
+    [OldName("Clear")]
+    public readonly Sync<ClearMode> Background;
+    [OldName("ClearColor")]
+    public readonly Sync<color> BackgroundColor;
 
     // authored defaults, the panel overrides below are per viewer
-    public readonly Sync<bool> DisablePerPixelLights;
-    public readonly Sync<bool> DisableShadows;
+    [OldName("DisablePerPixelLights")]
+    public readonly Sync<bool> LightsOff;
+    [OldName("DisableShadows")]
+    public readonly Sync<bool> ShadowsOff;
     // shows the people in the room and nothing else, the panel's own choice wins on this machine
     public readonly Sync<bool> UsersOnly;
 
-    public readonly Sync<float?> OverrideFarClip;
-    public readonly Sync<float?> OverrideNearClip;
+    [OldName("OverrideFarClip")]
+    public readonly Sync<float?> FarClip;
+    [OldName("OverrideNearClip")]
+    public readonly Sync<float?> NearClip;
 
     // glass rect for the out-of-view skip. zero for any other shape, which renders whenever active and in range
     [Quantity(typeof(DistanceKind))]
@@ -59,28 +71,28 @@ public class CameraPortal : ImplementableComponent
     public bool? LocalDisableLights { get; set; }
     private bool? _localUsersOnly;
     public bool LocalUsersOnly { get => _localUsersOnly ?? UsersOnly.Value; set => _localUsersOnly = value; }
-    public bool ShadowsDisabled => LocalDisableShadows ?? DisableShadows.Value;
-    public bool LightsDisabled => LocalDisableLights ?? DisablePerPixelLights.Value;
+    public bool ShadowsDisabled => LocalDisableShadows ?? ShadowsOff.Value;
+    public bool LightsDisabled => LocalDisableLights ?? LightsOff.Value;
     // real backing size set by the renderer, zero while stopped
     public int2 LocalRenderedResolution { get; set; }
     public int LocalRenderedViews { get; set; }
 
-    public CameraPortal()
+    public PlanarView()
     {
         Renderer = new SyncRef<MeshRenderer>(this);
-        ReflectionTexture = new AssetRef<RenderTexture>(this);
-        PlaneOffset = new Sync<float>(this, 0.001f);
-        PlaneNormal = new Sync<float3>(this, float3.Backward);
-        RenderMode = new Sync<Mode>(this, Mode.Mirror);
-        PortalTarget = new SyncRef<Slot>(this);
-        OverrideClear = new Sync<bool>(this, false);
-        Clear = new Sync<ClearMode>(this, ClearMode.Skybox);
-        ClearColor = new Sync<color>(this, new color(0f, 0f, 0f, 1f));
-        DisablePerPixelLights = new Sync<bool>(this, false);
-        DisableShadows = new Sync<bool>(this, false);
+        ViewTexture = new AssetRef<RenderTexture>(this);
+        SurfaceOffset = new Sync<float>(this, 0.001f);
+        SurfaceNormal = new Sync<float3>(this, float3.Backward);
+        Kind = new Sync<ViewKind>(this, ViewKind.Mirror);
+        Destination = new SyncRef<Slot>(this);
+        OwnBackground = new Sync<bool>(this, false);
+        Background = new Sync<ClearMode>(this, ClearMode.Skybox);
+        BackgroundColor = new Sync<color>(this, new color(0f, 0f, 0f, 1f));
+        LightsOff = new Sync<bool>(this, false);
+        ShadowsOff = new Sync<bool>(this, false);
         UsersOnly = new Sync<bool>(this, false);
-        OverrideFarClip = new Sync<float?>(this, null);
-        OverrideNearClip = new Sync<float?>(this, 0.01f);
+        FarClip = new Sync<float?>(this, null);
+        NearClip = new Sync<float?>(this, 0.01f);
         SurfaceSize = new Sync<float2>(this, float2.Zero);
         ActivationDistance = new Sync<float>(this, 0f);
     }
@@ -100,11 +112,11 @@ public class CameraPortal : ImplementableComponent
     // world-space plane for gizmos and the panel, the hook reads the same plane off its node
     public void GetPlane(out float3 position, out float3 normal)
     {
-        var n = PlaneNormal.Value;
+        var n = SurfaceNormal.Value;
         if (n.LengthSquared < 1e-8f)
             n = float3.Backward;
         normal = Slot.LocalDirectionToGlobal(n).Normalized;
-        position = Slot.GlobalPosition + normal * PlaneOffset.Value;
+        position = Slot.GlobalPosition + normal * SurfaceOffset.Value;
     }
 
     public override void OnChanges()
@@ -121,11 +133,11 @@ public class CameraPortal : ImplementableComponent
         if (renderer == null || renderer.IsDestroyed)
             return;
 
-        bool mirror = RenderMode.Value == Mode.Mirror;
+        bool mirror = Kind.Value == ViewKind.Mirror;
         bool surfaceSampling = mirror && this is Mirror;
         for (int i = 0; i < renderer.Materials.Count; i++)
         {
-            if (renderer.Materials.GetElement(i).Target is ReflectionMaterial material)
+            if (renderer.Materials.GetElement(i).Target is MirrorMaterial material)
             {
                 // runs on every peer, only a machine allowed to write these sets them and it replicates from there
                 if (material.MirrorSampling.Value != (mirror && !surfaceSampling) && material.MirrorSampling.IsWriteAllowedQuietly())

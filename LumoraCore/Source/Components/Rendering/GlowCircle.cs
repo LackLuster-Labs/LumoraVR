@@ -67,28 +67,28 @@ public class GlowCircle : Component, IPrimaryColorSource
             return; // loaded/duplicated, visuals already exist
 
         var discSlot = Slot.AddSlot("Disc");
-        var discTexture = discSlot.AttachComponent<GradientStripTexture>();
-        discTexture.Orientation.Value = GradientStripTexture.StripOrientation.Radial;
-        discTexture.Exp.Value = 2f;
+        var discTexture = discSlot.AttachComponent<GradientRampTexture>();
+        discTexture.Orientation.Value = GradientRampTexture.StripOrientation.Radial;
+        discTexture.Exponent.Value = 2f;
         discTexture.Size.Value = 64;
 
         var discMesh = discSlot.AttachComponent<QuadMesh>();
         // lay the quad flat, normal up. floatQ.Euler takes RADIANS so axis-angle reads clearer
         discMesh.Rotation.Value = floatQ.AxisAngleRad(float3.Right, -System.MathF.PI * 0.5f);
-        discMesh.DualSided.Value = true;
+        discMesh.DoubleSided.Value = true;
 
         var discMaterial = discSlot.AttachComponent<UnlitMaterial>();
         discMaterial.BlendMode.Value = BlendMode.Additive;
-        discMaterial.Texture.Target = discTexture;
+        discMaterial.BaseTexture.Target = discTexture;
 
         var discRenderer = discSlot.AttachComponent<MeshRenderer>();
         discRenderer.Mesh.Target = discMesh;
         discRenderer.Material.Target = discMaterial;
 
         var ringSlot = Slot.AddSlot("Ring");
-        var ringTexture = ringSlot.AttachComponent<GradientStripTexture>();
-        ringTexture.Orientation.Value = GradientStripTexture.StripOrientation.Vertical;
-        ringTexture.Exp.Value = 1.5f;
+        var ringTexture = ringSlot.AttachComponent<GradientRampTexture>();
+        ringTexture.Orientation.Value = GradientRampTexture.StripOrientation.Vertical;
+        ringTexture.Exponent.Value = 1.5f;
 
         var ringMesh = ringSlot.AttachComponent<CylinderMesh>();
         ringMesh.Caps.Value = false;
@@ -97,7 +97,7 @@ public class GlowCircle : Component, IPrimaryColorSource
         var ringMaterial = ringSlot.AttachComponent<UnlitMaterial>();
         ringMaterial.BlendMode.Value = BlendMode.Additive;
         ringMaterial.Culling.Value = Culling.None;
-        ringMaterial.Texture.Target = ringTexture;
+        ringMaterial.BaseTexture.Target = ringTexture;
 
         var ringRenderer = ringSlot.AttachComponent<MeshRenderer>();
         ringRenderer.Mesh.Target = ringMesh;
@@ -171,9 +171,9 @@ public class GlowCircle : Component, IPrimaryColorSource
         if (_ringSlot.Target is { } ringSlot)
             ringSlot.LocalPosition.Value = new float3(0f, height * 0.5f + SurfaceClearance, 0f);
         if (_discMaterial.Target is { } discMat)
-            discMat.TintColor.Value = tint;
+            discMat.BaseColor.Value = tint;
         if (_ringMaterial.Target is { } ringMat)
-            ringMat.TintColor.Value = RingColor.Value;
+            ringMat.BaseColor.Value = RingColor.Value;
     }
 
     // disc colour is the primary, the ring usually matches anyway

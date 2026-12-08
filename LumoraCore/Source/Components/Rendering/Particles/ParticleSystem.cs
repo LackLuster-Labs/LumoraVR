@@ -65,9 +65,8 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
     public readonly Sync<colorHDR> EndColor = new();
     public readonly Sync<float> EmissionStrength = new();
 
-    // imported mesh needs an AssetRef since a provider decodes fuck all at zero refs, procedural is fine with a
-    // SyncRef
-    // a bare SyncRef never loads and the sphere keeps drawing. asset wins when both are set -xlinka
+    // imported mesh needs an AssetRef since a provider decodes fuck all at zero refs, procedural is fine with a SyncRef
+    // a bare SyncRef never loads and the sphere keeps drawing. asset wins when both are set - xlinka
     public readonly SyncRef<Component> ParticleMesh = new();
 
     public readonly AssetRef<MeshDataAsset> ParticleMeshAsset = new();
@@ -95,34 +94,51 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
     public const float ViewDistanceFadeMargin = 3f;
 
     // seconds, 0 = one variable step per frame. fixed keeps the effect the same across frame rates and same-seed
-    // peers in step
+    // peers in step - xlinka
     [Quantity(typeof(TimeKind))]
     public readonly Sync<float> FixedTimeStep = new();
 
     // ignored below a few thousand particles, a few hundred once its modules show heavy, and by any system holding a
-    // module that keeps per-particle state across a chunk. new systems on, saves keep whatever they had
+    // module that keeps per-particle state across a chunk. new systems on, saves keep whatever they had - xlinka
     public readonly Sync<bool> MultiThreaded = new();
 
-    // true = StartSize stays the base size under every module, EndSize and the birth/death shaping only give way to
-    // size-over-life modules, StartColor/EndColor only to colour and alpha ones
-    // false, what old saves load, means any look module retires the whole start/end envelope -xlinka
+    // true = StartSize stays the base under every module and the start/end envelope only gives way to size or colour
+    // modules. false, what old saves load, means any look module retires the whole envelope - xlinka
     public readonly Sync<bool> LayeredLook = new();
 
-    // System = live particles ride this slot, move it and the whole cloud moves. World = they stay where they were
-    // born and only new ones follow the slot and its emitters
-    // new systems World, saves from before it System -xlinka
+    // System = live particles ride the slot, World = they stay where they were born and only new ones follow it
+    // new systems World, saves from before it System - xlinka
     [Group("Space")]
     public readonly Sync<ParticleSpace> Space = new();
 
     // relative scale changes below this skip rebasing every particle
     private const float FrameScaleTolerance = 1e-5f;
 
-    // a step only touches its own simulation, sub-emission batches cross through a lock on the receiver
-    // deferred to the end of the worlds synchronous drain so parameters get pushed first and nobody sees a
-    // half-stepped world -xlinka
+    // a step only touches its own sim, sub-emission batches cross through a lock on the receiver. deferred to the end
+    // of the worlds synchronous drain so parameters get pushed first and nobody sees a half-stepped world - xlinka
     public static bool ParallelSystemStepping = true;
 
     private static readonly ConditionalWeakTable<World, WorldStepBatch> StepBatches = new();
+
+    // batches with steps still running on the pool
+    private static readonly List<WorldStepBatch> OpenBatches = new();
+    private static readonly List<WorldStepBatch> SettleScratch = new();
+
+    // every system's step landed, for the draw side before it reads what the steps published. a world frame that
+    // parked before its frame pass leaves its stream open while the view draws - xlinka
+    public static void SettleSteps()
+    {
+        lock (OpenBatches)
+        {
+            if (OpenBatches.Count == 0)
+                return;
+            SettleScratch.Clear();
+            SettleScratch.AddRange(OpenBatches);
+        }
+        foreach (var batch in SettleScratch)
+            batch.Complete();
+        SettleScratch.Clear();
+    }
 
     private sealed class WorldStepBatch
     {
@@ -130,26 +146,47 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
         private readonly List<ParticleSystem> _pending = new();
         private readonly Action _flush;
         private readonly ParticleStepScheduler _scheduler;
+        private readonly ParticleStepStream _stream;
         private ParticleSystem[] _running = System.Array.Empty<ParticleSystem>();
         private ulong _frame = ulong.MaxValue;
         private bool _scheduled;
+        // systems handed over last frame, what the next stream lays out room for
+        private int _lastCount = 64;
+        private int _count;
+        // once a stream finished early this frame the rest wait for the flush, see Settle
+        private bool _streamSpent;
 
         public WorldStepBatch(World world)
         {
             _world = world;
             _flush = Flush;
             _scheduler = new ParticleStepScheduler(StepOne);
+            _stream = new ParticleStepStream(static system => system.RunQueuedStep());
+            // the stream keeps stepping through scripts and components and gets waited out after the changes, anything
+            // in there touching a stepping sim has to Settle first - xlinka
+            world.AddFramePass(Complete);
         }
 
         public void Enqueue(ParticleSystem system, ulong frame)
         {
-            // flush runs in the drain that queued it, a batch left from an earlier frame means that drain never got
-            // to it
-            // flush it here or those systems stay a frame behind for good
-            if (_scheduled && frame != _frame && _pending.Count > 0)
-                Flush();
+            // flush runs in the drain that queued it, a batch from an earlier frame means that drain never got to it
+            // flush it here or those systems stay a frame behind for good - xlinka
+            if (frame != _frame)
+            {
+                if (_scheduled && _pending.Count > 0)
+                    Flush();
+                Complete();
+                _streamSpent = false;
+            }
             _frame = frame;
-            if (!_pending.Contains(system))
+            // frame stamp not a list search, three hundred systems were each searching a list of three hundred - xlinka
+            if (system._batchedFrame == frame && ReferenceEquals(system._batchedBy, this))
+                return;
+            system._batchedFrame = frame;
+            system._batchedBy = this;
+            _count++;
+            // its parameters are in, the pool can step it while the world thread pushes the next one
+            if (!Streams() || !OfferToStream(system))
                 _pending.Add(system);
             if (!_scheduled)
             {
@@ -158,10 +195,63 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
             }
         }
 
+        private bool Streams() => ParallelSystemStepping && !_streamSpent && Environment.ProcessorCount > 1
+            && !_world.IsDisposed && !_world.IsDestroyed && _world.State == World.WorldState.Running;
+
+        private bool OfferToStream(ParticleSystem system)
+        {
+            if (!_stream.IsOpen)
+            {
+                _stream.Open(System.Math.Max(64, _lastCount * 2));
+                lock (OpenBatches)
+                    OpenBatches.Add(this);
+            }
+            return _stream.Offer(system);
+        }
+
+        // the world's frame pass after the changes, and anyone who needs every step landed now
+        public void Complete()
+        {
+            if (_count > 0)
+                _lastCount = _count;
+            _count = 0;
+            if (_stream.IsOpen)
+                FinishStream();
+        }
+
         // without this the next flush can step on a pool thread while OnDestroy frees the simulation, a right mess -xlinka
         public void Remove(ParticleSystem system)
         {
+            Settle();
             _pending.Remove(system);
+            if (ReferenceEquals(system._batchedBy, this))
+                system._batchedBy = null;
+        }
+
+        // anything that changes a system's simulation outside its own input pass waits out the stream first, the
+        // ones handed over later this frame go to the flush instead - xlinka
+        public void Settle()
+        {
+            if (!_stream.IsOpen)
+                return;
+            _streamSpent = true;
+            FinishStream();
+        }
+
+        private void FinishStream()
+        {
+            try
+            {
+                if (_world.IsDisposed || _world.IsDestroyed || _world.State != World.WorldState.Running)
+                    _stream.Abandon();
+                else
+                    _stream.Finish();
+            }
+            finally
+            {
+                lock (OpenBatches)
+                    OpenBatches.Remove(this);
+            }
         }
 
         private void Flush()
@@ -177,14 +267,15 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
             _pending.CopyTo(_running, 0);
             _pending.Clear();
 
-            // world past Running is tearing down, the pass freeing every simulation is a few steps behind this drain on the
-            // same thread. fanning a step onto the pool here only races that teardown
+            // world past Running is tearing down, the pass freeing every simulation is a few steps behind this drain on
+            // the same thread. fanning a step onto the pool here only races that teardown - xlinka
             if (_world.IsDisposed || _world.IsDestroyed || _world.State != World.WorldState.Running)
             {
                 System.Array.Clear(_running, 0, count);
                 return;
             }
 
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 if (count >= 2 && ParallelSystemStepping)
@@ -199,8 +290,38 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
             }
             finally
             {
+                long took = System.Diagnostics.Stopwatch.GetTimestamp() - started;
+                if (took > SlowFlushTicks)
+                    NoteSlow(count, took);
                 System.Array.Clear(_running, 0, count);
             }
+        }
+
+        // a flush the world waits on that ran long names its slowest step, at most once every half minute. the slow
+        // frame line only ever said the flush - xlinka
+        private static readonly long SlowFlushTicks = System.Diagnostics.Stopwatch.Frequency / 50;
+        private long _slowNotedAt;
+
+        private void NoteSlow(int count, long took)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (_slowNotedAt != 0 && now - _slowNotedAt < System.Diagnostics.Stopwatch.Frequency * 30)
+                return;
+            _slowNotedAt = now;
+            ParticleSystem? slowest = null;
+            int particles = 0;
+            for (int i = 0; i < count; i++)
+            {
+                if (_running[i] is not { } system)
+                    continue;
+                particles += system.ParticleCount;
+                if (slowest == null || system._stepTicks > slowest._stepTicks)
+                    slowest = system;
+            }
+            double ms = took * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            double worst = (slowest?._stepTicks ?? 0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            Logging.Logger.Log($"ParticleSystem: {count} systems stepped while the world waited, {ms:F0} ms, {particles} particles; slowest '{slowest?.Slot?.Name.Value}' "
+                + $"{worst:F0} ms with {slowest?.ParticleCount ?? 0}");
         }
 
         private void StepOne(int index) => _running[index]?.RunQueuedStep();
@@ -208,23 +329,26 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
 
     private WorldStepBatch? _stepBatch;
     private World? _stepBatchWorld;
+    // the frame this system was last handed to its world's batch, see WorldStepBatch.Enqueue
+    private ulong _batchedFrame = ulong.MaxValue;
+    private WorldStepBatch? _batchedBy;
     private float _queuedDelta;
     private bool _stepErrorLogged;
 
     private ParticleSimulation? _sim;
-    private PositionSimulatorModule? _positionSim;
-    private RotationSimulatorModule? _rotationSim;
-    private GravityForce? _gravity;
+    private PositionIntegrator? _positionSim;
+    private RotationIntegrator? _rotationSim;
+    private FallForce? _gravity;
     private SizeColorEnvelope? _envelope;
     private DiscSprayEmitter? _builtinEmitter;
 
     // resolved when bindings change. null = none attached, the renderer skips that pass
-    private ParticleTrailsModule? _trails;
-    private ParticleRibbonsModule? _ribbons;
+    private TrailSim? _trails;
+    private RibbonSim? _ribbons;
     private ParticleTrails? _trailsLook;
     private ParticleRibbons? _ribbonsLook;
     private ParticleFlipbookModule? _flipbook;
-    private ParticleLightsModule? _lights;
+    private ParticleLighting? _lights;
 
     private readonly List<ParticleEmitterBase> _emitters = new();
     private readonly List<ParticleModuleBase> _modules = new();
@@ -275,8 +399,7 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
     // true once something rotates particles, the hook skips the math otherwise
     public bool HasRotations => _rotationSim != null || _hasRotationOutput;
 
-    // simulation space, its units per second, see SimulationToWorld. valid entries are [0, ParticleCount), read on
-    // the thread that steps
+    // sim space units per second, valid [0, ParticleCount), only read on the thread that steps - xlinka
     public ReadOnlySpan<float3> RenderVelocities => _positionSim != null ? _positionSim.Velocities : default;
 
     // seconds, whole life and whats left of it, for renderers sorting by age
@@ -292,8 +415,7 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
     // bumped when a renderer joins or leaves
     public int RendererSetVersion { get; private set; }
 
-    // control points in sim space, world space when the output has InWorld. expand through StrandSmoother
-    // null without a trail/ribbon module
+    // sim space, world when the output has InWorld, expand through StrandSmoother. null without a trail module - xlinka
     public ParticleStrandOutput? TrailStrands => _trails?.Output;
 
     public ParticleStrandOutput? RibbonStrands => _ribbons?.Output;
@@ -316,22 +438,20 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
     // how many tiles a frame blends round within, a row for a single-row loop, the whole sheet otherwise
     public int FlipbookWrapSpan => _flipbook?.WrapSpan ?? 1;
 
-    // light source candidates this frame, rank descending, valid [0, LightCandidateCount)
-    // the renderer must apply the hysteresis described in ParticleLightsModule
+    // rank descending, valid [0, LightCandidateCount)
+    // the renderer has to apply the hysteresis from ParticleLighting itself - xlinka
     public ParticleLightCandidate[] LightCandidates => _lights?.Candidates ?? EmptyLights;
 
     public int LightCandidateCount => _lights?.CandidateCount ?? 0;
 
-    // authored max, not this frame's count. renderer sizes its light pool off this,
-    // so the pool won't resize with the candidate list
+    // authored max not this frame's count, the renderer sizes its light pool off it so the pool never resizes - xlinka
     public int MaxLightCandidates => _lights?.MaxLights ?? 0;
 
     // the space what the buffers hold is in right now, which lags a Space edit until the next step
     public bool IsWorldSpace => (_spaceApplied ? _appliedSpace : Space.Value) == ParticleSpace.World;
 
-    // simulation space to world for what the buffers hold, the slots matrix in System space, a uniform scale about
-    // the world origin in World space
-    // every render buffer, strand and light candidate is in that space -xlinka
+    // the slots matrix in System space, a uniform scale about the world origin in World space
+    // every render buffer, strand and light candidate is in sim space - xlinka
     public float4x4 SimulationToWorld => _sim != null ? _sim.GlobalTransform
         : IsWorldSpace ? float4x4.Scale(_frameScale) : Slot.LocalToWorld;
 
@@ -355,8 +475,8 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
         return true;
     }
 
-    // world point to sim space, modules on their own slot read their centre through this
-    // System space keeps the slot inverse so old setups match to the bit
+    // modules on their own slot read their centre through this
+    // System space keeps the slot inverse so old setups match to the bit - xlinka
     internal float3 WorldPointToSimulation(in float3 world)
     {
         if (!IsWorldSpace)
@@ -387,9 +507,8 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
         StartColor.Value = new colorHDR(0.90f, 1.00f, 0.94f, 0.95f);
         EndColor.Value = new colorHDR(1.00f, 0.56f, 0.88f, 0.0f);
         EmissionStrength.Value = 1.4f;
-        // OnInit runs on every peer that sees the component made and the host never resends an unchanged value, so a
-        // random seed here differs per peer, fun
-        // the RefID is the one thing they all share and it still differs per system -xlinka
+        // OnInit runs on every peer and the host never resends unchanged values, so a random seed differs per peer, fun
+        // the RefID is the one thing they all share and it still differs per system - xlinka
         Seed.Value = SeedFrom(ReferenceID.RawValue);
         RenderQueue.Value = 60;
         FixedTimeStep.Value = 0f;
@@ -399,9 +518,8 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
         MultiThreaded.Value = true;
     }
 
-    // OnInit runs before a load too, so a save from before LayeredLook would come up layered and its tuned sizes
-    // shrink
-    // those keep the old look. same for Space, anything built before it rode its slot -xlinka
+    // OnInit runs before a load too so a save from before LayeredLook would come up layered and its tuned sizes shrink
+    // those keep the old look. same for Space, anything built before it rode its slot - xlinka
     public override void Load(DataTreeNode node, LoadControl control)
     {
         base.Load(node, control);
@@ -464,6 +582,7 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
             return;
         if (emitter.SimEmitter != null)
         {
+            _stepBatch?.Settle();
             _sim?.RemoveEmitter(emitter.SimEmitter);
             emitter.SimEmitter = null;
         }
@@ -484,6 +603,7 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
             return;
         if (module.SimModule != null)
         {
+            _stepBatch?.Settle();
             _sim?.RemoveModule(module.SimModule);
             module.SimModule = null;
         }
@@ -572,16 +692,21 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
         _publishedEmpty = empty;
     }
 
+    // what this system's last step took, for the batch's slow flush line
+    private long _stepTicks;
+
     // runs on a pool thread when the batch goes parallel, touch only the sim and what this system publishes
     private void RunQueuedStep()
     {
         var sim = _sim;
         if (sim == null || sim.IsDisposed || IsDestroyed)
             return;
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
             sim.Update(_queuedDelta);
             Publish(sim);
+            _stepTicks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
         }
         catch (Exception ex)
         {
@@ -594,8 +719,7 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
     }
 
     // head not camera, the renderers visibility range measures from it too and a mismatch pops a frozen puff back on
-    // no head means keep simulating, world still building its user or a headless host
-    // light pool calls this too since a dynamic light has no visibility range, so promoted lights burn on -xlinka
+    // no head = keep simulating. the light pool calls this too or promoted lights burn on with no range - xlinka
     public bool IsBeyondViewDistance()
     {
         float distance = MaxViewDistance.Value;
@@ -613,9 +737,8 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
         // a World systems cloud can be far from its slot, standing in what it left behind keeps it running
         if (!IsWorldSpace || !TryGetSimulationBounds(out var min, out var max))
             return true;
-        // box first then the particles themselves, one box round two clouds far apart would keep a viewer standing
-        // between them in range of both
-        // distances in sim units so no per-particle transform
+        // box first then the particles, one box round two clouds far apart keeps a viewer between them in range of both
+        // distances in sim units so no per-particle transform - xlinka
         float s = _frameScale;
         var local = eye / s;
         float reach = cutoff / s;
@@ -647,9 +770,9 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
         _sim = new ParticleSimulation(_lastSeed == 0 ? 1 : _lastSeed);
 
         // built-ins first to sort ahead of component modules in a phase, gravity runs before attached forces
-        _positionSim = _sim.AddModule<PositionSimulatorModule>();
+        _positionSim = _sim.AddModule<PositionIntegrator>();
         _positionSim.OrderOffset = -1;
-        _gravity = _sim.AddModule<GravityForce>();
+        _gravity = _sim.AddModule<FallForce>();
         _gravity.OrderOffset = -1;
         _envelope = _sim.AddModule<SizeColorEnvelope>();
         _envelope.OrderOffset = -1;
@@ -724,18 +847,18 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
 
             switch (component.SimModule)
             {
-                case ParticleTrailsModule trails:
+                case TrailSim trails:
                     _trails = trails;
                     _trailsLook = component as ParticleTrails;
                     break;
-                case ParticleRibbonsModule ribbons:
+                case RibbonSim ribbons:
                     _ribbons = ribbons;
                     _ribbonsLook = component as ParticleRibbons;
                     break;
                 case ParticleFlipbookModule flipbook:
                     _flipbook = flipbook;
                     break;
-                case ParticleLightsModule lights:
+                case ParticleLighting lights:
                     _lights = lights;
                     break;
             }
@@ -743,7 +866,7 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
         // rotation module is added on demand and kept, detaching it freezes spinning particles mid-spin
         if (needsRotation && _rotationSim == null)
         {
-            _rotationSim = sim.AddModule<RotationSimulatorModule>();
+            _rotationSim = sim.AddModule<RotationIntegrator>();
             _rotationSim.OrderOffset = -1;
         }
 
@@ -818,8 +941,7 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
             toWorld = slotToWorld;
         }
 
-        // System space follows its slot by definition, so only a change of space, or of the world frame's scale,
-        // moves anything
+        // System space follows its slot anyway, only a change of space or world frame scale moves anything - xlinka
         bool rebase = _spaceApplied && (space != _appliedSpace || (space == ParticleSpace.World && scale != _frameScale));
         // done by the step itself, on its own thread when the world steps systems side by side
         if (rebase)
@@ -848,7 +970,7 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
     }
 
     // an emitter on a slot scaled to nothing piles every particle on one point at zero speed
-    // in World space they'd stay there, so it emits nothing
+    // in World space they'd stay there, so it emits nothing - xlinka
     private bool EmitsFrom(Slot slot) => !IsWorldSpace || UniformScaleOf(slot.LocalToWorld) > 0f;
 
     // rate plus timed bursts, whole particles from a carried accumulator plus a burst every BurstInterval seconds
@@ -899,7 +1021,7 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
     }
 
     // unconditional not dirty-flagged, its a handful of field copies against a per-particle sim and a missed push
-    // would silently do nothing till the next unrelated edit
+    // would silently do nothing till the next unrelated edit - xlinka
     private void PushSubsystemParameters(float dt)
     {
         var systemSlot = Slot;
@@ -954,9 +1076,8 @@ public sealed class ParticleSystem : ImplementableComponent, IInputUpdateReceive
         }
     }
 
-    // Emit and EmitAt on a system fed by emitter components come out of the first one that can emit, a point's
-    // from that point with the emitter's own turn. the step's own particles for it wait for the next step, as the
-    // built-in disc does -xlinka
+    // Emit and EmitAt with emitter components come out of the first one that can, EmitAt with that emitter's own turn
+    // the step's own particles for it wait for the next step like the built in disc - xlinka
     private int WithCalledEmits(ParticleSimEmitter emitter, int wants, bool world, in float4x4 toSimulation)
     {
         if (_emitAt.Count > 0 && emitter is TransformableSimEmitter placed)

@@ -8,7 +8,7 @@ using Lumora.Simulation.Particles.Modules;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Rendering/Particles")]
-public abstract class ParticleSubEmitterBase : ParticleModuleBase
+public abstract class ParticleSpawnerBase : ParticleModuleBase
 {
     public readonly SyncRef<ParticleSystem> TargetSystem = new();
 
@@ -23,13 +23,14 @@ public abstract class ParticleSubEmitterBase : ParticleModuleBase
     public readonly Sync<bool> InheritColor = new();
     public readonly Sync<bool> InheritLifetime = new();
 
-    public readonly Sync<SubEmissionDirectionMode> DirectionMode = new();
+    public readonly Sync<SpawnDirection> DirectionMode = new();
 
-    // Forced and Orientation modes only
+    // Fixed and ParentFacing modes only
     public readonly Sync<float3> Direction = new();
 
     // blend toward a random direction, 1 = fully random
-    public readonly Sync<float> RandomDirectionWeight = new();
+    [OldName("RandomDirectionWeight")]
+    public readonly Sync<float> DirectionRandomness = new();
 
     public override void OnInit()
     {
@@ -39,7 +40,7 @@ public abstract class ParticleSubEmitterBase : ParticleModuleBase
         Direction.Value = float3.Up;
     }
 
-    protected void PushShared(SubEmitterBase module)
+    protected void PushShared(SpawnModuleBase module)
     {
         module.EmitMin = EmitMin.Value;
         module.EmitMax = EmitMax.Value;
@@ -53,8 +54,8 @@ public abstract class ParticleSubEmitterBase : ParticleModuleBase
         parameters.InheritScale = InheritScale.Value;
         parameters.InheritColor = InheritColor.Value;
         parameters.InheritLifetime = InheritLifetime.Value;
-        parameters.DirectionMode = DirectionMode.Value;
+        parameters.DirectionMode = DirectionMode.Value.ToSim();
         parameters.Direction = Direction.Value;
-        parameters.RandomDirectionWeight = RandomDirectionWeight.Value;
+        parameters.DirectionRandomness = DirectionRandomness.Value;
     }
 }

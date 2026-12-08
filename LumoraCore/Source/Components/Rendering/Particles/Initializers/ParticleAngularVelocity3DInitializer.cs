@@ -22,8 +22,8 @@ public sealed class ParticleAngularVelocity3DInitializer : ParticleModuleBase
         AngularVelocity.Value = new float3(0f, 0f, 180f);
     }
 
-    internal override ParticleSimModule CreateSimModule() => new AngularVelocity3DConstantInitializer();
+    internal override ParticleSimModule CreateSimModule() => new InitialSpin3D();
 
     internal override void PushParameters(ParticleSimModule module)
-        => ((AngularVelocity3DConstantInitializer)module).AngularVelocity = AngularVelocity.Value * (MathF.PI / 180f);
+        => ((InitialSpin3D)module).AngularVelocity = AngularVelocity.Value * (MathF.PI / 180f);
 }

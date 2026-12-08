@@ -22,8 +22,8 @@ public sealed class ParticleSpin : ParticleModuleBase
         Force.Value = new float3(0f, 0f, 1f);
     }
 
-    internal override ParticleSimModule CreateSimModule() => new ConstantAngularVelocityForce();
+    internal override ParticleSimModule CreateSimModule() => new SteadySpin();
 
     internal override void PushParameters(ParticleSimModule module)
-        => ((ConstantAngularVelocityForce)module).Force = Force.Value;
+        => ((SteadySpin)module).Force = Force.Value;
 }

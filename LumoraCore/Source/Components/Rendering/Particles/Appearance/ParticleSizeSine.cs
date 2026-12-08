@@ -33,11 +33,11 @@ public sealed class ParticleSizeSine : ParticleModuleBase
         SeedPhase.Value = true;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new SizeSineMultiplier();
+    internal override ParticleSimModule CreateSimModule() => new SizeWave();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var sine = (SizeSineMultiplier)module;
+        var sine = (SizeWave)module;
         sine.Frequency = Frequency.Value;
         sine.PhaseOffset = PhaseOffset.Value;
         sine.MinMultiplier = MinMultiplier.Value;

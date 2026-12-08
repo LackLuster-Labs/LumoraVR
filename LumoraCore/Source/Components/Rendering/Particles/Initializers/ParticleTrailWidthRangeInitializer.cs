@@ -20,11 +20,11 @@ public sealed class ParticleTrailWidthRangeInitializer : ParticleModuleBase
         MaxWidth.Value = 1f;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new TrailWidthRangeInitializer();
+    internal override ParticleSimModule CreateSimModule() => new TrailInitialWidthRange();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var width = (TrailWidthRangeInitializer)module;
+        var width = (TrailInitialWidthRange)module;
         width.MinWidth = MinWidth.Value;
         width.MaxWidth = MaxWidth.Value;
     }

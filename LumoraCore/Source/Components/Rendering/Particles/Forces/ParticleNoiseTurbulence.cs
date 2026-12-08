@@ -8,7 +8,8 @@ using Lumora.Simulation.Particles.Modules;
 
 namespace Lumora.Core.Components;
 
-// Swirl produces eddies without pooling; Scroll translates the field and Evolution changes it in place. Identical seeds and fixed steps produce matching fields.
+// Swirl makes eddies without the particles pooling, Scroll moves the field and Evolution changes it in place
+// the same seed and fixed steps give matching fields
 [ComponentCategory("Rendering/Particles")]
 public sealed class ParticleNoiseTurbulence : ParticleModuleBase
 {
@@ -33,7 +34,7 @@ public sealed class ParticleNoiseTurbulence : ParticleModuleBase
     // added to the system seed so two of these on one system differ
     public readonly Sync<int> Seed = new();
 
-    public readonly Sync<ParticleForceMode> Mode = new();
+    public readonly Sync<ForceApply> Mode = new();
 
     public override void OnInit()
     {
@@ -45,7 +46,7 @@ public sealed class ParticleNoiseTurbulence : ParticleModuleBase
         Scroll.Value = float3.Zero;
         Evolution.Value = 0.3f;
         Seed.Value = 0;
-        Mode.Value = ParticleForceMode.Additive;
+        Mode.Value = ForceApply.Add;
     }
 
     internal override ParticleSimModule CreateSimModule() => new NoiseTurbulenceForce();
@@ -60,6 +61,6 @@ public sealed class ParticleNoiseTurbulence : ParticleModuleBase
         noise.Scroll = Scroll.Value;
         noise.Evolution = Evolution.Value;
         noise.Seed = Seed.Value;
-        noise.Mode = Mode.Value;
+        noise.Mode = Mode.Value.ToSim();
     }
 }

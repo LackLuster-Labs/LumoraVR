@@ -18,8 +18,8 @@ public sealed class ParticleRotationInitializer : ParticleModuleBase
 
     internal override bool ProducesRotation => true;
 
-    internal override ParticleSimModule CreateSimModule() => new RotationConstantInitializer();
+    internal override ParticleSimModule CreateSimModule() => new InitialRoll();
 
     internal override void PushParameters(ParticleSimModule module)
-        => ((RotationConstantInitializer)module).Roll = Roll.Value * (MathF.PI / 180f);
+        => ((InitialRoll)module).Roll = Roll.Value * (MathF.PI / 180f);
 }

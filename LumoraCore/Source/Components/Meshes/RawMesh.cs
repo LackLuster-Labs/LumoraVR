@@ -11,16 +11,16 @@ namespace Lumora.Core.Components.Meshes;
 
 // attribute lists align with Vertices and short lists use defaults
 // triangles wind clockwise and invalid indices or non-finite vertices are skipped - xlinka
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class RawMesh : ProceduralMesh
 {
     // local space
     public readonly SyncFieldList<float3> Vertices;
 
-    // past its end AutoNormals works them out from the triangles, else they face -Z
+    // past its end ComputeNormals works them out from the triangles, else they face -Z
     public readonly SyncFieldList<float3> Normals;
 
-    // xyz along rising U0, w 1 or -1 for the side the bitangent goes. past its end AutoTangents works them out
+    // xyz along rising U0, w 1 or -1 for the side the bitangent goes. past its end ComputeTangents works them out
     public readonly SyncFieldList<float4> Tangents;
 
     // white past its end, an empty list leaves the mesh without colours at all
@@ -33,14 +33,17 @@ public class RawMesh : ProceduralMesh
 
     public readonly SyncFieldList<int> Triangles;
 
-    public readonly Sync<bool> AutoNormals;
+    [OldName("AutoNormals")]
+    public readonly Sync<bool> ComputeNormals;
 
-    public readonly Sync<bool> AutoTangents;
+    [OldName("AutoTangents")]
+    public readonly Sync<bool> ComputeTangents;
 
     // every triangle gets corners of its own facing its face, Normals is ignored then
     public readonly Sync<bool> FlatShading;
 
-    public readonly Sync<bool> DualSided;
+    [OldName("DualSided")]
+    public readonly Sync<bool> DoubleSided;
 
     // what the last build left out
     public int OutOfRangeTriangles { get; private set; }
@@ -87,10 +90,10 @@ public class RawMesh : ProceduralMesh
         UV2 = new SyncFieldList<float2>(this);
         UV3 = new SyncFieldList<float2>(this);
         Triangles = new SyncFieldList<int>(this);
-        AutoNormals = new Sync<bool>(this, true);
-        AutoTangents = new Sync<bool>(this, true);
+        ComputeNormals = new Sync<bool>(this, true);
+        ComputeTangents = new Sync<bool>(this, true);
         FlatShading = new Sync<bool>(this, false);
-        DualSided = new Sync<bool>(this, false);
+        DoubleSided = new Sync<bool>(this, false);
     }
 
     public override void OnAwake()
@@ -106,10 +109,10 @@ public class RawMesh : ProceduralMesh
         new MeshListWatch<float2>(UV2, MeshChanged);
         new MeshListWatch<float2>(UV3, MeshChanged);
         new MeshListWatch<int>(Triangles, MeshChanged);
-        SubscribeToChanges(AutoNormals);
-        SubscribeToChanges(AutoTangents);
+        SubscribeToChanges(ComputeNormals);
+        SubscribeToChanges(ComputeTangents);
         SubscribeToChanges(FlatShading);
-        SubscribeToChanges(DualSided);
+        SubscribeToChanges(DoubleSided);
         Regenerated += _ => RefreshNote();
     }
 
@@ -126,10 +129,10 @@ public class RawMesh : ProceduralMesh
         _uvCounts[2] = MeshListWatch<float2>.Copy(UV2, ref _uvs[2]);
         _uvCounts[3] = MeshListWatch<float2>.Copy(UV3, ref _uvs[3]);
         _indexCount = MeshListWatch<int>.Copy(Triangles, ref _indices);
-        _autoNormals = AutoNormals.Value;
-        _autoTangents = AutoTangents.Value;
+        _autoNormals = ComputeNormals.Value;
+        _autoTangents = ComputeTangents.Value;
         _flatShading = FlatShading.Value;
-        _dualSided = DualSided.Value;
+        _dualSided = DoubleSided.Value;
     }
 
     protected override void UpdateMeshData(PhosMesh mesh)

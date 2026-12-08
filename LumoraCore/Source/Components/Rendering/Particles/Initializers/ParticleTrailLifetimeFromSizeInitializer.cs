@@ -24,11 +24,11 @@ public sealed class ParticleTrailLifetimeFromSizeInitializer : ParticleModuleBas
         Axis.Value = ParticleSizeAxis.Average;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new TrailLifetimeFromSizeInitializer();
+    internal override ParticleSimModule CreateSimModule() => new TrailLifetimeBySize();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var lifetime = (TrailLifetimeFromSizeInitializer)module;
+        var lifetime = (TrailLifetimeBySize)module;
         lifetime.ReferenceSize = ReferenceSize.Value;
         lifetime.Axis = Axis.Value;
     }

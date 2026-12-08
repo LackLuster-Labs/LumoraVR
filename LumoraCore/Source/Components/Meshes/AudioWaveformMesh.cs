@@ -11,7 +11,7 @@ using Lumora.Script;
 namespace Lumora.Core.Components.Meshes;
 
 // reads the mixers copy of its last block, never a stream, a streams Read advances and holes the bloody audio -xlinka
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class AudioWaveformMesh : ProceduralMesh
 {
     // watch the output not the source, reading a source advances its cursor and nicks audio off the mixer
@@ -204,7 +204,7 @@ public class AudioWaveformMesh : ProceduralMesh
     protected override void UpdateMeshData(PhosMesh mesh)
     {
         bool rebuild = _submesh == null || _builtResolution != _resolution;
-        uploadHint[MeshUploadHint.Flag.Geometry] = rebuild;
+        meshChanges[MeshChanges.Part.Geometry] = rebuild;
 
         if (rebuild)
         {

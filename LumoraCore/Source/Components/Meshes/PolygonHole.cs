@@ -1,38 +1,24 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-using System;
 using System.IO;
-using Lumora.Core.Math;
 using Lumora.Core.Networking.Sync;
 using Lumora.Core.Persistence;
-using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// one tube of a MultiSegmentMesh, PointA to PointB in the meshs local space
-public sealed class MultiSegmentPart : SyncElement
+// one hole of a PolygonMesh, its corners in order either way round, under three is ignored
+public sealed class PolygonHole : SyncElement
 {
     public override SyncMemberType MemberType => SyncMemberType.Object;
 
-    [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> Radius = new();
-
-    public readonly Sync<float3> PointA = new();
-
-    public readonly Sync<float3> PointB = new();
+    [OldName("HoleVertices")]
+    public readonly SyncList<MeshCorner> Corners = new();
 
     public override void Initialize(World world, IWorldElement? parent)
     {
         base.Initialize(world, parent);
         SyncMemberDiscovery.DiscoverAndInitializeSyncMembers(this, world, this);
-    }
-
-    public void Listen(Action changed)
-    {
-        Radius.OnChanged += _ => changed();
-        PointA.OnChanged += _ => changed();
-        PointB.OnChanged += _ => changed();
     }
 
     protected override void InternalEncodeFull(BinaryWriter writer, BinaryMessageBatch outboundMessage) { }
@@ -44,23 +30,16 @@ public sealed class MultiSegmentPart : SyncElement
     public override DataTreeNode Save(SaveControl control)
     {
         var dictionary = new DataTreeDictionary();
-        dictionary.Add("Radius", Radius.Save(control));
-        dictionary.Add("PointA", PointA.Save(control));
-        dictionary.Add("PointB", PointB.Save(control));
+        dictionary.Add("Corners", Corners.Save(control));
         return dictionary;
     }
 
     public override void Load(DataTreeNode node, LoadControl control)
     {
-        if (node is not DataTreeDictionary dictionary)
-            return;
-        if (dictionary.TryGetNode("Radius") is { } radius)
-            Radius.Load(radius, control);
-        if (dictionary.TryGetNode("PointA") is { } pointA)
-            PointA.Load(pointA, control);
-        if (dictionary.TryGetNode("PointB") is { } pointB)
-            PointB.Load(pointB, control);
+        // older saves wrote the list as HoleVertices -xlinka
+        if (node is DataTreeDictionary dictionary && (dictionary.TryGetNode("Corners") ?? dictionary.TryGetNode("HoleVertices")) is { } corners)
+            Corners.Load(corners, control);
     }
 
-    public override object? GetValueAsObject() => Radius.Value;
+    public override object? GetValueAsObject() => null;
 }

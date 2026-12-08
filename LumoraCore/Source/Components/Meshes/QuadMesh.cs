@@ -8,7 +8,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class QuadMesh : ProceduralMesh
 {
     public readonly Sync<floatQ> Rotation;
@@ -18,21 +18,28 @@ public class QuadMesh : ProceduralMesh
 
     public readonly Sync<float2> UVScale;
 
-    public readonly Sync<bool> ScaleUVWithSize;
+    [OldName("ScaleUVWithSize")]
+    public readonly Sync<bool> UVPerMetre;
 
     public readonly Sync<float2> UVOffset;
 
-    public readonly Sync<bool> DualSided;
+    [OldName("DualSided")]
+    public readonly Sync<bool> DoubleSided;
 
-    public readonly Sync<bool> UseVertexColors;
+    [OldName("UseVertexColors")]
+    public readonly Sync<bool> UseCornerColors;
 
-    public readonly Sync<color> UpperLeftColor;
+    [OldName("UpperLeftColor")]
+    public readonly Sync<color> TopLeftColor;
 
-    public readonly Sync<color> UpperRightColor;
+    [OldName("UpperRightColor")]
+    public readonly Sync<color> TopRightColor;
 
-    public readonly Sync<color> LowerLeftColor;
+    [OldName("LowerLeftColor")]
+    public readonly Sync<color> BottomLeftColor;
 
-    public readonly Sync<color> LowerRightColor;
+    [OldName("LowerRightColor")]
+    public readonly Sync<color> BottomRightColor;
 
     private PhosQuad? quad;
     private PhosQuad? otherSide;
@@ -51,14 +58,14 @@ public class QuadMesh : ProceduralMesh
         Rotation = new Sync<floatQ>(this, floatQ.Identity);
         Size = new Sync<float2>(this, float2.One);
         UVScale = new Sync<float2>(this, float2.One);
-        ScaleUVWithSize = new Sync<bool>(this, false);
+        UVPerMetre = new Sync<bool>(this, false);
         UVOffset = new Sync<float2>(this, float2.Zero);
-        DualSided = new Sync<bool>(this, false);
-        UseVertexColors = new Sync<bool>(this, true);
-        UpperLeftColor = new Sync<color>(this, color.White);
-        UpperRightColor = new Sync<color>(this, color.White);
-        LowerLeftColor = new Sync<color>(this, color.White);
-        LowerRightColor = new Sync<color>(this, color.White);
+        DoubleSided = new Sync<bool>(this, false);
+        UseCornerColors = new Sync<bool>(this, true);
+        TopLeftColor = new Sync<color>(this, color.White);
+        TopRightColor = new Sync<color>(this, color.White);
+        BottomLeftColor = new Sync<color>(this, color.White);
+        BottomRightColor = new Sync<color>(this, color.White);
     }
 
     public override void OnAwake()
@@ -68,14 +75,14 @@ public class QuadMesh : ProceduralMesh
         SubscribeToChanges(Rotation);
         SubscribeToChanges(Size);
         SubscribeToChanges(UVScale);
-        SubscribeToChanges(ScaleUVWithSize);
+        SubscribeToChanges(UVPerMetre);
         SubscribeToChanges(UVOffset);
-        SubscribeToChanges(DualSided);
-        SubscribeToChanges(UseVertexColors);
-        SubscribeToChanges(UpperLeftColor);
-        SubscribeToChanges(UpperRightColor);
-        SubscribeToChanges(LowerLeftColor);
-        SubscribeToChanges(LowerRightColor);
+        SubscribeToChanges(DoubleSided);
+        SubscribeToChanges(UseCornerColors);
+        SubscribeToChanges(TopLeftColor);
+        SubscribeToChanges(TopRightColor);
+        SubscribeToChanges(BottomLeftColor);
+        SubscribeToChanges(BottomRightColor);
     }
 
     protected override bool BuildsOffThread => true;
@@ -86,14 +93,14 @@ public class QuadMesh : ProceduralMesh
         _rotation = Rotation.Value;
         _size = Size.Value;
         _uvScale = UVScale.Value;
-        _scaleUVWithSize = ScaleUVWithSize.Value;
+        _scaleUVWithSize = UVPerMetre.Value;
         _uvOffset = UVOffset.Value;
-        _dualSided = DualSided.Value;
-        _useColors = UseVertexColors.Value;
-        _ulColor = UpperLeftColor.Value;
-        _urColor = UpperRightColor.Value;
-        _llColor = LowerLeftColor.Value;
-        _lrColor = LowerRightColor.Value;
+        _dualSided = DoubleSided.Value;
+        _useColors = UseCornerColors.Value;
+        _ulColor = TopLeftColor.Value;
+        _urColor = TopRightColor.Value;
+        _llColor = BottomLeftColor.Value;
+        _lrColor = BottomRightColor.Value;
     }
 
     protected override void UpdateMeshData(PhosMesh mesh)
@@ -186,7 +193,7 @@ public class QuadMesh : ProceduralMesh
             return;
         }
 
-        uploadHint[MeshUploadHint.Flag.Geometry] = geometryChanged;
+        meshChanges[MeshChanges.Part.Geometry] = geometryChanged;
     }
 
     protected override void ClearMeshData()
@@ -197,13 +204,13 @@ public class QuadMesh : ProceduralMesh
 
     public color Color
     {
-        get => UpperLeftColor.Value;
+        get => TopLeftColor.Value;
         set
         {
-            UpperLeftColor.Value = value;
-            UpperRightColor.Value = value;
-            LowerLeftColor.Value = value;
-            LowerRightColor.Value = value;
+            TopLeftColor.Value = value;
+            TopRightColor.Value = value;
+            BottomLeftColor.Value = value;
+            BottomRightColor.Value = value;
         }
     }
 

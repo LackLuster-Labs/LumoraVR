@@ -9,7 +9,7 @@ using Lumora.Script;
 namespace Lumora.Core.Components.Meshes;
 
 // outer wall, top rim, inner wall, bottom rim, each revolved around Y. inner radius is clamped to the outer
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class HollowConeMesh : ProceduralMesh
 {
     private const int Bands = 4;
@@ -18,16 +18,20 @@ public class HollowConeMesh : ProceduralMesh
     public readonly Sync<float> Height;
 
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> OuterRadiusBase;
+    [OldName("OuterRadiusBase")]
+    public readonly Sync<float> OuterBottomRadius;
 
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> InnerRadiusBase;
+    [OldName("InnerRadiusBase")]
+    public readonly Sync<float> InnerBottomRadius;
 
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> OuterRadiusTop;
+    [OldName("OuterRadiusTop")]
+    public readonly Sync<float> OuterTopRadius;
 
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> InnerRadiusTop;
+    [OldName("InnerRadiusTop")]
+    public readonly Sync<float> InnerTopRadius;
 
     public readonly Sync<int> Segments;
 
@@ -47,10 +51,10 @@ public class HollowConeMesh : ProceduralMesh
     public HollowConeMesh()
     {
         Height = new Sync<float>(this, 1f);
-        OuterRadiusBase = new Sync<float>(this, 0.5f);
-        InnerRadiusBase = new Sync<float>(this, 0.4f);
-        OuterRadiusTop = new Sync<float>(this, 0.25f);
-        InnerRadiusTop = new Sync<float>(this, 0.1f);
+        OuterBottomRadius = new Sync<float>(this, 0.5f);
+        InnerBottomRadius = new Sync<float>(this, 0.4f);
+        OuterTopRadius = new Sync<float>(this, 0.25f);
+        InnerTopRadius = new Sync<float>(this, 0.1f);
         Segments = new Sync<int>(this, 16);
         UVScale = new Sync<float2>(this, float2.One);
     }
@@ -59,10 +63,10 @@ public class HollowConeMesh : ProceduralMesh
     {
         base.OnAwake();
         SubscribeToChanges(Height);
-        SubscribeToChanges(OuterRadiusBase);
-        SubscribeToChanges(InnerRadiusBase);
-        SubscribeToChanges(OuterRadiusTop);
-        SubscribeToChanges(InnerRadiusTop);
+        SubscribeToChanges(OuterBottomRadius);
+        SubscribeToChanges(InnerBottomRadius);
+        SubscribeToChanges(OuterTopRadius);
+        SubscribeToChanges(InnerTopRadius);
         SubscribeToChanges(Segments);
         SubscribeToChanges(UVScale);
     }
@@ -73,10 +77,10 @@ public class HollowConeMesh : ProceduralMesh
     {
         _segments = System.Math.Clamp(Segments.Value, 3, 256);
         _height = Finite(Height.Value);
-        _outerBase = Finite(OuterRadiusBase.Value);
-        _innerBase = MathF.Min(_outerBase, Finite(InnerRadiusBase.Value));
-        _outerTop = Finite(OuterRadiusTop.Value);
-        _innerTop = MathF.Min(_outerTop, Finite(InnerRadiusTop.Value));
+        _outerBase = Finite(OuterBottomRadius.Value);
+        _innerBase = MathF.Min(_outerBase, Finite(InnerBottomRadius.Value));
+        _outerTop = Finite(OuterTopRadius.Value);
+        _innerTop = MathF.Min(_outerTop, Finite(InnerTopRadius.Value));
         _uvScale = UVScale.Value;
     }
 
@@ -115,7 +119,7 @@ public class HollowConeMesh : ProceduralMesh
         Band(mesh, 2, new float2(_innerTop, half), new float2(_innerBase, -half));
         Band(mesh, 3, new float2(_innerBase, -half), new float2(_outerBase, -half));
         PhosNormals.Tangents(mesh, _submesh!, 0, _segments * 2 * Bands, _firstVertex, ring * 2 * Bands);
-        uploadHint[MeshUploadHint.Flag.Geometry] = setup;
+        meshChanges[MeshChanges.Part.Geometry] = setup;
     }
 
     // one profile edge (radius, height) to (radius, height), turned from +Z toward -X. the outward side is its

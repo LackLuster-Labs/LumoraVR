@@ -10,18 +10,19 @@ using Lumora.Simulation.Particles.Emitters;
 
 namespace Lumora.Core.Components;
 
-// Skins only emitting triangles. Bone bindings use the renderer list, falling back to skeleton names.
+// only the emitting triangles get skinned, bone bindings come from the renderer list and fall back to skeleton names
 [ComponentCategory("Rendering/Particles")]
 public sealed class PosedMeshEmitter : ParticleEmitterBase
 {
     public readonly SyncRef<SkinnedMeshRenderer> Source = new();
 
-    public readonly Sync<MeshEmissionSource> EmitFrom = new();
+    public readonly Sync<MeshEmitSource> EmitFrom = new();
 
     // multiplies by the mesh vertex colour where there is one
-    public readonly Sync<bool> UseVertexColors = new();
+    [OldName("UseVertexColors")]
+    public readonly Sync<bool> UseMeshColors = new();
 
-    public readonly Sync<MeshEmitterDirection> DirectionMode = new();
+    public readonly Sync<MeshEmitDirection> DirectionMode = new();
 
     // LocalSpace = mesh space. TangentSpace = x along the surface tangent, y across it, z out of it
     public readonly Sync<float3> Direction = new();
@@ -42,15 +43,16 @@ public sealed class PosedMeshEmitter : ParticleEmitterBase
     private int _mappedBones = -1;
     private int _mappedNames = -1;
     private int _mappedSkeletonBones = -1;
+    private int _mappedBindingVersion = -1;
     private Slot?[] _boneSlots = Array.Empty<Slot?>();
     private double _lastPoseTime = double.NaN;
 
     public override void OnInit()
     {
         base.OnInit();
-        EmitFrom.Value = MeshEmissionSource.Faces;
-        UseVertexColors.Value = false;
-        DirectionMode.Value = MeshEmitterDirection.TangentSpace;
+        EmitFrom.Value = MeshEmitSource.Faces;
+        UseMeshColors.Value = false;
+        DirectionMode.Value = MeshEmitDirection.TangentSpace;
         Direction.Value = new float3(0f, 0f, 0.2f);
         WeightByArea.Value = true;
         FollowShapes.Value = true;
@@ -63,12 +65,12 @@ public sealed class PosedMeshEmitter : ParticleEmitterBase
     {
         var posed = (PosedMeshSurfaceEmitter)emitter;
         posed.EmitFrom = EmitFrom.Value;
-        posed.UseVertexColors = UseVertexColors.Value;
+        posed.UseVertexColors = UseMeshColors.Value;
         posed.DirectionMode = DirectionMode.Value;
         posed.Direction = Direction.Value;
         posed.WeightByArea = WeightByArea.Value;
         posed.SurfaceVelocity = SurfaceVelocity.Value;
-        posed.RandomDirectionWeight = RandomDirectionWeight.Value;
+        posed.DirectionRandomness = DirectionRandomness.Value;
 
         var renderer = Source.Target;
         var mesh = renderer != null && !renderer.IsDestroyed ? renderer.MeshAsset.Asset?.MeshData : null;
@@ -99,7 +101,7 @@ public sealed class PosedMeshEmitter : ParticleEmitterBase
         {
             var bone = _boneSlots[b];
             posed.Bones[b] = bone != null && !bone.IsDestroyed
-                ? worldToSimulation * bone.LocalToWorld * mesh.GetBoneBindPose(b)
+                ? worldToSimulation * bone.LocalToWorld * renderer!.BoneBindPose(mesh, b)
                 : unbound;
         }
         posed.BoneCount = bones;
@@ -147,6 +149,7 @@ public sealed class PosedMeshEmitter : ParticleEmitterBase
         bool stale = !ReferenceEquals(_mappedRenderer, renderer) || !ReferenceEquals(_mappedMesh, mesh)
             || !ReferenceEquals(_mappedSkeleton, skeleton) || _mappedBones != renderer.Bones.Count
             || _mappedNames != renderer.BoneNames.Count || _mappedSkeletonBones != skeletonBones
+            || _mappedBindingVersion != renderer.BoneBindingVersion
             || _boneSlots.Length != mesh.BoneCount;
         if (!stale)
         {
@@ -168,30 +171,15 @@ public sealed class PosedMeshEmitter : ParticleEmitterBase
         _mappedBones = renderer.Bones.Count;
         _mappedNames = renderer.BoneNames.Count;
         _mappedSkeletonBones = skeletonBones;
+        _mappedBindingVersion = renderer.BoneBindingVersion;
 
         int count = mesh.BoneCount;
         if (_boneSlots.Length != count)
             _boneSlots = new Slot?[count];
 
-        BoneNameMatcher? matcher = null;
-        if (skeleton != null && !skeleton.IsDestroyed)
-        {
-            matcher = new BoneNameMatcher();
-            for (int i = 0; i < skeleton.BoneNames.Count && i < skeleton.BoneSlots.Count; i++)
-                matcher.Add(skeleton.BoneNames[i], i);
-        }
-
         for (int b = 0; b < count; b++)
         {
-            Slot? found = b < renderer.Bones.Count ? renderer.Bones[b] : null;
-            if ((found == null || found.IsDestroyed) && matcher != null)
-            {
-                string? name = b < renderer.BoneNames.Count ? renderer.BoneNames[b] : mesh.GetBoneName(b);
-                if (matcher.TryResolve(name, out int index, out _) && index < skeleton!.BoneSlots.Count)
-                    found = skeleton.BoneSlots[index];
-                else if (b < skeleton!.BoneSlots.Count && renderer.BoneNames.Count == 0 && string.IsNullOrEmpty(mesh.GetBoneName(b)))
-                    found = skeleton.BoneSlots[b];
-            }
+            var found = renderer.ResolveBone(mesh, b);
             _boneSlots[b] = found is { IsDestroyed: false } ? found : null;
         }
         return true;

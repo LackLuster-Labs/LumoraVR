@@ -177,7 +177,7 @@ public class Skybox : ImplementableComponent, ICustomInspectorUI
     }
 
     // sky radiance as nine linear RGB SH coefficients, tint and exposure applied
-    // null for a shader sky or one whose image hasn't loaded
+    // null for an atmosphere sky or one whose image hasn't loaded
     public SphericalHarmonicsL2? Radiance()
     {
         CubemapAsset? cube = null;
@@ -185,7 +185,10 @@ public class Skybox : ImplementableComponent, ICustomInspectorUI
         var tint = new float3(1f, 1f, 1f);
         switch (SkyMaterial)
         {
-            case Projection360Material picture when picture.Cubemap.Target != null:
+            // drawn by a shader with no picture, its light is the same function the shader draws - xlinka
+            case SkyGradientMaterial gradient:
+                return gradient.Radiance();
+            case PanoramaMaterial picture when picture.Cubemap.Target != null:
                 cube = picture.Cubemap.Asset;
                 exposure *= picture.Exposure.Value;
                 var t = picture.Tint.Value;

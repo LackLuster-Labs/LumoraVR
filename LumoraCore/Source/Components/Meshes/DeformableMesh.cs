@@ -11,7 +11,7 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Core.Components.Meshes;
 
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class DeformableMesh : ProceduralMesh
 {
     public readonly SyncRef<Component> Mesh;
@@ -411,8 +411,8 @@ public class DeformableMesh : ProceduralMesh
 
     protected override void UpdateMeshData(PhosMesh mesh)
     {
-        uploadHint[MeshUploadHint.Flag.Geometry] = true;
-        uploadHint[MeshUploadHint.Flag.Deforming] = _bent;
+        meshChanges[MeshChanges.Part.Geometry] = true;
+        meshChanges[MeshChanges.Part.Deforming] = _bent;
         int n = _basePositions.Length;
         if (n == 0 || _baseTriangles.Length == 0)
         {

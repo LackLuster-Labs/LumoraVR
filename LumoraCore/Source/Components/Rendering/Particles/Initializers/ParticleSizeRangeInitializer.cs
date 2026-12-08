@@ -24,11 +24,11 @@ public sealed class ParticleSizeRangeInitializer : ParticleModuleBase
         Uniform.Value = true;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new SizeRangeInitializer();
+    internal override ParticleSimModule CreateSimModule() => new InitialSizeRange();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var size = (SizeRangeInitializer)module;
+        var size = (InitialSizeRange)module;
         size.MinSize = MinSize.Value;
         size.MaxSize = MaxSize.Value;
         size.Uniform = Uniform.Value;

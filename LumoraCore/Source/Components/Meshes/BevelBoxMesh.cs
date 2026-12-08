@@ -7,8 +7,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// Size includes the bevel; increasing Bevel reduces the interior and never grows the outer bounds.
-[ComponentCategory("Assets/Procedural Meshes")]
+// Size includes the bevel, a bigger Bevel eats into the inside and never grows the outer bounds
+[ComponentCategory("Assets/Meshes")]
 public class BevelBoxMesh : ProceduralMesh
 {
     // bevel included
@@ -62,7 +62,7 @@ public class BevelBoxMesh : ProceduralMesh
     protected override void UpdateMeshData(PhosMesh mesh)
     {
         bool rebuild = _box != null && _box.BevelSegments != _bevelSegments;
-        uploadHint[MeshUploadHint.Flag.Geometry] = _box == null || rebuild;
+        meshChanges[MeshChanges.Part.Geometry] = _box == null || rebuild;
 
         if (_box == null || rebuild)
         {

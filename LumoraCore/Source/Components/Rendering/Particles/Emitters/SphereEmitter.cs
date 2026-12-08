@@ -19,7 +19,8 @@ public sealed class SphereEmitter : ParticleEmitterBase
     // surface only, not the full volume
     public readonly Sync<bool> FromShell = new();
 
-    public readonly Sync<float3> DirectionReferencePoint = new();
+    [OldName("DirectionReferencePoint")]
+    public readonly Sync<float3> OutwardBias = new();
 
     public readonly Sync<SphereEmitDirection> DirectionMode = new();
 
@@ -38,18 +39,18 @@ public sealed class SphereEmitter : ParticleEmitterBase
         DirectionScaling.Value = EmitterDirectionScaling.Unit;
     }
 
-    internal override ParticleSimEmitter CreateSimEmitter() => new SimParticles.SphereEmitter();
+    internal override ParticleSimEmitter CreateSimEmitter() => new SimParticles.SphereShape();
 
     internal override void PushParameters(ParticleSimEmitter emitter, in float4x4 toSystemSpace)
     {
-        var sphere = (SimParticles.SphereEmitter)emitter;
+        var sphere = (SimParticles.SphereShape)emitter;
         sphere.Transform = toSystemSpace;
         sphere.Radius = Radius.Value;
         sphere.EmitFromShell = FromShell.Value;
         sphere.DirectionMode = DirectionMode.Value.ToSim();
-        sphere.ForcedDirection = Direction.Value;
-        sphere.DirectionTransformMode = DirectionScaling.Value.ToSim();
-        sphere.DirectionReferencePoint = DirectionReferencePoint.Value;
-        sphere.RandomDirectionWeight = RandomDirectionWeight.Value;
+        sphere.FixedDirection = Direction.Value;
+        sphere.DirectionScale = DirectionScaling.Value.ToSim();
+        sphere.OutwardBias = OutwardBias.Value;
+        sphere.DirectionRandomness = DirectionRandomness.Value;
     }
 }

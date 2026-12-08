@@ -44,7 +44,7 @@ public sealed class ReticleMesh : ProceduralMesh
     protected override void UpdateMeshData(PhosMesh mesh)
     {
         mesh.Clear();
-        uploadHint.SetAll();
+        meshChanges.SetAll();
         if (_shape == EngineSettings.ReticleShape.Off)
             return;
 

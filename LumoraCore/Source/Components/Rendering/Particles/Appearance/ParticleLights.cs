@@ -84,11 +84,11 @@ public sealed class ParticleLights : ParticleModuleBase
         SpotAngle.Value = 30f;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new ParticleLightsModule();
+    internal override ParticleSimModule CreateSimModule() => new ParticleLighting();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var lights = (ParticleLightsModule)module;
+        var lights = (ParticleLighting)module;
         lights.MaxLights = MaxLights.Value;
         lights.Selection = Selection.Value;
         lights.Stride = Stride.Value;

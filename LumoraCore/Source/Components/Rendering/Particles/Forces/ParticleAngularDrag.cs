@@ -21,8 +21,8 @@ public sealed class ParticleAngularDrag : ParticleModuleBase
         Drag.Value = 1f;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new AngularVelocityDrag();
+    internal override ParticleSimModule CreateSimModule() => new SpinDrag();
 
     internal override void PushParameters(ParticleSimModule module)
-        => ((AngularVelocityDrag)module).Drag = Drag.Value;
+        => ((SpinDrag)module).Drag = Drag.Value;
 }

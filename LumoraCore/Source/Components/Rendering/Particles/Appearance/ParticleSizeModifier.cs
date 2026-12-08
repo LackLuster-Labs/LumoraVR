@@ -15,29 +15,31 @@ public sealed class ParticleSizeModifier : ParticleModuleBase
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Offset = new();
 
-    [Group("Clamp")]
+    [Group("Size Limits")]
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float3> SizeClampMin = new();
+    [OldName("SizeClampMin")]
+    public readonly Sync<float3> MinSize = new();
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float3> SizeClampMax = new();
+    [OldName("SizeClampMax")]
+    public readonly Sync<float3> MaxSize = new();
 
     public override void OnInit()
     {
         base.OnInit();
         Multiplier.Value = float3.One;
         Offset.Value = float3.Zero;
-        SizeClampMin.Value = float3.Zero;
-        SizeClampMax.Value = new float3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+        MinSize.Value = float3.Zero;
+        MaxSize.Value = new float3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
     }
 
-    internal override ParticleSimModule CreateSimModule() => new Simulation.Particles.Modules.SizeModifier();
+    internal override ParticleSimModule CreateSimModule() => new Simulation.Particles.Modules.SizeAdjust();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var size = (Simulation.Particles.Modules.SizeModifier)module;
+        var size = (Simulation.Particles.Modules.SizeAdjust)module;
         size.Multiplier = Multiplier.Value;
         size.Offset = Offset.Value;
-        size.SizeClampMin = SizeClampMin.Value;
-        size.SizeClampMax = SizeClampMax.Value;
+        size.MinClamp = MinSize.Value;
+        size.MaxClamp = MaxSize.Value;
     }
 }

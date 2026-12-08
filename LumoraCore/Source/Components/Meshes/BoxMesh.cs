@@ -7,7 +7,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class BoxMesh : ProceduralMesh
 {
 
@@ -16,7 +16,8 @@ public class BoxMesh : ProceduralMesh
 
     public readonly Sync<float3> UVScale;
 
-    public readonly Sync<bool> ScaleUVWithSize;
+    [OldName("ScaleUVWithSize")]
+    public readonly Sync<bool> UVPerMetre;
 
     private PhosBox? box;
     private float3 _size;
@@ -27,7 +28,7 @@ public class BoxMesh : ProceduralMesh
     {
         Size = new Sync<float3>(this, float3.One);
         UVScale = new Sync<float3>(this, float3.One);
-        ScaleUVWithSize = new Sync<bool>(this, false);
+        UVPerMetre = new Sync<bool>(this, false);
     }
 
     public override void OnAwake()
@@ -36,7 +37,7 @@ public class BoxMesh : ProceduralMesh
 
         SubscribeToChanges(Size);
         SubscribeToChanges(UVScale);
-        SubscribeToChanges(ScaleUVWithSize);
+        SubscribeToChanges(UVPerMetre);
     }
 
     protected override bool BuildsOffThread => true;
@@ -46,12 +47,12 @@ public class BoxMesh : ProceduralMesh
         // snapshot to locals, the build runs off thread
         _size = Size.Value;
         _uvScale = UVScale.Value;
-        _scaleUVWithSize = ScaleUVWithSize.Value;
+        _scaleUVWithSize = UVPerMetre.Value;
     }
 
     protected override void UpdateMeshData(PhosMesh mesh)
     {
-        uploadHint[MeshUploadHint.Flag.Geometry] = box == null;
+        meshChanges[MeshChanges.Part.Geometry] = box == null;
 
         if (box == null)
         {

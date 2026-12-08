@@ -8,7 +8,7 @@ using Lumora.Simulation.Particles.Modules;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Rendering/Particles")]
-public sealed class ParticleLifetimeSubEmitter : ParticleSubEmitterBase
+public sealed class ParticleSpawnWhileAlive : ParticleSpawnerBase
 {
     // children per second per living particle
     public readonly Sync<float> Rate = new();
@@ -20,11 +20,11 @@ public sealed class ParticleLifetimeSubEmitter : ParticleSubEmitterBase
     }
 
     internal override ParticleSimModule CreateSimModule()
-        => new Lumora.Simulation.Particles.Modules.ParticleLifetimeSubEmitter();
+        => new Lumora.Simulation.Particles.Modules.SpawnWhileAlive();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        PushShared((SubEmitterBase)module);
-        ((Lumora.Simulation.Particles.Modules.ParticleLifetimeSubEmitter)module).Rate = Rate.Value;
+        PushShared((SpawnModuleBase)module);
+        ((Lumora.Simulation.Particles.Modules.SpawnWhileAlive)module).Rate = Rate.Value;
     }
 }

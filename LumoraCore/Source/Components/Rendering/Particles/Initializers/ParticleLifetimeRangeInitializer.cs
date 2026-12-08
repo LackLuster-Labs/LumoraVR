@@ -21,11 +21,11 @@ public sealed class ParticleLifetimeRangeInitializer : ParticleModuleBase
         MaxLifetime.Value = 2f;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new LifetimeRangeInitializer();
+    internal override ParticleSimModule CreateSimModule() => new InitialLifetimeRange();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var lifetime = (LifetimeRangeInitializer)module;
+        var lifetime = (InitialLifetimeRange)module;
         lifetime.MinLifetime = MinLifetime.Value;
         lifetime.MaxLifetime = MaxLifetime.Value;
     }

@@ -8,16 +8,20 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class SegmentMesh : ProceduralMesh
 {
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
     public readonly Sync<int> Sides;
-    public readonly Sync<float3> PointA;
-    public readonly Sync<float3> PointB;
-    public readonly Sync<color> PointAColor;
-    public readonly Sync<color> PointBColor;
+    [OldName("PointA")]
+    public readonly Sync<float3> From;
+    [OldName("PointB")]
+    public readonly Sync<float3> To;
+    [OldName("PointAColor")]
+    public readonly Sync<color> FromColor;
+    [OldName("PointBColor")]
+    public readonly Sync<color> ToColor;
 
     private PhosTriangleSubmesh? _submesh;
     private float _radius;
@@ -33,10 +37,10 @@ public class SegmentMesh : ProceduralMesh
     {
         Radius = new Sync<float>(this, 0.01f);
         Sides = new Sync<int>(this, 6);
-        PointA = new Sync<float3>(this, float3.Zero);
-        PointB = new Sync<float3>(this, float3.Backward);
-        PointAColor = new Sync<color>(this, color.White);
-        PointBColor = new Sync<color>(this, color.White);
+        From = new Sync<float3>(this, float3.Zero);
+        To = new Sync<float3>(this, float3.Backward);
+        FromColor = new Sync<color>(this, color.White);
+        ToColor = new Sync<color>(this, color.White);
     }
 
     public override void OnAwake()
@@ -44,20 +48,20 @@ public class SegmentMesh : ProceduralMesh
         base.OnAwake();
         SubscribeToChanges(Radius);
         SubscribeToChanges(Sides);
-        SubscribeToChanges(PointA);
-        SubscribeToChanges(PointB);
-        SubscribeToChanges(PointAColor);
-        SubscribeToChanges(PointBColor);
+        SubscribeToChanges(From);
+        SubscribeToChanges(To);
+        SubscribeToChanges(FromColor);
+        SubscribeToChanges(ToColor);
     }
 
     protected override void PrepareAssetUpdateData()
     {
         _radius = MathF.Max(0.0001f, Radius.Value);
         _sides = System.Math.Clamp(Sides.Value, 3, 64);
-        _pointA = FilterInvalid(PointA.Value);
-        _pointB = FilterInvalid(PointB.Value);
-        _pointAColor = PointAColor.Value;
-        _pointBColor = PointBColor.Value;
+        _pointA = FilterInvalid(From.Value);
+        _pointB = FilterInvalid(To.Value);
+        _pointAColor = FromColor.Value;
+        _pointBColor = ToColor.Value;
     }
 
     protected override void UpdateMeshData(PhosMesh mesh)
@@ -90,10 +94,10 @@ public class SegmentMesh : ProceduralMesh
         }
 
         BuildSegment(mesh, _submesh!);
-        uploadHint[MeshUploadHint.Flag.Geometry] = topologyChanged;
-        uploadHint[MeshUploadHint.Flag.Normals] = true;
-        uploadHint[MeshUploadHint.Flag.Colors] = true;
-        uploadHint[MeshUploadHint.Flag.UV0] = true;
+        meshChanges[MeshChanges.Part.Geometry] = topologyChanged;
+        meshChanges[MeshChanges.Part.Normals] = true;
+        meshChanges[MeshChanges.Part.Colors] = true;
+        meshChanges[MeshChanges.Part.UV0] = true;
     }
 
     protected override void ClearMeshData()

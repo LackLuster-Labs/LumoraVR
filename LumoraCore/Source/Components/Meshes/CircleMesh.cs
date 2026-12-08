@@ -7,7 +7,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class CircleMesh : ProceduralMesh
 {
     [Quantity(typeof(DistanceKind))]
@@ -17,17 +17,20 @@ public class CircleMesh : ProceduralMesh
 
     // degrees, 360 is a closed disc, less leaves a wedge
     [Quantity(typeof(AngleKind), "°", Stored = "deg")]
-    public readonly Sync<float> Arc;
+    [OldName("Arc")]
+    public readonly Sync<float> SweepAngle;
 
     public readonly Sync<floatQ> Rotation;
 
     public readonly Sync<float2> UVScale;
 
-    public readonly Sync<bool> ScaleUVWithSize;
+    [OldName("ScaleUVWithSize")]
+    public readonly Sync<bool> UVPerMetre;
 
     // fan has a real centre vertex for radial textures or shading to interpolate toward
     // off, the disc is one polygon triangulated from its first rim vertex, cheaper and identical on flat unlit
-    public readonly Sync<bool> TriangleFan;
+    [OldName("TriangleFan")]
+    public readonly Sync<bool> CentreVertex;
 
     private PhosCircle? _circle;
     private float _radius;
@@ -41,11 +44,11 @@ public class CircleMesh : ProceduralMesh
     {
         Radius = new Sync<float>(this, 0.5f);
         Segments = new Sync<int>(this, 32);
-        Arc = new Sync<float>(this, 360f);
+        SweepAngle = new Sync<float>(this, 360f);
         Rotation = new Sync<floatQ>(this, floatQ.Identity);
         UVScale = new Sync<float2>(this, float2.One);
-        ScaleUVWithSize = new Sync<bool>(this, false);
-        TriangleFan = new Sync<bool>(this, true);
+        UVPerMetre = new Sync<bool>(this, false);
+        CentreVertex = new Sync<bool>(this, true);
     }
 
     public override void OnAwake()
@@ -54,11 +57,11 @@ public class CircleMesh : ProceduralMesh
 
         SubscribeToChanges(Radius);
         SubscribeToChanges(Segments);
-        SubscribeToChanges(Arc);
+        SubscribeToChanges(SweepAngle);
         SubscribeToChanges(Rotation);
         SubscribeToChanges(UVScale);
-        SubscribeToChanges(ScaleUVWithSize);
-        SubscribeToChanges(TriangleFan);
+        SubscribeToChanges(UVPerMetre);
+        SubscribeToChanges(CentreVertex);
     }
 
     protected override bool BuildsOffThread => true;
@@ -67,12 +70,12 @@ public class CircleMesh : ProceduralMesh
     {
         _radius = Radius.Value;
         _segments = System.Math.Clamp(Segments.Value, 3, 512);
-        _arc = System.Math.Clamp(Arc.Value, 0f, 360f) * (System.MathF.PI / 180f);
+        _arc = System.Math.Clamp(SweepAngle.Value, 0f, 360f) * (System.MathF.PI / 180f);
         _rotation = Rotation.Value;
-        _triangleFan = TriangleFan.Value;
+        _triangleFan = CentreVertex.Value;
 
         _uvScale = UVScale.Value;
-        if (ScaleUVWithSize.Value)
+        if (UVPerMetre.Value)
             _uvScale *= _radius;
     }
 
@@ -81,7 +84,7 @@ public class CircleMesh : ProceduralMesh
         bool rebuild = _circle != null
             && (_circle.Segments != _segments || _circle.TriangleFan != _triangleFan);
 
-        uploadHint[MeshUploadHint.Flag.Geometry] = _circle == null || rebuild;
+        meshChanges[MeshChanges.Part.Geometry] = _circle == null || rebuild;
 
         if (_circle == null || rebuild)
         {

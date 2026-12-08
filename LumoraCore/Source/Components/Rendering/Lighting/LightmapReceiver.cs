@@ -5,7 +5,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// static geometry only; UV2 and the atlas rectangle persist with the world - xlinka
+// static geometry only, UV2 and the atlas rectangle save with the world
+// LitByProbes still blocks and bounces light in the bake, it just gets no atlas space of its own - xlinka
 [ComponentCategory("Rendering/Lighting")]
 public sealed class LightmapReceiver : Component
 {
@@ -14,9 +15,24 @@ public sealed class LightmapReceiver : Component
     public readonly Sync<int> AtlasSlice;
     public readonly Sync<float4> UVScaleOffset;
     public readonly SyncRef<Component> OriginalMesh;
+    public readonly Sync<bool> LitByProbes;
+    public readonly Sync<float> TexelScale;
+    public readonly Sync<bool> UseMeshUV2;
+    // probe light is taken where this slot stands, every piece of a split terrain shares one or they step - xlinka
+    public readonly SyncRef<Slot> ProbePoint;
+    // probes off, the environment's light alone when it has no lightmap - xlinka
+    public readonly Sync<bool> IgnoreProbes;
     private MeshRenderer? _previous;
 
     public MeshRenderer? TargetRenderer => Renderer.Target ?? Slot.GetComponent<MeshRenderer>();
+
+    // texel scale 0 is how the author asks for probes too - xlinka
+    public bool ProbesOnly => LitByProbes.Value || !(TexelScale.Value > 0f);
+
+    public float EffectiveScale => TexelScale.Value is > 0f and < 1000f ? TexelScale.Value : 1f;
+
+    // OriginalMesh set means an earlier bake swapped in its unwrap, so the drawn mesh isnt the own uv2 one - xlinka
+    public bool BakesOnOwnUV2 => UseMeshUV2.Value && OriginalMesh.Target == null;
 
     public static LightmapReceiver? For(MeshRenderer renderer)
     {
@@ -32,6 +48,11 @@ public sealed class LightmapReceiver : Component
         AtlasSlice = new(this, 0);
         UVScaleOffset = new(this, new float4(1f, 1f, 0f, 0f));
         OriginalMesh = new(this);
+        LitByProbes = new(this, false);
+        TexelScale = new(this, 1f);
+        UseMeshUV2 = new(this, false);
+        ProbePoint = new(this);
+        IgnoreProbes = new(this, false);
     }
 
     public void Refresh()

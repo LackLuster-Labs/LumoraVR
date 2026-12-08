@@ -26,11 +26,11 @@ public sealed class ParticleColorByDirection : ParticleModuleBase
         OppositeColor.Value = colorHDR.White;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new ColorByVelocityDirection();
+    internal override ParticleSimModule CreateSimModule() => new ColorByHeading();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var color = (ColorByVelocityDirection)module;
+        var color = (ColorByHeading)module;
         color.ReferenceDirection = ReferenceDirection.Value;
         color.AlignedColor = AlignedColor.Value;
         color.OrthogonalColor = OrthogonalColor.Value;

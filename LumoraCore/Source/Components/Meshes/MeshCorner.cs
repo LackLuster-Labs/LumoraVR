@@ -10,7 +10,7 @@ using Lumora.Core.Persistence;
 namespace Lumora.Core.Components.Meshes;
 
 // Normal and Tangent only count where the mesh doesn't work them out
-public sealed class ProceduralMeshVertex : SyncElement
+public sealed class MeshCorner : SyncElement
 {
     public override SyncMemberType MemberType => SyncMemberType.Object;
 
@@ -23,11 +23,11 @@ public sealed class ProceduralMeshVertex : SyncElement
     public readonly Sync<float3> Normal = new(float3.Backward);
     public readonly Sync<float4> Tangent = new(new float4(1f, 0f, 0f, -1f));
 
-    public ProceduralMeshVertex() : this(float3.Zero, float2.Zero)
+    public MeshCorner() : this(float3.Zero, float2.Zero)
     {
     }
 
-    public ProceduralMeshVertex(float3 position, float2 uv)
+    public MeshCorner(float3 position, float2 uv)
     {
         Position = new Sync<float3>(position);
         UV0 = new Sync<float2>(uv);
@@ -48,7 +48,6 @@ public sealed class ProceduralMeshVertex : SyncElement
         _ => float2.Zero,
     };
 
-    // hooks every member, rebuild when one changes
     public void Listen(Action changed)
     {
         Position.OnChanged += _ => changed();

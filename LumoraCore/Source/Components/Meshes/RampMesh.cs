@@ -8,7 +8,7 @@ using Lumora.Script;
 namespace Lumora.Core.Components.Meshes;
 
 // floor at y = 0, slope rises from -Z to a wall at +Z. UVs in metres so a texture keeps its size at any ramp size
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class RampMesh : ProceduralMesh
 {
     private const int VertexCount = 18;
@@ -111,7 +111,7 @@ public class RampMesh : ProceduralMesh
 
         PhosNormals.Recalculate(mesh, _submesh!, 0, TriangleCount);
         PhosNormals.Tangents(mesh, _submesh!, 0, TriangleCount, _firstVertex, VertexCount);
-        uploadHint[MeshUploadHint.Flag.Geometry] = setup;
+        meshChanges[MeshChanges.Part.Geometry] = setup;
     }
 
     // UVs are given counting up from the floor and the picture's top row is V = 0 here, hence the flip

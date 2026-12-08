@@ -8,15 +8,16 @@ using Lumora.Core.Phos;
 namespace Lumora.Core.Components.Meshes;
 
 // V is measured in tube circumferences to preserve texture aspect as radius changes - xlinka
-[ComponentCategory("Assets/Procedural Meshes")]
-public class MultiSegmentMesh : ProceduralMesh
+[ComponentCategory("Assets/Meshes")]
+public class SegmentListMesh : ProceduralMesh
 {
     // three or more
     public readonly Sync<int> Sides;
 
-    public readonly Sync<bool> FlipNormalDirection;
+    [OldName("FlipNormalDirection")]
+    public readonly Sync<bool> InsideOut;
 
-    public readonly SyncList<MultiSegmentPart> Segments;
+    public readonly SyncList<SegmentListPart> Segments;
 
     private float3[] _pointA = Array.Empty<float3>();
     private float3[] _pointB = Array.Empty<float3>();
@@ -31,18 +32,18 @@ public class MultiSegmentMesh : ProceduralMesh
     private int _builtCount = -1;
     private int _builtSides = -1;
 
-    public MultiSegmentMesh()
+    public SegmentListMesh()
     {
         Sides = new Sync<int>(this, 3);
-        FlipNormalDirection = new Sync<bool>(this, false);
-        Segments = new SyncList<MultiSegmentPart>();
+        InsideOut = new Sync<bool>(this, false);
+        Segments = new SyncList<SegmentListPart>();
     }
 
     public override void OnAwake()
     {
         base.OnAwake();
         SubscribeToChanges(Sides);
-        SubscribeToChanges(FlipNormalDirection);
+        SubscribeToChanges(InsideOut);
         Segments.ElementsAdded += (list, index, count) =>
         {
             for (int i = index; i < index + count && i < list.Count; i++)
@@ -69,14 +70,14 @@ public class MultiSegmentMesh : ProceduralMesh
         for (int i = 0; i < count; i++)
         {
             var segment = Segments[i];
-            _pointA[i] = Finite(segment.PointA.Value);
-            _pointB[i] = Finite(segment.PointB.Value);
+            _pointA[i] = Finite(segment.From.Value);
+            _pointB[i] = Finite(segment.To.Value);
             float radius = segment.Radius.Value;
             _radius[i] = float.IsFinite(radius) ? radius : 0f;
         }
         _count = count;
         _sides = System.Math.Max(Sides.Value, 3);
-        _flip = FlipNormalDirection.Value;
+        _flip = InsideOut.Value;
     }
 
     protected override void UpdateMeshData(PhosMesh mesh)

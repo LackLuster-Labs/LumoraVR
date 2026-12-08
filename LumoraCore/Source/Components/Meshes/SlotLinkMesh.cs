@@ -9,17 +9,19 @@ using Lumora.Script;
 namespace Lumora.Core.Components.Meshes;
 
 // rebuilt as either end or this slot moves, an unset end is this slot
-[ComponentCategory("Assets/Procedural Meshes")]
-public class SlotSegmentMesh : ProceduralMesh
+[ComponentCategory("Assets/Meshes")]
+public class SlotLinkMesh : ProceduralMesh
 {
     private const int Sides = 6;
 
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
-    public readonly SyncRef<Slot> PointA;
+    [OldName("PointA")]
+    public readonly SyncRef<Slot> From;
 
-    public readonly SyncRef<Slot> PointB;
+    [OldName("PointB")]
+    public readonly SyncRef<Slot> To;
 
     private PhosTriangleSubmesh? _submesh;
     private int _firstVertex;
@@ -32,48 +34,48 @@ public class SlotSegmentMesh : ProceduralMesh
     private Slot? _watchedSelf;
     private readonly Action<Slot> _moved;
 
-    public SlotSegmentMesh()
+    public SlotLinkMesh()
     {
         Radius = new Sync<float>(this, 0.01f);
-        PointA = new SyncRef<Slot>(this);
-        PointB = new SyncRef<Slot>(this);
+        From = new SyncRef<Slot>(this);
+        To = new SyncRef<Slot>(this);
         _moved = _ => MeshChanged();
     }
 
-    public Slot CurrentPointA => PointA.Target is { IsDestroyed: false } a ? a : Slot;
+    public Slot FromSlot => From.Target is { IsDestroyed: false } a ? a : Slot;
 
-    public Slot CurrentPointB => PointB.Target is { IsDestroyed: false } b ? b : Slot;
+    public Slot ToSlot => To.Target is { IsDestroyed: false } b ? b : Slot;
 
-    public float3 GlobalPointA
+    public float3 GlobalFrom
     {
-        get => CurrentPointA.GlobalPosition;
-        set => CurrentPointA.GlobalPosition = value;
+        get => FromSlot.GlobalPosition;
+        set => FromSlot.GlobalPosition = value;
     }
 
-    public float3 GlobalPointB
+    public float3 GlobalTo
     {
-        get => CurrentPointB.GlobalPosition;
-        set => CurrentPointB.GlobalPosition = value;
+        get => ToSlot.GlobalPosition;
+        set => ToSlot.GlobalPosition = value;
     }
 
     public float3 LocalPointA
     {
-        get => Slot.GlobalPointToLocal(GlobalPointA);
-        set => GlobalPointA = Slot.LocalPointToGlobal(value);
+        get => Slot.GlobalPointToLocal(GlobalFrom);
+        set => GlobalFrom = Slot.LocalPointToGlobal(value);
     }
 
     public float3 LocalPointB
     {
-        get => Slot.GlobalPointToLocal(GlobalPointB);
-        set => GlobalPointB = Slot.LocalPointToGlobal(value);
+        get => Slot.GlobalPointToLocal(GlobalTo);
+        set => GlobalTo = Slot.LocalPointToGlobal(value);
     }
 
     public override void OnAwake()
     {
         base.OnAwake();
         SubscribeToChanges(Radius);
-        PointA.OnChanged += _ => Rewatch();
-        PointB.OnChanged += _ => Rewatch();
+        From.OnChanged += _ => Rewatch();
+        To.OnChanged += _ => Rewatch();
     }
 
     public override void OnStart()
@@ -95,8 +97,8 @@ public class SlotSegmentMesh : ProceduralMesh
         if (IsDestroyed || Slot == null)
             return;
         Watch(ref _watchedSelf, Slot);
-        Watch(ref _watchedA, CurrentPointA == Slot ? null : CurrentPointA);
-        Watch(ref _watchedB, CurrentPointB == Slot ? null : CurrentPointB);
+        Watch(ref _watchedA, FromSlot == Slot ? null : FromSlot);
+        Watch(ref _watchedB, ToSlot == Slot ? null : ToSlot);
         if (IsStarted)
             MeshChanged();
     }
@@ -140,7 +142,7 @@ public class SlotSegmentMesh : ProceduralMesh
         }
         CappedTube.Write(mesh, _firstVertex, Sides, _pointA, _pointB, _radius, float2.One, float2.Zero);
         PhosNormals.Tangents(mesh, _submesh!, 0, CappedTube.TriangleCount(Sides), _firstVertex, vertices);
-        uploadHint[MeshUploadHint.Flag.Geometry] = setup;
+        meshChanges[MeshChanges.Part.Geometry] = setup;
     }
 
     protected override void ClearMeshData()

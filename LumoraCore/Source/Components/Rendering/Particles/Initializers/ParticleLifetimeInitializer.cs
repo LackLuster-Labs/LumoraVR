@@ -22,8 +22,8 @@ public sealed class ParticleLifetimeInitializer : ParticleModuleBase
         Lifetime.Value = 1f;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new LifetimeConstantInitializer();
+    internal override ParticleSimModule CreateSimModule() => new InitialLifetime();
 
     internal override void PushParameters(ParticleSimModule module)
-        => ((LifetimeConstantInitializer)module).Lifetime = Lifetime.Value;
+        => ((InitialLifetime)module).Lifetime = Lifetime.Value;
 }

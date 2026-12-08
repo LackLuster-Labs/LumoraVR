@@ -8,7 +8,7 @@ using Lumora.Core.Phos;
 namespace Lumora.Core.Components.Meshes;
 
 // pose isnt a sync field, the hand visual is per-viewer and replicated vertices would only fight it -xlinka
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public sealed class HandSkeletonMesh : ProceduralMesh
 {
     public readonly Sync<int> SphereSegments;
@@ -125,8 +125,8 @@ public sealed class HandSkeletonMesh : ProceduralMesh
         }
 
         // positions and normals move every frame, index buffer and the rest stay put
-        uploadHint.SetAll();
-        uploadHint[MeshUploadHint.Flag.Dynamic] = true;
+        meshChanges.SetAll();
+        meshChanges[MeshChanges.Part.Dynamic] = true;
 
         var positions = mesh.RawPositions;
         var normals = mesh.RawNormals;

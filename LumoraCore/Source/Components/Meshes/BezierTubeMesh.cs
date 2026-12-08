@@ -7,7 +7,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class BezierTubeMesh : ProceduralMesh
 {
     // curve start
@@ -91,7 +91,7 @@ public class BezierTubeMesh : ProceduralMesh
     {
         bool rebuild = _tube != null
             && (_tube.Sides != _sides || _tube.Segments != _samples || _tube.Caps != _caps);
-        uploadHint[MeshUploadHint.Flag.Geometry] = _tube == null || rebuild;
+        meshChanges[MeshChanges.Part.Geometry] = _tube == null || rebuild;
 
         if (_tube == null || rebuild)
         {

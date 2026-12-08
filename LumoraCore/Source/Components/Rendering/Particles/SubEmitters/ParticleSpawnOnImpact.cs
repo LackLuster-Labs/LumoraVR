@@ -8,7 +8,7 @@ namespace Lumora.Core.Components;
 
 // needs ParticleWorldCollision on the same system to have anything to hit
 [ComponentCategory("Rendering/Particles")]
-public sealed class ParticleImpactSubEmitter : ParticleSubEmitterBase
+public sealed class ParticleSpawnOnImpact : ParticleSpawnerBase
 {
     // Settings DirectionMode and Direction work like the other sub-emitters, read after the bounce
     public readonly Sync<ImpactSpawnDirection> HitDirection = new();
@@ -19,11 +19,11 @@ public sealed class ParticleImpactSubEmitter : ParticleSubEmitterBase
         HitDirection.Value = ImpactSpawnDirection.SurfaceNormal;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new ImpactSubEmitter();
+    internal override ParticleSimModule CreateSimModule() => new SpawnOnImpact();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var impact = (ImpactSubEmitter)module;
+        var impact = (SpawnOnImpact)module;
         PushShared(impact);
         impact.DirectionSource = HitDirection.Value;
     }

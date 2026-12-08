@@ -9,10 +9,11 @@ namespace Lumora.Core.Components.Meshes;
 
 // requires a billboard material with width/height/roll in normals and UV centre/size in uv0/uv1
 // short attribute lists fall back by point index - xlinka
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class PointMesh : ProceduralMesh
 {
-    public readonly SyncFieldList<float3> Points;
+    [OldName("Points")]
+    public readonly SyncFieldList<float3> Positions;
 
     // nothing past its end, both lists empty leaves the mesh without normals
     public readonly SyncFieldList<float2> Sizes;
@@ -27,10 +28,12 @@ public class PointMesh : ProceduralMesh
     // empty list leaves the mesh without uvs
     public readonly SyncFieldList<float4> UVs;
 
-    // draws nearest SortPoint first
-    public readonly Sync<bool> Sort;
+    // draws nearest SortOrigin first
+    [OldName("Sort")]
+    public readonly Sync<bool> DepthSort;
 
-    public readonly Sync<float3> SortPoint;
+    [OldName("SortPoint")]
+    public readonly Sync<float3> SortOrigin;
 
     private static readonly float4 WholePicture = new(0.5f, 0.5f, 1f, 1f);
 
@@ -56,13 +59,13 @@ public class PointMesh : ProceduralMesh
 
     public PointMesh()
     {
-        Points = new SyncFieldList<float3>(this);
+        Positions = new SyncFieldList<float3>(this);
         Sizes = new SyncFieldList<float2>(this);
         Rotations = new SyncFieldList<float>(this);
         Colors = new SyncFieldList<color>(this);
         UVs = new SyncFieldList<float4>(this);
-        Sort = new Sync<bool>(this, false);
-        SortPoint = new Sync<float3>(this, float3.Zero);
+        DepthSort = new Sync<bool>(this, false);
+        SortOrigin = new Sync<float3>(this, float3.Zero);
         _nearer = Comparer<int>.Create((a, b) => _distances[a].CompareTo(_distances[b]));
     }
 
@@ -70,26 +73,26 @@ public class PointMesh : ProceduralMesh
     {
         base.OnAwake();
         // each watch lives on through the list events it hangs off
-        new MeshListWatch<float3>(Points, MeshChanged);
+        new MeshListWatch<float3>(Positions, MeshChanged);
         new MeshListWatch<float2>(Sizes, MeshChanged);
         new MeshListWatch<float>(Rotations, MeshChanged);
         new MeshListWatch<color>(Colors, MeshChanged);
         new MeshListWatch<float4>(UVs, MeshChanged);
-        SubscribeToChanges(Sort);
-        SubscribeToChanges(SortPoint);
+        SubscribeToChanges(DepthSort);
+        SubscribeToChanges(SortOrigin);
     }
 
     protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {
-        _count = MeshListWatch<float3>.Copy(Points, ref _points);
+        _count = MeshListWatch<float3>.Copy(Positions, ref _points);
         _sizeCount = MeshListWatch<float2>.Copy(Sizes, ref _sizes);
         _rotationCount = MeshListWatch<float>.Copy(Rotations, ref _rotations);
         _colorCount = MeshListWatch<color>.Copy(Colors, ref _colors);
         _uvCount = MeshListWatch<float4>.Copy(UVs, ref _uvs);
-        _sort = Sort.Value;
-        _sortPoint = SortPoint.Value;
+        _sort = DepthSort.Value;
+        _sortPoint = SortOrigin.Value;
     }
 
     protected override void UpdateMeshData(PhosMesh mesh)

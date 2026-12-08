@@ -8,28 +8,34 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Core.Components.Meshes;
 
-// retain 3D corner positions but triangulate in the supplied plane facing away from its normal
-// coincident consecutive corners remain unused vertices - xlinka
-[ComponentCategory("Assets/Procedural Meshes")]
-public class ConstrainedDelaunayMesh : ProceduralMesh
+// corners keep their 3D positions but triangulate in the given plane, facing away from its normal
+// the same corner twice in a row stays as an unused vertex - xlinka
+[ComponentCategory("Assets/Meshes")]
+public class PolygonMesh : ProceduralMesh
 {
     // the outline in order, either way round
-    public readonly SyncList<ProceduralMeshVertex> Vertices;
+    [OldName("Vertices")]
+    public readonly SyncList<MeshCorner> Outline;
 
-    public readonly SyncList<DelaunayHole> Holes;
+    public readonly SyncList<PolygonHole> Holes;
 
-    // fits the plane to the outline, TriangulationPlaneNormal then only picks which side it faces
-    public readonly Sync<bool> AutoTriangulationPlane;
+    // fits the plane to the outline, PlaneNormal then only picks which side it faces
+    [OldName("AutoTriangulationPlane")]
+    public readonly Sync<bool> FitPlane;
 
-    public readonly Sync<float3> TriangulationCenter;
+    [OldName("TriangulationCenter")]
+    public readonly Sync<float3> PlaneOrigin;
 
-    public readonly Sync<float3> TriangulationPlaneNormal;
+    [OldName("TriangulationPlaneNormal")]
+    public readonly Sync<float3> PlaneNormal;
 
     // off = each vertexs own Normal
-    public readonly Sync<bool> AutoNormals;
+    [OldName("AutoNormals")]
+    public readonly Sync<bool> ComputeNormals;
 
     // off = each vertexs own Tangent
-    public readonly Sync<bool> AutoTangents;
+    [OldName("AutoTangents")]
+    public readonly Sync<bool> ComputeTangents;
 
     public int LastTriangleCount { get; private set; }
 
@@ -51,38 +57,38 @@ public class ConstrainedDelaunayMesh : ProceduralMesh
     private PhosTriangleSubmesh? _submesh;
     private int _builtVertices = -1;
 
-    public ConstrainedDelaunayMesh()
+    public PolygonMesh()
     {
-        Vertices = new SyncList<ProceduralMeshVertex>();
-        Holes = new SyncList<DelaunayHole>();
-        AutoTriangulationPlane = new Sync<bool>(this, true);
-        TriangulationCenter = new Sync<float3>(this, float3.Zero);
-        TriangulationPlaneNormal = new Sync<float3>(this, float3.Forward);
-        AutoNormals = new Sync<bool>(this, true);
-        AutoTangents = new Sync<bool>(this, true);
+        Outline = new SyncList<MeshCorner>();
+        Holes = new SyncList<PolygonHole>();
+        FitPlane = new Sync<bool>(this, true);
+        PlaneOrigin = new Sync<float3>(this, float3.Zero);
+        PlaneNormal = new Sync<float3>(this, float3.Forward);
+        ComputeNormals = new Sync<bool>(this, true);
+        ComputeTangents = new Sync<bool>(this, true);
     }
 
     public override void OnAwake()
     {
         base.OnAwake();
-        FollowVertices(Vertices);
+        FollowVertices(Outline);
         Holes.ElementsAdded += (list, index, count) =>
         {
             for (int i = index; i < index + count && i < list.Count; i++)
-                FollowVertices(list.GetElement(i).HoleVertices);
+                FollowVertices(list.GetElement(i).Corners);
             MeshChanged();
         };
         Holes.ElementsRemoved += (_, _, _) => MeshChanged();
         foreach (var hole in Holes)
-            FollowVertices(hole.HoleVertices);
-        SubscribeToChanges(AutoTriangulationPlane);
-        SubscribeToChanges(TriangulationCenter);
-        SubscribeToChanges(TriangulationPlaneNormal);
-        SubscribeToChanges(AutoNormals);
-        SubscribeToChanges(AutoTangents);
+            FollowVertices(hole.Corners);
+        SubscribeToChanges(FitPlane);
+        SubscribeToChanges(PlaneOrigin);
+        SubscribeToChanges(PlaneNormal);
+        SubscribeToChanges(ComputeNormals);
+        SubscribeToChanges(ComputeTangents);
     }
 
-    private void FollowVertices(SyncList<ProceduralMeshVertex> list)
+    private void FollowVertices(SyncList<MeshCorner> list)
     {
         list.ElementsAdded += (added, index, count) =>
         {
@@ -100,28 +106,28 @@ public class ConstrainedDelaunayMesh : ProceduralMesh
     protected override void PrepareAssetUpdateData()
     {
         // empty holes leave nothing in the mesh, short ones keep their vertices but cut nothing
-        int total = Vertices.Count;
+        int total = Outline.Count;
         foreach (var hole in Holes)
-            total += hole.HoleVertices.Count;
+            total += hole.Corners.Count;
         Ensure(total);
 
         _ringCounts.Clear();
-        int at = Take(Vertices, 0);
+        int at = Take(Outline, 0);
         _ringCounts.Add(at);
         foreach (var hole in Holes)
         {
-            if (hole.HoleVertices.Count == 0)
+            if (hole.Corners.Count == 0)
                 continue;
             int start = at;
-            at = Take(hole.HoleVertices, at);
+            at = Take(hole.Corners, at);
             _ringCounts.Add(at - start);
         }
         _total = at;
-        _autoPlane = AutoTriangulationPlane.Value;
-        _center = TriangulationCenter.Value;
-        _planeNormal = TriangulationPlaneNormal.Value;
-        _autoNormals = AutoNormals.Value;
-        _autoTangents = AutoTangents.Value;
+        _autoPlane = FitPlane.Value;
+        _center = PlaneOrigin.Value;
+        _planeNormal = PlaneNormal.Value;
+        _autoNormals = ComputeNormals.Value;
+        _autoTangents = ComputeTangents.Value;
     }
 
     private void Ensure(int size)
@@ -137,7 +143,7 @@ public class ConstrainedDelaunayMesh : ProceduralMesh
             Array.Resize(ref _uvs[channel], size);
     }
 
-    private int Take(SyncList<ProceduralMeshVertex> list, int at)
+    private int Take(SyncList<MeshCorner> list, int at)
     {
         foreach (var vertex in list)
         {
@@ -189,7 +195,7 @@ public class ConstrainedDelaunayMesh : ProceduralMesh
         int outline = _ringCounts.Count > 0 ? _ringCounts[0] : 0;
         if (outline >= 3)
         {
-            normal = PlaneNormal(positions.AsSpan(0, outline));
+            normal = FacingOf(positions.AsSpan(0, outline));
             float3 alongU = PhosNormals.Perpendicular(normal);
             float3 alongW = float3.Cross(normal, alongU);
             _triangulation.Clear();
@@ -231,7 +237,7 @@ public class ConstrainedDelaunayMesh : ProceduralMesh
         }
     }
 
-    private float3 PlaneNormal(ReadOnlySpan<float3> outline)
+    private float3 FacingOf(ReadOnlySpan<float3> outline)
     {
         float3 hint = _planeNormal.LengthSquared > 1e-20f && Finite(_planeNormal) ? _planeNormal.Normalized : float3.Forward;
         if (!_autoPlane)
@@ -248,7 +254,6 @@ public class ConstrainedDelaunayMesh : ProceduralMesh
         return biggest > 0f ? -fit : fit;
     }
 
-    // same corner twice in a row, as the cut sees them on the plane
     private static bool Close(float2 a, float2 b) => Close(a.x, b.x) && Close(a.y, b.y);
 
     private static bool Close(float a, float b) => MathF.Abs(a - b) < MathF.Max(1e-6f * MathF.Max(MathF.Abs(a), MathF.Abs(b)), 1e-6f);
@@ -268,17 +273,17 @@ public class ConstrainedDelaunayMesh : ProceduralMesh
     [SyncMethod]
     public void AutoComputePlane()
     {
-        int count = Vertices.Count;
+        int count = Outline.Count;
         if (count == 0)
             return;
         var points = new float3[count];
         for (int i = 0; i < count; i++)
-            points[i] = Vertices[i].Position.Value;
+            points[i] = Outline[i].Position.Value;
         if (!PhosPolygonTriangulation.FitPlane(points, out var centroid, out var normal))
             return;
-        if (float3.Dot(normal, TriangulationPlaneNormal.Value) < 0f)
+        if (float3.Dot(normal, PlaneNormal.Value) < 0f)
             normal = -normal;
-        TriangulationCenter.Value = centroid;
-        TriangulationPlaneNormal.Value = normal;
+        PlaneOrigin.Value = centroid;
+        PlaneNormal.Value = normal;
     }
 }

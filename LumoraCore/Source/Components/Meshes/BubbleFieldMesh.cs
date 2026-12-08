@@ -10,7 +10,7 @@ namespace Lumora.Core.Components.Meshes;
 // LocalHomeRising reads UV0 = (bubble index, part) with part 0 = bubble, 1 = neck, 2 = floor ripple ring
 // UV1 = sphere (phi, theta) in [0,1], neck (phi, level), ring (x, z) in [-1,1]
 // bounds overridden with the animated volume or godot happily culls on the 1 m unit-shape AABB -xlinka
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class BubbleFieldMesh : ProceduralMesh
 {
     public readonly Sync<int> Count;
@@ -97,8 +97,8 @@ public class BubbleFieldMesh : ProceduralMesh
         // bubble to burst past the ceiling
         var min = _offset + new float3(-_extents.x - _margin, -_margin, -_extents.y - _margin);
         var max = _offset + new float3(_extents.x + _margin, _height + _margin, _extents.y + _margin);
-        OverrideBoundingBox.Value = true;
-        OverridenBoundingBox.Value = new BoundingBox(min, max);
+        UseCustomBounds.Value = true;
+        CustomBounds.Value = new BoundingBox(min, max);
     }
 
     protected override void UpdateMeshData(PhosMesh mesh)
@@ -111,7 +111,7 @@ public class BubbleFieldMesh : ProceduralMesh
             || _builtNecks != _necks
             || _builtRipples != _ripples;
 
-        uploadHint[MeshUploadHint.Flag.Geometry] = rebuild;
+        meshChanges[MeshChanges.Part.Geometry] = rebuild;
         if (!rebuild)
             return;
 

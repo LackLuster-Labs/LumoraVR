@@ -8,8 +8,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// Height includes both caps. Pre-v1 saves measured the cylinder only and migrate by adding two radii.
-[ComponentCategory("Assets/Procedural Meshes")]
+// Height includes both caps, pre-v1 saves measured the cylinder only and migrate by adding two radii
+[ComponentCategory("Assets/Meshes")]
 [SaveTypeVersion(1)]
 public class CapsuleMesh : ProceduralMesh
 {
@@ -68,7 +68,7 @@ public class CapsuleMesh : ProceduralMesh
     {
         // segment and ring counts are baked into the topology, changing either rebuilds
         bool rebuild = _capsule != null && (_capsule.Segments != _segments || _capsule.Rings != _rings);
-        uploadHint[MeshUploadHint.Flag.Geometry] = _capsule == null || rebuild;
+        meshChanges[MeshChanges.Part.Geometry] = _capsule == null || rebuild;
 
         if (_capsule == null || rebuild)
         {

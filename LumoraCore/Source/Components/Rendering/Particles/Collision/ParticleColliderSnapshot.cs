@@ -42,7 +42,12 @@ internal sealed class ParticleColliderSnapshot
     // what the last fill cost the world thread
     public long FillTicks { get; private set; }
 
-    private ParticleColliderSnapshot(World world) => _world = world;
+    private ParticleColliderSnapshot(World world)
+    {
+        _world = world;
+        _slotChanged = MarkSlot;
+        _slotComponents = (slot, _) => MarkSlot(slot);
+    }
 
     public static ParticleColliderSnapshot For(World world) => Snapshots.GetValue(world, static w => new ParticleColliderSnapshot(w));
 
@@ -63,26 +68,248 @@ internal sealed class ParticleColliderSnapshot
         return set;
     }
 
+    // a collider whose inputs all read the same reuses its last entry, only what changed or moved gets redone
+    // a world of thousands of still colliders was rebuilding every one of them every bloody frame - xlinka
+    private struct Seen
+    {
+        public Collider? Collider;
+        public int Entry;
+        public bool Enabled, Ignore, Active, Carried;
+        public ColliderType Type;
+        public float3 Position, Scale, Offset, A, B, C;
+        public floatQ Rotation;
+        public object? Shape;
+        public int Version;
+        // not part of the entry, what the change watch compares
+        public int Applied;
+        public RigidBody? Body;
+    }
+
+    private Seen[] _seen = Array.Empty<Seen>();
+    private int _seenCount;
+    // the set the seen entries point into
+    private ParticleColliderSet? _seenIn;
+
+    // a collider is read again only when its own fields or mesh changed (a change waiting for its pass, or
+    // ApplyRequests, which counts both), its body changed, or its slot moved, turned on or off, or gained or lost a
+    // component. reading all of them every frame was 0.3 ms of the world frame in a big static world. the watch lists
+    // are world thread only, the dirty slots take a lock as a loader thread can add components - xlinka
+    private readonly object _watchGate = new();
+    private HashSet<Slot> _dirtySlots = new();
+    private HashSet<Slot> _readingSlots = new();
+    private readonly Dictionary<Collider, Slot> _watched = new();
+    private readonly Dictionary<Slot, int> _watchedSlots = new();
+    private readonly HashSet<Collider> _present = new();
+    private readonly List<Collider> _gone = new();
+    private readonly Action<Slot> _slotChanged;
+    private readonly Action<Slot, Component> _slotComponents;
+
+    private void MarkSlot(Slot slot)
+    {
+        lock (_watchGate)
+            _dirtySlots.Add(slot);
+    }
+
+    private void Watch(Collider collider)
+    {
+        var slot = collider.Slot;
+        if (slot == null || _watched.ContainsKey(collider))
+            return;
+        _watched[collider] = slot;
+        _watchedSlots.TryGetValue(slot, out int colliders);
+        _watchedSlots[slot] = colliders + 1;
+        if (colliders > 0)
+            return;
+        slot.WorldTransformChanged += _slotChanged;
+        slot.ActiveChanged += _slotChanged;
+        slot.OnComponentAdded += _slotComponents;
+        slot.OnComponentRemoved += _slotComponents;
+    }
+
+    private void Unwatch(Collider collider)
+    {
+        if (!_watched.Remove(collider, out var slot))
+            return;
+        _watchedSlots.TryGetValue(slot, out int colliders);
+        if (colliders > 1)
+        {
+            _watchedSlots[slot] = colliders - 1;
+            return;
+        }
+        _watchedSlots.Remove(slot);
+        slot.WorldTransformChanged -= _slotChanged;
+        slot.ActiveChanged -= _slotChanged;
+        slot.OnComponentAdded -= _slotComponents;
+        slot.OnComponentRemoved -= _slotComponents;
+    }
+
+    private bool NeedsRead(Collider collider, in Seen seen)
+    {
+        if (seen.Type == ColliderType.CharacterOnly || collider.IsDestroyed || collider.IsChangeDirty
+            || collider.ApplyRequests != seen.Applied || !ReferenceEquals(collider.Body, seen.Body))
+            return true;
+        var slot = collider.Slot;
+        if (slot == null || slot.IsDestroyed || _readingSlots.Contains(slot))
+            return true;
+        // a tree or hull a worker is still building lands on a later read
+        return collider is MeshCollider && seen.Active && seen.Enabled && !seen.Ignore && (seen.Shape == null || ParticleMeshShapes.Building > 0);
+    }
+
     private void Fill(ParticleColliderSet set, ParticleColliderSet? previous)
     {
         _world.CopyCollidersTo(_colliders);
         set.Begin(_world.Time.TotalTime);
-        for (int i = 0; i < _colliders.Count; i++)
-            Add(set, _colliders[i]);
+        lock (_watchGate)
+            (_readingSlots, _dirtySlots) = (_dirtySlots, _readingSlots);
+        _world.UpdateManager?.CopyPendingMovedSlots(_readingSlots);
+        int count = _colliders.Count;
+        bool reuse = previous != null && ReferenceEquals(_seenIn, previous) && _seenCount == count;
+        bool membership = !reuse;
+        if (_seen.Length < count)
+            System.Array.Resize(ref _seen, System.Math.Max(count, _seen.Length * 2));
+        for (int i = 0; i < count; i++)
+        {
+            var collider = _colliders[i];
+            ref var seen = ref _seen[i];
+            bool known = reuse && ReferenceEquals(seen.Collider, collider);
+            if (known && !NeedsRead(collider, in seen))
+            {
+                seen.Entry = seen.Entry >= 0 ? set.AddSame(previous!, seen.Entry) : -1;
+                continue;
+            }
+            if (!known)
+            {
+                membership = true;
+                Watch(collider);
+            }
+            var now = Read(collider);
+            if (known && now.Type != ColliderType.CharacterOnly && Same(in seen, in now))
+            {
+                seen.Entry = seen.Entry >= 0 ? set.AddSame(previous!, seen.Entry) : -1;
+                seen.Applied = now.Applied;
+                seen.Body = now.Body;
+                continue;
+            }
+            int before = set.Count;
+            bool added = Add(set, collider);
+            now.Entry = added && set.Count > before ? before : -1;
+            seen = now;
+        }
+        if (_seenCount > count)
+            System.Array.Clear(_seen, count, _seenCount - count);
+        _seenCount = count;
+        _seenIn = set;
+        _readingSlots.Clear();
+        if (membership)
+            ForgetGone(count);
         set.End(previous);
         // nothing held past the fill, a destroyed collider mustnt wait a frame to be let go
         _colliders.Clear();
     }
 
+    // colliders the world no longer has stop being watched
+    private void ForgetGone(int count)
+    {
+        _present.Clear();
+        for (int i = 0; i < count; i++)
+            _present.Add(_colliders[i]);
+        _gone.Clear();
+        foreach (var watched in _watched.Keys)
+        {
+            if (!_present.Contains(watched))
+                _gone.Add(watched);
+        }
+        foreach (var collider in _gone)
+            Unwatch(collider);
+        _gone.Clear();
+        _present.Clear();
+    }
+
+    // everything Add reads off the collider, its slot and its shape
+    private static Seen Read(Collider collider)
+    {
+        var seen = new Seen { Collider = collider, Entry = -1, Applied = collider.ApplyRequests, Body = collider.Body };
+        if (collider.IsDestroyed)
+            return seen;
+        seen.Enabled = collider.Enabled.Value;
+        seen.Ignore = collider.SkipRaycasts.Value;
+        seen.Type = collider.Type.Value;
+        seen.Offset = collider.Offset.Value;
+        var slot = collider.Slot;
+        seen.Active = slot != null && !slot.IsDestroyed && slot.IsActive;
+        if (!seen.Active || !seen.Enabled || seen.Ignore)
+            return seen;
+        seen.Position = slot!.GlobalPosition;
+        seen.Rotation = slot.GlobalRotation;
+        seen.Scale = slot.GlobalScale;
+        switch (collider)
+        {
+            case BoxCollider box:
+                seen.A = box.Size.Value;
+                break;
+            case SphereCollider sphere:
+                seen.A = new float3(sphere.Radius.Value, 0f, 0f);
+                break;
+            case CapsuleCollider capsule:
+                seen.A = new float3(capsule.Radius.Value, capsule.Height.Value, 0f);
+                break;
+            case CylinderCollider cylinder:
+                seen.A = new float3(cylinder.Radius.Value, cylinder.Height.Value, 0f);
+                break;
+            case ConeCollider cone:
+                seen.A = new float3(cone.Radius.Value, cone.Height.Value, 0f);
+                break;
+            case TriangleCollider triangle:
+                seen.A = triangle.A.Value;
+                seen.B = triangle.B.Value;
+                seen.C = triangle.C.Value;
+                seen.Carried = IsCarried(collider, slot);
+                break;
+            case MeshCollider mesh:
+            {
+                // the tree or hull itself, a big one builds on the pool and a changed mesh gets a new one, both land here
+                var data = ConvexHullPointSource.GetMesh(mesh.Mesh.Target);
+                seen.Carried = mesh.Convex.Value || IsCarried(collider, slot);
+                seen.Version = data?.VertexCount ?? -1;
+                if (data != null && data.VertexCount > 0)
+                {
+                    var shapes = ParticleMeshShapes.Of(data);
+                    seen.Shape = seen.Carried ? shapes.Hull(data) : shapes.Tree(data);
+                }
+                break;
+            }
+            case ConvexHullCollider hull:
+            {
+                var points = hull.GetHullPoints();
+                seen.Version = hull.HullVersion;
+                seen.A = new float3(points.Count, 0f, 0f);
+                seen.B = points.Count > 0 ? points[0] : float3.Zero;
+                break;
+            }
+        }
+        return seen;
+    }
+
+    // equal as stored, a NaN that stays a NaN counts as unchanged since it made the same entry
+    private static bool Same(in Seen a, in Seen b)
+        => a.Enabled == b.Enabled && a.Ignore == b.Ignore && a.Active == b.Active && a.Carried == b.Carried && a.Type == b.Type
+           && a.Version == b.Version && ReferenceEquals(a.Shape, b.Shape)
+           && Bits(a.Position, b.Position) && Bits(a.Scale, b.Scale) && Bits(a.Offset, b.Offset)
+           && Bits(a.A, b.A) && Bits(a.B, b.B) && Bits(a.C, b.C)
+           && a.Rotation.x.Equals(b.Rotation.x) && a.Rotation.y.Equals(b.Rotation.y) && a.Rotation.z.Equals(b.Rotation.z)
+           && a.Rotation.w.Equals(b.Rotation.w);
+
+    private static bool Bits(in float3 a, in float3 b) => a.x.Equals(b.x) && a.y.Equals(b.y) && a.z.Equals(b.z);
+
     private bool Add(ParticleColliderSet set, Collider collider)
     {
-        if (collider.IsDestroyed || !collider.Enabled.Value || collider.IgnoreRaycasts.Value)
+        if (collider.IsDestroyed || !collider.Enabled.Value || collider.SkipRaycasts.Value)
             return false;
         var slot = collider.Slot;
         if (slot == null || slot.IsDestroyed || !slot.IsActive)
             return false;
         var type = collider.Type.Value;
-        if (type == ColliderType.CharacterController)
+        if (type == ColliderType.CharacterOnly)
             return AddCharacter(set, collider);
         bool trigger = type == ColliderType.Trigger;
 
@@ -167,9 +394,8 @@ internal sealed class ParticleColliderSnapshot
         }
     }
 
-    // a walking users capsule where its body stands, under the head on the roots ground plane, turned to its standing
-    // up, sized by the roots scale and lowered for a crouch like the body itself
-    // the lean a push gives the body isnt seen here
+    // capsule under the head on the roots ground plane, sized by root scale and lowered for a crouch like the body
+    // the lean a push gives the body isnt in here - xlinka
     private static bool AddCharacter(ParticleColliderSet set, Collider collider)
     {
         // the body is the controller's, built from the character colliders on its slot, owner found or not
@@ -180,7 +406,7 @@ internal sealed class ParticleColliderSnapshot
         float scale = MathF.Abs(root.GlobalScale.y);
         scale = float.IsFinite(scale) ? System.Math.Clamp(scale, 0.01f, 100f) : 1f;
         var position = root.GlobalPosition;
-        var head = controller.HeadReference.Target;
+        var head = controller.HeadSlot.Target;
         if (head != null && !head.IsDestroyed)
         {
             var local = root.GlobalPointToLocal(head.GlobalPosition);

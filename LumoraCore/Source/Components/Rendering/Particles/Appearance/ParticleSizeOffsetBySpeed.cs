@@ -14,17 +14,21 @@ public sealed class ParticleSizeOffsetBySpeed : ParticleModuleBase
     [Group("Velocity")]
     public readonly Sync<float3> VelocityMultiplier = new();
 
-    [Group("Offset Clamp")]
+    [Group("Offset Limits")]
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float3> OffsetClampMin = new();
+    [OldName("OffsetClampMin")]
+    public readonly Sync<float3> MinOffset = new();
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float3> OffsetClampMax = new();
+    [OldName("OffsetClampMax")]
+    public readonly Sync<float3> MaxOffset = new();
 
-    [Group("Result Clamp")]
+    [Group("Size Limits")]
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float3> ResultClampMin = new();
+    [OldName("ResultClampMin")]
+    public readonly Sync<float3> MinSize = new();
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float3> ResultClampMax = new();
+    [OldName("ResultClampMax")]
+    public readonly Sync<float3> MaxSize = new();
 
     public override void OnInit()
     {
@@ -33,21 +37,21 @@ public sealed class ParticleSizeOffsetBySpeed : ParticleModuleBase
 
         var negative = new float3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
         var positive = new float3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
-        OffsetClampMin.Value = negative;
-        OffsetClampMax.Value = positive;
-        ResultClampMin.Value = float3.Zero;
-        ResultClampMax.Value = positive;
+        MinOffset.Value = negative;
+        MaxOffset.Value = positive;
+        MinSize.Value = float3.Zero;
+        MaxSize.Value = positive;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new Simulation.Particles.Modules.SizeOffsetByVelocity();
+    internal override ParticleSimModule CreateSimModule() => new Simulation.Particles.Modules.SizeOffsetBySpeed();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var size = (Simulation.Particles.Modules.SizeOffsetByVelocity)module;
+        var size = (Simulation.Particles.Modules.SizeOffsetBySpeed)module;
         size.VelocityMultiplier = VelocityMultiplier.Value;
-        size.OffsetClampMin = OffsetClampMin.Value;
-        size.OffsetClampMax = OffsetClampMax.Value;
-        size.ResultClampMin = ResultClampMin.Value;
-        size.ResultClampMax = ResultClampMax.Value;
+        size.MinOffset = MinOffset.Value;
+        size.MaxOffset = MaxOffset.Value;
+        size.MinResult = MinSize.Value;
+        size.MaxResult = MaxSize.Value;
     }
 }

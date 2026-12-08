@@ -15,12 +15,13 @@ public sealed class MeshEmitter : ParticleEmitterBase
     // ProceduralMesh or MeshProvider
     public readonly SyncRef<Component> SourceMesh = new();
 
-    public readonly Sync<MeshEmissionSource> EmitFrom = new();
+    public readonly Sync<MeshEmitSource> EmitFrom = new();
 
     // multiplies by the mesh vertex colour where there is one
-    public readonly Sync<bool> UseVertexColors = new();
+    [OldName("UseVertexColors")]
+    public readonly Sync<bool> UseMeshColors = new();
 
-    public readonly Sync<MeshEmitterDirection> DirectionMode = new();
+    public readonly Sync<MeshEmitDirection> DirectionMode = new();
 
     // read in the frame DirectionMode picks
     public readonly Sync<float3> Direction = new();
@@ -31,9 +32,9 @@ public sealed class MeshEmitter : ParticleEmitterBase
     public override void OnInit()
     {
         base.OnInit();
-        EmitFrom.Value = MeshEmissionSource.Faces;
-        UseVertexColors.Value = true;
-        DirectionMode.Value = MeshEmitterDirection.TangentSpace;
+        EmitFrom.Value = MeshEmitSource.Faces;
+        UseMeshColors.Value = true;
+        DirectionMode.Value = MeshEmitDirection.TangentSpace;
         Direction.Value = float3.Forward;
         WeightByArea.Value = true;
     }
@@ -51,10 +52,10 @@ public sealed class MeshEmitter : ParticleEmitterBase
             _ => null
         };
         mesh.EmitFrom = EmitFrom.Value;
-        mesh.UseVertexColors = UseVertexColors.Value;
+        mesh.UseVertexColors = UseMeshColors.Value;
         mesh.DirectionMode = DirectionMode.Value;
         mesh.Direction = Direction.Value;
         mesh.WeightByArea = WeightByArea.Value;
-        mesh.RandomDirectionWeight = RandomDirectionWeight.Value;
+        mesh.DirectionRandomness = DirectionRandomness.Value;
     }
 }

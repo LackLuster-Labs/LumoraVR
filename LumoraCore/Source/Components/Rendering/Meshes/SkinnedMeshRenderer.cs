@@ -11,7 +11,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Rendering")]
-public class SkinnedMeshRenderer : ImplementableComponent, ICustomMemberNameSource
+public partial class SkinnedMeshRenderer : ImplementableComponent, ICustomMemberNameSource
 {
     // BONE REFERENCES
 
@@ -713,22 +713,31 @@ public class SkinnedMeshRenderer : ImplementableComponent, ICustomMemberNameSour
             return;
 
         if (_watchedSkeleton != null)
+        {
             _watchedSkeleton.SkeletonReady -= OnSkeletonReady;
+            _watchedSkeleton.BoneSlots.OnChanged -= SkeletonSlotsChanged;
+            WatchSkeletonNames(_watchedSkeleton.BoneNames, false);
+        }
 
         _watchedSkeleton = target;
         if (_watchedSkeleton != null)
+        {
             _watchedSkeleton.SkeletonReady += OnSkeletonReady;
+            _watchedSkeleton.BoneSlots.OnChanged += SkeletonSlotsChanged;
+            WatchSkeletonNames(_watchedSkeleton.BoneNames, true);
+        }
+        BindingChanged(Skeleton);
     }
 
     private void OnSkeletonReady()
     {
-        SkeletonChanged = true;
-        RunApplyChanges();
+        BindingChanged(Skeleton);
     }
 
     public override void OnAwake()
     {
         base.OnAwake();
+        WatchBoneBindings();
         Materials.OnChanged += OnMaterialsChanged;
         // the mesh draws under its skeleton not its own slot, so turning the slot or a parent off hides fuck all by
         // itself and the hook has to recheck -xlinka
@@ -741,7 +750,7 @@ public class SkinnedMeshRenderer : ImplementableComponent, ICustomMemberNameSour
         MeshAsset.Changed += MarkRefAgain;
         Material.Changed += MarkRefAgain;
         _dormancy = new DormantDraw(this, ApplyDormant);
-        Bones.OnChanged += (list) => { SkeletonChanged = true; RunApplyChanges(); };
+        Bones.OnChanged += BindingChanged;
         BoneNames.OnChanged += (list) => { SkeletonChanged = true; RunApplyChanges(); };
         Vertices.OnChanged += (list) => { MeshDataChanged = true; RunApplyChanges(); };
         Normals.OnChanged += (list) => { MeshDataChanged = true; RunApplyChanges(); };
@@ -877,6 +886,8 @@ public class SkinnedMeshRenderer : ImplementableComponent, ICustomMemberNameSour
 
     public override void OnDestroy()
     {
+        UnwatchBoneBindings();
+        Bones.OnChanged -= BindingChanged;
         DropShows(restore: false);
         _dormancy?.Stop();
         Materials.OnChanged -= OnMaterialsChanged;
@@ -886,6 +897,8 @@ public class SkinnedMeshRenderer : ImplementableComponent, ICustomMemberNameSour
         if (_watchedSkeleton != null)
         {
             _watchedSkeleton.SkeletonReady -= OnSkeletonReady;
+            _watchedSkeleton.BoneSlots.OnChanged -= SkeletonSlotsChanged;
+            WatchSkeletonNames(_watchedSkeleton.BoneNames, false);
             _watchedSkeleton = null;
         }
         base.OnDestroy();
@@ -1017,12 +1030,22 @@ public class SkinnedMeshRenderer : ImplementableComponent, ICustomMemberNameSour
         => Bones.Count == 0 && Skeleton.Target is { IsDestroyed: false } skeleton && WeightedBones(skeleton) != null;
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<MeshDataAsset, HashSet<string>> _weightedBones = new();
+    private sealed record WeightedBoneCache(System.WeakReference<MeshDataAsset> Asset, SkeletonBuilder Skeleton, int Version, HashSet<string>? Names);
+    private WeightedBoneCache? _weightedBoneCache;
 
     // matched by name. null until the mesh loads, or when a name matches no skeleton bone
     private HashSet<string>? WeightedBones(SkeletonBuilder skeleton)
     {
         if (MeshAsset.Asset is not { BoneCount: > 0 } asset || asset.MeshData is not { HasBoneBindings: true } mesh)
+        {
+            _weightedBoneCache = null;
             return null;
+        }
+        int version = BoneBindingVersion;
+        var cached = _weightedBoneCache;
+        if (cached != null && cached.Asset.TryGetTarget(out var cachedAsset) && ReferenceEquals(cachedAsset, asset)
+            && ReferenceEquals(cached.Skeleton, skeleton) && cached.Version == version)
+            return cached.Names;
         HashSet<string>? names;
         lock (_weightedBones)
         {
@@ -1043,7 +1066,7 @@ public class SkinnedMeshRenderer : ImplementableComponent, ICustomMemberNameSour
                 for (int i = 0; i < used.Length; i++)
                 {
                     if (used[i] && asset.GetBoneName(i) is { Length: > 0 } name)
-                        names.Add(BoneNameMatcher.Normalize(name));
+                        names.Add(name);
                 }
                 _weightedBones.Add(asset, names);
 
@@ -1055,10 +1078,25 @@ public class SkinnedMeshRenderer : ImplementableComponent, ICustomMemberNameSour
                 }
             }
         }
+        var mapped = new HashSet<string>(System.StringComparer.Ordinal);
+        foreach (string name in names)
+        {
+            if (!TryGetBoneBinding(name, out var bone, out _))
+            {
+                mapped.Add(BoneNameMatcher.Normalize(name));
+                continue;
+            }
+            for (int i = 0; i < skeleton.BoneSlots.Count && i < skeleton.BoneNames.Count; i++)
+                if (ReferenceEquals(skeleton.BoneSlots[i], bone))
+                    mapped.Add(BoneNameMatcher.Normalize(skeleton.BoneNames[i]));
+        }
+        names = mapped;
         var known = new HashSet<string>(System.StringComparer.Ordinal);
         foreach (var name in skeleton.BoneNames)
             known.Add(BoneNameMatcher.Normalize(name));
-        return names.IsSubsetOf(known) ? names : null;
+        var result = names.IsSubsetOf(known) ? names : null;
+        _weightedBoneCache = new WeightedBoneCache(new System.WeakReference<MeshDataAsset>(asset), skeleton, version, result);
+        return result;
     }
 
     public Slot GetBone(int index)
@@ -1087,6 +1125,7 @@ public class SkinnedMeshRenderer : ImplementableComponent, ICustomMemberNameSour
             return;
         }
 
+        BoneBindings.Clear();
         Vertices.Clear();
         Normals.Clear();
         UVs.Clear();
@@ -1157,6 +1196,7 @@ public class SkinnedMeshRenderer : ImplementableComponent, ICustomMemberNameSour
 
     public void ClearMesh()
     {
+        BoneBindings.Clear();
         Vertices.Clear();
         Normals.Clear();
         UVs.Clear();

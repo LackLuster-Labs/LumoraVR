@@ -12,7 +12,7 @@ namespace Lumora.Core.Components;
 public sealed class ParticleOriginForce : ParticleModuleBase
 {
     public readonly Sync<float> Force = new();
-    public readonly Sync<RadialForceMode> Mode = new();
+    public readonly Sync<ForceFalloff> Mode = new();
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MinDistance = new();
     [Quantity(typeof(DistanceKind))]
@@ -22,18 +22,18 @@ public sealed class ParticleOriginForce : ParticleModuleBase
     {
         base.OnInit();
         Force.Value = 1f;
-        Mode.Value = RadialForceMode.Linear;
+        Mode.Value = ForceFalloff.Linear;
         MinDistance.Value = 0.01f;
         MaxDistance.Value = float.PositiveInfinity;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new OriginRadialForce();
+    internal override ParticleSimModule CreateSimModule() => new OriginForce();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var origin = (OriginRadialForce)module;
+        var origin = (OriginForce)module;
         origin.Force = Force.Value;
-        origin.Mode = Mode.Value;
+        origin.Mode = Mode.Value.ToSim();
         origin.MinDistance = MinDistance.Value;
         origin.MaxDistance = MaxDistance.Value;
     }

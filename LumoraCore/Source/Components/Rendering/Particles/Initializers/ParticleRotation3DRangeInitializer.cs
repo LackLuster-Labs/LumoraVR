@@ -23,11 +23,11 @@ public sealed class ParticleRotation3DRangeInitializer : ParticleModuleBase
         MaxEulerAngles.Value = new float3(360f, 360f, 360f);
     }
 
-    internal override ParticleSimModule CreateSimModule() => new Rotation3DEulerRangeInitializer();
+    internal override ParticleSimModule CreateSimModule() => new InitialRotationRange();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var rotation = (Rotation3DEulerRangeInitializer)module;
+        var rotation = (InitialRotationRange)module;
         rotation.MinEulerAngles = MinEulerAngles.Value;
         rotation.MaxEulerAngles = MaxEulerAngles.Value;
     }

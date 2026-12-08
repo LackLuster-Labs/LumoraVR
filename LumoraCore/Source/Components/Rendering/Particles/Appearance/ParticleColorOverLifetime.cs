@@ -21,11 +21,11 @@ public sealed class ParticleColorOverLifetime : ParticleModuleBase
         EndColor.Value = colorHDR.Transparent;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new ColorOverLifetimeStartEnd();
+    internal override ParticleSimModule CreateSimModule() => new LifetimeColorBlend();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var color = (ColorOverLifetimeStartEnd)module;
+        var color = (LifetimeColorBlend)module;
         color.StartColor = StartColor.Value;
         color.EndColor = EndColor.Value;
     }

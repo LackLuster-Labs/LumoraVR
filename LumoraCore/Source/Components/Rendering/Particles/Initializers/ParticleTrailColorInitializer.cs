@@ -18,8 +18,8 @@ public sealed class ParticleTrailColorInitializer : ParticleModuleBase
         Color.Value = colorHDR.White;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new TrailColorConstantInitializer();
+    internal override ParticleSimModule CreateSimModule() => new TrailInitialColor();
 
     internal override void PushParameters(ParticleSimModule module)
-        => ((TrailColorConstantInitializer)module).Color = Color.Value;
+        => ((TrailInitialColor)module).Color = Color.Value;
 }

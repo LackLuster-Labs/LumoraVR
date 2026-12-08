@@ -22,8 +22,8 @@ public sealed class ParticleSpeedInitializer : ParticleModuleBase
         Speed.Value = 1f;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new SpeedConstantInitializer();
+    internal override ParticleSimModule CreateSimModule() => new InitialSpeed();
 
     internal override void PushParameters(ParticleSimModule module)
-        => ((SpeedConstantInitializer)module).Speed = Speed.Value;
+        => ((InitialSpeed)module).Speed = Speed.Value;
 }

@@ -26,8 +26,10 @@ public sealed class ParticleRibbons : ParticleModuleBase
     public readonly Sync<StrandDistribution> Distribution = new();
 
     [Group("Appearance")]
-    public readonly Sync<bool> UseParticleColor = new();
-    public readonly Sync<bool> UseParticleSize = new();
+    [OldName("UseParticleColor")]
+    public readonly Sync<bool> FollowParticleColor = new();
+    [OldName("UseParticleSize")]
+    public readonly Sync<bool> FollowParticleSize = new();
     public readonly Sync<ParticleSizeAxis> WidthAxis = new();
     public readonly Sync<float> WidthScale = new();
     public readonly Sync<colorHDR> ColorScale = new();
@@ -52,7 +54,8 @@ public sealed class ParticleRibbons : ParticleModuleBase
 
     // same pair as ParticleTrails, ribbon material and the normals a lit one needs
     public readonly AssetRef<MaterialAsset> Material = new();
-    public readonly Sync<bool> GenerateLightingData = new();
+    [OldName("GenerateLightingData")]
+    public readonly Sync<bool> BuildNormals = new();
 
     // particles dealt round-robin into this many ribbons side by side, so one stream reads as several interleaved
     // bands. 0 and 1 are both the single ribbon every save before this had -xlinka
@@ -69,8 +72,8 @@ public sealed class ParticleRibbons : ParticleModuleBase
         MaxRibbons.Value = 64;
         MaxRibbonLength.Value = 64;
         Ratio.Value = 1f;
-        UseParticleColor.Value = true;
-        UseParticleSize.Value = true;
+        FollowParticleColor.Value = true;
+        FollowParticleSize.Value = true;
         WidthAxis.Value = ParticleSizeAxis.Average;
         WidthScale.Value = 1f;
         ColorScale.Value = colorHDR.White;
@@ -80,17 +83,17 @@ public sealed class ParticleRibbons : ParticleModuleBase
         Lanes.Value = 1;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new ParticleRibbonsModule();
+    internal override ParticleSimModule CreateSimModule() => new RibbonSim();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var ribbons = (ParticleRibbonsModule)module;
+        var ribbons = (RibbonSim)module;
         ribbons.MaxRibbons = MaxRibbons.Value;
         ribbons.MaxRibbonLength = MaxRibbonLength.Value;
         ribbons.Ratio = Ratio.Value;
         ribbons.Distribution = Distribution.Value;
-        ribbons.UseParticleColor = UseParticleColor.Value;
-        ribbons.UseParticleSize = UseParticleSize.Value;
+        ribbons.FollowParticleColor = FollowParticleColor.Value;
+        ribbons.FollowParticleSize = FollowParticleSize.Value;
         ribbons.WidthAxis = WidthAxis.Value;
         ribbons.WidthScale = WidthScale.Value;
         ribbons.ColorScale = ColorScale.Value;

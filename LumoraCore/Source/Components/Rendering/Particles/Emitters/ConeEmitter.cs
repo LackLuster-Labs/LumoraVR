@@ -35,6 +35,6 @@ public sealed class ConeEmitter : ParticleEmitterBase
         cone.Radius = Radius.Value;
         cone.Angle = MathF.Min(MathF.Max(Angle.Value, 0f), 89.9f) * (MathF.PI / 180f);
         cone.Axis = float3.Up;
-        cone.RandomDirectionWeight = RandomDirectionWeight.Value;
+        cone.DirectionRandomness = DirectionRandomness.Value;
     }
 }

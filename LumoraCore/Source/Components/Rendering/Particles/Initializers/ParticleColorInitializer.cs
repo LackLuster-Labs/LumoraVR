@@ -19,8 +19,8 @@ public sealed class ParticleColorInitializer : ParticleModuleBase
         Color.Value = colorHDR.White;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new ColorConstantInitializer();
+    internal override ParticleSimModule CreateSimModule() => new InitialColor();
 
     internal override void PushParameters(ParticleSimModule module)
-        => ((ColorConstantInitializer)module).Color = Color.Value;
+        => ((InitialColor)module).Color = Color.Value;
 }

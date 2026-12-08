@@ -35,7 +35,7 @@ public sealed class ParticleFlipbook : ParticleModuleBase
 
     // WholeSheet plays every frame, SingleRow plays one row as its own sequence, RandomTile gives each particle one fixed tile
     [Group("Layout")]
-    public readonly Sync<FlipbookLayout> Layout = new();
+    public readonly Sync<FlipbookFrames> Layout = new();
 
     // SingleRow, the row played, 0 = top
     public readonly Sync<int> Row = new();
@@ -68,7 +68,7 @@ public sealed class ParticleFlipbook : ParticleModuleBase
         flipbook.CycleCount = CycleCount.Value;
         flipbook.StartFrame = StartFrame.Value;
         flipbook.RandomStartFrame = RandomStartFrame.Value;
-        flipbook.Layout = Layout.Value;
+        flipbook.Layout = Layout.Value.ToSim();
         flipbook.Row = Row.Value;
         flipbook.RandomRow = RandomRow.Value;
     }

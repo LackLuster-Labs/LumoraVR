@@ -26,11 +26,11 @@ public sealed class ParticleRotationRangeInitializer : ParticleModuleBase
         MaxRoll.Value = 360f;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new RotationRangeInitializer();
+    internal override ParticleSimModule CreateSimModule() => new InitialRollRange();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var rotation = (RotationRangeInitializer)module;
+        var rotation = (InitialRollRange)module;
         rotation.MinRoll = MinRoll.Value * (MathF.PI / 180f);
         rotation.MaxRoll = MaxRoll.Value * (MathF.PI / 180f);
     }

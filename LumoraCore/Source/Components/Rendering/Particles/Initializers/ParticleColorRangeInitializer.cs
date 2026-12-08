@@ -21,11 +21,11 @@ public sealed class ParticleColorRangeInitializer : ParticleModuleBase
         MaxColor.Value = colorHDR.White;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new ColorRangeInitializer();
+    internal override ParticleSimModule CreateSimModule() => new InitialColorRange();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var color = (ColorRangeInitializer)module;
+        var color = (InitialColorRange)module;
         color.MinColor = MinColor.Value;
         color.MaxColor = MaxColor.Value;
     }

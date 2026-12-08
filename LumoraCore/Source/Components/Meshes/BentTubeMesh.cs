@@ -9,7 +9,7 @@ namespace Lumora.Core.Components.Meshes;
 
 // starts at the origin along +Y, curves toward +X in the local XY plane, 90 degrees ends pointing +X
 // arc length = BendRadius * Angle, either one at zero gives no length
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class BentTubeMesh : ProceduralMesh
 {
     [Quantity(typeof(DistanceKind))]
@@ -82,7 +82,7 @@ public class BentTubeMesh : ProceduralMesh
     {
         bool rebuild = _tube != null
             && (_tube.Sides != _sides || _tube.Segments != _segments || _tube.Caps != _caps);
-        uploadHint[MeshUploadHint.Flag.Geometry] = _tube == null || rebuild;
+        meshChanges[MeshChanges.Part.Geometry] = _tube == null || rebuild;
 
         if (_tube == null || rebuild)
         {

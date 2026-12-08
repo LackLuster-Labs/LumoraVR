@@ -8,11 +8,11 @@ using Lumora.Simulation.Particles.Modules;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Rendering/Particles")]
-public sealed class ParticleBirthSubEmitter : ParticleSubEmitterBase
+public sealed class ParticleSpawnOnDeath : ParticleSpawnerBase
 {
     internal override ParticleSimModule CreateSimModule()
-        => new Lumora.Simulation.Particles.Modules.ParticleBirthSubEmitter();
+        => new Lumora.Simulation.Particles.Modules.SpawnOnDeath();
 
     internal override void PushParameters(ParticleSimModule module)
-        => PushShared((SubEmitterBase)module);
+        => PushShared((SpawnModuleBase)module);
 }

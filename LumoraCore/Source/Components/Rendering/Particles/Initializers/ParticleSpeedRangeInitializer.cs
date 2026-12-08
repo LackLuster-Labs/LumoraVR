@@ -23,11 +23,11 @@ public sealed class ParticleSpeedRangeInitializer : ParticleModuleBase
         MaxSpeed.Value = 1f;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new SpeedRangeInitializer();
+    internal override ParticleSimModule CreateSimModule() => new InitialSpeedRange();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var speed = (SpeedRangeInitializer)module;
+        var speed = (InitialSpeedRange)module;
         speed.MinSpeed = MinSpeed.Value;
         speed.MaxSpeed = MaxSpeed.Value;
     }

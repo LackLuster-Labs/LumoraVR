@@ -15,7 +15,7 @@ public sealed class ParticleVolumeForce : ParticleVolumeModuleBase
     [Quantity(typeof(AccelerationKind))]
     public readonly Sync<float> Strength = new();
 
-    public readonly Sync<ParticleForceMode> Mode = new();
+    public readonly Sync<ForceApply> Mode = new();
 
     // on = mid grey is no force, like an ordinary image stores a direction. off reads texels raw for half float volumes
     public readonly Sync<bool> Signed = new();
@@ -24,7 +24,7 @@ public sealed class ParticleVolumeForce : ParticleVolumeModuleBase
     {
         base.OnInit();
         Strength.Value = 1f;
-        Mode.Value = ParticleForceMode.Additive;
+        Mode.Value = ForceApply.Add;
         Signed.Value = true;
     }
 
@@ -35,7 +35,7 @@ public sealed class ParticleVolumeForce : ParticleVolumeModuleBase
         var force = (VolumeForce)module;
         PushVolume(force);
         force.Strength = Strength.Value;
-        force.Mode = Mode.Value;
+        force.Mode = Mode.Value.ToSim();
         force.Signed = Signed.Value;
     }
 }

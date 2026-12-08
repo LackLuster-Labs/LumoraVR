@@ -24,11 +24,11 @@ public sealed class ParticleRibbonTimeSplitter : ParticleModuleBase
         Interval.Value = 0.25f;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new TimeProximityRibbonSplitter();
+    internal override ParticleSimModule CreateSimModule() => new RibbonBreakByTime();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var splitter = (TimeProximityRibbonSplitter)module;
+        var splitter = (RibbonBreakByTime)module;
         splitter.Interval = Interval.Value;
         splitter.Mode = Mode.Value;
     }

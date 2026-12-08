@@ -20,11 +20,11 @@ public sealed class ParticleColorGradient : ParticleModuleBase
     private readonly ColorGradient _gradient = new();
     private int _lastRevision = -1;
 
-    internal override ParticleSimModule CreateSimModule() => new ColorOverLifetimeGradient();
+    internal override ParticleSimModule CreateSimModule() => new LifetimeColorGradient();
 
     internal override void PushParameters(ParticleSimModule module)
     {
         ParticleCurveHelper.RebuildGradient(Times, Colors, _gradient, ref _lastRevision);
-        ((ColorOverLifetimeGradient)module).Gradient = _gradient;
+        ((LifetimeColorGradient)module).Gradient = _gradient;
     }
 }

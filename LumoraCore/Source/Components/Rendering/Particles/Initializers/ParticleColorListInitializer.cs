@@ -8,7 +8,7 @@ using Lumora.Simulation.Particles.Modules;
 
 namespace Lumora.Core.Components;
 
-// Weights apply only when their count matches Colors.
+// Weights only count when there are exactly as many as Colors
 [ComponentCategory("Rendering/Particles")]
 public sealed class ParticleColorListInitializer : ParticleModuleBase
 {
@@ -20,7 +20,7 @@ public sealed class ParticleColorListInitializer : ParticleModuleBase
     private colorHDR[] _colors = global::System.Array.Empty<colorHDR>();
     private float[] _weights = global::System.Array.Empty<float>();
 
-    internal override ParticleSimModule CreateSimModule() => new ColorListInitializer();
+    internal override ParticleSimModule CreateSimModule() => new InitialColorList();
 
     internal override void PushParameters(ParticleSimModule module)
     {
@@ -34,7 +34,7 @@ public sealed class ParticleColorListInitializer : ParticleModuleBase
         for (int i = 0; i < Weights.Count; i++)
             _weights[i] = Weights[i];
 
-        var list = (ColorListInitializer)module;
+        var list = (InitialColorList)module;
         list.Colors = _colors;
         list.Weights = _weights.Length == _colors.Length && _weights.Length > 0 ? _weights : null;
     }

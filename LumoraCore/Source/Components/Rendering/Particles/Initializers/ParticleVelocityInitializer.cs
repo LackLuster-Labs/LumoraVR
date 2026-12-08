@@ -23,8 +23,8 @@ public sealed class ParticleVelocityInitializer : ParticleModuleBase
         Velocity.Value = float3.Up;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new VelocityConstantInitializer();
+    internal override ParticleSimModule CreateSimModule() => new InitialVelocity();
 
     internal override void PushParameters(ParticleSimModule module)
-        => ((VelocityConstantInitializer)module).Velocity = Velocity.Value;
+        => ((InitialVelocity)module).Velocity = Velocity.Value;
 }

@@ -19,8 +19,8 @@ public sealed class ParticleUniformSizeInitializer : ParticleModuleBase
         Size.Value = 1f;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new UniformSizeConstantInitializer();
+    internal override ParticleSimModule CreateSimModule() => new InitialUniformSize();
 
     internal override void PushParameters(ParticleSimModule module)
-        => ((UniformSizeConstantInitializer)module).Size = Size.Value;
+        => ((InitialUniformSize)module).Size = Size.Value;
 }

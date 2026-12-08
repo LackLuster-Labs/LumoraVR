@@ -16,10 +16,12 @@ public abstract class ParticleEmitterBase : Component
     public readonly Sync<float> Rate = new();
 
     // one-shot burst on start
-    public readonly Sync<int> BurstOnStart = new();
+    [OldName("BurstOnStart")]
+    public readonly Sync<int> StartBurst = new();
 
     // blend toward a random direction, 1 = fully random
-    public readonly Sync<float> RandomDirectionWeight = new();
+    [OldName("RandomDirectionWeight")]
+    public readonly Sync<float> DirectionRandomness = new();
 
     private ParticleSystem? _registered;
     private float _accumulator;
@@ -47,8 +49,8 @@ public abstract class ParticleEmitterBase : Component
     {
         base.OnStart();
         // System is our SyncRef and Math is Lumora.Core.Math, both shadowed here so no Clamp/Max, cheers
-        if (BurstOnStart.Value > 0 && _madeHere)
-            _accumulator += BurstOnStart.Value;
+        if (StartBurst.Value > 0 && _madeHere)
+            _accumulator += StartBurst.Value;
         Reregister();
     }
 

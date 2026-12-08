@@ -6,10 +6,10 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Core.Components.Meshes;
 
-public struct MeshUploadHint
+public struct MeshChanges
 {
     [Flags]
-    public enum Flag
+    public enum Part
     {
         Geometry = 1 << 0,
 
@@ -38,64 +38,64 @@ public struct MeshUploadHint
         Deforming = 1 << 16
     }
 
-    private Flag flags;
+    private Part parts;
 
-    public bool this[Flag flag]
+    public bool this[Part part]
     {
-        get => (flags & flag) != 0;
+        get => (parts & part) != 0;
         set
         {
             if (value)
-                flags |= flag;
+                parts |= part;
             else
-                flags &= ~flag;
+                parts &= ~part;
         }
     }
 
     public void SetAll()
     {
-        flags = (Flag)0xFFFF;
+        parts = (Part)0xFFFF;
     }
 
     public void Clear()
     {
-        flags = 0;
+        parts = 0;
     }
 
-    public void ResetUnusedChannels(PhosMesh mesh)
+    public void DropMissingChannels(PhosMesh mesh)
     {
         if (!mesh.HasNormals)
-            this[Flag.Normals] = false;
+            this[Part.Normals] = false;
 
         if (!mesh.HasTangents)
-            this[Flag.Tangents] = false;
+            this[Part.Tangents] = false;
 
         if (!mesh.HasColors)
-            this[Flag.Colors] = false;
+            this[Part.Colors] = false;
 
         if (!mesh.HasUV0s)
-            this[Flag.UV0] = false;
+            this[Part.UV0] = false;
 
         if (mesh.UVChannelCount < 2)
-            this[Flag.UV1] = false;
+            this[Part.UV1] = false;
 
         if (mesh.UVChannelCount < 3)
-            this[Flag.UV2] = false;
+            this[Part.UV2] = false;
 
         if (mesh.UVChannelCount < 4)
-            this[Flag.UV3] = false;
+            this[Part.UV3] = false;
 
         if (!mesh.HasBoneBindings)
-            this[Flag.BoneBindings] = false;
+            this[Part.BoneBindings] = false;
     }
 
-    public bool HasAnyFlag()
+    public bool Any()
     {
-        return flags != 0;
+        return parts != 0;
     }
 
-    public Flag GetFlags()
+    public Part Parts()
     {
-        return flags;
+        return parts;
     }
 }

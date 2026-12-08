@@ -8,7 +8,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class CurvedPlaneMesh : ProceduralMesh
 {
     [Quantity(typeof(DistanceKind))]
@@ -76,9 +76,9 @@ public class CurvedPlaneMesh : ProceduralMesh
         }
 
         BuildPlane(mesh, _submesh!);
-        uploadHint[MeshUploadHint.Flag.Geometry] = topologyChanged;
-        uploadHint[MeshUploadHint.Flag.Normals] = true;
-        uploadHint[MeshUploadHint.Flag.UV0] = true;
+        meshChanges[MeshChanges.Part.Geometry] = topologyChanged;
+        meshChanges[MeshChanges.Part.Normals] = true;
+        meshChanges[MeshChanges.Part.UV0] = true;
     }
 
     protected override void ClearMeshData()

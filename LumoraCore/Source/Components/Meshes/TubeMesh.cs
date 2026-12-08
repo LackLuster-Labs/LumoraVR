@@ -7,8 +7,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// Runs along local Y, centered at the origin. Length segments allow deformation along the tube.
-[ComponentCategory("Assets/Procedural Meshes")]
+// runs along local Y centred on the origin, the length segments are there so the tube can deform along its length
+[ComponentCategory("Assets/Meshes")]
 public class TubeMesh : ProceduralMesh
 {
     [Quantity(typeof(DistanceKind))]
@@ -71,7 +71,7 @@ public class TubeMesh : ProceduralMesh
     {
         bool rebuild = _tube != null
             && (_tube.Sides != _sides || _tube.Segments != _segments || _tube.Caps != _caps);
-        uploadHint[MeshUploadHint.Flag.Geometry] = _tube == null || rebuild;
+        meshChanges[MeshChanges.Part.Geometry] = _tube == null || rebuild;
 
         if (_tube == null || rebuild)
         {

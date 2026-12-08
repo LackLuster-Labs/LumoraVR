@@ -20,14 +20,14 @@ public sealed class PointEmitter : ParticleEmitterBase
         Color.Value = colorHDR.White;
     }
 
-    internal override ParticleSimEmitter CreateSimEmitter() => new SimParticles.PointEmitter();
+    internal override ParticleSimEmitter CreateSimEmitter() => new SimParticles.PointShape();
 
     internal override void PushParameters(ParticleSimEmitter emitter, in float4x4 toSystemSpace)
     {
-        var point = (SimParticles.PointEmitter)emitter;
+        var point = (SimParticles.PointShape)emitter;
         point.Position = toSystemSpace.MultiplyPoint(float3.Zero);
         point.Direction = toSystemSpace.MultiplyVector(float3.Up);
-        point.RandomDirectionWeight = RandomDirectionWeight.Value;
+        point.DirectionRandomness = DirectionRandomness.Value;
         point.Color = Color.Value;
     }
 }

@@ -28,6 +28,7 @@ public sealed class SkinnedPose
     private readonly float4x4[] _skin;
     private readonly float4x4[] _seen;
     private readonly bool[] _used;
+    private int _bindingVersion;
     private int[] _usedList = Array.Empty<int>();
     private float4x4 _rigidSeen;
     private float[] _weights = Array.Empty<float>();
@@ -42,6 +43,7 @@ public sealed class SkinnedPose
         _skin = new float4x4[bones.Length];
         _seen = new float4x4[bones.Length];
         _used = new bool[bones.Length];
+        _bindingVersion = renderer.BoneBindingVersion;
     }
 
     // null with a problem when the renderer can't be followed yet or at all
@@ -69,19 +71,16 @@ public sealed class SkinnedPose
                 problem = "Inspector.Mesh.WaitingSkeleton".AsLocale("waiting for the skinned mesh's skeleton").Resolve();
                 return null;
             }
-            var matcher = new BoneNameMatcher();
-            int count = System.Math.Min(skeleton.BoneNames.Count, skeleton.BoneSlots.Count);
-            for (int b = 0; b < count; b++)
-                matcher.Add(skeleton.BoneNames[b], b);
             for (int i = 0; i < boneCount; i++)
             {
-                if (!matcher.TryResolve(mesh.GetBoneName(i), out int index, out _))
+                var bone = renderer.ResolveBone(mesh, i);
+                if (bone == null)
                 {
                     unresolved++;
-                    index = 0;
+                    bone = skeleton.BoneSlots[0];
                 }
-                bones[i] = skeleton.BoneSlots[index];
-                bind[i] = mesh.GetBoneBindPose(i);
+                bones[i] = bone;
+                bind[i] = renderer.BoneBindPose(mesh, i);
             }
         }
 
@@ -126,6 +125,23 @@ public sealed class SkinnedPose
     public bool Refresh()
     {
         bool moved = false;
+        if (_bindingVersion != Renderer.BoneBindingVersion)
+        {
+            _bindingVersion = Renderer.BoneBindingVersion;
+            var skeleton = Renderer.Skeleton.Target;
+            var fallback = skeleton is { IsDestroyed: false } && skeleton.BoneSlots.Count > 0 ? skeleton.BoneSlots[0] : null;
+            UnresolvedBones = 0;
+            for (int i = 0; i < _bones.Length; i++)
+            {
+                var bone = Renderer.ResolveBone(Mesh, i);
+                if (bone == null)
+                    UnresolvedBones++;
+                _bones[i] = bone ?? fallback;
+                _bind[i] = Renderer.BoneBindPose(Mesh, i);
+                _seen[i] = float4x4.Zero;
+            }
+            moved = true;
+        }
         if (IsRigid)
         {
             var slot = Renderer.Slot;

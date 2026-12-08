@@ -21,11 +21,11 @@ public sealed class ParticleRibbonSequenceSplitter : ParticleModuleBase
         MaxCount.Value = 10;
     }
 
-    internal override ParticleSimModule CreateSimModule() => new SequenceRibbonSplitter();
+    internal override ParticleSimModule CreateSimModule() => new RibbonBreakBySequence();
 
     internal override void PushParameters(ParticleSimModule module)
     {
-        var splitter = (SequenceRibbonSplitter)module;
+        var splitter = (RibbonBreakBySequence)module;
         splitter.MinCount = MinCount.Value;
         splitter.MaxCount = MaxCount.Value;
     }

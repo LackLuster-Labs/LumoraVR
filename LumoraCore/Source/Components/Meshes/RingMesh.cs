@@ -7,8 +7,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// Square cross-section, local XZ plane, extrusion along Y.
-[ComponentCategory("Assets/Procedural Meshes")]
+// square cross section in the local XZ plane, extruded along Y
+[ComponentCategory("Assets/Meshes")]
 public class RingMesh : ProceduralMesh
 {
     [Quantity(typeof(DistanceKind))]
@@ -66,7 +66,7 @@ public class RingMesh : ProceduralMesh
     protected override void UpdateMeshData(PhosMesh mesh)
     {
         bool rebuild = _ring != null && _ring.Segments != _segments;
-        uploadHint[MeshUploadHint.Flag.Geometry] = _ring == null || rebuild;
+        meshChanges[MeshChanges.Part.Geometry] = _ring == null || rebuild;
 
         if (_ring == null || rebuild)
         {

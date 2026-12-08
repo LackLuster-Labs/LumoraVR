@@ -7,7 +7,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class CylinderMesh : ProceduralMesh
 {
 
@@ -67,7 +67,7 @@ public class CylinderMesh : ProceduralMesh
         // Segments and caps are baked into the geometry layout, changing either rebuilds
         bool rebuild = cylinder != null && (cylinder.Segments != _segments || cylinder.Caps != _caps);
 
-        uploadHint[MeshUploadHint.Flag.Geometry] = cylinder == null || rebuild;
+        meshChanges[MeshChanges.Part.Geometry] = cylinder == null || rebuild;
 
         if (cylinder == null || rebuild)
         {
