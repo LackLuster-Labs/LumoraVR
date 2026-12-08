@@ -11,7 +11,8 @@ using Lumora.Core.Social;
 
 namespace Lumora.Core.Components.Avatar;
 
-// Local per viewer. Uses panel ray tests because a head collider blocks other casts; an already-held press cannot activate it.
+// local per viewer, panel ray tests because the head collider eats every other cast, absolute pain, and a press
+// thats already held cant set it off - xlinka
 [ComponentCategory("Hidden")]
 public sealed class NameplatePress : Component, ILaserPointerTarget
 {
@@ -40,13 +41,13 @@ public sealed class NameplatePress : Component, ILaserPointerTarget
 
     public bool IsHovered => _down.Count > 0;
 
-    public InteractionDescription GetInteractionDescription(InteractionLaser laser) => new()
+    public InteractionDescription GetInteractionDescription(InteractionBeam laser) => new()
     {
-        Name = ProfileLink.ViewProfile.Resolve(),
+        Name = PeopleOpenOn.Tip(Account),
         Cursor = LaserCursor.Default,
     };
 
-    public bool TryGetLaserPointerHit(InteractionLaser laser, in float3 rayOrigin, in float3 rayDirection, float maxDistance,
+    public bool TryGetLaserPointerHit(InteractionBeam laser, in float3 rayOrigin, in float3 rayDirection, float maxDistance,
         out LaserPointerHit hit)
     {
         hit = default;
@@ -78,7 +79,7 @@ public sealed class NameplatePress : Component, ILaserPointerTarget
         return true;
     }
 
-    public void UpdateLaserPointer(InteractionLaser laser, int pointerId, in float3 rayOrigin, in float3 rayDirection, bool isPressed)
+    public void UpdateLaserPointer(InteractionBeam laser, int pointerId, in float3 rayOrigin, in float3 rayDirection, bool isPressed)
     {
         bool wasDown = _down.TryGetValue(pointerId, out bool down) && down;
         bool first = !_down.ContainsKey(pointerId);
@@ -89,10 +90,10 @@ public sealed class NameplatePress : Component, ILaserPointerTarget
             return;
         string account = Account;
         if (account.Length > 0)
-            Profiles.Open(account);
+            Profiles.Open(account, PersonView.Last);
     }
 
-    public void ClearLaserPointer(InteractionLaser laser, int pointerId)
+    public void ClearLaserPointer(InteractionBeam laser, int pointerId)
     {
         if (_down.Remove(pointerId) && _down.Count == 0)
             Manager?.SetPressHovered(false);
@@ -105,7 +106,7 @@ public sealed class NameplatePress : Component, ILaserPointerTarget
     }
 
     // local beam only, from an empty hand
-    private bool Answers(InteractionLaser laser)
+    private bool Answers(InteractionBeam laser)
     {
         if (laser == null || laser.IsDestroyed)
             return false;
@@ -116,7 +117,7 @@ public sealed class NameplatePress : Component, ILaserPointerTarget
     }
 
     // press went down this frame, not already held as the beam swept onto the plate
-    private static bool PressBeganNow(InteractionLaser laser)
+    private static bool PressBeganNow(InteractionBeam laser)
     {
         var actions = Engine.Current?.InputInterface?.Actions;
         if (actions == null || !actions.HasEvaluated)

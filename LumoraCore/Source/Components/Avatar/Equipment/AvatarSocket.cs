@@ -11,7 +11,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 namespace Lumora.Core.Components.Avatar;
 
 [ComponentCategory("Users/Avatar")]
-public class AvatarSocket : UserRootComponent
+public class AvatarSocket : UserRootPart
 {
     public readonly SyncRef<IAvatarEquippable> Equipped = null!;
 
@@ -141,7 +141,7 @@ public class AvatarSocket : UserRootComponent
             _lateFillQueued = false;
             if (IsDestroyed || HasEquipped || Node.Value == BodyNode.NONE)
                 return;
-            if (Slot?.Parent?.GetComponent<TrackedDevicePositioner>()?.ObjectSlot.Target != this)
+            if (Slot?.Parent?.GetComponent<TrackedDeviceDriver>()?.Socket.Target != this)
                 return;
             if (_userRoot == null)
                 FindUserRoot();
@@ -258,11 +258,11 @@ public class AvatarSocket : UserRootComponent
         }
     }
 
-    public bool PreEquip(IAvatarEquippable avatarObject, HashSet<IAvatarEquippable> dequippedObjects)
+    public bool PreEquip(IAvatarEquippable avatarObject, HashSet<IAvatarEquippable> unequippedObjects)
     {
         if (avatarObject.Node == Node.Value)
         {
-            Dequip(dequippedObjects);
+            Unequip(unequippedObjects);
 
             ForeachObjectComponent((avatarObject as Component)!, (c) =>
             {
@@ -301,28 +301,28 @@ public class AvatarSocket : UserRootComponent
         LumoraLogger.Debug($"AvatarSocket: Equipped {avatarObject.Node} to slot on '{Slot.SlotName.Value}'");
     }
 
-    public void Dequip(HashSet<IAvatarEquippable> dequippedObjects)
+    public void Unequip(HashSet<IAvatarEquippable> unequippedObjects)
     {
         var equipped = Equipped?.Target;
         if (equipped == null)
             return;
 
-        dequippedObjects?.Add(equipped);
+        unequippedObjects?.Add(equipped);
 
         ForeachObjectComponent((equipped as Component)!, (c) =>
         {
             try
             {
-                c.OnDequip(this);
+                c.OnUnequip(this);
             }
             catch (Exception ex)
             {
-                LumoraLogger.Error($"Exception in OnDequip: {ex.Message}");
+                LumoraLogger.Error($"Exception in OnUnequip: {ex.Message}");
             }
         });
 
         if (equipped is not Component component || !component.IsDestroyed)
-            equipped.Dequip();
+            equipped.Unequip();
         Equipped!.Target = null!;
     }
 

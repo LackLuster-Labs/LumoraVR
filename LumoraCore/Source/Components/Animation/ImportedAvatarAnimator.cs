@@ -52,6 +52,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
 
     private UnityAnimatorProgram? _importProgram, _program;
     private UnityAnimatorRuntime? _runtime;
+    private bool _running;
     private readonly AvatarFaceWearer _wearer = new();
     private Output[] _outputs = Array.Empty<Output>();
     private int[][] _byProperty = Array.Empty<int[]>();
@@ -74,6 +75,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
     private floatQ _lastFacing = floatQ.Identity;
     private bool _hadMotion;
     private double _lastMotionSend;
+    private float _modeFed = float.NaN;
     private Slot? _view;
     private readonly Dictionary<int, (int Last, int Next)> _audioPicks = new();
     private readonly Random _random = new();
@@ -99,7 +101,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
 
     private readonly record struct PoseSpaceWait(UnityAnimatorController.PoseSpace Space, int Layer, int State, double Since);
 
-    // A material color or vector uses four outputs; other properties use one.
+    // a material colour or vector takes four outputs, anything else one
     private sealed class Output
     {
         public ImportedAnimatorBinding Binding = null!;
@@ -127,7 +129,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
     {
         public int IsLocal, Voice, Viseme, GestureLeft, GestureRight, GestureLeftWeight, GestureRightWeight, Afk, MuteSelf,
             IsAnimatorEnabled, ScaleFactor, ScaleFactorInverse, ScaleModified, EyeHeightMeters, EyeHeightPercent,
-            VelocityMagnitude, AvatarVersion;
+            VelocityMagnitude, AvatarVersion, Friend;
         public int[] Motion;
     }
 
@@ -188,18 +190,33 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
     private void Step(float delta)
     {
         if (!Enabled.Value || !Slot.IsActive) { Stop(); return; }
+        bool playedImport = _running && _importProgram != null && ReferenceEquals(_program, _importProgram);
         if (Controller.Asset?.Program != null) _importProgram = null;
         var program = Controller.Asset?.Program ?? _importProgram;
         if (program == null) { Stop(); return; }
         long setup = !ReferenceEquals(program, _program) || _inputCount != Parameters.Count || _boundCount != Bindings.Count
             ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-        if (!ReferenceEquals(program, _program))
+        var carried = !ReferenceEquals(program, _program) && playedImport && _runtime != null
+            ? new UnityAnimatorRuntime(program.Graph) : null;
+        if (carried != null && carried.TakeOver(_runtime!))
+        {
+            // the stored copy of the controller the import was playing goes on where that one is, the poses, holds
+            // and tracking it set stay -xlinka
+            _program = program;
+            _runtime = carried;
+            _flightRead = false;
+            _builtins = Find(carried);
+            _boundCount = _inputCount = -1;
+            _audioPicks.Clear();
+        }
+        else if (!ReferenceEquals(program, _program))
         {
             Stop();
             _program = program;
             _runtime = new UnityAnimatorRuntime(program.Graph);
             _flightRead = false;
             _builtins = Find(_runtime);
+            _modeFed = float.NaN;
             _boundCount = _inputCount = -1;
             Array.Clear(_tracking);
             _audioPicks.Clear();
@@ -238,7 +255,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
                 Handle(runtime, e);
             runtime.Evaluate();
         }
-        RunPoseSpaces(runtime, owner);
+        RunPoseSpaces(runtime, owner, delta);
         HoldWalk(owner);
         HoldFlight(runtime, owner);
         if (_restsMoved)
@@ -250,6 +267,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         }
         Apply(runtime);
         Hold();
+        _running = true;
         if (setup != 0)
             NoteSlowSetup(runtime, setup, mapped);
     }
@@ -285,7 +303,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
             ScaleFactor = runtime.Parameter("ScaleFactor"), ScaleFactorInverse = runtime.Parameter("ScaleFactorInverse"),
             ScaleModified = runtime.Parameter("ScaleModified"), EyeHeightMeters = runtime.Parameter("EyeHeightAsMeters"),
             EyeHeightPercent = runtime.Parameter("EyeHeightAsPercent"), VelocityMagnitude = runtime.Parameter("VelocityMagnitude"),
-            AvatarVersion = runtime.Parameter("AvatarVersion"),
+            AvatarVersion = runtime.Parameter("AvatarVersion"), Friend = runtime.Parameter("IsOnFriendsList"),
             Motion = new int[MotionNames.Length],
         };
         for (int i = 0; i < MotionNames.Length; i++)
@@ -511,6 +529,8 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         var user = root?.ActiveUser;
         Set(b.Afk, user != null && !user.IsDestroyed && !user.IsPresent.Value ? 1f : 0f);
         Set(b.MuteSelf, user != null && !user.IsDestroyed && user.IsMuted.Value ? 1f : 0f);
+        // the wearer is on this machine's friends list, never for your own avatar
+        Set(b.Friend, user != null && !user.IsDestroyed && user.IsFriendOfMine ? 1f : 0f);
         if (root != null && !root.IsDestroyed)
         {
             float scale = root.GlobalScale;
@@ -541,16 +561,52 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
             SendMotion(root);
         else if (owner)
             _hadMotion = false;
-        if (root == null)
+        // unworn, or worn before the wearer's own values came in, it stands still the way this machine would wear it.
+        // the plan's defaults said headset, a desktop wearer then sat in the headset idle until they walked -xlinka
+        if (root == null || MotionInputs.Count < MotionNames.Length)
         {
+            for (int i = 0; i < MotionNames.Length; i++)
+                Set(b.Motion[i], i switch
+                {
+                    4 or UprightIndex => 1f,
+                    6 => Engine.Current?.InputInterface?.IsVRActive == true ? 1f : 0f,
+                    7 => 3f,
+                    _ => 0f,
+                });
+            Set(b.VelocityMagnitude, 0f);
             runtime.Sit(false);
-            return;
         }
-        for (int i = 0; i < MotionNames.Length && i < MotionInputs.Count; i++)
-            Set(b.Motion[i], MotionInputs[i]);
-        if (MotionInputs.Count >= 3)
+        else
+        {
+            for (int i = 0; i < MotionNames.Length; i++)
+                Set(b.Motion[i], MotionInputs[i]);
             Set(b.VelocityMagnitude, new float3(MotionInputs[0], MotionInputs[1], MotionInputs[2]).Length);
-        runtime.Sit(MotionInputs.Count > SeatedIndex && MotionInputs[SeatedIndex] > 0.5f);
+            runtime.Sit(MotionInputs[SeatedIndex] > 0.5f);
+        }
+        FollowMode(runtime);
+    }
+
+    // a switch between headset and screen starts the controller over, every layer again from its entry, so a state
+    // picked under the other mode lets go. the controllers expect a fresh start on such a switch -xlinka
+    private void FollowMode(UnityAnimatorRuntime runtime)
+    {
+        int index = _builtins.Motion[6];
+        if (index < 0)
+            return;
+        float mode = runtime.Values[index];
+        if (!float.IsNaN(_modeFed) && mode != _modeFed)
+            Restart(runtime);
+        _modeFed = mode;
+    }
+
+    private void Restart(UnityAnimatorRuntime runtime)
+    {
+        runtime.Restart();
+        _walkHeld = false;
+        _poseSpaceWaits.Clear();
+        _poseHeld = false;
+        LeavePoseSpace();
+        Array.Clear(_tracking);
     }
 
     // viewpoint height above the avatar's feet, world metres
@@ -638,10 +694,11 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
     }
 
     // a pose space goes in once its delay has run, as long as its state still plays -xlinka
-    private void RunPoseSpaces(UnityAnimatorRuntime runtime, bool owner)
+    private void RunPoseSpaces(UnityAnimatorRuntime runtime, bool owner, float delta)
     {
         if (_inPoseSpace && (!owner || !ReferenceEquals(_wearer.Current, _poseSpaceRoot)))
             LeavePoseSpace();
+        FollowPose(owner, delta);
         if (_poseSpaceWaits.Count == 0)
             return;
         double now = World.Time.TotalTime;
@@ -671,6 +728,12 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
             LeavePoseSpace();
             return;
         }
+        ShiftPoseSpace(1f);
+    }
+
+    // share of the way from the head target to the head as the animation holds it, last solve
+    private void ShiftPoseSpace(float share)
+    {
         var root = _wearer.Current;
         var ik = (Root.Target ?? Slot).GetComponent<AvatarIK>();
         if (root == null || root.IsDestroyed || ik?.AnimatedHeadOffset is not { } offset)
@@ -686,9 +749,28 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
             _poseSpaceShift = float3.Zero;
             _inPoseSpace = true;
         }
-        _poseSpaceShift += space.Parent.GlobalVectorToLocal(offset);
+        _poseSpaceShift += space.Parent.GlobalVectorToLocal(offset) * share;
         root.SetAvatarTrackingOffset(_poseSpaceBase + _poseSpaceShift);
     }
+
+    // on a screen there is no real head to keep. from the moment a pose that moves the view starts playing, the view
+    // eases onto the head as the animation holds it and the body rests where the clip puts it. one measure after the
+    // delay caught the pose still settling and pinned the body there, prone sank under the floor and the legs swung up
+    // before it. a headset keeps its one measure, the real head moves the pose from there -xlinka
+    private void FollowPose(bool owner, float delta)
+    {
+        if (!owner || delta <= 0f || Engine.Current?.InputInterface?.IsVRActive == true)
+            return;
+        if (!HoldsPose)
+        {
+            LeavePoseSpace();
+            return;
+        }
+        // eased, so a solve that lands a frame late cannot swing it
+        ShiftPoseSpace(1f - MathF.Exp(-delta / PoseFollowTime));
+    }
+
+    private const float PoseFollowTime = 0.08f;
 
     private void LeavePoseSpace()
     {
@@ -1145,6 +1227,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
 
     private void Stop()
     {
+        _running = false;
         _walkHeld = false;
         HoldWalk(false);
         _flight.LetGo();

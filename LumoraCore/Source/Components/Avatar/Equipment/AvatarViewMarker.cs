@@ -110,12 +110,12 @@ public sealed class AvatarViewMarker : FreeTranslateHandle
 
     private void Build()
     {
-        var material = Slot.AttachComponent<OverlayFresnelMaterial>();
-        material.Exponent.Value = 1f;
-        material.FrontNearColor.Value = new colorHDR(0.1f, 0.2f, 0.3f, 0.25f);
-        material.FrontFarColor.Value = new colorHDR(0.45f, 0.75f, 1f, 0.9f);
-        material.BehindNearColor.Value = new colorHDR(0.1f, 0.2f, 0.3f, 0.1f);
-        material.BehindFarColor.Value = new colorHDR(0.45f, 0.75f, 1f, 0.35f);
+        var material = Slot.AttachComponent<UnlitFresnelOverlayMaterial>();
+        material.FresnelExponent.Value = 1f;
+        material.FacingColor.Value = new colorHDR(0.1f, 0.2f, 0.3f, 0.25f);
+        material.EdgeColor.Value = new colorHDR(0.45f, 0.75f, 1f, 0.9f);
+        material.HiddenFacingColor.Value = new colorHDR(0.1f, 0.2f, 0.3f, 0.1f);
+        material.HiddenEdgeColor.Value = new colorHDR(0.45f, 0.75f, 1f, 0.35f);
 
         foreach (float side in new[] { -1f, 1f })
         {
@@ -138,14 +138,14 @@ public sealed class AvatarViewMarker : FreeTranslateHandle
         aim.LocalPosition.Value = float3.Backward * 0.04f;
         aim.LocalRotation.Value = floatQ.AxisAngle(float3.Right, -MathF.PI * 0.5f);
         var cone = aim.AttachComponent<ConeMesh>();
-        cone.RadiusBase.Value = 0.008f;
-        cone.RadiusTop.Value = 0.0015f;
+        cone.BottomRadius.Value = 0.008f;
+        cone.TopRadius.Value = 0.0015f;
         cone.Height.Value = 0.03f;
         cone.Segments.Value = 12;
         Draw(aim, cone, material);
     }
 
-    private static void Draw(Slot part, ProceduralMesh mesh, OverlayFresnelMaterial material)
+    private static void Draw(Slot part, ProceduralMesh mesh, UnlitFresnelOverlayMaterial material)
     {
         var renderer = part.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;

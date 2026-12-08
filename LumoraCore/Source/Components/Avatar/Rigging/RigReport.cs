@@ -93,7 +93,7 @@ public static class RigReport
             {
                 if (world.IsDestroyed)
                     return;
-                Import.UniversalImporter.SpawnTextSheet(world, new Uri(uri), name, bytes.Length, 0, at, Facing(world, at));
+                Import.ImportDispatcher.SpawnTextSheet(world, new Uri(uri), name, bytes.Length, 0, at, Facing(world, at));
             });
         }
         catch (Exception ex)

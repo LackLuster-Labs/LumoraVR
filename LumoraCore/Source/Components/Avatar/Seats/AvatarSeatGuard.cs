@@ -6,9 +6,10 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Avatar;
 
-// Only usable while worn and shown by animation; entering from another seat also requires FromSeat. Hiding or removing an occupied seat releases its user locally at the exit.
+// only usable while worn and shown by animation, coming from another seat also needs FromSeat
+// hiding or removing an occupied seat releases its user locally at the exit
 [ComponentCategory("Users/Avatar")]
-public sealed class AvatarSeatGuard : Component, IAvatarAnchorUserFilter
+public sealed class AvatarSeatGuard : Component, ISeatUserFilter
 {
     // may be taken straight from another seat
     public readonly Sync<bool> FromSeat = new();

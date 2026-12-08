@@ -7,8 +7,8 @@ namespace Lumora.Core.Components.Avatar;
 
 public static class AvatarLocale
 {
-    public static readonly LocaleText Equip = "Avatar.Equip".AsLocale("Equip Avatar");
-    public static readonly LocaleText EquipQuestion = "Avatar.EquipQuestion".AsLocale("Equip Avatar?");
+    public static readonly LocaleText Equip = "Avatar.Equip".AsLocale("Wear Avatar");
+    public static readonly LocaleText EquipQuestion = "Avatar.EquipQuestion".AsLocale("Wear this avatar?");
     public static readonly LocaleText Sit = "Avatar.Seat.Sit".AsLocale("Sit");
 
     public static readonly LocaleText Occupant = "Inspector.Seat.Occupant".AsLocale("Occupant");
@@ -30,7 +30,10 @@ public static class AvatarLocale
     public static readonly LocaleText NeedsHeadset = "Calibration.Trackers.NeedsHeadset".AsLocale("Needs a headset");
     public static readonly LocaleText NeedsTracker = "Calibration.Trackers.NeedsTracker".AsLocale("Connect a tracker first");
     public static readonly LocaleText NeedsHumanoid = "Calibration.Trackers.NeedsHumanoid".AsLocale("Needs a humanoid avatar");
-    public static readonly LocaleText Instructions = "Calibration.Trackers.Instructions".AsLocale("Match the pose, feet side by side. Line up the balls. Pull both triggers.\nMenu: Cancel Calibration");
+    public static readonly LocaleText Instructions = "Calibration.Trackers.Instructions".AsLocale("Stand in a T-pose, feet under your hips.\nBlue: left. Red: right. Line up the hand balls.\nRelease, then pull both triggers. Menu: Cancel Calibration");
+    public static readonly LocaleText HoldStill = "Calibration.Trackers.HoldStill".AsLocale("Hold the T-pose steady, then release and pull both triggers again.");
+    public static readonly LocaleText TrackingLost = "Calibration.Trackers.TrackingLost".AsLocale("Headset tracking lost. Wait for tracking, then try again.");
+    public static readonly LocaleText StandUp = "Calibration.Trackers.StandUp".AsLocale("Leave your seat before calibrating.");
     public static readonly LocaleText NothingLinedUp = "Calibration.Trackers.NothingLinedUp".AsLocale("Nothing lined up, try again");
     public static readonly LocaleText AlreadyCalibrating = "Calibration.Trackers.Already".AsLocale("Already calibrating");
     public static LocaleText JointsSet(string joints) => "Calibration.Trackers.JointsSet".AsLocale("{0} set", joints);

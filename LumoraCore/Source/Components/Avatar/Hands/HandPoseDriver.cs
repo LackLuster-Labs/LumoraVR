@@ -10,7 +10,7 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Components.Avatar;
 
 [ComponentCategory("Users/Avatar/Hands")]
-public class HandPoseDriver : UserRootComponent
+public class HandPoseDriver : UserRootPart
 {
     public readonly Sync<Chirality> Side = new();
 

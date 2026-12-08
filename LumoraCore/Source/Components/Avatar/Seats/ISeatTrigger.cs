@@ -5,14 +5,14 @@ using Lumora.Core;
 
 namespace Lumora.Core.Components.Avatar;
 
-// Triggers delegate all seating state to Anchor/Release.
+// triggers leave all seating state to Anchor and Release
 public interface ISeatTrigger
 {
     Seat? Seat { get; }
 
     // the anchor this trigger drives, only seats so far. write triggers against this not Seat so other anchors
     // just work -xlinka
-    IAvatarAnchor? Anchor => Seat;
+    ISeatAnchor? Anchor => Seat;
 
     // false when the seat refused (occupied, filtered, not local)
     bool TrySit(User user);

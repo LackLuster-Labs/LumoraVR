@@ -25,7 +25,7 @@ public class HandPoseBinder : Component, IAvatarEquipReceiver
         Bind(info?.HandPoseSource.Target);
     }
 
-    public void OnDequip(AvatarSocket slot)
+    public void OnUnequip(AvatarSocket slot)
     {
         if (!MayWriteHere())
             return;

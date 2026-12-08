@@ -15,7 +15,7 @@ using Lumora.Core.Security;
 namespace Lumora.Core.Components.Avatar;
 
 [ComponentCategory("Users/Avatar")]
-public class AvatarEquipManager : UserRootComponent
+public class AvatarEquipManager : UserRootPart
 {
     public readonly SyncRef<Slot> CurrentAvatar = new();
     public readonly SyncRef<UserRoot> UserRoot = new();
@@ -317,7 +317,7 @@ public class AvatarEquipManager : UserRootComponent
         ResolveUserRoot();
         EnsureRootObjectSlot();
 
-        // no-op if the handler isnt attached yet, SimpleUserSpawn sets it after attach, EquipDefaultAvatar can
+        // no-op if the handler isnt attached yet, UserSpawnPoint sets it after attach, EquipDefaultAvatar can
         // re-trigger -xlinka
         FillEmptySockets();
         EnsureNameplate();
@@ -375,14 +375,14 @@ public class AvatarEquipManager : UserRootComponent
         }
 
         var pairs = new List<(AvatarSocket objSlot, IAvatarEquippable obj)>();
-        var dequipped = new HashSet<IAvatarEquippable>();
+        var unequipped = new HashSet<IAvatarEquippable>();
 
         foreach (var obj in equipObjects)
         {
             for (int i = 0; i < objectSlots.Count; i++)
             {
                 var objSlot = objectSlots[i];
-                if (!objSlot.PreEquip(obj, dequipped)) continue;
+                if (!objSlot.PreEquip(obj, unequipped)) continue;
                 pairs.Add((objSlot, obj));
                 objectSlots.RemoveAt(i);
                 break;
@@ -395,7 +395,7 @@ public class AvatarEquipManager : UserRootComponent
             return false;
         }
 
-        // a full-hand piece dequips the controller slot and the like so dequip every exclusive node the incoming
+        // a full-hand piece unequips the controller slot and the like so unequip every exclusive node the incoming
         // objects declare
         var exclusiveNodes = new HashSet<BodyNode>();
         foreach (var (_, obj) in pairs)
@@ -415,11 +415,11 @@ public class AvatarEquipManager : UserRootComponent
             for (int i = objectSlots.Count - 1; i >= 0; i--)
             {
                 if (objectSlots[i].Node.Value == node)
-                    objectSlots[i].Dequip(dequipped);
+                    objectSlots[i].Unequip(unequipped);
             }
         }
 
-        foreach (var dq in dequipped)
+        foreach (var dq in unequipped)
         {
             if (dq is not Component dqc || dqc.Slot == null || dqc.Slot.IsDestroyed)
                 continue;
@@ -456,7 +456,7 @@ public class AvatarEquipManager : UserRootComponent
             objSlot.Equip(obj);
         }
 
-        // reparent under the manager so a dequipped tree doesn't leak into the world. AvatarForm.Equip reparents
+        // reparent under the manager so an unequipped tree doesn't leak into the world. AvatarForm.Equip reparents
         // itself, this is for non-root targets
         if (target != Slot && !target.IsDescendantOf(Slot))
         {
@@ -594,7 +594,7 @@ public class AvatarEquipManager : UserRootComponent
             socket.Equip(part);
     }
 
-    internal static bool IsDefaultPiece(Component part) => part.Slot?.GetComponent<DiscardOnDequip>() != null;
+    internal static bool IsDefaultPiece(Component part) => part.Slot?.GetComponent<DiscardOnUnequip>() != null;
 
     // in no socket, or its socket now holds something else
     private static bool Unplaced(IAvatarEquippable part)
@@ -662,7 +662,7 @@ public class AvatarEquipManager : UserRootComponent
         }
     }
 
-    public void DequipCurrentAvatar()
+    public void UnequipCurrentAvatar()
     {
         _fillCts?.Cancel();
         var avatarSlot = EquippedAvatar ?? CurrentAvatar.Target;
@@ -673,20 +673,20 @@ public class AvatarEquipManager : UserRootComponent
             return;
         }
 
-        Logger.Debug($"AvatarEquipManager: Dequipping '{avatarSlot.SlotName.Value}'");
+        Logger.Debug($"AvatarEquipManager: Unequipping '{avatarSlot.SlotName.Value}'");
 
-        // dequip every socket whose equipped object is under this tree so OnDequip fires and pose-node drives release
+        // unequip every socket whose equipped object is under this tree so OnUnequip fires and pose-node drives release
         // on all peers
         var userRoot = UserRoot.Target ?? Slot?.ActiveUserRoot;
         if (userRoot != null)
         {
-            var dequipped = new HashSet<IAvatarEquippable>();
+            var unequipped = new HashSet<IAvatarEquippable>();
             foreach (var objSlot in userRoot.GetRegisteredComponents<AvatarSocket>())
             {
                 if (objSlot.Equipped?.Target is Component equipped && equipped.Slot != null &&
                     (equipped.Slot == avatarSlot || equipped.Slot.IsDescendantOf(avatarSlot)))
                 {
-                    objSlot.Dequip(dequipped);
+                    objSlot.Unequip(unequipped);
                 }
             }
         }
@@ -737,7 +737,7 @@ public class AvatarEquipManager : UserRootComponent
     {
         Logger.Debug("AvatarEquipManager: Equipping default avatar via SocketFiller");
 
-        DequipCurrentAvatar();
+        UnequipCurrentAvatar();
         ResolveUserRoot();
         FillEmptySockets();
         IsUsingDefaultAvatar.Value = true;
@@ -1038,7 +1038,7 @@ public class AvatarEquipManager : UserRootComponent
         var spanRig = OwnParts.Component<QuadrupedRig>(avatarSlot);
         spanRig?.LogGirdleSpan("before-Equip");
         var replaced = replaceCurrent ? EquippedAvatar ?? CurrentAvatar.Target : null;
-        DequipCurrentAvatar();
+        UnequipCurrentAvatar();
         bool equipped = Equip(avatarSlot, isManualEquip: true);
         // only after the new one is on so a failed equip leaves the old one standing
         // an in-place worn avatar this user cant delete, another users, stays where unequipped -xlinka
@@ -1068,7 +1068,8 @@ public class AvatarEquipManager : UserRootComponent
         avatar.GlobalRotation = (CharacterMotion.Swing(standing.Normalized, float3.Up, rotation * float3.Backward) * rotation).Normalized;
     }
 
-    // Measure in +Y upright, temporarily rotating avatars aligned with turned wearer gravity; Dispose restores their previous frame.
+    // measured in +Y upright, an avatar lined up with the wearers turned gravity gets rotated upright for it and
+    // Dispose puts its frame back
     private readonly struct UprightCarry : IDisposable
     {
         private readonly Slot? _slot;
@@ -1137,7 +1138,7 @@ public class AvatarEquipManager : UserRootComponent
         CapsuleCollider? capsule = null;
         foreach (var candidate in userRoot.Slot.GetComponents<CapsuleCollider>())
         {
-            if (candidate.Type.Value == Lumora.Core.Physics.ColliderType.CharacterController)
+            if (candidate.Type.Value == Lumora.Core.Physics.ColliderType.CharacterOnly)
             {
                 capsule = candidate;
                 break;
@@ -1319,10 +1320,10 @@ public class AvatarEquipManager : UserRootComponent
     {
         if (avatarSlot == null || avatarSlot.IsDestroyed) return;
 
-        var dequipped = new HashSet<IAvatarEquippable>();
+        var unequipped = new HashSet<IAvatarEquippable>();
         foreach (var poseNode in OwnParts.Components<AvatarPoseDriver>(avatarSlot))
         {
-            poseNode.CurrentSocket?.Dequip(dequipped);
+            poseNode.CurrentSocket?.Unequip(unequipped);
         }
     }
 }

@@ -52,7 +52,8 @@ internal sealed class ProceduralGrounding
         {
             // replicated roots and previews may have no local collision surface
             _stationaryTime = MathF.Abs(verticalSpeed) < 0.1f * scale ? _stationaryTime + dt : 0f;
-            if (MathF.Abs(verticalSpeed) >= 0.1f * scale)
+            // a weightless body floating still (a swimmer) is not standing on anything - xlinka
+            if (controller is { Weightless: true } || MathF.Abs(verticalSpeed) >= 0.1f * scale)
                 Grounded = false;
             else if (_stationaryTime >= 0.08f)
                 Grounded = true;

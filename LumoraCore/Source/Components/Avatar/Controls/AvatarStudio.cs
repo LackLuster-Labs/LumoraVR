@@ -419,7 +419,7 @@ public sealed class AvatarStudio : Component
 
         // grab core, small solid ball that is the grab handle. NO collider, the laser grabs by its fixed hover radius
         // at the slot centre and a bigger collider blocks the ray first so the marker becomes ungrabbable, see
-        // InteractionLaser hover/block
+        // InteractionBeam hover/block
         var core = slot.AttachComponent<LumoraMeshes.SphereMesh>();
         core.Radius.Value = CoreRadius;
         core.Segments.Value = 16;
@@ -497,8 +497,8 @@ public sealed class AvatarStudio : Component
         model.LocalPosition.Value = float3.Backward * 0.05f;
         model.LocalRotation.Value = FabrikSolver.FromToRotation(float3.Up, float3.Backward);
         var cone = model.AttachComponent<LumoraMeshes.ConeMesh>();
-        cone.RadiusBase.Value = 0.015f;
-        cone.RadiusTop.Value = 0.0025f;
+        cone.BottomRadius.Value = 0.015f;
+        cone.TopRadius.Value = 0.0025f;
         cone.Height.Value = 0.05f;
         Draw(model, cone);
     }
@@ -543,8 +543,8 @@ public sealed class AvatarStudio : Component
         head.LocalRotation.Value = FabrikSolver.FromToRotation(float3.Up, dir);
         head.LocalPosition.Value = dir * (shaftLen + headLen * 0.5f);
         var cone = head.AttachComponent<LumoraMeshes.ConeMesh>();
-        cone.RadiusBase.Value = r * 2.8f;
-        cone.RadiusTop.Value = 0f;
+        cone.BottomRadius.Value = r * 2.8f;
+        cone.TopRadius.Value = 0f;
         cone.Height.Value = headLen;
         var hr = head.AttachComponent<MeshRenderer>();
         hr.Mesh.Target = cone;
@@ -816,8 +816,8 @@ public sealed class AvatarStudio : Component
             .RoundedSprite(theme.RoundedSprite);
 
         var layout = b.VerticalLayout(6f, DashTheme.Gap);
-        layout.ForceExpandWidth.Value = true;
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = false;
         layout.PaddingLeft.Value = 14f;
         layout.PaddingRight.Value = 14f;
         layout.PaddingTop.Value = 14f;
@@ -938,37 +938,37 @@ public sealed class AvatarStudio : Component
     private static List<RectTransform> SplitRow(UIBuilder b, int columns, float[]? widths = null)
     {
         b.Empty("Row");
-        b.Nest();
+        b.Descend();
         var weights = new float[columns * 2 - 1];
         for (int i = 0; i < weights.Length; i++)
             weights[i] = (i % 2 == 0) ? (widths != null ? widths[i / 2] : 1f) : 0.06f;
-        var splits = b.SplitHorizontally(weights);
+        var splits = b.SplitIntoColumns(weights);
         var cells = new List<RectTransform>(columns);
         for (int i = 0; i < splits.Count; i += 2)
             cells.Add(splits[i]);
-        b.NestOut();
+        b.Ascend();
         return cells;
     }
 
     private Button CellButton(UIBuilder b, RectTransform cell, in LocaleText label, Action<Button, UIInteractionContext>? pressed, in color fill)
     {
-        b.NestInto(cell);
+        b.DescendInto(cell);
         var button = b.Button(in label, pressed, fill);
         FillToParent(button.Slot);
-        b.NestOut();
+        b.Ascend();
         return button;
     }
 
     private static Text CellText(UIBuilder b, RectTransform cell, in LocaleText content, float size, in color tint,
         TextHorizontalAlignment alignment)
     {
-        b.NestInto(cell);
+        b.DescendInto(cell);
         var text = b.Text(in content, size, tint);
         text.WordWrap.Value = false;
         text.HorizontalAlignment.Value = alignment;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         FillToParent(text.Slot);
-        b.NestOut();
+        b.Ascend();
         return text;
     }
 
@@ -982,15 +982,15 @@ public sealed class AvatarStudio : Component
         // Button derives its disabled colour as a flat grey thats LIGHTER than the button on this panel so disabled
         // controls turn into white fucking slabs
         // recolour it and dim the label with it -xlinka
-        foreach (var driver in button.ColorDrivers)
+        foreach (var driver in button.StateTints)
             driver.DisabledColor.Value = DashTheme.Field;
 
         var label = button.Slot?.FindChild("Text", recursive: true)?.GetComponent<Text>();
         if (label != null && !label.IsDestroyed)
         {
-            var textDriver = button.AddColorDriver(label.Color, label.Color.Value, InteractionColorMode.Direct);
-            textDriver.HighlightColor.Value = label.Color.Value;
-            textDriver.PressedColor.Value = label.Color.Value;
+            var textDriver = button.AddStateTint(label.Color, label.Color.Value, TintBlend.Replace);
+            textDriver.HoverColor.Value = label.Color.Value;
+            textDriver.PushedColor.Value = label.Color.Value;
             textDriver.DisabledColor.Value = DashTheme.TextMuted;
         }
     }
@@ -1557,9 +1557,9 @@ public sealed class AvatarStudio : Component
         var fill = on ? DashTheme.Accent : DashTheme.Surface;
         var image = pill.Slot?.GetComponent<Image>();
         // tint is DRIVEN by the button's color driver, a field write gets overwritten next apply
-        // reconfigure the driver, AddColorDriver reuses the one already holding the field -xlinka
+        // reconfigure the driver, AddStateTint reuses the one already holding the field -xlinka
         if (image != null && !image.IsDestroyed)
-            pill.AddColorDriver(image.Tint, fill);
+            pill.AddStateTint(image.Tint, fill);
 
         var text = pill.Slot?.FindChild("Text", recursive: true)?.GetComponent<Text>();
         if (text != null && !text.IsDestroyed)

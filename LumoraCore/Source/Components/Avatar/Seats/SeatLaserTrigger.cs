@@ -7,7 +7,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Avatar;
 
-// Adds a RayTarget if missing. Seating always goes through Seat.TrySit/Release.
+// adds a RayTarget if missing, seating always goes through Seat.TrySit/Release
 [ComponentCategory("Users/Avatar")]
 public class SeatLaserTrigger : Component, ISeatTrigger
 {
@@ -40,7 +40,7 @@ public class SeatLaserTrigger : Component, ISeatTrigger
     }
 
     // default interface members only work through the interface, bloody C#, so name it on the class
-    public IAvatarAnchor? Anchor => Seat;
+    public ISeatAnchor? Anchor => Seat;
 
     public override void OnStart()
     {

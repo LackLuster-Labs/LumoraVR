@@ -225,7 +225,11 @@ public static class AvatarCalibration
         if (proxy == null || rig?.TryGetBone(BodyNode.Head) == null)
             return default;
 
-        float3 facing = Flatten(proxy.GlobalRotation * float3.Forward);
+        // a package head proxy looks down its -Z since imports mirror Z, one saved under the old X mirror looks down +Z
+        // so the body front picks the side, a view turned round puts the head bone in front of the eyes - xlinka
+        float3 facing = Flatten(proxy.GlobalRotation * float3.Backward);
+        if (TryComputeBodyAxes(rig, out _, out _, out var body) && float3.Dot(facing, Flatten(body)) < 0f)
+            facing = -facing;
         return ToLocal(avatarRoot, proxy.GlobalPosition, BuildRotation(facing, float3.Up));
     }
 

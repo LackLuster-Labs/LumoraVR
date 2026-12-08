@@ -64,6 +64,14 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
     private MouthStreamManager? _mouth;
     private MouthExpressionDriver? _expressions;
 
+    public VisemeWeightDriver()
+    {
+        Source.OnTargetChange += _ => FaceShapesChanged();
+        ShapeMesh.OnTargetChange += _ => FaceShapesChanged();
+        ExactShapes.Changed += _ => FaceShapesChanged();
+        FaceMappingChanges.Watch(ShapeNames, FaceShapesChanged);
+    }
+
     public override void OnInit()
     {
         base.OnInit();
@@ -109,7 +117,7 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
             _expressions ??= OwnParts.Above<MouthExpressionDriver>(Slot) ?? OwnParts.Component<MouthExpressionDriver>(Slot);
         // live tracker + avatar with its own jaw shape = tracker drives the mouth, voice stays out
         // only viseme shapes = tracker drives those and speech overrides it while talking -xlinka
-        float voice = tracked && _expressions is { TrackerOwnsMouth: true } ? 0f : 1f;
+        float voice = tracked && HasTrackedJaw() ? 0f : 1f;
         float follow = tracked && voice > 0f
             ? 1f - (1f - (source != null ? source[Viseme.Silence] : 1f)) * SpeechOverTracker
             : 0f;
@@ -128,6 +136,22 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
                 w += TrackedViseme(_mouth!, viseme) * follow;
             renderer.DriveBlendShapeWeight(index, System.Math.Clamp(w * strength, 0f, 1f));
         }
+    }
+
+    private bool HasTrackedJaw()
+    {
+        if (_expressions is { TrackerOwnsMouth: true })
+            return true;
+        var form = OwnParts.Above<AvatarForm>(Slot);
+        if (form == null)
+            return false;
+        foreach (var driver in OwnParts.Components<FaceTrackingDriver>(form.Slot))
+        {
+            if (!driver.IsDestroyed && ReferenceEquals(OwnParts.Above<AvatarForm>(driver.Slot), form)
+                && driver.TrackerOwnsMouth)
+                return true;
+        }
+        return false;
     }
 
     private static float TrackedViseme(MouthStreamManager m, Viseme viseme) => viseme switch
@@ -173,6 +197,12 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
             Release();
     }
 
+    public override void OnDisabled()
+    {
+        base.OnDisabled();
+        Release();
+    }
+
     public override void OnDestroy()
     {
         if (Slot != null)
@@ -204,7 +234,7 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
 
     private void ResolveTargets()
     {
-        _targets.Clear();
+        Release();
         EnsureSource();
 
         // a named shape on a mesh that hasnt loaded its shapes yet gets retried shortly

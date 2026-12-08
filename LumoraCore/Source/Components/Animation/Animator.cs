@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using Helio.UI;
 using Lumora.Core.Assets;
@@ -415,7 +416,41 @@ public class Animator : Component, ICustomInspectorUI, IPlayable, IInspectorActi
                 return component.TryGetField(tail);
             }
         }
+        // a clip saved before a component was renamed still names it the old way, its members answer to their old
+        // names through TryGetField -xlinka
+        foreach (var component in slot.Components)
+        {
+            if (component != null && WasNamed(component.GetType(), head))
+            {
+                return component.TryGetField(tail);
+            }
+        }
         return null;
+    }
+
+    private static readonly ConcurrentDictionary<Type, string[]> _oldNames = new();
+
+    private static bool WasNamed(Type type, string name)
+    {
+        foreach (var old in _oldNames.GetOrAdd(type, OldSimpleNames))
+        {
+            if (old == name)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static string[] OldSimpleNames(Type type)
+    {
+        var found = WorkerManager.OldNamesOf(type);
+        var names = new string[found.Count];
+        for (int i = 0; i < found.Count; i++)
+        {
+            names[i] = found[i][(found[i].LastIndexOfAny(new[] { '.', '+' }) + 1)..];
+        }
+        return names;
     }
 
     private void RebuildBinders(AnimationClip clip)

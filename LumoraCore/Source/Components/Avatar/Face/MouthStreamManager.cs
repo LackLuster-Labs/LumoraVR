@@ -8,7 +8,7 @@ using Lumora.Core.Networking.Streams;
 namespace Lumora.Core.Components.Avatar;
 
 [ComponentCategory("Users/Avatar/Face")]
-public class MouthStreamManager : UserRootComponent
+public class MouthStreamManager : UserRootPart
 {
     private const string ShapesStreamName = "Mouth.Shapes";
     private const string TrackingName = "Mouth.Tracking";

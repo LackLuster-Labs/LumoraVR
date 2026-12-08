@@ -145,10 +145,10 @@ public static class AvatarRigSetup
     {
         var handle = bone.AddSlot(HandleName);   // sits at the bone origin = the joint
 
-        var material = handle.AttachComponent<OverlayUnlitMaterial>();
+        var material = handle.AttachComponent<UnlitOverlayMaterial>();
         var color = BoneColor(node);
-        material.FrontTintColor.Value = color;
-        material.BehindTintColor.Value = color;
+        material.BaseColor.Value = color;
+        material.HiddenColor.Value = color;
         material.UseVertexColor.Value = false;
         material.BlendMode.Value = BlendMode.Alpha;
 

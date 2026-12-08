@@ -5,7 +5,7 @@ using Lumora.Core.Components.Audio;
 
 namespace Lumora.Core.Components.Avatar;
 
-// Reference only; UserRoot already plays the voice from the wearer head.
+// reference only, UserRoot already plays the voice from the wearers head
 [ComponentCategory("Users/Avatar")]
 public class WearerVoiceReference : Component, IAvatarEquipReceiver
 {
@@ -21,10 +21,10 @@ public class WearerVoiceReference : Component, IAvatarEquipReceiver
     public void OnEquip(AvatarSocket slot)
     {
         if (MayWriteHere())
-            Point(slot?.Slot?.ActiveUserRoot?.GetRegisteredComponent<AvatarVoiceInfo>()?.AudioSource.Target);
+            Point(slot?.Slot?.ActiveUserRoot?.GetRegisteredComponent<AvatarVoiceSource>()?.Source.Target);
     }
 
-    public void OnDequip(AvatarSocket slot)
+    public void OnUnequip(AvatarSocket slot)
     {
         if (MayWriteHere())
             Point(null);

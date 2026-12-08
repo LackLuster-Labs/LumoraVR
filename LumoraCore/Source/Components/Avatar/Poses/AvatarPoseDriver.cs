@@ -13,7 +13,7 @@ namespace Lumora.Core.Components.Avatar;
 // direct field writes double-send every bone every frame and fight the remote peers computation, shit show -xlinka
 [ComponentCategory("Users/Avatar")]
 [DefaultUpdateOrder(500)]
-public class AvatarPoseDriver : UserRootComponent, IAvatarEquippable
+public class AvatarPoseDriver : UserRootPart, IAvatarEquippable
 {
     public readonly Sync<BodyNode> Node = new();
 
@@ -31,6 +31,10 @@ public class AvatarPoseDriver : UserRootComponent, IAvatarEquippable
     public readonly Sync<bool> SourceIsTracking = new();
 
     public readonly Sync<bool> SourceIsActive = new();
+
+    // the authored proxy can sit in a different frame from the tracked socket, saved frame changes stay with it and IK
+    // reads the tracked rotation back through RotationInOwnFrame - xlinka
+    public readonly Sync<floatQ> FrameTurn = new();
 
     // replicated equip state, drive links below derive from it. a copy starts unworn, not on the original's wearer
     [DontCopy]
@@ -69,6 +73,7 @@ public class AvatarPoseDriver : UserRootComponent, IAvatarEquippable
         base.OnInit();
         // BodyNode.NONE might not be enum value 0 so set it explicitly
         Node.Value = BodyNode.NONE;
+        FrameTurn.Value = floatQ.Identity;
     }
 
     public override void OnStart()
@@ -132,7 +137,7 @@ public class AvatarPoseDriver : UserRootComponent, IAvatarEquippable
 
     // settle outputs here while the wearer still owns this
     // left to the update every machine writes a frame later, after the avatar already left its wearer -xlinka
-    public void Dequip()
+    public void Unequip()
     {
         _objectSlot.Target = null!;
         _source.Target = null!;
@@ -202,7 +207,7 @@ public class AvatarPoseDriver : UserRootComponent, IAvatarEquippable
     {
         if (AllowedEquipUser != null && user != AllowedEquipUser)
         {
-            throw new InvalidOperationException("Another user has already been assigned!");
+            throw new InvalidOperationException("This belongs to someone else already");
         }
         AllowedEquipUser = user;
     }
@@ -232,12 +237,12 @@ public class AvatarPoseDriver : UserRootComponent, IAvatarEquippable
             if (parent != null)
             {
                 _position.SetValue(parent.GlobalPointToLocal(space.LocalPointToGlobal(position)));
-                _rotation.SetValue(parent.GlobalRotationToLocal(space.LocalRotationToGlobal(rotation)));
+                _rotation.SetValue(parent.GlobalRotationToLocal(Turned(space.LocalRotationToGlobal(rotation))));
             }
             else
             {
                 _position.SetValue(position);
-                _rotation.SetValue(rotation);
+                _rotation.SetValue(Turned(rotation));
             }
 
             if (_scale.IsLinkValid)
@@ -256,6 +261,21 @@ public class AvatarPoseDriver : UserRootComponent, IAvatarEquippable
             SetOutput(SourceIsTracking, false);
             ReleaseDriveLinks();
         }
+    }
+
+    private bool Turns => FrameTurn.Value != floatQ.Identity;
+
+    private floatQ Turned(in floatQ rotation) => Turns ? rotation * FrameTurn.Value : rotation;
+
+    // the slot's rotation in our frame. a proxy this writes in a package's frame comes back without that turn,
+    // anything else as it stands
+    public static floatQ RotationInOwnFrame(Slot slot)
+    {
+        var rotation = slot.GlobalRotation;
+        var driver = slot.GetComponent<AvatarPoseDriver>();
+        if (driver == null || !driver.Turns || driver._source?.Target == null || driver.CurrentSocket is not { IsDestroyed: false })
+            return rotation;
+        return rotation * driver.FrameTurn.Value.Inverse;
     }
 
     // Sync<bool> writes invalidate sync data even when nothing changed, daft, these flip rarely so only write on change

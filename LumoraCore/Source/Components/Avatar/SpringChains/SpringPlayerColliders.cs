@@ -9,8 +9,8 @@ namespace Lumora.Core.Components;
 
 // local, each peer builds these from replicated tracking and nothing gets sent
 // AffectOthersBones is replicated not EngineSettings, the peers that honour it cant read local settings -xlinka
-[ComponentCategory("Physics/Dynamic Bones")]
-public class DynamicBonePlayerColliders : UserRootComponent, IPlayerColliderSource
+[ComponentCategory("Physics/Spring Chains")]
+public class SpringPlayerColliders : UserRootPart, IPlayerColliderSource
 {
     public readonly Sync<bool> HeadCollider = new();
     public readonly Sync<bool> HandColliders = new();
@@ -32,7 +32,7 @@ public class DynamicBonePlayerColliders : UserRootComponent, IPlayerColliderSour
 
     public readonly Sync<bool> AffectOthersBones = new();
 
-    private DynamicBoneManager? _manager;
+    private SpringChainManager? _manager;
 
     private const double ResolveInterval = 1.0;
     private UserRoot? _cachedRoot;
@@ -57,7 +57,7 @@ public class DynamicBonePlayerColliders : UserRootComponent, IPlayerColliderSour
     public override void OnStart()
     {
         base.OnStart();
-        _manager = DynamicBoneManager.For(World);
+        _manager = SpringChainManager.For(World);
         _manager?.Register(this);
     }
 
@@ -69,7 +69,7 @@ public class DynamicBonePlayerColliders : UserRootComponent, IPlayerColliderSour
     }
 
     // once per frame from the manager's collider gather
-    public void Contribute(DynamicBoneManager manager)
+    public void Contribute(SpringChainManager manager)
     {
         if (!Enabled.Value || IsDestroyed || !AffectOthersBones.Value)
             return;
@@ -111,7 +111,7 @@ public class DynamicBonePlayerColliders : UserRootComponent, IPlayerColliderSour
 
     // in user root space, floor at y = 0 and units already carry the users scale so a seated rig tipped with its seat
     // tips the capsule too
-    private void AddBody(DynamicBoneManager manager, UserRoot root, float scale, User? owner)
+    private void AddBody(SpringChainManager manager, UserRoot root, float scale, User? owner)
     {
         float radius = BodyRadius.Value;
         if (radius <= 0f)
@@ -148,7 +148,7 @@ public class DynamicBonePlayerColliders : UserRootComponent, IPlayerColliderSour
         _rightHand = root.RightHandSlot;
     }
 
-    private void AddHand(DynamicBoneManager manager, Slot? hand, float scale, User? owner)
+    private void AddHand(SpringChainManager manager, Slot? hand, float scale, User? owner)
     {
         if (hand == null || hand.IsDestroyed)
             return;

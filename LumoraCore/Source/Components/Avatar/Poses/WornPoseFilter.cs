@@ -33,7 +33,7 @@ public class WornPoseFilter : Component, IAvatarEquipReceiver
 
     void IAvatarEquipReceiver.OnEquip(AvatarSocket slot) => Lay();
 
-    void IAvatarEquipReceiver.OnDequip(AvatarSocket slot)
+    void IAvatarEquipReceiver.OnUnequip(AvatarSocket slot)
     {
         if (ReferenceEquals(slot.Equipped.Target, PartAbove()))
             Lift();

@@ -7,14 +7,11 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// along the slot's local Y, Height = total end to end
-[ComponentCategory("Physics/Dynamic Bones")]
-public class DynamicBoneCapsuleCollider : Component, IDynamicBoneCollider
+[ComponentCategory("Physics/Spring Chains")]
+public class SpringSphereCollider : Component, ISpringCollider
 {
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
-    [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> Height;
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Offset;
 
@@ -24,16 +21,15 @@ public class DynamicBoneCapsuleCollider : Component, IDynamicBoneCollider
     // tests whole bone segments so a long bone cant slip through between its ends. off = particles only, cheaper
     public readonly Sync<bool> Segments;
 
-    public DynamicBoneCapsuleCollider()
+    public SpringSphereCollider()
     {
         Radius = new Sync<float>(this, 0.1f);
-        Height = new Sync<float>(this, 0.4f);
         Offset = new Sync<float3>(this, float3.Zero);
         Inside = new Sync<bool>(this, false);
         Segments = new Sync<bool>(this, false);
     }
 
-    public bool TryGetShape(out DynamicBoneColliderShape shape)
+    public bool TryGetShape(out SpringColliderShape shape)
     {
         if (!Enabled || Slot == null || Slot.IsDestroyed)
         {
@@ -41,14 +37,10 @@ public class DynamicBoneCapsuleCollider : Component, IDynamicBoneCollider
             return false;
         }
 
+        float3 centre = Slot.LocalPointToGlobal(Offset.Value);
         var gs = Slot.GlobalScale;
-        float scale = (System.MathF.Abs(gs.x) + System.MathF.Abs(gs.y) + System.MathF.Abs(gs.z)) / 3f;
-        float radius = Radius.Value * scale;
-        float half = System.MathF.Max(0f, Height.Value * 0.5f - Radius.Value);
-
-        float3 a = Slot.LocalPointToGlobal(Offset.Value + new float3(0f, half, 0f));
-        float3 b = Slot.LocalPointToGlobal(Offset.Value - new float3(0f, half, 0f));
-        shape = DynamicBoneColliderShape.FromCapsule(in a, in b, radius);
+        float radius = Radius.Value * (System.MathF.Abs(gs.x) + System.MathF.Abs(gs.y) + System.MathF.Abs(gs.z)) / 3f;
+        shape = SpringColliderShape.FromSphere(in centre, radius);
         shape.Inside = Inside.Value;
         shape.Segments = Segments.Value;
         return true;

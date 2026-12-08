@@ -13,9 +13,10 @@ public enum PoseRefusal
     NoAvatar,
     NotHumanoid,
     Seated,
+    Calibrating,
 }
 
-// Local user in the focused world only. Changes are applied on that world thread.
+// local user in the focused world only, changes apply on that worlds thread
 public static class PoseMode
 {
     private static readonly ConcurrentDictionary<World, bool> Asked = new();
@@ -102,6 +103,8 @@ public static class PoseMode
 
     internal static PoseRefusal RefusalFor(UserRoot root)
     {
+        if (root.World != null && TrackerCalibration.FindActive(root.World) != null)
+            return PoseRefusal.Calibrating;
         if (root.Slot.GetComponent<UserInputState>()?.IsMovementSuppressedBy<Seat>() == true
             || root.Slot.Parent?.GetComponent<Seat>() != null)
             return PoseRefusal.Seated;

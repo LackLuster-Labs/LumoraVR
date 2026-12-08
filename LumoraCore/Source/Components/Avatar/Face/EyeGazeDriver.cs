@@ -11,7 +11,7 @@ using Lumora.Script;
 namespace Lumora.Core.Components.Avatar;
 
 [ComponentCategory("Users/Avatar")]
-public sealed class EyeGazeDriver : Component, IFaceDriver
+public sealed partial class EyeGazeDriver : Component, IFaceDriver
 {
     // look shapes only, a full resolve would take the eyes' rest from wherever they happen to look now
     public void FaceShapesChanged() => _shapesChanged = true;
@@ -39,16 +39,17 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
     // LeftEye and RightEye are pivots the eyeballs hang under. each turns in its parent from its rest toward the point
     // both eyes look at so they converge on something near, and whatever hangs under rides along untouched
     public readonly Sync<bool> EyePivots = new();
-    // pivot rotation in its parent looking straight ahead, +Z the way it looks and +Y up. left at zero it takes the
-    // pivot's own rotation when first found. zero not identity by default because identity is a real rest
+    // eye rotation in its parent looking straight ahead. a pivot's +Z is the way it looks and +Y up. left at zero a pivot
+    // takes its own rotation when first found and a bone its skeleton rest. zero not identity by default because
+    // identity is a real rest
     public readonly Sync<floatQ> LeftEyeRest = new(new floatQ(0f, 0f, 0f, 0f));
     public readonly Sync<floatQ> RightEyeRest = new(new floatQ(0f, 0f, 0f, 0f));
-    // degrees: x up, y down, z avatar's left, w right; 0 uses the global yaw/pitch limit - xlinka
+    // degrees, x up, y down, z the avatars left, w right, 0 uses the global yaw and pitch limit - xlinka
     [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float4> LeftEyeLimits = new();
     [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float4> RightEyeLimits = new();
-    // circular swing limit independent of directional limits; -1 uses the saved pivot limits - xlinka
+    // circular swing limit on top of the directional ones, -1 uses the saved pivot limits - xlinka
     [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> LeftEyeMaxSwing = new(-1f);
     [Quantity(typeof(AngleKind), "°", Stored = "deg")]
@@ -75,6 +76,7 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
     // constructor defaults so older saves without these still look at users -xlinka
     public readonly Sync<float> HeadWeight = new(1f);
     public readonly Sync<float> HandWeight = new(0.5f);
+    public readonly SyncList<EyeGazeBone> AdditionalEyes = new();
 
     // -1 down, 1 up
     public float LookPitch { get; private set; }
@@ -94,9 +96,15 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
     private enum LookKind { Left, Right, Up, Down, In, Out }
 
     private Slot _head = null!, _leftEye = null!, _rightEye = null!;
-    private floatQ _leftRestRel = floatQ.Identity, _rightRestRel = floatQ.Identity;
-    private floatQ _headRestRot = floatQ.Identity;
-    private floatQ _restFrame = floatQ.Identity;
+    // each eye bone's rotation in its parent looking straight, from the skeleton's rest, never from wherever the eye
+    // happens to point when found. a viewer's copy arrives turned to the wearer's last look and kept that as its
+    // straight ahead, so everyone else saw the eyes sat off in a corner - xlinka
+    private floatQ _leftRestLocal = floatQ.Identity, _rightRestLocal = floatQ.Identity;
+    private floatQ _leftStoredFallback, _rightStoredFallback;
+    // a viewer's skeleton can land a moment after the rig, a rest found without it is looked up again for a while
+    private bool _restSure;
+    private float _restRecheck;
+    private int _restTries;
     private bool _resolved;
     private bool _pivots;
     private Slot? _requestedLeft, _requestedRight;
@@ -122,6 +130,10 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
     private float2 _idleOffset;
     private bool _glancing;
     private bool _shapesChanged;
+
+    // tracked, each eye's own turn from looking straight out of the face toward the point the person looks at
+    private float _leftYaw, _leftPitch, _rightYaw, _rightPitch;
+    private float3 _leftRay = float3.Backward, _rightRay = float3.Backward;
 
     private Slot? _lookAt;
     private float3 _lookOffset;
@@ -169,21 +181,24 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
         }
         _shapesChanged = false;
         _exactEyes = ExactEyes.Value;
+        if (_resolved && !_restSure && _restTries < 30 && (_restRecheck -= delta) <= 0f)
+            RecheckRests();
 
         bool hasBones = (_pivots || _head is { IsDestroyed: false })
             && (_leftEye is { IsDestroyed: false } || _rightEye is { IsDestroyed: false });
+        bool hasAdditionalEyes = ResolveAdditionalEyes(delta);
         bool hasLook = _lookTargets.Count > 0;
-        if (!hasBones && !hasLook)
+        if (!hasBones && !hasLook && !hasAdditionalEyes)
             return;
 
         float idleDistance = RestDistance * MathF.Max(wearer.GlobalScale, 0.01f);
-        bool tracked = TryRealGaze(out float realYaw, out float realPitch);
+        bool tracked = TryRealGaze(wearer, out float realYaw, out float realPitch, out float realDistance);
         GazeTracked = tracked;
         if (tracked)
         {
             _tgtYaw = realYaw;
             _tgtPitch = realPitch;
-            _tgtDistance = idleDistance;
+            _tgtDistance = realDistance;
             _lookAt = null;
         }
         else if (TryCameraGaze(wearer, out float cameraYaw, out float cameraPitch))
@@ -246,12 +261,18 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
         _curYaw += (_tgtYaw - _curYaw) * k;
         _curPitch += (_tgtPitch - _curPitch) * k;
         _curDistance += (_tgtDistance - _curDistance) * k;
-        // AimPivot limits the final angle; clamping before scaling below 1 would shrink the range twice - xlinka
+        // AimPivot limits the final angle, clamping before a scale under 1 would shrink the range twice - xlinka
         _curYaw = TargetYaw(_curYaw);
         _curPitch = TargetPitch(_curPitch);
 
         var left = LeftEyeLimits.Value;
         var right = RightEyeLimits.Value;
+        if (tracked)
+        {
+            DriveTracked(wearer, left, right, hasBones, hasLook);
+            DriveAdditionalEyes(wearer, tracked: true);
+            return;
+        }
         if (hasBones && _pivots)
         {
             var point = EyeCentre(wearer) + GazeFrom(FaceFrame(wearer), _curYaw, _curPitch) * _curDistance;
@@ -262,14 +283,62 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
         }
         else if (hasBones)
         {
-            ApplyEye(_leftEye, _leftRestRel, EyeYaw(left, _curYaw), EyePitch(left, _curPitch));
-            ApplyEye(_rightEye, _rightRestRel, EyeYaw(right, _curYaw), EyePitch(right, _curPitch));
+            var frame = FaceFrame(wearer);
+            ApplyEye(_leftEye, PivotRest(LeftEyeRest.Value, _leftRestLocal), EyeYaw(left, _curYaw), EyePitch(left, _curPitch), frame);
+            ApplyEye(_rightEye, PivotRest(RightEyeRest.Value, _rightRestLocal), EyeYaw(right, _curYaw), EyePitch(right, _curPitch), frame);
         }
 
+        DriveAdditionalEyes(wearer, tracked: false);
         LookPitch = (Reached(left, _curPitch) + Reached(right, _curPitch)) * 0.5f;
 
         if (hasLook)
-            DriveLook(_curYaw, _curPitch, left, right);
+            DriveLook(_curYaw, _curPitch, _curYaw, _curPitch, left, right);
+    }
+
+    // each eye turns from its rest by its own angles about the view's up and side, the frame the tracker measured in.
+    // straight ahead is the rest on any rig whatever way its eye bones point, near things pull the eyes in - xlinka
+    private void DriveTracked(UserRoot wearer, float4 left, float4 right, bool hasBones, bool hasLook)
+    {
+        var view = ViewFrame(wearer);
+        if (hasBones && _pivots)
+        {
+            TurnPivot(_leftEye, PivotRest(LeftEyeRest.Value, _leftFoundRest), view, PivotDirection(RestRay(_leftRay), left,
+                LeftEyeMaxSwing.Value, LeftEyeMotionScale.Value, LeftEyeMotionExponent.Value));
+            TurnPivot(_rightEye, PivotRest(RightEyeRest.Value, _rightFoundRest), view, PivotDirection(RestRay(_rightRay), right,
+                RightEyeMaxSwing.Value, RightEyeMotionScale.Value, RightEyeMotionExponent.Value));
+        }
+        else if (hasBones)
+        {
+            ApplyEye(_leftEye, PivotRest(LeftEyeRest.Value, _leftRestLocal), EyeYaw(left, _leftYaw), EyePitch(left, _leftPitch), view);
+            ApplyEye(_rightEye, PivotRest(RightEyeRest.Value, _rightRestLocal), EyeYaw(right, _rightYaw), EyePitch(right, _rightPitch), view);
+        }
+
+        LookPitch = (Reached(left, _leftPitch) + Reached(right, _rightPitch)) * 0.5f;
+
+        if (hasLook)
+            DriveLook(_leftYaw, _leftPitch, _rightYaw, _rightPitch, left, right);
+    }
+
+    // view space (-Z ahead, +X right) to a rest frame (+Z ahead, +X the avatar's left)
+    private static float3 RestRay(float3 view) => new float3(-view.x, view.y, -view.z);
+
+    // the wearer's view turned to look along +Z, the face frame of whoever wears it
+    private static floatQ ViewFrame(UserRoot? wearer)
+    {
+        var head = wearer?.HeadRotation ?? floatQ.Identity;
+        return Facing(head * float3.Backward, head * float3.Up);
+    }
+
+    // the pivot's rest turned in the world by the eye's clamped look, so the pivot's own axes never matter
+    private void TurnPivot(Slot? eye, in floatQ rest, in floatQ frame, float3 look)
+    {
+        if (eye == null || eye.IsDestroyed)
+            return;
+        float yaw = MathF.Atan2(look.x, look.z);
+        float pitch = MathF.Atan2(look.y, MathF.Sqrt(look.x * look.x + look.z * look.z));
+        var gaze = frame * floatQ.AxisAngleRad(float3.Up, yaw) * floatQ.AxisAngleRad(float3.Right, -pitch) * frame.Inverse;
+        var parent = eye.Parent?.GlobalRotation ?? floatQ.Identity;
+        SetPivot(eye, parent.Inverse * gaze * parent * rest);
     }
 
     private bool TryGlance(float delta)
@@ -327,8 +396,8 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
 
     private float ClampPitch(float pitch) => System.Math.Clamp(float.IsFinite(pitch) ? pitch : 0f, -Reach(1), Reach(0));
 
-    private float TargetYaw(float yaw) => _pivots && float.IsFinite(yaw) ? yaw : ClampYaw(yaw);
-    private float TargetPitch(float pitch) => _pivots && float.IsFinite(pitch) ? pitch : ClampPitch(pitch);
+    private float TargetYaw(float yaw) => (_pivots || _hasAdditionalEyes) && float.IsFinite(yaw) ? yaw : ClampYaw(yaw);
+    private float TargetPitch(float pitch) => (_pivots || _hasAdditionalEyes) && float.IsFinite(pitch) ? pitch : ClampPitch(pitch);
 
     private float EyeYaw(float4 limits, float yaw) => System.Math.Clamp(yaw, -Limit(limits, 3), Limit(limits, 2));
 
@@ -350,10 +419,10 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
 
     // yaw/pitch radians. +yaw about Up looks LEFT (right-handed), +pitch about Right rotates local -Z upward
     // In/Out are per eye, In = toward the nose
-    private void DriveLook(float yaw, float pitch, float4 leftLimits, float4 rightLimits)
+    private void DriveLook(float leftYawIn, float leftPitchIn, float rightYawIn, float rightPitchIn, float4 leftLimits, float4 rightLimits)
     {
-        float leftYaw = ReachedYaw(leftLimits, yaw), rightYaw = ReachedYaw(rightLimits, yaw);
-        float leftPitch = Reached(leftLimits, pitch), rightPitch = Reached(rightLimits, pitch);
+        float leftYaw = ReachedYaw(leftLimits, leftYawIn), rightYaw = ReachedYaw(rightLimits, rightYawIn);
+        float leftPitch = Reached(leftLimits, leftPitchIn), rightPitch = Reached(rightLimits, rightPitchIn);
 
         for (int i = 0; i < _lookTargets.Count; i++)
         {
@@ -382,14 +451,13 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
     }
 
     // gaze axes belong to the face frame, not the eye bone's authored axes - xlinka
-    private void ApplyEye(Slot? eye, in floatQ restRelToHead, float yaw, float pitch)
+    private void ApplyEye(Slot? eye, in floatQ restLocal, float yaw, float pitch, in floatQ frame)
     {
         if (eye == null || eye.IsDestroyed)
             return;
 
-        floatQ baseRot = _head.GlobalRotation * restRelToHead;
+        floatQ baseRot = (eye.Parent?.GlobalRotation ?? floatQ.Identity) * restLocal;
 
-        var frame = FaceFrame(_wearer.Current);
         floatQ gaze = frame * floatQ.AxisAngleRad(float3.Up, yaw)
             * floatQ.AxisAngleRad(float3.Right, -pitch) * frame.Inverse;
 
@@ -417,7 +485,7 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
         SetPivot(eye, rest * Facing(local, float3.Up));
     }
 
-    // yaw/pitch clamps alone allow diagonal overshoot; saved pivots used the same swing for all four limits - xlinka
+    // yaw and pitch clamps alone let a diagonal overshoot, saved pivots use one swing for all four limits - xlinka
     private float3 PivotDirection(float3 local, float4 limits, float swing, float scale, float exponent)
     {
         if (swing < 0f)
@@ -493,29 +561,51 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
         return floatQ.AxisAngleRad(f, twist) * swing;
     }
 
-    private bool TryRealGaze(out float yaw, out float pitch)
+    // the tracked point in the view's own frame, each eye's ray to it from where that eye sits on the face. no eye
+    // slot, a nominal eye either side of the view - xlinka
+    private bool TryRealGaze(UserRoot wearer, out float yaw, out float pitch, out float distance)
     {
         yaw = 0f;
         pitch = 0f;
+        distance = 0f;
 
         if (_eyeTracking != null && _eyeTracking.IsDestroyed)
             _eyeTracking = null;
         _eyeTracking ??= _wearer.Current?.GetRegisteredComponent<EyeStreamManager>();
         if (_eyeTracking == null || !_eyeTracking.IsTracking)
             return false;
-        if (!_eyeTracking.TryGetCombinedGaze(out var dir))
+        if (!_eyeTracking.TryGetFocus(out var focus))
+            return false;
+        float length = focus.Length;
+        if (!float.IsFinite(length) || length < 1e-4f)
             return false;
 
-        float len = MathF.Sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
-        if (!float.IsFinite(len) || len < 1e-4f)
-            return false;
-        dir /= len;
+        var dir = focus / length;
+        var view = wearer.HeadRotation;
+        var at = wearer.HeadPosition;
+        _trackedFocus = at + view * focus;
+        float half = EyeFocus.HalfIpd * MathF.Max(MathF.Abs(wearer.GlobalScale), 0.01f);
+        _leftRay = EyeRay(_leftEye, new float3(-half, 0f, 0f));
+        _rightRay = EyeRay(_rightEye, new float3(half, 0f, 0f));
+        (_leftYaw, _leftPitch) = Angles(_leftRay);
+        (_rightYaw, _rightPitch) = Angles(_rightRay);
 
         // view forward is local -Z, +yaw turns left about +Y. +X viewer right = negative yaw, -X = positive
         yaw = TargetYaw(MathF.Atan2(-dir.x, -dir.z));
         pitch = TargetPitch(MathF.Asin(System.Math.Clamp(dir.y, -1f, 1f)));
+        distance = length;
         return true;
+
+        float3 EyeRay(Slot? eye, float3 fallback)
+        {
+            var from = eye is { IsDestroyed: false } ? view.Inverse * (eye.GlobalPosition - at) : fallback;
+            var ray = focus - from;
+            return ray.LengthSquared > 1e-10f ? ray.Normalized : dir;
+        }
     }
+
+    private static (float Yaw, float Pitch) Angles(float3 view)
+        => (MathF.Atan2(-view.x, -view.z), MathF.Atan2(view.y, MathF.Sqrt(view.x * view.x + view.z * view.z)));
 
     private bool TryCameraGaze(UserRoot wearer, out float yaw, out float pitch)
     {
@@ -550,10 +640,9 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
                 up += rotation * float3.Up;
             }
         }
-        if (_head is { IsDestroyed: false })
-            return _head.GlobalRotation * _headRestRot.Inverse * _restFrame;
-        var head = wearer?.HeadRotation ?? floatQ.Identity;
-        return Facing(head * float3.Backward, head * float3.Up);
+        // a worn face looks where its wearer looks. a frame kept from the head and body at the moment the eyes were found
+        // was off by however far the head was turned then - xlinka
+        return ViewFrame(wearer);
     }
 
     private bool Toward(UserRoot wearer, float3 point, out float yaw, out float pitch)
@@ -698,6 +787,7 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
     // restore authored eye pose and release look shapes, bone writes are local and silent so nothing else restores them
     private void Release()
     {
+        ReleaseAdditionalEyes();
         if (_resolved && _pivots)
         {
             SetPivot(_leftEye, PivotRest(LeftEyeRest.Value, _leftFoundRest));
@@ -705,8 +795,8 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
         }
         else if (_resolved && _head != null && !_head.IsDestroyed)
         {
-            ApplyEye(_leftEye, _leftRestRel, 0f, 0f);
-            ApplyEye(_rightEye, _rightRestRel, 0f, 0f);
+            ApplyEye(_leftEye, PivotRest(LeftEyeRest.Value, _leftRestLocal), 0f, 0f, floatQ.Identity);
+            ApplyEye(_rightEye, PivotRest(RightEyeRest.Value, _rightRestLocal), 0f, 0f, floatQ.Identity);
         }
         foreach (var (renderer, index, _, _) in _lookTargets)
         {
@@ -751,6 +841,7 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
 
     public override void OnDestroy()
     {
+        AdditionalEyes.ElementsRemoving -= OnEyesRemoving;
         if (Slot != null)
             Slot.ActiveChanged -= OnSlotActiveChanged;
         Release();
@@ -769,28 +860,24 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
         _leftEye = _requestedLeft is { IsDestroyed: false } left ? left : EyePivots.Value ? null! : rig?.TryGetBone(BodyNode.LeftEye)!;
         _rightEye = _requestedRight is { IsDestroyed: false } right ? right : EyePivots.Value ? null! : rig?.TryGetBone(BodyNode.RightEye)!;
 
-        if (_head != null && !_head.IsDestroyed)
-        {
-            var headInv = _head.GlobalRotation.Inverse;
-            if (_leftEye != null && !_leftEye.IsDestroyed)
-                _leftRestRel = headInv * _leftEye.GlobalRotation;
-            if (_rightEye != null && !_rightEye.IsDestroyed)
-                _rightRestRel = headInv * _rightEye.GlobalRotation;
-
-            _headRestRot = _head.GlobalRotation;
-            var front = rig?.GuessForwardAxis();
-            _restFrame = Facing(front ?? float3.Backward, Slot.GlobalRotation * float3.Up);
-        }
-
         _pivots = EyePivots.Value;
-        if (_pivots && _leftEye is { IsDestroyed: false } && !ReferenceEquals(_leftRestOf, _leftEye))
+        _restSure = true;
+        _restTries = 0;
+        _restRecheck = 1f;
+        if (!_pivots && _leftEye is { IsDestroyed: false })
+            _leftRestLocal = RestOf(_leftEye, LeftEyeRest);
+        if (!_pivots && _rightEye is { IsDestroyed: false })
+            _rightRestLocal = RestOf(_rightEye, RightEyeRest);
+
+        // a pivot with a stored rest never needs a found one
+        if (_pivots && _leftEye is { IsDestroyed: false } && !ReferenceEquals(_leftRestOf, _leftEye) && !(LeftEyeRest.Value.LengthSquared > 0.25f))
         {
-            _leftFoundRest = _leftEye.LocalRotation.Value;
+            _leftFoundRest = RestOf(_leftEye, null);
             _leftRestOf = _leftEye;
         }
-        if (_pivots && _rightEye is { IsDestroyed: false } && !ReferenceEquals(_rightRestOf, _rightEye))
+        if (_pivots && _rightEye is { IsDestroyed: false } && !ReferenceEquals(_rightRestOf, _rightEye) && !(RightEyeRest.Value.LengthSquared > 0.25f))
         {
-            _rightFoundRest = _rightEye.LocalRotation.Value;
+            _rightFoundRest = RestOf(_rightEye, null);
             _rightRestOf = _rightEye;
         }
 
@@ -799,6 +886,110 @@ public sealed class EyeGazeDriver : Component, IFaceDriver
         else
             ResolveLookTargets();
         _resolved = true; // bone eyes and/or eyeLook blendshapes drive from here, else no-op
+    }
+
+    // the skeleton keeps each bone's rest against the bone above it, the eye's own parent on any normal rig. an eye no
+    // skeleton lists, or one under a helper, keeps the rotation it has when found, and the wearer stores that so every
+    // viewer and the next load start from the same straight ahead - xlinka
+    private floatQ RestOf(Slot eye, Sync<floatQ>? store)
+    {
+        if (SkeletonRest(eye, out var rest))
+        {
+            if (ReferenceEquals(store, LeftEyeRest))
+                ReplaceFallback(LeftEyeRest, ref _leftStoredFallback, rest);
+            else if (ReferenceEquals(store, RightEyeRest))
+                ReplaceFallback(RightEyeRest, ref _rightStoredFallback, rest);
+            return rest;
+        }
+        _restSure = false;
+        var found = eye.LocalRotation.Value;
+        if (store != null && !(store.Value.LengthSquared > 0.25f) && Slot is { IsUnderLocalUser: true })
+        {
+            using (World?.DataModelPermissions?.EnterSystemBypass())
+                store.Value = found;
+            if (ReferenceEquals(store, LeftEyeRest))
+                _leftStoredFallback = found;
+            else if (ReferenceEquals(store, RightEyeRest))
+                _rightStoredFallback = found;
+        }
+        return found;
+    }
+
+    private bool SkeletonRest(Slot eye, out floatQ rest) => SkeletonRestAt(eye, Slot, out rest);
+
+    private bool SkeletonRestAt(Slot eye, Slot searchRoot, out floatQ rest)
+    {
+        rest = floatQ.Identity;
+        var parent = eye.Parent;
+        foreach (var skeleton in OwnParts.Components<SkeletonBuilder>(searchRoot))
+        {
+            int count = System.Math.Min(skeleton.BoneSlots.Count, skeleton.RestPoseTransforms.Count);
+            int at = -1;
+            bool parentListed = false;
+            for (int i = 0; i < count; i++)
+            {
+                var bone = skeleton.BoneSlots[i];
+                if (ReferenceEquals(bone, eye))
+                    at = i;
+                else if (parent != null && ReferenceEquals(bone, parent))
+                    parentListed = true;
+            }
+            if (at >= 0 && parentListed && TrackerFit.TryDecompose(skeleton.RestPoseTransforms[at], out _, out var found)
+                && found.LengthSquared > 0.25f)
+            {
+                rest = found.Normalized;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // only a skeleton rest is taken now, the eye's own rotation is the driven look by this point
+    private void RecheckRests()
+    {
+        _restRecheck = 1f;
+        _restTries++;
+        bool sure = true;
+        if (_leftEye is { IsDestroyed: false } && !(_pivots && LeftEyeRest.Value.LengthSquared > 0.25f))
+        {
+            if (SkeletonRest(_leftEye, out var rest))
+            {
+                if (_pivots) _leftFoundRest = rest;
+                else
+                {
+                    _leftRestLocal = rest;
+                    ReplaceFallback(LeftEyeRest, ref _leftStoredFallback, rest);
+                }
+            }
+            else
+                sure = false;
+        }
+        if (_rightEye is { IsDestroyed: false } && !(_pivots && RightEyeRest.Value.LengthSquared > 0.25f))
+        {
+            if (SkeletonRest(_rightEye, out var rest))
+            {
+                if (_pivots) _rightFoundRest = rest;
+                else
+                {
+                    _rightRestLocal = rest;
+                    ReplaceFallback(RightEyeRest, ref _rightStoredFallback, rest);
+                }
+            }
+            else
+                sure = false;
+        }
+        _restSure = sure;
+    }
+
+    private void ReplaceFallback(Sync<floatQ> store, ref floatQ fallback, floatQ rest)
+    {
+        // the saved fallback would hide a late skeleton rest forever so replace only what we wrote - xlinka
+        if (fallback.LengthSquared > 0.25f && store.Value.Equals(fallback) && Slot is { IsUnderLocalUser: true })
+        {
+            using (World?.DataModelPermissions?.EnterSystemBypass())
+                store.Value = rest;
+        }
+        fallback = default;
     }
 
     private void ReleaseLookTargets()

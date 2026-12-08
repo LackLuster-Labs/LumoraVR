@@ -34,7 +34,8 @@ public sealed class FullBodyIKSolver
         // the point itself
         public bool HasBendGoal;
         public float3 BendGoal;
-        // tracker facing holds the bend plane near a straight limb where joint position cannot define it; zero means no facing constraint - xlinka
+        // tracker facing holds the bend plane near a straight limb where joint positions cant define it, zero = no facing
+        // constraint - xlinka
         public float3 BendSteer;
 
         // Rotation is FOOT-FRAME, identity = flat facing body forward, not a bone rotation
@@ -62,6 +63,7 @@ public sealed class FullBodyIKSolver
     public float ArmLift = 0.45f;             // roll-up gain, shoulder rolls up by this in rad at a fully-overhead reach
     public float MaxStretch = 1.08f;       // max leg over-extension past rest length
     public float ArmMaxStretch = 1.08f;    // how long an arm may grow to keep its hand on the target
+    public float HandSpread;               // rad an untracked arm hangs out from the body, a tracked elbow swings out
     public float SpineStiffness = 0.2f;    // base pull toward the straight hips->head line
     public float BendGoalWeight = 1f;      // 0..1 swivel blend from the computed pole toward the bend goal
     public float TwistRelax = 0.5f;        // forearm roll distributed toward the hand
@@ -110,6 +112,9 @@ public sealed class FullBodyIKSolver
     public float HeadBobWeight;             // 0..1, speed-faded by the component
     public bool HeadHoldsView;              // worn in a headset the real head is where the head bone goes, the hips give way
     public bool ArmsHangAlongBody;          // a posed body, free arms hang down the torso not down the world -xlinka
+    // a point the chest turns to face, a posing rig's chest handle, the spine from the hips up bends to it and the head
+    // keeps its facing. left invalid unless something forces it - xlinka
+    public Target ChestGoal;
     public float HeldFootReach { get; private set; } // metres a planted foot can stand from under hips that cannot fall
     public float LocomotionWeight;          // 0..1 how much the body is walking, speed-faded by the component
 
@@ -131,7 +136,7 @@ public sealed class FullBodyIKSolver
     // 0 disables, untracked hands add nothing
     public float ChestFollowHands = 0.2f;
 
-    // ARMDIAG source: Rest or Goal when that contribution exceeds half; otherwise Hand.
+    // ARMDIAG source, Rest or Goal when that contribution is over half, else Hand
     public enum PoleSource : byte { None, Rest, Hand, Goal }
 
     public struct PoleDebug
@@ -1263,6 +1268,7 @@ public sealed class FullBodyIKSolver
         _armCrouch += (_crouchLerp - _armCrouch) * (1f - MathF.Exp(-MathF.Max(DeltaTime, 0f) * 8f));
 
         SolveSpine(in headTarget, in pelvisTarget, in leftFoot, in rightFoot);
+        ApplyChestGoal();
         TurnChestTowardHands(in leftHand, in rightHand, in headTarget);
         ApplyBreathing(in headTarget);
 
@@ -1273,8 +1279,9 @@ public sealed class FullBodyIKSolver
         // MeasureBind positions are the unsolved skeletons
         _curBodyCentre = (Gp(_spine[0]) + Gp(_spine[_spine.Count - 1])) * 0.5f;
 
-        // derive arm side from its position rather than its label because imports may swap named sides
-        // hanging arms use body down for tilted poses and the flat frame is restored after solving; left=-1, right=+1 - xlinka
+        // arm side comes from its position not its label cos imports can swap the named sides, bloody things
+        // hanging arms use body down for tilted poses and the flat frame is restored after solving
+        // left = -1, right = +1 - xlinka
         float3 flatForward = _curBodyForward, flatRight = _curBodyRight;
         _hangDown = float3.Down;
         if (ArmsHangAlongBody && float3.Cross(SolveForward, SolveUp) is var bodyRight && bodyRight.LengthSquared > 1e-8f)
@@ -1590,6 +1597,35 @@ public sealed class FullBodyIKSolver
         var hips = _spine[0];
         WriteGlobalRotation(hips, (turn * _bindHipsRot).Normalized);
         WriteGlobalPosition(hips, SolveEffectorCenter + turn * (_bindHipsPos - SolveSkeletonCenter));
+    }
+
+    // the chest turned to face the goal, the share of the turn growing up the spine from the hips to the chest, then the
+    // head given its facing back. the turn is the chests forward swung onto the line to the goal - xlinka
+    private void ApplyChestGoal()
+    {
+        var goal = ChestGoal;
+        if (!goal.Valid || goal.PositionWeight <= 1e-4f || ChestBone() is not { } chest)
+            return;
+        int top = _spine.IndexOf(chest);
+        if (top < 1)
+            return;
+        ChestFrame(out float3 forward, out _);
+        float3 to = goal.Position - Gp(chest);
+        if (to.LengthSquared < 1e-8f || forward.LengthSquared < 1e-8f)
+            return;
+        var head = _spine[^1];
+        floatQ headRotation = Gr(head);
+        floatQ turn = FabrikSolver.FromToRotation(forward.Normalized, to.Normalized);
+        float weight = System.Math.Clamp(goal.PositionWeight, 0f, 1f);
+        float total = top * (top + 1) * 0.5f;
+        for (int i = 1; i <= top; i++)
+        {
+            var bone = _spine[i];
+            floatQ share = floatQ.Slerp(floatQ.Identity, turn, weight * i / total);
+            WriteGlobalRotation(bone, (share * Gr(bone)).Normalized);
+        }
+        if (!ReferenceEquals(head, chest))
+            WriteGlobalRotation(head, headRotation);
     }
 
     private void TurnChestTowardHands(in Target leftHand, in Target rightHand, in Target headTarget)
@@ -2159,6 +2195,17 @@ public sealed class FullBodyIKSolver
             + _curBodyForward * (armReach * 0.12f);
     }
 
+    // hand spacing turns the hang out about the body forward so the whole arm clears a wide body, elbow and all
+    private float3 SpreadHang(float3 root, float3 end, float side)
+    {
+        if (HandSpread <= 1e-4f)
+            return end;
+        float3 axis = float3.Cross(_hangDown, _curBodyRight * side);
+        return axis.LengthSquared > 1e-8f
+            ? root + floatQ.AxisAngleRad(axis.Normalized, HandSpread) * (end - root)
+            : end;
+    }
+
     private float3 ProceduralArm(bool isLeft, float3 root, float3 hangEnd, float upperLen, float lowerLen, float side,
         out float3 elbow)
     {
@@ -2332,6 +2379,7 @@ public sealed class FullBodyIKSolver
         float3 restEnd = _authoredArmsHang && restPose.Valid
             ? root + restPose.RootToEnd
             : NaturalArmHang(root, armReach, side);
+        restEnd = SpreadHang(root, restEnd, side);
 
         // an arm not fully on its hand target is the leg-driven pendulum, built from the hang as shoulder and elbow
         // angles
@@ -2617,6 +2665,16 @@ public sealed class FullBodyIKSolver
                 if (restW >= 0.5f)
                     debug.Source = PoleSource.Rest;
             }
+        }
+
+        // hand spacing swings the elbow out about the shoulder to hand line, half as far again as the hang since the
+        // elbow is all that moves. the hand stays on its target, and it fades as the arm rises clear of the body
+        if (HandSpread > 1e-4f)
+        {
+            ChestFrame(out _, out float3 chestUp);
+            float low = 1f - SmoothStep(RaisedElbowStart, RaisedElbowFull, float3.Dot(axis, chestUp));
+            if (low > 1e-4f)
+                dir = floatQ.AxisAngleRad(axis, -side * HandSpread * 1.5f * low) * dir;
         }
 
         if (target.HasBendGoal && TryPerpendicular(SteerBend(root, goalPos, target.BendGoal, target.BendSteer, reach * 0.5f) - root, axis, out float3 goalDir))
@@ -2977,7 +3035,7 @@ public sealed class FullBodyIKSolver
         if (found == null || _rig.Slot == null)
             return found;
         // a physics chain like a long coat or skirt ending by the ankle isnt a leg. toes can jiggle
-        foreach (var chain in OwnParts.Components<DynamicBoneChain>(_rig.Slot))
+        foreach (var chain in OwnParts.Components<SpringChain>(_rig.Slot))
         {
             foreach (var bone in found.OwnBones)
             {
@@ -2989,7 +3047,7 @@ public sealed class FullBodyIKSolver
     }
 
     // the chain root only anchors, everything after it is simulated
-    private bool Swings(DynamicBoneChain chain, Slot bone)
+    private bool Swings(SpringChain chain, Slot bone)
     {
         if (chain.Bones.Count > 0)
             return chain.Bones.Contains(bone) && !ReferenceEquals(bone, chain.Root.Target ?? chain.Bones[0]);
@@ -3160,7 +3218,7 @@ public sealed class FullBodyIKSolver
                 }
             }
         }
-        foreach (var copy in OwnParts.Components<Lumora.Core.Components.Utility.CopyGlobalTransform>(rigSlot))
+        foreach (var copy in OwnParts.Components<Lumora.Core.Components.Utility.CopyWorldTransform>(rigSlot))
         {
             if (Takes(copy.Slot) && InUpperBody(copy.Source.Target))
                 _boneFollowers.Add(copy);
@@ -3382,15 +3440,6 @@ public sealed class FullBodyIKSolver
             var bindings = mesh.RawBoneBindings;
             if (!mesh.HasBoneBindings || bindings == null || bindings.Length < mesh.VertexCount)
                 continue;
-            var byName = new Dictionary<string, Slot>();
-            if (r.Skeleton.Target is { } skeleton)
-            {
-                foreach (var slot in skeleton.BoneSlots)
-                {
-                    if (slot is { IsDestroyed: false } && slot.SlotName.Value is { } name)
-                        byName.TryAdd(name, slot);
-                }
-            }
             // bone at rest under the mapped skeleton times its bind pose skins a vertex at rest
             // a mesh whose bind poses dont match its rest draws bent even standing still, cursed, so every weight
             // counts
@@ -3398,14 +3447,13 @@ public sealed class FullBodyIKSolver
             var toRest = new float4x4?[mesh.BoneCount];
             for (int b = 0; b < mesh.BoneCount; b++)
             {
-                if (byName.TryGetValue(mesh.GetBoneName(b) ?? string.Empty, out var bone))
-                    bones[b] = bone;
+                bones[b] = r.ResolveBone(mesh, b);
             }
             float4x4? ToRest(int b)
             {
                 if (b < 0 || b >= bones.Length || bones[b] is not { } bone)
                     return null;
-                return toRest[b] ??= float4x4.TRS(RestPosition(bone), RestRotation(bone), Gs(bone)) * mesh.GetBoneBindPose(b);
+                return toRest[b] ??= float4x4.TRS(RestPosition(bone), RestRotation(bone), Gs(bone)) * r.BoneBindPose(mesh, b);
             }
             int count = System.Math.Min(positions.Length, mesh.VertexCount);
             for (int i = 0; i < count; i++)

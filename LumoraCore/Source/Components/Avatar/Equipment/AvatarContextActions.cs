@@ -7,7 +7,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 namespace Lumora.Core.Components.Avatar;
 
 [ComponentCategory("Users/Avatar")]
-public class AvatarContextActions : ContextMenuItemSource
+public class AvatarContextActions : ContextMenuOffer
 {
     public override void PopulateContextMenu(ContextMenuPage page, ContextMenuContext context)
     {
@@ -23,6 +23,7 @@ public class AvatarContextActions : ContextMenuItemSource
             var targetSlot = avatarRoot.Slot;
             page.AddItem(new ContextMenuItem
             {
+                Colour = ActionColour.EquipAvatar,
                 Label = AvatarLocale.Equip.Resolve(),
                 FillColor = new[] { 0.14f, 0.30f, 0.18f, 0.92f },
                 OnPressed = _ =>

@@ -317,7 +317,7 @@ public class TrackerSlotManager : Component
         // walks the hierarchy
         var slot = userRoot.AddSlot(tracker.PublicID);
 
-        var positioner = slot.AttachComponent<TrackedDevicePositioner>();
+        var positioner = slot.AttachComponent<TrackedDeviceDriver>();
         // bound to THIS device not by body node so two trackers can share a role and an unmapped tracker still
         // follows something real
         positioner.DeviceIndex.Value = tracker.DeviceIndex;
@@ -328,7 +328,7 @@ public class TrackerSlotManager : Component
         var user = World?.LocalUser;
         if (user != null)
         {
-            var stream = slot.AttachComponent<TransformStreamDriver>();
+            var stream = slot.AttachComponent<StreamedTransform>();
             // every sync tick like the head and hands, otherwise a stream made after the user went live keeps period
             // 0 and never sends
             stream.PositionStream.Target =

@@ -8,8 +8,8 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Core.Components;
 
-// Chains run in parallel only if neither reads a slot written by the other. Conflicts retain the serial order.
-internal sealed class DynamicBoneOrder
+// chains only run in parallel when neither reads a slot the other writes, a clash keeps the serial order
+internal sealed class SpringChainOrder
 {
     // slot -> first entry in _writers of the chains writing it
     private readonly Dictionary<Slot, int> _written = new(ReferenceEqualityComparer.Instance);
@@ -69,7 +69,7 @@ internal sealed class DynamicBoneOrder
     public ReadOnlySpan<int> Earlier(int id)
         => id < 0 || id >= _count ? ReadOnlySpan<int>.Empty : new ReadOnlySpan<int>(_earlier, _earlierStart[id], _earlierCount[id]);
 
-    public void Rebuild(List<DynamicBoneChain> chains)
+    public void Rebuild(List<SpringChain> chains)
     {
         long start = Stopwatch.GetTimestamp();
         _dirty = false;

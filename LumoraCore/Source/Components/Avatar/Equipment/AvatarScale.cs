@@ -29,7 +29,7 @@ public class AvatarScale : Component, IAvatarEquipReceiver
             root.ScaleTo(Scale.Value, 0f);
     }
 
-    public void OnDequip(AvatarSocket slot) { }
+    public void OnUnequip(AvatarSocket slot) { }
 
     // worn avatar's scale, or 1
     public static float DefaultFor(UserRoot? root)

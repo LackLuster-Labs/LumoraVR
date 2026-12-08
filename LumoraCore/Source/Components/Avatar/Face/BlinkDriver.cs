@@ -67,6 +67,26 @@ public sealed class BlinkDriver : Component, IFaceDriver
     public float LeftShut { get; private set; }
     public float RightShut { get; private set; }
 
+    public BlinkDriver()
+    {
+        LidMesh.OnTargetChange += _ => FaceShapesChanged();
+        ExactLids.Changed += _ => FaceShapesChanged();
+        BlinkShape.Changed += _ => FaceShapesChanged();
+        LeftBlinkShape.Changed += _ => FaceShapesChanged();
+        RightBlinkShape.Changed += _ => FaceShapesChanged();
+        LookUpShape.Changed += _ => FaceShapesChanged();
+        LookDownShape.Changed += _ => FaceShapesChanged();
+        LidBones.OnChanged += _ => FaceShapesChanged();
+        LidShapeMeshes.OnChanged += _ => FaceShapesChanged();
+        FaceMappingChanges.Watch(LidOpen, FaceShapesChanged);
+        FaceMappingChanges.Watch(LidShut, FaceShapesChanged);
+        FaceMappingChanges.Watch(LidUp, FaceShapesChanged);
+        FaceMappingChanges.Watch(LidDown, FaceShapesChanged);
+        FaceMappingChanges.Watch(LidShapeNames, FaceShapesChanged);
+        FaceMappingChanges.Watch(LidShapeSides, FaceShapesChanged);
+        FaceMappingChanges.Watch(LidShapeStates, FaceShapesChanged);
+    }
+
     public override void OnInit()
     {
         base.OnInit();

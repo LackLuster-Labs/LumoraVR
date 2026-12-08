@@ -24,7 +24,7 @@ public interface IAvatarEquippable : IWorldElement
 
     void Equip(AvatarSocket slot);
 
-    void Dequip();
+    void Unequip();
 
     void AllowEquip(User user);
 }
@@ -35,7 +35,7 @@ public interface IAvatarEquipReceiver
 
     void OnEquip(AvatarSocket slot);
 
-    void OnDequip(AvatarSocket slot);
+    void OnUnequip(AvatarSocket slot);
 }
 
 public interface IPoseFilter : IWorldElement

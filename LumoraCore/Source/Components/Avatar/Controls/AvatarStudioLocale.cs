@@ -15,7 +15,7 @@ public static class AvatarStudioLocale
     public static readonly LocaleText Rigless = "AvatarStudio.Status.Rigless".AsLocale("No rig here: what sits at each marker\nbecomes that part. Create when ready.");
 
     public static readonly LocaleText HeadSection = "AvatarStudio.Section.Head".AsLocale("HEAD");
-    public static readonly LocaleText CenterHead = "AvatarStudio.CenterHead".AsLocale("Center Head");
+    public static readonly LocaleText CenterHead = "AvatarStudio.CenterHead".AsLocale("Centre the Head");
     public static readonly LocaleText Forward = "AvatarStudio.Axis.Forward".AsLocale("Fwd");
     public static readonly LocaleText Up = "AvatarStudio.Axis.Up".AsLocale("Up");
     public static readonly LocaleText Right = "AvatarStudio.Axis.Right".AsLocale("Right");
@@ -24,16 +24,16 @@ public static class AvatarStudioLocale
     public static readonly LocaleText Body = "AvatarStudio.Body".AsLocale("Body");
     public static readonly LocaleText FitPelvis = "AvatarStudio.FitPelvis".AsLocale("Fit Pelvis From Legs");
     public static readonly LocaleText AlignAll = "AvatarStudio.AlignAll".AsLocale("Align All");
-    public static readonly LocaleText AlignToolAnchors = "AvatarStudio.AlignToolAnchors".AsLocale("Align Tool Anchors");
+    public static readonly LocaleText AlignToolAnchors = "AvatarStudio.AlignToolAnchors".AsLocale("Line Up Tool Grips");
     public static readonly LocaleText Create = "AvatarStudio.Create".AsLocale("Create Avatar");
     public static readonly LocaleText OptionsSection = "AvatarStudio.Section.Options".AsLocale("OPTIONS");
 
     public static readonly LocaleText MirrorEditing = "AvatarStudio.Option.Mirror".AsLocale("Mirror editing");
-    public static readonly LocaleText CalibrateFeet = "AvatarStudio.Option.Feet".AsLocale("Calibrate feet");
-    public static readonly LocaleText CalibratePelvis = "AvatarStudio.Option.Pelvis".AsLocale("Calibrate pelvis");
-    public static readonly LocaleText SetupEyes = "AvatarStudio.Option.Eyes".AsLocale("Set up eyes");
+    public static readonly LocaleText CalibrateFeet = "AvatarStudio.Option.Feet".AsLocale("Measure feet");
+    public static readonly LocaleText CalibratePelvis = "AvatarStudio.Option.Pelvis".AsLocale("Measure pelvis");
+    public static readonly LocaleText SetupEyes = "AvatarStudio.Option.Eyes".AsLocale("Moving eyes");
     public static readonly LocaleText ShowDirections = "AvatarStudio.Option.Directions".AsLocale("Show directions");
-    public static readonly LocaleText ShowToolAnchors = "AvatarStudio.Option.ToolAnchors".AsLocale("Show tool anchors");
+    public static readonly LocaleText ShowToolAnchors = "AvatarStudio.Option.ToolAnchors".AsLocale("Show tool grips");
     public static readonly LocaleText Quadruped = "AvatarStudio.Option.Quadruped".AsLocale("Quadruped");
     public static readonly LocaleText Taur = "AvatarStudio.Option.Taur".AsLocale("Taur");
     public static readonly LocaleText On = "Widget.Toggle.On".AsLocale("On");

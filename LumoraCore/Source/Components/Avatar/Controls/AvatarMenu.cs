@@ -10,7 +10,7 @@ namespace Lumora.Core.Components.Avatar;
 
 // wearer only, an avatar held or standing in the world also hangs under a user root -xlinka
 [ComponentCategory("Users/Avatar")]
-public class AvatarMenu : ContextMenuItemSource
+public class AvatarMenu : ContextMenuOffer
 {
     public readonly Sync<string> Label;
 
@@ -82,6 +82,7 @@ public class AvatarMenu : ContextMenuItemSource
 
         page.AddItem(new ContextMenuItem
         {
+            Colour = ActionColour.Avatar,
             Label = label,
             FillColor = WedgeFill,
             SubPage = menu,

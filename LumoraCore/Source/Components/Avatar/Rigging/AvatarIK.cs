@@ -44,7 +44,15 @@ public class AvatarIK : Component, IAvatarEquipReceiver
     public readonly Sync<float> UserResizeThreshold = null!;
     public readonly Sync<bool> UseProceduralFeet = null!;
     public readonly Sync<bool> IKEnabled = null!;
-    public readonly Sync<bool> ForceTpose = null!;
+    [OldName("ForceTpose")]
+    public readonly Sync<bool> BindInTPose = null!;
+    // the avatars own pose proxies taken as goals whatever tracks that part, a posing rig moves them by hand. a proxy
+    // with a Target child stands for the bone through it, as an avatar from a package keeps its proxies - xlinka
+    public readonly Sync<bool> ForcePelvisProxy = null!;
+    public readonly Sync<bool> ForceChestProxy = null!;
+    public readonly Sync<bool> ForceElbowProxies = null!;
+    public readonly Sync<bool> ForceKneeProxies = null!;
+    public readonly Sync<bool> ForceFeetProxies = null!;
     // see LegMode, Auto reads the rig. digitigrade-looking legs get a "Digi Legs" switch in the avatar menu driving
     // this, changes ease over, no pop
     [Group("Legs")]
@@ -69,6 +77,9 @@ public class AvatarIK : Component, IAvatarEquipReceiver
     public readonly Sync<float> ArmLift = null!;            // deg the shoulder rolls up at a fully-overhead reach
     [Group("Arms")]
     public readonly Sync<float> ArmStretch = null!;
+    // the wearer's Hand Spacing, untracked arms hang this far out from the body and tracked elbows swing out half again
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
+    public readonly Sync<float> HandSpacing = null!;
     public readonly Sync<float> BendGoalWeight = null!;
     public readonly Sync<float> TwistRelax = null!;
     public readonly Sync<float> ChestFollowHands = null!;   // 0..1 chest yaw toward tracked hands
@@ -320,7 +331,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         LumoraLogger.Debug($"AvatarIK: Equipped to {slot.Node.Value}");
     }
 
-    public void OnDequip(AvatarSocket slot)
+    public void OnUnequip(AvatarSocket slot)
     {
         _equipRevision++;
         _suspendSolve = true;
@@ -340,7 +351,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
             using (World?.DataModelPermissions?.EnterSystemBypass())
                 Slot.LocalScale.Value = Slot.LocalScale.Value / comp;
         }
-        LumoraLogger.Debug($"AvatarIK: Dequipped from {slot.Node.Value}");
+        LumoraLogger.Debug($"AvatarIK: Unequipped from {slot.Node.Value}");
     }
 
     public bool HasRestPose
@@ -518,7 +529,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         UserResizeThreshold.Value = 0.2f;
         UseProceduralFeet.Value = true;
         IKEnabled.Value = true;
-        ForceTpose.Value = false;
+        BindInTPose.Value = false;
         Legs.Value = LegMode.Auto;
 
         SpineStiffness.Value = 0.2f;
@@ -529,6 +540,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         ShoulderPitchDown.Value = 15f;
         ArmLift.Value = 26f;
         ArmStretch.Value = 1.08f;
+        HandSpacing.Value = 0f;
         // 1 = a bend goal is an elbow/knee tracker and decides the swivel
         BendGoalWeight.Value = 1f;
         TwistRelax.Value = 0.5f;
@@ -754,7 +766,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
             _gait.Landed += OnGaitLanded;
         }
 
-        _suppressLocomotionAnimation = LocomotionAnimationSuppressor.IsSuppressed(Slot, out bool suppressFeet);
+        _suppressLocomotionAnimation = WalkAnimationHold.IsSuppressed(Slot, out bool suppressFeet);
         _suppressProceduralFeet = suppressFeet || BodyAnimation.Target?.ReplacesFeet == true;
 
         using var bypass = World?.DataModelPermissions?.EnterSystemBypass();
@@ -811,6 +823,9 @@ public class AvatarIK : Component, IAvatarEquipReceiver
     private const float KneeGoalAhead = 0.5f;       // m ahead of it
     private float _pelvisDriveWeight;
     private float _feetDriveWeight;
+    private float _chestForceWeight;
+    private bool _pelvisForced;
+    private bool _feetForced;
     private bool _pelvisDriven;
     private bool _pelvisProvided;
     private bool _ownSit;
@@ -832,12 +847,17 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         // an avatars own sitting layer poses it in a seat, what the seat lays on hips and feet stands down and the
         // seat still holds where the user is. real trackers stay -xlinka
         _ownSit = BodyAnimation.Target?.SitPosed == true;
-        _pelvisDriven = IsBodyNodeDriven(_pelvisNode.Target) && !(_ownSit && IsProvided(_pelvisNode.Target));
-        _pelvisProvided = _pelvisDriven && IsProvided(_pelvisNode.Target);
-        _feetDriven = IsBodyNodeDriven(_leftFootNode.Target) && IsBodyNodeDriven(_rightFootNode.Target)
+        bool pelvisTracked = IsBodyNodeDriven(_pelvisNode.Target);
+        _pelvisForced = !pelvisTracked && ForcePelvisProxy.Value && ForcedPoint(_pelvisProxy) != null;
+        _pelvisDriven = (pelvisTracked || _pelvisForced) && !(_ownSit && IsProvided(_pelvisNode.Target));
+        _pelvisProvided = _pelvisDriven && !_pelvisForced && IsProvided(_pelvisNode.Target);
+        bool feetTracked = IsBodyNodeDriven(_leftFootNode.Target) && IsBodyNodeDriven(_rightFootNode.Target);
+        _feetForced = !feetTracked && ForceFeetProxies.Value && ForcedPoint(_leftFootProxy) != null && ForcedPoint(_rightFootProxy) != null;
+        _feetDriven = (feetTracked || _feetForced)
             && !(_ownSit && (IsProvided(_leftFootNode.Target) || IsProvided(_rightFootNode.Target)));
-        bool leftProvided = _feetDriven && IsProvided(_leftFootNode.Target);
-        bool rightProvided = _feetDriven && IsProvided(_rightFootNode.Target);
+        bool leftProvided = _feetDriven && !_feetForced && IsProvided(_leftFootNode.Target);
+        bool rightProvided = _feetDriven && !_feetForced && IsProvided(_rightFootNode.Target);
+        _chestForceWeight = Ease(_chestForceWeight, ForceChestProxy.Value && ForcedPoint(_chestProxy) != null, step, step);
         _bodyProvided = _pelvisProvided || (leftProvided && rightProvided);
 
         _pelvisDriveWeight = Ease(_pelvisDriveWeight, _pelvisDriven, step, step);
@@ -847,17 +867,20 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         if (userSlot == null || userSlot.IsDestroyed)
             return;
 
-        if (_pelvisDriven && _pelvisProxy.Target is { IsDestroyed: false } pelvisProxy)
+        if (_pelvisDriven && (_pelvisForced ? ForcedPoint(_pelvisProxy) : _pelvisProxy.Target) is { IsDestroyed: false } pelvisProxy)
         {
             _pelvisCachePos = userSlot.GlobalPointToLocal(pelvisProxy.GlobalPosition);
-            _pelvisCacheRot = userSlot.GlobalRotationToLocal(pelvisProxy.GlobalRotation);
+            _pelvisCacheRot = userSlot.GlobalRotationToLocal(AvatarPoseDriver.RotationInOwnFrame(pelvisProxy));
             _pelvisCacheBodyFrame = _pelvisProvided;
             _pelvisCached = true;
         }
 
         if (_feetDriven && _solver.IsReady
-            && CacheDrivenFoot(userSlot, true, _leftFootProxy.Target, leftProvided, ref _leftFootCachePos, ref _leftFootCacheRot)
-            && CacheDrivenFoot(userSlot, false, _rightFootProxy.Target, rightProvided, ref _rightFootCachePos, ref _rightFootCacheRot))
+            && (_feetForced
+                ? CacheForcedFoot(userSlot, true, ref _leftFootCachePos, ref _leftFootCacheRot)
+                    && CacheForcedFoot(userSlot, false, ref _rightFootCachePos, ref _rightFootCacheRot)
+                : CacheDrivenFoot(userSlot, true, _leftFootProxy.Target, leftProvided, ref _leftFootCachePos, ref _leftFootCacheRot)
+                    && CacheDrivenFoot(userSlot, false, _rightFootProxy.Target, rightProvided, ref _rightFootCachePos, ref _rightFootCacheRot)))
         {
             _leftFootCacheProvided = leftProvided;
             _rightFootCacheProvided = rightProvided;
@@ -874,9 +897,44 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         if (proxy == null || proxy.IsDestroyed)
             return false;
         float3 worldPosition = proxy.GlobalPosition;
-        floatQ worldFrame = provided ? proxy.GlobalRotation : _solver.FootFrameFromBone(left, proxy.GlobalRotation);
+        floatQ tracked = AvatarPoseDriver.RotationInOwnFrame(proxy);
+        floatQ worldFrame = provided ? tracked : _solver.FootFrameFromBone(left, tracked);
         position = userSlot.GlobalPointToLocal(worldPosition);
         frame = userSlot.GlobalRotationToLocal(worldFrame);
+        return true;
+    }
+
+    // the point a forced proxy stands for, its Target child where it has one, else the proxy itself
+    private static Slot? ForcedPoint(SyncRef<Slot> proxy)
+    {
+        var slot = proxy.Target;
+        if (slot == null || slot.IsDestroyed)
+            return null;
+        return slot.FindChild("Target", recursive: false) is { IsDestroyed: false } target ? target : slot;
+    }
+
+    // a forced foot proxy stands for the toes where the rig has them, the way the stored stance keyed it, so the foot
+    // bone goal comes back off the toes through the bones as they stand now - xlinka
+    private bool CacheForcedFoot(Slot userSlot, bool left, ref float3 position, ref floatQ frame)
+    {
+        var point = ForcedPoint(left ? _leftFootProxy : _rightFootProxy);
+        var rig = Rig.Target;
+        if (point == null || rig == null)
+            return false;
+        float3 worldPosition = point.GlobalPosition;
+        floatQ worldRotation = point.GlobalRotation;
+        var foot = rig.TryGetBone(left ? Lumora.Core.Input.BodyNode.LeftFoot : Lumora.Core.Input.BodyNode.RightFoot);
+        var toes = rig.TryGetBone(left ? Lumora.Core.Input.BodyNode.LeftToes : Lumora.Core.Input.BodyNode.RightToes);
+        if (foot != null && toes != null && !foot.IsDestroyed && !toes.IsDestroyed && toes.IsDescendantOf(foot))
+        {
+            floatQ footRotation = foot.GlobalRotation;
+            floatQ toesInFoot = footRotation.Inverse * toes.GlobalRotation;
+            float3 toesOffset = footRotation.Inverse * (toes.GlobalPosition - foot.GlobalPosition);
+            worldRotation = (worldRotation * toesInFoot.Inverse).Normalized;
+            worldPosition -= worldRotation * toesOffset;
+        }
+        position = userSlot.GlobalPointToLocal(worldPosition);
+        frame = userSlot.GlobalRotationToLocal(_solver.FootFrameFromBone(left, worldRotation));
         return true;
     }
 
@@ -1210,12 +1268,12 @@ public class AvatarIK : Component, IAvatarEquipReceiver
 
         // capture reads the bones so the stored rest goes in first. an unworn avatar holding a pose gets it back
         // after, the capture cant take it and nothing will solve over it -xlinka
-        var held = HasRestPose && !IsWorn && !ForceTpose.Value ? CaptureBoneLocalState(rig) : null;
+        var held = HasRestPose && !IsWorn && !BindInTPose.Value ? CaptureBoneLocalState(rig) : null;
         if (!ApplyRestPose() && storeRest)
             StoreRestPose(rig);
 
-        // ForceTpose is an opt-in rig setup fallback, the solver picks the untracked arm pose regardless of a saved A/T pose
-        if (ForceTpose.Value)
+        // BindInTPose is an opt-in rig setup fallback, the solver picks the untracked arm pose regardless of a saved A/T pose
+        if (BindInTPose.Value)
             rig.MakeTPose();
         _solver.Initialize(rig);
         CaptureGaitStance(rig);
@@ -1391,6 +1449,23 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         ArmStretch.Value = wanted;
     }
 
+    private float _handSpacingHeld = float.NaN;
+
+    // the wearer writes Hand Spacing the same way, every machine solves the arms from the synced value
+    private void ApplyHandSpacing()
+    {
+        if (UserRoot.Target?.IsLocalUserRoot != true)
+        {
+            _handSpacingHeld = float.NaN;
+            return;
+        }
+        float wanted = EngineSettings.HandSpacing;
+        if (wanted == _handSpacingHeld)
+            return;
+        _handSpacingHeld = wanted;
+        HandSpacing.Value = wanted;
+    }
+
     // reads final proxy poses and runs the FABRIK solve onto the rig bones. true means the solve was left for the batch
     private bool SolveBody(bool apart)
     {
@@ -1412,6 +1487,8 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         ApplyArmReach();
         _solver.ArmMaxStretch = ArmStretch.Value;
         _solver.MaxStretch = MathF.Min(ArmStretch.Value, LegStretchMost);
+        ApplyHandSpacing();
+        _solver.HandSpread = System.Math.Clamp(HandSpacing.Value, 0f, 90f) * deg2rad;
         _solver.BendGoalWeight = BendGoalWeight.Value;
         _solver.TwistRelax = TwistRelax.Value;
         _solver.ChestFollowHands = System.Math.Clamp(ChestFollowHands.Value, 0f, 1f);
@@ -1493,8 +1570,8 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         _leftHandTool?.ReportIKHandWeight(leftHandT.PositionWeight);
         _rightHandTool?.ReportIKHandWeight(rightHandT.PositionWeight);
 
-        ApplyBendGoal(ref leftHandT, _leftElbowProxy, _leftElbowNode);
-        ApplyBendGoal(ref rightHandT, _rightElbowProxy, _rightElbowNode);
+        ApplyBendGoal(ref leftHandT, _leftElbowProxy, _leftElbowNode, ForceElbowProxies.Value);
+        ApplyBendGoal(ref rightHandT, _rightElbowProxy, _rightElbowNode, ForceElbowProxies.Value);
 
         // logged AFTER the goals are attached so bendGoal= is what the solver sees. swivel fields and bone positions
         // are from the PREVIOUS solve -xlinka
@@ -1506,7 +1583,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         // FEET
         // plant re-asserted on the foot proxy right before the solve, whatever order the pose driver ran in -xlinka
         float footW = System.Math.Clamp(FootIKWeight.Value, 0f, 1f);
-        if (_gaitRunning)
+        if (_gaitRunning && WritesFootProxies)
         {
             if (_hasLeftPlant && _leftFootProxy.Target != null && !_leftFootProxy.Target.IsDestroyed)
                 WriteFoot(_leftFootProxy.Target, _leftFootPlant);
@@ -1515,8 +1592,9 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         }
         var leftFootT = BaseFootTarget(_leftFootProxy.Target, _hasLeftPlant, _leftFootPlant, _leftFootRot, _leftStepLift, bodyForwardRef, footW);
         var rightFootT = BaseFootTarget(_rightFootProxy.Target, _hasRightPlant, _rightFootPlant, _rightFootRot, _rightStepLift, bodyForwardRef, footW);
-        ApplyBendGoal(ref leftFootT, _leftKneeProxy, _leftKneeNode);
-        ApplyBendGoal(ref rightFootT, _rightKneeProxy, _rightKneeNode);
+        // forced knees only with the feet on proxies too, a walking leg keeps its own knee
+        ApplyBendGoal(ref leftFootT, _leftKneeProxy, _leftKneeNode, ForceKneeProxies.Value && _feetDriven);
+        ApplyBendGoal(ref rightFootT, _rightKneeProxy, _rightKneeNode, ForceKneeProxies.Value && _feetDriven);
         if (_feetDriveWeight > 1e-4f && _feetCached && userSlot != null && !userSlot.IsDestroyed)
         {
             float userScale = MathF.Max(MathF.Abs(userSlot.GlobalScale.x), 1e-4f);
@@ -1541,6 +1619,9 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         _solver.AnimatedRightFootProvided = _feetDriven && _feetCached && _rightFootCacheProvided;
         _solver.AnimatedGroundHeight = _grounding.Grounded && !_bodyProvided && UseProceduralFeet.Value
             ? AnimatedGroundHeight : null;
+        _solver.ChestGoal = _chestForceWeight > 1e-4f && ForcedPoint(_chestProxy) is { } chestPoint
+            ? new FullBodyIKSolver.Target { Valid = true, Position = chestPoint.GlobalPosition, PositionWeight = _chestForceWeight }
+            : default;
         PushLegMode();
         if (apart && _solver.PrepareApart(head, pelvis, leftHandT, rightHandT, leftFootT, rightFootT))
         {
@@ -1665,7 +1746,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
 
         LumoraLogger.Debug(
             $"AvatarIK[pose-diag] '{Slot.SlotName.Value}': avatarHeight={AvatarHeight.Value:F3} "
-            + $"userHeight={userHeight:F3} rootScale={scale:F3} forceTpose={ForceTpose.Value}");
+            + $"userHeight={userHeight:F3} rootScale={scale:F3} bindInTPose={BindInTPose.Value}");
 
         var hips = rig.TryGetBone(BodyNode.Hips);
         float soleY = TryFootBoneY(rig, out float sy) ? sy : 0f;
@@ -1799,6 +1880,17 @@ public class AvatarIK : Component, IAvatarEquipReceiver
             return fallback;
         reference = reference.Normalized;
 
+        // a screen user on the free look key turns the head alone, the body keeps the root's heading and only the neck
+        // limit below can move it - xlinka
+        float3 neck = reference;
+        bool bodyHeld = BodyHeadingHeld();
+        if (bodyHeld)
+        {
+            float3 held = FlattenDir(fallback);
+            if (held.LengthSquared > 1e-6f)
+                reference = held.Normalized;
+        }
+
         if (!_bodyForwardValid)
         {
             _bodyForwardRef = reference;
@@ -1846,9 +1938,13 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         }
 
         // clamp last so the neck limit survives the heading blend - xlinka
-        _bodyForwardRef = float3.LimitSwing(_bodyForwardRef, reference, MaxNeckTwist).Normalized;
+        _bodyForwardRef = float3.LimitSwing(_bodyForwardRef, bodyHeld ? neck : reference, MaxNeckTwist).Normalized;
         return _bodyForwardRef;
     }
+
+    // the wearer's head drive says so on every machine, a headset never holds it
+    private bool BodyHeadingHeld()
+        => !WornInHeadset() && UserRoot.Target?.GetRegisteredComponent<DesktopHeadDrive>() is { FreeLook.Value: true };
 
     private static float3 ComputeBodyForward(Slot? userSlot, Slot? headSlot)
     {
@@ -1856,7 +1952,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
             : headSlot != null && !headSlot.IsDestroyed ? headSlot
             : null;
         return source != null
-            ? FlattenDir(source.GlobalRotation * float3.Backward)
+            ? FlattenDir(AvatarPoseDriver.RotationInOwnFrame(source) * float3.Backward)
             : float3.Zero;
     }
 
@@ -2088,14 +2184,22 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         LumoraLogger.Debug(line);
     }
 
-    private static void ApplyBendGoal(ref FullBodyIKSolver.Target target, SyncRef<Slot> proxy, SyncRef<AvatarPoseDriver> node)
+    private static void ApplyBendGoal(ref FullBodyIKSolver.Target target, SyncRef<Slot> proxy, SyncRef<AvatarPoseDriver> node,
+        bool forced = false)
     {
         if ((node.Target?.IsTrackingAndActive ?? false) && proxy.Target != null && !proxy.Target.IsDestroyed)
         {
             target.HasBendGoal = true;
             target.BendGoal = proxy.Target.GlobalPosition;
             // calibration turns a tracked knee or elbow to face the way it bends -xlinka
-            target.BendSteer = proxy.Target.GlobalRotation * float3.Forward;
+            target.BendSteer = AvatarPoseDriver.RotationInOwnFrame(proxy.Target) * float3.Forward;
+        }
+        else if (forced && ForcedPoint(proxy) is { } point)
+        {
+            // a forced one is only a point to bend toward, nothing calibrated its facing - xlinka
+            target.HasBendGoal = true;
+            target.BendGoal = point.GlobalPosition;
+            target.BendSteer = float3.Zero;
         }
     }
 
@@ -2152,7 +2256,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         if (proxy == null || proxy.IsDestroyed)
             return default;
 
-        return TargetFromPose(proxy.GlobalPosition, proxy.GlobalRotation, offset);
+        return TargetFromPose(proxy.GlobalPosition, AvatarPoseDriver.RotationInOwnFrame(proxy), offset);
     }
 
     private static FullBodyIKSolver.Target ViewProxyTarget(Slot? proxy, in ReferenceOffset offset)
@@ -2160,7 +2264,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         if (proxy == null || proxy.IsDestroyed)
             return default;
 
-        return ViewTargetFromPose(proxy.GlobalPosition, proxy.GlobalRotation, offset);
+        return ViewTargetFromPose(proxy.GlobalPosition, AvatarPoseDriver.RotationInOwnFrame(proxy), offset);
     }
 
     // tracked rotation includes root and tracking space so keep it through a full turn, root forward is no view limit
@@ -2567,7 +2671,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
 
         var avatarSlot = bodySlot.GetComponent<AvatarSocket>();
         if (avatarSlot == null)
-            avatarSlot = bodySlot.GetComponent<TrackedDevicePositioner>()?.ObjectSlot.Target;
+            avatarSlot = bodySlot.GetComponent<TrackedDeviceDriver>()?.Socket.Target;
         if (avatarSlot == null)
             avatarSlot = OwnParts.Component<AvatarSocket>(bodySlot);
 
@@ -2577,8 +2681,8 @@ public class AvatarIK : Component, IAvatarEquipReceiver
             return;
         }
 
-        var dequippedObjects = new HashSet<IAvatarEquippable>();
-        if (!avatarSlot.PreEquip(poseNode, dequippedObjects))
+        var unequippedObjects = new HashSet<IAvatarEquippable>();
+        if (!avatarSlot.PreEquip(poseNode, unequippedObjects))
         {
             LumoraLogger.Warn($"AvatarIK: Failed to prepare {poseNode.Node.Value} for '{bodySlot.SlotName.Value}'");
             return;
@@ -2616,7 +2720,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
 
         var states = CaptureBoneLocalState(rig);
         bool restorePose = ResetBonesForMeasure();
-        if (!restorePose && ForceTpose.Value)
+        if (!restorePose && BindInTPose.Value)
         {
             rig.MakeTPose();
             restorePose = true;
@@ -2884,7 +2988,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
     private float MeasureFromDefaultBonePose(HumanoidRig rig)
     {
         var states = CaptureBoneLocalState(rig);
-        if (!ResetBonesForMeasure() && ForceTpose.Value)
+        if (!ResetBonesForMeasure() && BindInTPose.Value)
             rig.MakeTPose();
 
         float measured = 0f;
@@ -3015,6 +3119,17 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         if (!_viewOffset.Valid || UserRoot.Target == null || head == null || head.IsDestroyed)
             return false;
         point = head.GlobalPosition + head.GlobalRotation * _viewOffset.LocalPosition;
+        return true;
+    }
+
+    internal bool TryGetHandGripPoint(bool right, out float3 point)
+    {
+        point = default;
+        var offset = right ? _rightHandOffset : _leftHandOffset;
+        var hand = Rig.Target?.TryGetBone(right ? BodyNode.RightHand : BodyNode.LeftHand);
+        if (!offset.Valid || UserRoot.Target == null || hand == null || hand.IsDestroyed)
+            return false;
+        point = hand.GlobalPosition + hand.GlobalRotation * offset.LocalPosition;
         return true;
     }
 
@@ -3156,9 +3271,9 @@ public class AvatarIK : Component, IAvatarEquipReceiver
             : _gait.Right.Position, rightGroundY, _rightFootRot, rightTracked, rightStepped, touchedDown, fallSpeed);
         _leftLanded = _rightLanded = false;
 
-        if (_hasLeftPlant && _leftFootProxy.Target != null && !_leftFootProxy.Target.IsDestroyed)
+        if (_hasLeftPlant && WritesFootProxies && _leftFootProxy.Target != null && !_leftFootProxy.Target.IsDestroyed)
             WriteFoot(_leftFootProxy.Target, _leftFootPlant);
-        if (_hasRightPlant && _rightFootProxy.Target != null && !_rightFootProxy.Target.IsDestroyed)
+        if (_hasRightPlant && WritesFootProxies && _rightFootProxy.Target != null && !_rightFootProxy.Target.IsDestroyed)
             WriteFoot(_rightFootProxy.Target, _rightFootPlant);
 
         float speed = _gait.BodySpeed;
@@ -3585,7 +3700,8 @@ public class AvatarIK : Component, IAvatarEquipReceiver
             ? driver?.IsEquipped == true && driver.IsTrackingAndActive
             : driver?.IsTrackingAndActive == true;
 
-    // Ignore this avatar colliders. A missed cast differs from fallbackY; wearer feet always cast, while remote feet recast after movement or a few frames.
+    // ignores this avatars own colliders, a missed cast is not the same as fallbackY
+    // wearer feet always cast, remote feet only recast after they move or every few frames
     private struct GroundProbe
     {
         public bool Valid;
@@ -3692,6 +3808,11 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         v.y = 0f;
         return v.LengthSquared > 1e-8f ? v.Normalized : float3.Backward;
     }
+
+    // the plant goes on the foot proxies on the wearer's machine only, and never on ones a posing rig forces. the write is
+    // silent so another machine's copy kept it over the wearer's value for good, a guest saw posed feet on the floor
+    // - xlinka
+    private bool WritesFootProxies => !_feetForced && UserRoot.Target?.IsLocalUserRoot == true;
 
     private static void WriteFoot(Slot proxy, float3 worldPos)
     {

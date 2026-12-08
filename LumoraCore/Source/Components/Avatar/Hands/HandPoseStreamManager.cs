@@ -12,7 +12,7 @@ namespace Lumora.Core.Components.Avatar;
 // positions are owner-only, false on remote peers so blending a remote hand is rotation-only -xlinka
 [ComponentCategory("Users/Avatar/Hands")]
 [DefaultUpdateOrder(-10000)]
-public class HandPoseStreamManager : UserRootComponent, IHandPoseSourceComponent
+public class HandPoseStreamManager : UserRootPart, IHandPoseSourceComponent
 {
     private const string RotationStreamName = "Finger.Rotations";
     private const string LeftTrackingName = "Finger.LeftTracking";

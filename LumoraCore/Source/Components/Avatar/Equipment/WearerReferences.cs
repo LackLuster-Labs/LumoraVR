@@ -3,8 +3,8 @@
 
 namespace Lumora.Core.Components.Avatar;
 
-// The machine handling equip points user references at the wearer; unequip clears them.
-// With AllUnderSlot, References excludes entries from the subtree scan; otherwise it lists the references to set.
+// the machine handling the equip points user references at the wearer and unequip clears them
+// with AllUnderSlot References is what the subtree scan skips, otherwise its the list of references to set
 [ComponentCategory("Users/Avatar")]
 public class WearerReferences : Component, IAvatarEquipReceiver
 {
@@ -26,7 +26,7 @@ public class WearerReferences : Component, IAvatarEquipReceiver
             Point(slot?.Slot?.ActiveUserRoot?.ActiveUser);
     }
 
-    public void OnDequip(AvatarSocket slot)
+    public void OnUnequip(AvatarSocket slot)
     {
         if (MayWriteHere())
             Point(null);

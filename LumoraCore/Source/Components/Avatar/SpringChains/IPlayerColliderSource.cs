@@ -7,5 +7,5 @@ public interface IPlayerColliderSource
 {
     bool IsDestroyed { get; }
 
-    void Contribute(DynamicBoneManager manager);
+    void Contribute(SpringChainManager manager);
 }

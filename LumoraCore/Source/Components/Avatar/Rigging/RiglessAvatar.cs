@@ -36,7 +36,7 @@ internal static class RiglessAvatar
         {
             var slot = collider?.Slot;
             // floors and walls people stand on are the world, never a prop
-            if (slot == null || collider!.IsDestroyed || !collider.Enabled.Value || collider.CharacterCollider.Value
+            if (slot == null || collider!.IsDestroyed || !collider.Enabled.Value || collider.CharacterSolid.Value
                 || !slot.IsActive || IsOff(slot, studio))
                 continue;
             if (Touches(slot, collider.GetLocalBounds(), centre, reach))
@@ -142,7 +142,7 @@ internal static class RiglessAvatar
         // something people stand on under it, a whole place not a thing to wear
         foreach (var collider in colliders)
         {
-            if (collider is { IsDestroyed: false } && collider.CharacterCollider.Value && collider.Slot is { } under
+            if (collider is { IsDestroyed: false } && collider.CharacterSolid.Value && collider.Slot is { } under
                 && (ReferenceEquals(under, item) || under.IsDescendantOf(item)))
                 return false;
         }

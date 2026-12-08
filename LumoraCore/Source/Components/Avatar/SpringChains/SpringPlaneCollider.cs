@@ -7,21 +7,21 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// Chains stay on the front side of this infinite plane.
-[ComponentCategory("Physics/Dynamic Bones")]
-public class DynamicBonePlaneCollider : Component, IDynamicBoneCollider
+// chains stay on the front side of this infinite plane
+[ComponentCategory("Physics/Spring Chains")]
+public class SpringPlaneCollider : Component, ISpringCollider
 {
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Offset;
     public readonly Sync<float3> Normal;
 
-    public DynamicBonePlaneCollider()
+    public SpringPlaneCollider()
     {
         Offset = new Sync<float3>(this, float3.Zero);
         Normal = new Sync<float3>(this, float3.Up);
     }
 
-    public bool TryGetShape(out DynamicBoneColliderShape shape)
+    public bool TryGetShape(out SpringColliderShape shape)
     {
         if (!Enabled || Slot == null || Slot.IsDestroyed)
         {
@@ -36,7 +36,7 @@ public class DynamicBonePlaneCollider : Component, IDynamicBoneCollider
             return false;
         }
         float3 point = Slot.LocalPointToGlobal(Offset.Value);
-        shape = DynamicBoneColliderShape.FromPlane(in point, normal.Normalized);
+        shape = SpringColliderShape.FromPlane(in point, normal.Normalized);
         return true;
     }
 }

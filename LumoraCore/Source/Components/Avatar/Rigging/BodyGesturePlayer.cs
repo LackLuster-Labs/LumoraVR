@@ -15,7 +15,7 @@ namespace Lumora.Core.Components.Avatar;
 // LeftHand, RightHand . Fingers (float4 curl per joint: thumb, index, middle, ring) and . Splay (float, thumb) -xlinka
 [ComponentCategory("Users/Avatar")]
 [DefaultUpdateOrder(-900000)] // after the tracked device positioners put the nodes, before the IK reads them
-public sealed class BodyGesturePlayer : UserRootComponent
+public sealed class BodyGesturePlayer : UserRootPart
 {
     public const float ReferenceEyeHeight = 1.62f;
 
@@ -116,7 +116,7 @@ public sealed class BodyGesturePlayer : UserRootComponent
     }
 
     // a hand's tracked node is its controller's, the hand socket rides under it
-    private readonly List<TrackedDevicePositioner> _positioners = new();
+    private readonly List<TrackedDeviceDriver> _positioners = new();
 
     private Slot? Tracked(UserRoot root, BodyNode controller, BodyNode hand)
     {
@@ -127,9 +127,9 @@ public sealed class BodyGesturePlayer : UserRootComponent
         {
             if (positioner.IsDestroyed)
                 continue;
-            if (positioner.AutoBodyNode.Value == controller)
+            if (positioner.PreferredNode.Value == controller)
                 return positioner.Slot;
-            if (positioner.AutoBodyNode.Value == hand)
+            if (positioner.PreferredNode.Value == hand)
                 fallback = positioner.Slot;
         }
         return fallback;
@@ -206,7 +206,7 @@ public sealed class BodyGesturePlayer : UserRootComponent
         var local = parent != null ? parent.GlobalPointToLocal(global) : global;
         var localRotation = parent != null ? parent.GlobalRotationToLocal(globalRotation) : globalRotation;
         // streamed nodes send their pose on the stream, write the field silently like tracking does
-        if (node.GetComponent<TransformStreamDriver>() is { IsDestroyed: false })
+        if (node.GetComponent<StreamedTransform>() is { IsDestroyed: false })
         {
             node.LocalPosition.SetValueSilently(local, change: true);
             node.LocalRotation.SetValueSilently(localRotation, change: true);

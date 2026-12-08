@@ -61,25 +61,21 @@ public sealed class TrackerCalibration : Component
     // small enough that it never overrides where the user put the puck
     private const float RoleTieBreak = 0.01f;
 
-    // a puck whose role names a part with nothing to drive, chest, shoulder, wrist, a prop, counts this much further
-    // off every joint so it stays off a nearby elbow. a puck labelled for some other joint gets no push, swapped left
-    // and right roles still land where the pucks really sit
-    private const float RolePenalty = 0.25f;
-
     // a puck about as near a real joint as a stand-in goes to the joint, losing the hips costs more than a chest
     private const float StandInBias = 0.05f;
 
     private const float HandReach = 0.08f;
 
-    private const float JointRadius = 0.03f;
-    private const float TrackerRadius = 0.04f;
-    private const float ControllerRadius = 0.015f;
+    private const float JointRadius = 0.045f;
+    private const float TrackerRadius = 0.016f;
+    private const float ControllerRadius = 0.012f;
+    private const float SettleSeconds = 0.2f;
 
     private const float MessageAhead = 0.6f;
     private const float MessageBelowEyes = 0.3f;
     private const float MessageSize = 0.025f;
 
-    private const float ResultSeconds = 3f;
+    private const float ResultSeconds = 0.5f;
     private const float RetrySeconds = 3f;
     private const float SecondBuzzDelay = 0.15f;
 
@@ -99,11 +95,12 @@ public sealed class TrackerCalibration : Component
     private sealed class Ball
     {
         public Slot Slot = null!;
-        public OverlayUnlitMaterial Material = null!;
+        public UnlitOverlayMaterial Material = null!;
         public colorHDR Shown;
+        public float Radius;
     }
 
-    // Stand-ins provide calibration positions for chest/wrist trackers; they have no handle and drive nothing.
+    // stand ins give chest and wrist trackers a calibration position, they have no handle and drive nothing
     private sealed class JointBall
     {
         public BodyNode Node;
@@ -121,6 +118,7 @@ public sealed class TrackerCalibration : Component
         public Slot Bone = null!;
         public Ball Guide = null!;
         public Ball Controller = null!;
+        public float3 BoneOffset;
     }
 
     private sealed class TrackerBall
@@ -135,6 +133,7 @@ public sealed class TrackerCalibration : Component
         public ITracker Tracker;
         public bool Tracking;
         public float3 Position;
+        public floatQ Rotation;
         public TrackerRole Role;
         public BodyNode Suggested;
     }
@@ -146,22 +145,6 @@ public sealed class TrackerCalibration : Component
         public float Distance;
     }
 
-    private struct Candidate
-    {
-        public float Key;
-        public float Distance;
-        public int Tracker;
-        public int Joint;
-    }
-
-    private static readonly Comparison<Candidate> ByKey = (a, b) =>
-    {
-        int c = a.Key.CompareTo(b.Key);
-        if (c != 0) return c;
-        c = a.Tracker.CompareTo(b.Tracker);
-        return c != 0 ? c : a.Joint.CompareTo(b.Joint);
-    };
-
     private static readonly Comparison<Pairing> ByJoint = (a, b) => a.Joint.CompareTo(b.Joint);
 
     private readonly List<PairResult> _lastResults = new();
@@ -172,7 +155,8 @@ public sealed class TrackerCalibration : Component
     private readonly List<ITracker> _trackers = new();
     private readonly List<TrackerSample> _samples = new();
     private readonly List<Pairing> _pairs = new();
-    private readonly List<Candidate> _candidates = new();
+    private readonly TrackerCalibrationMatcher _matcher = new();
+    private readonly Dictionary<string, (float3 Position, floatQ Rotation)> _steadySamples = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TrackerBall> _trackerBalls = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _labels = new(StringComparer.Ordinal);
     private readonly List<TrackerFit.Joint> _fitJoints = new();
@@ -201,6 +185,9 @@ public sealed class TrackerCalibration : Component
     private float _closeIn;
     private float _messageFor;
     private float _secondBuzzIn;
+    private int _pairSignature;
+    private bool _pairKnown;
+    private float _readyFor;
 
     private static readonly LocaleText TurnedOver = "Calibration.TurnedOver".AsLocale("Calibrating needs normal gravity");
 
@@ -215,7 +202,7 @@ public sealed class TrackerCalibration : Component
             reason = NeedsHeadset;
             return false;
         }
-        if (input.GetDevice<ITracker>(t => t.IsDeviceActive) == null)
+        if (input.GetDevice<ITracker>(t => t.IsDeviceActive && t.SuggestedRole is not (TrackerRole.Camera or TrackerRole.Keyboard)) == null)
         {
             reason = NeedsTracker;
             return false;
@@ -279,8 +266,11 @@ public sealed class TrackerCalibration : Component
         // four-legged body keeps its biped rig but solves with QuadrupedIK, nothing here switches that off and no
         // tracker socket feeds it
         var humanoid = TrackerFit.HumanoidOf(worn);
-        if (humanoid == null)
+        var ik = OwnParts.Component<AvatarIK>(worn);
+        if (humanoid == null || ik == null || ik.IsDestroyed || !ik.Enabled.Value
+            || ik.Rig.Target is not { IsDestroyed: false } drivenRig)
             return false;
+        humanoid = drivenRig;
 
         bool anyJoint = false;
         foreach (var node in TrackerRoles.Mappable)
@@ -326,6 +316,17 @@ public sealed class TrackerCalibration : Component
         }
         if (!TryFindAvatar(world, out var userRoot, out var avatar, out var rig, out reason))
             return false;
+        if (world.IsUserspace || world.LocalUser != userRoot.ActiveUser || Slot?.ActiveUserRoot != userRoot)
+        {
+            reason = NeedsHumanoid;
+            return false;
+        }
+        if (userRoot.Slot.GetComponent<UserInputState>()?.IsMovementSuppressedBy<Seat>() == true
+            || userRoot.Slot.Parent?.GetComponent<Seat>() != null)
+        {
+            reason = AvatarLocale.StandUp.Resolve();
+            return false;
+        }
         // pose, markers and mapping all use world up, a turned root measures wrong
         if (Turned(userRoot))
         {
@@ -337,7 +338,7 @@ public sealed class TrackerCalibration : Component
         _equip = userRoot.GetRegisteredComponent<AvatarEquipManager>();
         _avatarRoot = avatar;
         _rig = rig;
-        _ik = avatar.GetComponent<AvatarIK>();
+        _ik = OwnParts.Component<AvatarIK>(avatar);
         _lastResults.Clear();
         _preview.Clear();
         _closeIn = 0f;
@@ -345,23 +346,32 @@ public sealed class TrackerCalibration : Component
         _secondBuzzIn = 0f;
         _startFocus = world.Focus;
 
-        // a trigger still down from the menu click has to come up first, one already up is ready from the first frame.
-        // both down together as it opens is a press of both already under way, the menu only ever takes one -xlinka
+        // both hands must release the opening click before either can confirm - xlinka
         var input = Engine.Current?.InputInterface;
         float left = input != null ? TriggerOf(input.LeftController) : 0f;
         float right = input != null ? TriggerOf(input.RightController) : 0f;
-        bool bothDown = left >= PressPoint && right >= PressPoint;
-        _leftArmed = bothDown || left <= ReleasePoint;
-        _rightArmed = bothDown || right <= ReleasePoint;
-
-        LockAvatar(userRoot);
-        BuildMarkers(world, userRoot);
-        HoldInput(true);
-        if (_equip != null)
-            _equip.OnAvatarChanged += OnAvatarChanged;
+        _leftArmed = left <= ReleasePoint;
+        _rightArmed = right <= ReleasePoint;
+        _pairKnown = false;
+        _readyFor = 0f;
+        _steadySamples.Clear();
 
         Active.Value = true;
-        SetMessage(Instructions);
+        try
+        {
+            userRoot.GetRegisteredComponent<BodyPoser>(static poser => poser.Active.Value)?.End();
+            LockAvatar(userRoot);
+            BuildMarkers(world, userRoot);
+            HoldInput(true);
+            if (_equip != null)
+                _equip.OnAvatarChanged += OnAvatarChanged;
+            SetMessage(Instructions);
+        }
+        catch
+        {
+            Finish();
+            throw;
+        }
         LumoraLogger.Debug($"TrackerCalibration: started with {_joints.Count} joint(s)");
         return true;
     }
@@ -388,10 +398,17 @@ public sealed class TrackerCalibration : Component
             Finish();
             return;
         }
+        if (input.HeadDevice is not { IsTracked: true })
+        {
+            _readyFor = 0f;
+            ShowFor(AvatarLocale.TrackingLost.Resolve(), RetrySeconds);
+            return;
+        }
 
         float scale = RootScale();
         Sample(input);
-        PairUp(_samples, _joints, MaxPairDistance * scale, RoleTieBreak * scale, RolePenalty * scale, StandInBias * scale, _pairs, _candidates);
+        PairUp(scale);
+        UpdateReadiness(0f, scale);
         _lastResults.Clear();
 
         float3 origin = float3.Zero;
@@ -408,6 +425,11 @@ public sealed class TrackerCalibration : Component
             LumoraLogger.Debug($"TrackerCalibration: nothing lined up ({_samples.Count} tracker(s), measured {measured})");
             return;
         }
+        if (_readyFor < SettleSeconds)
+        {
+            ShowFor(AvatarLocale.HoldStill.Resolve(), RetrySeconds);
+            return;
+        }
 
         _pairs.Sort(ByJoint);
         Lean(userSlot!, input, origin, turn, out var personOrigin, out var personTurn);
@@ -419,7 +441,7 @@ public sealed class TrackerCalibration : Component
             var node = _joints[pair.Joint].Node;
             if (_joints[pair.Joint].StandIn || !TryFitJoint(node, out var joint))
                 continue;
-            WriteMapping(_samples[pair.Tracker].Tracker, joint, userSlot!, personOrigin, personTurn, pair.Distance);
+            WriteMapping(_samples[pair.Tracker], joint, userSlot!, personOrigin, personTurn, pair.Distance);
             names.Add(NodeLabel(node));
         }
         ReportUnpaired(scale, disable: true);
@@ -445,8 +467,12 @@ public sealed class TrackerCalibration : Component
             && leftBone is { IsDestroyed: false } && rightBone is { IsDestroyed: false }
             && input.LeftController is { IsTracked: true } && input.RightController is { IsTracked: true })
         {
+            var leftGuide = _hands.Find(static hand => hand.Side == Chirality.Left);
+            var rightGuide = _hands.Find(static hand => hand.Side == Chirality.Right);
+            var leftTarget = leftGuide != null ? leftBone.LocalPointToGlobal(leftGuide.BoneOffset) : leftBone.GlobalPosition;
+            var rightTarget = rightGuide != null ? rightBone.LocalPointToGlobal(rightGuide.BoneOffset) : rightBone.GlobalPosition;
             pairs.Add((userSlot.GlobalPointToLocal(leftSlot.GlobalPosition), userSlot.GlobalPointToLocal(rightSlot.GlobalPosition),
-                userSlot.GlobalPointToLocal(leftBone.GlobalPosition), userSlot.GlobalPointToLocal(rightBone.GlobalPosition)));
+                userSlot.GlobalPointToLocal(leftTarget), userSlot.GlobalPointToLocal(rightTarget)));
         }
         TrackerFit.Lean(pairs, origin, turn, out personOrigin, out personTurn);
     }
@@ -594,7 +620,8 @@ public sealed class TrackerCalibration : Component
 
         float scale = RootScale();
         Sample(input);
-        PairUp(_samples, _joints, MaxPairDistance * scale, RoleTieBreak * scale, RolePenalty * scale, StandInBias * scale, _pairs, _candidates);
+        PairUp(scale);
+        UpdateReadiness(delta, scale);
         RefreshPreview();
         RefreshBalls(input, scale);
         PollClick(input);
@@ -792,7 +819,9 @@ public sealed class TrackerCalibration : Component
         _trackers.Clear();
         _samples.Clear();
         _pairs.Clear();
-        _candidates.Clear();
+        _steadySamples.Clear();
+        _pairKnown = false;
+        _readyFor = 0f;
         _preview.Clear();
         _labels.Clear();
         _fitJoints.Clear();
@@ -822,7 +851,7 @@ public sealed class TrackerCalibration : Component
             var bone = rig.TryGetBone(node);
             if (bone == null || bone.IsDestroyed)
                 continue;
-            var ball = AddBall("Joint " + node, JointRadius * scale, Dim(FillFor(node)));
+            var ball = AddGuide("Joint " + node, GuideRadius(bone, scale), Dim(FillFor(node)));
             ball.Slot.GlobalPosition = bone.GlobalPosition;
             _joints.Add(new JointBall { Node = node, Bone = bone, Ball = ball, Valid = true, Position = bone.GlobalPosition });
         }
@@ -849,11 +878,59 @@ public sealed class TrackerCalibration : Component
             return;
 
         var fill = side == Chirality.Left ? LeftFill : RightFill;
-        var guide = AddBall("Hand " + node, JointRadius * scale, Bright(fill));
-        guide.Slot.GlobalPosition = bone.GlobalPosition;
+        var grip = AvatarCalibration.ComputeHandGrip(_avatarRoot!, rig, side == Chirality.Right);
+        var at = grip.Valid ? _avatarRoot!.LocalPointToGlobal(grip.LocalPosition) : bone.GlobalPosition;
+        if (_ik != null && _ik.TryGetHandGripPoint(side == Chirality.Right, out var fitted))
+            at = fitted;
+        var guide = AddGuide("Hand " + node, GuideRadius(bone, scale), Bright(fill));
+        guide.Slot.GlobalPosition = at;
         var controller = AddBall("Controller " + side, ControllerRadius * scale, Dim(fill));
         controller.Slot.ActiveSelf.Value = false;
-        _hands.Add(new HandGuide { Side = side, Bone = bone, Guide = guide, Controller = controller });
+        _hands.Add(new HandGuide { Side = side, Bone = bone, Guide = guide, Controller = controller,
+            BoneOffset = bone.GlobalPointToLocal(at) });
+    }
+
+    private float GuideRadius(Slot bone, float scale)
+    {
+        float radius = JointRadius * scale;
+        foreach (var node in TrackerRoles.Mappable)
+        {
+            var other = _rig?.TryGetBone(node);
+            if (other == null || other.IsDestroyed || other == bone)
+                continue;
+            float distance = float3.Distance(bone.GlobalPosition, other.GlobalPosition);
+            if (distance > 1e-4f * scale)
+                radius = MathF.Min(radius, distance * 0.3f);
+        }
+        return MathF.Max(radius, 0.006f * scale);
+    }
+
+    private Ball AddGuide(string name, float radius, colorHDR fill)
+    {
+        var slot = _markerRoot!.AddSlot(name);
+        var mesh = slot.AttachComponent<LumoraMeshes.TorusMesh>();
+        mesh.MajorRadius.Value = radius;
+        mesh.MinorRadius.Value = radius * 0.055f;
+        mesh.MajorSegments.Value = 24;
+        mesh.MinorSegments.Value = 5;
+        var material = slot.AttachComponent<UnlitOverlayMaterial>();
+        material.UseVertexColor.Value = false;
+        material.BlendMode.Value = BlendMode.Alpha;
+
+        // an open cage leaves the live ball visible at its measured position, even when lined up - xlinka
+        for (int i = 0; i < 3; i++)
+        {
+            var ring = slot.AddSlot("Ring " + i);
+            ring.LocalRotation.Value = i == 0 ? floatQ.Identity
+                : floatQ.AxisAngleRad(i == 1 ? float3.Right : float3.Forward, MathF.PI * 0.5f);
+            var renderer = ring.AttachComponent<MeshRenderer>();
+            renderer.Mesh.Target = mesh;
+            renderer.Material.Target = material;
+            renderer.ShadowCastMode.Value = ShadowCastMode.Off;
+        }
+        var guide = new Ball { Slot = slot, Material = material, Radius = radius };
+        Paint(guide, fill);
+        return guide;
     }
 
     private void BuildMessage(UserRoot userRoot, float scale)
@@ -871,7 +948,7 @@ public sealed class TrackerCalibration : Component
 
         // text with no font draws nothing
         var font = slot.AttachComponent<FontProvider>();
-        font.URL.Value = ImportDialog.ResolveFontUrl(World) ?? DashTheme.FontRegular;
+        font.URL.Value = ImportPanel.ResolveFontUrl(World) ?? DashTheme.FontRegular;
 
         var text = slot.AttachComponent<TextRenderer>();
         text.Font.Target = font;
@@ -897,12 +974,12 @@ public sealed class TrackerCalibration : Component
         renderer.Mesh.Target = mesh;
         renderer.ShadowCastMode.Value = ShadowCastMode.Off;
 
-        var material = slot.AttachComponent<OverlayUnlitMaterial>();
+        var material = slot.AttachComponent<UnlitOverlayMaterial>();
         material.UseVertexColor.Value = false;
         material.BlendMode.Value = BlendMode.Alpha;
         renderer.Material.Target = material;
 
-        var ball = new Ball { Slot = slot, Material = material };
+        var ball = new Ball { Slot = slot, Material = material, Radius = radius };
         Paint(ball, fill);
         return ball;
     }
@@ -953,16 +1030,20 @@ public sealed class TrackerCalibration : Component
             Show(tracker.Ball.Slot, true);
             Move(tracker.Ball.Slot, sample.Position);
             tracker.Placed = true;
-            var fill = TrackerIdleFill;
+            var fill = sample.Suggested == BodyNode.NONE ? TrackerIdleFill : Bright(FillFor(sample.Suggested));
+            float radius = TrackerRadius * scale;
             for (int i = 0; i < _pairs.Count; i++)
             {
                 if (_pairs[i].Tracker == t && !_joints[_pairs[i].Joint].StandIn)
                 {
                     fill = Bright(FillFor(_joints[_pairs[i].Joint].Node));
+                    if (_joints[_pairs[i].Joint].Ball is { } guide)
+                        radius = MathF.Min(radius, guide.Radius * 0.35f);
                     break;
                 }
             }
             Paint(tracker.Ball, fill);
+            SizeBall(tracker.Ball, radius);
         }
 
         foreach (var tracker in _trackerBalls.Values)
@@ -980,18 +1061,20 @@ public sealed class TrackerCalibration : Component
             bool boneValid = hand.Bone != null && !hand.Bone.IsDestroyed;
             Show(hand.Guide.Slot, boneValid);
             if (boneValid)
-                Move(hand.Guide.Slot, hand.Bone!.GlobalPosition);
+                Move(hand.Guide.Slot, hand.Bone!.LocalPointToGlobal(hand.BoneOffset));
 
             var controller = hand.Side == Chirality.Left ? input.LeftController : input.RightController;
             var handSlot = hand.Side == Chirality.Left ? _userRoot?.LeftHandSlot : _userRoot?.RightHandSlot;
-            bool live = controller != null && controller.IsDeviceActive && handSlot != null && !handSlot.IsDestroyed;
+            bool live = controller is { IsDeviceActive: true, IsTracked: true }
+                && handSlot != null && !handSlot.IsDestroyed;
             Show(hand.Controller.Slot, live);
             if (!live)
                 continue;
 
             float3 at = handSlot!.GlobalPosition;
             Move(hand.Controller.Slot, at);
-            bool near = boneValid && float3.Distance(at, hand.Bone!.GlobalPosition) <= HandReach * scale;
+            SizeBall(hand.Controller, MathF.Min(ControllerRadius * scale, hand.Guide.Radius * 0.35f));
+            bool near = boneValid && float3.Distance(at, hand.Guide.Slot.GlobalPosition) <= HandReach * scale;
             var fill = hand.Side == Chirality.Left ? LeftFill : RightFill;
             Paint(hand.Controller, near ? Bright(fill) : Dim(fill));
         }
@@ -1013,8 +1096,8 @@ public sealed class TrackerCalibration : Component
         if (ball.Shown == fill || ball.Material == null || ball.Material.IsDestroyed)
             return;
         ball.Shown = fill;
-        ball.Material.FrontTintColor.Value = fill;
-        ball.Material.BehindTintColor.Value = fill;
+        ball.Material.BaseColor.Value = fill;
+        ball.Material.HiddenColor.Value = fill;
     }
 
     private static void Move(Slot slot, float3 position)
@@ -1027,6 +1110,13 @@ public sealed class TrackerCalibration : Component
     {
         if (slot.ActiveSelf.Value != show)
             slot.ActiveSelf.Value = show;
+    }
+
+    private static void SizeBall(Ball ball, float radius)
+    {
+        var size = float3.One * (radius / ball.Radius);
+        if (ball.Slot.LocalScale.Value != size)
+            ball.Slot.LocalScale.Value = size;
     }
 
     private static colorHDR Bright(colorHDR fill) => new(fill.r, fill.g, fill.b, 1f);
@@ -1057,25 +1147,38 @@ public sealed class TrackerCalibration : Component
     // read whether the controller is tracking or not, arms out in a T-pose is right where inside-out tracking loses
     // them and the trigger still works. a click with no travel reported counts as all the way
     private static float TriggerOf(VRController? controller)
-        => controller == null ? 0f : MathF.Max(controller.TriggerValue, controller.TriggerClick ? 1f : 0f);
+        => controller is not { IsDeviceActive: true } ? 0f : MathF.Max(controller.TriggerValue, controller.TriggerClick ? 1f : 0f);
 
     private void Sample(InputInterface input)
     {
         _trackers.Clear();
-        input.GetDevices(_trackers, t => t.IsDeviceActive);
+        input.GetDevices(_trackers, t => t.IsDeviceActive && t.SuggestedRole is not (TrackerRole.Camera or TrackerRole.Keyboard));
+        _trackers.Sort(static (a, b) =>
+        {
+            int id = string.CompareOrdinal(a.UniqueID, b.UniqueID);
+            if (id != 0) return id;
+            int live = b.IsTracking.CompareTo(a.IsTracking);
+            return live != 0 ? live : b.Priority.CompareTo(a.Priority);
+        });
 
         _samples.Clear();
+        string? previous = null;
         for (int i = 0; i < _trackers.Count; i++)
         {
             var tracker = _trackers[i];
-            if (string.IsNullOrEmpty(tracker.UniqueID))
+            if (string.IsNullOrEmpty(tracker.UniqueID) || tracker.UniqueID == previous)
                 continue;
-            bool tracking = tracker.IsTracking;
+            previous = tracker.UniqueID;
+            var position = tracker.Position;
+            var rotation = tracker.Rotation;
+            bool tracking = tracker.IsTracking && !tracker.FreezeTracking && Finite(position)
+                && float.IsFinite(rotation.LengthSquared) && rotation.LengthSquared > 1e-8f;
             _samples.Add(new TrackerSample
             {
                 Tracker = tracker,
                 Tracking = tracking,
-                Position = tracking ? tracker.Position : float3.Zero,
+                Position = tracking ? position : float3.Zero,
+                Rotation = tracking ? rotation.Normalized : floatQ.Identity,
                 Role = tracker.SuggestedRole,
                 Suggested = TrackerRoles.ToBodyNode(tracker.SuggestedRole),
             });
@@ -1084,55 +1187,98 @@ public sealed class TrackerCalibration : Component
         for (int i = 0; i < _joints.Count; i++)
         {
             var joint = _joints[i];
-            joint.Valid = joint.Bone != null && !joint.Bone.IsDestroyed;
+            joint.Valid = joint.Bone != null && !joint.Bone.IsDestroyed && Finite(joint.Bone.GlobalPosition);
             if (joint.Valid)
                 joint.Position = joint.Bone!.GlobalPosition;
         }
     }
 
-    // greedy over every tracker joint pair in reach, closest first. a role naming the joint breaks near-ties, a role
-    // naming a part nothing drives pushes the pair back. reads only its arguments so the live preview and the confirm
-    // cant disagree
-    private static void PairUp(List<TrackerSample> trackers, List<JointBall> joints, float maxDistance, float tieBreak,
-        float rolePenalty, float standInBias, List<Pairing> pairs, List<Candidate> scratch)
-    {
-        pairs.Clear();
-        scratch.Clear();
+    private static bool Finite(float3 value)
+        => float.IsFinite(value.x) && float.IsFinite(value.y) && float.IsFinite(value.z);
 
-        for (int t = 0; t < trackers.Count; t++)
+    private void PairUp(float scale)
+    {
+        _pairs.Clear();
+        _matcher.Reset(_samples.Count, _joints.Count);
+        float maxDistance = MaxPairDistance * scale;
+
+        for (int t = 0; t < _samples.Count; t++)
         {
-            var tracker = trackers[t];
-            if (!tracker.Tracking)
+            var tracker = _samples[t];
+            if (!tracker.Tracking || tracker.Role is TrackerRole.Camera or TrackerRole.Keyboard)
                 continue;
-            for (int j = 0; j < joints.Count; j++)
+            for (int j = 0; j < _joints.Count; j++)
             {
-                var joint = joints[j];
+                var joint = _joints[j];
                 if (!joint.Valid)
                     continue;
+                // a wrist/chest/prop role must never steal a nearby elbow or hip - xlinka
+                if (tracker.Role != TrackerRole.None && !TrackerRoles.IsMappable(tracker.Suggested)
+                    && tracker.Suggested != joint.Node)
+                    continue;
                 float distance = float3.Distance(tracker.Position, joint.Position);
+                if (distance > maxDistance)
+                    continue;
                 float key = distance;
                 if (tracker.Role != TrackerRole.None && tracker.Suggested == joint.Node)
-                    key -= tieBreak;
-                else if (tracker.Role != TrackerRole.None && !TrackerRoles.IsMappable(tracker.Suggested))
-                    key += rolePenalty;
+                    key -= RoleTieBreak * scale;
                 if (joint.StandIn)
-                    key += standInBias;
+                    key += StandInBias * scale;
                 if (key > maxDistance)
                     continue;
-                scratch.Add(new Candidate { Key = key, Distance = distance, Tracker = t, Joint = j });
+                _matcher.Offer(t, j, key / maxDistance);
             }
         }
-        scratch.Sort(ByKey);
-
-        for (int i = 0; i < scratch.Count; i++)
+        _matcher.Solve();
+        for (int t = 0; t < _samples.Count; t++)
         {
-            var candidate = scratch[i];
-            bool taken = false;
-            for (int p = 0; p < pairs.Count && !taken; p++)
-                taken = pairs[p].Tracker == candidate.Tracker || pairs[p].Joint == candidate.Joint;
-            if (!taken)
-                pairs.Add(new Pairing { Tracker = candidate.Tracker, Joint = candidate.Joint, Distance = candidate.Distance });
+            int joint = _matcher.JointFor(t);
+            if (joint >= 0)
+                _pairs.Add(new Pairing { Tracker = t, Joint = joint,
+                    Distance = float3.Distance(_samples[t].Position, _joints[joint].Position) });
         }
+    }
+
+    private void UpdateReadiness(float delta, float scale)
+    {
+        var signature = new HashCode();
+        bool moved = false;
+        int count = 0;
+        for (int i = 0; i < _pairs.Count; i++)
+        {
+            var pair = _pairs[i];
+            if (_joints[pair.Joint].StandIn)
+                continue;
+            var sample = _samples[pair.Tracker];
+            string id = sample.Tracker.UniqueID;
+            signature.Add(id, StringComparer.Ordinal);
+            signature.Add(_joints[pair.Joint].Node);
+            count++;
+            if (!_steadySamples.TryGetValue(id, out var previous))
+                moved = true;
+            else
+            {
+                var q = sample.Rotation;
+                var p = previous.Rotation;
+                float dot = MathF.Abs(q.x * p.x + q.y * p.y + q.z * p.z + q.w * p.w);
+                moved |= float3.Distance(sample.Position, previous.Position) > 0.02f * scale || dot < 0.985f;
+            }
+        }
+        int stamp = signature.ToHashCode();
+        if (!_pairKnown || stamp != _pairSignature || moved || count == 0)
+        {
+            _pairKnown = true;
+            _pairSignature = stamp;
+            _readyFor = 0f;
+            _steadySamples.Clear();
+            foreach (var pair in _pairs)
+            {
+                var sample = _samples[pair.Tracker];
+                _steadySamples[sample.Tracker.UniqueID] = (sample.Position, sample.Rotation);
+            }
+        }
+        else
+            _readyFor = MathF.Min(SettleSeconds, _readyFor + System.Math.Clamp(delta, 0f, 0.05f));
     }
 
     private void RefreshPreview()
@@ -1281,11 +1427,12 @@ public sealed class TrackerCalibration : Component
 
     // tracker-local bone pose in user-root units with elbow/knee bend facing instead of bone rotation
     // retain the T-pose tracker position for refitting another avatar - xlinka
-    private void WriteMapping(ITracker tracker, in TrackerFit.Joint joint, Slot userSlot, float3 origin, floatQ turn, float distance)
+    private void WriteMapping(in TrackerSample sample, in TrackerFit.Joint joint, Slot userSlot, float3 origin, floatQ turn, float distance)
     {
+        var tracker = sample.Tracker;
         var node = joint.Node;
-        float3 trackerPosition = tracker.Position;
-        floatQ trackerRotation = tracker.Rotation.Normalized;
+        float3 trackerPosition = sample.Position;
+        floatQ trackerRotation = sample.Rotation;
         TrackerFit.ToFrame(origin, turn, userSlot.GlobalPointToLocal(trackerPosition), userSlot.GlobalRotationToLocal(trackerRotation),
             out var fitPosition, out var fitRotation);
         float3 facing = node is BodyNode.LeftLowerArm or BodyNode.RightLowerArm

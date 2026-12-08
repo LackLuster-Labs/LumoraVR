@@ -1334,12 +1334,11 @@ public class HumanoidRig : Component
         public bool HandRekeyed;
     }
 
-    // package transforms read verbatim can mirror the whole bloody label set
-    // measure along the pairs root-to-root line, never a rotated float3.Right, the spread can lie along Z -xlinka
-    public bool ValidateLimbSides(SkeletonBuilder? skeleton)
+    // guessed labels can be repaired but explicit humanoid tables only get a warning - xlinka
+    public bool ValidateLimbSides(SkeletonBuilder? skeleton, bool reportOnly = false)
     {
         Dictionary<Slot, BodyNode>? classified = null;
-        if (skeleton != null && skeleton.IsBuilt.Value)
+        if (!reportOnly && skeleton != null && skeleton.IsBuilt.Value)
         {
             classified = new Dictionary<Slot, BodyNode>();
             for (int i = 0; i < skeleton.BoneCount; i++)
@@ -1351,7 +1350,7 @@ public class HumanoidRig : Component
             }
         }
 
-        var result = ValidateLimbSidesCore(classified);
+        var result = ValidateLimbSidesCore(classified, reportOnly);
         // a re-keyed hand needs its fingers found again. populate runs this itself right after, this entry is for
         // rigs that arrive already keyed like package imports
         if (result.HandRekeyed)

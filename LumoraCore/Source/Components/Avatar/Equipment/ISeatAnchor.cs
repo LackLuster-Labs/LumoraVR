@@ -5,7 +5,7 @@ using Lumora.Core;
 
 namespace Lumora.Core.Components.Avatar;
 
-public interface IAvatarAnchor
+public interface ISeatAnchor
 {
     Component Component { get; }
 
@@ -23,7 +23,7 @@ public interface IAvatarAnchor
     bool Release();
 }
 
-public interface IAvatarAnchorUserFilter
+public interface ISeatUserFilter
 {
     bool CanAnchor(User user);
 }
@@ -39,7 +39,7 @@ public static class AnchorFilters
 
         foreach (var component in slot.GetComponents<Component>())
         {
-            if (component is not IAvatarAnchorUserFilter filter || component.IsDestroyed || !component.Enabled.Value)
+            if (component is not ISeatUserFilter filter || component.IsDestroyed || !component.Enabled.Value)
                 continue;
             try
             {

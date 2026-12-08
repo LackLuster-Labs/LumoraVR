@@ -3,9 +3,9 @@
 
 namespace Lumora.Core.Components;
 
-// Cone = any direction up to the angle. Hinge = only about the bones own X. Polar = about X up to the angle, about Z
-// up to the side angle
-public enum DynamicBoneLimit
+// Cone = any direction up to the angle, Hinge = only about the bones own X
+// Polar = about X up to the angle and about Z up to the side angle
+public enum SpringChainLimit
 {
     None,
     Cone,

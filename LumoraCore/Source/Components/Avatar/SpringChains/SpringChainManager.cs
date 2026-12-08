@@ -14,9 +14,9 @@ namespace Lumora.Core.Components;
 // each chain keeps its UpdateOrder, first to tick flushes all at or before its order
 // a flush gathers every chains inputs on the world thread, solves them on the pool and writes bones back in list
 // order. slots only ever get touched here, workers see nothing but each chains own arrays -xlinka
-public sealed class DynamicBoneManager
+public sealed class SpringChainManager
 {
-    private static readonly ConditionalWeakTable<World, DynamicBoneManager> Managers = new();
+    private static readonly ConditionalWeakTable<World, SpringChainManager> Managers = new();
 
     // ms per frame, above this logs once per world. report only never cut chains, half the rooms hair freezing is
     // way worse than the frame it saves
@@ -29,9 +29,8 @@ public sealed class DynamicBoneManager
     // how often missing hand tools get re-resolved. the lookup walks the user hierarchy and allocates so never per frame
     private const double ToolScanInterval = 1.0;
 
-    // off runs every chain start to finish on the world thread one after another, for a machine whose pool is playing
-    // up
-    // bones come out the same either way
+    // off runs every chain start to finish on the world thread one after another, for a machine whose pool is
+    // playing up, bones come out the same either way
     public static bool ParallelChains = true;
 
     // a wave goes to the pool only past this many particles, about 80 us of solve
@@ -40,17 +39,17 @@ public sealed class DynamicBoneManager
     internal static int ParallelWork = 256;
 
     private readonly World _world;
-    private readonly List<DynamicBoneChain> _chains = new();
+    private readonly List<SpringChain> _chains = new();
     private readonly List<IPlayerColliderSource> _colliderSources = new();
     private readonly List<Tool> _localTools = new();
     private readonly List<bool> _localToolGrip = new();
     private UserRoot? _scannedRoot;
     private int _emptyToolScans;
 
-    private static readonly Comparison<DynamicBoneChain> ByUpdateOrder =
+    private static readonly Comparison<SpringChain> ByUpdateOrder =
         static (a, b) => a.UpdateOrder.CompareTo(b.UpdateOrder);
 
-    private DynamicBoneColliderShape[] _playerColliders = new DynamicBoneColliderShape[16];
+    private SpringColliderShape[] _playerColliders = new SpringColliderShape[16];
     private int _playerColliderCount;
 
     private bool _orderDirty;
@@ -70,41 +69,40 @@ public sealed class DynamicBoneManager
 
     private double _nextToolScan = double.NegativeInfinity;
 
-    private readonly DynamicBoneOrder _order = new();
+    private readonly SpringChainOrder _order = new();
     private readonly ParticleStepScheduler _scheduler;
-    private DynamicBoneChain[] _batch = Array.Empty<DynamicBoneChain>();
-    private DynamicBoneChain[] _wave = Array.Empty<DynamicBoneChain>();
+    private SpringChain[] _batch = Array.Empty<SpringChain>();
+    private SpringChain[] _wave = Array.Empty<SpringChain>();
     private int[] _levels = Array.Empty<int>();
     private int[] _sorted = Array.Empty<int>();
     private int[] _levelStart = Array.Empty<int>();
     private long _gatherTicks, _solveTicks, _applyTicks;
 
-    // a collider several chains share comes out of its slot once a wave. nothing in a waves gather moves a slot
-    // another
-    // chain of the same wave reads so a second look would find the same shape
-    private readonly Dictionary<IDynamicBoneCollider, int> _waveShapeAt = new(ReferenceEqualityComparer.Instance);
-    private DynamicBoneColliderShape[] _waveShapes = new DynamicBoneColliderShape[64];
+    // a collider several chains share comes out of its slot once a wave, nothing in a waves gather moves a slot
+    // another chain of the same wave reads so a second look would find the same shape
+    private readonly Dictionary<ISpringCollider, int> _waveShapeAt = new(ReferenceEqualityComparer.Instance);
+    private SpringColliderShape[] _waveShapes = new SpringColliderShape[64];
     private int _waveShapeCount;
     private bool _waveShapesOpen;
 
-    private DynamicBoneManager(World world)
+    private SpringChainManager(World world)
     {
         _world = world;
         _scheduler = new ParticleStepScheduler(SolveOne);
     }
 
-    public static DynamicBoneManager? For(World? world)
-        => world == null ? null : Managers.GetValue(world, static w => new DynamicBoneManager(w));
+    public static SpringChainManager? For(World? world)
+        => world == null ? null : Managers.GetValue(world, static w => new SpringChainManager(w));
 
     // the one a world already has, none made, a save asks without wanting chains -xlinka
-    internal static DynamicBoneManager? Existing(World? world)
+    internal static SpringChainManager? Existing(World? world)
         => world != null && Managers.TryGetValue(world, out var manager) ? manager : null;
 
     public World World => _world;
 
     public int ChainCount => _chains.Count;
 
-    internal IReadOnlyList<DynamicBoneChain> Chains => _chains;
+    internal IReadOnlyList<SpringChain> Chains => _chains;
 
     public int ColliderSourceCount => _colliderSources.Count;
 
@@ -121,6 +119,9 @@ public sealed class DynamicBoneManager
 
     public bool BudgetExceeded => _budgetReported;
 
+    // this world frame ran longer than a chain step covers, each chain carries the shape it had across it
+    internal bool Hitched { get; private set; }
+
     // split pass this frame, gather and apply are world thread time and solve is wall time. all zero on the
     // single-thread pass
     public double LastGatherMilliseconds => _gatherTicks * 1000.0 / Stopwatch.Frequency;
@@ -135,9 +136,9 @@ public sealed class DynamicBoneManager
 
     public double LastConflictMilliseconds => _order.LastRebuildMilliseconds;
 
-    internal DynamicBoneColliderShape[] PlayerColliders => _playerColliders;
+    internal SpringColliderShape[] PlayerColliders => _playerColliders;
 
-    internal bool TryGetShape(IDynamicBoneCollider collider, out DynamicBoneColliderShape shape)
+    internal bool TryGetShape(ISpringCollider collider, out SpringColliderShape shape)
     {
         if (!_waveShapesOpen)
             return collider.TryGetShape(out shape);
@@ -162,7 +163,7 @@ public sealed class DynamicBoneManager
 
     internal float3 LocalHeadPosition => _localHead;
 
-    internal void Register(DynamicBoneChain chain)
+    internal void Register(SpringChain chain)
     {
         if (chain == null || _chains.Contains(chain))
             return;
@@ -171,7 +172,7 @@ public sealed class DynamicBoneManager
         _order.MarkDirty();
     }
 
-    internal void Unregister(DynamicBoneChain chain)
+    internal void Unregister(SpringChain chain)
     {
         if (chain == null)
             return;
@@ -208,7 +209,7 @@ public sealed class DynamicBoneManager
 
     // every chain calls this from its input pass. first call opens the frame, each call drains every chain at or
     // before the callers update order
-    internal void Tick(DynamicBoneChain caller)
+    internal void Tick(SpringChain caller)
     {
         if (_world == null || _world.IsDisposed || _world.IsDestroyed)
             return;
@@ -236,10 +237,15 @@ public sealed class DynamicBoneManager
         if (_cursor >= _chains.Count || _chains[_cursor] is { IsDestroyed: false } next && next.UpdateOrder > callerOrder)
             return;
 
-        // clamped Delta not SmoothDelta, SmoothDelta has no ceiling, a load hitch gives a 0.2 s step and hair whips
-        // like mad
-        // soft bodies avoid it for the same reason -xlinka
-        float delta = _world.Time?.Delta ?? (1f / 60f);
+        // the raw step not SmoothDelta, SmoothDelta has no ceiling
+        // a frame up to a chain steps ceiling counts in full and the chains take it in pieces of about 1/60 s, a longer
+        // one, a load or a 0.4 s collector pause, carries every chain across it as it hung, stepped as 0.1 s a head that
+        // turned through the pause would throw the ears round - xlinka
+        float raw = _world.Time?.RawDelta ?? (1f / 60f);
+        // the step stops at the runners cap, about 0.13 s, while a tracked head or a stream moved for the whole
+        // stall, so the wall clock says when a frame was a hitch - xlinka
+        Hitched = raw > SpringChain.MaxStepTime || (_world.Time?.WallDelta ?? 0f) > SpringChain.MaxStepTime;
+        float delta = System.Math.Clamp(raw, 0f, SpringChain.MaxStepTime);
         long paused = GC.GetTotalPauseDuration().Ticks;
         long start = Stopwatch.GetTimestamp();
 
@@ -301,7 +307,7 @@ public sealed class DynamicBoneManager
         PollLocalGrabs();
     }
 
-    private bool RunChain(DynamicBoneChain chain, float delta)
+    private bool RunChain(SpringChain chain, float delta)
     {
         try
         {
@@ -315,13 +321,12 @@ public sealed class DynamicBoneManager
     }
 
     // one bad chain mustnt take the rest of the worlds hair down with it, disabled so it reports once not every frame
-    private static void Disable(DynamicBoneChain chain, Exception ex)
+    private static void Disable(SpringChain chain, Exception ex)
     {
-        Logger.Error($"DynamicBoneManager: chain simulation threw, disabling it - {ex.Message}");
+        Logger.Error($"SpringChainManager: chain simulation threw, disabling it - {ex.Message}");
         chain.Enabled.Value = false;
     }
 
-    // SPLIT PASS
     private void RunSplit(int callerOrder, float delta)
     {
         int count = 0;
@@ -360,12 +365,11 @@ public sealed class DynamicBoneManager
             int size = System.Math.Max(count, 16);
             _levels = new int[size];
             _sorted = new int[size];
-            _wave = new DynamicBoneChain[size];
+            _wave = new SpringChain[size];
             _levelStart = new int[size + 2];
         }
 
-        // a chains wave is one past the latest earlier chain it clashes with. one that steps alone waits for every
-        // chain
+        // a chains wave is one past the latest earlier chain it clashes with, one that steps alone waits for every chain
         // before it and every chain after waits for it
         int top = -1, floor = 0;
         for (int k = 0; k < count; k++)
@@ -458,7 +462,7 @@ public sealed class DynamicBoneManager
         _waveShapeCount = 0;
     }
 
-    private bool BeginChain(DynamicBoneChain chain, float delta)
+    private bool BeginChain(SpringChain chain, float delta)
     {
         try
         {
@@ -485,7 +489,7 @@ public sealed class DynamicBoneManager
         }
     }
 
-    private bool FinishChain(DynamicBoneChain chain)
+    private bool FinishChain(SpringChain chain)
     {
         var failure = chain.StepFailure;
         if (failure != null)
@@ -525,7 +529,7 @@ public sealed class DynamicBoneManager
             return;
 
         _budgetReported = true;
-        Logger.Warn($"DynamicBoneManager: {_chains.Count} chains cost {own:F2}ms in a frame " +
+        Logger.Warn($"SpringChainManager: {_chains.Count} chains cost {own:F2}ms in a frame " +
                     $"(budget {BudgetMilliseconds:F2}ms, {BudgetStrikes} frames running, {LastSimulatedChains} simulated, " +
                     $"{_playerColliderCount} player colliders, gather {LastGatherMilliseconds:F2} solve {LastSolveMilliseconds:F2} " +
                     $"apply {LastApplyMilliseconds:F2}ms over {LastWaves} waves, {_framePausedMilliseconds:F2}ms of collector " +
@@ -554,7 +558,6 @@ public sealed class DynamicBoneManager
         _hasLocalHead = true;
     }
 
-    // PLAYER COLLIDERS
     private void GatherPlayerColliders()
     {
         _playerColliderCount = 0;
@@ -582,8 +585,8 @@ public sealed class DynamicBoneManager
             Array.Resize(ref _playerColliders, _playerColliders.Length * 2);
 
         _playerColliders[_playerColliderCount++] = float3.DistanceSquared(a, b) > 1e-8f
-            ? DynamicBoneColliderShape.FromCapsule(in a, in b, radius, owner)
-            : DynamicBoneColliderShape.FromSphere(in a, radius, owner);
+            ? SpringColliderShape.FromCapsule(in a, in b, radius, owner)
+            : SpringColliderShape.FromSphere(in a, radius, owner);
     }
 
     // LOCAL HAND GRAB
@@ -642,7 +645,7 @@ public sealed class DynamicBoneManager
             return;
 
         float3 point = hand.GlobalPosition;
-        DynamicBoneChain? best = null;
+        SpringChain? best = null;
         int bestBone = -1;
         float bestDistance = float.MaxValue;
 

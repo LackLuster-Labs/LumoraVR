@@ -119,7 +119,7 @@ public sealed class SideLeg
     {
         foreach (var component in slot.Components)
         {
-            if (component is CopyGlobalTransform { Enabled.Value: true } copier && copier.CopyRotation.Value
+            if (component is CopyWorldTransform { Enabled.Value: true } copier && copier.CopyRotation.Value
                 && copier.Source.Target is { } copied && mapped.Contains(copied))
                 return true;
             if (component is not TransformConstraint { Enabled.Value: true } constraint

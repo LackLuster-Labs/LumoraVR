@@ -124,7 +124,7 @@ public class AvatarToggle : Component
                 while (!IsDestroyed)
                 {
                     await WorldContext.NextUpdate();
-                    bool held = _heldBy is { IsDestroyed: false } button && button.IsPressed.Value;
+                    bool held = _heldBy is { IsDestroyed: false } button && button.Pushed.Value;
                     if (!held && (World?.Time.TotalTime ?? 0) - _pressedAt >= MomentaryMinimum)
                         break;
                 }

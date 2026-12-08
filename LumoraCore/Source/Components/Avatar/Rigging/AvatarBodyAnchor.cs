@@ -13,7 +13,8 @@ public class AvatarBodyAnchor : Component, IAvatarEquippable, IAvatarEquipReceiv
 {
     public readonly Sync<BodyNode> Node = new();
 
-    public readonly Sync<bool> DestroyOnDequip = new();
+    [OldName("DestroyOnDequip")]
+    public readonly Sync<bool> DestroyOnUnequip = new();
 
     private AvatarSocket _equippingSlot = null!;
 
@@ -39,11 +40,11 @@ public class AvatarBodyAnchor : Component, IAvatarEquippable, IAvatarEquipReceiv
         LumoraLogger.Debug($"AvatarBodyAnchor: Equipped {Node.Value} to slot on '{slot.Slot.SlotName.Value}'");
     }
 
-    public void Dequip()
+    public void Unequip()
     {
         _equippingSlot = null!;
-        LumoraLogger.Debug($"AvatarBodyAnchor: Dequipped {Node.Value}");
-        if (DestroyOnDequip.Value)
+        LumoraLogger.Debug($"AvatarBodyAnchor: Unequipped {Node.Value}");
+        if (DestroyOnUnequip.Value)
             Slot.Destroy();
     }
 
@@ -58,6 +59,6 @@ public class AvatarBodyAnchor : Component, IAvatarEquippable, IAvatarEquipReceiv
 
     public void OnEquip(AvatarSocket slot) { }
 
-    public void OnDequip(AvatarSocket slot) { }
+    public void OnUnequip(AvatarSocket slot) { }
 }
 

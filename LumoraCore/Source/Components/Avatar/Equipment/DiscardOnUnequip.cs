@@ -6,7 +6,7 @@ using Lumora.Core;
 namespace Lumora.Core.Components.Avatar;
 
 [ComponentCategory("Users/Avatar")]
-public class DiscardOnDequip : Component, IAvatarEquipReceiver
+public class DiscardOnUnequip : Component, IAvatarEquipReceiver
 {
     private bool _wasEquipped;
 
@@ -14,7 +14,7 @@ public class DiscardOnDequip : Component, IAvatarEquipReceiver
 
     public void OnEquip(AvatarSocket slot) { }
 
-    public void OnDequip(AvatarSocket slot)
+    public void OnUnequip(AvatarSocket slot)
     {
         if (World?.IsAuthority != true)
             return;
@@ -29,7 +29,7 @@ public class DiscardOnDequip : Component, IAvatarEquipReceiver
         });
     }
 
-    // OnDequip only runs on the equipping machine and only the authority can destroy so the authority watches instead -xlinka
+    // OnUnequip only runs on the equipping machine and only the authority can destroy so the authority watches instead -xlinka
     public override void OnUpdate(float delta)
     {
         base.OnUpdate(delta);

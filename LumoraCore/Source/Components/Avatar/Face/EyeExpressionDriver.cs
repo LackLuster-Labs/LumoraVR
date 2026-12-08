@@ -53,6 +53,16 @@ public sealed class EyeExpressionDriver : Component, IFaceDriver
     private EyeStreamManager? _eye;
     private readonly AvatarFaceWearer _wearer = new();
 
+    public EyeExpressionDriver()
+    {
+        ShapeMeshes.OnChanged += _ => FaceShapesChanged();
+        ExactShapes.Changed += _ => FaceShapesChanged();
+        FaceMappingChanges.Watch(ShapeNames, FaceShapesChanged);
+        FaceMappingChanges.Watch(ShapeChannels, FaceShapesChanged);
+        FaceMappingChanges.Watch(ShapeSides, FaceShapesChanged);
+        FaceMappingChanges.Watch(ShapeRemaps, FaceShapesChanged);
+    }
+
     public override void OnInit()
     {
         base.OnInit();
@@ -170,6 +180,12 @@ public sealed class EyeExpressionDriver : Component, IFaceDriver
             Release();
     }
 
+    public override void OnDisabled()
+    {
+        base.OnDisabled();
+        Release();
+    }
+
     public override void OnDestroy()
     {
         if (Slot != null)
@@ -180,7 +196,7 @@ public sealed class EyeExpressionDriver : Component, IFaceDriver
 
     private void ResolveTargets()
     {
-        _targets.Clear();
+        Release();
 
         // named shape on a mesh whose shapes havent loaded yet, retry shortly
         bool missing = false;

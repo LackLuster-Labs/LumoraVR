@@ -107,7 +107,7 @@ public class AvatarAssembler : Component, IAvatarAssembler, IAvatarSocketFiller
         var user = userRoot.ActiveUser;
         var userSlot = userRoot.Slot;
 
-        var bodyNodes = userSlot.AddSlot("Body Nodes");
+        var bodyNodes = userSlot.AddSlot("Tracking Space");
         userRoot.TrackingSpaceRoot.Target = bodyNodes;
         var headSlot = BuildHeadNode(bodyNodes, user);
         BuildControllerNode(bodyNodes, user, Chirality.Left);
@@ -125,7 +125,7 @@ public class AvatarAssembler : Component, IAvatarAssembler, IAvatarSocketFiller
         // without this root movement only rides the permission-gated delta channel and a joined user stays fucking frozen -xlinka
         if (user != null)
         {
-            var rootStreamDriver = userSlot.AttachComponent<TransformStreamDriver>();
+            var rootStreamDriver = userSlot.AttachComponent<StreamedTransform>();
             user.GetTrackingStreams(BodyNode.Root, out var rootPosStream, out var rootRotStream);
             rootStreamDriver.PositionStream.Target = rootPosStream;
             rootStreamDriver.RotationStream.Target = rootRotStream;
@@ -134,17 +134,17 @@ public class AvatarAssembler : Component, IAvatarAssembler, IAvatarSocketFiller
         if (SetupCollider.Value)
         {
             var collider = userSlot.AttachComponent<CapsuleCollider>();
-            collider.Type.Value = ColliderType.CharacterController;
+            collider.Type.Value = ColliderType.CharacterOnly;
             collider.Height.Value = 1.8f;
             collider.Radius.Value = 0.275f;
             collider.Offset.Value = new float3(0, 0.9f, 0);
             var characterController = userSlot.AttachComponent<CharacterController>();
             // body follows the head's ground projection so the collider stays under the player in room scale, not at
             // the root origin
-            characterController.HeadReference.Target = headSlot;
+            characterController.HeadSlot.Target = headSlot;
         }
 
-        userSlot.AttachComponent<DynamicBonePlayerColliders>();
+        userSlot.AttachComponent<SpringPlayerColliders>();
         userSlot.AttachComponent<Lumora.Core.Components.Touch.UserContactSenders>();
 
         // two-grip self-scale goes with locomotion, both move the user's own body
@@ -188,7 +188,7 @@ public class AvatarAssembler : Component, IAvatarAssembler, IAvatarSocketFiller
             return;
 
         var userSlot = userRoot.Slot;
-        var bodyNodes = userSlot.FindChild("Body Nodes", recursive: false);
+        var bodyNodes = userSlot.FindChild("Tracking Space", recursive: false);
         if (bodyNodes == null)
             return; // scaffold not present/synced yet, caller retries
 
@@ -204,7 +204,7 @@ public class AvatarAssembler : Component, IAvatarAssembler, IAvatarSocketFiller
             EnsureTouchProbes(rightController, userRoot, Chirality.Right);
         }
 
-        // per-user radial context menu + its equip/dequip actions on avatars
+        // per-user radial context menu + its equip/unequip actions on avatars
         if (userSlot.FindChild("Context Menu", recursive: false) == null)
         {
             var menuSlot = userSlot.AddSlot("Context Menu");
@@ -244,7 +244,7 @@ public class AvatarAssembler : Component, IAvatarAssembler, IAvatarSocketFiller
         }
         // a body socket in the copy registers on the body before the real ones and grabs the parts, default head
         // included, so the world ends up holding the wearers fucking head -xlinka
-        if (template.GetComponentInChildren<AvatarSocket>() != null || template.GetComponentInChildren<TrackedDevicePositioner>() != null)
+        if (template.GetComponentInChildren<AvatarSocket>() != null || template.GetComponentInChildren<TrackedDeviceDriver>() != null)
         {
             LumoraLogger.Warn($"AvatarAssembler: '{template.SlotName.Value}' is not injected into users, it carries a body socket");
             return;
@@ -339,7 +339,7 @@ public class AvatarAssembler : Component, IAvatarAssembler, IAvatarSocketFiller
     // to this body can keep it off
     public static bool FavouriteAllowed(World? world)
     {
-        var builder = world?.RootSlot?.GetComponentInChildren<SimpleUserSpawn>()?.Slot?.GetComponent<AvatarAssembler>();
+        var builder = world?.RootSlot?.GetComponentInChildren<UserSpawnPoint>()?.Slot?.GetComponent<AvatarAssembler>();
         if (builder == null)
             return true;
         if (!builder.LoadFavouriteAvatars.Value)
@@ -484,12 +484,12 @@ public class AvatarAssembler : Component, IAvatarAssembler, IAvatarSocketFiller
         var headSlot = bodyNodes.AddSlot("Head");
         headSlot.LocalPosition.Value = new float3(0f, DefaultHeight, 0f);
 
-        var positioner = headSlot.AttachComponent<TrackedDevicePositioner>();
-        positioner.AutoBodyNode.Value = BodyNode.Head;
+        var positioner = headSlot.AttachComponent<TrackedDeviceDriver>();
+        positioner.PreferredNode.Value = BodyNode.Head;
 
         if (user != null)
         {
-            var stream = headSlot.AttachComponent<TransformStreamDriver>();
+            var stream = headSlot.AttachComponent<StreamedTransform>();
             user.GetTrackingStreams(BodyNode.Head, out var posStream, out var rotStream);
             stream.PositionStream.Target = posStream;
             stream.RotationStream.Target = rotStream;
@@ -510,12 +510,12 @@ public class AvatarAssembler : Component, IAvatarAssembler, IAvatarSocketFiller
             ? floatQ.Euler(MathF.PI / 2f, -MathF.PI / 2f, 0f)
             : floatQ.Euler(-MathF.PI / 2f, -MathF.PI / 2f, 0f);
 
-        var positioner = controller.AttachComponent<TrackedDevicePositioner>();
-        positioner.AutoBodyNode.Value = controllerNode;
+        var positioner = controller.AttachComponent<TrackedDeviceDriver>();
+        positioner.PreferredNode.Value = controllerNode;
 
         if (user != null)
         {
-            var stream = controller.AttachComponent<TransformStreamDriver>();
+            var stream = controller.AttachComponent<StreamedTransform>();
             user.GetTrackingStreams(controllerNode, out var posStream, out var rotStream);
             stream.PositionStream.Target = posStream;
             stream.RotationStream.Target = rotStream;
@@ -533,7 +533,7 @@ public class AvatarAssembler : Component, IAvatarAssembler, IAvatarSocketFiller
         handTracking.RotationOffset.Value = HandGripRotationOffset.Value;
         if (user != null)
         {
-            var handStream = hand.AttachComponent<TransformStreamDriver>();
+            var handStream = hand.AttachComponent<StreamedTransform>();
             user.GetTrackingStreams(handNode, out var handPosStream, out var handRotStream);
             handStream.PositionStream.Target = handPosStream;
             handStream.RotationStream.Target = handRotStream;
@@ -584,19 +584,19 @@ public class AvatarAssembler : Component, IAvatarAssembler, IAvatarSocketFiller
         LumoraLogger.Debug("AvatarAssembler: built default BasicHead (grey sphere) to fill an empty Head socket");
 
         piece.AttachComponent<AvatarPoseDriver>().Node.Value = BodyNode.Head;
-        piece.AttachComponent<DiscardOnDequip>();
+        piece.AttachComponent<DiscardOnUnequip>();
 
         var visual = piece.AddSlot("Visual");
         var mesh = visual.AttachComponent<SphereMesh>();
         mesh.Radius.Value = HeadSize * 0.5f;
         mesh.Segments.Value = 24;
         mesh.Rings.Value = 16;
-        mesh.DualSided.Value = true;
+        mesh.DoubleSided.Value = true;
 
         var renderer = visual.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
         var material = visual.AttachComponent<UnlitMaterial>();
-        material.TintColor.Value = DefaultTint.Value;
+        material.BaseColor.Value = DefaultTint.Value;
         renderer.Material.Target = material;
 
         if (HideHeadFromLocalUser.Value)
@@ -618,7 +618,7 @@ public class AvatarAssembler : Component, IAvatarAssembler, IAvatarSocketFiller
         piece.Persistent.Value = false;
 
         piece.AttachComponent<AvatarPoseDriver>().Node.Value = node;
-        piece.AttachComponent<DiscardOnDequip>();
+        piece.AttachComponent<DiscardOnUnequip>();
         piece.AttachComponent<ControllerHandVisual>().HandSide.Value =
             isLeft ? Chirality.Left : Chirality.Right;
 

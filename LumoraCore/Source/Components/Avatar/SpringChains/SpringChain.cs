@@ -15,9 +15,9 @@ namespace Lumora.Core.Components;
 
 // simulation is LOCAL per peer AFTER the IK solve, only the grab replicates
 // writes silent swings plus lengths on a stretching chain, never scale, so skinning stays scale safe -xlinka
-[ComponentCategory("Physics/Dynamic Bones")]
+[ComponentCategory("Physics/Spring Chains")]
 [DefaultUpdateOrder(2000)]
-public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, IGrabHolderSurface
+public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabHolderSurface
 {
     // descendants become the chain when Bones is empty
     public readonly SyncRef<Slot> Root;
@@ -29,7 +29,8 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     public readonly Sync<float> Inertia;
 
     // the whip when the base moves fast
-    public readonly Sync<float> InertiaForce;
+    [OldName("InertiaForce")]
+    public readonly Sync<float> InertiaPull;
 
     public readonly Sync<float> Damping;
 
@@ -40,20 +41,24 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     public readonly Sync<float> Stiffness;
 
     // virtual end particle on leaf bones so the last real bone swings too
-    public readonly Sync<bool> SimulateTerminalBones;
+    [OldName("SimulateTerminalBones")]
+    public readonly Sync<bool> SimulateTips;
 
     // per-particle collision radius, scaled by the avatar
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> BaseBoneRadius;
+    [OldName("BaseBoneRadius")]
+    public readonly Sync<float> BoneRadius;
 
     [Quantity(typeof(AccelerationKind))]
     public readonly Sync<float3> Gravity;
 
     // constant force in the frame of the chain roots parent slot, wind or tail curl
     // scales with that slot like the bones so a scaled chain sways the same
-    public readonly Sync<float3> LocalForce;
+    [OldName("LocalForce")]
+    public readonly Sync<float3> SelfForce;
 
-    public readonly Sync<float> GlobalStretch;
+    [OldName("GlobalStretch")]
+    public readonly Sync<float> StretchScale;
 
     // share of rest length, 1 = reaches twice its length. shorter limit 0..1, StretchMotion 0..1
     // both limits at zero and the chain only turns bones
@@ -79,7 +84,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     public readonly Sync<float> SagFalloff;
 
     // max turn from the rest direction under the parent, degrees
-    public readonly Sync<DynamicBoneLimit> Limit;
+    public readonly Sync<SpringChainLimit> Limit;
     [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> LimitAngle;
 
@@ -98,7 +103,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     public readonly Sync<bool> FollowAnimation;
 
     // curves along the chain, points of (0 root .. 1 deepest end, multiplier), linear between, empty = 1 throughout
-    // GravityCurve scales Gravity, LocalForce and Sag
+    // GravityCurve scales Gravity, SelfForce and Sag
     public readonly SyncFieldList<float2> ElasticityCurve;
     public readonly SyncFieldList<float2> DampingCurve;
     public readonly SyncFieldList<float2> StiffnessCurve;
@@ -110,17 +115,19 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     public readonly SyncFieldList<float2> SquishCurve;
     public readonly SyncFieldList<float2> StretchMotionCurve;
 
-    public readonly SyncRefList<IDynamicBoneCollider> StaticColliders;
+    [OldName("StaticColliders")]
+    public readonly SyncRefList<ISpringCollider> Colliders;
 
     // metres from the local users head past which the chain stops simulating, 0 = never pauses
     // from the head not the camera node, the renderers visibility range uses the head too, same as particles
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MaxViewDistance;
 
-    // OTHER users' heads and hands, see DynamicBonePlayerColliders
+    // OTHER users' heads and hands, see SpringPlayerColliders
     public readonly Sync<bool> CollideWithPlayers;
 
-    public readonly Sync<bool> CollideWithOwnBody;
+    [OldName("CollideWithOwnBody")]
+    public readonly Sync<bool> HitsOwnBody;
 
     // wearers own hands push the chain, the head never does
     // so a hand can reach its own tail without the head sphere shoving the ears about
@@ -131,7 +138,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     // the bodys own motion like animation IK or a head turn swings the bones in full
     public readonly Sync<bool> InertiaTravelOnly;
 
-    public readonly Sync<DynamicBoneFork> RootFork;
+    public readonly Sync<SpringChainFork> RootFork;
 
     public readonly Sync<bool> Outputs;
 
@@ -145,10 +152,12 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     [NonPersistent]
     public readonly Sync<float> OutputSquish;
 
-    // GRAB CONFIGURATION (tunables, not the protocol, see the three replicated members below)
+    // GRAB CONFIGURATION
+    // tunables only, the protocol is the three replicated members below
 
     public readonly Sync<bool> AllowGrab;
-    public readonly Sync<bool> AllowSteal;
+    [OldName("AllowSteal")]
+    public readonly Sync<bool> AllowSnatch;
 
     // reach around a bone, metres at 1:1 scale, added to the particle radius
     [Quantity(typeof(DistanceKind))]
@@ -156,13 +165,16 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
 
     // how far past the chain's reach the hand can drag the caught bone before it slips out
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> GrabReleaseDistance;
+    [OldName("GrabReleaseDistance")]
+    public readonly Sync<float> GrabBreakDistance;
 
     // hold slides to a neighbouring bone as the hand moves along the chain
-    public readonly Sync<bool> GrabSlipping;
+    [OldName("GrabSlipping")]
+    public readonly Sync<bool> GrabSlides;
 
     // terminal = the virtual tip past the last real bone
-    public readonly Sync<bool> GrabTerminalBones;
+    [OldName("GrabTerminalBones")]
+    public readonly Sync<bool> GrabTips;
 
     // caught bone snaps to the middle of the hand, off keeps the catch point
     public readonly Sync<bool> GrabSnapToHand;
@@ -178,7 +190,6 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     public readonly Sync<int> GrabPriority;
     public readonly Sync<int> InteractionPriority;
 
-    // multiplier on the hand velocity given to the chain on release
     public readonly Sync<float> ReleaseVelocityScale;
 
     // THE REPLICATED GRAB PROTOCOL
@@ -203,20 +214,20 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     [Group("Rest Pose")]
     protected readonly SyncArray<floatQ> _restRotations = new();
 
-    public DynamicBoneChain()
+    public SpringChain()
     {
         Root = new SyncRef<Slot>(this);
         Bones = new SyncRefList<Slot>(this);
         Inertia = new Sync<float>(this, 0.2f);
-        InertiaForce = new Sync<float>(this, 2f);
+        InertiaPull = new Sync<float>(this, 2f);
         Damping = new Sync<float>(this, 5f);
         Elasticity = new Sync<float>(this, 100f);
         Stiffness = new Sync<float>(this, 0.2f);
-        SimulateTerminalBones = new Sync<bool>(this, true);
-        BaseBoneRadius = new Sync<float>(this, 0.025f);
+        SimulateTips = new Sync<bool>(this, true);
+        BoneRadius = new Sync<float>(this, 0.025f);
         Gravity = new Sync<float3>(this, float3.Zero);
-        LocalForce = new Sync<float3>(this, float3.Zero);
-        GlobalStretch = new Sync<float>(this, 1f);
+        SelfForce = new Sync<float3>(this, float3.Zero);
+        StretchScale = new Sync<float>(this, 1f);
         MaxStretch = new Sync<float>(this, 0f);
         MaxSquish = new Sync<float>(this, 0f);
         StretchMotion = new Sync<float>(this, 0f);
@@ -224,7 +235,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         RelativeMotion = new Sync<bool>(this, false);
         Sag = new Sync<float>(this, 0f);
         SagFalloff = new Sync<float>(this, 0f);
-        Limit = new Sync<DynamicBoneLimit>(this, DynamicBoneLimit.None);
+        Limit = new Sync<SpringChainLimit>(this, SpringChainLimit.None);
         LimitAngle = new Sync<float>(this, 45f);
         LimitAngleSide = new Sync<float>(this, 45f);
         LimitRotation = new Sync<floatQ>(this, floatQ.Identity);
@@ -240,24 +251,24 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         StretchCurve = new SyncFieldList<float2>(this);
         SquishCurve = new SyncFieldList<float2>(this);
         StretchMotionCurve = new SyncFieldList<float2>(this);
-        StaticColliders = new SyncRefList<IDynamicBoneCollider>(this);
+        Colliders = new SyncRefList<ISpringCollider>(this);
         MaxViewDistance = new Sync<float>(this, 0f);
         CollideWithPlayers = new Sync<bool>(this, true);
-        CollideWithOwnBody = new Sync<bool>(this, false);
+        HitsOwnBody = new Sync<bool>(this, false);
         CollideWithOwnHands = new Sync<bool>(this, false);
         InertiaTravelOnly = new Sync<bool>(this, false);
-        RootFork = new Sync<DynamicBoneFork>(this, DynamicBoneFork.Hold);
+        RootFork = new Sync<SpringChainFork>(this, SpringChainFork.Hold);
         Outputs = new Sync<bool>(this, false);
         OutputGrabbed = new Sync<bool>(this, false);
         OutputAngle = new Sync<float>(this, 0f);
         OutputStretch = new Sync<float>(this, 0f);
         OutputSquish = new Sync<float>(this, 0f);
         AllowGrab = new Sync<bool>(this, false);
-        AllowSteal = new Sync<bool>(this, true);
+        AllowSnatch = new Sync<bool>(this, true);
         GrabRadius = new Sync<float>(this, 0.08f);
-        GrabReleaseDistance = new Sync<float>(this, 0.75f);
-        GrabSlipping = new Sync<bool>(this, true);
-        GrabTerminalBones = new Sync<bool>(this, true);
+        GrabBreakDistance = new Sync<float>(this, 0.75f);
+        GrabSlides = new Sync<bool>(this, true);
+        GrabTips = new Sync<bool>(this, true);
         GrabSnapToHand = new Sync<bool>(this, false);
         GrabFollow = new Sync<float>(this, 1f);
         GrabFirstBone = new Sync<bool>(this, false);
@@ -286,7 +297,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         public floatQ AnimLocal;           // rest turn under the parent bone this frame, captured or animated pose
         public floatQ AnimFrame;           // the rest pose's world turn this frame, animation included
         public floatQ HelperTurn;          // turn of any slots between the parent bone and this one
-        public floatQ WrittenLocal;        // the local turn the chain last wrote
+        public floatQ WrittenLocal;
         public bool HasWritten;
         public float3 PrevRest;            // last frame's rest target
         public float3 RestVel;             // rest target velocity, with RelativeMotion Vel is relative to it
@@ -308,8 +319,8 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         public floatQ RestLocalRot;        // the bones local turn at the last capture, put back before a rebuild captures again
         public floatQ RestTurnNow;         // the bones local turn at rest this frame, the captured one or the animated pose
         public Slot? CaptureParent;        // parent slot at capture, a different parent means recapture
-        public float CaptureLocalLength;   // the captured local position's length
-        public float3 WrittenLocalPos;     // the local position the chain last wrote
+        public float CaptureLocalLength;
+        public float3 WrittenLocalPos;
         public bool PosWritten;
     }
 
@@ -366,7 +377,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     private floatQ _travelRot = floatQ.Identity;
     private bool _hasTravel;
 
-    private DynamicBoneManager? _manager;
+    private SpringChainManager? _manager;
     private int _effector = -1;
     private int _pendingGrabBone = -1;
     private Grabber? _lastKnownHolder;
@@ -409,7 +420,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         // runs on every instance including network-decoded ones unlike OnInit. peers pick up grab steal and release here
         GrabberRef.OnTargetChange += OnHolderChanged;
         // the slots a step reads changed, the split pass reorders its chains before the next step
-        StaticColliders.OnChanged += _ => _manager?.NoteSlotsChanged();
+        Colliders.OnChanged += _ => _manager?.NoteSlotsChanged();
         // the rest arriving from the machine that stored it, or cleared in the inspector to be taken again -xlinka
         _restBones.OnChanged += _ => RestChanged();
         _restParents.OnChanged += _ => RestChanged();
@@ -428,7 +439,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         base.OnStart();
         if (UpdateOrder == -4000)
             UpdateOrder = 2000;
-        _manager = DynamicBoneManager.For(World);
+        _manager = SpringChainManager.For(World);
         _manager?.Register(this);
 
     }
@@ -453,12 +464,12 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         if (IsDestroyed)
             return;
         using var bypass = World?.DataModelPermissions?.EnterSystemBypass();
-        _manager ??= DynamicBoneManager.For(World);
+        _manager ??= SpringChainManager.For(World);
         _manager?.Tick(this);
     }
 
     // one chain start to finish on the world thread. this is the single-thread pass and the split pass has to match it
-    internal bool RunManagedSimulation(DynamicBoneManager manager, float delta)
+    internal bool RunManagedSimulation(SpringChainManager manager, float delta)
     {
         if (!BeginStep(manager, delta))
             return false;
@@ -467,10 +478,9 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         return true;
     }
 
-    // a step in three parts so the middle can run on a worker. only Begin and Finish touch a slot, a sync field or
-    // the
-    // manager, Solve reads what Begin left in the chains own fields -xlinka
-    internal bool BeginStep(DynamicBoneManager manager, float delta)
+    // a step in three parts so the middle can run on a worker, only Begin and Finish touch a slot, a sync field or the
+    // manager and Solve reads what Begin left in the chains own fields - xlinka
+    internal bool BeginStep(SpringChainManager manager, float delta)
     {
         // the batch hits every registered chain so skip switched-off avatars and accessories here
         // hidden is a gap like any other, reseeds from the skeleton when it comes back -xlinka
@@ -480,9 +490,8 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
             return false;
         }
 
-        // already still and staying still behind the viewer or under a picture, skip it ffs, a crowd has hundreds of
-        // these
-        // rebuilds and dead bones get caught when it wakes -xlinka
+        // already still and staying still behind the viewer or under a picture, skip it ffs, a crowd has hundreds of these
+        // rebuilds and dead bones get caught when it wakes - xlinka
         if (_paused && !_settling && _lodRootFrame != ulong.MaxValue)
         {
             var level = AvatarViewLod.For(LodRoot(World?.Time.UpdateIndex ?? 0));
@@ -607,14 +616,14 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
 
     internal bool StepWritesRoot => SwingRoot.Value;
 
-    // steps on its own after every chain before it and before every chain after. one about to rebuild captures its
-    // rest
-    // pose from the slots, a switched off one never gets that far, and a held one reads the hand which the ordering doesnt track
+    // steps on its own after every chain before it and before every chain after
+    // one about to rebuild captures its rest pose from the slots, a switched off one never gets that far, and a held
+    // one reads the hand which the ordering doesnt track
     internal bool StepAlone => _needsRebuild && Enabled.Value && !IsDestroyed && Slot?.IsActive == true
         || GrabberRef.Target != null;
 
     // the chains own slot stands for everything above it a step looks at, its travel frame its wearer its avatar
-    internal void ReportStepReads(DynamicBoneOrder order, int id)
+    internal void ReportStepReads(SpringChainOrder order, int id)
     {
         order.Read(Slot, id);
         var particles = _particles;
@@ -632,9 +641,9 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
                     order.ReadBetween(between, id);
             }
         }
-        for (int i = 0; i < StaticColliders.Count; i++)
+        for (int i = 0; i < Colliders.Count; i++)
         {
-            var collider = StaticColliders[i];
+            var collider = Colliders[i];
             if (collider is Component component)
                 order.Read(component.Slot, id);
             else if (collider != null)
@@ -719,7 +728,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     // frames a chain can miss and still resume, longer is a gap and gets reseeded
     private const ulong ResumeGapFrames = 3;
 
-    private bool IsBeyondViewDistance(DynamicBoneManager manager)
+    private bool IsBeyondViewDistance(SpringChainManager manager)
     {
         float distance = MaxViewDistance.Value;
         if (distance <= 0f || !manager.HasLocalHead)
@@ -741,7 +750,6 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     // inside it looks frozen
     private const float ViewDistanceFadeMargin = 3f;
 
-    // fills Bones from Root's descendants, depth-first
     public void SetupFromChildren()
     {
         var root = Root.Target;
@@ -807,7 +815,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
 
         if (Bones.Count == 0 && Root.Target != null)
             SetupFromChildren();
-        if (Bones.Count < 2 && !(Bones.Count == 1 && SimulateTerminalBones.Value))
+        if (Bones.Count < 2 && !(Bones.Count == 1 && SimulateTips.Value))
             return;
 
         var bones = new List<Slot>();
@@ -851,7 +859,6 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
                 }
                 if (parentIndex < 0)
                 {
-                    // stray bone outside the chain tree, skip it
                     (strays ??= new List<(Slot, Slot?)>()).Add((bone, bone.Parent));
                     continue;
                 }
@@ -903,7 +910,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         for (int i = 1; i < list.Count; i++)
             childCount[list[i].ParentIndex]++;
 
-        if (SimulateTerminalBones.Value)
+        if (SimulateTips.Value)
         {
             int realCount = list.Count;
             for (int i = 0; i < realCount; i++)
@@ -964,11 +971,11 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
             middle += list[i].RestOffsetRootSpace;
             middleLength += list[i].Length;
         }
-        if (SwingRoot.Value && rootChildren > 1 && RootFork.Value != DynamicBoneFork.Hold)
+        if (SwingRoot.Value && rootChildren > 1 && RootFork.Value != SpringChainFork.Hold)
         {
             middle /= rootChildren;
             middleLength /= rootChildren;
-            if (RootFork.Value == DynamicBoneFork.Average && middle.Length > middleLength * 0.1f)
+            if (RootFork.Value == SpringChainFork.Average && middle.Length > middleLength * 0.1f)
             {
                 for (int i = 1; i < list.Count; i++)
                 {
@@ -1127,22 +1134,38 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     // further than this in one frame is a teleport, 30 m/s at 60 Hz
     private const float TeleportDistance = 0.5f;
 
+    // any other chain jumps past this speed, a remote copy plays a teleport as a glide of a few frames, never under
+    // MinJump in one frame so a stream hiccup at a high frame rate stays physics
+    private const float TeleportSpeed = 30f;
+    private const float MinJump = 0.1f;
+
+    // a root scaling faster than this share a second takes the chain along at its new size
+    private const float RescaleRate = 0.5f;
+
+    // the longest frame a step covers, in pieces of about 1/60 s
+    // the clock stops a world step at 0.1 s but a tracked head or a stream keeps moving through a long frame, and 40
+    // pieces keep the stiffest springs on pieces at most as long as that 0.1 s ceiling gives them - xlinka
+    internal const float MaxStepTime = 0.25f;
+    private const int MaxSteps = 40;
+    private float _lastScale;
+    private bool _carried;
+
     // everything one step reads, gathered on the world thread so the solve never reaches a slot, a sync field or the manager
     private struct StepInput
     {
         public bool Solve, SwingRoot, Outputs, Relative, Animated, Fresh, TravelOnly, Holding;
-        public float FrameDelta, Inertia, Damping, Elasticity, Stiffness, InertiaForce, Sag, SagFalloff;
-        public DynamicBoneLimit Limit;
+        public float FrameDelta, Inertia, Damping, Elasticity, Stiffness, InertiaPull, Sag, SagFalloff;
+        public SpringChainLimit Limit;
         public float LimitAngle, LimitSide, StretchScale, ParticleRadius, GrabFollow;
         public floatQ LimitTurn, LiveRootRot, TravelTurn, PersonFrame;
         public float3 BaseDelta, TravelFrom, TravelTo, ExternalForce, Hold;
         public int PlayerCount;
-        public DynamicBoneColliderShape[]? Players;
+        public SpringColliderShape[]? Players;
     }
 
     private StepInput _step;
 
-    private void GatherStep(DynamicBoneManager manager, float frameDelta)
+    private void GatherStep(SpringChainManager manager, float frameDelta)
     {
         _step.Solve = false;
         StepWork = 1;
@@ -1155,7 +1178,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         s.FrameDelta = frameDelta;
 
         _frameCollidePlayers = CollideWithPlayers.Value;
-        _frameCollideOwn = CollideWithOwnBody.Value;
+        _frameCollideOwn = HitsOwnBody.Value;
         _frameCollideOwnHands = CollideWithOwnHands.Value;
         _frameWearer = (_frameCollidePlayers || _frameCollideOwn || _frameCollideOwnHands) ? Slot?.ActiveUser : null;
 
@@ -1163,7 +1186,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         s.Damping = MathF.Max(Damping.Value, 0f) + _settleDamping;
         s.Elasticity = MathF.Max(Elasticity.Value, 0f);
         s.Stiffness = System.Math.Clamp(Stiffness.Value, 0f, 1f);
-        s.InertiaForce = InertiaForce.Value;
+        s.InertiaPull = InertiaPull.Value;
         bool swingRoot = s.SwingRoot;
         bool relative = s.Relative = RelativeMotion.Value;
         s.Sag = Sag.Value;
@@ -1207,12 +1230,26 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
 
         var gsNow = rootBone.GlobalScale;
         float scaleNow = MathF.Max((MathF.Abs(gsNow.x) + MathF.Abs(gsNow.y) + MathF.Abs(gsNow.z)) / 3f, 1e-4f);
-        s.StretchScale = scaleNow / _captureRootScale * MathF.Max(GlobalStretch.Value, 0.01f);
+        s.StretchScale = scaleNow / _captureRootScale * MathF.Max(StretchScale.Value, 0.01f);
 
         float3 baseDelta = particles[0].Pos - particles[0].PrevPos;
         // first frame after a rebuild, dont slam the chain with a giant base delta
-        // a RelativeMotion chain reseeds when the body jumps further in a frame than a body can move
-        bool jumped = relative && _wasSimulating && baseDelta.LengthSquared > TeleportDistance * TeleportDistance;
+        // a RelativeMotion chain reseeds when the body jumps further in a frame than a body can move, any other chain when
+        // it jumps faster than that, or a teleport or respawn leaves it whipping metres behind
+        // still past that speed the frame after a jump stays carried, otherwise frames either side of MinJump flip a fast
+        // flight between carried and swinging every frame - xlinka
+        float jump = relative ? TeleportDistance : _carried ? TeleportSpeed * frameDelta : MathF.Max(TeleportSpeed * frameDelta, MinJump);
+        // a body scaled in a frame takes its chain along at the new size, left at the old one the lengths snap and the
+        // ends whip round - xlinka
+        bool rescaled = _wasSimulating
+            && MathF.Abs(scaleNow - _lastScale) > _lastScale * RescaleRate * MathF.Max(frameDelta, 1e-3f);
+        _lastScale = scaleNow;
+        // a frame longer than a step covers, a collector pause or a load, carries the chain across it as it hung
+        // a remote wearer's teleport lands in one frame, its stream says so on that frame - xlinka
+        bool landed = _wasSimulating && Slot?.ActiveUser is { IsLocal: false } wearer
+            && Networking.Streams.StreamPlayout.JumpedOn(wearer, World?.Time.UpdateIndex ?? 0);
+        bool jumped = _wasSimulating && (rescaled || landed || manager.Hitched || baseDelta.LengthSquared > jump * jump);
+        _carried = jumped;
         if (jumped)
             SeedParticlePositions();
         bool fresh = !_wasSimulating || jumped;
@@ -1258,8 +1295,8 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         // worn chains use the wearers down, Gravity is the hang direction when the wearer stands on world up
         floatQ personFrame = Slot.ActiveUserRoot?.PersonFrame ?? floatQ.Identity;
         s.PersonFrame = personFrame;
-        s.ExternalForce = rootParent.LocalVectorToGlobal(LocalForce.Value) + personFrame * Gravity.Value;
-        s.ParticleRadius = BaseBoneRadius.Value * scaleNow;
+        s.ExternalForce = rootParent.LocalVectorToGlobal(SelfForce.Value) + personFrame * Gravity.Value;
+        s.ParticleRadius = BoneRadius.Value * scaleNow;
 
         GatherCollisionShapes(manager);
         // players left out, the bounds cull drops nearly all of them before the per particle loop
@@ -1279,7 +1316,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         var particles = _particles!;
         var childCount = _childCounts!;
         float frameDelta = _step.FrameDelta;
-        float dt = System.Math.Clamp(frameDelta, 1e-4f, 0.1f);
+        float dt = System.Math.Clamp(frameDelta, 1e-4f, MaxStepTime);
         float invDt = 1f / dt;
         // real frame time for pose velocity, a long frame is stepped short but the pose moved over all of it
         float invFrame = 1f / MathF.Max(frameDelta, 1e-4f);
@@ -1288,7 +1325,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         float damping = _step.Damping;
         float elasticity = _step.Elasticity;
         float stiffness = _step.Stiffness;
-        float inertiaForce = _step.InertiaForce;
+        float inertiaForce = _step.InertiaPull;
         bool swingRoot = _step.SwingRoot;
         bool relative = _step.Relative;
         float sag = _step.Sag;
@@ -1417,7 +1454,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
             float pull = elasticity * p.ElasticityScale;
             float3 baseForce = baseDelta * invDt * inertiaForce;
             float3 outerForce = externalForce * p.GravityScale;
-            int steps = System.Math.Clamp((int)MathF.Ceiling(MathF.Max(dt * 60f - 0.25f, dt * MathF.Sqrt(pull) / 1.2f)), 1, 16);
+            int steps = System.Math.Clamp((int)MathF.Ceiling(MathF.Max(dt * 60f - 0.25f, dt * MathF.Sqrt(pull) / 1.2f)), 1, MaxSteps);
             float step = dt / steps;
             float keep = MathF.Exp(-damping * p.DampingScale * step);
             // caught bone pulls toward the hand, GrabFollow closes its share of the gap on top
@@ -1445,7 +1482,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
                 }
 
                 // limit belongs to the parent bone, this particle is where that bone points
-                if (limit != DynamicBoneLimit.None)
+                if (limit != SpringChainLimit.None)
                 {
                     float scale = particles[parent].LimitScale;
                     ApplyLimit(ref p.Pos, particles[parent].Pos, particles[parent].Frame * limitTurn, p.RestDirParentSpace,
@@ -1497,9 +1534,8 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
                 }
             }
 
-            // corrections come out of the velocity too or a chain held at its limit shakes like hell at the frame
-            // rate
-            // only the part heading into the correction goes, sliding along it stays -xlinka
+            // corrections come out of the velocity too or a chain held at its limit shakes like hell at the frame rate
+            // only the part heading into the correction goes, sliding along it stays - xlinka
             float3 pushed = p.Pos - integrated;
             float pushedLength = pushed.Length;
             if (pushedLength > 1e-6f)
@@ -1563,8 +1599,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     }
 
     // once a parents only child is placed aim its rest child direction at it and carry the turn down as the childs
-    // frame
-    // a parent that doesnt turn keeps its frame
+    // frame, a parent that doesnt turn keeps its frame
     private static void Settle(Particle[] particles, int index, bool parentTurns)
     {
         ref var p = ref particles[index];
@@ -1634,7 +1669,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     // worked in the limits frame, rest direction is the axis and the frames X and Z perpendicular to it are the hinge
     // and polar axes
     private static void ApplyLimit(ref float3 position, float3 anchor, floatQ frame, float3 axis,
-        DynamicBoneLimit shape, float angle, float side)
+        SpringChainLimit shape, float angle, float side)
     {
         float3 delta = position - anchor;
         float length = delta.Length;
@@ -1654,7 +1689,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         float3 limited;
         switch (shape)
         {
-            case DynamicBoneLimit.Cone:
+            case SpringChainLimit.Cone:
             {
                 float sideways = MathF.Sqrt(px * px + pz * pz);
                 if (MathF.Atan2(sideways, along) <= angle)
@@ -1663,7 +1698,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
                 limited = b * MathF.Cos(angle) + away * MathF.Sin(angle);
                 break;
             }
-            case DynamicBoneLimit.Hinge:
+            case SpringChainLimit.Hinge:
             {
                 float turn = System.Math.Clamp(MathF.Atan2(pz, along), -angle, angle);
                 limited = b * MathF.Cos(turn) + z * MathF.Sin(turn);
@@ -1806,7 +1841,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     private bool _frameCollideOwnHands;
     private bool _frameInside;
 
-    private DynamicBoneColliderShape[] _frameShapes = Array.Empty<DynamicBoneColliderShape>();
+    private SpringColliderShape[] _frameShapes = Array.Empty<SpringColliderShape>();
     private int _frameShapeCount;
 
     // cull slack on the chains bounds. a particle cant move much more than a segment per step, the length constraint
@@ -1814,16 +1849,15 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     // 0.25 m on top of both is 15 m/s closing speed at 60Hz, nothing on a body does that
     private const float BroadphaseMotionMargin = 0.25f;
 
-    // shapes come out of their slots here on the world thread. which ones are near enough to test is only known once
-    // the
-    // solve has moved the particles so the cull waits for it
-    private DynamicBoneColliderShape[] _staticShapes = Array.Empty<DynamicBoneColliderShape>();
+    // shapes come out of their slots here on the world thread, which ones are near enough to test is only known once
+    // the solve has moved the particles so the cull waits for it
+    private SpringColliderShape[] _staticShapes = Array.Empty<SpringColliderShape>();
     private int _staticShapeCount;
 
-    private void GatherCollisionShapes(DynamicBoneManager manager)
+    private void GatherCollisionShapes(SpringChainManager manager)
     {
         _staticShapeCount = 0;
-        int staticCount = StaticColliders.Count;
+        int staticCount = Colliders.Count;
         int playerCount = (_frameCollidePlayers || _frameCollideOwn || _frameCollideOwnHands) ? manager.PlayerColliderCount : 0;
         _step.PlayerCount = playerCount;
         _step.Players = playerCount > 0 ? manager.PlayerColliders : null;
@@ -1838,7 +1872,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
             Array.Resize(ref _staticShapes, System.Math.Max(staticCount, 4));
         for (int i = 0; i < staticCount; i++)
         {
-            var collider = StaticColliders[i];
+            var collider = Colliders[i];
             if (collider == null || !manager.TryGetShape(collider, out var shape))
                 continue;
             _staticShapes[_staticShapeCount++] = shape;
@@ -1949,10 +1983,9 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
             WriteLengths(particles);
     }
 
-    // a stretched or squished bone moves its child along the childs rest offset by the same share, silent write like
-    // the turns
-    // a bone back at rest length gets its position restored once then left alone so a chain at rest writes no
-    // positions -xlinka
+    // a stretched or squished bone moves its child along the childs rest offset by the same share, silently like the
+    // turns, and a bone back at rest length gets its position restored once then left alone so a chain at rest
+    // writes no positions - xlinka
     private void WriteLengths(Particle[] particles)
     {
         bool any = false;
@@ -2028,9 +2061,8 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         }
     }
 
-    // restores positions on bones the chain stretched or squished, for a chain that stops, off paused at range
-    // rebuilt
-    // or gone, or has stretch and squish turned off
+    // puts back positions on bones the chain stretched or squished, for a chain that stops, goes off, pauses at range,
+    // rebuilds or goes away, or has stretch and squish turned off
     // positions something else wrote since are left alone
     private void RestoreLengths()
     {
@@ -2053,9 +2085,8 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     }
 
     // REST POSE
-    // what a capture reads below the root, each bone and the slots between it and the chain bone above it. a held
-    // root
-    // is the skeletons and the shape is read against it so it only counts when the chain turns it -xlinka
+    // what a capture reads below the root, each bone and the slots between it and the chain bone above it
+    // a held root is the skeletons and the shape is read against it so it only counts when the chain turns it - xlinka
     private List<Slot> RestSlots(List<Slot> bones)
     {
         var inChain = new HashSet<Slot>(bones);
@@ -2125,10 +2156,9 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     }
 
     // stored on first build on the machine allowed to, see MayStoreRest, before any swing
-    // old saves without a stored rest carry that saves bloody swing in the bones, a bone still at the skeletons
-    // import
-    // pose takes the import turn
-    // animated bones keep their place too, a capture reads lengths from them -xlinka
+    // old saves without a stored rest carry that saves bloody swing in the bones
+    // a bone still at the skeletons import pose takes the import turn
+    // animated bones keep their place too, a capture reads lengths from them - xlinka
     private void StoreRest(List<Slot> bones, List<Slot> restSlots)
     {
         if (!MayStoreRest())
@@ -2230,7 +2260,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     // read it as rest. Slot.Save writes these in place -xlinka
     internal static Dictionary<Slot, (floatQ? Turn, float3? Position)>? RestForSave(World? world)
     {
-        var chains = DynamicBoneManager.Existing(world)?.Chains;
+        var chains = SpringChainManager.Existing(world)?.Chains;
         if (chains == null)
             return null;
         Dictionary<Slot, (floatQ? Turn, float3? Position)>? rest = null;
@@ -2265,22 +2295,22 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
     public Grabber? Grabber => GrabberRef.Target;
 
     bool IGrabbable.Scalable => false;
-    bool IGrabbable.Receivable => false;
+    bool IGrabbable.Droppable => false;
 
     // hand only, nothing for a laser to hold at range
-    bool IGrabbable.AllowOnlyPhysicalGrab => true;
+    bool IGrabbable.HandGrabOnly => true;
 
     int IGrabbable.GrabPriority => GrabPriority.Value;
-    bool IGrabbable.CanBeStolen => AllowSteal.Value;
+    bool IGrabbable.CanBeStolen => AllowSnatch.Value;
 
     public int InteractionTargetPriority => InteractionPriority.Value;
 
     public event Action<IGrabbable>? OnLocalGrabbed;
     public event Action<IGrabbable>? OnLocalReleased;
 
-    public InteractionDescription GetInteractionDescription(InteractionLaser laser)
+    public InteractionDescription GetInteractionDescription(InteractionBeam laser)
     {
-        bool grabbable = AllowGrab.Value && (!IsGrabbed || AllowSteal.Value);
+        bool grabbable = AllowGrab.Value && (!IsGrabbed || AllowSnatch.Value);
         return new InteractionDescription
         {
             Name = Slot?.SlotName.Value,
@@ -2294,7 +2324,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
 
     bool IPermissionGrabSurface.AllowsGrab => !IsDestroyed && Enabled.Value && AllowGrab.Value;
 
-    bool IPermissionGrabSurface.AllowsSteal => AllowSteal.Value;
+    bool IPermissionGrabSurface.AllowsSteal => AllowSnatch.Value;
 
     IPermissionActor? IPermissionGrabSurface.CurrentHolder => GrabberRef.Target?.OwningUser;
 
@@ -2319,8 +2349,8 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         var current = GrabberRef.Target;
         if (current != null)
         {
-            // already held, takeable only if AllowSteal, not already the holder and not nicking it from your own other hand
-            if (!AllowSteal.Value) return false;
+            // already held, takeable only if AllowSnatch, not already the holder and not nicking it from your own other hand
+            if (!AllowSnatch.Value) return false;
             if (ReferenceEquals(current, grabber)) return false;
             var holdingUser = current.OwningUser;
             if (holdingUser != null && ReferenceEquals(holdingUser, World?.LocalUser)) return false;
@@ -2343,14 +2373,14 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
             var gs = rootBone.GlobalScale;
             scale = MathF.Max((MathF.Abs(gs.x) + MathF.Abs(gs.y) + MathF.Abs(gs.z)) / 3f, 1e-4f);
         }
-        float reach = (GrabRadius.Value + BaseBoneRadius.Value) * scale;
+        float reach = (GrabRadius.Value + BoneRadius.Value) * scale;
 
         int best = -1;
         float bestDistance = float.MaxValue;
         int first = GrabFirstBone.Value ? 0 : 1;
         for (int i = first; i < particles.Length; i++)
         {
-            if (particles[i].Middle || particles[i].Bone == null && !GrabTerminalBones.Value)
+            if (particles[i].Middle || particles[i].Bone == null && !GrabTips.Value)
                 continue;
             if (IsBoneUngrabbable(particles[i].Bone))
                 continue;
@@ -2479,7 +2509,6 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         return owner != null && ReferenceEquals(owner, World?.LocalUser);
     }
 
-    // syncs the local effector to the replicated bone index and recomputes the held path from the root
     private void UpdateEffector()
     {
         int wanted = GrabberRef.Target == null ? -1 : GrabbedBone.Value;
@@ -2573,7 +2602,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
         float3 anchor = hand.LocalPointToGlobal(GrabAnchor.Value);
         float distance = (_particles[_effector].Pos - anchor).Length;
 
-        if (GrabSlipping.Value)
+        if (GrabSlides.Value)
         {
             int next = System.Math.Min(_effector + 1, _particles.Length - 1);
             int previous = System.Math.Max(_effector - 1, 1);
@@ -2606,7 +2635,7 @@ public class DynamicBoneChain : Component, IGrabbable, IPermissionGrabSurface, I
             scale = MathF.Max((MathF.Abs(gs.x) + MathF.Abs(gs.y) + MathF.Abs(gs.z)) / 3f, 1e-4f);
         }
 
-        if (distance > GrabReleaseDistance.Value * scale)
+        if (distance > GrabBreakDistance.Value * scale)
             grabber.Release(this);
     }
 

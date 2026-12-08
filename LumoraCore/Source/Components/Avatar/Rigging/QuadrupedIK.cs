@@ -838,7 +838,7 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
 
         var plateRoot = OwnParts.Component<NameplateManager>(userRoot.Slot)?.Slot;
         Line("Nameplate root", plateRoot);
-        var positioner = plateRoot?.GetComponentInChildren<PositionAtUser>();
+        var positioner = plateRoot?.GetComponentInChildren<AboveUserHead>();
         if (positioner != null && !positioner.IsDestroyed)
         {
             Line("Plate slot", positioner.Slot);
@@ -910,7 +910,7 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
             LumoraLogger.Debug($"QuadrupedIK: swept {swept} humanoid pose driver(s) off this avatar; "
                            + "the quadruped solver owns the body nodes");
 
-        // CopyGlobalTransform on a rig bone overwrites the solver from the unsolved humanoid legs so remove the
+        // CopyWorldTransform on a rig bone overwrites the solver from the unsolved humanoid legs so remove the
         // bloody thing
         // only copiers targeting a bone this rig owns. if this machine cant delete one every channel goes off -xlinka
         var rig = Rig.Target;
@@ -920,8 +920,8 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
         int copiers = 0;
         foreach (var bone in PoseBones(rig))
         {
-            foreach (var copier in new System.Collections.Generic.List<Lumora.Core.Components.Utility.CopyGlobalTransform>(
-                         bone.GetComponents<Lumora.Core.Components.Utility.CopyGlobalTransform>()))
+            foreach (var copier in new System.Collections.Generic.List<Lumora.Core.Components.Utility.CopyWorldTransform>(
+                         bone.GetComponents<Lumora.Core.Components.Utility.CopyWorldTransform>()))
             {
                 if (copier == null || copier.IsDestroyed)
                     continue;
@@ -936,7 +936,7 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
         }
 
         if (copiers > 0)
-            LumoraLogger.Debug($"QuadrupedIK: took {copiers} CopyGlobalTransform(s) off rig bones; "
+            LumoraLogger.Debug($"QuadrupedIK: took {copiers} CopyWorldTransform(s) off rig bones; "
                            + "they were re-posing bones the solver had just placed");
     }
 
@@ -946,16 +946,16 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
             return;
 
         var socket = bodySlot.GetComponent<AvatarSocket>()
-                     ?? bodySlot.GetComponent<TrackedDevicePositioner>()?.ObjectSlot.Target
+                     ?? bodySlot.GetComponent<TrackedDeviceDriver>()?.Socket.Target
                      ?? OwnParts.Component<AvatarSocket>(bodySlot);
         if (socket == null)
             return;
 
-        // PreEquip first, ALWAYS. AvatarSocket.Equip only assigns, PreEquip dequips the sockets holder
-        // Equip alone skips OnDequip so DiscardOnDequip never runs and the default placeholder hands stay in the
+        // PreEquip first, ALWAYS. AvatarSocket.Equip only assigns, PreEquip unequips the sockets holder
+        // Equip alone skips OnUnequip so DiscardOnUnequip never runs and the default placeholder hands stay in the
         // bloody world -xlinka
-        var dequipped = new System.Collections.Generic.HashSet<IAvatarEquippable>();
-        if (!socket.PreEquip(poseNode, dequipped))
+        var unequipped = new System.Collections.Generic.HashSet<IAvatarEquippable>();
+        if (!socket.PreEquip(poseNode, unequipped))
             return;
 
         socket.Equip(poseNode);
@@ -1043,13 +1043,16 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
                 meshPending = true;
                 continue;
             }
-            int count = System.Math.Min(mesh.BoneCount, renderer.Bones.Count);
+            var data = mesh.MeshData;
+            if (data == null)
+                continue;
+            int count = mesh.BoneCount;
             var toWorld = renderer.Slot.LocalToWorld;
             for (int i = 0; i < count; i++)
             {
-                var bone = renderer.Bones[i];
+                var bone = renderer.ResolveBone(data, i);
                 if (bone != null && !bone.IsDestroyed && !bindWorld.ContainsKey(bone))
-                    bindWorld[bone] = toWorld * mesh.GetBoneBindPose(i).Inverse;
+                    bindWorld[bone] = toWorld * renderer.BoneBindPose(data, i).Inverse;
             }
         }
         if (bindWorld.Count == 0)
@@ -1317,7 +1320,7 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
                 _solePending = true;
                 continue;
             }
-            if (mesh == null || mesh.BoneCount == 0 || mesh.VertexCount == 0)
+            if (mesh == null || mesh.BoneCount == 0 || mesh.VertexCount == 0 || mesh.MeshData is not { } data)
                 continue;
 
             float lowestBind = float.MaxValue;
@@ -1328,11 +1331,13 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
                     var bone = rig.TryGetLimbBone((QuadLimbId)i, seg);
                     if (bone == null)
                         continue;
-                    int index = renderer.Bones.IndexOf(bone);
-                    if (index < 0 || index >= mesh.BoneCount)
-                        continue;
-                    float y = mesh.GetBoneBindPose(index).Inverse.MultiplyPoint(float3.Zero).y;
-                    lowestBind = MathF.Min(lowestBind, y);
+                    for (int index = 0; index < mesh.BoneCount; index++)
+                    {
+                        if (!ReferenceEquals(renderer.ResolveBone(data, index), bone))
+                            continue;
+                        float y = renderer.BoneBindPose(data, index).Inverse.MultiplyPoint(float3.Zero).y;
+                        lowestBind = MathF.Min(lowestBind, y);
+                    }
                 }
             }
             if (lowestBind == float.MaxValue)
@@ -1397,7 +1402,6 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
             int count = mesh.BoneCount;
             if (!mesh.HasBoneBindings || count == 0)
                 continue;
-            var skeleton = renderer.Bones.Count == 0 ? renderer.Skeleton.Target : null;
             var toWorld = new float4x4[count];
             var limbOf = new int[count];
             var known = new bool[count];
@@ -1405,12 +1409,11 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
             for (int b = 0; b < count; b++)
             {
                 limbOf[b] = -1;
-                var bone = skeleton != null ? skeleton.GetBoneSlot(mesh.GetBoneName(b) ?? string.Empty)
-                    : b < renderer.Bones.Count ? renderer.Bones[b] : null;
+                var bone = renderer.ResolveBone(mesh, b);
                 if (bone == null || bone.IsDestroyed)
                     continue;
                 known[b] = true;
-                toWorld[b] = bone.LocalToWorld * mesh.GetBoneBindPose(b);
+                toWorld[b] = bone.LocalToWorld * renderer.BoneBindPose(mesh, b);
                 for (int k = 0; k < QuadLimb.Count; k++)
                 {
                     if (paws[k] != null && (bone == paws[k] || bone.IsDescendantOf(paws[k]!)))
@@ -1719,7 +1722,7 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
         return false;
     }
 
-    public void OnDequip(AvatarSocket slot)
+    public void OnUnequip(AvatarSocket slot)
     {
         _equipRevision++;
         _suspendSolve = true;
@@ -1728,7 +1731,7 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
         _gait.Reset();
         _setUpHere = false;
         UserRoot.Target = null!;
-        LumoraLogger.Debug($"QuadrupedIK: dequipped from {slot.Node.Value}");
+        LumoraLogger.Debug($"QuadrupedIK: unequipped from {slot.Node.Value}");
     }
 
     // solve writes are machine-local so commit the rest pose as real writes while the wearer still owns it
@@ -2148,7 +2151,7 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
 
                 target.Valid = true;
                 target.Position = trackedPos;
-                target.Rotation = trackedProxy.GlobalRotation;
+                target.Rotation = AvatarPoseDriver.RotationInOwnFrame(trackedProxy);
                 target.PositionWeight = weight;
                 target.RotationWeight = weight;
                 target.HasBendGoal = false;
@@ -2353,9 +2356,9 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
         if (bone != null && Rig.Target != null)
         {
             float3 eyeOffset = bone.LocalPointToGlobal(_viewLocalOffset) - bone.GlobalPosition;
-            head.Position -= EyeTurn(Rig.Target.BodyForward, proxy.GlobalRotation) * eyeOffset;
+            head.Position -= EyeTurn(Rig.Target.BodyForward, AvatarPoseDriver.RotationInOwnFrame(proxy)) * eyeOffset;
         }
-        head.Rotation = proxy.GlobalRotation;
+        head.Rotation = AvatarPoseDriver.RotationInOwnFrame(proxy);
         head.PositionWeight = 1f;
         head.RotationWeight = 1f;
         return head;

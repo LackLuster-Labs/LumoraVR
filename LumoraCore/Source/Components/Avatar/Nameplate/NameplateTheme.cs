@@ -111,14 +111,14 @@ public sealed class NameplateTheme : Component
         Font = fontSlot.AttachComponent<FontProvider>();
         // text with no font renders fuck all, a headless run or a template spawning a user root has no dash -xlinka
         Font.URL.Value = DashTheme.FontSemibold;
-        var registered = ImportDialog.ResolveFontUrl(World);
+        var registered = ImportPanel.ResolveFontUrl(World);
         if (registered != null && registered != DashTheme.FontSemibold)
             Font.FallbackURLs.Add(registered);
         Font.FallbackURLs.Add(new Uri(FallbackFontPath));
 
         var materialSlot = Slot.AddSlot("Plate");
         PlateMaterial = materialSlot.AttachComponent<UnlitMaterial>();
-        PlateMaterial.TintColor.Value = colorHDR.White;
+        PlateMaterial.BaseColor.Value = colorHDR.White;
         PlateMaterial.UseVertexColor.Value = true;
         PlateMaterial.BlendMode.Value = BlendMode.Alpha;
         PlateMaterial.Culling.Value = Culling.None;
@@ -151,11 +151,11 @@ public sealed class NameplateTheme : Component
         provider.URL.Value = url;
 
         var material = slot.AttachComponent<UnlitMaterial>();
-        material.TintColor.Value = colorHDR.White;
+        material.BaseColor.Value = colorHDR.White;
         material.UseVertexColor.Value = true;
         material.BlendMode.Value = BlendMode.Alpha;
         material.Culling.Value = Culling.None;
-        material.Texture.Target = provider;
+        material.BaseTexture.Target = provider;
 
         _iconMaterials[icon] = material;
         return material;

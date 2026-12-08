@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-public struct DynamicBoneColliderShape
+public struct SpringColliderShape
 {
     public enum ShapeKind : byte
     {
@@ -56,9 +56,9 @@ public struct DynamicBoneColliderShape
     // collider between its ends
     public bool Segments;
 
-    public static DynamicBoneColliderShape FromSphere(in float3 centre, float radius, User? owner = null)
+    public static SpringColliderShape FromSphere(in float3 centre, float radius, User? owner = null)
     {
-        var shape = new DynamicBoneColliderShape
+        var shape = new SpringColliderShape
         {
             Kind = ShapeKind.Sphere,
             A = centre,
@@ -72,9 +72,9 @@ public struct DynamicBoneColliderShape
         return shape;
     }
 
-    public static DynamicBoneColliderShape FromCapsule(in float3 a, in float3 b, float radius, User? owner = null)
+    public static SpringColliderShape FromCapsule(in float3 a, in float3 b, float radius, User? owner = null)
     {
-        var shape = new DynamicBoneColliderShape
+        var shape = new SpringColliderShape
         {
             Kind = ShapeKind.Capsule,
             A = a,
@@ -95,11 +95,11 @@ public struct DynamicBoneColliderShape
 
     // finite bounds around the point, broadphase still passes for anything near it and callers watching BoundsMin see
     // the plane move
-    public static DynamicBoneColliderShape FromPlane(in float3 point, in float3 normal)
+    public static SpringColliderShape FromPlane(in float3 point, in float3 normal)
     {
         const float reach = 10000f;
         var pad = new float3(reach, reach, reach);
-        return new DynamicBoneColliderShape
+        return new SpringColliderShape
         {
             Kind = ShapeKind.Plane,
             A = point,
@@ -109,10 +109,10 @@ public struct DynamicBoneColliderShape
         };
     }
 
-    public static DynamicBoneColliderShape FromBox(in float4x4 localToWorld, in float4x4 worldToLocal,
+    public static SpringColliderShape FromBox(in float4x4 localToWorld, in float4x4 worldToLocal,
         in float3 offset, in float3 halfSize, in float3 invScale)
     {
-        var shape = new DynamicBoneColliderShape
+        var shape = new SpringColliderShape
         {
             Kind = ShapeKind.Box,
             LocalToWorld = localToWorld,

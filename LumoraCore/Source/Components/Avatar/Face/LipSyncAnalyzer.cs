@@ -199,7 +199,7 @@ public sealed class LipSyncAnalyzer : Component
     }
 
     private static UserAudioStream? VoiceOf(UserRoot wearer)
-        => wearer.GetRegisteredComponent<AvatarVoiceInfo>()?.AudioSource.Target as UserAudioStream;
+        => wearer.GetRegisteredComponent<AvatarVoiceSource>()?.Source.Target as UserAudioStream;
 
     private void EnsureTap(UserRoot wearer)
     {

@@ -101,7 +101,7 @@ public sealed class CopiedLeg
             else if (ReferenceEquals(source, thigh) || ReferenceEquals(source, shin))
                 copiers.TryAdd(copier.Slot, (copier, source, offset));
         }
-        foreach (var copier in OwnParts.Components<CopyGlobalTransform>(avatar))
+        foreach (var copier in OwnParts.Components<CopyWorldTransform>(avatar))
         {
             if (!copier.Enabled.Value || !copier.CopyRotation.Value || copier.CopyPosition.Value || copier.Slot == null)
                 continue;

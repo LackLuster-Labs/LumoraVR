@@ -70,7 +70,7 @@ public class SeatReleaseOnMove : Component
         float threshold = MoveStrengthThreshold.Value;
         if (threshold > 0f)
         {
-            var axis = LocomotionInputHelper.ReadMovementAxis(input!);
+            var axis = MovementInputs.ReadMovementAxis(input!);
             if (axis.LengthSquared >= threshold * threshold)
             {
                 seat.Release();
@@ -78,7 +78,7 @@ public class SeatReleaseOnMove : Component
             }
         }
 
-        if (ReleaseOnJump.Value && LocomotionInputHelper.ReadJump(input!))
+        if (ReleaseOnJump.Value && MovementInputs.ReadJump(input!))
             seat.Release();
     }
 }

@@ -30,7 +30,7 @@ public class AvatarForm : Component, IAvatarEquippable
 
     public BodyNode Node => BodyNode.Root;
     public int EquipPriority => int.MaxValue;
-    public bool IsEquipped => CurrentSocket != null;
+    public bool IsEquipped => CurrentSocket is { } socket && ReferenceEquals(socket.Equipped.Target, this);
 
     public UserRoot? Wearer
     {
@@ -143,7 +143,7 @@ public class AvatarForm : Component, IAvatarEquippable
             return;
 
         var userRootSlot = World?.LocalUser?.Root?.Slot;
-        var menu = OwnParts.Component<UI.ContextMenuSystem>(userRootSlot);
+        var menu = UI.ContextMenuSystem.Of(userRootSlot);
         if (userRootSlot == null || menu == null)
         {
             TryEquip();
@@ -231,7 +231,7 @@ public class AvatarForm : Component, IAvatarEquippable
         HasEquipScale.Value = true;
     }
 
-    public void Dequip()
+    public void Unequip()
     {
         Owner.Target = null!;
         IsActive.Value = false;
@@ -240,7 +240,7 @@ public class AvatarForm : Component, IAvatarEquippable
     public void AllowEquip(User user)
     {
         if (AllowedEquipUser != null && user != AllowedEquipUser)
-            throw new System.InvalidOperationException("Another user has already been assigned!");
+            throw new System.InvalidOperationException("This belongs to someone else already");
         AllowedEquipUser = user;
     }
 }

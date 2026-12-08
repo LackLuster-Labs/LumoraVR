@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using Lumora.Core;
 using Lumora.Core.Math;
+using Lumora.Core.Persistence;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
@@ -30,6 +31,9 @@ public class SkeletonBuilder : ImplementableComponent
     public readonly SyncFieldList<float4x4> RestPoseTransforms = new();
 
     public readonly Sync<bool> IsBuilt = new();
+
+    // linking moves slots, but the rest transforms still belong to the original bone hierarchy - xlinka
+    public readonly SyncFieldList<int> RestPoseParents = new();
 
     // CHANGE TRACKING
 
@@ -111,9 +115,43 @@ public class SkeletonBuilder : ImplementableComponent
         BoneNames.OnChanged += (list) => BonesChanged();
         BoneSlots.OnChanged += (list) => BonesChanged();
         RestPoseTransforms.OnChanged += (list) => BonesChanged();
-        IsBuilt.OnChanged += (field) => BonesChanged();
+        RestPoseParents.OnChanged += (list) => BonesChanged();
+        IsBuilt.OnChanged += (field) => { KeepRestParents(); BonesChanged(); };
 
         LumoraLogger.Debug($"SkeletonBuilder: Awake on slot '{Slot.SlotName.Value}'");
+    }
+
+    public override void Load(DataTreeNode node, LoadControl control)
+    {
+        base.Load(node, control);
+        control.OnLoaded(KeepRestParents);
+    }
+
+    private void KeepRestParents()
+    {
+        if (IsDestroyed || !IsBuilt.Value || BoneCount == 0 || RestPoseParents.Count == BoneCount
+            || BoneSlots.Count != BoneCount)
+            return;
+        var indices = new Dictionary<Slot, int>();
+        for (int i = 0; i < BoneCount; i++)
+        {
+            var bone = BoneSlots[i];
+            if (bone == null || bone.IsDestroyed || bone.IsParentUnknown || bone.HasPendingParent)
+                return;
+            indices.TryAdd(bone, i);
+        }
+        RestPoseParents.Clear();
+        for (int i = 0; i < BoneCount; i++)
+        {
+            int parent = -1;
+            for (var slot = BoneSlots[i]!.Parent; slot != null; slot = slot.Parent)
+            {
+                if (indices.TryGetValue(slot, out parent))
+                    break;
+                parent = -1;
+            }
+            RestPoseParents.Add(parent);
+        }
     }
 
     public override void OnStart()
@@ -219,7 +257,7 @@ public class SkeletonBuilder : ImplementableComponent
         {
             _builtParents = new Slot?[BoneSlots.Count];
             for (int i = 0; i < BoneSlots.Count; i++)
-                _builtParents[i] = BoneSlots[i] is { IsDestroyed: false } built ? BoneAbove(built, bones) : null;
+                _builtParents[i] = GetRestParent(i);
         }
 
         // every list is built before anything subscribes so a move on another thread never reads a half built one
@@ -281,13 +319,19 @@ public class SkeletonBuilder : ImplementableComponent
         _bones.Clear();
     }
 
-    // the nearest bone above, as the skeleton parents its bones
-    private static Slot? BoneAbove(Slot bone, HashSet<Slot> bones)
+    public Slot? GetRestParent(int index)
     {
-        for (var s = bone.Parent; s != null; s = s.Parent)
+        if (index < 0 || index >= BoneCount || index >= BoneSlots.Count)
+            return null;
+        if (RestPoseParents.Count == BoneCount)
         {
-            if (bones.Contains(s))
-                return s;
+            int parent = RestPoseParents[index];
+            return parent >= 0 && parent < BoneSlots.Count && parent != index ? BoneSlots[parent] : null;
+        }
+        for (var slot = BoneSlots[index]?.Parent; slot != null; slot = slot.Parent)
+        {
+            if (BoneSlots.Contains(slot))
+                return slot;
         }
         return null;
     }
@@ -355,10 +399,12 @@ public class SkeletonBuilder : ImplementableComponent
         BoneNames.Clear();
         BoneSlots.Clear();
         RestPoseTransforms.Clear();
+        RestPoseParents.Clear();
 
         CollectBonesRecursive(rootBone);
 
         IsBuilt.Value = true;
+        KeepRestParents();
         BoneHierarchyChanged = true;
 
         LumoraLogger.Debug($"SkeletonBuilder: Built skeleton with {BoneNames.Count} bones from root '{rootBone.SlotName.Value}'");
@@ -408,6 +454,7 @@ public class SkeletonBuilder : ImplementableComponent
         BoneNames.Clear();
         BoneSlots.Clear();
         RestPoseTransforms.Clear();
+        RestPoseParents.Clear();
         IsBuilt.Value = false;
         BoneHierarchyChanged = true;
 

@@ -8,7 +8,7 @@ namespace Lumora.Core.Components.Avatar;
 // finger pose source for this user, found from any equipped hand via the user-root registry
 // null when theres nothing to publish
 [ComponentCategory("Users/Avatar/Hands")]
-public class UserHandPoseInfo : UserRootComponent
+public class UserHandPoseInfo : UserRootPart
 {
     [OldName("FingerPoseSource")]
     public readonly SyncRef<IHandPoseSourceComponent> HandPoseSource = null!;

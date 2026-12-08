@@ -1,6 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System.Collections.Generic;
 using Lumora.Core;
 using Lumora.Core.Math;
 
@@ -10,6 +11,7 @@ namespace Lumora.Core.Components.Avatar;
 public class NameBadgeDriver : Component, IAvatarEquipReceiver
 {
     public readonly SyncRefList<TextRenderer> LabelTargets;
+    private readonly List<TextRenderer> _hiddenLabels = new();
 
     public NameBadgeDriver()
     {
@@ -17,6 +19,65 @@ public class NameBadgeDriver : Component, IAvatarEquipReceiver
     }
 
     public void OnPreEquip(AvatarSocket slot) { }
+
+    public override void OnStart()
+    {
+        base.OnStart();
+        UpdateVisibility();
+    }
+
+    public override void OnUpdate(float delta)
+    {
+        base.OnUpdate(delta);
+        UpdateVisibility();
+    }
+
+    public override void OnDisabled()
+    {
+        ReleaseHiddenLabels();
+        base.OnDisabled();
+    }
+
+    public override void OnDestroy()
+    {
+        ReleaseHiddenLabels();
+        base.OnDestroy();
+    }
+
+    private void UpdateVisibility()
+    {
+        var root = Slot?.ActiveUserRoot;
+        if (!Enabled.Value || root == null || root.IsDestroyed || NameplateVisibility.Shows(root.ActiveUser))
+        {
+            ReleaseHiddenLabels();
+            return;
+        }
+
+        for (int i = _hiddenLabels.Count - 1; i >= 0; i--)
+        {
+            var target = _hiddenLabels[i];
+            if (!target.IsDestroyed && LabelTargets.Contains(target))
+                continue;
+            if (!target.IsDestroyed)
+                target.SetHiddenBy(this, false);
+            _hiddenLabels.RemoveAt(i);
+        }
+        foreach (var target in LabelTargets)
+        {
+            if (target == null || target.IsDestroyed || _hiddenLabels.Contains(target))
+                continue;
+            _hiddenLabels.Add(target);
+            target.SetHiddenBy(this, true);
+        }
+    }
+
+    private void ReleaseHiddenLabels()
+    {
+        foreach (var target in _hiddenLabels)
+            if (!target.IsDestroyed)
+                target.SetHiddenBy(this, false);
+        _hiddenLabels.Clear();
+    }
 
     public void OnEquip(AvatarSocket slot)
     {
@@ -26,8 +87,9 @@ public class NameBadgeDriver : Component, IAvatarEquipReceiver
             UpdateBadge(manager);
     }
 
-    public void OnDequip(AvatarSocket slot)
+    public void OnUnequip(AvatarSocket slot)
     {
+        ReleaseHiddenLabels();
         foreach (var target in LabelTargets)
         {
             if (target != null && !target.IsDestroyed)

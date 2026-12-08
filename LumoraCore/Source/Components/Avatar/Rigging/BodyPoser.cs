@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Lumora.Core.Assets;
 using Lumora.Core.Components.Avatar.IK;
 using Lumora.Core.Input;
@@ -14,10 +15,11 @@ using LumoraMeshes = Lumora.Core.Components.Meshes;
 
 namespace Lumora.Core.Components.Avatar;
 
-// Held poses replicate as fields. Grab handles are local to the wearer; each peer applies the pose through its filter.
+// held poses replicate as fields, grab handles are local to the wearer and each peer applies the pose through its
+// own filter
 [ComponentCategory("Users/Avatar")]
 [DefaultUpdateOrder(400)]
-public sealed class BodyPoser : UserRootComponent, IPoseFilter
+public sealed class BodyPoser : UserRootPart, IPoseFilter
 {
     public readonly Sync<bool> Active = new();
     // a screen user's head comes off the view, a headset is its own head -xlinka
@@ -65,6 +67,8 @@ public sealed class BodyPoser : UserRootComponent, IPoseFilter
 
     private static readonly ConcurrentDictionary<World, BodyPoser> Posing = new();
     private static volatile BodyPoser? _headAwayFrom;
+    // the last pose turned off in each world, gone with the world -xlinka
+    private static readonly ConditionalWeakTable<World, Kept> KeptPoses = new();
 
     public override void OnInit()
     {
@@ -253,7 +257,7 @@ public sealed class BodyPoser : UserRootComponent, IPoseFilter
         public Part Part;
         public Slot Slot = null!;
         public Grabbable Grab = null!;
-        public OverlayUnlitMaterial Material = null!;
+        public UnlitOverlayMaterial Material = null!;
         public bool Held;
         public colorHDR Shown;
     }
@@ -281,10 +285,12 @@ public sealed class BodyPoser : UserRootComponent, IPoseFilter
     {
         if (IsDestroyed)
             return;
+        if (_mine && Active.Value)
+            KeepPose();
         Active.Value = false;
         LiftFilters();
         foreach (var child in Slot.Children)
-            child.GetComponent<AvatarSocket>()?.Dequip(null!);
+            child.GetComponent<AvatarSocket>()?.Unequip(null!);
         Slot.Destroy();
     }
 
@@ -320,6 +326,9 @@ public sealed class BodyPoser : UserRootComponent, IPoseFilter
         _leftFootTurn = _rightFootTurn = floatQ.Identity;
         _leftFootRest = FootRestOffset(true);
         _rightFootRest = FootRestOffset(false);
+        if (World != null && KeptPoses.TryGetValue(World, out var kept) && kept.Ik.TryGetTarget(out var keptIk)
+            && ReferenceEquals(keptIk, ik) && kept.Headset == _headset)
+            TakeKept(kept, space);
 
         foreach (var node in StandInNodes)
         {
@@ -335,10 +344,76 @@ public sealed class BodyPoser : UserRootComponent, IPoseFilter
         Resolve(root);
         Publish(true);
         Active.Value = true;
-        _input?.SetMovementSuppressed(this, true);
-        _input?.SetTurnHeld(this, true);
+        // walking, turning and teleports carry the whole pose along so it can be put somewhere else. a screen still
+        // holds the body's heading or every look round would swing it -xlinka
+        if (!_headset)
+            _input?.SetTurnHeld(this, true);
         if (World != null)
             Posing[World] = this;
+    }
+
+    // KEPT POSE, the same worn body in the same mode picks up where it was turned off -xlinka
+
+    private sealed class Kept
+    {
+        // weak so a body taken off since isnt held for the rest of the session -xlinka
+        public WeakReference<AvatarIK> Ik = null!;
+        public bool Headset;
+        public floatQ RootTurn;
+        public float3 StartTorso, Hips, Head, LeftFoot, RightFoot, LeftKneeOffset, RightKneeOffset;
+        public float3 EyeOffset, LeftFootForward, RightFootForward;
+        public float SpineReach, LegReach, FootRest, Lift;
+        public floatQ HipsTurn, HeadTurn, LeftFootTurn, RightFootTurn, LeftFootRest, RightFootRest;
+        public bool LeftKneeSet, RightKneeSet;
+    }
+
+    private void KeepPose()
+    {
+        var root = OwnRoot();
+        if (World == null || root == null || _ik is not { IsDestroyed: false } ik)
+            return;
+        KeptPoses.AddOrUpdate(World, new Kept
+        {
+            Ik = new WeakReference<AvatarIK>(ik),
+            Headset = _headset,
+            RootTurn = root.Slot.GlobalRotation,
+            StartTorso = _startTorso, Hips = _hips, Head = _head, LeftFoot = _leftFoot, RightFoot = _rightFoot,
+            LeftKneeOffset = _leftKneeOffset, RightKneeOffset = _rightKneeOffset,
+            EyeOffset = _eyeOffset, LeftFootForward = _leftFootForward, RightFootForward = _rightFootForward,
+            SpineReach = _spineReach, LegReach = _legReach, FootRest = _footRest, Lift = _lift,
+            HipsTurn = _hipsTurn, HeadTurn = _headTurn, LeftFootTurn = _leftFootTurn, RightFootTurn = _rightFootTurn,
+            LeftFootRest = _leftFootRest, RightFootRest = _rightFootRest,
+            LeftKneeSet = _leftKneeSet, RightKneeSet = _rightKneeSet,
+        });
+    }
+
+    // the old measurements come back too, the body may still be easing back from the pose. a screen root swings to
+    // the view once posing stops so the kept pose is turned back to face the way it did -xlinka
+    private void TakeKept(Kept kept, Slot space)
+    {
+        floatQ swing = (space.GlobalRotation.Inverse * kept.RootTurn).Normalized;
+        _startTorso = swing * kept.StartTorso;
+        _hips = swing * kept.Hips;
+        _head = swing * kept.Head;
+        _leftFoot = swing * kept.LeftFoot;
+        _rightFoot = swing * kept.RightFoot;
+        _leftFootForward = swing * kept.LeftFootForward;
+        _rightFootForward = swing * kept.RightFootForward;
+        _hipsTurn = (swing * kept.HipsTurn).Normalized;
+        _headTurn = (swing * kept.HeadTurn).Normalized;
+        _leftFootTurn = kept.LeftFootTurn;
+        _rightFootTurn = kept.RightFootTurn;
+        _leftFootRest = kept.LeftFootRest;
+        _rightFootRest = kept.RightFootRest;
+        _leftKneeOffset = kept.LeftKneeOffset;
+        _rightKneeOffset = kept.RightKneeOffset;
+        _leftKneeSet = kept.LeftKneeSet;
+        _rightKneeSet = kept.RightKneeSet;
+        _eyeOffset = kept.EyeOffset;
+        _spineReach = kept.SpineReach;
+        _legReach = kept.LegReach;
+        _footRest = kept.FootRest;
+        _lift = kept.Lift;
     }
 
     // a part a real tracker already moves keeps its tracker -xlinka
@@ -658,10 +733,18 @@ public sealed class BodyPoser : UserRootComponent, IPoseFilter
 
     private void Publish(bool force)
     {
+        // the free look key turns a posed screen head about its own axes, so the others see where it looks -xlinka
+        floatQ head = _headFinal;
+        if (PosesHead.Value && OwnRoot()?.Slot.GetComponent<LocomotionController>() is { } look
+            && (look.FreeLookYaw != 0f || look.FreeLookPitch != 0f))
+        {
+            float nod = System.Math.Clamp(look.FreeLookPitch, -DesktopHeadSimulation.HeadPitchLimit, DesktopHeadSimulation.HeadPitchLimit);
+            head = (head * floatQ.Euler(look.FreeLookYaw, nod, 0f)).Normalized;
+        }
         Put(HipsPosition, _hips + Lift, force);
         Put(HipsRotation, _hipsFinal, force);
-        Put(HeadPosition, PosesHead.Value ? Eyes + Lift : _head, force);
-        Put(HeadRotation, _headFinal, force);
+        Put(HeadPosition, PosesHead.Value ? _head + head * _eyeOffset + Lift : _head, force);
+        Put(HeadRotation, head, force);
         Put(LeftFootPosition, _leftFoot, force);
         Put(LeftFootRotation, _leftFootFinal, force);
         Put(RightFootPosition, _rightFoot, force);
@@ -721,10 +804,25 @@ public sealed class BodyPoser : UserRootComponent, IPoseFilter
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
         renderer.ShadowCastMode.Value = ShadowCastMode.Off;
-        var material = slot.AttachComponent<OverlayUnlitMaterial>();
+        var material = slot.AttachComponent<UnlitOverlayMaterial>();
         material.UseVertexColor.Value = false;
         material.BlendMode.Value = BlendMode.Alpha;
         renderer.Material.Target = material;
+
+        // an arrow out of the ball the way the part faces, on a knee the way it bends -xlinka
+        var facing = slot.AddSlot("Facing");
+        facing.Persistent.Value = false;
+        facing.LocalRotation.Value = FabrikSolver.FromToRotation(float3.Up, float3.Backward);
+        var arrow = facing.AttachComponent<LumoraMeshes.ArrowMesh>();
+        arrow.ShaftRadius.Value = radius * 0.13f;
+        arrow.ShaftLength.Value = radius + 0.045f;
+        arrow.TipRadius.Value = radius * 0.4f;
+        arrow.TipLength.Value = 0.035f;
+        arrow.Segments.Value = 10;
+        var pointer = facing.AttachComponent<MeshRenderer>();
+        pointer.Mesh.Target = arrow;
+        pointer.ShadowCastMode.Value = ShadowCastMode.Off;
+        pointer.Material.Target = material;
 
         // a trigger so nothing bumps it, a grab still finds it through the grabbable on it -xlinka
         var collider = slot.AttachComponent<SphereCollider>();
@@ -757,7 +855,8 @@ public sealed class BodyPoser : UserRootComponent, IPoseFilter
                 Part.Head => _headFinal,
                 Part.LeftFoot => _leftFootFinal,
                 Part.RightFoot => _rightFootFinal,
-                _ => _hipsFinal,
+                Part.LeftKnee => KneeTurn(space, true),
+                _ => KneeTurn(space, false),
             };
             if (handle.Held)
             {
@@ -791,6 +890,13 @@ public sealed class BodyPoser : UserRootComponent, IPoseFilter
         return knee != null && !knee.IsDestroyed ? space.GlobalPointToLocal(knee.GlobalPosition) : left ? _leftKnee : _rightKnee;
     }
 
+    // from the knee toward its goal, a held ball is the goal so it still points off the knee -xlinka
+    private floatQ KneeTurn(Slot space, bool left)
+    {
+        float3 toward = (left ? _leftKnee : _rightKnee) - KneeBall(space, left);
+        return toward.LengthSquared > 1e-8f ? Frame(toward, _hipsFinal * float3.Up) : _hipsFinal;
+    }
+
     private static void Paint(Handle handle, bool held)
     {
         colorHDR fill = handle.Part switch
@@ -803,8 +909,8 @@ public sealed class BodyPoser : UserRootComponent, IPoseFilter
         if (handle.Shown == shown || handle.Material.IsDestroyed)
             return;
         handle.Shown = shown;
-        handle.Material.FrontTintColor.Value = shown;
-        handle.Material.BehindTintColor.Value = new colorHDR(shown.r, shown.g, shown.b, shown.a * 0.45f);
+        handle.Material.BaseColor.Value = shown;
+        handle.Material.HiddenColor.Value = new colorHDR(shown.r, shown.g, shown.b, shown.a * 0.45f);
     }
 
     private void NoteHeadAway(UserRoot root)
@@ -824,7 +930,6 @@ public sealed class BodyPoser : UserRootComponent, IPoseFilter
         if (_mine)
         {
             _mine = false;
-            _input?.SetMovementSuppressed(this, false);
             _input?.SetTurnHeld(this, false);
             if (World != null && Posing.TryGetValue(World, out var posing) && ReferenceEquals(posing, this))
                 Posing.TryRemove(World, out _);

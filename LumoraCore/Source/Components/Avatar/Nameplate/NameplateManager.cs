@@ -13,7 +13,7 @@ namespace Lumora.Core.Components.Avatar;
 // every slot, mesh, material, renderer is local RefID so no sync member, no delta, not saved
 // role reconcile on a timer because a host can move a role via the gates session override without touching the config -xlinka
 [ComponentCategory("Users/Avatar")]
-public sealed class NameplateManager : UserRootComponent
+public sealed class NameplateManager : UserRootPart
 {
     public const string RootSlotName = "Nameplate";
 
@@ -384,13 +384,15 @@ public sealed class NameplateManager : UserRootComponent
 
         var plate = Slot.AddLocalSlot(PlateSlotName);
         plate.Persistent.Value = false;
-        plate.AttachComponent<PositionAtUser>().VerticalOffset.Value = HeightOffset.Value;
+        plate.AttachComponent<AboveUserHead>().VerticalOffset.Value = HeightOffset.Value;
         plate.AttachComponent<FaceLocalUser>();
         _plateLayer = plate.AttachComponent<RenderLayerOverride>();
         _plateLayer.Layer.Value = RenderLayerOverride.NameplateLayer;
         Slot.GetOrAttachComponent<ImmutableComponent>();
         plate.GetOrAttachComponent<ImmutableComponent>();
         _plate = plate;
+        _plateVisible = NameplateVisibility.Shows(_user);
+        plate.ActiveSelf.Value = _plateVisible;
 
         float startHeight = TextSize.Value + PanelPadY;
 
@@ -488,7 +490,7 @@ public sealed class NameplateManager : UserRootComponent
         // banner gets its own material like the icon, the plate material is shared by every plate in the world
         // swapped onto the strip once the picture loads
         var banner = card.AttachComponent<Lumora.Core.Assets.UnlitMaterial>();
-        banner.TintColor.Value = new colorHDR(1f, 1f, 1f, BannerAlpha);
+        banner.BaseColor.Value = new colorHDR(1f, 1f, 1f, BannerAlpha);
         banner.UseVertexColor.Value = false;
         banner.BlendMode.Value = Lumora.Core.Assets.BlendMode.Alpha;
         banner.Culling.Value = Lumora.Core.Assets.Culling.None;
@@ -507,11 +509,11 @@ public sealed class NameplateManager : UserRootComponent
         _groupIconMesh = icon.AttachComponent<Meshes.RoundedQuadMesh>();
         _groupIconMesh.Size.Value = new float2(GroupIconSize, GroupIconSize);
         _groupIconMesh.CornerRadius.Value = GroupIconSize * ChipRadiusRatio;
-        _groupIconMesh.UseVertexColors.Value = false;
+        _groupIconMesh.UseCornerColors.Value = false;
         // own material, the shared plate one has no texture on purpose and an icon on it would show on every plate
         // culling and blend match the plate so the card reads the same from behind
         var material = icon.AttachComponent<Lumora.Core.Assets.UnlitMaterial>();
-        material.TintColor.Value = colorHDR.White;
+        material.BaseColor.Value = colorHDR.White;
         material.UseVertexColor.Value = false;
         material.BlendMode.Value = Lumora.Core.Assets.BlendMode.Alpha;
         material.Culling.Value = Lumora.Core.Assets.Culling.None;
@@ -651,11 +653,10 @@ public sealed class NameplateManager : UserRootComponent
         }
     }
 
-    // plate hidden when badge is off, the equipped avatar has its own name badge driver, the avatar is hidden, or its
-    // the local users own plate seen from their eyes
+    // chat bubbles share the render layer, so hide just the plate slot - xlinka
     private void UpdateVisibility()
     {
-        bool show = _avatarShowing && !_hasCustomBadgeDriver;
+        bool show = _avatarShowing && !_hasCustomBadgeDriver && NameplateVisibility.Shows(_user);
 
         if (show && _equip != null && !_equip.IsDestroyed && !_equip.AutoAddNameBadge.Value)
             show = false;
@@ -1091,8 +1092,8 @@ public sealed class NameplateManager : UserRootComponent
         var scale = picture > _stripAspect
             ? new float2(_stripAspect / picture, 1f)
             : new float2(1f, picture / _stripAspect);
-        _groupBannerMaterial.TextureScale.Value = scale;
-        _groupBannerMaterial.TextureOffset.Value = (float2.One - scale) * 0.5f;
+        _groupBannerMaterial.Tiling.Value = scale;
+        _groupBannerMaterial.TilingOffset.Value = (float2.One - scale) * 0.5f;
     }
 
     private void DropBanner()
@@ -1130,7 +1131,7 @@ public sealed class NameplateManager : UserRootComponent
             slot.ActiveSelf.Value = false;
             _groupBannerProvider = slot.AttachComponent<Lumora.Core.Assets.ImageProvider>();
             if (_groupBannerMaterial != null && !_groupBannerMaterial.IsDestroyed)
-                _groupBannerMaterial.Texture.Target = _groupBannerProvider;
+                _groupBannerMaterial.BaseTexture.Target = _groupBannerProvider;
         }
 
         // a new picture shows the colour till its in, never the last groups picture
@@ -1172,7 +1173,7 @@ public sealed class NameplateManager : UserRootComponent
             _groupIconProvider = slot.AttachComponent<Lumora.Core.Assets.ImageProvider>();
             _groupIconProvider.GenerateMipmaps.Value = false;
             if (_groupIconMaterial != null && !_groupIconMaterial.IsDestroyed)
-                _groupIconMaterial.Texture.Target = _groupIconProvider;
+                _groupIconMaterial.BaseTexture.Target = _groupIconProvider;
         }
 
         _cardIconUrl = url;
@@ -1405,7 +1406,7 @@ public sealed class NameplateManager : UserRootComponent
             status.LocalPosition.Value = new float3(statusX, GroupCardOffset, 0f);
         }
 
-        var positioner = _plate.GetComponent<PositionAtUser>();
+        var positioner = _plate.GetComponent<AboveUserHead>();
         if (positioner != null && !positioner.IsDestroyed)
             positioner.VerticalOffset.Value = HeightOffset.Value;
     }

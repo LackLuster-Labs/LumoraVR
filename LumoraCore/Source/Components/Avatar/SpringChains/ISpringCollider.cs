@@ -5,11 +5,11 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-public interface IDynamicBoneCollider : IWorldElement
+public interface ISpringCollider : IWorldElement
 {
     // world space snapshot for the frame, false when disabled or the slot is gone
     // callers snapshot once per frame, the per-particle path must never reach back into the slot
-    bool TryGetShape(out DynamicBoneColliderShape shape);
+    bool TryGetShape(out SpringColliderShape shape);
 
     // one-shot for non-batching callers, prefer TryGetShape + Resolve
     bool ResolveParticle(ref float3 worldPosition, float particleRadius)

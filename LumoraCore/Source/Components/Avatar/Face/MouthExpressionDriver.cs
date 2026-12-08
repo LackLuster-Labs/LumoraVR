@@ -106,6 +106,7 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
     private bool _resolved;
     private float _retry;
     private MouthStreamManager? _mouth;
+    private EyeStreamManager? _eyes;
     private bool _tracking;
     private bool _hasJaw;
     private int _shapesSeen;
@@ -117,6 +118,11 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
     public MouthExpressionDriver()
     {
         StrengthMultiplier = new Sync<float>(this, 1f);
+        ShapeMesh.OnTargetChange += _ => FaceShapesChanged();
+        ExactShapes.Changed += _ => FaceShapesChanged();
+        FaceMappingChanges.Watch(ShapeNames, FaceShapesChanged);
+        FaceMappingChanges.Watch(ShapeExpressions, FaceShapesChanged);
+        FaceMappingChanges.Watch(ShapeRanges, FaceShapesChanged);
     }
 
     public override void OnUpdate(float delta)
@@ -140,6 +146,9 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
             _mouth = mouth;
             _tracking = tracking;
         }
+        if (_eyes != null && _eyes.IsDestroyed)
+            _eyes = null;
+        _eyes ??= wearer.GetRegisteredComponent<EyeStreamManager>();
 
         // shapes come with the mesh, on another user's avatar the mesh lands after the first scan
         _retry -= delta;
@@ -164,8 +173,9 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
                 return;
             }
             // untracked, every named shape rests at 0, even one whose range puts a sideways expressions middle elsewhere
+            bool trackedExpression = FaceExpressionValues.IsEye(expression) ? _eyes is { IsTracking: true } : _tracking;
             float value = System.Math.Clamp(Evaluate(expression), 0f, 1f);
-            renderer.DriveBlendShapeWeight(index, _tracking ? (range.x + (range.y - range.x) * value) * strength : 0f);
+            renderer.DriveBlendShapeWeight(index, trackedExpression ? (range.x + (range.y - range.x) * value) * strength : 0f);
         }
 
         for (int i = 0; i < _targets.Count; i++)
@@ -185,75 +195,8 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
     // 0..1, 0 while untracked
     private float Channel(MouthShape shape) => _tracking ? System.Math.Clamp(_mouth!.GetWeight(shape), 0f, 1f) : 0f;
 
-    private float Average(MouthShape a, MouthShape b) => (Channel(a) + Channel(b)) * 0.5f;
-
-    // two opposite channels, 0.5 at rest, 0 fully toward0, 1 fully toward1
-    private float Across(MouthShape toward0, MouthShape toward1) => (Channel(toward1) - Channel(toward0)) * 0.5f + 0.5f;
-
-    // half out on TongueOut alone, fully out with TongueExtend too
-    private float TongueReach => System.Math.Clamp((Channel(MouthShape.TongueOut) + Channel(MouthShape.TongueExtend)) * 0.5f, 0f, 1f);
-
-    private float Evaluate(FaceExpression expression) => expression switch
-    {
-        FaceExpression.SmileLeft => Channel(MouthShape.SmileLeft),
-        FaceExpression.SmileRight => Channel(MouthShape.SmileRight),
-        FaceExpression.Smile => Average(MouthShape.SmileLeft, MouthShape.SmileRight),
-        FaceExpression.SmileClosedLeft => (1f - Channel(MouthShape.UpperUpLeft)) * Channel(MouthShape.SmileLeft),
-        FaceExpression.SmileClosedRight => (1f - Channel(MouthShape.UpperUpRight)) * Channel(MouthShape.SmileRight),
-        FaceExpression.SmileClosed => ((1f - Channel(MouthShape.UpperUpLeft)) * Channel(MouthShape.SmileLeft)
-            + (1f - Channel(MouthShape.UpperUpRight)) * Channel(MouthShape.SmileRight)) * 0.5f,
-        FaceExpression.GrinLeft => Channel(MouthShape.UpperUpLeft) * Channel(MouthShape.SmileLeft),
-        FaceExpression.GrinRight => Channel(MouthShape.UpperUpRight) * Channel(MouthShape.SmileRight),
-        FaceExpression.Grin => (Channel(MouthShape.UpperUpLeft) * Channel(MouthShape.SmileLeft)
-            + Channel(MouthShape.UpperUpRight) * Channel(MouthShape.SmileRight)) * 0.5f,
-        FaceExpression.SmirkLeft => System.Math.Max(0f, Channel(MouthShape.SmileLeft) - Channel(MouthShape.SmileRight)),
-        FaceExpression.SmirkRight => System.Math.Max(0f, Channel(MouthShape.SmileRight) - Channel(MouthShape.SmileLeft)),
-        FaceExpression.FrownLeft => Channel(MouthShape.FrownLeft),
-        FaceExpression.FrownRight => Channel(MouthShape.FrownRight),
-        FaceExpression.Frown => Average(MouthShape.FrownLeft, MouthShape.FrownRight),
-        FaceExpression.JawOpen => Channel(MouthShape.JawOpen),
-        FaceExpression.JawLeft => Channel(MouthShape.JawLeft),
-        FaceExpression.JawRight => Channel(MouthShape.JawRight),
-        FaceExpression.JawSideways => Across(MouthShape.JawLeft, MouthShape.JawRight),
-        FaceExpression.JawForward => Channel(MouthShape.JawForward),
-        FaceExpression.Pout => Channel(MouthShape.MouthPucker),
-        FaceExpression.CheekPuffLeft => Channel(MouthShape.CheekPuffLeft),
-        FaceExpression.CheekPuffRight => Channel(MouthShape.CheekPuffRight),
-        FaceExpression.CheekPuff => Average(MouthShape.CheekPuffLeft, MouthShape.CheekPuffRight),
-        FaceExpression.CheekSuck => Channel(MouthShape.CheekSuck),
-        FaceExpression.UpperLipRaiseLeft => Channel(MouthShape.UpperUpLeft),
-        FaceExpression.UpperLipRaiseRight => Channel(MouthShape.UpperUpRight),
-        FaceExpression.UpperLipRaise => Average(MouthShape.UpperUpLeft, MouthShape.UpperUpRight),
-        FaceExpression.LowerLipDownLeft => Channel(MouthShape.LowerDownLeft),
-        FaceExpression.LowerLipDownRight => Channel(MouthShape.LowerDownRight),
-        FaceExpression.LowerLipDown => Average(MouthShape.LowerDownLeft, MouthShape.LowerDownRight),
-        FaceExpression.UpperLipLeft => Channel(MouthShape.UpperLipLeft),
-        FaceExpression.UpperLipRight => Channel(MouthShape.UpperLipRight),
-        FaceExpression.UpperLipSideways => Across(MouthShape.UpperLipLeft, MouthShape.UpperLipRight),
-        FaceExpression.LowerLipLeft => Channel(MouthShape.LowerLipLeft),
-        FaceExpression.LowerLipRight => Channel(MouthShape.LowerLipRight),
-        FaceExpression.LowerLipSideways => Across(MouthShape.LowerLipLeft, MouthShape.LowerLipRight),
-        FaceExpression.UpperLipOverturn => Channel(MouthShape.UpperLipOverturn),
-        FaceExpression.LowerLipOverturn => Channel(MouthShape.LowerLipOverturn),
-        FaceExpression.UpperLipTuck => Channel(MouthShape.UpperLipInside),
-        FaceExpression.LowerLipTuck => Channel(MouthShape.LowerLipInside),
-        FaceExpression.LowerLipOverlay => Channel(MouthShape.LowerLipOverlay),
-        FaceExpression.TongueOut => TongueReach,
-        FaceExpression.TongueRaise => System.Math.Clamp(TongueReach * 2f, 0f, 1f),
-        FaceExpression.TongueExtend => System.Math.Clamp(TongueReach * 2f - 1f, 0f, 1f),
-        FaceExpression.TongueUp => Channel(MouthShape.TongueUp),
-        FaceExpression.TongueDown => Channel(MouthShape.TongueDown),
-        FaceExpression.TongueLeft => Channel(MouthShape.TongueLeft),
-        FaceExpression.TongueRight => Channel(MouthShape.TongueRight),
-        FaceExpression.TongueVertical => Across(MouthShape.TongueDown, MouthShape.TongueUp),
-        FaceExpression.TongueSideways => Across(MouthShape.TongueLeft, MouthShape.TongueRight),
-        FaceExpression.TongueRoll => Channel(MouthShape.TongueRoll),
-        FaceExpression.TongueUpLeft => Channel(MouthShape.TongueUpLeft),
-        FaceExpression.TongueUpRight => Channel(MouthShape.TongueUpRight),
-        FaceExpression.TongueDownLeft => Channel(MouthShape.TongueDownLeft),
-        FaceExpression.TongueDownRight => Channel(MouthShape.TongueDownRight),
-        _ => 0f,
-    };
+    private float Evaluate(FaceExpression expression) => FaceExpressionValues.IsEye(expression)
+        ? FaceExpressionValues.Eye(_eyes, expression) : FaceExpressionValues.Mouth(_mouth, expression);
 
     private void Release()
     {
@@ -261,6 +204,7 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
         _resolved = false;
         _retry = 0f;
         _mouth = null;
+        _eyes = null;
     }
 
     private void ReleaseClaims()
@@ -300,6 +244,12 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
     {
         if (Slot != null && !Slot.IsActive)
             Release();
+    }
+
+    public override void OnDisabled()
+    {
+        base.OnDisabled();
+        Release();
     }
 
     public override void OnDestroy()

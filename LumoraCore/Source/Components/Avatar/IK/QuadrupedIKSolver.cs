@@ -285,7 +285,7 @@ public sealed class QuadrupedIKSolver
         for (int i = 0; i < QuadLimb.Count; i++)
             _limbs[i] = BuildLimb(rig, (QuadLimbId)i);
 
-        // tail is deliberately NOT in _bones. DynamicBoneChain owns it and simulates after this solver, claiming it
+        // tail is deliberately NOT in _bones. SpringChain owns it and simulates after this solver, claiming it
         // here = two systems writing the same bones every frame
         _spineJoints = new float3[System.Math.Max(_spine.Count, 2)];
         _spineLengths = new float[System.Math.Max(_spine.Count - 1, 1)];
@@ -723,7 +723,7 @@ public sealed class QuadrupedIKSolver
         for (int j = 0; j < m - 1; j++)
             hinges[j] = default;
 
-        // Measure rest deflection against the previous segment; segment zero uses the scapula only when present. - xlinka
+        // rest deflection is against the previous segment, segment zero only uses the scapula when there is one - xlinka
         for (int j = 0; j < m - 1; j++)
         {
             int boneIndex = start + j;

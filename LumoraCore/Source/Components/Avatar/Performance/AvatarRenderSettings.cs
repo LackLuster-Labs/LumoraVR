@@ -24,7 +24,7 @@ public class AvatarRenderSettings : Component, IRenderSettingsSource, IAvatarEqu
         userRoot.RenderSettings.Target = this;
     }
 
-    public void OnDequip(AvatarSocket slot)
+    public void OnUnequip(AvatarSocket slot)
     {
         var userRoot = slot?.Slot?.ActiveUserRoot;
         if (userRoot == null || userRoot.IsDestroyed)
@@ -35,7 +35,7 @@ public class AvatarRenderSettings : Component, IRenderSettingsSource, IAvatarEqu
 
     public override void OnDestroy()
     {
-        // a worn avatar deleted outright never gets a dequip, clear the root's ref so it doesn't point at a dead source
+        // a worn avatar deleted outright never gets an unequip, clear the root's ref so it doesn't point at a dead source
         var userRoot = Slot?.ActiveUserRoot;
         if (userRoot != null && !userRoot.IsDestroyed && userRoot.RenderSettings.Target == this)
             userRoot.RenderSettings.Target = null!;

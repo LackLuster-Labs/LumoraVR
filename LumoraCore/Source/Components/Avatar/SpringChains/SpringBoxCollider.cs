@@ -7,22 +7,22 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// Resolves resting and penetrating particles through the nearest box face.
-[ComponentCategory("Physics/Dynamic Bones")]
-public class DynamicBoneBoxCollider : Component, IDynamicBoneCollider
+// resting and penetrating particles get pushed out through the nearest box face
+[ComponentCategory("Physics/Spring Chains")]
+public class SpringBoxCollider : Component, ISpringCollider
 {
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Size;
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Offset;
 
-    public DynamicBoneBoxCollider()
+    public SpringBoxCollider()
     {
         Size = new Sync<float3>(this, new float3(0.5f, 0.5f, 0.5f));
         Offset = new Sync<float3>(this, float3.Zero);
     }
 
-    public bool TryGetShape(out DynamicBoneColliderShape shape)
+    public bool TryGetShape(out SpringColliderShape shape)
     {
         if (!Enabled || Slot == null || Slot.IsDestroyed)
         {
@@ -41,7 +41,7 @@ public class DynamicBoneBoxCollider : Component, IDynamicBoneCollider
             1f / System.MathF.Max(System.MathF.Abs(gs.y), 1e-4f),
             1f / System.MathF.Max(System.MathF.Abs(gs.z), 1e-4f));
 
-        shape = DynamicBoneColliderShape.FromBox(
+        shape = SpringColliderShape.FromBox(
             Slot.LocalToWorld, Slot.WorldToLocal, Offset.Value, in halfSize, in invScale);
         return true;
     }

@@ -4,8 +4,8 @@
 namespace Lumora.Core.Components;
 
 // what a swinging root with several children aims at
-// Hold = nothing, keeps the skeletons pose. First = first child. Average = middle of all children
-public enum DynamicBoneFork
+// Hold = nothing, keeps the skeletons pose, First = first child, Average = middle of all children
+public enum SpringChainFork
 {
     Hold,
     First,

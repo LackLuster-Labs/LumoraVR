@@ -14,7 +14,7 @@ namespace Lumora.Core.Components.Avatar;
 // only the host writes occupancy and only the wearer reparents their rig
 // keep occupancy and restore poses out of saves because their slots belong to the current session - xlinka
 [ComponentCategory("Users/Avatar")]
-public class Seat : Component, ICustomInspectorUI, IAvatarAnchor, IPoseFilter
+public class Seat : Component, ICustomInspectorUI, ISeatAnchor, IPoseFilter
 {
     // OCCUPANCY
 
@@ -154,19 +154,19 @@ public class Seat : Component, ICustomInspectorUI, IAvatarAnchor, IPoseFilter
 
     public bool IsOccupied => FindSeatedUser() != null;
 
-    // IAvatarAnchor stuff all forwards to the seats own calls, the interface just lets tools menus and worlds treat
+    // ISeatAnchor stuff all forwards to the seats own calls, the interface just lets tools menus and worlds treat
     // any
     // anchor the same -xlinka
-    Component IAvatarAnchor.Component => this;
+    Component ISeatAnchor.Component => this;
 
     public User? AnchoredUser => FindSeatedUser() ?? Occupant.Target;
 
     // local and cosmetic, a highlight follows where the local user points
     public bool Highlight { get; set; }
 
-    bool IAvatarAnchor.CanAnchor(User user) => CanSit(user);
+    bool ISeatAnchor.CanAnchor(User user) => CanSit(user);
 
-    bool IAvatarAnchor.Anchor(User user) => TrySit(user);
+    bool ISeatAnchor.Anchor(User user) => TrySit(user);
 
     // derived from the parenting
     public User? OccupyingUser => FindSeatedUser();
@@ -263,7 +263,7 @@ public class Seat : Component, ICustomInspectorUI, IAvatarAnchor, IPoseFilter
             return false;
         }
 
-        if (!LocomotionInputHelper.ReadJump(Engine.Current?.InputInterface!))
+        if (!MovementInputs.ReadJump(Engine.Current?.InputInterface!))
             return false;
 
         Release();
@@ -798,7 +798,7 @@ public class Seat : Component, ICustomInspectorUI, IAvatarAnchor, IPoseFilter
         }
         _socketScratch.Clear();
 
-        var quiet = parts.AttachComponent<LocomotionAnimationSuppressor>();
+        var quiet = parts.AttachComponent<WalkAnimationHold>();
         quiet.SuppressFeet.Value = leftFoot && rightFoot;
     }
 
@@ -821,7 +821,7 @@ public class Seat : Component, ICustomInspectorUI, IAvatarAnchor, IPoseFilter
         if (parts == null || parts.IsDestroyed)
             return;
         foreach (var child in parts.Children)
-            child.GetComponent<AvatarSocket>()?.Dequip(null!);
+            child.GetComponent<AvatarSocket>()?.Unequip(null!);
         parts.Destroy();
     }
 
