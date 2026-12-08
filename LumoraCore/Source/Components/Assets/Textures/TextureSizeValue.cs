@@ -20,7 +20,7 @@ public sealed class TextureSizeValue : Component
     {
         Texture = new AssetRef<TextureAsset>(this);
         Target = new FieldDrive<float2>(this) { LocalValueOnly = true };
-        Mode = new Sync<TextureSizeMode>(this, TextureSizeMode.UnitHeight);
+        Mode = new Sync<TextureSizeMode>(this, TextureSizeMode.HeightOne);
         Premultiply = new Sync<float2>(this, float2.One);
         Ratio = new Sync<float2>(this, float2.One);
         MaxSize = new Sync<float2>(this, new float2(float.MaxValue, float.MaxValue));
@@ -42,13 +42,13 @@ public sealed class TextureSizeValue : Component
         {
             switch (Mode.Value)
             {
-                case TextureSizeMode.UnitHeight:
+                case TextureSizeMode.HeightOne:
                     size /= size.y;
                     break;
-                case TextureSizeMode.UnitWidth:
+                case TextureSizeMode.WidthOne:
                     size /= size.x;
                     break;
-                case TextureSizeMode.Normalized:
+                case TextureSizeMode.LengthOne:
                     size = size.Normalized;
                     break;
             }

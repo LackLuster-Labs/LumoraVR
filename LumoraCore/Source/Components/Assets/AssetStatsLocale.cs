@@ -92,6 +92,11 @@ public static class AssetStatsLocale
     public static LocaleText PassOverCount(int max) => "Inspector.Shader.PassOverCount".AsLocale("past the pass limit ({0} after the main one)", max);
     public static LocaleText PassOverUniforms(int count, int max)
         => "Inspector.Shader.PassOverUniforms".AsLocale("too many uniforms with the passes before it ({0}, max {1})", count, max);
+    public static readonly LocaleText NotEditable = "Inspector.Shader.NotEditable".AsLocale("Not editable");
+    public static LocaleText NotEditableType(string name, string type)
+        => "Inspector.Shader.NotEditableType".AsLocale("{0} ({1}): this type can't be set on a material", name, type);
+    public static LocaleText NotEditableSize(string name, string type)
+        => "Inspector.Shader.NotEditableSize".AsLocale("{0} ({1}): the array size has to be a plain number", name, type);
 
     public static readonly LocaleText Graph = "Inspector.ShaderGraph.Graph".AsLocale("Graph");
     public static LocaleText GraphState(bool open, int nodes, bool off)

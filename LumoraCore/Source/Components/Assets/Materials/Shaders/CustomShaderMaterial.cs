@@ -25,6 +25,14 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
         public Action<float2> RangeChanged = _ => { };
         public ReferenceEvent<IAssetProvider<TextureAsset>> TextureChanged = _ => { };
         public Action<IChangeable> TextureArrived = _ => { };
+        public ReferenceEvent<IAssetProvider<CubemapAsset>> CubemapChanged = _ => { };
+        public Action<IChangeable> CubemapArrived = _ => { };
+        public Action<int> ArraySizeChanged = _ => { };
+        public Action<IChangeable> EntryChanged = _ => { };
+        public SyncListElementsEvent<Sync<float4>> ElementsAdded = (_, _, _) => { };
+        public SyncListElementsEvent<Sync<float4>> ElementsRemoving = (_, _, _) => { };
+        public SyncListElementsEvent<AssetRef<TextureAsset>> TexturesAdded = (_, _, _) => { };
+        public SyncListElementsEvent<AssetRef<TextureAsset>> TexturesRemoving = (_, _, _) => { };
     }
 
     public readonly AssetRef<ShaderSourceAsset> Shader;
@@ -61,7 +69,7 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
         OverUniforms,
     }
 
-    // Local pass validation cache, keyed by shader text including render modes.
+    // local pass validation cache, keyed by the shader text with its render modes
     private sealed class PassCheck
     {
         public string? Text;
@@ -456,29 +464,13 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
                 continue;
             if (kept.TryGetValue(def.Name, out var param))
             {
-                if (param.Type.Value != def.Type)
-                {
-                    param.Type.Value = def.Type;
-                    param.Value.Value = def.HasDefault ? def.DefaultValue : default;
-                    if (param.Texture.Target != null)
-                        param.Texture.Target = null!;
-                }
-                param.IsColor.Value = def.IsColor;
-                param.HasRange.Value = def.HasRange;
-                param.Range.Value = def.Range;
+                param.Shape(def);
                 continue;
             }
 
             param = Parameters.Add();
             param.Name.Value = def.Name;
-            param.Type.Value = def.Type;
-            param.IsColor.Value = def.IsColor;
-            param.HasRange.Value = def.HasRange;
-            param.Range.Value = def.Range;
-            if (def.HasDefault)
-            {
-                param.Value.Value = def.DefaultValue;
-            }
+            param.Shape(def, fresh: true);
 
             if (_setAside.Remove(def.Name, out var snapshot))
             {
@@ -526,7 +518,10 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
             HasRangeChanged = _ => NotifyUniformChanged(),
             RangeChanged = _ => NotifyUniformChanged(),
             TextureChanged = _ => NotifyUniformChanged(),
-            TextureArrived = _ => NotifyUniformChanged()
+            TextureArrived = _ => NotifyUniformChanged(),
+            CubemapChanged = _ => NotifyUniformChanged(),
+            CubemapArrived = _ => NotifyUniformChanged(),
+            ArraySizeChanged = _ => NotifyUniformChanged()
         };
 
         param.Value.OnChanged += observer.ValueChanged;
@@ -537,6 +532,44 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
         param.Texture.OnTargetChange += observer.TextureChanged;
         // texture asset arriving raises Changed on the ref, not a target change
         ((IChangeable)param.Texture).Changed += observer.TextureArrived;
+        param.Cubemap.OnTargetChange += observer.CubemapChanged;
+        ((IChangeable)param.Cubemap).Changed += observer.CubemapArrived;
+        param.ArraySize.OnChanged += observer.ArraySizeChanged;
+
+        // a list never says when one of its entries changes, so every entry gets heard on its own
+        observer.EntryChanged = _ => NotifyUniformChanged();
+        observer.ElementsAdded = (list, index, count) =>
+        {
+            for (int i = 0; i < count; i++)
+                ((IChangeable)list[index + i]).Changed += observer.EntryChanged;
+            NotifyUniformChanged();
+        };
+        observer.ElementsRemoving = (list, index, count) =>
+        {
+            for (int i = 0; i < count; i++)
+                ((IChangeable)list[index + i]).Changed -= observer.EntryChanged;
+            NotifyUniformChanged();
+        };
+        observer.TexturesAdded = (list, index, count) =>
+        {
+            for (int i = 0; i < count; i++)
+                ((IChangeable)list[index + i]).Changed += observer.EntryChanged;
+            NotifyUniformChanged();
+        };
+        observer.TexturesRemoving = (list, index, count) =>
+        {
+            for (int i = 0; i < count; i++)
+                ((IChangeable)list[index + i]).Changed -= observer.EntryChanged;
+            NotifyUniformChanged();
+        };
+        for (int i = 0; i < param.Elements.Count; i++)
+            ((IChangeable)param.Elements.GetElement(i)).Changed += observer.EntryChanged;
+        for (int i = 0; i < param.Textures.Count; i++)
+            ((IChangeable)param.Textures.GetElement(i)).Changed += observer.EntryChanged;
+        param.Elements.ElementsAdded += observer.ElementsAdded;
+        param.Elements.ElementsRemoving += observer.ElementsRemoving;
+        param.Textures.ElementsAdded += observer.TexturesAdded;
+        param.Textures.ElementsRemoving += observer.TexturesRemoving;
 
         _uniformObservers[param] = observer;
     }
@@ -555,6 +588,17 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
         param.Range.OnChanged -= observer.RangeChanged;
         param.Texture.OnTargetChange -= observer.TextureChanged;
         ((IChangeable)param.Texture).Changed -= observer.TextureArrived;
+        param.Cubemap.OnTargetChange -= observer.CubemapChanged;
+        ((IChangeable)param.Cubemap).Changed -= observer.CubemapArrived;
+        param.ArraySize.OnChanged -= observer.ArraySizeChanged;
+        param.Elements.ElementsAdded -= observer.ElementsAdded;
+        param.Elements.ElementsRemoving -= observer.ElementsRemoving;
+        param.Textures.ElementsAdded -= observer.TexturesAdded;
+        param.Textures.ElementsRemoving -= observer.TexturesRemoving;
+        for (int i = 0; i < param.Elements.Count; i++)
+            ((IChangeable)param.Elements.GetElement(i)).Changed -= observer.EntryChanged;
+        for (int i = 0; i < param.Textures.Count; i++)
+            ((IChangeable)param.Textures.GetElement(i)).Changed -= observer.EntryChanged;
 
         _uniformObservers.Remove(param);
     }
@@ -623,38 +667,206 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
                 continue;
             }
 
+            var v = param.Value.Value;
+            if (param.ArraySize.Value > 0)
+            {
+                ApplyArray(asset, name, param);
+                continue;
+            }
             switch (param.Type.Value)
             {
                 case ShaderUniformType.Float:
-                    asset.SetFloat(name, param.Value.Value.x);
+                    asset.SetFloat(name, v.x);
                     break;
                 case ShaderUniformType.Vec2:
-                    asset.SetFloat2(name, new float2(param.Value.Value.x, param.Value.Value.y));
+                    asset.SetFloat2(name, new float2(v.x, v.y));
                     break;
                 case ShaderUniformType.Vec3:
-                    asset.SetFloat3(name, new float3(param.Value.Value.x, param.Value.Value.y, param.Value.Value.z));
+                    // a colour goes over as a colour so the renderer takes it out of sRGB like it does for vec4 ones
+                    // a plain vec3 went over as numbers and came out too bright - xlinka
+                    if (param.IsColor.Value)
+                        asset.SetColor(name, new colorHDR(v.x, v.y, v.z, 1f));
+                    else
+                        asset.SetFloat3(name, new float3(v.x, v.y, v.z));
                     break;
                 case ShaderUniformType.Vec4:
                     if (param.IsColor.Value)
                     {
-                        asset.SetColor(name, new colorHDR(param.Value.Value.x, param.Value.Value.y, param.Value.Value.z, param.Value.Value.w));
+                        asset.SetColor(name, new colorHDR(v.x, v.y, v.z, v.w));
                     }
                     else
                     {
-                        asset.SetFloat4(name, new float4(param.Value.Value.x, param.Value.Value.y, param.Value.Value.z, param.Value.Value.w));
+                        asset.SetFloat4(name, new float4(v.x, v.y, v.z, v.w));
                     }
                     break;
                 case ShaderUniformType.Int:
-                    asset.SetInt(name, (int)param.Value.Value.x);
+                    asset.SetInt(name, Whole(v.x));
+                    break;
+                case ShaderUniformType.UInt:
+                    asset.SetInt(name, Unsigned(v.x));
                     break;
                 case ShaderUniformType.Bool:
-                    asset.SetBool(name, param.Value.Value.x >= 0.5f);
+                    asset.SetBool(name, v.x >= 0.5f);
+                    break;
+                case ShaderUniformType.Int2:
+                    asset.SetUniform(name, new int2(Whole(v.x), Whole(v.y)));
+                    break;
+                case ShaderUniformType.Int3:
+                    asset.SetUniform(name, new int3(Whole(v.x), Whole(v.y), Whole(v.z)));
+                    break;
+                case ShaderUniformType.Int4:
+                    asset.SetUniform(name, new int4(Whole(v.x), Whole(v.y), Whole(v.z), Whole(v.w)));
+                    break;
+                case ShaderUniformType.UInt2:
+                    asset.SetUniform(name, new int2(Unsigned(v.x), Unsigned(v.y)));
+                    break;
+                case ShaderUniformType.UInt3:
+                    asset.SetUniform(name, new int3(Unsigned(v.x), Unsigned(v.y), Unsigned(v.z)));
+                    break;
+                case ShaderUniformType.UInt4:
+                    asset.SetUniform(name, new int4(Unsigned(v.x), Unsigned(v.y), Unsigned(v.z), Unsigned(v.w)));
+                    break;
+                // the renderer takes a flag vector as one number, a bit per component
+                case ShaderUniformType.Bool2:
+                case ShaderUniformType.Bool3:
+                case ShaderUniformType.Bool4:
+                    asset.SetInt(name, Flags(v, param.Type.Value.Lanes()));
+                    break;
+                case ShaderUniformType.Mat2:
+                    asset.SetUniform(name, new float2x2(new float2(v.x, v.y), new float2(v.z, v.w)));
+                    break;
+                case ShaderUniformType.Mat3:
+                {
+                    var m = param.Matrix();
+                    asset.SetUniform(name, new float3x3(m.c0.xyz, m.c1.xyz, m.c2.xyz));
+                    break;
+                }
+                case ShaderUniformType.Mat4:
+                    asset.SetUniform(name, param.Matrix());
                     break;
                 case ShaderUniformType.Texture2D:
                     asset.SetTexture(name, param.Texture.Asset);
                     break;
+                case ShaderUniformType.TextureCube:
+                    asset.SetCubemap(name, param.Cubemap.Asset);
+                    break;
             }
         }
+    }
+
+    // an array goes over as one flat run of numbers, colours as colours so they get the same sRGB treatment as a
+    // single one. the last run is handed back when nothing in it moved, the renderer skips a value it already holds
+    // by reference - xlinka
+    private readonly Dictionary<string, Array> _arrays = new(StringComparer.Ordinal);
+
+    private void ApplyArray(MaterialAsset asset, string name, ShaderUniformParam param)
+    {
+        var type = param.Type.Value;
+        int size = param.ArraySize.Value;
+        if (type == ShaderUniformType.Texture2D)
+        {
+            var textures = new TextureAsset?[size];
+            for (int i = 0; i < size && i < param.Textures.Count; i++)
+                textures[i] = param.Textures.GetElement(i).Asset;
+            asset.SetUniform(name, Kept(name, textures));
+            return;
+        }
+        if (type == ShaderUniformType.TextureCube)
+            return;
+
+        var elements = param.Elements;
+        if ((type is ShaderUniformType.Vec3 or ShaderUniformType.Vec4) && param.IsColor.Value)
+        {
+            var colours = new colorHDR[size];
+            for (int i = 0; i < size; i++)
+            {
+                var e = i < elements.Count ? elements[i] : float4.Zero;
+                colours[i] = new colorHDR(e.x, e.y, e.z, type == ShaderUniformType.Vec4 ? e.w : 1f);
+            }
+            asset.SetUniform(name, Kept(name, colours));
+            return;
+        }
+
+        int columns = type.Columns();
+        if (columns > 0)
+        {
+            int perEntry = type.MatrixSize();
+            var numbers = new float[size * perEntry * perEntry];
+            int at = 0;
+            for (int i = 0; i < size; i++)
+            {
+                for (int c = 0; c < columns; c++)
+                {
+                    int index = i * columns + c;
+                    var e = index < elements.Count ? elements[index] : float4.Zero;
+                    numbers[at++] = e.x;
+                    numbers[at++] = e.y;
+                    numbers[at++] = e.z;
+                    if (perEntry == 4)
+                        numbers[at++] = e.w;
+                }
+            }
+            asset.SetUniform(name, Kept(name, numbers));
+            return;
+        }
+
+        int lanes = type.Lanes();
+        if (type is ShaderUniformType.Float or ShaderUniformType.Vec2 or ShaderUniformType.Vec3 or ShaderUniformType.Vec4
+            or ShaderUniformType.Mat2)
+        {
+            var numbers = new float[size * lanes];
+            for (int i = 0; i < size; i++)
+            {
+                var e = i < elements.Count ? elements[i] : float4.Zero;
+                for (int l = 0; l < lanes; l++)
+                    numbers[i * lanes + l] = e[l];
+            }
+            asset.SetUniform(name, Kept(name, numbers));
+            return;
+        }
+
+        var whole = new int[size * lanes];
+        bool unsigned = type.IsUnsigned();
+        bool flags = type.IsBool();
+        for (int i = 0; i < size; i++)
+        {
+            var e = i < elements.Count ? elements[i] : float4.Zero;
+            for (int l = 0; l < lanes; l++)
+                whole[i * lanes + l] = flags ? (e[l] >= 0.5f ? 1 : 0) : unsigned ? Unsigned(e[l]) : Whole(e[l]);
+        }
+        asset.SetUniform(name, Kept(name, whole));
+    }
+
+    private T[] Kept<T>(string name, T[] fresh)
+    {
+        if (_arrays.TryGetValue(name, out var was) && was is T[] old && old.Length == fresh.Length)
+        {
+            bool same = true;
+            for (int i = 0; i < fresh.Length && same; i++)
+                same = EqualityComparer<T>.Default.Equals(old[i], fresh[i]);
+            if (same)
+                return old;
+        }
+        _arrays[name] = fresh;
+        return fresh;
+    }
+
+    private static int Whole(float value)
+        => float.IsFinite(value) ? (int)System.Math.Clamp(MathF.Round(value), int.MinValue, int.MaxValue) : 0;
+
+    // the renderer reads the bits as unsigned, past int.MaxValue the number wraps into the negatives on purpose
+    private static int Unsigned(float value)
+        => float.IsFinite(value) ? unchecked((int)(uint)System.Math.Clamp(MathF.Round(value), 0f, uint.MaxValue)) : 0;
+
+    private static int Flags(float4 value, int lanes)
+    {
+        int flags = 0;
+        for (int l = 0; l < lanes; l++)
+        {
+            if (value[l] >= 0.5f)
+                flags |= 1 << l;
+        }
+        return flags;
     }
 
     protected override IEnumerable<IAssetRef> NestedAssetRefs()
@@ -663,6 +875,14 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
         {
             if (param.Texture.Target != null)
                 yield return param.Texture;
+            if (param.Cubemap.Target != null)
+                yield return param.Cubemap;
+            for (int i = 0; i < param.Textures.Count; i++)
+            {
+                var entry = param.Textures.GetElement(i);
+                if (entry.Target != null)
+                    yield return entry;
+            }
         }
         foreach (var pass in Passes)
         {
@@ -691,25 +911,46 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
     private readonly struct ShaderUniformParamSnapshot
     {
         private readonly ShaderUniformType _type;
+        private readonly int _arraySize;
         private readonly float4 _value;
         private readonly IAssetProvider<TextureAsset>? _textureTarget;
+        private readonly IAssetProvider<CubemapAsset>? _cubemapTarget;
+        private readonly float4[] _elements;
+        private readonly IAssetProvider<TextureAsset>?[] _textures;
 
         public ShaderUniformParamSnapshot(ShaderUniformParam param)
         {
             _type = param.Type.Value;
+            _arraySize = param.ArraySize.Value;
             _value = param.Value.Value;
             _textureTarget = param.Texture.Target;
+            _cubemapTarget = param.Cubemap.Target;
+            _elements = new float4[param.Elements.Count];
+            for (int i = 0; i < _elements.Length; i++)
+                _elements[i] = param.Elements[i];
+            _textures = new IAssetProvider<TextureAsset>?[param.Textures.Count];
+            for (int i = 0; i < _textures.Length; i++)
+                _textures[i] = param.Textures.GetElement(i).Target;
         }
 
         // type, range and color hint belong to the shader source, carry them over and an edited slider range never arrives
         public void ApplyValue(ShaderUniformParam param)
         {
-            if (param.Type.Value != _type)
+            if (param.Type.Value != _type || param.ArraySize.Value != _arraySize)
                 return;
             param.Value.Value = _value;
             if (_textureTarget != null)
             {
                 param.Texture.Target = _textureTarget;
+            }
+            if (_cubemapTarget != null)
+                param.Cubemap.Target = _cubemapTarget;
+            for (int i = 0; i < _elements.Length && i < param.Elements.Count; i++)
+                param.Elements[i] = _elements[i];
+            for (int i = 0; i < _textures.Length && i < param.Textures.Count; i++)
+            {
+                if (_textures[i] != null)
+                    param.Textures.GetElement(i).Target = _textures[i]!;
             }
         }
     }
@@ -735,6 +976,16 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
         AddStatRow(ui, AssetStatsLocale.ShaderType, string.IsNullOrEmpty(v.ShaderType) ? AssetStatsLocale.Unknown : v.ShaderType);
         AddStatRow(ui, AssetStatsLocale.Source, $"{v.SourceBytes / 1024f:0.#} KB");
         AddStatRow(ui, AssetStatsLocale.Uniforms, v.UniformCount.ToString());
+        // said out loud instead of a uniform that just never shows up below
+        var skipped = new List<ShaderUniformParser.Skipped>();
+        ShaderUniformParser.Parse(source!, skipped);
+        for (int i = 0; i < skipped.Count; i++)
+        {
+            var label = i == 0 ? AssetStatsLocale.NotEditable : LocaleText.Empty;
+            AddStatRow(ui, label, skipped[i].Reason == "size"
+                ? AssetStatsLocale.NotEditableSize(skipped[i].Name, skipped[i].TypeText)
+                : AssetStatsLocale.NotEditableType(skipped[i].Name, skipped[i].TypeText));
+        }
         AddStatRow(ui, AssetStatsLocale.TextureSamples, v.TextureSampleCount.ToString());
         if (v.LoopCount > 0)
             AddStatRow(ui, AssetStatsLocale.Loops, AssetStatsLocale.LoopCount(v.LoopCount, v.MaxLoopBoundSeen));

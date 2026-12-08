@@ -3,9 +3,9 @@
 
 namespace Lumora.Core.Assets;
 
-// Clips glyphs to the stencil shape rather than the mask bounds.
-[ComponentCategory("Assets/Materials/UI/Text")]
+// clips glyphs to the stencil shape, not the mask bounds
+[ComponentCategory("Assets/Materials/UI")]
 public sealed class UIStencilTestTextMaterial : UITextMaterial
 {
-    protected override MaterialType MaterialType => MaterialType.UI_TextStencil;
+    protected override MaterialType MaterialType => MaterialType.UITextStencil;
 }

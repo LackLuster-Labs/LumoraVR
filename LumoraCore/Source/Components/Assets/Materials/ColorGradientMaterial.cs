@@ -6,7 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Assets;
 
-// Shares UIUnlitMaterial clipping conventions; shader: res://Shaders/UI_ColorGradient.gdshader.
+// same clipping conventions as UIUnlitMaterial, shader is res://Shaders/UI_ColorGradient.gdshader
 [ComponentCategory("Assets/Materials/UI")]
 public class ColorGradientMaterial : MaterialProvider
 {
@@ -27,12 +27,15 @@ public class ColorGradientMaterial : MaterialProvider
     [HideInInspector]
     public readonly Sync<Culling> Culling;
     public readonly Sync<int> RenderQueue;
-    public readonly Sync<Rect> Rect;
-    public readonly Sync<bool> RectClip;
+    [OldName("Rect")]
+    public readonly Sync<Rect> ClipRect;
+    [OldName("RectClip")]
+    public readonly Sync<bool> UseClipRect;
     public readonly Sync<float2> ClipOffset;
-    public readonly Sync<ColorMask> ColorMask;
+    [OldName("ColorMask")]
+    public readonly Sync<ColorMask> ColorWriteMask;
 
-    protected override MaterialType MaterialType => MaterialType.UI_ColorGradient;
+    protected override MaterialType MaterialType => MaterialType.UIColorGradient;
 
     public ColorGradientMaterial()
     {
@@ -45,15 +48,15 @@ public class ColorGradientMaterial : MaterialProvider
         BlendMode = new Sync<BlendMode>(this, Assets.BlendMode.Alpha);
         Culling = new Sync<Culling>(this, Assets.Culling.None);
         RenderQueue = new Sync<int>(this, -1);
-        Rect = new Sync<Rect>(this, Lumora.Core.Math.Rect.Zero);
-        RectClip = new Sync<bool>(this, false);
+        ClipRect = new Sync<Rect>(this, Lumora.Core.Math.Rect.Zero);
+        UseClipRect = new Sync<bool>(this, false);
         ClipOffset = new Sync<float2>(this, float2.Zero);
-        ColorMask = new Sync<ColorMask>(this, Assets.ColorMask.RGBA);
+        ColorWriteMask = new Sync<ColorMask>(this, Assets.ColorMask.RGBA);
     }
 
     protected override void UpdateMaterial(MaterialAsset asset)
     {
-        var rect = Rect.Value;
+        var rect = ClipRect.Value;
 
         asset.SetBlendMode(BlendMode.Value);
         asset.SetCulling(Culling.Value);
@@ -67,9 +70,9 @@ public class ColorGradientMaterial : MaterialProvider
         asset.SetFloat("CheckerPx", CheckerPx.Value);
         asset.SetInt("RenderQueue", RenderQueue.Value);
         asset.SetFloat4("Rect", new float4(rect.xMin, rect.yMin, rect.xMax, rect.yMax));
-        asset.SetBool("RectClip", RectClip.Value);
+        asset.SetBool("RectClip", UseClipRect.Value);
         asset.SetFloat2("ClipOffset", ClipOffset.Value);
-        asset.SetInt("ColorMask", (int)ColorMask.Value);
+        asset.SetInt("ColorMask", (int)ColorWriteMask.Value);
     }
 
     public override bool TryGetPrimaryColor(out colorHDR color)

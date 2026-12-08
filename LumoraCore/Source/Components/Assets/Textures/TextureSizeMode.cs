@@ -6,8 +6,12 @@ namespace Lumora.Core.Components.Assets;
 // TextureSizeValue output = pixels, height of 1, width of 1, or length of 1
 public enum TextureSizeMode
 {
-    Absolute,
-    UnitHeight,
-    UnitWidth,
-    Normalized,
+    [OldName("Absolute")]
+    Pixels,
+    [OldName("UnitHeight")]
+    HeightOne,
+    [OldName("UnitWidth")]
+    WidthOne,
+    [OldName("Normalized")]
+    LengthOne,
 }

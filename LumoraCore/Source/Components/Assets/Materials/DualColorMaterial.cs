@@ -8,15 +8,19 @@ namespace Lumora.Core.Assets;
 [ComponentCategory("Assets/Materials")]
 public class DualColorMaterial : MaterialProvider, ICommonMaterial
 {
-    public readonly Sync<float2> TextureScale;
-    public readonly Sync<float2> TextureOffset;
+    [OldName("TextureScale")]
+    public readonly Sync<float2> Tiling;
+    [OldName("TextureOffset")]
+    public readonly Sync<float2> TilingOffset;
 
     // at texture luminance 0
-    public readonly Sync<colorHDR> TintColor;
+    [OldName("TintColor")]
+    public readonly Sync<colorHDR> BaseColor;
     // at texture luminance 1
     public readonly Sync<colorHDR> SecondColor;
 
-    public readonly AssetRef<TextureAsset> Texture;
+    [OldName("Texture")]
+    public readonly AssetRef<TextureAsset> BaseTexture;
 
     public readonly Sync<bool> UseVertexColor;
     public readonly Sync<BlendMode> BlendMode;
@@ -26,27 +30,27 @@ public class DualColorMaterial : MaterialProvider, ICommonMaterial
     public readonly Sync<Culling> Culling;
     public readonly Sync<int> RenderQueue;
 
-    protected override MaterialType MaterialType => MaterialType.UI_DualColor;
+    protected override MaterialType MaterialType => MaterialType.UIDualColor;
 
     public colorHDR Color
     {
-        get => TintColor.Value;
-        set => TintColor.Value = value;
+        get => BaseColor.Value;
+        set => BaseColor.Value = value;
     }
 
     public IAssetProvider<TextureAsset> MainTexture
     {
-        get => Texture.Target;
-        set => Texture.Target = value;
+        get => BaseTexture.Target;
+        set => BaseTexture.Target = value;
     }
 
     public DualColorMaterial()
     {
-        TextureScale = new Sync<float2>(this, float2.One);
-        TextureOffset = new Sync<float2>(this, float2.Zero);
-        TintColor = new Sync<colorHDR>(this, colorHDR.Black);
+        Tiling = new Sync<float2>(this, float2.One);
+        TilingOffset = new Sync<float2>(this, float2.Zero);
+        BaseColor = new Sync<colorHDR>(this, colorHDR.Black);
         SecondColor = new Sync<colorHDR>(this, colorHDR.White);
-        Texture = new AssetRef<TextureAsset>(this);
+        BaseTexture = new AssetRef<TextureAsset>(this);
         UseVertexColor = new Sync<bool>(this, true);
         BlendMode = new Sync<BlendMode>(this, Assets.BlendMode.Transparent);
         AlphaCutoff = new Sync<float>(this, 0.5f);
@@ -56,7 +60,7 @@ public class DualColorMaterial : MaterialProvider, ICommonMaterial
 
     protected override void UpdateMaterial(MaterialAsset asset)
     {
-        var textureAsset = Texture.Asset;
+        var textureAsset = BaseTexture.Asset;
 
         asset.SetBlendMode(BlendMode.Value);
         asset.SetCulling(Culling.Value);
@@ -65,10 +69,10 @@ public class DualColorMaterial : MaterialProvider, ICommonMaterial
         asset.SetBool("UseVertexColor", UseVertexColor.Value);
         asset.SetFloat("RenderQueue", RenderQueue.Value);
 
-        asset.SetFloat2("TextureScale", TextureScale.Value);
-        asset.SetFloat2("TextureOffset", TextureOffset.Value);
+        asset.SetFloat2("TextureScale", Tiling.Value);
+        asset.SetFloat2("TextureOffset", TilingOffset.Value);
 
-        asset.SetColor("TintColor", TintColor.Value);     // -> albedo_color
+        asset.SetColor("TintColor", BaseColor.Value);     // -> albedo_color
         asset.SetColor("SecondColor", SecondColor.Value); // -> second_color
         asset.SetTexture("Texture", textureAsset!);        // -> albedo_texture (+ use_albedo_texture)
     }

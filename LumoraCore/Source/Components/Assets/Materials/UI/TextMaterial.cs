@@ -7,14 +7,19 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Assets;
 
-// Shares UITextMaterial glyphs, with depth testing and writing: letters occlude later world UI, and nearer geometry hides them.
+// same glyphs as UITextMaterial but depth tested and written, letters hide world UI drawn later and nearer
+// geometry hides them
 [ComponentCategory("Assets/Materials")]
 public class TextMaterial : MaterialProvider, ICommonMaterial
 {
-    public readonly AssetRef<TextureAsset> Texture;
-    public readonly Sync<float2> TextureScale;
-    public readonly Sync<float2> TextureOffset;
-    public readonly Sync<colorHDR> TintColor;
+    [OldName("Texture")]
+    public readonly AssetRef<TextureAsset> GlyphAtlas;
+    [OldName("TextureScale")]
+    public readonly Sync<float2> Tiling;
+    [OldName("TextureOffset")]
+    public readonly Sync<float2> TilingOffset;
+    [OldName("TintColor")]
+    public readonly Sync<colorHDR> BaseColor;
     public readonly Sync<bool> UseVertexColor;
     public readonly Sync<float> PixelRange;
     // atlas is a distance field in RGB not coverage in alpha. TextRenderer sets it per atlas from atlas.IsMSDF, false
@@ -24,37 +29,50 @@ public class TextMaterial : MaterialProvider, ICommonMaterial
     // thickness in atlas texels, 0 = no outline. maps to outline_color / outline_thickness
     // face draws over the ring, so a near-zero alpha face leaves the glyph hollow
     public readonly Sync<colorHDR> OutlineColor;
-    public readonly Sync<float> OutlineThickness;
+    [OldName("OutlineThickness")]
+    public readonly Sync<float> OutlineWidth;
     // atlas texels, dilate pushes the face edge out and negative thins, softness adds edge blur. distance-field atlases only
-    public readonly Sync<float> FaceDilate;
-    public readonly Sync<float> FaceSoftness;
+    [OldName("FaceDilate")]
+    public readonly Sync<float> Weight;
+    [OldName("FaceSoftness")]
+    public readonly Sync<float> EdgeSoftness;
     // sweeping highlight across the letters, 0 = off
     public readonly Sync<float> Shimmer;
     public readonly Sync<colorHDR> ShimmerColor;
-    public readonly Sync<bool> AlphaClip;
+    [OldName("AlphaClip")]
+    public readonly Sync<bool> UseAlphaCutoff;
     public readonly Sync<float> AlphaCutoff;
     public readonly Sync<BlendMode> BlendMode;
     public readonly Sync<Culling> Culling;
-    public readonly Sync<ZWrite> ZWrite;
-    public readonly Sync<ZTest> ZTest;
+    [OldName("ZWrite")]
+    public readonly Sync<ZWrite> DepthWrite;
+    [OldName("ZTest")]
+    public readonly Sync<ZTest> DepthTest;
     public readonly Sync<int> RenderQueue;
     // culling is relative to the reading side, Back hides the rear, None is the default and draws both
     // a colour mask without RGB draws nothing but still writes stencil, thats how text cuts its letters out of
     // something drawn after it
-    public readonly Sync<ColorMask> ColorMask;
-    public readonly Sync<StencilComparison> StencilComparison;
-    public readonly Sync<StencilOperation> StencilOperation;
-    public readonly Sync<byte> StencilID;
+    [OldName("ColorMask")]
+    public readonly Sync<ColorMask> ColorWriteMask;
+    [OldName("StencilComparison")]
+    public readonly Sync<StencilComparison> StencilCompare;
+    [OldName("StencilOperation")]
+    public readonly Sync<StencilOperation> StencilAction;
+    [OldName("StencilID")]
+    public readonly Sync<byte> StencilReference;
     public readonly Sync<byte> StencilWriteMask;
     public readonly Sync<byte> StencilReadMask;
     // depth bias, Factor scales the depth slope, Units the smallest depth step. negative pulls toward the camera so
     // text on a surface wins
-    public readonly Sync<float> OffsetFactor;
-    public readonly Sync<float> OffsetUnits;
+    [OldName("OffsetFactor")]
+    public readonly Sync<float> DepthOffsetSlope;
+    [OldName("OffsetUnits")]
+    public readonly Sync<float> DepthOffsetUnits;
     // fill of the glyph quad outside the letter. auto = face colour, or outline colour if any, at zero alpha so edges
     // fade without a fringe
     // otherwise BackgroundColor, with alpha it draws a box behind every letter. distance-field atlases only
-    public readonly Sync<bool> AutoBackgroundColor;
+    [OldName("AutoBackgroundColor")]
+    public readonly Sync<bool> AutoBackground;
     public readonly Sync<colorHDR> BackgroundColor;
 
     private bool _variantOn;
@@ -72,47 +90,47 @@ public class TextMaterial : MaterialProvider, ICommonMaterial
 
     public colorHDR Color
     {
-        get => TintColor.Value;
-        set => TintColor.Value = value;
+        get => BaseColor.Value;
+        set => BaseColor.Value = value;
     }
 
     public IAssetProvider<TextureAsset> MainTexture
     {
-        get => Texture.Target;
-        set => Texture.Target = value;
+        get => GlyphAtlas.Target;
+        set => GlyphAtlas.Target = value;
     }
 
     public TextMaterial()
     {
-        Texture = new AssetRef<TextureAsset>(this);
-        TextureScale = new Sync<float2>(this, float2.One);
-        TextureOffset = new Sync<float2>(this, float2.Zero);
-        TintColor = new Sync<colorHDR>(this, colorHDR.White);
+        GlyphAtlas = new AssetRef<TextureAsset>(this);
+        Tiling = new Sync<float2>(this, float2.One);
+        TilingOffset = new Sync<float2>(this, float2.Zero);
+        BaseColor = new Sync<colorHDR>(this, colorHDR.White);
         UseVertexColor = new Sync<bool>(this, true);
         PixelRange = new Sync<float>(this, 8f);
         UseMSDF = new Sync<bool>(this, false);
         OutlineColor = new Sync<colorHDR>(this, new colorHDR(0f, 0f, 0f, 0f));
-        OutlineThickness = new Sync<float>(this, 0f);
-        FaceDilate = new Sync<float>(this, 0f);
-        FaceSoftness = new Sync<float>(this, 0f);
+        OutlineWidth = new Sync<float>(this, 0f);
+        Weight = new Sync<float>(this, 0f);
+        EdgeSoftness = new Sync<float>(this, 0f);
         Shimmer = new Sync<float>(this, 0f);
         ShimmerColor = new Sync<colorHDR>(this, colorHDR.White);
-        AlphaClip = new Sync<bool>(this, true);
+        UseAlphaCutoff = new Sync<bool>(this, true);
         AlphaCutoff = new Sync<float>(this, 0.5f);
         BlendMode = new Sync<BlendMode>(this, Assets.BlendMode.Alpha);
         Culling = new Sync<Culling>(this, Assets.Culling.None);
-        ZWrite = new Sync<ZWrite>(this, Assets.ZWrite.Auto);
-        ZTest = new Sync<ZTest>(this, Assets.ZTest.LessOrEqual);
+        DepthWrite = new Sync<ZWrite>(this, Assets.ZWrite.Auto);
+        DepthTest = new Sync<ZTest>(this, Assets.ZTest.LessOrEqual);
         RenderQueue = new Sync<int>(this, 0);
-        ColorMask = new Sync<ColorMask>(this, Assets.ColorMask.RGBA);
-        StencilComparison = new Sync<StencilComparison>(this, Assets.StencilComparison.Always);
-        StencilOperation = new Sync<StencilOperation>(this, Assets.StencilOperation.Keep);
-        StencilID = new Sync<byte>(this, 0);
+        ColorWriteMask = new Sync<ColorMask>(this, Assets.ColorMask.RGBA);
+        StencilCompare = new Sync<StencilComparison>(this, Assets.StencilComparison.Always);
+        StencilAction = new Sync<StencilOperation>(this, Assets.StencilOperation.Keep);
+        StencilReference = new Sync<byte>(this, 0);
         StencilWriteMask = new Sync<byte>(this, byte.MaxValue);
         StencilReadMask = new Sync<byte>(this, byte.MaxValue);
-        OffsetFactor = new Sync<float>(this, 0f);
-        OffsetUnits = new Sync<float>(this, 0f);
-        AutoBackgroundColor = new Sync<bool>(this, true);
+        DepthOffsetSlope = new Sync<float>(this, 0f);
+        DepthOffsetUnits = new Sync<float>(this, 0f);
+        AutoBackground = new Sync<bool>(this, true);
         BackgroundColor = new Sync<colorHDR>(this, new colorHDR(0f, 0f, 0f, 0f));
     }
 
@@ -126,33 +144,33 @@ public class TextMaterial : MaterialProvider, ICommonMaterial
     {
         asset.SetBlendMode(BlendMode.Value);
         asset.SetCulling(Culling.Value);
-        asset.SetTexture("Texture", DirectTexture ?? Texture.Asset);
-        asset.SetFloat2("TextureScale", TextureScale.Value);
-        asset.SetFloat2("TextureOffset", TextureOffset.Value);
-        asset.SetColor("TintColor", TintColor.Value);
+        asset.SetTexture("Texture", DirectTexture ?? GlyphAtlas.Asset);
+        asset.SetFloat2("TextureScale", Tiling.Value);
+        asset.SetFloat2("TextureOffset", TilingOffset.Value);
+        asset.SetColor("TintColor", BaseColor.Value);
         asset.SetBool("UseVertexColor", UseVertexColor.Value);
         asset.SetFloat("PixelRange", PixelRange.Value);
         asset.SetBool("UseMSDF", UseMSDF.Value);
         asset.SetColor("OutlineColor", OutlineColor.Value);
-        asset.SetFloat("OutlineThickness", OutlineThickness.Value);
-        asset.SetFloat("FaceDilate", FaceDilate.Value);
-        asset.SetFloat("FaceSoftness", FaceSoftness.Value);
+        asset.SetFloat("OutlineThickness", OutlineWidth.Value);
+        asset.SetFloat("FaceDilate", Weight.Value);
+        asset.SetFloat("FaceSoftness", EdgeSoftness.Value);
         asset.SetFloat("Shimmer", Shimmer.Value);
         asset.SetColor("ShimmerColor", ShimmerColor.Value);
-        asset.SetBool("AlphaClip", AlphaClip.Value);
+        asset.SetBool("AlphaClip", UseAlphaCutoff.Value);
         asset.SetFloat("AlphaCutoff", AlphaCutoff.Value);
-        asset.SetInt("ZWrite", (int)ZWrite.Value);
-        asset.SetInt("ZTest", (int)ZTest.Value);
+        asset.SetInt("ZWrite", (int)DepthWrite.Value);
+        asset.SetInt("ZTest", (int)DepthTest.Value);
         asset.SetInt("RenderQueue", RenderQueue.Value);
-        asset.SetInt("ColorMask", (int)ColorMask.Value);
-        asset.SetFloat("OffsetFactor", OffsetFactor.Value);
-        asset.SetFloat("OffsetUnits", OffsetUnits.Value);
-        asset.SetBool("UseBackgroundColor", !AutoBackgroundColor.Value);
+        asset.SetInt("ColorMask", (int)ColorWriteMask.Value);
+        asset.SetFloat("OffsetFactor", DepthOffsetSlope.Value);
+        asset.SetFloat("OffsetUnits", DepthOffsetUnits.Value);
+        asset.SetBool("UseBackgroundColor", !AutoBackground.Value);
         asset.SetColor("BackgroundColor", BackgroundColor.Value);
-        bool depthOffset = OffsetFactor.Value != 0f || OffsetUnits.Value != 0f;
+        bool depthOffset = DepthOffsetSlope.Value != 0f || DepthOffsetUnits.Value != 0f;
         _variantOn = MaterialVariantSource.Apply(asset,
-            VariantSource(Culling.Value, ColorMask.Value, StencilComparison.Value, StencilOperation.Value,
-                StencilID.Value, StencilWriteMask.Value, StencilReadMask.Value, ZWrite.Value, ZTest.Value, depthOffset),
+            VariantSource(Culling.Value, ColorWriteMask.Value, StencilCompare.Value, StencilAction.Value,
+                StencilReference.Value, StencilWriteMask.Value, StencilReadMask.Value, DepthWrite.Value, DepthTest.Value, depthOffset),
             "res://Shaders/Text_Unlit.gdshader", _variantOn);
     }
 

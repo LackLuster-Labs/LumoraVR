@@ -8,8 +8,10 @@ namespace Lumora.Core.Assets;
 [ComponentCategory("Assets/Materials")]
 public class MeshDebugMaterial : MaterialProvider
 {
-    public readonly Sync<MeshDebugData> Visualize;
-    public readonly Sync<bool> Normalize;
+    [OldName("Visualize")]
+    public readonly Sync<MeshDebugData> Show;
+    [OldName("Normalize")]
+    public readonly Sync<bool> NormalizeRange;
     public readonly Sync<float> Scale;
     public readonly Sync<float3> Offset;
     // -1 = default
@@ -21,8 +23,8 @@ public class MeshDebugMaterial : MaterialProvider
 
     public MeshDebugMaterial()
     {
-        Visualize = new Sync<MeshDebugData>(this, MeshDebugData.Normals);
-        Normalize = new Sync<bool>(this, false);
+        Show = new Sync<MeshDebugData>(this, MeshDebugData.Normals);
+        NormalizeRange = new Sync<bool>(this, false);
         Scale = new Sync<float>(this, 1f);
         Offset = new Sync<float3>(this, float3.Zero);
         RenderQueue = new Sync<int>(this, -1);
@@ -32,8 +34,8 @@ public class MeshDebugMaterial : MaterialProvider
     {
         asset.SetCustomShader("res://Shaders/Mat_MeshDebug.gdshader");
         asset.SetFloat("RenderQueue", RenderQueue.Value);
-        asset.SetInt("Visualize", (int)Visualize.Value);
-        asset.SetBool("NormalizeData", Normalize.Value);
+        asset.SetInt("Visualize", (int)Show.Value);
+        asset.SetBool("NormalizeData", NormalizeRange.Value);
         asset.SetFloat("DataScale", Scale.Value);
         asset.SetFloat3("DataOffset", Offset.Value);
     }

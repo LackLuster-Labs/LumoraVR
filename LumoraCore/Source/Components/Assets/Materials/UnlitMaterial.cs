@@ -15,29 +15,38 @@ public class UnlitMaterial : MaterialProvider, ICommonMaterial
 {
     // TEXTURE TRANSFORM
 
-    public readonly Sync<float2> TextureScale;
+    [OldName("TextureScale")]
+    public readonly Sync<float2> Tiling;
 
-    public readonly Sync<float2> TextureOffset;
+    [OldName("TextureOffset")]
+    public readonly Sync<float2> TilingOffset;
 
     // STEREO TEXTURE TRANSFORM
 
-    // while on the per-eye pair REPLACES TextureScale/TextureOffset, no stacking
+    // while on the per-eye pair REPLACES Tiling/TilingOffset, no stacking
     // flat screen view index is always 0 so desktop shows the left eye -xlinka
-    public readonly Sync<bool> StereoTextureTransform;
+    [OldName("StereoTextureTransform")]
+    public readonly Sync<bool> SeparateRightEye;
 
-    public readonly Sync<float2> LeftEyeTextureScale;
+    [OldName("LeftEyeTextureScale")]
+    public readonly Sync<float2> LeftEyeTiling;
 
-    public readonly Sync<float2> LeftEyeTextureOffset;
+    [OldName("LeftEyeTextureOffset")]
+    public readonly Sync<float2> LeftEyeTilingOffset;
 
-    public readonly Sync<float2> RightEyeTextureScale;
+    [OldName("RightEyeTextureScale")]
+    public readonly Sync<float2> RightEyeTiling;
 
-    public readonly Sync<float2> RightEyeTextureOffset;
+    [OldName("RightEyeTextureOffset")]
+    public readonly Sync<float2> RightEyeTilingOffset;
 
     // COLOR AND TEXTURE
 
-    public readonly Sync<colorHDR> TintColor;
+    [OldName("TintColor")]
+    public readonly Sync<colorHDR> BaseColor;
 
-    public readonly AssetRef<TextureAsset> Texture;
+    [OldName("Texture")]
+    public readonly AssetRef<TextureAsset> BaseTexture;
 
     public readonly Sync<bool> UseVertexColor;
 
@@ -56,42 +65,59 @@ public class UnlitMaterial : MaterialProvider, ICommonMaterial
 
     // MASK
     public readonly AssetRef<TextureAsset> MaskTexture;
-    public readonly Sync<float2> MaskScale;
-    public readonly Sync<float2> MaskOffset;
+    [OldName("MaskScale")]
+    public readonly Sync<float2> MaskTiling;
+    [OldName("MaskOffset")]
+    public readonly Sync<float2> MaskTilingOffset;
     public readonly Sync<MaskTextureMode> MaskMode;
 
     // vertex colour interpolation, Linear by default or sRGB for gradients that step evenly to the eye
-    public readonly Sync<ColorProfile> VertexColorInterpolationSpace;
+    [OldName("VertexColorInterpolationSpace")]
+    public readonly Sync<ColorProfile> VertexColorSpace;
 
     // Auto follows the blend mode, plain unlit writes depth where opaque enough, additive never does
-    public readonly Sync<ZWrite> ZWrite;
+    [OldName("ZWrite")]
+    public readonly Sync<ZWrite> DepthWrite;
 
     // OFFSET TEXTURE
-    public readonly AssetRef<TextureAsset> OffsetTexture;
-    public readonly Sync<float2> OffsetMagnitude;
-    public readonly Sync<float2> OffsetTextureScale;
-    public readonly Sync<float2> OffsetTextureOffset;
+    [OldName("OffsetTexture")]
+    public readonly AssetRef<TextureAsset> WarpTexture;
+    [OldName("OffsetMagnitude")]
+    public readonly Sync<float2> WarpStrength;
+    [OldName("OffsetTextureScale")]
+    public readonly Sync<float2> WarpTiling;
+    [OldName("OffsetTextureOffset")]
+    public readonly Sync<float2> WarpTilingOffset;
 
     // POLAR MAPPING
-    public readonly Sync<bool> PolarUVmapping;
-    public readonly Sync<float> PolarPower;
+    [OldName("PolarUVmapping")]
+    public readonly Sync<bool> PolarUV;
+    [OldName("PolarPower")]
+    public readonly Sync<float> PolarExponent;
 
     // shows a normal map as the colour it encodes, not raw texels
-    public readonly Sync<bool> DecodeAsNormalMap;
+    [OldName("DecodeAsNormalMap")]
+    public readonly Sync<bool> TextureIsNormalMap;
 
     // BILLBOARDS
     // point mesh only, triangles draw nothing while this is on. BillboardSize is half extents before object scale
-    public readonly Sync<bool> UseBillboardGeometry;
-    public readonly Sync<bool> UsePerBillboardScale;
-    public readonly Sync<bool> UsePerBillboardRotation;
-    public readonly Sync<bool> UsePerBillboardUV;
+    [OldName("UseBillboardGeometry")]
+    public readonly Sync<bool> Billboard;
+    [OldName("UsePerBillboardScale")]
+    public readonly Sync<bool> BillboardScaleFromMesh;
+    [OldName("UsePerBillboardRotation")]
+    public readonly Sync<bool> BillboardRotationFromMesh;
+    [OldName("UsePerBillboardUV")]
+    public readonly Sync<bool> BillboardUVFromMesh;
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float2> BillboardSize;
 
     // DEPTH BIAS
     // negative pushes toward the camera, depth only
-    public readonly Sync<float> OffsetFactor;
-    public readonly Sync<float> OffsetUnits;
+    [OldName("OffsetFactor")]
+    public readonly Sync<float> DepthOffsetSlope;
+    [OldName("OffsetUnits")]
+    public readonly Sync<float> DepthOffsetUnits;
 
     // last update used a generated shader, not the shipped file
     private bool _generatedVariant;
@@ -102,29 +128,29 @@ public class UnlitMaterial : MaterialProvider, ICommonMaterial
 
     public colorHDR Color
     {
-        get => TintColor.Value;
-        set => TintColor.Value = value;
+        get => BaseColor.Value;
+        set => BaseColor.Value = value;
     }
 
     public IAssetProvider<TextureAsset> MainTexture
     {
-        get => Texture.Target;
-        set => Texture.Target = value;
+        get => BaseTexture.Target;
+        set => BaseTexture.Target = value;
     }
 
     public UnlitMaterial()
     {
-        TextureScale = new Sync<float2>(this, float2.One);
-        TextureOffset = new Sync<float2>(this, float2.Zero);
+        Tiling = new Sync<float2>(this, float2.One);
+        TilingOffset = new Sync<float2>(this, float2.Zero);
 
-        StereoTextureTransform = new Sync<bool>(this, false);
-        LeftEyeTextureScale = new Sync<float2>(this, float2.One);
-        LeftEyeTextureOffset = new Sync<float2>(this, float2.Zero);
-        RightEyeTextureScale = new Sync<float2>(this, float2.One);
-        RightEyeTextureOffset = new Sync<float2>(this, float2.Zero);
+        SeparateRightEye = new Sync<bool>(this, false);
+        LeftEyeTiling = new Sync<float2>(this, float2.One);
+        LeftEyeTilingOffset = new Sync<float2>(this, float2.Zero);
+        RightEyeTiling = new Sync<float2>(this, float2.One);
+        RightEyeTilingOffset = new Sync<float2>(this, float2.Zero);
 
-        TintColor = new Sync<colorHDR>(this, colorHDR.White);
-        Texture = new AssetRef<TextureAsset>(this);
+        BaseColor = new Sync<colorHDR>(this, colorHDR.White);
+        BaseTexture = new AssetRef<TextureAsset>(this);
         UseVertexColor = new Sync<bool>(this, false);
 
         BlendMode = new Sync<BlendMode>(this, Assets.BlendMode.Opaque);
@@ -134,81 +160,82 @@ public class UnlitMaterial : MaterialProvider, ICommonMaterial
 
         // everything below defaults off or neutral so existing unlit content looks the same
         MaskTexture = new AssetRef<TextureAsset>(this);
-        MaskScale = new Sync<float2>(this, float2.One);
-        MaskOffset = new Sync<float2>(this, float2.Zero);
+        MaskTiling = new Sync<float2>(this, float2.One);
+        MaskTilingOffset = new Sync<float2>(this, float2.Zero);
         MaskMode = new Sync<MaskTextureMode>(this, MaskTextureMode.MultiplyAlpha);
-        VertexColorInterpolationSpace = new Sync<ColorProfile>(this, ColorProfile.Linear);
-        ZWrite = new Sync<ZWrite>(this, Assets.ZWrite.Auto);
-        OffsetTexture = new AssetRef<TextureAsset>(this);
-        OffsetMagnitude = new Sync<float2>(this, float2.Zero);
-        OffsetTextureScale = new Sync<float2>(this, float2.One);
-        OffsetTextureOffset = new Sync<float2>(this, float2.Zero);
-        PolarUVmapping = new Sync<bool>(this, false);
-        PolarPower = new Sync<float>(this, 1f);
-        DecodeAsNormalMap = new Sync<bool>(this, false);
-        UseBillboardGeometry = new Sync<bool>(this, false);
-        UsePerBillboardScale = new Sync<bool>(this, false);
-        UsePerBillboardRotation = new Sync<bool>(this, false);
-        UsePerBillboardUV = new Sync<bool>(this, false);
+        VertexColorSpace = new Sync<ColorProfile>(this, ColorProfile.Linear);
+        DepthWrite = new Sync<ZWrite>(this, Assets.ZWrite.Auto);
+        WarpTexture = new AssetRef<TextureAsset>(this);
+        WarpStrength = new Sync<float2>(this, float2.Zero);
+        WarpTiling = new Sync<float2>(this, float2.One);
+        WarpTilingOffset = new Sync<float2>(this, float2.Zero);
+        PolarUV = new Sync<bool>(this, false);
+        PolarExponent = new Sync<float>(this, 1f);
+        TextureIsNormalMap = new Sync<bool>(this, false);
+        Billboard = new Sync<bool>(this, false);
+        BillboardScaleFromMesh = new Sync<bool>(this, false);
+        BillboardRotationFromMesh = new Sync<bool>(this, false);
+        BillboardUVFromMesh = new Sync<bool>(this, false);
         BillboardSize = new Sync<float2>(this, float2.One * 0.005f);
-        OffsetFactor = new Sync<float>(this, 0f);
-        OffsetUnits = new Sync<float>(this, 0f);
-        TextureUV = new Sync<TextureUVChannel>(this, TextureUVChannel.UV1);
+        DepthOffsetSlope = new Sync<float>(this, 0f);
+        DepthOffsetUnits = new Sync<float>(this, 0f);
+        BaseUV = new Sync<TextureUVChannel>(this, TextureUVChannel.UV1);
     }
 
-    public readonly Sync<TextureUVChannel> TextureUV;
+    [OldName("TextureUV")]
+    public readonly Sync<TextureUVChannel> BaseUV;
 
     protected override void UpdateMaterial(MaterialAsset asset)
     {
-        var textureAsset = Texture.Asset;
-        LumoraLogger.Debug($"UnlitMaterial.UpdateMaterial: Texture.Target={Texture.Target?.GetType().Name}, Texture.Asset={textureAsset?.GetType().Name}, HasHook={textureAsset?.Hook != null}");
+        var textureAsset = BaseTexture.Asset;
+        LumoraLogger.Debug($"UnlitMaterial.UpdateMaterial: Texture.Target={BaseTexture.Target?.GetType().Name}, Texture.Asset={textureAsset?.GetType().Name}, HasHook={textureAsset?.Hook != null}");
 
         var culling = MaterialAsset.Resolve(Culling.Value, BlendMode.Value);
         asset.SetBlendMode(BlendMode.Value);
         asset.SetCulling(culling);
-        bool depthOffset = OffsetFactor.Value != 0f || OffsetUnits.Value != 0f;
+        bool depthOffset = DepthOffsetSlope.Value != 0f || DepthOffsetUnits.Value != 0f;
         _generatedVariant = MaterialVariantSource.Apply(asset,
-            MaterialVariantSource.Unlit(BlendMode.Value, culling, ZWrite.Value, depthOffset, UseBillboardGeometry.Value),
+            MaterialVariantSource.Unlit(BlendMode.Value, culling, DepthWrite.Value, depthOffset, Billboard.Value),
             MaterialVariantSource.UnlitFile(BlendMode.Value, culling), _generatedVariant);
         asset.SetFloat("AlphaCutoff", AlphaCutoff.Value);
         asset.SetBool("UseVertexColor", UseVertexColor.Value);
-        asset.SetInt("texture_uv", (int)TextureUV.Value);
+        asset.SetInt("texture_uv", (int)BaseUV.Value);
         asset.SetFloat("RenderQueue", RenderQueue.Value);
 
-        asset.SetFloat2("TextureScale", TextureScale.Value);
-        asset.SetFloat2("TextureOffset", TextureOffset.Value);
+        asset.SetFloat2("TextureScale", Tiling.Value);
+        asset.SetFloat2("TextureOffset", TilingOffset.Value);
 
-        asset.SetBool("StereoTextureTransform", StereoTextureTransform.Value);
-        asset.SetFloat2("LeftEyeTextureScale", LeftEyeTextureScale.Value);
-        asset.SetFloat2("LeftEyeTextureOffset", LeftEyeTextureOffset.Value);
-        asset.SetFloat2("RightEyeTextureScale", RightEyeTextureScale.Value);
-        asset.SetFloat2("RightEyeTextureOffset", RightEyeTextureOffset.Value);
+        asset.SetBool("StereoTextureTransform", SeparateRightEye.Value);
+        asset.SetFloat2("LeftEyeTextureScale", LeftEyeTiling.Value);
+        asset.SetFloat2("LeftEyeTextureOffset", LeftEyeTilingOffset.Value);
+        asset.SetFloat2("RightEyeTextureScale", RightEyeTiling.Value);
+        asset.SetFloat2("RightEyeTextureOffset", RightEyeTilingOffset.Value);
 
-        asset.SetColor("TintColor", TintColor.Value);
+        asset.SetColor("TintColor", BaseColor.Value);
         asset.SetTexture("Texture", textureAsset!);
 
         asset.SetTexture("MaskTexture", MaskTexture.Asset);
-        asset.SetFloat2("MaskScale", MaskScale.Value);
-        asset.SetFloat2("MaskOffset", MaskOffset.Value);
+        asset.SetFloat2("MaskScale", MaskTiling.Value);
+        asset.SetFloat2("MaskOffset", MaskTilingOffset.Value);
         asset.SetInt("MaskMode", (int)MaskMode.Value);
-        asset.SetInt("VertexColorInterpolationSpace", (int)VertexColorInterpolationSpace.Value);
+        asset.SetInt("VertexColorInterpolationSpace", (int)VertexColorSpace.Value);
 
-        asset.SetTexture("OffsetTexture", OffsetTexture.Asset);
-        asset.SetFloat2("OffsetMagnitude", OffsetMagnitude.Value);
-        asset.SetFloat2("OffsetTextureScale", OffsetTextureScale.Value);
-        asset.SetFloat2("OffsetTextureOffset", OffsetTextureOffset.Value);
+        asset.SetTexture("OffsetTexture", WarpTexture.Asset);
+        asset.SetFloat2("OffsetMagnitude", WarpStrength.Value);
+        asset.SetFloat2("OffsetTextureScale", WarpTiling.Value);
+        asset.SetFloat2("OffsetTextureOffset", WarpTilingOffset.Value);
 
-        asset.SetBool("PolarMapping", PolarUVmapping.Value);
-        asset.SetFloat("PolarPower", PolarPower.Value);
-        asset.SetBool("DecodeAsNormalMap", DecodeAsNormalMap.Value);
+        asset.SetBool("PolarMapping", PolarUV.Value);
+        asset.SetFloat("PolarPower", PolarExponent.Value);
+        asset.SetBool("DecodeAsNormalMap", TextureIsNormalMap.Value);
 
-        asset.SetBool("UsePerBillboardScale", UsePerBillboardScale.Value);
-        asset.SetBool("UsePerBillboardRotation", UsePerBillboardRotation.Value);
-        asset.SetBool("UsePerBillboardUv", UsePerBillboardUV.Value);
+        asset.SetBool("UsePerBillboardScale", BillboardScaleFromMesh.Value);
+        asset.SetBool("UsePerBillboardRotation", BillboardRotationFromMesh.Value);
+        asset.SetBool("UsePerBillboardUv", BillboardUVFromMesh.Value);
         asset.SetFloat2("BillboardSize", BillboardSize.Value);
 
-        asset.SetFloat("OffsetFactor", OffsetFactor.Value);
-        asset.SetFloat("OffsetUnits", OffsetUnits.Value);
+        asset.SetFloat("OffsetFactor", DepthOffsetSlope.Value);
+        asset.SetFloat("OffsetUnits", DepthOffsetUnits.Value);
     }
 }
 

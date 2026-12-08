@@ -9,17 +9,21 @@ namespace Lumora.Core.Assets;
 [ComponentCategory("Assets/Materials")]
 public class FlatToonMaterial : MaterialProvider, ICommonMaterial
 {
-    [Group("Albedo")]
-    public readonly Sync<colorHDR> AlbedoColor;
+    [Group("Base")]
+    [OldName("AlbedoColor")]
+    public readonly Sync<colorHDR> BaseColor;
 
-    [Group("Albedo")]
-    public readonly AssetRef<TextureAsset> AlbedoTexture;
+    [Group("Base")]
+    [OldName("AlbedoTexture")]
+    public readonly AssetRef<TextureAsset> BaseTexture;
 
-    [Group("Albedo")]
-    public readonly Sync<float2> TextureScale;
+    [Group("Base")]
+    [OldName("TextureScale")]
+    public readonly Sync<float2> Tiling;
 
-    [Group("Albedo")]
-    public readonly Sync<float2> TextureOffset;
+    [Group("Base")]
+    [OldName("TextureOffset")]
+    public readonly Sync<float2> TilingOffset;
 
     // multiplies albedo where no light reaches the surface
     [Group("Shading")]
@@ -61,14 +65,17 @@ public class FlatToonMaterial : MaterialProvider, ICommonMaterial
     public readonly Sync<float> OutlineWidth;
 
     [Group("Normal")]
-    public readonly AssetRef<TextureAsset> NormalMap;
+    [OldName("NormalMap")]
+    public readonly AssetRef<TextureAsset> NormalTexture;
 
     [Group("Normal")]
     [Range(0f, 4f, "0.00")]
-    public readonly Sync<float> NormalScale;
+    [OldName("NormalScale")]
+    public readonly Sync<float> NormalStrength;
 
     [Group("Rendering")]
-    public readonly Sync<bool> AlphaClip;
+    [OldName("AlphaClip")]
+    public readonly Sync<bool> UseAlphaCutoff;
 
     [Group("Rendering")]
     [Range(0f, 1f, "0.00")]
@@ -81,22 +88,22 @@ public class FlatToonMaterial : MaterialProvider, ICommonMaterial
 
     public colorHDR Color
     {
-        get => AlbedoColor.Value;
-        set => AlbedoColor.Value = value;
+        get => BaseColor.Value;
+        set => BaseColor.Value = value;
     }
 
     public IAssetProvider<TextureAsset> MainTexture
     {
-        get => AlbedoTexture.Target;
-        set => AlbedoTexture.Target = value;
+        get => BaseTexture.Target;
+        set => BaseTexture.Target = value;
     }
 
     public FlatToonMaterial()
     {
-        AlbedoColor = new Sync<colorHDR>(this, colorHDR.White);
-        AlbedoTexture = new AssetRef<TextureAsset>(this);
-        TextureScale = new Sync<float2>(this, float2.One);
-        TextureOffset = new Sync<float2>(this, float2.Zero);
+        BaseColor = new Sync<colorHDR>(this, colorHDR.White);
+        BaseTexture = new AssetRef<TextureAsset>(this);
+        Tiling = new Sync<float2>(this, float2.One);
+        TilingOffset = new Sync<float2>(this, float2.Zero);
         ShadeColor = new Sync<colorHDR>(this, new colorHDR(0.4f, 0.42f, 0.55f, 1f));
         Steps = new Sync<int>(this, 2);
         ShadeThreshold = new Sync<float>(this, 0.5f);
@@ -106,19 +113,19 @@ public class FlatToonMaterial : MaterialProvider, ICommonMaterial
         RimPower = new Sync<float>(this, 4f);
         OutlineColor = new Sync<colorHDR>(this, colorHDR.Black);
         OutlineWidth = new Sync<float>(this, 0f);
-        NormalMap = new AssetRef<TextureAsset>(this);
-        NormalScale = new Sync<float>(this, 1f);
-        AlphaClip = new Sync<bool>(this, false);
+        NormalTexture = new AssetRef<TextureAsset>(this);
+        NormalStrength = new Sync<float>(this, 1f);
+        UseAlphaCutoff = new Sync<bool>(this, false);
         AlphaCutoff = new Sync<float>(this, 0.5f);
         RenderQueue = new Sync<int>(this, -1);
     }
 
     protected override void UpdateMaterial(MaterialAsset asset)
     {
-        asset.SetColor("AlbedoColor", AlbedoColor.Value);
-        asset.SetTexture("AlbedoTexture", AlbedoTexture.Asset);
-        asset.SetFloat2("TextureScale", TextureScale.Value);
-        asset.SetFloat2("TextureOffset", TextureOffset.Value);
+        asset.SetColor("AlbedoColor", BaseColor.Value);
+        asset.SetTexture("AlbedoTexture", BaseTexture.Asset);
+        asset.SetFloat2("TextureScale", Tiling.Value);
+        asset.SetFloat2("TextureOffset", TilingOffset.Value);
 
         asset.SetColor("ShadeColor", ShadeColor.Value);
         asset.SetInt("Steps", System.Math.Clamp(Steps.Value, 1, 8));
@@ -135,12 +142,18 @@ public class FlatToonMaterial : MaterialProvider, ICommonMaterial
         // 0.1 is its ceiling, clamped here cos hint_range binds the editor not code, cheers godot -xlinka
         asset.SetFloat("OutlineWidth", System.Math.Clamp(OutlineWidth.Value, 0f, 0.1f));
 
-        asset.SetTexture("NormalMap", NormalMap.Asset);
-        asset.SetBool("UseNormalMap", NormalMap.Asset != null);
-        asset.SetFloat("NormalScale", NormalScale.Value);
+        asset.SetTexture("NormalMap", NormalTexture.Asset);
+        asset.SetBool("UseNormalMap", NormalTexture.Asset != null);
+        asset.SetFloat("NormalScale", NormalStrength.Value);
 
-        asset.SetBool("AlphaClip", AlphaClip.Value);
+        asset.SetBool("AlphaClip", UseAlphaCutoff.Value);
         asset.SetFloat("AlphaCutoff", AlphaCutoff.Value);
         asset.SetInt("RenderQueue", RenderQueue.Value);
+
+        // the hook picks the opaque pass for a solid albedo, a texture with alpha of its own keeps blending unless it is
+        // clipped, one whose pixels are not read yet counts as having alpha - xlinka
+        var albedo = BaseTexture.Asset;
+        bool textureAlpha = albedo != null && (albedo.Metadata?.HasAlpha ?? true);
+        asset.SetBool("Blended", BaseColor.Value.a < 1f || (textureAlpha && !UseAlphaCutoff.Value));
     }
 }

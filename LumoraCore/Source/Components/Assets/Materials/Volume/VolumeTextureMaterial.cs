@@ -11,25 +11,33 @@ public class VolumeTextureMaterial : MaterialProvider
 {
     public const int MaxPlanes = 4;
 
-    public readonly AssetRef<TextureAsset> Volume;
+    [OldName("Volume")]
+    public readonly AssetRef<TextureAsset> VolumeTexture;
     public readonly Sync<VolumeDisplayMode> DisplayMode;
     [Range(0.001f, 0.1f, "0.000")]
-    public readonly Sync<float> StepSize;
+    [OldName("StepSize")]
+    public readonly Sync<float> RayStep;
     [Range(0.01f, 6f, "0.00")]
     public readonly Sync<float> Gain;
     [Range(0.01f, 6f, "0.00")]
     public readonly Sync<float> Exponent;
     [Range(0f, 1.5f, "0.00")]
-    public readonly Sync<float> AccumulationCutoff;
+    [OldName("AccumulationCutoff")]
+    public readonly Sync<float> StopAtOpacity;
     [Range(0f, 1f, "0.00")]
-    public readonly Sync<float> HitThreshold;
+    [OldName("HitThreshold")]
+    public readonly Sync<float> SurfaceThreshold;
     [Range(0f, 1f, "0.00")]
-    public readonly Sync<float> InputRange;
+    [OldName("InputRange")]
+    public readonly Sync<float> ValueRange;
     [Range(0f, 1f, "0.00")]
-    public readonly Sync<float> InputOffset;
-    public readonly Sync<bool> UseAlphaChannel;
+    [OldName("InputOffset")]
+    public readonly Sync<float> ValueOffset;
+    [OldName("UseAlphaChannel")]
+    public readonly Sync<bool> ReadAlpha;
 
-    public readonly SyncList<VolumeSlicePlane> Slices;
+    [OldName("Slices")]
+    public readonly SyncList<VolumeSlicePlane> CutPlanes;
     public readonly SyncList<VolumeHighlight> Highlights;
 
     public readonly Sync<BlendMode> BlendMode;
@@ -49,26 +57,26 @@ public class VolumeTextureMaterial : MaterialProvider
 
     public VolumeTextureMaterial()
     {
-        Volume = new AssetRef<TextureAsset>(this);
+        VolumeTexture = new AssetRef<TextureAsset>(this);
         DisplayMode = new Sync<VolumeDisplayMode>(this, VolumeDisplayMode.Additive);
-        StepSize = new Sync<float>(this, 0.01f);
+        RayStep = new Sync<float>(this, 0.01f);
         Gain = new Sync<float>(this, 1f);
         Exponent = new Sync<float>(this, 1f);
-        AccumulationCutoff = new Sync<float>(this, 1f);
-        HitThreshold = new Sync<float>(this, 0.5f);
-        InputRange = new Sync<float>(this, 1f);
-        InputOffset = new Sync<float>(this, 0.5f);
-        UseAlphaChannel = new Sync<bool>(this, false);
+        StopAtOpacity = new Sync<float>(this, 1f);
+        SurfaceThreshold = new Sync<float>(this, 0.5f);
+        ValueRange = new Sync<float>(this, 1f);
+        ValueOffset = new Sync<float>(this, 0.5f);
+        ReadAlpha = new Sync<bool>(this, false);
 
-        Slices = new SyncList<VolumeSlicePlane>();
+        CutPlanes = new SyncList<VolumeSlicePlane>();
         Highlights = new SyncList<VolumeHighlight>();
 
         BlendMode = new Sync<BlendMode>(this, Assets.BlendMode.Additive);
         RenderQueue = new Sync<int>(this, -1);
 
-        Slices.ElementsAdded += OnSlicesAdded;
-        Slices.ElementsRemoving += OnSlicesRemoving;
-        Slices.ElementsRemoved += (_, _, _) => PlanesChanged();
+        CutPlanes.ElementsAdded += OnSlicesAdded;
+        CutPlanes.ElementsRemoving += OnSlicesRemoving;
+        CutPlanes.ElementsRemoved += (_, _, _) => PlanesChanged();
         Highlights.ElementsAdded += OnHighlightsAdded;
         Highlights.ElementsRemoving += OnHighlightsRemoving;
         Highlights.ElementsRemoved += (_, _, _) => PlanesChanged();
@@ -128,23 +136,23 @@ public class VolumeTextureMaterial : MaterialProvider
         asset.SetBlendMode(blend);
         asset.SetFloat("RenderQueue", RenderQueue.Value < 0 ? 3000 : RenderQueue.Value);
 
-        asset.SetTexture("VolumeTexture", Volume.Asset);
+        asset.SetTexture("VolumeTexture", VolumeTexture.Asset);
         asset.SetInt("DisplayMode", (int)DisplayMode.Value);
-        asset.SetFloat("StepSize", StepSize.Value);
+        asset.SetFloat("StepSize", RayStep.Value);
         asset.SetFloat("Gain", Gain.Value);
         asset.SetFloat("Exponent", Exponent.Value);
-        asset.SetFloat("AccumulationCutoff", AccumulationCutoff.Value);
-        asset.SetFloat("HitThreshold", HitThreshold.Value);
-        asset.SetBool("UseAlphaChannel", UseAlphaChannel.Value);
+        asset.SetFloat("AccumulationCutoff", StopAtOpacity.Value);
+        asset.SetFloat("HitThreshold", SurfaceThreshold.Value);
+        asset.SetBool("UseAlphaChannel", ReadAlpha.Value);
 
-        float half = InputRange.Value * 0.5f;
-        asset.SetFloat("LowClip", System.Math.Clamp(InputOffset.Value - half, 0f, 1f));
-        asset.SetFloat("HighClip", System.Math.Clamp(InputOffset.Value + half, 0f, 1f));
+        float half = ValueRange.Value * 0.5f;
+        asset.SetFloat("LowClip", System.Math.Clamp(ValueOffset.Value - half, 0f, 1f));
+        asset.SetFloat("HighClip", System.Math.Clamp(ValueOffset.Value + half, 0f, 1f));
 
-        int slices = System.Math.Min(Slices.Count, MaxPlanes);
+        int slices = System.Math.Min(CutPlanes.Count, MaxPlanes);
         asset.SetInt("SliceCount", slices);
         for (int i = 0; i < MaxPlanes; i++)
-            asset.SetFloat4(SliceNames[i], i < slices && Slices[i] is { } plane ? plane.Plane : float4.Zero);
+            asset.SetFloat4(SliceNames[i], i < slices && CutPlanes[i] is { } plane ? plane.Plane : float4.Zero);
 
         int highlights = System.Math.Min(Highlights.Count, MaxPlanes);
         asset.SetInt("HighlightCount", highlights);

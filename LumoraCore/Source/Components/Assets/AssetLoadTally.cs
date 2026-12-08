@@ -64,7 +64,7 @@ public sealed class AssetLoadTally<A> : Component where A : Asset
 
     private AssetLoadState LocalState()
     {
-        if (Asset.Target is VideoTextureProvider video && !string.IsNullOrEmpty(video.LoadError.Value))
+        if (Asset.Target is VideoProvider video && !string.IsNullOrEmpty(video.LoadError.Value))
             return AssetLoadState.Failed;
         var asset = Asset.Asset;
         if (asset == null)

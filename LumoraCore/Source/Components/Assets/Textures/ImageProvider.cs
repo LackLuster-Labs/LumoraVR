@@ -12,7 +12,8 @@ namespace Lumora.Core.Assets;
 public class ImageProvider : StaticAssetProvider<TextureAsset>, ICustomInspectorUI, IInspectorNamed
 {
     // affects compression/variant identity
-    public readonly Sync<bool> IsNormalMap;
+    [OldName("IsNormalMap")]
+    public readonly Sync<bool> TreatAsNormalMap;
 
     public readonly Sync<TextureWrapMode> WrapModeU;
 
@@ -40,11 +41,11 @@ public class ImageProvider : StaticAssetProvider<TextureAsset>, ICustomInspector
 
     // shrinks the stored image, keeps its aspect ratio, never upscales - xlinka
     [SyncMethod]
-    public void Resize(int maxSize = 1024) => _sourceEdit.Start(this, URL, EditStatus, Editor, maxSize, IsNormalMap);
+    public void Resize(int maxSize = 1024) => _sourceEdit.Start(this, URL, EditStatus, Editor, maxSize, TreatAsNormalMap);
 
     public ImageProvider()
     {
-        IsNormalMap = new Sync<bool>(this, false);
+        TreatAsNormalMap = new Sync<bool>(this, false);
         WrapModeU = new Sync<TextureWrapMode>(this, TextureWrapMode.Slot);
         WrapModeV = new Sync<TextureWrapMode>(this, TextureWrapMode.Slot);
         GenerateMipmaps = new Sync<bool>(this, true);
@@ -107,7 +108,7 @@ public class ImageProvider : StaticAssetProvider<TextureAsset>, ICustomInspector
             GenerateMipmaps.Value,
             WrapModeU.Value,
             WrapModeV.Value,
-            IsNormalMap.Value,
+            TreatAsNormalMap.Value,
             EffectiveMaxSize,
             AllowCompression.Value ? TextureCompressionKind.Block : TextureCompressionKind.None,
             Profile.Value,

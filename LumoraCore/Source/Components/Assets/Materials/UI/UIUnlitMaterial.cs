@@ -9,36 +9,53 @@ namespace Lumora.Core.Assets;
 [ComponentCategory("Assets/Materials/UI")]
 public class UIUnlitMaterial : MaterialProvider, ICommonMaterial
 {
-    public readonly AssetRef<TextureAsset> Texture;
-    public readonly Sync<float2> TextureScale;
-    public readonly Sync<float2> TextureOffset;
-    public readonly Sync<colorHDR> TintColor;
+    [OldName("Texture")]
+    public readonly AssetRef<TextureAsset> BaseTexture;
+    [OldName("TextureScale")]
+    public readonly Sync<float2> Tiling;
+    [OldName("TextureOffset")]
+    public readonly Sync<float2> TilingOffset;
+    [OldName("TintColor")]
+    public readonly Sync<colorHDR> BaseColor;
     public readonly Sync<bool> UseVertexColor;
-    public readonly Sync<bool> AlphaClip;
+    [OldName("AlphaClip")]
+    public readonly Sync<bool> UseAlphaCutoff;
     public readonly Sync<float> AlphaCutoff;
     public readonly Sync<BlendMode> BlendMode;
     public readonly Sync<Culling> Culling;
-    public readonly Sync<ZWrite> ZWrite;
-    public readonly Sync<ZTest> ZTest;
+    [OldName("ZWrite")]
+    public readonly Sync<ZWrite> DepthWrite;
+    [OldName("ZTest")]
+    public readonly Sync<ZTest> DepthTest;
     public readonly Sync<int> RenderQueue;
-    public readonly Sync<Rect> Rect;
-    public readonly Sync<bool> RectClip;
+    [OldName("Rect")]
+    public readonly Sync<Rect> ClipRect;
+    [OldName("RectClip")]
+    public readonly Sync<bool> UseClipRect;
     public readonly Sync<float2> ClipOffset;
-    public readonly Sync<ColorMask> ColorMask;
-    public readonly Sync<StencilComparison> StencilComparison;
-    public readonly Sync<StencilOperation> StencilOperation;
-    public readonly Sync<byte> StencilID;
+    [OldName("ColorMask")]
+    public readonly Sync<ColorMask> ColorWriteMask;
+    [OldName("StencilComparison")]
+    public readonly Sync<StencilComparison> StencilCompare;
+    [OldName("StencilOperation")]
+    public readonly Sync<StencilOperation> StencilAction;
+    [OldName("StencilID")]
+    public readonly Sync<byte> StencilReference;
     public readonly Sync<byte> StencilWriteMask;
     public readonly Sync<byte> StencilReadMask;
     // mask alpha cuts the main texture, own scale/offset on the quad
     public readonly AssetRef<TextureAsset> MaskTexture;
-    public readonly Sync<float2> MaskScale;
-    public readonly Sync<float2> MaskOffset;
+    [OldName("MaskScale")]
+    public readonly Sync<float2> MaskTiling;
+    [OldName("MaskOffset")]
+    public readonly Sync<float2> MaskTilingOffset;
     public readonly Sync<UIMaskMode> MaskMode;
     // depth bias, Factor scales the depth slope, Units the smallest depth step. negative pulls toward the camera,
     // both 0 = off
-    public readonly Sync<float> OffsetFactor;
-    public readonly Sync<float> OffsetUnits;
+    [OldName("OffsetFactor")]
+    public readonly Sync<float> DepthOffsetSlope;
+    [OldName("OffsetUnits")]
+    public readonly Sync<float> DepthOffsetUnits;
     // with the depth test skipped, parts behind opaque world surfaces get multiplied by HiddenTint so a panel seen
     // through a wall looks behind it
     public readonly Sync<bool> TintHidden;
@@ -51,7 +68,7 @@ public class UIUnlitMaterial : MaterialProvider, ICommonMaterial
 
     public override bool UseLoadingPlaceholder => false;
 
-    protected override MaterialType MaterialType => MaterialType.UI_Unlit;
+    protected override MaterialType MaterialType => MaterialType.UIUnlit;
 
     // bypasses the AssetRef chain for text submeshes, the font atlas is a transient TextureAsset with no provider
     // component
@@ -60,45 +77,45 @@ public class UIUnlitMaterial : MaterialProvider, ICommonMaterial
 
     public colorHDR Color
     {
-        get => TintColor.Value;
-        set => TintColor.Value = value;
+        get => BaseColor.Value;
+        set => BaseColor.Value = value;
     }
 
     public IAssetProvider<TextureAsset> MainTexture
     {
-        get => Texture.Target;
-        set => Texture.Target = value;
+        get => BaseTexture.Target;
+        set => BaseTexture.Target = value;
     }
 
     public UIUnlitMaterial()
     {
-        Texture = new AssetRef<TextureAsset>(this);
-        TextureScale = new Sync<float2>(this, float2.One);
-        TextureOffset = new Sync<float2>(this, float2.Zero);
-        TintColor = new Sync<colorHDR>(this, colorHDR.White);
+        BaseTexture = new AssetRef<TextureAsset>(this);
+        Tiling = new Sync<float2>(this, float2.One);
+        TilingOffset = new Sync<float2>(this, float2.Zero);
+        BaseColor = new Sync<colorHDR>(this, colorHDR.White);
         UseVertexColor = new Sync<bool>(this, true);
-        AlphaClip = new Sync<bool>(this, false);
+        UseAlphaCutoff = new Sync<bool>(this, false);
         AlphaCutoff = new Sync<float>(this, 0.01f);
         BlendMode = new Sync<BlendMode>(this, Assets.BlendMode.Alpha);
         Culling = new Sync<Culling>(this, Assets.Culling.None);
-        ZWrite = new Sync<ZWrite>(this, Assets.ZWrite.Auto);
-        ZTest = new Sync<ZTest>(this, Assets.ZTest.LessOrEqual);
+        DepthWrite = new Sync<ZWrite>(this, Assets.ZWrite.Auto);
+        DepthTest = new Sync<ZTest>(this, Assets.ZTest.LessOrEqual);
         RenderQueue = new Sync<int>(this, -1);
-        Rect = new Sync<Rect>(this, Lumora.Core.Math.Rect.Zero);
-        RectClip = new Sync<bool>(this, false);
+        ClipRect = new Sync<Rect>(this, Lumora.Core.Math.Rect.Zero);
+        UseClipRect = new Sync<bool>(this, false);
         ClipOffset = new Sync<float2>(this, float2.Zero);
-        ColorMask = new Sync<ColorMask>(this, Assets.ColorMask.RGBA);
-        StencilComparison = new Sync<StencilComparison>(this, Assets.StencilComparison.Always);
-        StencilOperation = new Sync<StencilOperation>(this, Assets.StencilOperation.Keep);
-        StencilID = new Sync<byte>(this, 0);
+        ColorWriteMask = new Sync<ColorMask>(this, Assets.ColorMask.RGBA);
+        StencilCompare = new Sync<StencilComparison>(this, Assets.StencilComparison.Always);
+        StencilAction = new Sync<StencilOperation>(this, Assets.StencilOperation.Keep);
+        StencilReference = new Sync<byte>(this, 0);
         StencilWriteMask = new Sync<byte>(this, byte.MaxValue);
         StencilReadMask = new Sync<byte>(this, byte.MaxValue);
         MaskTexture = new AssetRef<TextureAsset>(this);
-        MaskScale = new Sync<float2>(this, float2.One);
-        MaskOffset = new Sync<float2>(this, float2.Zero);
+        MaskTiling = new Sync<float2>(this, float2.One);
+        MaskTilingOffset = new Sync<float2>(this, float2.Zero);
         MaskMode = new Sync<UIMaskMode>(this, UIMaskMode.Multiply);
-        OffsetFactor = new Sync<float>(this, 0f);
-        OffsetUnits = new Sync<float>(this, 0f);
+        DepthOffsetSlope = new Sync<float>(this, 0f);
+        DepthOffsetUnits = new Sync<float>(this, 0f);
         TintHidden = new Sync<bool>(this, false);
         HiddenTint = new Sync<colorHDR>(this, new colorHDR(1f, 1f, 1f, 0.73f));
         TextureMode = new Sync<UITextureMode>(this, UITextureMode.Color);
@@ -107,59 +124,69 @@ public class UIUnlitMaterial : MaterialProvider, ICommonMaterial
 
     protected override void UpdateMaterial(MaterialAsset asset)
     {
-        var rect = Rect.Value;
+        var rect = ClipRect.Value;
 
         asset.SetBlendMode(BlendMode.Value);
         asset.SetCulling(Culling.Value);
-        asset.SetTexture("Texture", DirectTexture ?? Texture.Asset);
+        asset.SetTexture("Texture", DirectTexture ?? BaseTexture.Asset);
         if (!PlayFrames.Value)
             asset.SetInt("FrameCount", 1);
-        asset.SetFloat2("TextureScale", TextureScale.Value);
-        asset.SetFloat2("TextureOffset", TextureOffset.Value);
-        asset.SetColor("TintColor", TintColor.Value);
+        asset.SetFloat2("TextureScale", Tiling.Value);
+        asset.SetFloat2("TextureOffset", TilingOffset.Value);
+        asset.SetColor("TintColor", BaseColor.Value);
         asset.SetBool("UseVertexColor", UseVertexColor.Value);
-        asset.SetBool("AlphaClip", AlphaClip.Value);
+        asset.SetBool("AlphaClip", UseAlphaCutoff.Value);
         asset.SetFloat("AlphaCutoff", AlphaCutoff.Value);
-        asset.SetInt("ZWrite", (int)ZWrite.Value);
-        asset.SetInt("ZTest", (int)ZTest.Value);
+        asset.SetInt("ZWrite", (int)DepthWrite.Value);
+        asset.SetInt("ZTest", (int)DepthTest.Value);
         asset.SetInt("RenderQueue", RenderQueue.Value);
         asset.SetFloat4("Rect", new float4(rect.xMin, rect.yMin, rect.xMax, rect.yMax));
-        asset.SetBool("RectClip", RectClip.Value);
+        asset.SetBool("RectClip", UseClipRect.Value);
         asset.SetFloat2("ClipOffset", ClipOffset.Value);
-        asset.SetInt("ColorMask", (int)ColorMask.Value);
-        asset.SetInt("StencilComparison", (int)StencilComparison.Value);
-        asset.SetInt("StencilOperation", (int)StencilOperation.Value);
-        asset.SetInt("StencilID", StencilID.Value);
+        asset.SetInt("ColorMask", (int)ColorWriteMask.Value);
+        asset.SetInt("StencilComparison", (int)StencilCompare.Value);
+        asset.SetInt("StencilOperation", (int)StencilAction.Value);
+        asset.SetInt("StencilID", StencilReference.Value);
         asset.SetInt("StencilWriteMask", StencilWriteMask.Value);
         asset.SetInt("StencilReadMask", StencilReadMask.Value);
         asset.SetTexture("MaskTexture", MaskTexture.Asset);
-        asset.SetFloat2("MaskScale", MaskScale.Value);
-        asset.SetFloat2("MaskOffset", MaskOffset.Value);
+        asset.SetFloat2("MaskScale", MaskTiling.Value);
+        asset.SetFloat2("MaskOffset", MaskTilingOffset.Value);
         asset.SetInt("MaskMode", (int)MaskMode.Value);
-        asset.SetFloat("OffsetFactor", OffsetFactor.Value);
-        asset.SetFloat("OffsetUnits", OffsetUnits.Value);
+        asset.SetFloat("OffsetFactor", DepthOffsetSlope.Value);
+        asset.SetFloat("OffsetUnits", DepthOffsetUnits.Value);
         asset.SetColor("HiddenTint", HiddenTint.Value);
         asset.SetInt("TextureMode", (int)TextureMode.Value);
 
         // stencil variants have their own fixed shader
-        if (MaterialType == MaterialType.UI_Unlit)
+        if (MaterialType == MaterialType.UIUnlit)
         {
-            bool depthOffset = OffsetFactor.Value != 0f || OffsetUnits.Value != 0f;
+            bool depthOffset = DepthOffsetSlope.Value != 0f || DepthOffsetUnits.Value != 0f;
             _variantOn = MaterialVariantSource.Apply(asset,
-                VariantSource(Culling.Value, ZWrite.Value, ZTest.Value, depthOffset, TintHidden.Value),
-                ShippedFile(ZWrite.Value, ZTest.Value), _variantOn);
+                VariantSource(Culling.Value, DepthWrite.Value, DepthTest.Value, depthOffset, TintHidden.Value, BlendMode.Value),
+                ShippedFile(DepthWrite.Value, DepthTest.Value), _variantOn);
         }
     }
 
     // culling counts from the reading side, Helio winds that as godots back face so Back is cull_front, yes really -xlinka
-    internal static string? VariantSource(Culling culling, ZWrite zWrite, ZTest zTest, bool depthOffset, bool tintHidden = false)
+    internal static string? VariantSource(Culling culling, ZWrite zWrite, ZTest zTest, bool depthOffset, bool tintHidden = false,
+        BlendMode blend = Assets.BlendMode.Alpha)
     {
         bool overlay = zTest is Assets.ZTest.Disabled or Assets.ZTest.Always;
         bool writes = zWrite == Assets.ZWrite.On;
-        if (!depthOffset && !tintHidden && (overlay || (writes && culling == Assets.Culling.None) || (!writes && culling == Assets.Culling.Back)))
+        // add and multiply are compile-time render modes too and no shipped file has them, a sky dome adding its stars
+        // drew as a black shell over the sky in plain mix - xlinka
+        bool layered = blend is Assets.BlendMode.Additive or Assets.BlendMode.Multiply;
+        if (!layered && !depthOffset && !tintHidden && (overlay || (writes && culling == Assets.Culling.None) || (!writes && culling == Assets.Culling.Back)))
             return null;
 
-        var sb = new StringBuilder("shader_type spatial;\nrender_mode unshaded, blend_mix, ", 160);
+        var sb = new StringBuilder("shader_type spatial;\nrender_mode unshaded, ", 160);
+        sb.Append(blend switch
+        {
+            Assets.BlendMode.Additive => "blend_add, ",
+            Assets.BlendMode.Multiply => "blend_mul, ",
+            _ => "blend_mix, ",
+        });
         sb.Append(writes ? "depth_draw_always" : "depth_draw_never");
         if (overlay)
             sb.Append(", depth_test_disabled");

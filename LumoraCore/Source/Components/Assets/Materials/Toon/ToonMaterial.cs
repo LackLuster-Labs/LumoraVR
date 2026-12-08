@@ -9,24 +9,30 @@ namespace Lumora.Core.Assets;
 [ComponentCategory("Assets/Materials")]
 public class ToonMaterial : MaterialProvider, ICommonMaterial
 {
-    [Group("Albedo")]
-    public readonly Sync<colorHDR> AlbedoColor;
+    [Group("Base")]
+    [OldName("AlbedoColor")]
+    public readonly Sync<colorHDR> BaseColor;
 
-    [Group("Albedo")]
-    public readonly AssetRef<TextureAsset> AlbedoTexture;
+    [Group("Base")]
+    [OldName("AlbedoTexture")]
+    public readonly AssetRef<TextureAsset> BaseTexture;
 
-    [Group("Albedo")]
-    public readonly Sync<float2> TextureScale;
+    [Group("Base")]
+    [OldName("TextureScale")]
+    public readonly Sync<float2> Tiling;
 
-    [Group("Albedo")]
-    public readonly Sync<float2> TextureOffset;
+    [Group("Base")]
+    [OldName("TextureOffset")]
+    public readonly Sync<float2> TilingOffset;
 
     [Group("Normal")]
-    public readonly AssetRef<TextureAsset> NormalMap;
+    [OldName("NormalMap")]
+    public readonly AssetRef<TextureAsset> NormalTexture;
 
     [Group("Normal")]
     [Range(0f, 4f, "0.00")]
-    public readonly Sync<float> NormalScale;
+    [OldName("NormalScale")]
+    public readonly Sync<float> NormalStrength;
 
     // replaces the two-tone fallback when set, wrapped N.L drives U and the texel IS the light response
     // so an authored ramp with a hard break and warm bounce under it survives import
@@ -81,13 +87,15 @@ public class ToonMaterial : MaterialProvider, ICommonMaterial
     [Group("Matcap")]
     public readonly Sync<bool> MatcapAdditive;
 
-    [Group("Emission")]
-    public readonly Sync<colorHDR> EmissionColor;
+    [Group("Glow")]
+    [OldName("EmissionColor")]
+    public readonly Sync<colorHDR> GlowColor;
 
-    [Group("Emission")]
-    public readonly AssetRef<TextureAsset> EmissionMap;
+    [Group("Glow")]
+    [OldName("EmissionMap")]
+    public readonly AssetRef<TextureAsset> GlowTexture;
 
-    [Group("Emission")]
+    [Group("Glow")]
     [Range(0f, 16f, "0.00")]
     public readonly Sync<float> EmissionStrength;
 
@@ -102,7 +110,8 @@ public class ToonMaterial : MaterialProvider, ICommonMaterial
     // glTF packing, metallic B, roughness G. when set it drives both outright and the scalars above are ignored
     // a 0 metallic scalar would multiply the whole map away -xlinka
     [Group("Specular")]
-    public readonly AssetRef<TextureAsset> MetallicMap;
+    [OldName("MetallicMap")]
+    public readonly AssetRef<TextureAsset> MetallicTexture;
 
     [Group("Rendering")]
     public readonly Sync<AlphaMode> AlphaMode;
@@ -121,25 +130,25 @@ public class ToonMaterial : MaterialProvider, ICommonMaterial
 
     public colorHDR Color
     {
-        get => AlbedoColor.Value;
-        set => AlbedoColor.Value = value;
+        get => BaseColor.Value;
+        set => BaseColor.Value = value;
     }
 
     public IAssetProvider<TextureAsset> MainTexture
     {
-        get => AlbedoTexture.Target;
-        set => AlbedoTexture.Target = value;
+        get => BaseTexture.Target;
+        set => BaseTexture.Target = value;
     }
 
     public ToonMaterial()
     {
-        AlbedoColor = new Sync<colorHDR>(this, colorHDR.White);
-        AlbedoTexture = new AssetRef<TextureAsset>(this);
-        TextureScale = new Sync<float2>(this, float2.One);
-        TextureOffset = new Sync<float2>(this, float2.Zero);
+        BaseColor = new Sync<colorHDR>(this, colorHDR.White);
+        BaseTexture = new AssetRef<TextureAsset>(this);
+        Tiling = new Sync<float2>(this, float2.One);
+        TilingOffset = new Sync<float2>(this, float2.Zero);
 
-        NormalMap = new AssetRef<TextureAsset>(this);
-        NormalScale = new Sync<float>(this, 1f);
+        NormalTexture = new AssetRef<TextureAsset>(this);
+        NormalStrength = new Sync<float>(this, 1f);
 
         ShadowRamp = new AssetRef<TextureAsset>(this);
         LightTint = new Sync<colorHDR>(this, colorHDR.White);
@@ -158,16 +167,16 @@ public class ToonMaterial : MaterialProvider, ICommonMaterial
         MatcapStrength = new Sync<float>(this, 1f);
         MatcapAdditive = new Sync<bool>(this, true);
 
-        EmissionColor = new Sync<colorHDR>(this, colorHDR.Black);
-        EmissionMap = new AssetRef<TextureAsset>(this);
+        GlowColor = new Sync<colorHDR>(this, colorHDR.Black);
+        GlowTexture = new AssetRef<TextureAsset>(this);
         EmissionStrength = new Sync<float>(this, 1f);
 
         Metallic = new Sync<float>(this, 0f);
-        // 0 not the PBS default of 0.25, a banded highlight at low gloss is a wide flat white disc over the whole lit
+        // 0 not the lit default of 0.25, a banded highlight at low gloss is a wide flat white disc over the whole lit
         // side
         // and every imported avatar would get one, looks shit. turn it up for a tight toon highlight -xlinka
         Smoothness = new Sync<float>(this, 0f);
-        MetallicMap = new AssetRef<TextureAsset>(this);
+        MetallicTexture = new AssetRef<TextureAsset>(this);
 
         AlphaMode = new Sync<AlphaMode>(this, Assets.AlphaMode.Opaque);
         AlphaCutoff = new Sync<float>(this, 0.5f);
@@ -182,14 +191,14 @@ public class ToonMaterial : MaterialProvider, ICommonMaterial
         // but the pushes below have to land on the shader that ends up bound
         asset.SetCulling(Culling.Value);
 
-        asset.SetColor("AlbedoColor", AlbedoColor.Value);
-        asset.SetTexture("AlbedoTexture", AlbedoTexture.Asset);
-        asset.SetFloat2("TextureScale", TextureScale.Value);
-        asset.SetFloat2("TextureOffset", TextureOffset.Value);
+        asset.SetColor("AlbedoColor", BaseColor.Value);
+        asset.SetTexture("AlbedoTexture", BaseTexture.Asset);
+        asset.SetFloat2("TextureScale", Tiling.Value);
+        asset.SetFloat2("TextureOffset", TilingOffset.Value);
 
-        asset.SetTexture("NormalMap", NormalMap.Asset);
-        asset.SetBool("UseNormalMap", NormalMap.Asset != null);
-        asset.SetFloat("NormalScale", NormalScale.Value);
+        asset.SetTexture("NormalMap", NormalTexture.Asset);
+        asset.SetBool("UseNormalMap", NormalTexture.Asset != null);
+        asset.SetFloat("NormalScale", NormalStrength.Value);
 
         asset.SetTexture("ShadowRamp", ShadowRamp.Asset);
         asset.SetBool("UseShadowRamp", ShadowRamp.Asset != null);
@@ -204,7 +213,7 @@ public class ToonMaterial : MaterialProvider, ICommonMaterial
 
         asset.SetColor("OutlineColor", OutlineColor.Value);
         // Mat_ToonOutline extrudes the hull in MODEL SPACE METRES, 0.1 is a 10cm shell not a thick line
-        // millimetres is the useful range, same bloody unit trap as XiexeToonMaterial -xlinka
+        // millimetres is the useful range, same bloody unit trap as ToonExtendedMaterial -xlinka
         asset.SetFloat("OutlineWidth", System.Math.Clamp(OutlineWidth.Value, 0f, 0.005f));
 
         asset.SetTexture("MatcapTexture", MatcapTexture.Asset);
@@ -212,15 +221,15 @@ public class ToonMaterial : MaterialProvider, ICommonMaterial
         asset.SetFloat("MatcapStrength", MatcapStrength.Value);
         asset.SetBool("MatcapAdditive", MatcapAdditive.Value);
 
-        asset.SetColor("EmissionColor", EmissionColor.Value);
-        asset.SetTexture("EmissionMap", EmissionMap.Asset);
-        asset.SetBool("UseEmissionMap", EmissionMap.Asset != null);
+        asset.SetColor("EmissionColor", GlowColor.Value);
+        asset.SetTexture("EmissionMap", GlowTexture.Asset);
+        asset.SetBool("UseEmissionMap", GlowTexture.Asset != null);
         asset.SetFloat("EmissionStrength", EmissionStrength.Value);
 
         asset.SetFloat("Metallic", Metallic.Value);
         asset.SetFloat("Smoothness", Smoothness.Value);
-        asset.SetTexture("MetallicMap", MetallicMap.Asset);
-        asset.SetBool("UseMetallicMap", MetallicMap.Asset != null);
+        asset.SetTexture("MetallicMap", MetallicTexture.Asset);
+        asset.SetBool("UseMetallicMap", MetallicTexture.Asset != null);
 
         asset.SetInt("AlphaMode", (int)AlphaMode.Value);
         asset.SetFloat("AlphaCutoff", AlphaCutoff.Value);

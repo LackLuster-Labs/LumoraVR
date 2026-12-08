@@ -20,7 +20,7 @@ public sealed class SlicePlane : SyncElement, ISyncMemberCopy
 
     public readonly Sync<float3> Normal = new();
 
-    internal PBS_Slice? Owner;
+    internal LitSliceBase? Owner;
 
     // (normal, -dot(normal, point)), signed distance = dot(normal, p) + w
     public float4 Plane

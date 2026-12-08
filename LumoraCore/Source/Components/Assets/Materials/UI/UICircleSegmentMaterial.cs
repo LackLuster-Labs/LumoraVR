@@ -8,29 +8,43 @@ namespace Lumora.Core.Assets;
 [ComponentCategory("Assets/Materials/UI")]
 public class UICircleSegmentMaterial : MaterialProvider
 {
-    public readonly Sync<colorHDR> FillTint;
-    public readonly Sync<colorHDR> OutlineTint;
-    public readonly Sync<bool> Overlay;
-    public readonly Sync<colorHDR> OverlayTint;
+    [OldName("FillTint")]
+    public readonly Sync<colorHDR> FillColor;
+    [OldName("OutlineTint")]
+    public readonly Sync<colorHDR> EdgeColor;
+    [OldName("Overlay")]
+    public readonly Sync<bool> OnTop;
+    [OldName("OverlayTint")]
+    public readonly Sync<colorHDR> OnTopColor;
 
     [Group("Rendering")]
     public readonly Sync<BlendMode> BlendMode;
     public readonly Sync<Culling> Culling;
-    public readonly Sync<ZWrite> ZWrite;
-    public readonly Sync<ZTest> ZTest;
+    [OldName("ZWrite")]
+    public readonly Sync<ZWrite> DepthWrite;
+    [OldName("ZTest")]
+    public readonly Sync<ZTest> DepthTest;
     // depth bias, negative pulls toward the camera in depth only
-    public readonly Sync<float> OffsetFactor;
-    public readonly Sync<float> OffsetUnits;
+    [OldName("OffsetFactor")]
+    public readonly Sync<float> DepthOffsetSlope;
+    [OldName("OffsetUnits")]
+    public readonly Sync<float> DepthOffsetUnits;
     // -1 = default
     public readonly Sync<int> RenderQueue;
 
     [Group("Clip and stencil")]
-    public readonly Sync<Rect> Rect;
-    public readonly Sync<bool> RectClip;
-    public readonly Sync<ColorMask> ColorMask;
-    public readonly Sync<StencilComparison> StencilComparison;
-    public readonly Sync<StencilOperation> StencilOperation;
-    public readonly Sync<byte> StencilID;
+    [OldName("Rect")]
+    public readonly Sync<Rect> ClipRect;
+    [OldName("RectClip")]
+    public readonly Sync<bool> UseClipRect;
+    [OldName("ColorMask")]
+    public readonly Sync<ColorMask> ColorWriteMask;
+    [OldName("StencilComparison")]
+    public readonly Sync<StencilComparison> StencilCompare;
+    [OldName("StencilOperation")]
+    public readonly Sync<StencilOperation> StencilAction;
+    [OldName("StencilID")]
+    public readonly Sync<byte> StencilReference;
     public readonly Sync<byte> StencilWriteMask;
     public readonly Sync<byte> StencilReadMask;
 
@@ -46,67 +60,67 @@ public class UICircleSegmentMaterial : MaterialProvider
 
     public UICircleSegmentMaterial()
     {
-        FillTint = new Sync<colorHDR>(this, colorHDR.White);
-        OutlineTint = new Sync<colorHDR>(this, colorHDR.White);
-        Overlay = new Sync<bool>(this, false);
-        OverlayTint = new Sync<colorHDR>(this, new colorHDR(1f, 1f, 1f, 0.73f));
+        FillColor = new Sync<colorHDR>(this, colorHDR.White);
+        EdgeColor = new Sync<colorHDR>(this, colorHDR.White);
+        OnTop = new Sync<bool>(this, false);
+        OnTopColor = new Sync<colorHDR>(this, new colorHDR(1f, 1f, 1f, 0.73f));
 
         BlendMode = new Sync<BlendMode>(this, Assets.BlendMode.Alpha);
         Culling = new Sync<Culling>(this, Assets.Culling.Back);
-        ZWrite = new Sync<ZWrite>(this, Assets.ZWrite.Auto);
-        ZTest = new Sync<ZTest>(this, Assets.ZTest.LessOrEqual);
-        OffsetFactor = new Sync<float>(this, 0f);
-        OffsetUnits = new Sync<float>(this, 0f);
+        DepthWrite = new Sync<ZWrite>(this, Assets.ZWrite.Auto);
+        DepthTest = new Sync<ZTest>(this, Assets.ZTest.LessOrEqual);
+        DepthOffsetSlope = new Sync<float>(this, 0f);
+        DepthOffsetUnits = new Sync<float>(this, 0f);
         RenderQueue = new Sync<int>(this, -1);
 
-        Rect = new Sync<Rect>(this, Lumora.Core.Math.Rect.Zero);
-        RectClip = new Sync<bool>(this, false);
-        ColorMask = new Sync<ColorMask>(this, Assets.ColorMask.RGBA);
-        StencilComparison = new Sync<StencilComparison>(this, Assets.StencilComparison.Always);
-        StencilOperation = new Sync<StencilOperation>(this, Assets.StencilOperation.Keep);
-        StencilID = new Sync<byte>(this, 0);
+        ClipRect = new Sync<Rect>(this, Lumora.Core.Math.Rect.Zero);
+        UseClipRect = new Sync<bool>(this, false);
+        ColorWriteMask = new Sync<ColorMask>(this, Assets.ColorMask.RGBA);
+        StencilCompare = new Sync<StencilComparison>(this, Assets.StencilComparison.Always);
+        StencilAction = new Sync<StencilOperation>(this, Assets.StencilOperation.Keep);
+        StencilReference = new Sync<byte>(this, 0);
         StencilWriteMask = new Sync<byte>(this, byte.MaxValue);
         StencilReadMask = new Sync<byte>(this, byte.MaxValue);
     }
 
     public override bool TryGetPrimaryColor(out colorHDR color)
     {
-        color = FillTint.Value;
+        color = FillColor.Value;
         return true;
     }
 
     protected override void UpdateMaterial(MaterialAsset asset)
     {
-        bool depthOffset = OffsetFactor.Value != 0f || OffsetUnits.Value != 0f;
+        bool depthOffset = DepthOffsetSlope.Value != 0f || DepthOffsetUnits.Value != 0f;
         // overlay reads scene depth, only blended surfaces have it drawn behind them
-        bool overlay = Overlay.Value && SpecialMaterialSource.IsBlended(BlendMode.Value);
-        _stencil = SpecialMaterialSource.Stencil(StencilComparison.Value, StencilOperation.Value, StencilID.Value,
+        bool overlay = OnTop.Value && SpecialMaterialSource.IsBlended(BlendMode.Value);
+        _stencil = SpecialMaterialSource.Stencil(StencilCompare.Value, StencilAction.Value, StencilReference.Value,
             StencilReadMask.Value, StencilWriteMask.Value);
-        var state = (BlendMode.Value, ZWrite.Value, ZTest.Value, Culling.Value, depthOffset, overlay, _stencil);
+        var state = (BlendMode.Value, DepthWrite.Value, DepthTest.Value, Culling.Value, depthOffset, overlay, _stencil);
         if (!_stateSet || state != _state)
         {
             _stateSet = true;
             _state = state;
-            bool shipped = BlendMode.Value == Assets.BlendMode.Alpha && ZWrite.Value == Assets.ZWrite.Auto
-                && (ZTest.Value is Assets.ZTest.LessOrEqual or Assets.ZTest.Less) && Culling.Value == Assets.Culling.Back
+            bool shipped = BlendMode.Value == Assets.BlendMode.Alpha && DepthWrite.Value == Assets.ZWrite.Auto
+                && (DepthTest.Value is Assets.ZTest.LessOrEqual or Assets.ZTest.Less) && Culling.Value == Assets.Culling.Back
                 && !depthOffset && !overlay && _stencil == null;
-            _source = shipped ? null : SpecialMaterialSource.Unlit("UICircleSegment_Core", BlendMode.Value, ZWrite.Value,
-                ZTest.Value, Culling.Value, depthOffset, _stencil, overlay ? "SEGMENT_OVERLAY" : null);
+            _source = shipped ? null : SpecialMaterialSource.Unlit("UICircleSegment_Core", BlendMode.Value, DepthWrite.Value,
+                DepthTest.Value, Culling.Value, depthOffset, _stencil, overlay ? "SEGMENT_OVERLAY" : null);
         }
         SpecialMaterialSource.Wear(asset, _source, ShippedFile);
         asset.SetBlendMode(BlendMode.Value);
         asset.SetCulling(Culling.Value);
         asset.SetFloat("RenderQueue", RenderQueue.Value);
-        asset.SetFloat("OffsetFactor", OffsetFactor.Value);
-        asset.SetFloat("OffsetUnits", OffsetUnits.Value);
+        asset.SetFloat("OffsetFactor", DepthOffsetSlope.Value);
+        asset.SetFloat("OffsetUnits", DepthOffsetUnits.Value);
 
-        asset.SetColor("FillTint", FillTint.Value);
-        asset.SetColor("OutlineTint", OutlineTint.Value);
-        asset.SetColor("OverlayTint", OverlayTint.Value);
+        asset.SetColor("FillTint", FillColor.Value);
+        asset.SetColor("OutlineTint", EdgeColor.Value);
+        asset.SetColor("OverlayTint", OnTopColor.Value);
 
-        var rect = Rect.Value;
-        asset.SetBool("RectClip", RectClip.Value);
+        var rect = ClipRect.Value;
+        asset.SetBool("RectClip", UseClipRect.Value);
         asset.SetFloat4("Rect", new float4(rect.xMin, rect.yMin, rect.xMax, rect.yMax));
-        asset.SetInt("ColorMask", (int)ColorMask.Value);
+        asset.SetInt("ColorMask", (int)ColorWriteMask.Value);
     }
 }

@@ -5,7 +5,7 @@ using System;
 
 namespace Lumora.Core.Assets;
 
-[ComponentCategory("Assets/Material Property Blocks")]
+[ComponentCategory("Assets/Material Overrides")]
 public abstract class MaterialPropertyBlockProvider : DynamicAssetProvider<MaterialPropertyBlockAsset>
 {
     private Action _assetUpdatedCallback = null!;

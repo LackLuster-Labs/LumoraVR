@@ -332,8 +332,8 @@ public class PoiyomiMaterial : MaterialProvider, ICommonMaterial, ICustomInspect
         host.AttachComponent<RectTransform>();
         var layout = host.AttachComponent<VerticalLayout>();
         layout.Spacing.Value = 2f;
-        layout.ForceExpandWidth.Value = true;
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = false;
         host.AttachComponent<PoiyomiMaterialInspector>().Setup(this);
     }
 

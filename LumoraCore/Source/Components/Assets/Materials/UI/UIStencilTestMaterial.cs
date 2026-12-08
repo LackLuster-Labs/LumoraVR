@@ -3,9 +3,9 @@
 
 namespace Lumora.Core.Assets;
 
-// Draws after UIStencilWriteMaterial via render priority, only where the stencil equals its reference.
+// draws after UIStencilWriteMaterial by render priority, only where the stencil equals its reference value
 [ComponentCategory("Assets/Materials/UI")]
 public sealed class UIStencilTestMaterial : UIUnlitMaterial
 {
-    protected override MaterialType MaterialType => MaterialType.UI_StencilTest;
+    protected override MaterialType MaterialType => MaterialType.UIStencilTest;
 }

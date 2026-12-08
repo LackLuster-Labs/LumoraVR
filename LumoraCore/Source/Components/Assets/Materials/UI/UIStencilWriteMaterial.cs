@@ -16,7 +16,7 @@ public sealed class UIStencilWriteMaterial : UIUnlitMaterial
         ShowMaskGraphic = new Sync<bool>(this, false);
     }
 
-    protected override MaterialType MaterialType => MaterialType.UI_StencilWrite;
+    protected override MaterialType MaterialType => MaterialType.UIStencilWrite;
 
     protected override void UpdateMaterial(MaterialAsset asset)
     {
