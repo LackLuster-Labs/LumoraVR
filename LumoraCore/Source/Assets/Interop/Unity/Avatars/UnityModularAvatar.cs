@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Lumora.Core.Components;
 using Lumora.Core.Components.Avatar;
+using Lumora.Core.Components.Import;
 using Lumora.Core.Components.Utility;
 using Lumora.Core.Math;
 
@@ -113,6 +114,12 @@ public static partial class UnityAvatarBuilder
             Branch(outfit);
             if (outfit == null || body == null || ReferenceEquals(outfit, body) || body.IsDescendantOf(outfit))
             {
+                string owner = part.Node.Name;
+                string wanted = part.Doc["mergeTarget"]?["referencePath"]?.Text is { Length: > 0 } path ? path : "?";
+                _result.LinksSkipped++;
+                _result.LinkWarnings.Add((outfit == null ? UnityImportLocale.LinkNoProp(owner, owner)
+                    : body == null ? UnityImportLocale.LinkNoTarget(owner, wanted)
+                    : UnityImportLocale.LinkOntoItself(owner, body.SlotName.Value ?? "")).Resolve());
                 Skip("armature merges onto bones not in the package");
                 return;
             }
@@ -125,7 +132,14 @@ public static partial class UnityAvatarBuilder
             link.NamePrefix.Value = part.Doc["prefix"]?.Text ?? "";
             link.NameSuffix.Value = part.Doc["suffix"]?.Text ?? "";
             LinkAndRecord(link, _nodes);
-            _result.Links++;
+            _result.LinkBonesMatched += link.LinkedBones.Value;
+            if (link.LinkedBones.Value > 0)
+                _result.Links++;
+            else
+            {
+                _result.LinksSkipped++;
+                _result.LinkWarnings.Add(UnityImportLocale.LinkNoMatch(part.Node.Name, body.SlotName.Value ?? "").Resolve());
+            }
         }
 
         private void BoneProxy(UnityComponentRef part)

@@ -27,6 +27,8 @@ public sealed class UnitySceneObject
     public bool IsPartRoot;
     // EditorOnly tag, the build strips it and everything under it
     public bool EditorOnly;
+    // the author's static flags, bit 0 = in the lightmap bake - xlinka
+    public int StaticFlags;
     // scripts and renderers with every override applied, refs inside point at graph ids
     public readonly List<UnityDocument> Components = new();
     public UnityNodeRef? Node;
@@ -76,6 +78,10 @@ public sealed class UnityModelPart
     public readonly Dictionary<long, bool> EnabledById = new();
     public readonly Dictionary<long, Dictionary<string, float>> TransformOverrides = new();
     public readonly Dictionary<long, string> NamesById = new();
+    // static flags key by game object, receive and scale by renderer - xlinka
+    public readonly Dictionary<long, int> StaticById = new();
+    public readonly Dictionary<long, int> ReceiveById = new();
+    public readonly Dictionary<long, float> LightmapScaleById = new();
     // Renderer id -> the projects shape index -> weight, 0..100
     public readonly Dictionary<long, SortedDictionary<int, float>> ShapeWeights = new();
     // placement overrides the model root's scale instead of keeping the file's
@@ -133,6 +139,22 @@ public sealed class UnityModelPart
         else if (path == "m_Enabled")
         {
             EnabledById[target] = value != "0";
+        }
+        else if (path == "m_StaticEditorFlags")
+        {
+            StaticById[target] = UnityPrefabGraph.StaticFlagsOf(value);
+            if (root)
+                Root.StaticFlags = StaticById[target];
+        }
+        else if (path == "m_ReceiveGI")
+        {
+            if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int receive))
+                ReceiveById[target] = receive;
+        }
+        else if (path == "m_ScaleInLightmap")
+        {
+            if (float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float scale))
+                LightmapScaleById[target] = scale;
         }
         else if (Index(path, "m_Materials.Array.data[") is int slot)
         {
@@ -394,6 +416,7 @@ public sealed class UnityPrefabGraph
                 Active = (d["m_IsActive"]?.Int(1) ?? 1) != 0,
                 Layer = d["m_Layer"]?.Int() ?? 0,
                 EditorOnly = UnityCandidateFinder.IsEditorOnly(d),
+                StaticFlags = StaticFlagsOf(d["m_StaticEditorFlags"]?.Text),
             };
             if (own.TryGetValue(d.FileId, out var changes))
                 foreach (var m in changes)
@@ -406,6 +429,8 @@ public sealed class UnityPrefabGraph
                         obj.Layer = int.TryParse(m.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int layer) ? layer : obj.Layer;
                     else if (m.Path == "m_TagString")
                         obj.EditorOnly = m.Value == "EditorOnly";
+                    else if (m.Path == "m_StaticEditorFlags")
+                        obj.StaticFlags = StaticFlagsOf(m.Value);
                 }
             objects[d.FileId] = obj;
             Objects.Add(obj);
@@ -872,4 +897,8 @@ public sealed class UnityPrefabGraph
         => node == null ? fallback : new float3(node["x"]?.Float(fallback.x) ?? fallback.x, node["y"]?.Float(fallback.y) ?? fallback.y, node["z"]?.Float(fallback.z) ?? fallback.z);
 
     internal static bool IsModel(UnityPackageAsset asset) => UnityCandidateFinder.IsModelFile(asset);
+
+    // stored unsigned so all bits set comes through as 4294967295 - xlinka
+    internal static int StaticFlagsOf(string? text)
+        => long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long flags) ? unchecked((int)(uint)(flags & 0xFFFFFFFFL)) : 0;
 }

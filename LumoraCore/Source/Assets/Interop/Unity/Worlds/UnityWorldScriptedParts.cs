@@ -292,7 +292,7 @@ internal sealed class UnityWorldScriptedParts
             shape = sphere;
         }
         shape.Type.Value = ColliderType.Trigger;
-        shape.CharacterCollider.Value = false;
+        shape.CharacterSolid.Value = false;
         Touches++;
     }
 

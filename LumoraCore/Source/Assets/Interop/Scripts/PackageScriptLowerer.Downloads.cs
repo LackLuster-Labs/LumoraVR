@@ -31,7 +31,7 @@ public sealed partial class PackageScriptLowerer
         }
         _report.CallsReal++;
         var tag = _class.Name + " download";
-        c.Emit(new LoomNodeStatement { Call = Node("SendImpulseWithValue", "string", ("target", Node("SelfSlot", null)), ("tag", Lit(tag)), ("value", asked)) });
+        c.Emit(new LoomNodeStatement { Call = Node("SendSignalWithValue", "string", ("target", Node("SelfSlot", null)), ("tag", Lit(tag)), ("value", asked)) });
         if (_downloads)
             return new Val(null, PackageScriptType.Void);
         _downloads = true;
@@ -73,7 +73,7 @@ public sealed partial class PackageScriptLowerer
         request.Exits.Add(new LoomExitBlock { Exit = "response", Block = response });
         request.Exits.Add(new LoomExitBlock { Exit = "failed", Block = Answer(error, Lit(string.Empty), Port(answer, "error"), Lit(0)) });
         request.Exits.Add(new LoomExitBlock { Exit = "denied", Block = Answer(error, Lit(string.Empty), Lit("the address is not one this world may reach"), Lit(0)) });
-        var hear = new LoomCall { Name = "OnImpulseWithValue", Signature = "string" };
+        var hear = new LoomCall { Name = "OnSignalWithValue", Signature = "string" };
         hear.Arguments.Add(new LoomArgument { Name = "tag", Value = Lit(tag) });
         AddEvent(hear, heard, Block(request));
         return new Val(null, PackageScriptType.Void);
@@ -135,7 +135,7 @@ public sealed partial class PackageScriptLowerer
         var subpath = "worlds." + (clean.Length > 0 ? clean.ToString(0, System.Math.Min(clean.Length, 64)) : "package") + ".playerdata";
         _storePath = account != null && Lumora.Nexus.Cloud.Cdn.CloudVariablePath.IsOwner(account) ? Lumora.Nexus.Cloud.Cdn.CloudVariablePath.Join(account, subpath) : string.Empty;
         if (_storePath.Length > 0)
-            Lumora.Core.Assets.Interop.PackageCloudPaths.Need(_program, account!, _storePath, Lumora.Core.Assets.Interop.PackageCloudPaths.DefinitionType("string"));
+            Lumora.Core.Assets.Interop.PackageCloudPaths.Need(_program, account!, _storePath, Lumora.Core.Assets.Interop.PackageCloudPaths.DefinitionType("string"), _program.CreateCloudVariables);
         return _storePath;
     }
 
@@ -150,12 +150,12 @@ public sealed partial class PackageScriptLowerer
         {
             _keeps = true;
             var alias = Symbol("e_keep");
-            var hear = new LoomCall { Name = "OnImpulseWithValue", Signature = "string" };
+            var hear = new LoomCall { Name = "OnSignalWithValue", Signature = "string" };
             hear.Arguments.Add(new LoomArgument { Name = "tag", Value = Lit(tag) });
             var write = Node("WriteCloudVariable", "string", ("path", Lit(StorePath())), ("value", Port(new LoomNameExpression { Name = alias }, "value")));
             AddEvent(hear, alias, Block(new LoomNodeStatement { Call = write }));
         }
-        return Node("SendImpulseWithValue", "string", ("target", Node("SelfSlot", null)), ("tag", Lit(tag)), ("value", json));
+        return Node("SendSignalWithValue", "string", ("target", Node("SelfSlot", null)), ("tag", Lit(tag)), ("value", json));
     }
 
     // raise the local restored event after either successful loading or failure - xlinka

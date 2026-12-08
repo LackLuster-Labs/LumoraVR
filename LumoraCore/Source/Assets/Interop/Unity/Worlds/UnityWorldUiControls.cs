@@ -77,7 +77,7 @@ internal static class UnityWorldUiControls
                     Count(stats, "UI pointer events other than a press");
             }
             // a picture that takes a press needs something a press lands on
-            if (presses && slot.GetComponent<Helio.UI.InteractionElement>() == null)
+            if (presses && slot.GetComponent<Helio.UI.PointerElement>() == null)
                 slot.AttachComponent<Helio.UI.Button>();
             return true;
         }
@@ -135,7 +135,7 @@ internal static class UnityWorldUiControls
         if (IsScrollView(d) && slotOf(d["m_Content"]?.Ref.FileId ?? 0)?.GetComponent<Helio.UI.RectTransform>() is { } content)
         {
             var frame = slotOf(d["m_Viewport"]?.Ref.FileId ?? 0);
-            if (frame?.GetComponent<Helio.UI.RectTransform>() == null || frame.GetComponent<Helio.UI.InteractionElement>() is { } taken && taken is not Helio.UI.ScrollRect)
+            if (frame?.GetComponent<Helio.UI.RectTransform>() == null || frame.GetComponent<Helio.UI.PointerElement>() is { } taken && taken is not Helio.UI.ScrollRect)
                 frame = slot;
             var scroll = frame.GetComponent<Helio.UI.ScrollRect>() ?? frame.AttachComponent<Helio.UI.ScrollRect>();
             scroll.ScrollSensitivity.Value = new Lumora.Core.Math.float2((d["m_Horizontal"]?.Int(1) ?? 1) != 0 ? 1f : 0f, (d["m_Vertical"]?.Int(1) ?? 1) != 0 ? 1f : 0f);

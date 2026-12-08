@@ -74,10 +74,10 @@ internal static partial class PackageNodeTable
         // the package's also stops there when it doesn't go on
         On("EquipAvatar", s =>
         {
-            string wear = s.Add("EquipAvatar");
+            string wear = s.Add("WearAvatar");
             UserOrMachine(s, s.Node, "User", wear, "user");
             s.In("AvatarRoot", wear, "avatar");
-            s.In("DestroyOld", wear, "destroyOld", false);
+            s.In("DestroyOld", wear, "replaceCurrent", false);
             string went = s.Add("If");
             s.Wire(wear, "equipped", went, "condition");
             s.Op("", wear);
@@ -154,7 +154,7 @@ internal static partial class PackageNodeTable
         {
             string turn = s.Add("TurnHips");
             UserOrMachine(s, s.Node, "UserRoot", turn, "user");
-            s.Wire(FacingFromPackage(s, "Rotation"), "rotation", turn, "rotation");
+            s.In("Rotation", turn, "rotation", new[] { 0d, 0d, 0d, 1d });
             s.Op("", turn);
             s.Exit("Next", turn, "next");
         });

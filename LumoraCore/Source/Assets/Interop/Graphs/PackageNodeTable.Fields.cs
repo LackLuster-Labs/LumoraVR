@@ -16,6 +16,19 @@ internal static partial class PackageNodeTable
     private sealed record ReferenceFrom(PackageNode Node, string Input) : Variable;
     private sealed record StoredVar(string OurNode) : Variable;
 
+    private const string MenuHand = "contextMenuHand";
+
+    // a menu pin's side is a hand here, Either Left Right, numbered as our chirality None Left Right. the package
+    // drives it with a side, so the side goes over by its number and the package's empty side lands on Either - xlinka
+    private static void HandInto(PackageNodeScope s, string input, string node, string port)
+    {
+        string number = s.Add("EnumToNumber", "chirality");
+        s.In(input, number, "value");
+        string hand = s.Add("NumberToEnum", MenuHand);
+        s.Wire(number, "number", hand, "number");
+        s.Wire(hand, "value", node, port);
+    }
+
     private static void Fields()
     {
         Same(s =>
@@ -64,6 +77,11 @@ internal static partial class PackageNodeTable
                 UvInto(s, uv, "Value", drive, "value");
                 if (!uv.IsOffset)
                     KeepOffset(s, uv, "Value");
+                return;
+            }
+            if (type == MenuHand)
+            {
+                HandInto(s, "Value", drive, "value");
                 return;
             }
             s.In("Value", drive, "value");
@@ -131,7 +149,7 @@ internal static partial class PackageNodeTable
                 s.Out("HookedValue", last, "result");
                 if (s.Wired("OnHook"))
                 {
-                    string tick = s.Add("OnUpdate");
+                    string tick = s.Add("OnFrame");
                     string count = s.Add("GetField", "int");
                     s.Bind(count, "field", tries, "field<int>");
                     string watch = s.Add("Watch", "int");
@@ -514,10 +532,10 @@ internal static partial class PackageNodeTable
         }
         // a fan-out passing the value through, if everything it drives is a flipped offset flip the value first
         // against the first targets scale. the package fans one value out to transforms of one size
-        if (name == "Value" && owner is ValueMultiDriver<Lumora.Core.Math.float2> fan)
+        if (name == "Value" && owner is ValueFanOut<Lumora.Core.Math.float2> fan)
         {
             UvTarget? first = null;
-            foreach (var drive in fan.Drives)
+            foreach (var drive in fan.Targets)
             {
                 if (drive?.Field is not IWorldElement target)
                     continue;

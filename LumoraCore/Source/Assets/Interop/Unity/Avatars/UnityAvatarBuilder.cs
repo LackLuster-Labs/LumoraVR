@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Lumora.Core.Components;
 using Lumora.Core.Components.Avatar;
+using Lumora.Core.Components.Import;
 using Lumora.Core.Logging;
 using Lumora.Core.Math;
 
@@ -52,12 +53,14 @@ public static partial class UnityAvatarBuilder
             features.Seats(vrc);
             features.BodyAnimators(vrc, meta);
             features.SliderInputs();
+            features.Sockets();
             features.ContactInputs();
         }
         features.DropIdleConstraints();
         features.Finish();
         // last, once nothing else hangs off a copy bone or looks one up
-        FoldLinkedBones(model, nodes);
+        FoldLinkedBones(model, nodes, result);
+        ValidateSkinMerges(model, result);
         features.RigRests();
         if (asAvatar)
         {
@@ -249,7 +252,7 @@ public static partial class UnityAvatarBuilder
             }
         }
 
-        var colliders = new Dictionary<long, IDynamicBoneCollider?>();
+        var colliders = new Dictionary<long, ISpringCollider?>();
         var heldRoots = HeldRoots(candidate, nodes);
         foreach (var part in candidate.Chains)
         {
@@ -274,97 +277,115 @@ public static partial class UnityAvatarBuilder
         {
             try
             {
-                if (ApplyLink(candidate, link, nodes, meta))
+                if (ApplyLink(candidate, link, nodes, meta, model, result) is not { } problem)
                     result.Links++;
                 else
+                {
                     result.LinksSkipped++;
+                    result.LinkWarnings.Add(problem);
+                }
             }
             catch (Exception ex)
             {
                 result.LinksSkipped++;
+                result.LinkWarnings.Add(UnityImportLocale.LinkNotApplied(link.Node.Name).Resolve());
                 Logger.Warn($"UnityPackage: an armature link on '{link.Node.Name}' could not be applied: {ex.Message}");
             }
         }
     }
 
-    private static bool ApplyLink(UnityImportCandidate candidate, UnityComponentRef link, NodeIndex nodes, UnityModelMeta meta)
+    // null once the link is on, else the line the summary shows, naming what it could not find or move
+    private static string? ApplyLink(UnityImportCandidate candidate, UnityComponentRef link, NodeIndex nodes, UnityModelMeta meta, Slot model, UnityImportResult result)
     {
         var data = link.Data;
+        string owner = link.Node.Name;
         if (data == null)
-            return false;
+            return UnityImportLocale.LinkNotApplied(owner).Resolve();
         long propId = data["propBone"]?.Ref.FileId ?? 0;
         var propRef = propId != 0 ? candidate.ResolveObject(propId) : link.Node;
         var prop = propRef != null ? nodes.Resolve(propRef) : null;
         if (prop == null)
-            return false;
+            return UnityImportLocale.LinkNoProp(owner, propRef?.Name is { Length: > 0 } name ? name : owner).Resolve();
 
-        Slot? target = null;
-        if (data["linkTo"] is UnitySeq targets)
-        {
-            foreach (var item in targets.Items)
-            {
-                Slot? at = null;
-                var offset = item["offset"]?.Text ?? "";
-                if ((item["useObj"]?.Int() ?? 0) != 0)
-                {
-                    long obj = item["obj"]?.Ref.FileId ?? 0;
-                    at = obj != 0 && candidate.ResolveObject(obj) is { } r ? nodes.Resolve(r) : null;
-                }
-                else if ((item["useBone"]?.Int(1) ?? 1) != 0)
-                {
-                    if (meta.HumanBone(item["bone"]?.Int() ?? 0) is { } bone)
-                        at = nodes.ByName(bone);
-                }
-                else if (offset.Length > 0)
-                {
-                    // neither bone nor object, offset is a path from the avatar root
-                    at = nodes.AtPath(offset);
-                    offset = "";
-                }
-                if (at != null && offset.Length > 0)
-                    at = Descend(at, offset);
-                if (at != null)
-                {
-                    target = at;
-                    break;
-                }
-            }
-        }
-        if (target == null || ReferenceEquals(target, prop) || target.IsDescendantOf(prop))
-            return false;
-
-        bool alignPosition = (data["alignPosition"]?.Int() ?? 0) != 0;
-        bool alignRotation = (data["alignRotation"]?.Int() ?? 0) != 0;
-        bool alignScale = (data["alignScale"]?.Int() ?? 0) != 0;
-        if (ReparentsRoot(link, data, prop, nodes))
-        {
-            Reparent(prop, target, nodes);
-            Align(prop, target, alignPosition, alignRotation, alignScale);
-            return true;
-        }
-        var linker = prop.AttachComponent<ArmatureLink>();
-        linker.Avatar.Target = target;
-        linker.Clothing.Target = prop;
-        // already fitted where it was placed, bones only change parents and the garment doesn't move again
-        linker.Align.Value = false;
-        linker.LinkOnDrop.Value = false;
-        linker.KeepOffsets.Value = alignPosition && alignRotation ? ArmatureLinkOffsets.No : ArmatureLinkOffsets.Yes;
-        LinkOptions(linker, data, prop, target);
-        LinkAndRecord(linker, nodes);
-        Align(prop, target, alignPosition, alignRotation, alignScale);
-        return true;
+        var target = LinkTarget(candidate, data, nodes, meta);
+        if (target == null)
+            return UnityImportLocale.LinkNoTarget(owner, LinkTargetName(candidate, data, meta)).Resolve();
+        if (ReferenceEquals(target, prop) || target.IsDescendantOf(prop))
+            return UnityImportLocale.LinkOntoItself(owner, target.SlotName.Value ?? "").Resolve();
+        var left = ApplyArmatureLink(data, prop, target, nodes, LinkWorldUnitScale(model, candidate.RootScale), result);
+        return left.Count == 0 ? null
+            : UnityImportLocale.LinkBonesLeft(owner, target.SlotName.Value ?? "", string.Join(", ", left.Take(6)) + (left.Count > 6 ? ", ..." : "")).Resolve();
     }
 
-    private static void Align(Slot prop, Slot target, bool position, bool rotation, bool scale)
+    // what the link asked for, the humanoid bone with the models own name for it, or the path it gave
+    private static string LinkTargetName(UnityImportCandidate candidate, UnityNode data, UnityModelMeta meta)
     {
-        if (!ReferenceEquals(prop.Parent, target))
-            return;
-        if (position)
-            prop.LocalPosition.Value = float3.Zero;
-        if (rotation)
-            prop.LocalRotation.Value = floatQ.Identity;
-        if (scale)
-            prop.LocalScale.Value = float3.One;
+        string Human(int index)
+        {
+            var label = UnityModelMeta.HumanBoneLabel(index) ?? index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return meta.HumanBone(index) is { } bone && bone != label ? $"{label} ({bone})" : label;
+        }
+        if (LinkVersion(data) < 6)
+        {
+            var path = data["bonePathOnAvatar"]?.Text;
+            return !string.IsNullOrWhiteSpace(path) ? path : Human(data["boneOnAvatar"]?.Int() ?? 0);
+        }
+        if (data["linkTo"] is not UnitySeq targets || targets.Items.Count == 0)
+            return Human(0);
+        var first = targets.Items[0];
+        var offset = first["offset"]?.Text ?? "";
+        if ((first["useObj"]?.Int() ?? 0) != 0)
+        {
+            long obj = first["obj"]?.Ref.FileId ?? 0;
+            var name = obj != 0 ? candidate.ResolveObject(obj)?.Name : null;
+            return (name ?? "?") + (offset.Length > 0 ? "/" + offset : "");
+        }
+        if ((first["useBone"]?.Int(1) ?? 1) != 0)
+            return Human(first["bone"]?.Int() ?? 0) + (offset.Length > 0 ? "/" + offset : "");
+        return offset;
+    }
+
+    private static Slot? LinkTarget(UnityImportCandidate candidate, UnityNode data, NodeIndex nodes, UnityModelMeta meta)
+    {
+        Slot? Human(int index) => meta.HumanBone(index) is { } name ? nodes.ByName(name) : null;
+        if (LinkVersion(data) < 6)
+        {
+            var path = data["bonePathOnAvatar"]?.Text;
+            if (!string.IsNullOrWhiteSpace(path))
+                return nodes.AtPath(path);
+            var primary = Human(data["boneOnAvatar"]?.Int() ?? 0);
+            if (primary != null)
+                return primary;
+            if (data["fallbackBones"] is UnitySeq fallback)
+                foreach (var bone in fallback.Items)
+                    if (Human(bone.Int()) is { } found)
+                        return found;
+            return null;
+        }
+        if (data["linkTo"] is not UnitySeq targets)
+            return Human(0);
+        foreach (var item in targets.Items)
+        {
+            Slot? at = null;
+            var offset = item["offset"]?.Text ?? "";
+            if ((item["useObj"]?.Int() ?? 0) != 0)
+            {
+                long obj = item["obj"]?.Ref.FileId ?? 0;
+                at = obj != 0 && candidate.ResolveObject(obj) is { } r ? nodes.Resolve(r) : null;
+            }
+            else if ((item["useBone"]?.Int(1) ?? 1) != 0)
+                at = Human(item["bone"]?.Int() ?? 0);
+            else
+            {
+                at = offset.Length > 0 ? nodes.AtPath(offset) : nodes.ImportRoot ?? nodes.PathTop ?? nodes.Top;
+                offset = "";
+            }
+            if (at != null && offset.Length > 0)
+                at = Descend(nodes.Inside(at), offset);
+            if (at != null)
+                return at;
+        }
+        return null;
     }
 
     private static Slot? Descend(Slot from, string path)
@@ -380,7 +401,7 @@ public static partial class UnityAvatarBuilder
     }
 
     private static bool BuildChain(UnityImportCandidate candidate, UnityComponentRef part, NodeIndex nodes,
-        Dictionary<long, IDynamicBoneCollider?> colliders, float unit, UnityImportResult result, HashSet<Slot> heldRoots)
+        Dictionary<long, ISpringCollider?> colliders, float unit, UnityImportResult result, HashSet<Slot> heldRoots)
     {
         var doc = part.Doc;
         bool physBone = part.Type == UnityComponentRef.Kind.PhysBone;
@@ -391,7 +412,7 @@ public static partial class UnityAvatarBuilder
         // chain goes on the object the script was on, so deactivating that object stops it like it stopped the
         // script. a chain on its root bone would keep running with its object off
         var owner = nodes.Resolve(part.Node) ?? root;
-        var chain = owner.AttachComponent<DynamicBoneChain>();
+        var chain = owner.AttachComponent<SpringChain>();
         chain.Root.Target = root;
         chain.SetupFromChildren();
         // objects and placed models parented inside the chain follow it, they don't join it
@@ -436,10 +457,10 @@ public static partial class UnityAvatarBuilder
             chain.Elasticity.Value = MathF.Max(1f, (doc["m_Elasticity"]?.Float(0.1f) ?? 0.1f) * 3600f);
             chain.Stiffness.Value = System.Math.Clamp(doc["m_Stiffness"]?.Float(0.1f) ?? 0.1f, 0f, 1f);
             chain.Inertia.Value = System.Math.Clamp(doc["m_Inert"]?.Float() ?? 0f, 0f, 1f);
-            chain.BaseBoneRadius.Value = (doc["m_Radius"]?.Float() ?? 0f) / unit;
+            chain.BoneRadius.Value = (doc["m_Radius"]?.Float() ?? 0f) / unit;
             var force = Vector(doc["m_Gravity"]) + Vector(doc["m_Force"]);
             chain.Gravity.Value = Mirror(force) * (3600f * unityScale);
-            chain.SimulateTerminalBones.Value = (doc["m_EndLength"]?.Float() ?? 0f) > 0f || Vector(doc["m_EndOffset"]).LengthSquared > 1e-10f;
+            chain.SimulateTips.Value = (doc["m_EndLength"]?.Float() ?? 0f) > 0f || Vector(doc["m_EndOffset"]).LengthSquared > 1e-10f;
             chain.AllowGrab.Value = false;
         }
 
@@ -463,13 +484,13 @@ public static partial class UnityAvatarBuilder
                     }
                 }
                 if (collider != null)
-                    chain.StaticColliders.Add(collider);
+                    chain.Colliders.Add(collider);
             }
         }
         return true;
     }
 
-    private static IDynamicBoneCollider? BuildCollider(UnityImportCandidate candidate, UnityComponentRef part, NodeIndex nodes, float unit)
+    private static ISpringCollider? BuildCollider(UnityImportCandidate candidate, UnityComponentRef part, NodeIndex nodes, float unit)
     {
         var doc = part.Doc;
         Slot? host;
@@ -523,25 +544,25 @@ public static partial class UnityAvatarBuilder
         }
         if (capsule)
         {
-            var c = target.AttachComponent<DynamicBoneCapsuleCollider>();
+            var c = target.AttachComponent<SpringCapsuleCollider>();
             c.Radius.Value = radius / unit;
             c.Height.Value = height / unit;
             c.Offset.Value = offset;
             return c;
         }
-        var sphere = target.AttachComponent<DynamicBoneSphereCollider>();
+        var sphere = target.AttachComponent<SpringSphereCollider>();
         sphere.Radius.Value = radius / unit;
         sphere.Offset.Value = offset;
         return sphere;
     }
 
     // plane normal is the collider's rotated local up
-    private static IDynamicBoneCollider BuildPlane(Slot host, UnityDocument doc, float unit)
+    private static ISpringCollider BuildPlane(Slot host, UnityDocument doc, float unit)
     {
         var rotation = floatQ.Identity;
         if (doc["rotation"] is { } r)
             rotation = MirrorRotation(new floatQ(r["x"]?.Float() ?? 0f, r["y"]?.Float() ?? 0f, r["z"]?.Float() ?? 0f, r["w"]?.Float(1f) ?? 1f));
-        var plane = host.AttachComponent<DynamicBonePlaneCollider>();
+        var plane = host.AttachComponent<SpringPlaneCollider>();
         plane.Offset.Value = Mirror(Vector(doc["position"])) / unit;
         plane.Normal.Value = rotation * float3.Up;
         return plane;
@@ -556,7 +577,7 @@ public static partial class UnityAvatarBuilder
         list.Add(component);
     }
 
-    private static void RemoveSubtree(DynamicBoneChain chain, Slot top)
+    private static void RemoveSubtree(SpringChain chain, Slot top)
     {
         for (int i = chain.Bones.Count - 1; i >= 0; i--)
         {
@@ -603,7 +624,17 @@ public static partial class UnityAvatarBuilder
             Top = Index(nodeRoot, meta, _byId, _byPath, _byName);
             if (nodeRoot != null && Top != null)
                 _tops[nodeRoot] = Top;
+            foreach (var (path, slot) in _byPath)
+            {
+                if (!_modelPaths.TryGetValue(slot, out var paths))
+                    _modelPaths[slot] = paths = new List<string>();
+                paths.Add(path);
+            }
         }
+
+        // the model file's own paths for each of its nodes
+        private readonly Dictionary<Slot, List<string>> _modelPaths = new();
+        private readonly HashSet<Slot> _rehung = new();
 
         private static Slot? Index(Slot? nodeRoot, UnityModelMeta meta, Dictionary<long, Slot> byId, Dictionary<string, Slot>? byPath,
             Dictionary<string, Slot?> byName)
@@ -696,6 +727,8 @@ public static partial class UnityAvatarBuilder
 
         public Slot? ByPath(string path) => _byPath.TryGetValue(path, out var slot) ? slot : null;
 
+        public bool InSource(string path) => _sourceNodes.ContainsKey(path) || _byPath.ContainsKey(path);
+
         public Slot? ById(long id) => _byId.TryGetValue(id, out var slot) ? slot : null;
 
         public Slot? PartById(UnityModelPart part, long id)
@@ -775,6 +808,8 @@ public static partial class UnityAvatarBuilder
                 var leaf = slash >= 0 ? node.Path[(slash + 1)..] : node.Path;
                 if (_byName.TryGetValue(leaf, out var byName) && byName != null && UnderOwnParent(node, byName))
                     return byName;
+                if (byName != null && Rehang(node, byName) is { } rehung)
+                    return rehung;
             }
             if (node.Parent == null)
                 return null;
@@ -807,6 +842,58 @@ public static partial class UnityAvatarBuilder
             return parent == null || ReferenceEquals(named.Parent, parent) || named.IsDescendantOf(parent);
         }
 
+        // an unpacked body's node the project hung under another of its objects. the file's own node moves there,
+        // no copy beside it. a copy was what jiggle, constraints and links moved while the skin drew the file's node,
+        // so a dog whose whole feral rig hangs under its walking rig stood stiff and never wagged - xlinka
+        private Slot? Rehang(UnityNodeRef node, Slot model)
+        {
+            if (node.Path == null || node.Parent == null || IsAdded(model) || _rehung.Contains(model) || ReferenceEquals(model, Top))
+                return null;
+            // the project still keeps an object at the node's own place, so this one is another of the same name
+            if (_modelPaths.TryGetValue(model, out var own) && own.Any(p => _sourceNodes.ContainsKey(p)))
+                return null;
+            // another object of the same name keeps more of the file's own path, the node is that one's. whichever
+            // came first took it before, so a leg swap rig of the same bone names walked off with the dog's thighs - xlinka
+            if (own is { Count: > 0 } && OthersCloser(node.Path, own))
+                return null;
+            var parent = Resolve(node.Parent);
+            if (parent == null)
+                return null;
+            parent = Inside(parent);
+            if (ReferenceEquals(parent, model) || parent.IsDescendantOf(model))
+                return null;
+            model.SetParent(parent, preserveGlobalTransform: false);
+            Pose(model, parent, node.Position, node.Rotation, node.Scale);
+            model.ActiveSelf.Value = node.Active;
+            _rehung.Add(model);
+            _byPath[node.Path] = model;
+            return model;
+        }
+
+        private Dictionary<string, List<string>>? _sourceByLeaf;
+
+        private bool OthersCloser(string path, List<string> own)
+        {
+            _sourceByLeaf ??= _sourceNodes.Keys.GroupBy(Leaf, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+            if (!_sourceByLeaf.TryGetValue(Leaf(path), out var named) || named.Count < 2)
+                return false;
+            int mine = own.Max(p => SharedTail(p, path));
+            return named.Any(other => !string.Equals(other, path, StringComparison.Ordinal) && own.Max(p => SharedTail(p, other)) > mine);
+        }
+
+        private static string Leaf(string path) => path[(path.LastIndexOf('/') + 1)..];
+
+        // how many names two paths share counted from the end - xlinka
+        private static int SharedTail(string a, string b)
+        {
+            var x = a.Split('/');
+            var y = b.Split('/');
+            int n = 0;
+            while (n < x.Length && n < y.Length && string.Equals(x[^(n + 1)], y[^(n + 1)], StringComparison.Ordinal))
+                n++;
+            return n;
+        }
+
         // true for slots created for project-added objects or another placed model's slot
         public bool IsAdded(Slot slot) => _added.Contains(slot);
 
@@ -814,6 +901,8 @@ public static partial class UnityAvatarBuilder
 
         // where children of this slot go, inside a model slot next to the models own nodes
         public Slot Inside(Slot slot) => _tops.TryGetValue(slot, out var top) ? top : slot;
+
+        public void RememberUnit(Slot slot, float unit) => _units[slot] = unit;
 
         public void Pose(Slot slot, Slot parent, float3 position, floatQ rotation, float3 scale)
         {

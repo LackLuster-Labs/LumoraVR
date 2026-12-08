@@ -13,6 +13,7 @@ public sealed class PackageScriptProgram
 {
     // per-person value storage uses the original world name - xlinka
     public string? StoreKey { get; set; }
+    public bool CreateCloudVariables { get; init; } = EngineSettings.CreateCloudVariablesOnImport;
 
     internal const string BehaviourBase = "UdonSharpBehaviour";
 

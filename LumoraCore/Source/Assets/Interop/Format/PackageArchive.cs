@@ -66,6 +66,18 @@ public sealed class PackageArchive : IDisposable
         return Path.GetFileNameWithoutExtension(uri.Segments[1]).ToLowerInvariant();
     }
 
+    // a packages own address, or any other address that ends in a content hash. a file the package carries anyway is
+    // found by that hash and only ever read from the package
+    public static string? ContentSignatureOf(Uri? uri)
+    {
+        if (SignatureOf(uri) is { } signature)
+            return signature;
+        if (uri == null || !uri.IsAbsoluteUri || uri.Segments.Length < 2)
+            return null;
+        var stem = Path.GetFileNameWithoutExtension(uri.Segments[^1]).ToLowerInvariant();
+        return stem.Length == 64 ? stem : null;
+    }
+
     public bool HasAsset(string? signature) =>
         !string.IsNullOrEmpty(signature) && _assets.ContainsKey(signature.ToLowerInvariant());
 
@@ -140,6 +152,46 @@ public sealed class PackageArchive : IDisposable
 
     public string? MetadataKind(string signature) =>
         _metadataKinds.GetValueOrDefault(signature.ToLowerInvariant());
+
+    // a package of its own around one object graph this one carries, with the files named plus any variant or
+    // sidecar of each, all under the names they have here
+    public byte[] Extract(string name, string graphSignature, IEnumerable<string> signatures)
+    {
+        using var buffer = new MemoryStream();
+        using (var into = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            var record = new PackageRecord
+            {
+                RecordId = MainRecordId,
+                RecordType = "object",
+                Name = name,
+                AssetUri = $"{AssetScheme}:///{graphSignature.ToLowerInvariant()}",
+            };
+            using (var stream = into.CreateEntry(MainRecordId + RecordExtension).Open())
+                JsonSerializer.Serialize(stream, record, PackageRecord.JsonOptions);
+            foreach (var signature in signatures)
+            {
+                var key = signature.ToLowerInvariant();
+                if (_assets.TryGetValue(key, out var asset))
+                    CopyEntry(asset, into);
+                if (_variants.TryGetValue(key, out var set))
+                {
+                    foreach (var variant in set.Values)
+                        CopyEntry(variant, into);
+                }
+                if (_metadata.TryGetValue(key, out var sidecar))
+                    CopyEntry(sidecar, into);
+            }
+        }
+        return buffer.ToArray();
+    }
+
+    private static void CopyEntry(ZipArchiveEntry entry, ZipArchive into)
+    {
+        using var from = entry.Open();
+        using var to = into.CreateEntry(entry.FullName, CompressionLevel.NoCompression).Open();
+        from.CopyTo(to);
+    }
 
     private void Load(Stream stream)
     {

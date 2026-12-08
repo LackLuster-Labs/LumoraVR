@@ -424,7 +424,7 @@ internal static partial class PackageNodeTable
         {
             if (s.Feeder(input) is not { Class: "ValueSource" } source)
                 return null;
-            return s.Index.OwnerOf(SourceIdOf(s.Index, source), out var member) is Components.ColliderUserTracker tracker
+            return s.Index.OwnerOf(SourceIdOf(s.Index, source), out var member) is Components.ColliderOccupancy tracker
                 && member == "IsLocalUserInside" ? tracker.Slot : null;
         }
 
@@ -433,13 +433,13 @@ internal static partial class PackageNodeTable
             bool variable = s.Feeder(input)?.Class is "DynamicVariableValueInput" or "DynamicVariableObjectInput";
             if (field == null && !variable)
             {
-                string tick = s.Add("OnLocalUpdate");
+                string tick = s.Add("OnLocalFrame");
                 s.Flow(tick, "next", watch);
                 return;
             }
             string start = s.Add("OnStart");
             s.Flow(start, "next", watch);
-            string heard = s.Add(field != null ? "OnValueChanged" : "OnScopedVariableChanged");
+            string heard = s.Add(field != null ? "OnFieldChanged" : "OnScopedVariableChanged");
             if (field != null)
                 s.Bind(heard, "source", field, "anyfield");
             s.Flow(heard, "next", watch);
@@ -458,7 +458,7 @@ internal static partial class PackageNodeTable
             return true;
         }
 
-        // every machine polls its own value each frame. On Value Changed would only fire on the machine of the user
+        // every machine polls its own value each frame. On Field Changed would only fire on the machine of the user
         // the graph is under, the package fires these on every machine -xlinka
         public static void FireOnLocalBool(PackageNodeScope s)
         {
@@ -482,7 +482,7 @@ internal static partial class PackageNodeTable
                 s.Problem(never);
                 return;
             }
-            string tick = s.Add("OnLocalUpdate");
+            string tick = s.Add("OnLocalFrame");
             string watch = s.Add("Watch", "bool");
             s.Flow(tick, "next", watch);
             s.In("Condition", watch, "value");
@@ -507,7 +507,7 @@ internal static partial class PackageNodeTable
                 s.Problem(never);
                 return;
             }
-            string tick = s.Add("OnLocalUpdate");
+            string tick = s.Add("OnLocalFrame");
             string watch = s.Add("Watch", type);
             s.Flow(tick, "next", watch);
             s.In("Value", watch, "value");
@@ -801,7 +801,7 @@ internal static partial class PackageNodeTable
             bool computed = false;
             foreach (var input in new[] { "NormalizedPosition", "MaximumPositionError", "Speed", "Play", "Loop" })
                 computed |= s.Wired(input) && Constant(s, input) == null;
-            string tick = s.Add(computed ? "OnUpdate" : "OnStart");
+            string tick = s.Add(computed ? "OnFrame" : "OnStart");
             string on = s.Add("If");
             s.Wire(driving, "value", on, "condition");
             s.Flow(tick, "next", on);
@@ -1087,6 +1087,8 @@ internal static partial class PackageNodeTable
             bool named = s.Node.Class.StartsWith("DynamicVariable", StringComparison.Ordinal);
             if (!named && s.Wired("Source"))
                 s.In("Source", read, "slot");
+            else if (named)
+                FromOwnSlot(s, read);
             else
                 s.Wire(s.Add("SelfSlot"), "slot", read, "slot");
             s.In(named ? "VariableName" : "Path", read, "path");
@@ -1141,6 +1143,18 @@ internal static partial class PackageNodeTable
                 string free = s.Add("Not", "bool");
                 s.Wire(held, "grabbed", free, "value");
                 s.Out("", free, "result");
+                return true;
+            }
+            // our text reads empty where theirs reads null (an untagged slot, a name never set), so a null test on
+            // text is a test for no text - xlinka
+            if (raw == "string")
+            {
+                string count = s.Add("TextLength");
+                s.In("Instance", count, "text");
+                string blank = s.Add("IsEqual", "int,int");
+                s.Wire(count, "result", blank, "a");
+                s.Set(blank, "b", 0d);
+                s.Out("", blank, "result");
                 return true;
             }
             if (Own(raw) is not { } type)

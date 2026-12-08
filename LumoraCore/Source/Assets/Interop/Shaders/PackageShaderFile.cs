@@ -86,6 +86,7 @@ internal sealed class PackageShaderPass
     public PackageShaderProgram? Program;
     public string? UsePass;
     public bool Grab;
+    public string GrabTexture = "_GrabTexture";
     // a fixed-function pass, texture combiner commands and no program
     public bool FixedFunction;
 

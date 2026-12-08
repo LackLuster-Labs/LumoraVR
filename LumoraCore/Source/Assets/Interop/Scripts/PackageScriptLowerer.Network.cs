@@ -303,7 +303,7 @@ public sealed partial class PackageScriptLowerer
         if (fn == null)
             return;
         var self = new LoomNameExpression { Name = SelfBinding() };
-        var hear = new LoomCall { Name = "FireOnChange", Signature = "user" };
+        var hear = new LoomCall { Name = "WhenChanged", Signature = "user" };
         hear.Arguments.Add(new LoomArgument { Name = "value", Value = OwnerOf(self) });
         var call = new LoomCall { Name = fn.Alias };
         if (fn.Parameters.Count == 1)

@@ -184,8 +184,8 @@ float4 ComputeGrabScreenPos(float4 pos) { float4 o = pos * 0.5; o.xy = o.xy + o.
 #define COMPUTE_EYEDEPTH(o) o = -UnityObjectToViewPos(v.vertex).z
 #define COMPUTE_DEPTH_01 -(UnityObjectToViewPos(v.vertex).z * _ProjectionParams.w)
 #define COMPUTE_VIEW_NORMAL normalize(mul((float3x3)UNITY_MATRIX_IT_MV, v.normal))
-float LinearEyeDepth(float z) { return 1.0 / (_ZBufferParams.z * z + _ZBufferParams.w); }
-float Linear01Depth(float z) { return 1.0 / (_ZBufferParams.x * z + _ZBufferParams.y); }
+float LinearEyeDepth(float z) { float4 p = mul(unity_CameraInvProjection, float4(0.0, 0.0, lerp(_lmClipFar, 1.0, z), 1.0)); return -p.z / p.w; }
+float Linear01Depth(float z) { return LinearEyeDepth(z) * _ProjectionParams.w; }
 half3 UnpackNormal(half4 packed) { half3 n; n.xy = packed.xy * 2.0 - 1.0; n.z = sqrt(1.0 - saturate(dot(n.xy, n.xy))); return n; }
 half3 UnpackNormalWithScale(half4 packed, float scale) { half3 n; n.xy = (packed.xy * 2.0 - 1.0) * scale; n.z = sqrt(1.0 - saturate(dot(n.xy, n.xy))); return n; }
 half3 UnpackNormalDXT5nm(half4 packed) { half3 n; n.xy = packed.xy * 2.0 - 1.0; n.z = sqrt(1.0 - saturate(dot(n.xy, n.xy))); return n; }

@@ -149,7 +149,7 @@ internal static class UnityWorldParticleLook
                     var plane = slot.AttachComponent<Lumora.Core.Components.Meshes.QuadMesh>();
                     plane.Size.Value = new float2(10f, 10f);
                     plane.Rotation.Value = floatQ.AxisAngle(float3.Right, -MathF.PI * 0.5f);
-                    plane.DualSided.Value = true;
+                    plane.DoubleSided.Value = true;
                     shape = plane;
                     break;
                 }

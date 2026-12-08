@@ -37,6 +37,8 @@ public sealed class UnityImportResult
     public bool VisemesMapped;
     public int Chains, ChainsSkipped, Colliders;
     public int Links, LinksSkipped;
+    public int LinkBonesMatched, LinkBonesMerged, LinkBonesKept;
+    public readonly List<string> LinkWarnings = new();
     public int Toggles, Gestures, Constraints, Animations, AnimationControllers, Contacts;
     // chain solvers and joint limits a creature rig came with
     public int BodySolvers;
@@ -196,6 +198,8 @@ public static class UnityPackageImporter
             {
                 result.Root = done.RootSlot;
                 nodeRoot = done.NodeRoot;
+                foreach (var bone in done.AmbiguousBones)
+                    result.LinkWarnings.Add(UnityImportLocale.SkinBindingAmbiguous(candidate.ModelName, bone).Resolve());
                 matcher.ApplyStates(done.NodeRoot);
             },
         };
@@ -288,6 +292,8 @@ public static class UnityPackageImporter
                 MaterialOverride = partMatcher.Resolve,
                 AfterBuild = done =>
                 {
+                    foreach (var bone in done.AmbiguousBones)
+                        result.LinkWarnings.Add(UnityImportLocale.SkinBindingAmbiguous(part.Root.Name, bone).Resolve());
                     partMatcher.ApplyStates(done.NodeRoot);
                     UnityAvatarBuilder.AddPart(assembly, part, done.RootSlot, done.NodeRoot);
                 },

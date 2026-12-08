@@ -11,24 +11,24 @@ internal static partial class PackageNodeTable
     {
         On("Update", s =>
         {
-            string tick = s.Add("OnUpdate");
-            s.In("UpdatingUser", tick, "updatingUser");
-            s.In("SkipIfNull", tick, "skipIfNull");
+            string tick = s.Add("OnFrame");
+            s.In("UpdatingUser", tick, "runner");
+            s.In("SkipIfNull", tick, "needsRunner");
             s.Exit("OnUpdate", tick, "next");
         });
 
         On("LocalUpdate", s =>
         {
-            string tick = s.Add("OnLocalUpdate");
+            string tick = s.Add("OnLocalFrame");
             s.Exit("OnUpdate", tick, "next");
         });
 
         // an update of the updating users, same as Update, only their machine looks, the hosts with nobody set
         On("FireWhileTrue", s =>
         {
-            string tick = s.Add("OnUpdate");
-            s.In("UpdatingUser", tick, "updatingUser");
-            s.In("SkipIfNull", tick, "skipIfNull");
+            string tick = s.Add("OnFrame");
+            s.In("UpdatingUser", tick, "runner");
+            s.In("SkipIfNull", tick, "needsRunner");
             string check = s.Add("If");
             s.Flow(tick, "next", check);
             s.In("Condition", check, "condition");
@@ -37,9 +37,9 @@ internal static partial class PackageNodeTable
 
         Same(s =>
         {
-            string edge = s.Add(s.Node.Class == "FireOnTrue" ? "FireOnTrue" : "FireOnFalse");
+            string edge = s.Add(s.Node.Class == "FireOnTrue" ? "WhenTrue" : "WhenFalse");
             s.In("Condition", edge, "condition");
-            s.In("OnlyForUser", edge, "onlyForUser");
+            s.In("OnlyForUser", edge, "runner");
             s.Exit("OnChanged", edge, "next");
         }, "FireOnTrue", "FireOnFalse");
 
@@ -51,7 +51,7 @@ internal static partial class PackageNodeTable
                 s.Fail("its type has no counterpart here");
                 return;
             }
-            string tick = s.Add("OnLocalUpdate");
+            string tick = s.Add("OnLocalFrame");
             string watch = s.Add("Watch", type);
             s.Flow(tick, "next", watch);
             s.In("Value", watch, "value");
@@ -90,7 +90,7 @@ internal static partial class PackageNodeTable
         });
         On("OnDestroying", s =>
         {
-            string going = s.Add("OnDestroying");
+            string going = s.Add("OnBeforeDestroy");
             s.Exit("Trigger", going, "next");
         });
         Same(_ => { }, "OnActivated+Proxy", "OnDeactivated+Proxy", "OnDestroying+Proxy");
@@ -124,10 +124,16 @@ internal static partial class PackageNodeTable
 
     private static void ButtonEvents(PackageNodeScope s, Slot slot)
     {
+        // a ring entry has no panel to land a point on, only where the press came from - xlinka
+        bool ring = IsRingEntry(slot);
         var points = new List<(string Theirs, string Ours, string Type)>();
         foreach (var point in new[] { ("GlobalPoint", "point", "float3"), ("LocalPoint", "localPoint", "float2"), ("NormalizedPoint", "normalizedPoint", "float2") })
         {
-            if (s.IsRead(point.Item1))
+            if (!s.IsRead(point.Item1))
+                continue;
+            if (ring && point.Item1 != "GlobalPoint")
+                s.OutConstant(point.Item1, null);
+            else
                 points.Add(point);
         }
         var steps = new List<(string Call, string Heard)>();
@@ -139,7 +145,7 @@ internal static partial class PackageNodeTable
         {
             if (!s.Wired(call))
                 continue;
-            string heard = s.Add(ours);
+            string heard = s.Add(ring ? RingStep(call, ours) : ours);
             s.Bind(heard, "source", slot, "slot");
             if (call is "Pressed" or "Pressing" or "Released")
                 steps.Add((call, heard));

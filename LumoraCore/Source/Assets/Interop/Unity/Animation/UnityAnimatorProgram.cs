@@ -70,6 +70,9 @@ public sealed class UnityAnimatorProgram
     private readonly Dictionary<string, UnityAnimationClip?> _parsed = new(StringComparer.OrdinalIgnoreCase);
     public int ExternalBlendTrees => _trees.Values.Sum(t => t.Count);
     public readonly Dictionary<string, float> Defaults = new(StringComparer.Ordinal);
+    // motions the package leaves out by asset, with what stands in for each, and the clip keys our own poses fill
+    public IReadOnlyDictionary<string, UnityStandInMotions.Kind> StandIns { get; }
+    public readonly HashSet<string> StandInKeys = new(StringComparer.OrdinalIgnoreCase);
     private UnityAnimatorGraph? _graph;
     private readonly object _compile = new();
 
@@ -110,6 +113,7 @@ public sealed class UnityAnimatorProgram
         foreach (var motion in Motions())
             if (motion.Guid is { } key && !TryGetTree(motion, out _) && Clip(key) is { } clip)
                 Clips[key] = clip;
+        StandIns = UnityStandInMotions.Supply(this, StandInKeys);
         foreach (var p in Controller.Parameters) Defaults[p.Name] = p.Default;
         foreach (var (name, value) in defaults) Defaults[name] = value;
     }
@@ -243,7 +247,7 @@ public sealed class UnityAnimatorProgram
             if (archive.Find(guid) is not { } asset || asset.Extension is not (".anim" or ".asset" or ".mask") || archive.ReadText(asset) is not { } text)
                 continue;
             if (texts.Count >= MaxTexts) throw new InvalidDataException("Animator motion table exceeds the limit.");
-            texts[guid] = text;
+            texts[guid] = asset.Extension == ".anim" ? WithoutEditorCurves(text) : text;
             Want(UnityAnimationClip.ReferenceGuid(text));
             if (text.Contains("--- !u!206 ", StringComparison.Ordinal))
                 foreach (var doc in UnityYaml.Parse(text).Where(d => d.ClassId == 206))
@@ -251,6 +255,45 @@ public sealed class UnityAnimatorProgram
                         Want(child.Motion.Guid);
         }
         return new UnityAnimatorProgram(sources, texts, defaults, parsed);
+    }
+
+    // clip blocks only the authoring tool reads, copies of the curves kept for its own editor. the clip reader skips
+    // them, so they go empty before storing, often over half the text and the difference between a big avatar's
+    // animator fitting or not - xlinka
+    private static readonly string[] EditorBlocks = { "  m_EditorCurves:", "  m_EulerEditorCurves:", "  m_ClipBindingConstant:" };
+
+    internal static string WithoutEditorCurves(string text)
+    {
+        if (!text.Contains("--- !u!74 ", StringComparison.Ordinal))
+            return text;
+        var lines = text.Split('\n');
+        var kept = new StringBuilder(text.Length);
+        bool skipping = false;
+        foreach (var raw in lines)
+        {
+            var line = raw.TrimEnd('\r');
+            if (skipping)
+            {
+                // the block ends at the next field of the clip itself, two spaces in and not a list item
+                if (line.StartsWith("--- ", StringComparison.Ordinal) || line.Length > 2 && line[0] == ' ' && line[1] == ' ' && line[2] != ' ' && line[2] != '-')
+                    skipping = false;
+                else
+                    continue;
+            }
+            bool emptied = false;
+            foreach (var block in EditorBlocks)
+            {
+                if (!line.StartsWith(block, StringComparison.Ordinal))
+                    continue;
+                kept.Append(block).Append(block == "  m_ClipBindingConstant:" ? " {}" : " []").Append('\n');
+                skipping = true;
+                emptied = true;
+                break;
+            }
+            if (!emptied)
+                kept.Append(line).Append('\n');
+        }
+        return kept.ToString();
     }
 
     // single controller asset, how older imports stored FX on its own
@@ -302,6 +345,29 @@ public sealed class UnityAnimatorProgram
 
     public int MissingClipCount => Motions().Where(m => !m.IsNull && !TryGetTree(m, out _)
         && (m.Guid == null || !Clips.ContainsKey(m.Guid))).Distinct().Count();
+
+    // motions the package leaves out, the ones our own poses play, the ones left to our own locomotion, and the rest
+    public (int StandIns, int Ours, int Nothing) Missing()
+    {
+        int standIns = 0, ours = 0, nothing = 0;
+        foreach (var motion in Motions())
+        {
+            if (motion.IsNull || TryGetTree(motion, out _))
+                continue;
+            if (motion.Guid is { } key && Clips.ContainsKey(key))
+            {
+                if (StandInKeys.Contains(key))
+                    standIns++;
+                continue;
+            }
+            if (motion.Guid is { } guid && StandIns.TryGetValue(UnityAnimatorController.Untag(guid).Guid, out var kind)
+                && kind is UnityStandInMotions.Kind.Stepping or UnityStandInMotions.Kind.Breath)
+                ours++;
+            else
+                nothing++;
+        }
+        return (standIns, ours, nothing);
+    }
 
     public static IEnumerable<UnityRef> ReachableMotions(UnityAnimatorController controller)
     {
@@ -410,7 +476,8 @@ public sealed class UnityAnimatorProgram
         for (int i = 0; i < count; i++) texts[reader.ReadString()] = reader.ReadString();
         var program = new UnityAnimatorProgram(sources, texts, defaults);
         // first format, one controller and no layer info. in it only a body controllers clips move humanoid muscles
-        if (magic == Magic1 && program.Clips.Values.Any(c => c.Floats.Any(f => f.ClassId == 95 && program.Controller.FindParameter(f.Attribute) == null)))
+        if (magic == Magic1 && program.Clips.Any(c => !program.StandInKeys.Contains(c.Key)
+            && c.Value.Floats.Any(f => f.ClassId == 95 && program.Controller.FindParameter(f.Attribute) == null)))
         {
             sources[0].Playable = 0;
             program = new UnityAnimatorProgram(sources, texts, defaults);

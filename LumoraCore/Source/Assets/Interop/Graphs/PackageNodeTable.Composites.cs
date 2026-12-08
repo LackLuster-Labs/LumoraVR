@@ -11,6 +11,17 @@ internal static partial class PackageNodeTable
     {
         On("NotNull", s =>
         {
+            // text with anything in it, the same empty-for-null reading as Is Null - xlinka
+            if (s.Node.Args.Count > 0 && s.Node.Args[0] == "string")
+            {
+                string count = s.Add("TextLength");
+                s.In("Instance", count, "text");
+                string some = s.Add("LessThan", "int,int");
+                s.Set(some, "a", 0d);
+                s.Wire(count, "result", some, "b");
+                s.Out("", some, "result");
+                return;
+            }
             var type = ObjectType(s.Node.Args.Count > 0 ? s.Node.Args[0] : null) ?? "slot";
             string none = s.Add("IsNull", type);
             s.In("Instance", none, "value");
@@ -139,10 +150,7 @@ internal static partial class PackageNodeTable
                 s.OutThrough("", "Operands");
                 return;
             }
-            var parts = new string[count];
-            System.Array.Fill(parts, "float");
-            string sum = s.Add("Add", string.Join(",", parts));
-            s.InList("Operands", sum, Lettered);
+            string sum = ChainedList(s, "Add", "float", "Operands");
             string mean = s.Add("Divide", "float,float");
             s.Wire(sum, "result", mean, "a");
             s.Set(mean, "b", (double)count);

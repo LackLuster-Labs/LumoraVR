@@ -28,7 +28,7 @@ public static partial class PackageTypeMap
         ClosedAliases["DynamicReferenceVariableDriver<IFootstepSoundMaterial>"] = typeof(ReferenceVariableDriver<FootstepSoundSet>);
         ClosedAliases["DynamicReferenceVariable<IFootstepSoundMaterial>"] = typeof(ReferenceVariable<FootstepSoundSet>);
 
-        aliases["MaterialRelay"] = "MeshRendererMaterialRelay";
+        aliases["MaterialRelay"] = "RendererMaterialLink";
         aliases["MaterialApplyPolicy"] = "MaterialPaintPolicy";
 
         // texture region with a nine-slice frame = our Helio sprite
@@ -91,7 +91,7 @@ public static partial class PackageMemberMapper
         MergeK4(table, "ReferenceVariableDriver`1", ("DefaultTarget", "DefaultValue"));
 
         // list entries are fields, a ref list can't join them, ApplyK4 queues them one by one
-        MergeK4(table, "MeshRendererMaterialRelay", ("MaterialRefs", HandledK4));
+        MergeK4(table, "RendererMaterialLink", ("MaterialRefs", HandledK4));
         MergeK4(table, "MaterialPaintPolicy", ("CanApply", "AllowPaint"));
 
         MergeK4(table, "Sprite", ("Rect", HandledK4), ("Scale", HandledK4), ("FixedSize", HandledK4));
@@ -106,8 +106,9 @@ public static partial class PackageMemberMapper
         MergeK4(table, "UITextMaterial", ("PixelRange", HandledK4), ("OutlineThickness", HandledK4), ("FaceDilate", HandledK4),
             ("FaceSoftness", HandledK4), ("Sidedness", HandledK4));
         // clip, depth write, depth bias and mask carry across. Sidedness is a culling, MaskMode an enum of ours
-        MergeK4(table, "UIUnlitMaterial", ("Tint", "TintColor"), ("Sidedness", HandledK4), ("MaskMode", HandledK4));
-        MergeK4(table, "Canvas", ("DefaultCulling", HandledK4));
+        MergeK4(table, "UIUnlitMaterial", ("Tint", "BaseColor"), ("Sidedness", HandledK4), ("MaskMode", HandledK4));
+        // the unit scale goes on the slot or the canvas, see FinishCanvases
+        MergeK4(table, "Canvas", ("DefaultCulling", HandledK4), ("UnitScale", HandledK4));
         // a fitted size starts from the smaller of size and its ceiling, see LayoutTextK4
         MergeK4(table, "Text", ("HorizontalAlign", "HorizontalAlignment"), ("VerticalAlign", "VerticalAlignment"),
             ("LineHeight", "LineSpacing"), ("HorizontalAutoSize", "AutoSizeHorizontal"), ("VerticalAutoSize", "AutoSizeVertical"),
@@ -115,12 +116,12 @@ public static partial class PackageMemberMapper
         // world text size and alignment mode are worked out in LayoutWorldTextK4
         MergeK4(table, "TextRenderer", ("ParseRichText", "RichText"), ("LineHeight", "LineSpacing"),
             ("Size", HandledK4), ("AlignmentMode", HandledK4));
-        MergeK4(table, "LayoutElement", ("Priority", "PriorityValue"));
+        MergeK4(table, "LayoutElement", ("Priority", "Precedence"), ("Area", HandledK4));
         // its ends are an enum where ours caps or not, and ours shades every tube smooth
         MergeK4(table, "CurvedBeamMesh", ("Ends", HandledK4), ("Shading", HandledK4));
         MergeK4(table, "HorizontalLayout", ("HorizontalAlign", HandledK4), ("VerticalAlign", HandledK4));
         MergeK4(table, "VerticalLayout", ("HorizontalAlign", HandledK4), ("VerticalAlign", HandledK4));
-        MergeK4(table, "OverlappingLayout", ("HorizontalAlign", HandledK4), ("VerticalAlign", HandledK4));
+        MergeK4(table, "LayeredLayout", ("HorizontalAlign", HandledK4), ("VerticalAlign", HandledK4));
         // package scroll sits on the content it moves via ScrollRect.Viewport, position is the same 0..1
         MergeK4(table, "ScrollRect", ("NormalizedPosition", "Scroll"), ("ViewportOverride", "Viewport"),
             ("HorizontalAlign", HandledK4), ("VerticalAlign", HandledK4));
@@ -154,7 +155,7 @@ public static partial class PackageMemberMapper
             case FootstepSoundSet set:
                 ApplyFootstepSetK4(set, data, queueReferenceList);
                 break;
-            case MeshRendererMaterialRelay relay:
+            case RendererMaterialLink relay:
                 ApplyMaterialRelayK4(relay, data, queueReference);
                 break;
             case Helio.UI.Sprite sprite:
@@ -167,22 +168,22 @@ public static partial class PackageMemberMapper
                 break;
             case TextMaterial textMaterial:
                 if (NumberK4(data, "OutlineThickness") is { } thickness)
-                    textMaterial.OutlineThickness.Value = thickness * RangeScaleK4(data) * AtlasTexelsPerShiftK4;
+                    textMaterial.OutlineWidth.Value = thickness * RangeScaleK4(data) * AtlasTexelsPerShiftK4;
                 if (NumberK4(data, "FaceDilate") is { } dilate)
-                    textMaterial.FaceDilate.Value = dilate * RangeScaleK4(data) * AtlasTexelsPerShiftK4;
+                    textMaterial.Weight.Value = dilate * RangeScaleK4(data) * AtlasTexelsPerShiftK4;
                 if (NumberK4(data, "FaceSoftness") is { } softness)
-                    textMaterial.FaceSoftness.Value = softness * RangeScaleK4(data) * AtlasTexelsPerShiftK4;
+                    textMaterial.EdgeSoftness.Value = softness * RangeScaleK4(data) * AtlasTexelsPerShiftK4;
                 if (SidesK4(data) is { } textSides)
                     textMaterial.Culling.Value = textSides;
                 break;
             case UITextMaterial uiLook:
                 // ours counts these in shares of our own atlas field
                 if (NumberK4(data, "OutlineThickness") is { } uiThickness)
-                    uiLook.OutlineThickness.Value = uiThickness * RangeScaleK4(data) * AtlasTexelsPerShiftK4 / AtlasRangeK4;
+                    uiLook.OutlineWidth.Value = uiThickness * RangeScaleK4(data) * AtlasTexelsPerShiftK4 / AtlasRangeK4;
                 if (NumberK4(data, "FaceDilate") is { } uiDilate)
-                    uiLook.FaceDilate.Value = uiDilate * RangeScaleK4(data) * AtlasTexelsPerShiftK4 / AtlasRangeK4;
+                    uiLook.Weight.Value = uiDilate * RangeScaleK4(data) * AtlasTexelsPerShiftK4 / AtlasRangeK4;
                 if (NumberK4(data, "FaceSoftness") is { } uiSoftness)
-                    uiLook.FaceSoftness.Value = uiSoftness * RangeScaleK4(data) * AtlasTexelsPerShiftK4 / AtlasRangeK4;
+                    uiLook.EdgeSoftness.Value = uiSoftness * RangeScaleK4(data) * AtlasTexelsPerShiftK4 / AtlasRangeK4;
                 if (SidesK4(data) is { } uiTextSides)
                     uiLook.Culling.Value = uiTextSides;
                 break;
@@ -193,9 +194,8 @@ public static partial class PackageMemberMapper
                     uiMaterial.MaskMode.Value = maskMode == "AlphaClip" ? UIMaskMode.Clip : UIMaskMode.Multiply;
                 break;
             case Helio.UI.Canvas canvas:
-                // after the mirror in PackageHandedness a package canvas reads from the slots backward side, culling
-                // counts from that side too
-                canvas.FaceBackward.Value = true;
+                // reflecting Z preserves the canvas's X/Y layout and turns its front towards +Z - xlinka
+                canvas.FaceBackward.Value = false;
                 canvas.PerMetricPriority.Value = true;
                 if (StoredK4(data, "DefaultCulling") is DataTreeValue { Value: string defaultCulling })
                 {
@@ -211,8 +211,7 @@ public static partial class PackageMemberMapper
                 ApplyWaveformK4(waveform, data, queueReference, queueReferenceList, remapUrl);
                 break;
             case TextRenderer text:
-                // same mirror as a canvas, package text reads from the slot's backward side
-                text.FaceBackward.Value = true;
+                text.FaceBackward.Value = false;
                 if (FirstIdK4(data, "Materials") is { } worldTextMaterial)
                     queueReference(new ImportLinkK4(found => FoldTextLookK4(text, found)), worldTextMaterial);
                 LayoutWorldTextK4(text, data);
@@ -240,7 +239,7 @@ public static partial class PackageMemberMapper
             case GridTextureProvider grid:
                 ApplyGridK4(grid, data);
                 break;
-            case PBS_Slice slice:
+            case LitSliceBase slice:
                 OfferSlicePlanesK4(slice, data, queueReference);
                 break;
             case SlicePlaneDriver slicer:
@@ -272,7 +271,7 @@ public static partial class PackageMemberMapper
                     }), scrollId);
                 }
                 break;
-            case Helio.UI.Layout.OverlappingLayout overlap:
+            case Helio.UI.Layout.LayeredLayout overlap:
                 if (StoredK4(data, "HorizontalAlign") is DataTreeValue { Value: string overlapX })
                     overlap.HorizontalAlignment.Value = CrossAlignK4(overlapX);
                 if (StoredK4(data, "VerticalAlign") is DataTreeValue { Value: string overlapY })
@@ -339,7 +338,7 @@ public static partial class PackageMemberMapper
 
     // each entry names a material field on a renderer. fields join through the single-ref pass, so every entry gets
     // its own element and queued link
-    private static void ApplyMaterialRelayK4(MeshRendererMaterialRelay relay, DataTreeDictionary data, Action<ISyncRef, string> queueReference)
+    private static void ApplyMaterialRelayK4(RendererMaterialLink relay, DataTreeDictionary data, Action<ISyncRef, string> queueReference)
     {
         if (StoredK4(data, "MaterialRefs") is not DataTreeList entries)
             return;
@@ -379,9 +378,9 @@ public static partial class PackageMemberMapper
         {
             image.BorderSizing.Value = sizing switch
             {
-                "FixedSize" => Helio.UI.BorderSizing.FixedSize,
-                "RectWidth" => Helio.UI.BorderSizing.RectWidth,
-                "RectHeight" => Helio.UI.BorderSizing.RectHeight,
+                "FixedSize" => Helio.UI.BorderSizing.CanvasUnits,
+                "RectWidth" => Helio.UI.BorderSizing.RectWidths,
+                "RectHeight" => Helio.UI.BorderSizing.RectHeights,
                 _ => Helio.UI.BorderSizing.Texels,
             };
         }
@@ -394,13 +393,13 @@ public static partial class PackageMemberMapper
         if (image.IsDestroyed || found is not IAssetProvider<MaterialAsset> material)
             return;
         var canvasCulling = image.Slot?.GetComponentInParents<Helio.UI.Canvas>()?.Culling.Value ?? Culling.Back;
-        if (found is UIUnlitMaterial ui && ui.Texture.Target == null && ui.MaskTexture.Target == null && !ui.RectClip.Value
-            && ui.TintColor.Value.r >= 0.999f && ui.TintColor.Value.g >= 0.999f && ui.TintColor.Value.b >= 0.999f && ui.TintColor.Value.a >= 0.999f
-            && ui.ColorMask.Value == ColorMask.RGBA && ui.StencilComparison.Value == StencilComparison.Always
-            && ui.StencilOperation.Value == StencilOperation.Keep && ui.BlendMode.Value == BlendMode.Alpha
-            && ui.Culling.Value == canvasCulling && ui.ZWrite.Value != ZWrite.On
-            && ui.OffsetFactor.Value == 0f && ui.OffsetUnits.Value == 0f
-            && (!ui.AlphaClip.Value || ui.AlphaCutoff.Value <= 0.01f))
+        if (found is UIUnlitMaterial ui && ui.BaseTexture.Target == null && ui.MaskTexture.Target == null && !ui.UseClipRect.Value
+            && ui.BaseColor.Value.r >= 0.999f && ui.BaseColor.Value.g >= 0.999f && ui.BaseColor.Value.b >= 0.999f && ui.BaseColor.Value.a >= 0.999f
+            && ui.ColorWriteMask.Value == ColorMask.RGBA && ui.StencilCompare.Value == StencilComparison.Always
+            && ui.StencilAction.Value == StencilOperation.Keep && ui.BlendMode.Value == BlendMode.Alpha
+            && ui.Culling.Value == canvasCulling && ui.DepthWrite.Value != ZWrite.On
+            && ui.DepthOffsetSlope.Value == 0f && ui.DepthOffsetUnits.Value == 0f
+            && (!ui.UseAlphaCutoff.Value || ui.AlphaCutoff.Value <= 0.01f))
             return;
         image.Material.Target = material;
     }
@@ -504,8 +503,8 @@ public static partial class PackageMemberMapper
         }
         if (FirstIdK4(data, "Materials") is { } material)
             queueReference(waveform.Material, material);
-        if (waveform.Slot != null && waveform.Slot.GetComponent<Helio.UI.GraphicChunkRoot>() == null)
-            waveform.Slot.AttachComponent<Helio.UI.GraphicChunkRoot>();
+        if (waveform.Slot != null && waveform.Slot.GetComponent<Helio.UI.DrawBatchRoot>() == null)
+            waveform.Slot.AttachComponent<Helio.UI.DrawBatchRoot>();
     }
 
     // TEXT
@@ -532,8 +531,8 @@ public static partial class PackageMemberMapper
         {
             colorHDR? tint = found switch
             {
-                TextMaterial world => world.TintColor.Value,
-                UITextMaterial ui => ui.TintColor.Value,
+                TextMaterial world => world.BaseColor.Value,
+                UITextMaterial ui => ui.BaseColor.Value,
                 _ => null,
             };
             if (tint is { } multiply)
@@ -544,20 +543,20 @@ public static partial class PackageMemberMapper
     private static TextMaterial StyleFromUITextK4(UITextMaterial ui)
     {
         var style = ui.Slot.AttachComponent<TextMaterial>();
-        style.TintColor.Value = ui.TintColor.Value;
+        style.BaseColor.Value = ui.BaseColor.Value;
         style.OutlineColor.Value = ui.OutlineColor.Value;
-        style.OutlineThickness.Value = ui.OutlineThickness.Value * AtlasRangeK4;
-        style.FaceDilate.Value = ui.FaceDilate.Value * AtlasRangeK4;
-        style.FaceSoftness.Value = ui.FaceSoftness.Value * AtlasRangeK4;
+        style.OutlineWidth.Value = ui.OutlineWidth.Value * AtlasRangeK4;
+        style.Weight.Value = ui.Weight.Value * AtlasRangeK4;
+        style.EdgeSoftness.Value = ui.EdgeSoftness.Value * AtlasRangeK4;
         style.BlendMode.Value = ui.BlendMode.Value;
         style.Culling.Value = ui.Culling.Value;
-        style.ZWrite.Value = ui.ZWrite.Value;
-        style.ZTest.Value = ui.ZTest.Value;
+        style.DepthWrite.Value = ui.DepthWrite.Value;
+        style.DepthTest.Value = ui.DepthTest.Value;
         style.RenderQueue.Value = ui.RenderQueue.Value;
-        style.ColorMask.Value = ui.ColorMask.Value;
-        style.StencilComparison.Value = ui.StencilComparison.Value;
-        style.StencilOperation.Value = ui.StencilOperation.Value;
-        style.StencilID.Value = ui.StencilID.Value;
+        style.ColorWriteMask.Value = ui.ColorWriteMask.Value;
+        style.StencilCompare.Value = ui.StencilCompare.Value;
+        style.StencilAction.Value = ui.StencilAction.Value;
+        style.StencilReference.Value = ui.StencilReference.Value;
         style.StencilWriteMask.Value = ui.StencilWriteMask.Value;
         style.StencilReadMask.Value = ui.StencilReadMask.Value;
         CarryUITextLookMats(ui, style);
@@ -629,7 +628,7 @@ public static partial class PackageMemberMapper
         return SliceJoinTableK4.GetValue(slot, static _ => new SliceJoinsK4());
     }
 
-    private static void OfferSlicePlanesK4(PBS_Slice slice, DataTreeDictionary data, Action<ISyncRef, string> queueReference)
+    private static void OfferSlicePlanesK4(LitSliceBase slice, DataTreeDictionary data, Action<ISyncRef, string> queueReference)
     {
         if (StoredK4(data, "Slicers") is not DataTreeList planes || data.TryGetNode("ID") is not DataTreeValue { Value: string materialId })
             return;
@@ -694,9 +693,9 @@ public static partial class PackageMemberMapper
     {
         queueReference(new ImportLinkK4(found =>
         {
-            if (found is not PBS_Slice slice || driver.IsDestroyed || index >= slice.Slicers.Count)
+            if (found is not LitSliceBase slice || driver.IsDestroyed || index >= slice.Planes.Count)
                 return;
-            var plane = slice.Slicers[index];
+            var plane = slice.Planes[index];
             if (normal)
                 driver.Normal.DriveTarget(plane.Normal);
             else

@@ -39,6 +39,7 @@ public static partial class PackageTypeMap
         AliasesUi(Aliases);
         AliasesMats(Aliases);
         AliasesFace(Aliases);
+        AliasesNames(Aliases);
     }
 
     static partial void AliasesK1(Dictionary<string, string> aliases);
@@ -52,8 +53,9 @@ public static partial class PackageTypeMap
     static partial void AliasesRendering(Dictionary<string, string> aliases);
     static partial void AliasesUi(Dictionary<string, string> aliases);
     static partial void AliasesFace(Dictionary<string, string> aliases);
+    static partial void AliasesNames(Dictionary<string, string> aliases);
 
-    private static readonly HashSet<string> Carried = new(StringComparer.Ordinal) { "AvatarToolAnchor" };
+    private static readonly HashSet<string> Carried = new(StringComparer.Ordinal) { "AvatarToolAnchor", "FileMetadata", "StaticBinary" };
     private static readonly HashSet<string> JoinsGraphs = new(StringComparer.Ordinal);
 
     // retired serialized types load empty - xlinka
@@ -87,6 +89,12 @@ public static partial class PackageTypeMap
         ["SpeedConstantInitializer"] = "ParticleSpeedInitializer",
         // StartSize and EndSize, same names, both float3
         ["SizeOverLifetimeStartEnd"] = "ParticleSizeOverLifetime",
+        // StartColor and EndColor, same names
+        ["ColorOverLifetimeStartEnd"] = "ParticleColorOverLifetime",
+        // MinValue and MaxValue land on MinSize and MaxSize through the initializer ranges
+        ["SizeRangeInitializer"] = "ParticleSizeRangeInitializer",
+        // Force, Mode and the distance clamps keep their names and modes
+        ["RadialForce"] = "ParticleRadialForce",
 
         ["AvatarPoseNode"] = "AvatarPoseDriver",
         ["AvatarRoot"] = "AvatarForm",
@@ -101,8 +109,8 @@ public static partial class PackageTypeMap
         ["StaticFont"] = "FontProvider",
         // levels by screen height in the package, by distance here, converted in FinishLodGroups
         ["LODGroup"] = "LodGroup",
-        ["HSV_Material"] = "HSVMaterial",
-        ["LUT_Material"] = "LUTMaterial",
+        ["HSV_Material"] = "ScreenHSVMaterial",
+        ["LUT_Material"] = "ScreenLUTMaterial",
         // main font plus fallbacks, same as ours. files are read off the fonts it names
         ["FontChain"] = "FontProvider",
         ["StaticSprite"] = "SpriteProvider",

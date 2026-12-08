@@ -24,11 +24,14 @@ public static partial class UnityAvatarBuilder
         private readonly Dictionary<AvatarSlider, IField<bool>> _bands = new();
         // curve driver per dial-moved field, plus the field's value before it
         private readonly Dictionary<IWorldElement, (Component Driver, object Before)> _curves = new();
+        // a control nothing reads = the parameters it drives instead, layers whose own source the package lacks read them
+        private IReadOnlyDictionary<string, List<string>> _bridges = new Dictionary<string, List<string>>();
 
         public void Sliders(UnityVrcPlan? plan, bool live)
         {
             if (plan == null)
                 return;
+            _bridges = plan.Bridges;
             foreach (var entry in plan.Sliders)
             {
                 var slider = NewSlider(entry.Path, entry.Default);
@@ -40,6 +43,8 @@ public static partial class UnityAvatarBuilder
                     continue;
                 }
                 _sliderByParameter[entry.Parameter] = slider;
+                foreach (var also in entry.Also)
+                    _sliderByParameter.TryAdd(also, slider);
                 if (live)
                     continue;
                 int before = _carried;
@@ -107,6 +112,11 @@ public static partial class UnityAvatarBuilder
                 _sliderByParameter.TryAdd(global, slider);
                 adopted = slider;
             }
+            // a dial nothing reads turns the parameters it was found to feed, the missing controller's outputs - xlinka
+            if (adopted == null && global != null && _bridges.TryGetValue(global, out var bridged))
+                foreach (var name in bridged)
+                    if (AnimatorInput(name) != null && _sliderByParameter.TryAdd(name, slider))
+                        adopted = slider;
             int before = _carried;
             foreach (var action in actions)
                 SliderAction(action, slider);

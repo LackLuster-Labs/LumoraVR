@@ -16,6 +16,7 @@ internal sealed class StageGlue
     private readonly HlslBinder _b;
     private readonly ShaderMaterialInput _mat;
     private readonly ShaderConversion _result;
+    private readonly HashSet<string> _grabTextures;
     private GodotShaderWriter _w = null!;
     private readonly List<string> _uniforms = new();
     private readonly HashSet<string> _taken = new(StringComparer.Ordinal);
@@ -25,12 +26,13 @@ internal sealed class StageGlue
     private static readonly HlslType V3 = HlslType.Vector(HlslScalar.Float, 3);
     private static readonly HlslType V4 = HlslType.Vector(HlslScalar.Float, 4);
 
-    public StageGlue(PackageShaderConverter converter, HlslBinder binder, ShaderMaterialInput mat, ShaderConversion result)
+    public StageGlue(PackageShaderConverter converter, HlslBinder binder, ShaderMaterialInput mat, ShaderConversion result, IEnumerable<string> grabTextures)
     {
         _c = converter;
         _b = binder;
         _mat = mat;
         _result = result;
+        _grabTextures = new HashSet<string>(grabTextures, StringComparer.Ordinal);
     }
 
     private readonly HashSet<string> _stageNames = new(StringComparer.Ordinal);
@@ -52,6 +54,8 @@ internal sealed class StageGlue
         _w = new GodotShaderWriter(_b, Plan, _taken)
         {
             RangeMax = name => _c.Property(name) is { Kind: PackagePropertyKind.Range } p && p.Max > p.Min ? System.Math.Max(p.Max, _mat.Floats.TryGetValue(name, out var v) ? v : p.Max) : null,
+            FrameSampler = FrameSampler,
+            FrameMipmaps = RequireFrameMipmaps,
         };
     }
 
@@ -193,6 +197,10 @@ internal sealed class StageGlue
 
     private string? SamplerUniformFor(string baseName)
     {
+        if (HlslBuiltinValue.Find(baseName)?.FrameTextureHint is { } frameHint)
+            return FrameSamplerPlan(baseName, frameHint).Read;
+        if (_grabTextures.Contains(baseName))
+            return FrameSamplerPlan(baseName, "hint_screen_texture").Read;
         var sym = _b.GlobalNamed(baseName);
         if (sym != null && sym.Global != null)
         {
@@ -210,11 +218,44 @@ internal sealed class StageGlue
     }
 
     private readonly Dictionary<string, GlobalPlan> _samplerPlans = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, GlobalPlan> _frameSamplers = new(StringComparer.Ordinal);
+    private bool _screenMipmaps;
+
+    private void RequireFrameMipmaps(string uniform)
+    {
+        if (_frameSamplers.TryGetValue("hint_screen_texture", out var plan) && plan.Read == uniform)
+            _screenMipmaps = true;
+    }
+
+    private SamplerRef FrameSampler(string name, string hint)
+    {
+        var plan = FrameSamplerPlan(name, hint);
+        return new SamplerRef(plan.Read, null, SamplerShape.Tex2D, true);
+    }
+
+    private GlobalPlan FrameSamplerPlan(string name, string hint)
+    {
+        if (hint == "last_camera_depth")
+            throw new ShaderConversionException("it reads the previous camera's depth, which is not available to this view");
+        if (hint == "packed_depth_normals")
+            throw new ShaderConversionException("it reads packed camera depth and normals, which have a different layout here");
+        if (_frameSamplers.TryGetValue(hint, out var known))
+            return known;
+        var uniform = UniformName(hint == "hint_depth_texture" ? "lm_scene_depth" : "lm_scene_color");
+        var plan = new GlobalPlan { Read = uniform, Sampler = true, FrameTexture = true };
+        _frameSamplers.Add(hint, plan);
+        _result.Notes.Add("scene textures contain the opaque scene; transparent surfaces draw afterward");
+        return plan;
+    }
 
     private GlobalPlan SamplerPlan(string name, HlslType type, PackageShaderProperty? prop)
     {
         if (_samplerPlans.TryGetValue(name, out var known))
             return known;
+        if (HlslBuiltinValue.Find(name)?.FrameTextureHint is { } frameHint)
+            return FrameSamplerPlan(name, frameHint);
+        if (_grabTextures.Contains(name))
+            return FrameSamplerPlan(name, "hint_screen_texture");
         GlobalPlan plan;
         if (type.Shape == SamplerShape.Cube || prop?.Kind == PackagePropertyKind.Cube)
         {
@@ -600,14 +641,18 @@ internal sealed class StageGlue
         else
             fragBody.Append('\t').Append(fragCall).Append(";\n");
         if (colorOut.Text == null)
-            throw new ShaderConversionException("its fragment stage writes no colour");
+        {
+            throw new ShaderConversionException(depthOut != null
+                ? "it writes only depth, which needs an opaque colour-masked pass"
+                : "its fragment stage writes no colour or depth");
+        }
 
         if (_b.Kills.Count > 0)
             fragBody.Append("\tif (lm_f.kill)\n\t{\n\t\tdiscard;\n\t}\n");
         var color = _w.Convert(colorOut.Text, null, colorOut.Type, V4);
         WriteColor(fragBody, rs, color);
         if (depthOut != null)
-            _result.Notes.Add("its own depth output is left out");
+            fragBody.Append("\tDEPTH = ").Append(depthOut).Append(";\n");
 
         if (_b.Notes.Count > 0 || _w.Notes.Count > 0)
             foreach (var n in _b.Notes.Concat(_w.Notes))
@@ -615,6 +660,7 @@ internal sealed class StageGlue
         if (lightMode.Equals("ForwardBase", StringComparison.OrdinalIgnoreCase) && _b.Notes.Contains("the main light is a fixed light from above"))
             _result.Notes.Add("its own lighting is drawn without our lights");
 
+        rs.ReadsScene = _frameSamplers.Count > 0;
         var modes = PackageShaderConverter.RenderModes(rs, unshaded: true, Array.Empty<string>());
         return Assemble(modes, rs, varyings, vtx.Append(vertBody).ToString(), fragOut.Append(fragBody).ToString());
     }
@@ -657,6 +703,11 @@ internal sealed class StageGlue
         if (rs.Stencil != null)
             sb.Append(rs.Stencil).Append('\n');
         sb.Append('\n');
+        foreach (var (hint, plan) in _frameSamplers)
+        {
+            var filter = hint == "hint_depth_texture" ? "filter_nearest" : _screenMipmaps ? "filter_linear_mipmap" : "filter_linear";
+            sb.Append("uniform sampler2D ").Append(plan.Read).Append(" : ").Append(hint).Append(", ").Append(filter).Append(", repeat_disable;\n");
+        }
         foreach (var u in _uniforms)
             sb.Append(u).Append('\n');
         var consts = _w.GlobalDeclarations().ToList();
@@ -680,7 +731,10 @@ internal sealed class StageGlue
             sb.Append("vec2 lm_dv(vec2 d)\n{\n\treturn vec2(d.x, -d.y);\n}\n\n");
         sb.Append(functions);
         sb.Append("void vertex()\n{\n").Append(vertex).Append("}\n\n");
-        sb.Append("void fragment()\n{\n").Append(fragment).Append("}\n");
+        sb.Append("void fragment()\n{\n");
+        if (rs.ZTest == 1)
+            sb.Append("\tdiscard;\n");
+        sb.Append(fragment).Append("}\n");
         return sb.ToString();
     }
 
@@ -904,8 +958,12 @@ internal sealed class StageGlue
                             : _w.Convert(viewWorld, null, V3, f.Type);
                         break;
                     case "screenPos":
-                        value = _w.Convert("vec4(SCREEN_UV.x, 1.0 - SCREEN_UV.y, 0.0, 1.0)", null, V4, f.Type);
+                    {
+                        var clip = Local("lm_screen_clip");
+                        fragBody.Append("\tvec4 ").Append(clip).Append(" = PROJECTION_MATRIX * vec4(VERTEX, 1.0);\n");
+                        value = _w.Convert("vec4(SCREEN_UV * " + clip + ".w, " + clip + ".zw)", null, V4, f.Type);
                         break;
+                    }
                     default:
                         if (vertOut != null && f.Type.IsNumeric)
                         {
@@ -980,6 +1038,7 @@ internal sealed class StageGlue
 
         foreach (var n in _b.Notes.Concat(_w.Notes))
             _result.Notes.Add(n);
+        rs.ReadsScene = _frameSamplers.Count > 0;
         var modes = PackageShaderConverter.RenderModes(rs, unshaded, extra);
         return Assemble(modes, rs, varyings, vtx.Append(vertBody).ToString(), frg.Append(fragBody).ToString());
     }

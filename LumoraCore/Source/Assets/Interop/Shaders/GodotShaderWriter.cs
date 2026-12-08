@@ -16,9 +16,10 @@ internal sealed class GlobalPlan
     public string? Declaration;
     public string? StandIn;
     public bool Sampler;
+    public bool FrameTexture;
 }
 
-internal readonly record struct SamplerRef(string? Uniform, string? StandIn, SamplerShape Shape)
+internal readonly record struct SamplerRef(string? Uniform, string? StandIn, SamplerShape Shape, bool FrameTexture = false)
 {
     public string Key => Uniform ?? ("standin:" + StandIn);
 }
@@ -86,6 +87,8 @@ internal sealed class GodotShaderWriter
     public bool UsesDv;
     // a slider's top end, so a loop run to a material value is capped where the value can reach
     public Func<string, float?>? RangeMax;
+    public Func<string, string, SamplerRef>? FrameSampler;
+    public Action<string>? FrameMipmaps;
     public readonly SortedSet<string> Notes = new(StringComparer.Ordinal);
     public readonly HashSet<HlslSymbol> Globals = new();
 
@@ -792,6 +795,8 @@ internal sealed class GodotShaderWriter
                 var b = HlslBuiltinValue.Find(sym.Name)!;
                 if (b.Note != null)
                     Notes.Add(b.Note);
+                if (b.FrameTextureHint != null)
+                    return FrameSampler!(b.Name, b.FrameTextureHint);
                 return new SamplerRef(null, b.StandIn ?? "vec4(0.0)", b.Type.Shape);
             }
             case SymbolKind.Global:
@@ -799,7 +804,7 @@ internal sealed class GodotShaderWriter
                 var plan = PlanOf(sym);
                 if (plan.StandIn != null)
                     return new SamplerRef(null, plan.StandIn, sym.Type.Shape);
-                return new SamplerRef(plan.Read, null, sym.Type.Shape);
+                return new SamplerRef(plan.Read, null, sym.Type.Shape, plan.FrameTexture);
             }
             case SymbolKind.Param:
                 if (sym.Param != null && _ctx.Samplers.TryGetValue(sym.Param, out var r))
@@ -1013,25 +1018,38 @@ internal sealed class GodotShaderWriter
     private static readonly HlslType V3 = HlslType.Vector(HlslScalar.Float, 3);
     private static readonly HlslType V4 = HlslType.Vector(HlslScalar.Float, 4);
 
-    private string Uv(HlslExpr e)
+    private string Uv(HlslExpr e, bool frameTexture = false)
     {
+        if (frameTexture)
+            return E(e, V2);
         UsesUv = true;
         return "lm_uv(" + E(e, V2) + ")";
     }
 
-    private string UvText(string v2)
+    private string UvText(string v2, bool frameTexture = false)
     {
+        if (frameTexture)
+            return v2;
         UsesUv = true;
         return "lm_uv(" + v2 + ")";
     }
 
-    private string Dv(HlslExpr e)
+    private string Dv(HlslExpr e, bool frameTexture = false)
     {
+        if (frameTexture)
+            return E(e, V2);
         UsesDv = true;
         return "lm_dv(" + E(e, V2) + ")";
     }
 
-    // package uvs run v from the bottom row up, ours from the top row down: flip on every fetch
+    private void RequestFrameMipmaps(SamplerRef sampler, string? level = null)
+    {
+        if (!sampler.FrameTexture || level != null && float.TryParse(level, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && value == 0f)
+            return;
+        FrameMipmaps?.Invoke(sampler.Uniform!);
+    }
+
+    // mesh textures need the V flip, camera coordinates are already in our projection so they dont - xlinka
     private string TextureCall(CallExpr c)
     {
         var s = ResolveSampler(c.Args[0]);
@@ -1042,15 +1060,19 @@ internal sealed class GodotShaderWriter
         {
             case "tex2D":
                 if (c.Args.Count == 4)
-                    return "textureGrad(" + tex + ", " + Uv(c.Args[1]) + ", " + Dv(c.Args[2]) + ", " + Dv(c.Args[3]) + ")";
-                return "texture(" + tex + ", " + Uv(c.Args[1]) + ")";
+                {
+                    RequestFrameMipmaps(s);
+                    return "textureGrad(" + tex + ", " + Uv(c.Args[1], s.FrameTexture) + ", " + Dv(c.Args[2], s.FrameTexture) + ", " + Dv(c.Args[3], s.FrameTexture) + ")";
+                }
+                return "texture(" + tex + ", " + Uv(c.Args[1], s.FrameTexture) + ")";
             case "tex1D":
                 return "texture(" + tex + ", vec2(" + E(c.Args[1], HlslType.Float) + ", 0.5))";
             case "tex2Dlod":
             case "tex2Dbias":
             {
                 var (uv, w) = SplitFour(c.Args[1]);
-                return (c.Name == "tex2Dlod" ? "textureLod(" : "texture(") + tex + ", " + UvText(uv) + ", " + w + ")";
+                RequestFrameMipmaps(s, w);
+                return (c.Name == "tex2Dlod" ? "textureLod(" : "texture(") + tex + ", " + UvText(uv, s.FrameTexture) + ", " + w + ")";
             }
             case "tex1Dlod":
             {
@@ -1058,12 +1080,13 @@ internal sealed class GodotShaderWriter
                 return "textureLod(" + tex + ", vec2(" + Wrap(uv) + ".x, 0.5), " + w + ")";
             }
             case "tex2Dgrad":
-                return "textureGrad(" + tex + ", " + Uv(c.Args[1]) + ", " + Dv(c.Args[2]) + ", " + Dv(c.Args[3]) + ")";
+                RequestFrameMipmaps(s);
+                return "textureGrad(" + tex + ", " + Uv(c.Args[1], s.FrameTexture) + ", " + Dv(c.Args[2], s.FrameTexture) + ", " + Dv(c.Args[3], s.FrameTexture) + ")";
             case "tex2Dproj":
             {
                 var p = E(c.Args[1], c.Args[1].Type.IsVector && c.Args[1].Type.Rows == 3 ? V3 : V4);
                 var w = c.Args[1].Type.Rows == 3 ? ".z" : ".w";
-                return "texture(" + tex + ", " + UvText(Wrap(p) + ".xy / " + Wrap(p) + w) + ")";
+                return "texture(" + tex + ", " + UvText(Wrap(p) + ".xy / " + Wrap(p) + w, s.FrameTexture) + ")";
             }
             case "tex2Dfetch":
                 return "texelFetch(" + tex + ", ivec2(" + E(c.Args[1], V4) + ".xy), 0)";
@@ -1112,25 +1135,30 @@ internal sealed class GodotShaderWriter
         var tex = s.Uniform!;
         bool cube = s.Shape is SamplerShape.Cube;
         bool volume = s.Shape is SamplerShape.Tex3D;
-        string Coord(HlslExpr e) => cube || volume ? E(e, V3) : Uv(e);
+        string Coord(HlslExpr e) => cube || volume ? E(e, V3) : Uv(e, s.FrameTexture);
         switch (c.Name)
         {
             case "Sample":
                 return "texture(" + tex + ", " + Coord(c.Args[1]) + ")";
             case "SampleBias":
-                return "texture(" + tex + ", " + Coord(c.Args[1]) + ", " + E(c.Args[2], HlslType.Float) + ")";
             case "SampleLevel":
-                return "textureLod(" + tex + ", " + Coord(c.Args[1]) + ", " + E(c.Args[2], HlslType.Float) + ")";
+            {
+                var level = E(c.Args[2], HlslType.Float);
+                RequestFrameMipmaps(s, level);
+                return (c.Name == "SampleLevel" ? "textureLod(" : "texture(") + tex + ", " + Coord(c.Args[1]) + ", " + level + ")";
+            }
             case "SampleGrad":
+                RequestFrameMipmaps(s);
                 if (cube || volume)
                     return "textureGrad(" + tex + ", " + E(c.Args[1], V3) + ", " + E(c.Args[2], V3) + ", " + E(c.Args[3], V3) + ")";
-                return "textureGrad(" + tex + ", " + Uv(c.Args[1]) + ", " + Dv(c.Args[2]) + ", " + Dv(c.Args[3]) + ")";
+                return "textureGrad(" + tex + ", " + Uv(c.Args[1], s.FrameTexture) + ", " + Dv(c.Args[2], s.FrameTexture) + ", " + Dv(c.Args[3], s.FrameTexture) + ")";
             case "Load":
             {
                 var iv3 = HlslType.Vector(HlslScalar.Int, 3);
                 var p = E(c.Args[0], c.Args[0].Type.IsVector && c.Args[0].Type.Rows >= 3 ? iv3 : HlslType.Vector(HlslScalar.Int, 2));
                 var mip = c.Args[0].Type.Rows >= 3 ? Wrap(p) + ".z" : "0";
-                return "texelFetch(" + tex + ", ivec2(" + Wrap(p) + ".x, textureSize(" + tex + ", " + mip + ").y - 1 - " + Wrap(p) + ".y), " + mip + ")";
+                var y = s.FrameTexture ? Wrap(p) + ".y" : "textureSize(" + tex + ", " + mip + ").y - 1 - " + Wrap(p) + ".y";
+                return "texelFetch(" + tex + ", ivec2(" + Wrap(p) + ".x, " + y + "), " + mip + ")";
             }
         }
         throw new ShaderConversionException($"textures here have no '.{c.Name}()'");
@@ -1314,8 +1342,9 @@ internal sealed class GodotShaderWriter
         sb.Append(text.StartsWith("(") && text.EndsWith(")") && (e is UnaryExpr) ? text[1..^1] : text).Append(";\n");
     }
 
-    // LOOPS. the sandbox only takes "for (...; i < 64; ...)" with a literal bound, anything else is rewritten into
-    // that shape with a break, the cap noted
+    // LOOPS
+    // the sandbox only takes a for loop with a literal bound like i < 64, bloody pain, so anything else gets rewritten
+    // into that shape with a break and the cap noted - xlinka
 
     private static long? Bound(ForStmt f, HlslBinder b, out string? counter)
     {

@@ -16,6 +16,7 @@ internal sealed class HlslBuiltinValue
     public string? Note;
     // a sampler that has nothing to read here, every fetch from it gives this
     public string? StandIn;
+    public string? FrameTextureHint;
 
     private static readonly Regex FrameMember = new(@"\bF\.(\w+)", RegexOptions.Compiled);
 
@@ -33,6 +34,9 @@ internal sealed class HlslBuiltinValue
         ("proj", "mat4", "PROJECTION_MATRIX", "PROJECTION_MATRIX"),
         ("inv_view", "mat4", "INV_VIEW_MATRIX", "INV_VIEW_MATRIX"),
         ("inv_proj", "mat4", "INV_PROJECTION_MATRIX", "INV_PROJECTION_MATRIX"),
+        ("near", "float", NearPlane, NearPlane),
+        ("far", "float", FarPlane, FarPlane),
+        ("clip_far", "float", "CLIP_SPACE_FAR", "CLIP_SPACE_FAR"),
         ("cam", "vec3", "CAMERA_POSITION_WORLD", "CAMERA_POSITION_WORLD"),
         ("time", "float", "TIME", "TIME"),
         ("viewport", "vec2", "VIEWPORT_SIZE", "VIEWPORT_SIZE"),
@@ -46,6 +50,9 @@ internal sealed class HlslBuiltinValue
         ("wpos", "vec3", "(MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz", "(INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz"),
         ("kill", "bool", "false", "false"),
     };
+
+    private const string NearPlane = "abs(INV_PROJECTION_MATRIX[3].z + INV_PROJECTION_MATRIX[2].z) / max(abs(INV_PROJECTION_MATRIX[3].w + INV_PROJECTION_MATRIX[2].w), 0.00000001)";
+    private const string FarPlane = "abs(INV_PROJECTION_MATRIX[3].z + INV_PROJECTION_MATRIX[2].z * CLIP_SPACE_FAR) / max(abs(INV_PROJECTION_MATRIX[3].w + INV_PROJECTION_MATRIX[2].w * CLIP_SPACE_FAR), 0.00000001)";
 
     // the fixed light a lit shader reads, soft white from high up
     public const string LightDirection = "vec3(0.3626, 0.8806, 0.3049)";
@@ -72,6 +79,11 @@ internal sealed class HlslBuiltinValue
             foreach (var name in names)
                 t[name] = new HlslBuiltinValue { Name = name, Type = HlslType.Sampler(shape), Expr = "", Note = note, StandIn = standIn };
         }
+        void FrameSampler(string hint, params string[] names)
+        {
+            foreach (var name in names)
+                t[name] = new HlslBuiltinValue { Name = name, Type = HlslType.Sampler(SamplerShape.Tex2D), FrameTextureHint = hint };
+        }
 
         Add(m4, "F.model", null, "unity_ObjectToWorld", "UNITY_MATRIX_M");
         Add(m4, "inverse(F.model)", null, "unity_WorldToObject", "UNITY_MATRIX_I_M");
@@ -89,10 +101,11 @@ internal sealed class HlslBuiltinValue
         Add(v4, "cos(vec4(F.time / 8.0, F.time / 4.0, F.time / 2.0, F.time))", null, "_CosTime");
         Add(v4, "vec4(0.016667, 60.0, 0.016667, 60.0)", "frame time is read as 60 frames a second", "unity_DeltaTime");
         Add(v3, "F.cam", null, "_WorldSpaceCameraPos", "_VRChatMirrorCameraPos");
-        Add(v4, "vec4(1.0, 0.05, 4000.0, 0.00025)", "camera near and far planes are fixed values", "_ProjectionParams");
+        Add(v4, "vec4(1.0, F.near, F.far, 1.0 / F.far)", null, "_ProjectionParams");
         Add(v4, "vec4(F.viewport, 1.0 + 1.0 / F.viewport)", null, "_ScreenParams");
-        Add(v4, "vec4(79999.0, 1.0, 19.99975, 0.00025)", "depth values read as an empty scene", "_ZBufferParams");
-        Add(v4, "vec4(1.0, 1.0, 0.0, 0.0)", null, "unity_OrthoParams");
+        Add(v4, "vec4(F.far / F.near - 1.0, 1.0, 1.0 / F.near - 1.0 / F.far, 1.0 / F.far)", null, "_ZBufferParams");
+        Add(v4, "vec4(2.0 / abs(F.proj[0][0]), 2.0 / abs(F.proj[1][1]), 0.0, abs(F.proj[3][3]) > 0.5 ? 1.0 : 0.0)", null, "unity_OrthoParams");
+        Add(HlslType.Float, "F.clip_far", null, "_lmClipFar");
         Add(v4, "vec4(" + LightDirection + ", 0.0)", "the main light is a fixed light from above", "_WorldSpaceLightPos0");
         Add(v4, LightColor, "the main light is a fixed light from above", "_LightColor0", "_LightColor");
         Add(v4, "vec4(0.0)", "per-vertex lights are left out", "unity_4LightPosX0", "unity_4LightPosY0", "unity_4LightPosZ0", "unity_4LightAtten0");
@@ -125,9 +138,10 @@ internal sealed class HlslBuiltinValue
         Add(v3, "F.wn", null, "_lmNormalW");
         Add(v3, "normalize(F.cam - F.wpos)", null, "_lmViewDirW");
 
-        Sampler(SamplerShape.Tex2D, "vec4(0.0)", "depth reads see an empty scene", "_CameraDepthTexture", "_LastCameraDepthTexture");
-        Sampler(SamplerShape.Tex2D, "vec4(0.5, 0.5, 1.0, 1.0)", "depth reads see an empty scene", "_CameraDepthNormalsTexture");
-        Sampler(SamplerShape.Tex2D, "vec4(0.0, 0.0, 0.0, 1.0)", "screen reads are kept private, they read black", "_GrabTexture", "_CameraOpaqueTexture");
+        FrameSampler("hint_depth_texture", "_CameraDepthTexture");
+        FrameSampler("last_camera_depth", "_LastCameraDepthTexture");
+        FrameSampler("packed_depth_normals", "_CameraDepthNormalsTexture");
+        FrameSampler("hint_screen_texture", "_GrabTexture", "_CameraOpaqueTexture");
         Sampler(SamplerShape.Cube, "vec4(0.32, 0.34, 0.37, 1.0)", "reflections show a flat sky colour", "unity_SpecCube0", "unity_SpecCube1");
         Sampler(SamplerShape.Tex2D, "vec4(1.0)", "baked lightmaps are left out", "unity_Lightmap", "unity_LightmapInd", "unity_DynamicLightmap",
             "unity_DynamicDirectionality", "unity_ShadowMask");

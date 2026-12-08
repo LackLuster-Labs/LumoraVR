@@ -29,7 +29,7 @@ public static partial class UnityAvatarBuilder
                     if (entry.Value.Target is { IsDestroyed: false } bone)
                         rigBones.Add(bone);
             var jiggleRoots = new HashSet<Slot>();
-            foreach (var chain in _model.GetComponentsInChildren<DynamicBoneChain>())
+            foreach (var chain in _model.GetComponentsInChildren<SpringChain>())
                 if (chain.Root.Target is { } root)
                     jiggleRoots.Add(root);
             var constrained = new Dictionary<Slot, List<TransformConstraint>>();
@@ -160,7 +160,7 @@ public static partial class UnityAvatarBuilder
         private static bool FullParentCopy(TransformConstraint c)
         {
             if (c.IsDestroyed || !c.Enabled.Value || c.Kind.Value != ConstraintKind.Parent || c.LocalSpace.Value
-                || c.FreezeToWorld.Value || c.Weight.Value < 0.999f || c.Weight.IsDriven)
+                || c.FreezeToWorld.Value || c.Weight.Value < 0.999f || c.Weight.IsDriven || c.Active.Value < 0.999f || c.Active.IsDriven)
                 return false;
             if (!(c.AffectPositionX.Value && c.AffectPositionY.Value && c.AffectPositionZ.Value
                   && c.AffectRotationX.Value && c.AffectRotationY.Value && c.AffectRotationZ.Value))
@@ -198,7 +198,7 @@ public static partial class UnityAvatarBuilder
             {
                 if (turn.Kind.Value is not (ConstraintKind.Rotation or ConstraintKind.Aim or ConstraintKind.LookAt))
                     return null;
-                if (turn.Enabled.IsDriven || turn.FreezeToWorld.Value || turn.Weight.IsDriven || turn.Sources.Any(t => t.Weight.IsDriven))
+                if (turn.Enabled.IsDriven || turn.Active.IsDriven || turn.FreezeToWorld.Value || turn.Weight.IsDriven || turn.Sources.Any(t => t.Weight.IsDriven))
                     return null;
                 if (turn.UpObject.Target is { IsDestroyed: false } up && stranding(up) != null)
                     return null;
@@ -214,6 +214,7 @@ public static partial class UnityAvatarBuilder
             to.Enabled.Value = from.Enabled.Value;
             to.Kind.Value = from.Kind.Value;
             to.Weight.Value = from.Weight.Value;
+            to.Active.Value = from.Active.Value;
             to.LocalSpace.Value = from.LocalSpace.Value;
             to.RestPosition.Value = from.RestPosition.Value;
             to.RestRotation.Value = from.RestRotation.Value;

@@ -71,34 +71,35 @@ internal sealed class UnityWorldScripts
     public double HarvestSeconds, ConvertSeconds, CompileSeconds, PlaceSeconds;
 
     private readonly UnityPackageArchive _archive;
-    private readonly PackageScriptProgram _program = new();
+    private readonly PackageScriptProgram _program;
     private readonly Dictionary<string, PackageScriptClass?> _classByScript = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string?> _sourceByProgram = new(StringComparer.OrdinalIgnoreCase);
 
-    private UnityWorldScripts(UnityPackageArchive archive)
+    private UnityWorldScripts(UnityPackageArchive archive, bool createCloudVariables)
     {
         _archive = archive;
+        _program = new PackageScriptProgram { CreateCloudVariables = createCloudVariables };
     }
 
     // ---------------------------------------------------------------- harvest
 
     // a script reader that falls over leaves the world as it would have been with no scripts, never a failed import
-    public static UnityWorldScripts Harvest(UnityPackageArchive archive, UnityWorldScene scene, NodeRegistry registry)
+    public static UnityWorldScripts Harvest(UnityPackageArchive archive, UnityWorldScene scene, NodeRegistry registry, bool createCloudVariables)
     {
         try
         {
-            return HarvestAll(archive, scene, registry);
+            return HarvestAll(archive, scene, registry, createCloudVariables);
         }
         catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
         {
             Logger.Warn($"UnityWorld: the package scripts could not be read, the world comes in without them: {ex}");
-            return new UnityWorldScripts(archive);
+            return new UnityWorldScripts(archive, createCloudVariables);
         }
     }
 
-    private static UnityWorldScripts HarvestAll(UnityPackageArchive archive, UnityWorldScene scene, NodeRegistry registry)
+    private static UnityWorldScripts HarvestAll(UnityPackageArchive archive, UnityWorldScene scene, NodeRegistry registry, bool createCloudVariables)
     {
-        var scripts = new UnityWorldScripts(archive);
+        var scripts = new UnityWorldScripts(archive, createCloudVariables);
         var clock = Stopwatch.StartNew();
         // a behaviour leans on any script in the project, base classes, enums and partial parts in other files
         foreach (var asset in archive.OfExtension(".cs"))
@@ -131,8 +132,7 @@ internal sealed class UnityWorldScripts
         return scripts;
     }
 
-    // node graph programs the scene's behaviours run, written out as script text before the program is read, so
-    // each comes in through the same lowering as a script. its text sits beside the program asset's own path
+    // graph programs get written out as script text first so they go through the same lowering as a script - xlinka
     private readonly HashSet<string> _graphSources = new(StringComparer.Ordinal);
     public int GraphNodes, GraphLeftOut;
 
@@ -183,7 +183,7 @@ internal sealed class UnityWorldScripts
     private Dictionary<string, UnityPackageAsset>? _compiledByName;
     public int LiftedPrograms, LiftedBehaviours, LiftFailed, LiftedStepped, LiftedLookups;
 
-    // a behaviour document: the runtime's own script, or one standing in for it that carries its program and values
+    // the behaviour's own script or a proxy standing in for it with the program and values - xlinka
     internal static bool IsBehaviourDocument(UnityDocument doc) => doc.ClassId == UnityWorldObjects.MonoBehaviourClass
         && (doc["m_Script"]?.Ref.Guid == BehaviourScript || doc["serializedProgramAsset"] != null && doc["serializedPublicVariablesBytesString"] != null);
 
@@ -223,8 +223,7 @@ internal sealed class UnityWorldScripts
         }
         if (wanted.Count == 0)
             return;
-        // the class each program stands for by the number it was compiled with, its script's class or the name its lift
-        // will have, so a lookup by class in one lift names the class another becomes
+        // keyed by compile number so a class lookup in one lift names the class another becomes - xlinka
         var classes = new Dictionary<long, string>();
         foreach (var asset in _compiledByName!.Values)
         {
@@ -284,8 +283,7 @@ internal sealed class UnityWorldScripts
             Declare(nested, path, into);
     }
 
-    // the compiled program a behaviour runs: the one named after its program asset, the one it points at, or the one
-    // its program asset points at
+    // the one named after its program asset, else the one it points at, else the one that asset points at - xlinka
     private UnityPackageAsset? CompiledProgram(string key, UnityDocument doc)
     {
         if (_compiledByName == null)
@@ -437,8 +435,7 @@ internal sealed class UnityWorldScripts
             StubPrograms++;
     }
 
-    // a graph behaviour's own values, from the binary table on it, objects through the list beside it. filling, it only
-    // gives what the field copy beside the behaviour left out
+    // with fill on it only gives what the field copy beside the behaviour left out - xlinka
     private void ReadTable(UnityWorldScene scene, Found found, UnityDocument backing, bool fill = false)
     {
         var objects = backing["publicVariablesUnityEngineObjects"] as UnitySeq;
@@ -475,7 +472,6 @@ internal sealed class UnityWorldScripts
         return PackageScriptValue.Nothing;
     }
 
-    // one behaviour: the program it ran, the script that program was made from, the field values its proxy holds
     private void Read(UnityWorldScene scene, UnityWorldNode node, UnityDocument backing)
     {
         var programGuid = ProgramKey(backing);
@@ -507,7 +503,7 @@ internal sealed class UnityWorldScripts
         {
             Node = node,
             Class = owner,
-            Instance = new PackageScriptInstance { ObjectName = node.Name, SyncMethod = backing["_syncMethod"]?.Int() ?? 0 },
+            Instance = new PackageScriptInstance { ObjectName = node.Name, SyncMethod = backing["_syncMethod"]?.Int() ?? 0, EmptyStaysEmpty = proxy != null },
         };
         bool lifted = _liftedSources.Contains(source);
         if (lifted)
@@ -535,8 +531,8 @@ internal sealed class UnityWorldScripts
         Behaviours.Add(found);
     }
 
-    // a field holding another behaviour holds that behaviour's graph, whichever of its two documents it points at. the
-    // texts every behaviour was saved with are names an event can be sent by, so the by-name entries know them
+    // a field holding another behaviour gets its graph whichever of its two documents it points at. any text a
+    // behaviour was saved with could be an event name so the by-name entries learn them all - xlinka
     private void LinkBehaviours()
     {
         var byId = new Dictionary<long, Found>();
@@ -558,8 +554,7 @@ internal sealed class UnityWorldScripts
             }
             foreach (var value in found.Instance.Values.Values)
                 Texts(value, names);
-            // a field that names the variable a by-name read or write reaches, saved with a text: that text is a field
-            // another script's graph is read or written by
+            // a text a by-name read or write uses names a field on another script's graph - xlinka
             foreach (var (key, value) in found.Instance.Values)
             {
                 if (value.Kind != PackageScriptValueKind.String || string.IsNullOrEmpty(value.Text) || value.Text.Length > 256)
@@ -617,8 +612,8 @@ internal sealed class UnityWorldScripts
         return owner;
     }
 
-    // the proxy's own fields in the file's plain form, overrides already applied by the prefab read. object
-    // references are keyed by field so instances that differ only in what they point at share a conversion
+    // prefab overrides are already applied here. object refs key by field so instances that only differ in what they
+    // point at share one conversion - xlinka
     private void ReadFields(UnityWorldScene scene, Found found, UnityDocument proxy)
     {
         foreach (var field in found.Class.AllFields())
@@ -684,8 +679,7 @@ internal sealed class UnityWorldScripts
         return lanes.Count >= 2 ? lanes.ToArray() : null;
     }
 
-    // a text file is its words. a material, a picture, a mesh in a model or a sound is bound to what the build makes
-    // of it, anything else the import does not carry
+    // text is its words, materials pictures meshes and sounds bind to what the build made, anything else drops - xlinka
     private PackageScriptValue AssetValue(Found found, string key, string guid, long fileId)
     {
         var asset = _archive.Find(guid);
@@ -891,8 +885,7 @@ internal sealed class UnityWorldScripts
         CompileSeconds = clock.Elapsed.TotalSeconds;
         clock.Restart();
 
-        // the graphs of one import start together, none of them runs a flow before the last is placed and every one
-        // that will run is running, on load from a save the same way
+        // an import's graphs start together, no flow runs till the last is placed and running, same on load - xlinka
         var pending = new Queue<Found>(Behaviours.Where(b => b.Conversion?.Graph != null && b.Node.Slot is { IsDestroyed: false }));
         ScriptStartTogether? together = null;
         if (pending.Count > 0)
@@ -915,16 +908,35 @@ internal sealed class UnityWorldScripts
                 together.Gathering.Value = true;
             }).ConfigureAwait(false);
         }
+        // a behaviour's graph is made a slice at a time too, the table's main one alone was a third of a second in one
+        // frame - xlinka
+        ScriptGraphMaker? making = null;
+        Found? makingFor = null;
         try
         {
-            while (pending.Count > 0)
+            while (pending.Count > 0 || making != null)
             {
                 cancel.ThrowIfCancellationRequested();
                 await onWorld(() =>
                 {
-                    var slice = Stopwatch.StartNew();
-                    while (pending.Count > 0 && slice.Elapsed.TotalMilliseconds < 4)
-                        Place(pending.Dequeue(), root);
+                    long started = Stopwatch.GetTimestamp();
+                    while (pending.Count > 0 || making != null)
+                    {
+                        long left = PlaceSliceTicks - (Stopwatch.GetTimestamp() - started);
+                        if (left <= 0)
+                            break;
+                        if (making == null)
+                        {
+                            makingFor = pending.Dequeue();
+                            making = Begin(makingFor, root);
+                        }
+                        if (making.Step(left))
+                        {
+                            makingFor!.Placed = true;
+                            Placed++;
+                            making = null;
+                        }
+                    }
                 }).ConfigureAwait(false);
             }
             var wires = new Queue<Wire>(Wires);
@@ -949,6 +961,9 @@ internal sealed class UnityWorldScripts
         }
         finally
         {
+            // a graph left half made groups what it has
+            if (making is { } unfinished)
+                await onWorld(unfinished.Abandon).ConfigureAwait(false);
             if (together != null)
             {
                 await onWorld(() =>
@@ -1062,7 +1077,7 @@ internal sealed class UnityWorldScripts
         if (bodies.Count == 0)
             return;
         text.Append('\n');
-        string trigger = wire.Kind == "button" ? $"OnPressed(source: {source})" : $"OnValueChanged(source: {source})";
+        string trigger = wire.Kind == "button" ? $"OnPressed(source: {source})" : $"OnFieldChanged(source: {source})";
         foreach (var body in bodies)
             text.Append($"on {trigger} {{\n    {body}\n}}\n");
         var parsed = LoomText.Parse(text.ToString(), ScriptEnvironment.Registry);
@@ -1081,8 +1096,7 @@ internal sealed class UnityWorldScripts
 
     private static string Quote(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
-    // a property of another control the package sets straight from a call: a slider's value, a toggle's tick, whether
-    // a control takes presses at all. the value is the one the call carries, or the changed control's own -xlinka
+    // slider value, toggle tick or interactable set straight from a call, with its value or the control's - xlinka
     private static string? PropertyCall(string kind, string method, int mode, bool flag, float number, Slot target, string name)
     {
         string type, field, of;
@@ -1094,8 +1108,8 @@ internal sealed class UnityWorldScripts
             case "set_isOn" when target.GetComponent<Helio.UI.Checkbox>() != null:
                 (type, field, of) = ("Checkbox", "IsChecked", "bool");
                 break;
-            case "set_interactable" when target.GetComponent<Helio.UI.InteractionElement>() != null:
-                (type, field, of) = ("InteractionElement", "Interactable", "bool");
+            case "set_interactable" when target.GetComponent<Helio.UI.PointerElement>() != null:
+                (type, field, of) = ("PointerElement", "Interactable", "bool");
                 break;
             default:
                 return null;
@@ -1112,7 +1126,10 @@ internal sealed class UnityWorldScripts
             : $"SetField<{of}>(field: FieldNamed<{of}>(component: FindComponent(slot: {name}, type: \"{type}\"), name: \"{field}\"), value: {value});";
     }
 
-    private void Place(Found found, Slot root)
+    private static readonly long PlaceSliceTicks = Stopwatch.Frequency * 4 / 1000;
+
+    // the maker for one behaviour's graph, the caller steps it and counts it placed once done
+    private ScriptGraphMaker Begin(Found found, Slot root)
     {
         var conversion = found.Conversion!;
         var host = found.Node.Slot!;
@@ -1135,8 +1152,6 @@ internal sealed class UnityWorldScripts
         }
         var graph = conversion.Graph!;
         // laid out once for every behaviour it stands for, before the compile -xlinka
-        ScriptGraphPacking.MakeNodes(home, graph, bindings, ScriptGraphPlacement.Above(home, ScriptGraphLayout.Extent(graph, GraphLanguage.Script)), packed: true, arranged: true);
-        found.Placed = true;
-        Placed++;
+        return new ScriptGraphMaker(home, graph, bindings, ScriptGraphPlacement.Above(home, ScriptGraphLayout.Extent(graph, GraphLanguage.Script)), packed: true, arranged: true);
     }
 }

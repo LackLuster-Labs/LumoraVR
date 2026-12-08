@@ -73,8 +73,14 @@ public static class UnityFullController
             bool bodyOnly = false;
             void AddController(UnityNode? wrapped, int type)
             {
-                if (UnityVrcFury.Guid(wrapped) is not { } guid || Controller(guid) is not { } c)
+                if (UnityVrcFury.Guid(wrapped) is not { } guid)
                     return;
+                // one the package leaves out is noted with the path the project knew it by, ours stands in for it - xlinka
+                if (Controller(guid) is not { } c)
+                {
+                    merge.Absent.Add((type, guid, UnityVrcFury.Path(wrapped) ?? ""));
+                    return;
+                }
                 if (type is 6 or 7 or 8 || type == 0 && !CarriesMotions(archive, c))
                 {
                     bodyOnly = true;
@@ -82,6 +88,7 @@ public static class UnityFullController
                 }
                 merge.Controllers.Add((type, guid));
                 names.UnionWith(c.Parameters.Select(p => p.Name));
+                merge.Reads.UnionWith(c.ReferencedParameters());
             }
             if (data["controllers"] is UnitySeq list)
                 foreach (var item in list.Items)
@@ -121,7 +128,13 @@ public static class UnityFullController
             if (Trim(data["addPrefix"]?.Text) is { Length: > 0 } added)
                 merge.Rewrites.Add(("", added, false));
 
-            if (merge.Controllers.Count == 0 && (merge.Menus.Count == 0 || bodyOnly))
+            // switches and dials around a merge that lacks a controller are what fed it
+            if (merge.Absent.Count > 0)
+                foreach (var toggle in candidate.Toggles)
+                    if (toggle.Data is { } d && toggle.Feature == "Toggle" && (d["useGlobalParam"]?.Int() ?? 0) != 0
+                        && d["globalParam"]?.Text?.Trim() is { Length: > 0 } global && Related(toggle.Node, part.Node))
+                        merge.Inputs.Add((d["name"]?.Text ?? global, global, (d["slider"]?.Int() ?? 0) != 0));
+            if (merge.Controllers.Count == 0 && (merge.Menus.Count == 0 || bodyOnly) && merge.Absent.Count == 0)
             {
                 if (bodyOnly)
                     Logger.Debug($"UnityPackage: full controller '{merge.Name}' only replaces locomotion; left out");
@@ -215,6 +228,18 @@ public static class UnityFullController
     }
 
     private static string Trim(string? path) => (path ?? "").Trim().Trim('/');
+
+    // one object holds the other, or they are the same object
+    private static bool Related(UnityNodeRef a, UnityNodeRef b)
+    {
+        for (var at = a; at != null; at = at.Parent)
+            if (ReferenceEquals(at, b))
+                return true;
+        for (var at = b; at != null; at = at.Parent)
+            if (ReferenceEquals(at, a))
+                return true;
+        return false;
+    }
 
     // most of the clips and blend trees the controller's states play are in the package
     private static bool CarriesMotions(UnityPackageArchive archive, UnityAnimatorController controller)

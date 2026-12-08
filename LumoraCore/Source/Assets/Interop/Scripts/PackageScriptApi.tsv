@@ -2,7 +2,8 @@
 # type lines: type, the name scripts use, the name signatures use, the Loom type or -, then options
 # member lines: the signature, then a LoomSharp expression over target and a0.., a block in braces, !why when
 # nothing does it yet, or - when it means nothing in a running world
-# helpers: pointOut pointIn dirOut dirIn vecOut vecIn rotOut rotIn cross the import's mirror and root, mirror and
+# helpers: pointOut pointIn dirOut dirIn vecOut vecIn rotOut rotIn cross the import's mirror and root, personOut personIn
+# do the same for a person's own rotation with the half turn their facing takes, mirror and
 # mirrorQ only the mirror, text notNull enumName tracking parts read the argument's own type, owner is an object's
 # owner as every machine reads it, keep hands a person's kept values to a flow of their own that writes them
 #
@@ -58,7 +59,7 @@ type	UnityEngine.Animations.PositionConstraint	UnityEngineAnimationsPositionCons
 type	UnityEngine.UI.Graphic	UnityEngineUIGraphic	slot	base=UnityEngine.Behaviour
 type	UnityEngine.UI.Text	UnityEngineUIText	slot	base=UnityEngine.UI.Graphic	component=Text
 type	UnityEngine.UI.Image	UnityEngineUIImage	slot	base=UnityEngine.UI.Graphic	component=Image
-type	UnityEngine.UI.Selectable	UnityEngineUISelectable	slot	base=UnityEngine.Behaviour	component=InteractionElement
+type	UnityEngine.UI.Selectable	UnityEngineUISelectable	slot	base=UnityEngine.Behaviour	component=PointerElement
 type	UnityEngine.UI.Button	UnityEngineUIButton	slot	base=UnityEngine.UI.Selectable	component=Button
 type	UnityEngine.UI.Slider	UnityEngineUISlider	slot	base=UnityEngine.UI.Selectable	component=Slider
 type	UnityEngine.UI.Toggle	UnityEngineUIToggle	slot	base=UnityEngine.UI.Selectable	component=Checkbox
@@ -412,8 +413,8 @@ UnityEngineGameObject.__get_name__SystemString	2	SlotName(slot: target)
 UnityEngineGameObject.__set_name__SystemString__SystemVoid	2	SetSlotName(slot: target, name: a0)
 # a layer here is only whether people bump into the object, the one thing a script changes one for: the walk through
 # layer is a collider people pass through, any other is one they meet. an object with no collider reads as default
-UnityEngineGameObject.__get_layer__SystemInt32	2	{ s0 = share(FindComponent(slot: target, type: "Collider")); result = Conditional<int>(condition: Or(a: IsNull<component>(value: s0).null, b: GetField<bool>(field: FieldNamed<bool>(component: s0, name: "CharacterCollider"))), whenTrue: 0, whenFalse: 17); }
-UnityEngineGameObject.__set_layer__SystemInt32__SystemVoid	2	{ s0 = share(FieldNamed<bool>(component: FindComponent(slot: target, type: "Collider"), name: "CharacterCollider")); if (condition: Not(value: IsNull<field<bool>>(value: s0).null)) { SetField<bool>(field: s0, value: NotEqual<int,int>(a: a0, b: 17)); } }
+UnityEngineGameObject.__get_layer__SystemInt32	2	{ s0 = share(FindComponent(slot: target, type: "Collider")); result = Conditional<int>(condition: Or(a: IsNull<component>(value: s0).null, b: GetField<bool>(field: FieldNamed<bool>(component: s0, name: "CharacterSolid"))), whenTrue: 0, whenFalse: 17); }
+UnityEngineGameObject.__set_layer__SystemInt32__SystemVoid	2	{ s0 = share(FieldNamed<bool>(component: FindComponent(slot: target, type: "Collider"), name: "CharacterSolid")); if (condition: Not(value: IsNull<field<bool>>(value: s0).null)) { SetField<bool>(field: s0, value: NotEqual<int,int>(a: a0, b: 17)); } }
 UnityEngineGameObject.__GetComponent__T	3	target
 UnityEngineGameObject.__GetComponent__SystemType__UnityEngineComponent	3	target
 UnityEngineGameObject.__GetComponentInChildren__T	3	!none
@@ -511,9 +512,9 @@ VRCSDKBaseVRCPlayerApi.__get_isLocal__SystemBoolean	2	IsMachineUser(user: target
 VRCSDKBaseVRCPlayerApi.__get_displayName__SystemString	2	UserName(user: target)
 VRCSDKBaseVRCPlayerApi.__IsValid__SystemBoolean	2	notNull(target)
 VRCSDKBaseVRCPlayerApi.__GetPosition__UnityEngineVector3	2	pointOut(UserBodyPose(user: target).feet)
-VRCSDKBaseVRCPlayerApi.__GetRotation__UnityEngineQuaternion	2	rotOut(UserBodyPose(user: target).feetRotation)
+VRCSDKBaseVRCPlayerApi.__GetRotation__UnityEngineQuaternion	2	personOut(UserBodyPose(user: target).feetRotation)
 VRCSDKBaseVRCPlayerApi.__GetTrackingData__VRCSDKBaseVRCPlayerApiTrackingDataType__VRCSDKBaseVRCPlayerApiTrackingData	3	tracking(target, a0)
-VRCSDKBaseVRCPlayerApi.__GetVelocity__UnityEngineVector3	2	vecOut(UserVelocity(user: target))
+VRCSDKBaseVRCPlayerApi.__GetVelocity__UnityEngineVector3	2	vecOut(UserBodyVelocity(user: target))
 VRCSDKBaseVRCPlayerApi.__SetVelocity__UnityEngineVector3__SystemVoid	2	SetUserVelocity(user: target, velocity: vecIn(a0))
 VRCSDKBaseVRCPlayerApi.__IsPlayerGrounded__SystemBoolean	2	UserOnGround(user: target).grounded
 VRCSDKBaseVRCPlayerApi.__get_playerId__SystemInt32	2	UserSessionNumber(user: target)
@@ -522,11 +523,11 @@ VRCSDKBaseVRCPlayerApi.__get_isInstanceOwner__SystemBoolean	2	IsSessionHost(user
 VRCSDKBaseVRCPlayerApi.__IsOwner__UnityEngineGameObject__SystemBoolean	3	IsSame<user>(a: owner(a0), b: target).same
 VRCSDKBaseVRCPlayerApi.__IsUserInVR__SystemBoolean	2	IsEqual<int,int>(a: EnumToNumber<headOutputDevice>(value: UserDevice(user: target).headDevice), b: 2)
 VRCSDKBaseVRCPlayerApi.__GetPlayerById__SystemInt32__VRCSDKBaseVRCPlayerApi	2	UserFromSessionNumber(number: a0)
-VRCSDKBaseVRCPlayerApi.__GetBonePosition__UnityEngineHumanBodyBones__UnityEngineVector3	3	pointOut(SlotPosition(slot: UserBoneSlot(user: target, node: bone(a0))))
-VRCSDKBaseVRCPlayerApi.__GetBoneRotation__UnityEngineHumanBodyBones__UnityEngineQuaternion	3	rotOut(SlotRotation(slot: UserBoneSlot(user: target, node: bone(a0))))
-VRCSDKBaseVRCPlayerApi.__TeleportTo__UnityEngineVector3_UnityEngineQuaternion__SystemVoid	3	PlaceFeet(user: target, position: pointIn(a0), rotation: rotIn(a1))
-VRCSDKBaseVRCPlayerApi.__TeleportTo__UnityEngineVector3_UnityEngineQuaternion_VRCSDKBaseVRC_SceneDescriptorSpawnOrientation__SystemVoid	4	PlaceFeet(user: target, position: pointIn(a0), rotation: rotIn(a1))
-VRCSDKBaseVRCPlayerApi.__TeleportTo__UnityEngineVector3_UnityEngineQuaternion_VRCSDKBaseVRC_SceneDescriptorSpawnOrientation_SystemBoolean__SystemVoid	5	PlaceFeet(user: target, position: pointIn(a0), rotation: rotIn(a1))
+VRCSDKBaseVRCPlayerApi.__GetBonePosition__UnityEngineHumanBodyBones__UnityEngineVector3	3	{ s0 = UserBoneSlot(user: target, node: bone(a0)); result = Conditional<float3>(condition: IsNull<slot>(value: s0).null, whenTrue: [0, 0, 0], whenFalse: pointOut(SlotPosition(slot: s0))); }
+VRCSDKBaseVRCPlayerApi.__GetBoneRotation__UnityEngineHumanBodyBones__UnityEngineQuaternion	3	{ s0 = UserBoneSlot(user: target, node: bone(a0)); result = Conditional<floatQ>(condition: IsNull<slot>(value: s0).null, whenTrue: [0, 0, 0, 1], whenFalse: rotOut(SlotRotation(slot: s0))); }
+VRCSDKBaseVRCPlayerApi.__TeleportTo__UnityEngineVector3_UnityEngineQuaternion__SystemVoid	3	PlaceFeet(user: target, position: pointIn(a0), rotation: personIn(a1))
+VRCSDKBaseVRCPlayerApi.__TeleportTo__UnityEngineVector3_UnityEngineQuaternion_VRCSDKBaseVRC_SceneDescriptorSpawnOrientation__SystemVoid	4	PlaceFeet(user: target, position: pointIn(a0), rotation: personIn(a1))
+VRCSDKBaseVRCPlayerApi.__TeleportTo__UnityEngineVector3_UnityEngineQuaternion_VRCSDKBaseVRC_SceneDescriptorSpawnOrientation_SystemBoolean__SystemVoid	5	PlaceFeet(user: target, position: pointIn(a0), rotation: personIn(a1))
 VRCSDKBaseVRCPlayerApi.__Immobilize__SystemBoolean__SystemVoid	2	HoldUserStill(user: target, still: a0)
 # a buzz in a hand of the person whose machine runs it, for that long at that strength. the pitch has no say here
 VRCSDKBaseVRCPlayerApi.__PlayHapticEventInHand__VRCSDKBaseVRC_PickupPickupHand_SystemSingle_SystemSingle_SystemSingle__SystemVoid	5	HapticPulse<bool,float,float>(right: IsEqual<int,int>(a: a0, b: 2), strength: Clamp<float,float,float>(value: a2, min: 0f, max: 1f), seconds: a1)
@@ -706,7 +707,7 @@ VRCSDK3PersistencePlayerData.__GetLong__VRCSDKBaseVRCPlayerApi_SystemString__Sys
 VRCSDK3PersistencePlayerData.__TryGetLong__VRCSDKBaseVRCPlayerApi_SystemString_SystemInt64Ref__SystemBoolean	4	{ s0 = share(JsonGet<long>(object: JsonParseObject(text: CloudVariableValue<string>(path: playerData()).value).object, key: a1)); result = s0.found; a2 = s0.value; }
 VRCSDK3PersistencePlayerData.__HasKey__VRCSDKBaseVRCPlayerApi_SystemString__SystemBoolean	3	JsonHasKey(object: JsonParseObject(text: CloudVariableValue<string>(path: playerData()).value).object, key: a1)
 # an imported canvas's pieces are ours: text of either kind is a Text, a picture an Image, a slider a Slider, a toggle a
-# Checkbox, and every control answers to InteractionElement
+# Checkbox, and every control answers to PointerElement
 UnityEngineUIText.__get_text__SystemString	2	GetField<string>(field: FieldNamed<string>(component: FindComponent(slot: target, type: "Text"), name: "Content"))
 UnityEngineUIText.__set_text__SystemString__SystemVoid	2	SetField<string>(field: FieldNamed<string>(component: FindComponent(slot: target, type: "Text"), name: "Content"), value: a0)
 UnityEngineUIText.__get_color__UnityEngineColor	2	GetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Text"), name: "Color"))
@@ -727,12 +728,12 @@ UnityEngineUIImage.__set_color__UnityEngineColor__SystemVoid	2	SetField<color>(f
 UnityEngineUIImage.__get_fillAmount__SystemSingle	2	GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "Image"), name: "Fill"))
 UnityEngineUIImage.__set_fillAmount__SystemSingle__SystemVoid	2	{ s0 = share(FieldNamed<float>(component: FindComponent(slot: target, type: "Image"), name: "Fill")); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: Clamp<float,float,float>(value: a0, min: 0f, max: 1f)); } }
 # a button's colours are one base colour here, its hover and press tints are worked out from it
-UnityEngineUIButton.__get_colors__UnityEngineUIColorBlock	2	{ s0 = share(GetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "InteractionElement"), name: "BaseColor"))); result = parts(normalColor: s0, highlightedColor: s0, pressedColor: s0, selectedColor: s0, disabledColor: s0); }
-UnityEngineUIButton.__set_colors__UnityEngineUIColorBlock__SystemVoid	2	{ s0 = share(FieldNamed<color>(component: FindComponent(slot: target, type: "InteractionElement"), name: "BaseColor")); if (condition: Not(value: IsNull<field<color>>(value: s0).null)) { SetField<color>(field: s0, value: a0.normalColor); } }
+UnityEngineUIButton.__get_colors__UnityEngineUIColorBlock	2	{ s0 = share(GetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "PointerElement"), name: "BaseTint"))); result = parts(normalColor: s0, highlightedColor: s0, pressedColor: s0, selectedColor: s0, disabledColor: s0); }
+UnityEngineUIButton.__set_colors__UnityEngineUIColorBlock__SystemVoid	2	{ s0 = share(FieldNamed<color>(component: FindComponent(slot: target, type: "PointerElement"), name: "BaseTint")); if (condition: Not(value: IsNull<field<color>>(value: s0).null)) { SetField<color>(field: s0, value: a0.normalColor); } }
 UnityEngineUIToggle.__get_isOn__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "Checkbox"), name: "IsChecked"))
 UnityEngineUIToggle.__set_isOn__SystemBoolean__SystemVoid	2	SetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "Checkbox"), name: "IsChecked"), value: a0)
-UnityEngineUISelectable.__get_interactable__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "InteractionElement"), name: "Interactable"))
-UnityEngineUISelectable.__set_interactable__SystemBoolean__SystemVoid	2	SetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "InteractionElement"), name: "Interactable"), value: a0)
+UnityEngineUISelectable.__get_interactable__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "PointerElement"), name: "Interactable"))
+UnityEngineUISelectable.__set_interactable__SystemBoolean__SystemVoid	2	SetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "PointerElement"), name: "Interactable"), value: a0)
 UnityEngineTextAsset.__get_text__SystemString	2	target
 #
 # ---- physics and input

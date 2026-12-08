@@ -4,7 +4,7 @@
 namespace Lumora.Core.Assets.Interop;
 
 // missing or destroyed slots end flow
-// handedness conversion swaps left and right directions - xlinka
+// package forward becomes slot-local -Z at the script boundary - xlinka
 internal static partial class PackageNodeTable
 {
     private enum SlotArrival { Worked, Never, Named }
@@ -30,7 +30,7 @@ internal static partial class PackageNodeTable
         On("SetForward", s =>
         {
             if (SetterOnSlot(s, ("SetSlotDirection", "Forward", "direction", zero)) is { } aim)
-                s.Set(aim, "axis", "Forward");
+                s.Set(aim, "axis", "Backward");
         });
 
         // unwired the package writes nothing but still stops at a missing slot
@@ -99,7 +99,7 @@ internal static partial class PackageNodeTable
         // both fire before the save is written, on the saving machine, so whatever they set ends up in the save
         On("OnSaving", s =>
         {
-            string saving = s.Add("OnSaving");
+            string saving = s.Add("OnSave");
             s.Exit("Trigger", saving, "next");
         });
         Same(_ => { }, "OnSaving+Proxy");

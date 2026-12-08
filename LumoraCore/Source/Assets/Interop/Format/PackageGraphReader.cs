@@ -66,8 +66,10 @@ public static class PackageGraphReader
         byte[] document = Decompress(stream, header.Codec);
         int offset = 0;
         var node = ReadDocument(document, ref offset, document.Length, new Decoder());
-        return node as DataTreeDictionary
+        var root = node as DataTreeDictionary
             ?? throw new InvalidDataException("Package object graph root is not a dictionary.");
+        PackageInlineTypes.Gather(root);
+        return root;
     }
 
     private static byte[] Decompress(Stream stream, Codec codec)

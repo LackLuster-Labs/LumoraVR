@@ -18,6 +18,8 @@ public sealed class UnityModelMeta
     public readonly Dictionary<long, (int ClassId, string Name)> NamedIds = new();
     public float GlobalScale = 1f;
     public bool UseFileScale = true;
+    // off means the file's own second uv set is the lightmap one - xlinka
+    public bool GenerateLightmapUv;
     // use the file's saved shape weights as the renderers' starting weights
     public bool ShapeDefaults;
     // humanoid rigs, "Right Middle Distal" -> the models bone for it
@@ -58,6 +60,9 @@ public sealed class UnityModelMeta
 
     public string? HumanBone(int index)
         => index >= 0 && index < HumanBoneNames.Length && HumanBones.TryGetValue(HumanBoneNames[index], out var bone) ? bone : null;
+
+    // the humanoid slot itself, "LeftFoot", for a summary line that has to say which bone it wanted
+    public static string? HumanBoneLabel(int index) => index >= 0 && index < HumanBoneNames.Length ? HumanBoneNames[index] : null;
 
     // humanoid table as rig keys. the table's thumb starts at the joint off the wrist, our metacarpal, so its three
     // thumb names shift down one segment
@@ -183,6 +188,7 @@ public sealed class UnityModelMeta
         {
             meta.GlobalScale = meshes["globalScale"]?.Float(1f) ?? 1f;
             meta.UseFileScale = (meshes["useFileScale"]?.Int(1) ?? 1) != 0;
+            meta.GenerateLightmapUv = (meshes["generateSecondaryUV"]?.Int() ?? 0) != 0;
         }
         return meta;
     }

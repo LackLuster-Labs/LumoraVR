@@ -84,9 +84,9 @@ internal static class UnityWorldUiLayout
         }
         if (IsFitter(d))
         {
-            var fitter = slot.GetComponent<ContentSizeFitter>() ?? slot.AttachComponent<ContentSizeFitter>();
-            fitter.HorizontalFit.Value = Fit(d["m_HorizontalFit"]?.Int() ?? 0);
-            fitter.VerticalFit.Value = Fit(d["m_VerticalFit"]?.Int() ?? 0);
+            var fitter = slot.GetComponent<SizeToContent>() ?? slot.AttachComponent<SizeToContent>();
+            fitter.Width.Value = Fit(d["m_HorizontalFit"]?.Int() ?? 0);
+            fitter.Height.Value = Fit(d["m_VerticalFit"]?.Int() ?? 0);
             return true;
         }
         if (IsElement(d))
@@ -108,7 +108,7 @@ internal static class UnityWorldUiLayout
         return false;
     }
 
-    private static SizeFit Fit(int value) => value switch { 1 => SizeFit.MinSize, 2 => SizeFit.PreferredSize, _ => SizeFit.Disabled };
+    private static ContentFit Fit(int value) => value switch { 1 => ContentFit.Min, 2 => ContentFit.Preferred, _ => ContentFit.Off };
 
     private static void AddRow(UnityDocument d, Slot slot, bool across, float2 units)
     {
@@ -131,8 +131,8 @@ internal static class UnityWorldUiLayout
             layout.PaddingBottom.Value = bottom;
             layout.Spacing.Value = spacing;
             // ours stretches what it spreads, the file only stretches what it sizes
-            layout.ForceExpandWidth.Value = expandW && controlW;
-            layout.ForceExpandHeight.Value = expandH && controlH;
+            layout.StretchWidth.Value = expandW && controlW;
+            layout.StretchHeight.Value = expandH && controlH;
             layout.MainAlignment.Value = Main(column);
             layout.CrossAlignment.Value = row;
         }
@@ -144,8 +144,8 @@ internal static class UnityWorldUiLayout
             layout.PaddingTop.Value = top;
             layout.PaddingBottom.Value = bottom;
             layout.Spacing.Value = spacing;
-            layout.ForceExpandWidth.Value = expandW && controlW;
-            layout.ForceExpandHeight.Value = expandH && controlH;
+            layout.StretchWidth.Value = expandW && controlW;
+            layout.StretchHeight.Value = expandH && controlH;
             layout.MainAlignment.Value = Main(row);
             layout.CrossAlignment.Value = column;
         }
@@ -178,8 +178,8 @@ internal static class UnityWorldUiLayout
     {
         if ((d["m_IgnoreLayout"]?.Int() ?? 0) != 0)
         {
-            if (slot.GetComponent<IgnoreLayout>() == null)
-                slot.AttachComponent<IgnoreLayout>();
+            if (slot.GetComponent<SkipLayout>() == null)
+                slot.AttachComponent<SkipLayout>();
             return;
         }
         var units = UnityWorldUi.ParentScale(node);
@@ -197,7 +197,7 @@ internal static class UnityWorldUiLayout
             Set(element.PreferredHeight, d["m_PreferredHeight"], units.y);
             Set(element.FlexibleHeight, d["m_FlexibleHeight"], 1f);
         }
-        element.PriorityValue.Value = d["m_LayoutPriority"]?.Int(1) ?? 1;
+        element.Precedence.Value = d["m_LayoutPriority"]?.Int(1) ?? 1;
     }
 
     private static void Set(Sync<float> field, UnityNode? value, float scale)

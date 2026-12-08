@@ -35,6 +35,9 @@ internal static class UnityWorldUi
 
     public static bool IsImage(UnityDocument d) => Mono(d) && d["m_Sprite"] != null && d["m_FillMethod"] != null;
 
+    // a picture drawn straight from a texture, no sprite
+    public static bool IsRawImage(UnityDocument d) => Mono(d) && d["m_Texture"] != null && d["m_UVRect"] != null;
+
     public static bool IsText(UnityDocument d) => Mono(d) && d["m_FontData"] != null && d["m_Text"] != null;
 
     public static bool IsRichText(UnityDocument d) => Mono(d) && d["m_text"] != null && d["m_fontSize"] != null;
@@ -52,7 +55,7 @@ internal static class UnityWorldUi
     public static bool IsRectMask(UnityDocument d)
         => Mono(d) && d["m_Script"]?.Ref is { } script && (string.Equals(script.Guid, RectMaskGuid, StringComparison.OrdinalIgnoreCase) || script.FileId == RectMaskId);
 
-    public static bool IsUi(UnityDocument d) => d.ClassId == CanvasClass || IsImage(d) || IsText(d) || IsRichText(d) || IsButton(d) || IsToggle(d) || IsSlider(d)
+    public static bool IsUi(UnityDocument d) => d.ClassId == CanvasClass || IsImage(d) || IsRawImage(d) || IsText(d) || IsRichText(d) || IsButton(d) || IsToggle(d) || IsSlider(d)
         || IsGroup(d) || IsMask(d) || IsRectMask(d) || UnityWorldUiLayout.IsLayout(d) || UnityWorldUiControls.IsControl(d);
 
     // the calls a control makes when pressed or changed, read while the package is open
@@ -84,15 +87,14 @@ internal static class UnityWorldUi
     }
 
     // drawn over the world and by the eyes only so no mirror or camera catches a hud floating in front of someones face
-    // one drawn against the camera shows in a headset too, one over the window only ever reaches a flat screen. the
-    // file keeps the root at zero scale cause the view drives it
+    // the file keeps the root at zero scale cause the view drives it - xlinka
     private static Helio.UI.Canvas AddScreen(UnityDocument d, UnityDocument? scaler, Slot slot)
     {
         slot.LocalScale.Value = float3.One;
         var root = slot.GetComponent<Helio.UI.RectTransform>() ?? slot.AttachComponent<Helio.UI.RectTransform>();
         var canvas = slot.AttachComponent<Helio.UI.Canvas>();
         canvas.Overlay.Value = true;
-        canvas.AcceptPhysicalTouch.Value = false;
+        canvas.AcceptFingertipTouch.Value = false;
         canvas.PerMetricPriority.Value = true;
         root.AnchorMin.Value = Half;
         root.AnchorMax.Value = Half;
@@ -146,8 +148,7 @@ internal static class UnityWorldUi
     // the file's own turn, ours is mirrored for the room
     private static floatQ FileRotation(UnityWorldNode node) => new(node.Rotation.x, -node.Rotation.y, -node.Rotation.z, node.Rotation.w);
 
-    // an object's own turn and scale in its parent's plane. one that tips out of the plane keeps its scale only, a
-    // child often tips it back
+    // one that tips out of the plane keeps only its scale, a child often tips it back anyway - xlinka
     private static Frame Own(UnityWorldNode node)
     {
         var q = FileRotation(node);
@@ -177,9 +178,8 @@ internal static class UnityWorldUi
     // tipped out of its parent's plane by its own turn
     private static bool Tipped(UnityWorldNode node) => MathF.Abs((FileRotation(node) * new float3(0f, 0f, 1f)).z) < 0.999f;
 
-    // the last object over this one with nothing tipped above it, when something on the way down tips out of the
-    // plane. a tip is often turned back further down, the power bars on the desktop hud are, so everything under the
-    // hinge is placed in 3d against it, null when the whole way down lies flat
+    // a tip often gets turned back further down, the power bars on the desktop hud do, so everything under the hinge
+    // gets placed in 3d against it. null when the whole way down lies flat - xlinka
     private static UnityWorldNode? Hinge(UnityWorldNode node)
     {
         UnityWorldNode? hinge = null;
@@ -191,8 +191,7 @@ internal static class UnityWorldUi
 
     private static float3 Raw(float3 p) => new(-p.x, p.y, p.z);
 
-    // where an object's pivot sits from its parent's, in the file's own handedness. a rect inside a rect is placed by
-    // its anchors, the file keeps its local x and y at zero there and only the depth is real
+    // a rect in a rect goes by its anchors, the file leaves local x and y at zero there and only depth is real - xlinka
     private static float3 LocalPosition(UnityWorldNode node)
     {
         var raw = Raw(node.Position);
@@ -220,9 +219,8 @@ internal static class UnityWorldUi
             at + Map(LocalPosition(node)));
     }
 
-    // where an object under a world canvas stands as the rects place it. its slot keeps the file's position, stale
-    // under a rect, so a collider on a menu button sat on the canvas's pivot with every other button's. null off a
-    // world canvas -xlinka
+    // the slot keeps the file's position which is stale under a rect, every menu button collider piled up on the
+    // canvas pivot. null off a world canvas - xlinka
     internal static float3? PlacedPivot(UnityWorldNode node)
     {
         if (!node.InUi || node.Canvas != null)
@@ -302,8 +300,7 @@ internal static class UnityWorldUi
     // turned edge on to the canvas by everything over it, so the package never shows it
     private static bool EdgeOn(UnityWorldNode node) => Hinge(node) is { } hinge && !Hung(node, hinge).Facing;
 
-    // a canvas inside another one that tips out of its plane, the colour pickers standing up off a menu lying flat.
-    // ours cannot lean a rect, so it becomes a canvas of its own where the file stands it
+    // our rects cant lean so a tipped one gets its own canvas, the colour pickers standing up off a flat menu - xlinka
     private static UnityDocument? TippedCanvas(UnityWorldNode node)
     {
         if (node.Components == null || node.Rect == null)
@@ -318,9 +315,23 @@ internal static class UnityWorldUi
         return MathF.Abs(normal.z) < 0.999f ? canvas : null;
     }
 
-    // a child's rect as the package has it, in canvas units: its anchors and offsets in its parent's units, its own
-    // turn and scale taken about its pivot, then the parent's frame onto the canvas. a turned rect swaps its width and
-    // height round its pivot, a mirrored one reads its anchors from the other side
+    // a rect facing the back and standing behind it, a tablet's back cover, would draw over the face here so it gets
+    // its own canvas facing its way. one turned round level with the face stays a mirrored picture - xlinka
+    private static UnityWorldNode? BackFace(UnityWorldNode node)
+    {
+        if (node.Rect == null || node.Parent is not { InUi: true } parent || Hinge(node) != null)
+            return null;
+        var root = parent;
+        while (root is { Canvas: null, Parent: not null })
+            root = root.Parent;
+        if (root?.Canvas is not { } canvas || IsScreenCanvas(canvas) || root.Slot == null)
+            return null;
+        var (_, _, facing, at) = Into(node, root);
+        var (_, _, parentFacing, _) = Into(parent, root);
+        return facing.z < 0f && parentFacing.z > 0f && at.z > 1e-5f ? root : null;
+    }
+
+    // a turned rect swaps width and height round its pivot, a mirrored one reads its anchors from the far side - xlinka
     public static void AddRect(UnityWorldNode node, Slot slot)
     {
         Order(node);
@@ -333,6 +344,14 @@ internal static class UnityWorldUi
             if (root?.Slot is { } rootSlot)
                 slot.GlobalPosition = rootSlot.LocalPointToGlobal(Raw(Into(node, root).At));
             node.Canvas = nested;
+            AddWorld(node, slot, Size(node));
+            return;
+        }
+        if (BackFace(node) is { } front)
+        {
+            slot.GlobalPosition = front.Slot!.LocalPointToGlobal(Raw(Into(node, front).At));
+            node.Canvas = front.Canvas;
+            node.Scaler = front.Scaler;
             AddWorld(node, slot, Size(node));
             return;
         }
@@ -415,8 +434,8 @@ internal static class UnityWorldUi
         return new float2(Axis(node, "x", 0), Axis(node, "y", 0));
     }
 
-    // the children in the order the rect lists them, which is the order they draw in, later ones on top. the objects
-    // come in the order the file happens to hold them. one the list cannot name stays after the sibling it followed
+    // the rect's child list is the draw order, the objects come in whatever order the file holds them. one the list
+    // cant name stays after the sibling it followed - xlinka
     private static void Order(UnityWorldNode node)
     {
         if (node.Children.Count < 2 || node.Rect?["m_Children"] is not UnitySeq listed || listed.Items.Count == 0)
@@ -437,8 +456,7 @@ internal static class UnityWorldUi
             node.Children[i] = keyed[i].Child;
     }
 
-    // the rect as the file has it, in its parent's units. an object with no rect of its own is a point where its
-    // position puts it from its parent's pivot, a grid's child sits in the cell the grid gives it
+    // no rect = a point at its position off the parent's pivot, a grid child sits in the cell it gets - xlinka
     private static (float2 AnchorMin, float2 AnchorMax, float2 Pivot, float2 Position, float2 Size) FileRect(UnityWorldNode node)
     {
         var d = node.Rect;
@@ -458,8 +476,7 @@ internal static class UnityWorldUi
             Vector2(d["m_SizeDelta"], new float2(100f, 100f)));
     }
 
-    // the groups over an object: how see-through they make it and whether its controls still take a press. a group
-    // that ignores the ones above it stops the walk
+    // a group that ignores the ones above it stops the walk - xlinka
     private static (float Alpha, bool Interactable) Groups(UnityWorldNode node)
     {
         float alpha = 1f;
@@ -489,6 +506,11 @@ internal static class UnityWorldUi
         if (IsImage(d))
         {
             AddImage(node, d, slot, picture, sprites);
+            return true;
+        }
+        if (IsRawImage(d))
+        {
+            AddRawImage(node, d, slot, picture);
             return true;
         }
         if (IsText(d) || IsRichText(d))
@@ -526,14 +548,13 @@ internal static class UnityWorldUi
             // ours puts a plain picture on a slot with none, a rect mask has nothing of its own to show
             bool drawn = slot.GetComponent<Helio.UI.Graphic>() != null || Drawn(node);
             var mask = slot.GetComponent<Helio.UI.Mask>() ?? slot.AttachComponent<Helio.UI.Mask>();
-            mask.ShowMaskGraphic.Value = drawn && (IsRectMask(d) || (d["m_ShowMaskGraphic"]?.Int(1) ?? 1) != 0);
+            mask.ShowShape.Value = drawn && (IsRectMask(d) || (d["m_ShowMaskGraphic"]?.Int(1) ?? 1) != 0);
             return true;
         }
         return UnityWorldUiLayout.Add(node, d, slot);
     }
 
-    // a control tints the picture it names by its state: the picture shows at its own colour times the control's
-    // resting colour, or its disabled colour when the control takes no press
+    // picture colour times the control's resting colour, or its disabled one when it takes no press - xlinka
     private static color Tinted(UnityWorldNode node, UnityDocument graphic, color colour)
     {
         for (var n = node; n != null && n.InUi; n = n.Parent)
@@ -560,14 +581,13 @@ internal static class UnityWorldUi
     {
         if (node.Components != null)
             foreach (var c in node.Components)
-                if (IsImage(c) || IsText(c) || IsRichText(c))
+                if (IsImage(c) || IsRawImage(c) || IsText(c) || IsRichText(c))
                     return true;
         return false;
     }
 
-    // a picture the size of its rect. a sliced one keeps its border at the size the package draws it, texels over the
-    // texels a unit holds, while the middle stretches. a built in rounded one is our rounded rect, the built in knob a
-    // circle
+    // a sliced one keeps its border at the package's size, texels over the texels a unit holds, and stretches the
+    // middle. the built in rounded one is our rounded rect and the built in knob a circle - xlinka
     private static void AddImage(UnityWorldNode node, UnityDocument d, Slot slot, Func<string?, IAssetProvider<TextureAsset>?> picture, UnityUiSprites? sprites)
     {
         // a mask put a plain picture here first, this is the one it stands for
@@ -576,7 +596,7 @@ internal static class UnityWorldUi
         var tint = Tinted(node, d, Colour(d["m_Color"]));
         image.Tint.Value = new color(tint.r, tint.g, tint.b, tint.a * alpha);
         image.Enabled.Value = (d["m_Enabled"]?.Int(1) ?? 1) != 0 && !EdgeOn(node);
-        image.InteractionTarget.Value = (d["m_RaycastTarget"]?.Int(1) ?? 1) != 0;
+        image.HitTarget.Value = (d["m_RaycastTarget"]?.Int(1) ?? 1) != 0;
         var frame = FrameOf(node);
         var units = frame.Units;
         // a turned or mirrored picture reads the other way, a quarter turn of a picture stays upright
@@ -632,6 +652,29 @@ internal static class UnityWorldUi
         }
     }
 
+    // the file's uv window counts up from the bottom and ours counts down of course. the pool menu toggle marks are
+    // these and came in as nothing at all - xlinka
+    private static void AddRawImage(UnityWorldNode node, UnityDocument d, Slot slot, Func<string?, IAssetProvider<TextureAsset>?> picture)
+    {
+        var image = slot.GetComponent<Helio.UI.RawImage>() ?? slot.AttachComponent<Helio.UI.RawImage>();
+        var (alpha, _) = Groups(node);
+        var tint = Tinted(node, d, Colour(d["m_Color"]));
+        image.Tint.Value = new color(tint.r, tint.g, tint.b, tint.a * alpha);
+        image.Enabled.Value = (d["m_Enabled"]?.Int(1) ?? 1) != 0 && !EdgeOn(node);
+        image.HitTarget.Value = (d["m_RaycastTarget"]?.Int(1) ?? 1) != 0;
+        var frame = FrameOf(node);
+        bool turned = frame.XAxis != 0;
+        image.FlipHorizontal.Value = !turned && frame.X < 0f;
+        image.FlipVertical.Value = !turned && frame.Y < 0f;
+        if (d["m_Texture"]?.Ref.Guid is { Length: > 0 } guid && picture(guid) is { } texture)
+            image.Texture.Target = texture;
+        if (d["m_UVRect"] is { } uv)
+        {
+            float x = uv["x"]?.Float() ?? 0f, y = uv["y"]?.Float() ?? 0f, w = uv["width"]?.Float(1f) ?? 1f, h = uv["height"]?.Float(1f) ?? 1f;
+            image.UVRect.Value = new Rect(x, 1f - y - h, w, h);
+        }
+    }
+
     private static float PixelsMultiplier(UnityDocument d) => MathF.Max(0.0001f, d["m_PixelsPerUnitMultiplier"]?.Float(1f) ?? 1f);
 
     // texels a canvas unit stands for, from the root's scaler
@@ -658,10 +701,11 @@ internal static class UnityWorldUi
         {
             float largest = (rich ? d["m_fontSizeMax"] : data?["m_MaxSize"])?.Float(size) ?? size;
             float smallest = (rich ? d["m_fontSizeMin"] : data?["m_MinSize"])?.Float(0f) ?? 0f;
-            // none smaller than a tenth of the largest, a zero floor shrinks a long line to nothing
-            smallest = System.Math.Clamp(smallest, largest * 0.1f, largest);
+            // a zero floor shrinks a long line to nothing so that one stops at a tenth of the largest. a set floor
+            // is kept, a tablet label with a 600 ceiling and 18 floor drew at 60 and ran out of its row - xlinka
+            smallest = System.Math.Clamp(smallest > 0f ? smallest : largest * 0.1f, 0f, largest);
             text.Size.Value = largest * units;
-            text.AutoSizeMin.Value = smallest * units;
+            text.AutoSizeFloor.Value = smallest * units;
             text.AutoSizeHorizontal.Value = true;
             text.AutoSizeVertical.Value = true;
         }
@@ -674,7 +718,7 @@ internal static class UnityWorldUi
         text.RichText.Value = rich || (data?["m_RichText"]?.Int(1) ?? 1) != 0;
         if (rich)
         {
-            // the newer wrap mode: none, normal, keep spaces, keep spaces without wrapping
+            // newer wrap mode, 0 none 1 normal 2 keep spaces 3 keep spaces without wrapping - xlinka
             text.WordWrap.Value = d["m_TextWrappingMode"]?.Int() is { } mode ? mode is 1 or 2 : (d["m_enableWordWrapping"]?.Int(1) ?? 1) != 0;
             int overflow = d["m_overflowMode"]?.Int() ?? 0;
             text.Ellipsis.Value = overflow == 1;
@@ -695,7 +739,7 @@ internal static class UnityWorldUi
     public static void Link(UnityDocument d, Slot slot, Func<long, Slot?> slotOf, Func<long, UnityWorldNode?>? nodeOf = null)
     {
         if (IsToggle(d) && slot.GetComponent<Helio.UI.Checkbox>() is { } toggle && slotOf(d["graphic"]?.Ref.FileId ?? 0) is { } check)
-            toggle.CheckVisual.DriveTarget(check.ActiveSelf);
+            toggle.CheckMark.DriveTarget(check.ActiveSelf);
         if (IsSlider(d) && slot.GetComponent<Helio.UI.Slider>() is { } slider)
         {
             long handleId = d["m_HandleRect"]?.Ref.FileId ?? 0;
@@ -719,13 +763,13 @@ internal static class UnityWorldUi
                     }
                     handle.OffsetMin.Value = min;
                     handle.OffsetMax.Value = max;
-                    slider.AnchorOffset.Value = vertical ? new float2(0.5f, 0f) : new float2(0f, 0.5f);
+                    slider.HandleBias.Value = vertical ? new float2(0.5f, 0f) : new float2(0f, 0.5f);
                 }
-                slider.HandleAnchorMinDrive.DriveTarget(handle.AnchorMin);
-                slider.HandleAnchorMaxDrive.DriveTarget(handle.AnchorMax);
+                slider.HandleMinAnchor.DriveTarget(handle.AnchorMin);
+                slider.HandleMaxAnchor.DriveTarget(handle.AnchorMax);
             }
             if (slotOf(d["m_FillRect"]?.Ref.FileId ?? 0)?.GetComponent<Helio.UI.RectTransform>() is { } fill)
-                slider.FillAnchorMaxDrive.DriveTarget(fill.AnchorMax);
+                slider.FillMaxAnchor.DriveTarget(fill.AnchorMax);
         }
         UnityWorldUiControls.Link(d, slot, slotOf);
     }

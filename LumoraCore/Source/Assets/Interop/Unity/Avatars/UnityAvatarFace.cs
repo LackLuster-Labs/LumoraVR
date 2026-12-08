@@ -20,6 +20,9 @@ public static partial class UnityAvatarBuilder
 
     private enum EyelidKind { None = 0, Bones = 1, Shapes = 2 }
 
+    private const string NoLidsNote = "The descriptor gives the eyes no lids, so the avatar does not blink.";
+    private const string NoBlinkShapeNote = "The descriptor names no blink shape, so the avatar does not blink.";
+
     private static void ApplyFace(UnityImportCandidate candidate, Slot model, NodeIndex nodes, Assembly? assembly, UnityImportResult result)
     {
         var descriptor = candidate.Descriptor;
@@ -53,6 +56,13 @@ public static partial class UnityAvatarBuilder
         visemes.Source.Target = voice;
         if (mode is LipSyncMode.Default or LipSyncMode.Visemes)
             return;
+        // a mode newer than the ones read here keeps the viseme shapes the descriptor names. a body saved with one
+        // lost its whole mouth before, the shapes were cleared as if it asked for none - xlinka
+        if (mode > LipSyncMode.VisemeValue && result.VisemesMapped)
+        {
+            result.Notes.Add($"The descriptor's lip sync mode {(int)mode} is not one this import knows, its viseme shapes move the mouth.");
+            return;
+        }
 
         // other modes drive no shape per sound, the driver stays as the voice value the animator reads
         visemes.ShapeNames.Clear();
@@ -124,7 +134,7 @@ public static partial class UnityAvatarBuilder
         {
             case EyelidKind.None:
                 blink.ExactLids.Value = true;
-                result.Notes.Add("The descriptor gives the eyes no lids, so the avatar does not blink.");
+                result.Notes.Add(NoLidsNote);
                 break;
             case EyelidKind.Bones:
                 LidBones(candidate, nodes, settings, blink);
@@ -190,7 +200,7 @@ public static partial class UnityAvatarBuilder
         blink.LookUpShape.Value = Name(1);
         blink.LookDownShape.Value = Name(2);
         if (string.IsNullOrEmpty(blink.BlinkShape.Value))
-            result.Notes.Add("The descriptor names no blink shape, so the avatar does not blink.");
+            result.Notes.Add(NoBlinkShapeNote);
         Logger.Debug($"UnityPackage: lids on '{slot.SlotName.Value}': blink '{blink.BlinkShape.Value}', up '{blink.LookUpShape.Value}', down '{blink.LookDownShape.Value}'");
     }
 

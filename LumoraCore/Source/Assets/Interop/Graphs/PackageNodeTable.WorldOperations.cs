@@ -39,9 +39,9 @@ internal static partial class PackageNodeTable
         private static readonly double[] Origin = { 0d, 0d, 0d };
         private static readonly double[] Ones = { 1d, 1d, 1d };
 
-        // mirror between the graphs space and ours, x negated going in and coming out
+        // mirror between the graphs space and ours, Z negated going in and coming out
         // diagonal so row or column major doesnt matter
-        private static readonly double[] Flip = { -1d, 0d, 0d, 0d, 0d, 1d, 0d, 0d, 0d, 0d, 1d, 0d, 0d, 0d, 0d, 1d };
+        private static readonly double[] Flip = { 1d, 0d, 0d, 0d, 0d, 1d, 0d, 0d, 0d, 0d, -1d, 0d, 0d, 0d, 0d, 1d };
 
         private static readonly ConditionalWeakTable<PackageGraphWriter, Dictionary<PackageNode, string>> LocalObjects = new();
 
@@ -49,7 +49,7 @@ internal static partial class PackageNodeTable
         {
             // the package stops 255 levels up, ours goes to the root
             Map("IsChildOf", "SlotIsChildOf", null, ins: "Instance=slot Other=parent IncludeSelf=includeSelf", outs: "=under");
-            Map("GetObjectRoot", "SlotObjectRoot", null, ins: "Instance=slot OnlyExplicit=onlyExplicit", outs: "=root");
+            Map("GetObjectRoot", "FindObjectRoot", null, ins: "Instance=slot OnlyExplicit=markedOnly", outs: "=root");
             // fresh list each read, minus children the script can't see. the package returns the live list
             Map("Children", "ListChildren", null, ins: "Instance=slot", outs: "=children");
             Map("GetSlotActiveSelf", "SlotActiveSelf", null, ins: "Instance=slot", outs: "=active");
@@ -75,7 +75,7 @@ internal static partial class PackageNodeTable
             {
                 if (!s.Wired("Trigger"))
                     return;
-                string going = s.Add("OnDestroying");
+                string going = s.Add("OnBeforeDestroy");
                 bool? only = ConstantFlag(s, "OnlyHost", false);
                 if (only == false)
                 {
@@ -137,8 +137,7 @@ internal static partial class PackageNodeTable
         public static void Transforms()
         {
             On("SetGlobalScale", s => SetterOnSlot(s, ("SetSlotScale", "Scale", "scale", Ones)));
-            // through the x mirror a slot's left is our right, same as GetLeft
-            foreach (var (cls, input, axis) in new[] { ("SetBackward", "Backward", "Backward"), ("SetDown", "Down", "Down"), ("SetLeft", "Left", "Right"), ("SetRight", "Right", "Left") })
+            foreach (var (cls, input, axis) in new[] { ("SetBackward", "Backward", "Forward"), ("SetDown", "Down", "Down"), ("SetLeft", "Left", "Left"), ("SetRight", "Right", "Right") })
                 On(cls, s => Aim(s, input, axis));
             On("SetTRS", s => MatrixOnSlot(s, "SetSlotLocalMatrix", "TRS"));
             On("SetGlobalTransformMatrix", s => MatrixOnSlot(s, "SetSlotWorldMatrix", "Matrix"));
@@ -460,7 +459,7 @@ internal static partial class PackageNodeTable
 
         public static void Bodies()
         {
-            Map("ComposeFinger", "ComposeFinger", null, ins: "Finger=finger Segment=segment Chirality=side", outs: "=node");
+            Map("ComposeFinger", "FingerBone", null, ins: "Finger=finger Segment=segment Chirality=side", outs: "=node");
             // a pose source read only by finger poses goes, each pose reads its user straight -xlinka
             On("UserFingerPoseSource", s =>
             {
@@ -511,7 +510,7 @@ internal static partial class PackageNodeTable
                     s.OutConstant("", 0d);
                     return;
                 }
-                string scale = s.Add("DefaultUserScale");
+                string scale = s.Add("UserBaseScale");
                 s.In("User", scale, "user");
                 string none = s.Add("IsNull", "user");
                 s.In("User", none, "value");
@@ -548,7 +547,7 @@ internal static partial class PackageNodeTable
                 }
                 if (!s.Wired("OnLocomotionUpdate"))
                     return;
-                string tick = s.Add("OnLocalUpdate");
+                string tick = s.Add("OnLocalFrame");
                 string sitting = s.Add("If");
                 s.Wire(controls, "seated", sitting, "condition");
                 s.Flow(tick, "next", sitting);
@@ -769,7 +768,7 @@ internal static partial class PackageNodeTable
                         Unheard(s, "Tool", "a tool");
                     return;
                 }
-                foreach (var (call, ours) in new[] { ("Equipped", "OnToolEquipped"), ("Dequipped", "OnToolDequipped") })
+                foreach (var (call, ours) in new[] { ("Equipped", "OnToolEquipped"), ("Dequipped", "OnToolUnequipped") })
                 {
                     if (!s.Wired(call))
                         continue;
@@ -944,6 +943,17 @@ internal static partial class PackageNodeTable
                 ("AppMenu", "menu"), ("ButtonYB", "secondary"), ("ButtonXA", "primary"), ("Grip", "grip"), ("GripClick", "gripPressed"),
                 ("Joystick", "stick"), ("JoystickClick", "stickPressed"), ("Trigger", "trigger"), ("TriggerClick", "triggerPressed"),
             }, "GripTouch"));
+            // a frame controller has four face buttons in a diamond, the bottom and right ones are our primary and
+            // secondary, the same as A and B on an index controller, the left and top ones and the bumper are the
+            // split pad's own. its system button belongs to the runtime and never reaches us - xlinka
+            On("FrameController", s => Controller(s, new[]
+            {
+                ("Grip", "grip"), ("GripClick", "gripPressed"), ("Thumbstick", "stick"), ("ThumbstickTouch", "stickTouched"),
+                ("ThumbstickClick", "stickPressed"), ("Trigger", "trigger"), ("TriggerTouch", "triggerTouched"), ("TriggerClick", "triggerPressed"),
+                ("Down_A_Click", "primary"), ("Down_A_Touch", "primaryTouched"), ("Right_B_Click", "secondary"), ("Right_B_Touch", "secondaryTouched"),
+                ("Left_X_Click", "faceLeft"), ("Left_X_Touch", "faceLeftTouched"), ("Up_Y_Click", "faceUp"), ("Up_Y_Touch", "faceUpTouched"),
+                ("BumperClick", "shoulder"), ("BumperTouch", "shoulderTouched"), ("ViewMenuClick", "menu"),
+            }, "GripTouch", "ViewMenuTouch", "SystemTouch", "SystemClick"));
 
             // the package buzzes controllers holding something under the slot at full strength, duration set by the
             // relative intensity, same as Trigger Haptics On Controller
@@ -1037,7 +1047,7 @@ internal static partial class PackageNodeTable
             On("CreateSpawnUndoStep", s =>
             {
                 if (s.Wired("Description"))
-                    s.Problem("its undo description is not carried; Begin Undo Batch names one");
+                    s.Problem("its undo description is not carried; Open Undo Batch names one");
                 Gated(s, "Target", "slot", "RecordSpawn", "slot");
             });
             Map("CreateUndoBatch", "UndoBatch", null, ins: "Description=description", ops: "=in", exits: "Create=body OnCreated=next");

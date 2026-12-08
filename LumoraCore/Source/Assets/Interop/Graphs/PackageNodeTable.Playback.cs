@@ -144,6 +144,8 @@ internal static partial class PackageNodeTable
                 string read = s.Add("ReadScopedVariable", "component");
                 if (!named && s.Wired("Source"))
                     s.In("Source", read, "slot");
+                else if (named)
+                    FromOwnSlot(s, read);
                 else
                     s.Wire(s.Add("SelfSlot"), "slot", read, "slot");
                 s.In(named ? "VariableName" : "Path", read, "path");

@@ -46,6 +46,7 @@ internal sealed class UnityWorldBuild
     private Slot? _relit;
     private UnityWorldNode? _spawn;
     public UnityWorldLightmaps? Lightmaps;
+    public bool AuthorBakeFlags;
     private Dictionary<int, BakedLighting> _lightmaps = new();
     private float _spawnRadius;
     private readonly bool _ownWorld;
@@ -149,6 +150,8 @@ internal sealed class UnityWorldBuild
             UnityWorldSky.BuildDaylight(Root, _sun, _notes);
         if (SceneFog is { } fog)
             UnityWorldSky.ApplyFog(Root, fog);
+        if (SceneAmbient is { } ambient)
+            UnityWorldSky.ApplyAmbient(Root, ambient);
         PlaceAtSpawn();
         PackageWorldLanding.Land(Root, _target);
         if (_ownWorld)
@@ -170,10 +173,10 @@ internal sealed class UnityWorldBuild
     private void LetPeopleIn()
     {
         var world = Root.World;
-        if (world.RootSlot.GetComponentInChildren<SimpleUserSpawn>() != null)
+        if (world.RootSlot.GetComponentInChildren<UserSpawnPoint>() != null)
             return;
         var door = _spawn?.Slot?.FindChild("Arrival") ?? _target;
-        var spawner = door.AttachComponent<SimpleUserSpawn>();
+        var spawner = door.AttachComponent<UserSpawnPoint>();
         if (world.LocalUser is { } user)
             spawner.OnUserJoined(user);
     }
@@ -227,8 +230,12 @@ internal sealed class UnityWorldBuild
                 AddLight(node, d, slot);
                 break;
             case UnityWorldObjects.ReflectionProbeClass:
-                UnityWorldObjects.AddProbe(d, slot, _stats);
+            {
+                var probe = UnityWorldObjects.AddProbe(d, slot, _stats);
+                if (Lightmaps?.ProbeCubemaps.TryGetValue(d.FileId, out var picture) == true)
+                    UnityWorldObjects.ShowBaked(probe, picture);
                 break;
+            }
             case UnityWorldObjects.BoxColliderClass:
             case UnityWorldObjects.SphereColliderClass:
             case UnityWorldObjects.CapsuleColliderClass:
@@ -288,7 +295,7 @@ internal sealed class UnityWorldBuild
         }
     }
 
-    // For packages without lightmaps, inactive room lights provide the existing real-time fallback.
+    // packages without lightmaps get the inactive room lights as their real-time fallback
     private void AddLight(UnityWorldNode node, UnityDocument d, Slot slot)
     {
         var host = slot;
@@ -310,6 +317,19 @@ internal sealed class UnityWorldBuild
             baked.Lighting.Target = _lightmaps.Values.First();
             foreach (var volume in _lightmaps.Values) baked.RequiredLighting.Add(volume);
             baked.Mode.Value = d["m_Lightmapping"]!.Int() == 2 || Lightmaps?.Subtractive == true ? BakedLightMode.Static : BakedLightMode.Indirect;
+            baked.DynamicShadows.Value = baked.Mode.Value == BakedLightMode.Indirect;
+        }
+        else if (light != null && _lightmaps.Count == 0 && AuthorBakeFlags)
+        {
+            // mixed lights bake their bounce and stay live, baked ones bake whole, realtime ones stay out - xlinka
+            var baked = host.AttachComponent<BakedLight>();
+            baked.Light.Target = light;
+            baked.Mode.Value = (d["m_Lightmapping"]?.Int(4) ?? 4) switch
+            {
+                1 => BakedLightMode.Indirect,
+                2 => BakedLightMode.Static,
+                _ => BakedLightMode.Realtime,
+            };
             baked.DynamicShadows.Value = baked.Mode.Value == BakedLightMode.Indirect;
         }
         if (light != null && !node.ActiveInTree)
@@ -360,7 +380,45 @@ internal sealed class UnityWorldBuild
             receiver.Lighting.Target = lighting;
             receiver.UVScaleOffset.Value = renderer.LightmapScaleOffset;
         }
+        else
+        {
+            if (CarryBakeSettings(node, draw, renderer.ReceiveGI, renderer.LightmapScale, renderer.OwnUv2, renderer.ProbeUsage == 0) is { } carried
+                && renderer.ProbeAnchor is { } anchor)
+                AnchorProbes(carried, anchor);
+        }
         _stats.Renderers++;
+    }
+
+    // a plain flagged renderer gets no receiver so it picks up the defaults when the scope gets marked later - xlinka
+    private LightmapReceiver? CarryBakeSettings(UnityWorldNode node, MeshRenderer draw, int receive, float scale, bool ownUv, bool noProbes = false)
+    {
+        if (!AuthorBakeFlags)
+            return null;
+        bool contributes = (node.StaticFlags & 1) != 0;
+        bool probes = receive == 2 || !(scale > 0f);
+        bool scaled = float.IsFinite(scale) && scale > 0f && MathF.Abs(scale - 1f) > 1e-6f;
+        if (contributes && !probes && !scaled && !ownUv)
+            return null;
+        var receiver = draw.Slot.AttachComponent<LightmapReceiver>();
+        receiver.Renderer.Target = draw;
+        receiver.Enabled.Value = contributes;
+        receiver.LitByProbes.Value = probes;
+        if (scaled)
+            receiver.TexelScale.Value = scale;
+        receiver.UseMeshUV2.Value = ownUv;
+        receiver.IgnoreProbes.Value = noProbes;
+        if (!contributes)
+            _stats.ProbeLit++;
+        return receiver;
+    }
+
+    // its anchor may not be built yet, so it waits its turn like a terrain does - xlinka
+    private void AnchorProbes(LightmapReceiver receiver, UnityWorldNode anchor, int tries = 0)
+    {
+        if (anchor.Slot != null)
+            receiver.ProbePoint.Target = anchor.Slot;
+        else if (anchor.Keep && tries < 256)
+            _work.Enqueue(() => AnchorProbes(receiver, anchor, tries + 1));
     }
 
     private static Component? Builtin(Slot slot, UnityMeshRef added)
@@ -480,7 +538,7 @@ internal sealed class UnityWorldBuild
             provider = _textureHolder.AttachComponent<ImageProvider>();
             provider.URL.Value = texture.Uri;
             if (texture.NormalMap)
-                provider.IsNormalMap.Value = true;
+                provider.TreatAsNormalMap.Value = true;
             provider.WrapModeU.Value = texture.WrapU;
             provider.WrapModeV.Value = texture.WrapV;
             UnityMaterialBuilder.Label(provider, texture);
@@ -495,10 +553,12 @@ internal sealed class UnityWorldBuild
     public UnityUiSprites? UiSprites { get; set; }
     // the scene's fog, on the sky the build puts up
     public UnityWorldSky.SceneFog? SceneFog { get; set; }
-    private readonly Dictionary<string, Projection360Material> _skyMaterials = new(StringComparer.OrdinalIgnoreCase);
+    // the scene's ambient light, on the same sky
+    public UnityWorldSky.SceneAmbient? SceneAmbient { get; set; }
+    private readonly Dictionary<string, PanoramaMaterial> _skyMaterials = new(StringComparer.OrdinalIgnoreCase);
     private Slot? _skyHolder;
 
-    private Projection360Material? SkyMaterial(string guid)
+    private PanoramaMaterial? SkyMaterial(string guid)
     {
         if (_skyMaterials.TryGetValue(guid, out var made))
             return made;
@@ -524,8 +584,8 @@ internal sealed class UnityWorldBuild
         if (_fallback == null)
         {
             var slot = _materialHolder.AddSlot("No material");
-            var pbs = slot.AttachComponent<PBS_Metallic>();
-            pbs.AlbedoColor.Value = new colorHDR(0.6f, 0.6f, 0.6f, 1f);
+            var pbs = slot.AttachComponent<LitMaterial>();
+            pbs.BaseColor.Value = new colorHDR(0.6f, 0.6f, 0.6f, 1f);
             pbs.Smoothness.Value = 0.2f;
             _fallback = pbs;
         }
@@ -561,6 +621,7 @@ internal sealed class UnityWorldBuild
         }
         var material = terrain.BuildMaterial(_materialHolder, _plan.Textures);
         var holder = node.Slot.AddSlot("Terrain " + terrain.Data.Name);
+        Slot? probePoint = null;
         foreach (var chunk in terrain.Chunks)
         {
             var c = chunk;
@@ -580,13 +641,19 @@ internal sealed class UnityWorldBuild
                     receiver.Lighting.Target = lighting;
                     receiver.UVScaleOffset.Value = assignment.Uv;
                 }
+                else
+                {
+                    // terrain uvs span the whole terrain so the pieces unwrap like any other mesh - xlinka
+                    if (CarryBakeSettings(node, draw, terrain.Doc["m_ReceiveGI"]?.Int(1) ?? 1, terrain.Doc["m_ScaleInLightmap"]?.Float(1f) ?? 1f, false) is { } carried)
+                        carried.ProbePoint.Target = probePoint ??= TerrainProbePoint(holder, terrain.Middle);
+                }
                 if (!terrain.CastsShadows)
                     draw.ShadowCastMode.Value = ShadowCastMode.Off;
                 if (terrain.Solid)
                 {
                     var collider = slot.AttachComponent<MeshCollider>();
                     collider.Mesh.Target = provider;
-                    collider.CharacterCollider.Value = true;
+                    collider.CharacterSolid.Value = true;
                     _stats.Colliders++;
                 }
                 _stats.Slots++;
@@ -595,22 +662,30 @@ internal sealed class UnityWorldBuild
         }
     }
 
+    // the author's terrain is one object lit from the probes at its middle, our pieces have to sample there too - xlinka
+    private static Slot TerrainProbePoint(Slot holder, float3 middle)
+    {
+        var point = holder.AddSlot("Probe point");
+        point.LocalPosition.Value = middle;
+        return point;
+    }
+
     private void PlaceAtSpawn()
     {
         if (_spawn?.Slot is not { } spawn)
             return;
         Root.LocalPosition.Value = Root.LocalPosition.Value - _spawn.Global.MultiplyPoint(float3.Zero);
-        if (Root.World.RootSlot.GetComponentInChildren<CommonSpawnArea>() != null)
+        if (Root.World.RootSlot.GetComponentInChildren<SpawnZone>() != null)
             return;
         // arrivals face the object's +Z, users here look along -Z
         var arrival = spawn.AddSlot("Arrival");
         arrival.LocalRotation.Value = floatQ.AxisAngle(float3.Up, MathF.PI);
-        var area = arrival.AttachComponent<CommonSpawnArea>();
+        var area = arrival.AttachComponent<SpawnZone>();
         if (_spawnRadius > 0.01f)
         {
-            var generator = arrival.AttachComponent<CirclePointGenerator>();
+            var generator = arrival.AttachComponent<RingPointSource>();
             generator.Radius.Value = _spawnRadius;
-            area.SpawnPointGenerator.Target = generator;
+            area.Points.Target = generator;
         }
     }
 }

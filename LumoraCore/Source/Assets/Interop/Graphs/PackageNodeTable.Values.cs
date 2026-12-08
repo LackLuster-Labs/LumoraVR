@@ -95,6 +95,13 @@ internal static partial class PackageNodeTable
                 s.OutConstant("", null);
                 return;
             }
+            // a saved target that is a plain field loads empty in the package, so it reads nothing here too - xlinka
+            if (reference is not ISyncRef)
+            {
+                s.Problem($"reads a reference whose saved target is a {reference.GetType().Name}, empty in the package too");
+                s.OutConstant("", null);
+                return;
+            }
             string read = s.Add("ReferenceTarget", type);
             s.Bind(read, "reference", reference, "reference");
             s.Out("", read, "target");

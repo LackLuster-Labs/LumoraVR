@@ -26,11 +26,15 @@ public static class UnityBuildTools
         public readonly List<UnityComponentRef> Retargets = new();
         public readonly List<UnityComponentRef> Icons = new();
         public readonly List<UnityComponentRef> GlobalColliders = new();
+        // first person cuts, bones the wearer's own view shrinks or hides
+        public readonly List<UnityComponentRef> HeadChops = new();
+        // a mesh cut where its hide shapes move it, at upload
+        public readonly List<UnityComponentRef> ShapeCuts = new();
         public readonly List<(Ma Kind, UnityComponentRef Part)> ModularAvatar = new();
         public readonly List<UnityModularAvatarPlan.Item> Items = new();
         public readonly Dictionary<string, (string File, string Extension)> IconFiles = new(StringComparer.OrdinalIgnoreCase);
         public bool Any => FullControllers.Count + UploadActions.Count + Deletions.Count + ShapeLinks.Count + FirstPerson.Count
-            + Retargets.Count + Icons.Count + GlobalColliders.Count + ModularAvatar.Count > 0;
+            + Retargets.Count + Icons.Count + GlobalColliders.Count + ModularAvatar.Count + HeadChops.Count + ShapeCuts.Count > 0;
     }
 
     private static readonly ConditionalWeakTable<UnityImportCandidate, Parts> Table = new();
@@ -95,6 +99,20 @@ public static class UnityBuildTools
             part.Feature = "GlobalCollider";
             if (enabled)
                 Of(candidate).GlobalColliders.Add(part);
+            return true;
+        }
+        if (d["targetBones"] is UnitySeq && d["globalScaleFactor"] != null)
+        {
+            part.Feature = "HeadChop";
+            if (enabled)
+                Of(candidate).HeadChops.Add(part);
+            return true;
+        }
+        if (d["shapeKeysSet"]?["mainSet"] is UnitySeq && d["tolerance"] != null)
+        {
+            part.Feature = "ShapeCut";
+            if (enabled)
+                Of(candidate).ShapeCuts.Add(part);
             return true;
         }
         Ma? kind = Scripts.TryGetValue(script, out var known) ? known : ByFields(d);

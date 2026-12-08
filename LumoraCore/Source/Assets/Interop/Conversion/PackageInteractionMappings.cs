@@ -47,11 +47,14 @@ public static partial class PackageTypeMap
         aliases["DestroyProxy"] = "DestroyAlongside";
         aliases["Joint"] = "GrabHinge";
         aliases["CharacterParenter"] = "UserCarrier";
+        aliases["CharacterTeleporter"] = "UserTeleporter";
         aliases["ChildrenSaveBlocker"] = "ChildrenSaveBlock";
         aliases["GrabbableSaveBlock"] = "GrabSaveBlock";
         // zone and hand-speed response merge into one zone in ApplyK1. a second on a slot goes, one zone per slot
         aliases["HapticVolume"] = "HapticZone";
         aliases["VelocityHapticFilter"] = "HapticZone";
+        // a touch toggle holds its own state, here a held bool with a pad and a toggle beside it, see ApplyK1 - xlinka
+        aliases["TouchToggle"] = "ValueHolder<bool>";
     }
 }
 
@@ -65,6 +68,12 @@ public static partial class PackageMemberMapper
         // a touch button's state is read by drivers lighting it up while a hand or beam is on it
         WorldK1.Alias(table, "TouchPad", ("AcceptPhysicalTouch", "AcceptFingertipTouch"), ("IsHovering", "Hovering"), ("IsPressed", "Touching"));
         WorldK1.Alias(table, "TextInput", ("Text", WorldK1.Taken));
+        foreach (var ours in new[] { "Grabbable", "GrabHinge", "GrabSlider", "TouchControl" })
+            WorldK1.Alias(table, ours, ("EditModeOnly", "BuildersOnly"));
+        WorldK1.Alias(table, "ValueHolder`1", ("State", "Value"), ("EventType", WorldK1.Taken), ("ToggleEvent", WorldK1.Taken),
+            ("OnEvent", WorldK1.Taken), ("OffEvent", WorldK1.Taken), ("AcceptOutOfSightTouch", WorldK1.Taken),
+            ("AcceptPhysicalTouch", WorldK1.Taken), ("AcceptRemoteTouch", WorldK1.Taken), ("Vibrate", WorldK1.Taken),
+            ("EditModeOnly", WorldK1.Taken), ("ActiveUserFilter", WorldK1.Taken));
         WorldK1.Alias(table, "TextInputFloatParser", ("UpdateStringFromValue", "UpdateTextFromValue"), ("StringFormat", "Format"));
         WorldK1.Alias(table, "Magnet", ("UseBoundingBoxCenter", "UseBoundsCenter"), ("SnapCheckRadius", WorldK1.Taken),
             ("SnapTargetWhitelist", "SocketWhitelist"), ("Keywords", "Tags"), ("CheckStaticColliders", WorldK1.Taken));
@@ -82,6 +91,9 @@ public static partial class PackageMemberMapper
         WorldK1.Alias(table, "ScriptedTool", ("UseLaser", "UsesBeam"), ("UseSecondary", "ClaimsSecondary"),
             ("AllowUseWhenHolding", "UsableWhileHolding"));
         WorldK1.Alias(table, "DestroyAlongside", ("DestroyTarget", "Target"));
+        WorldK1.Alias(table, "UserTeleporter", ("Exits", WorldK1.Taken), ("MinimumVelocity", WorldK1.Taken),
+            ("DirectionReference", WorldK1.Taken), ("MaxDirectionAngle", WorldK1.Taken), ("IgnoreParentUser", WorldK1.Taken),
+            ("TeleportEntered", WorldK1.Taken), ("TeleportExited", WorldK1.Taken));
         WorldK1.Alias(table, "GrabHinge", ("_grabber", "GrabberRef"), ("TwistReferenceAxis", "TwistReference"),
             ("PositionTwistThresholdAngle", "FollowPointAngle"), ("SnapIncrement", "SnapStep"), ("SnapOrientations", WorldK1.Taken),
             ("ActiveUserFilter", WorldK1.Taken), ("VibrationPreset", WorldK1.Taken), ("VibrationAngle", "HapticStep"),
@@ -104,6 +116,9 @@ public static partial class PackageMemberMapper
                 break;
             case TouchPad pad when data.TryGetNode("HoverVibration") != null:
                 WorldK1.PhysicalButton(pad, data);
+                break;
+            case ValueHolder<bool> held when data.TryGetNode("ToggleEvent") != null:
+                WorldK1.TouchToggle(held, data);
                 break;
             case Helio.UI.TextInput input when data.TryGetNode("FinishHandling") != null:
                 WorldK1.TextEditor(input, data, queueReference);
@@ -129,6 +144,9 @@ public static partial class PackageMemberMapper
                 break;
             case GrabSpawner spawner when data.TryGetNode("ActivateRoot") != null:
                 WorldK1.Instancer(spawner, data);
+                break;
+            case Components.UserTeleporter teleporter when data.TryGetNode("Exits") != null:
+                WorldK1.Teleporter(teleporter, data, queueReference);
                 break;
             case GrabHinge hinge when data.TryGetNode("PositionTwistThresholdAngle") != null:
                 WorldK1.Joint(hinge, data);
@@ -299,6 +317,26 @@ public static partial class PackageMemberMapper
                 spawner.KeepTemplatePersistence.Value = true;
         }
 
+        // the first exit that names a slot, where you land and whether you keep your offset and turn
+        // weights, speed and direction gates, exit speed and parenting after a send are not carried - xlinka
+        public static void Teleporter(Components.UserTeleporter teleporter, DataTreeDictionary data, Action<ISyncRef, string> queueReference)
+        {
+            if (Stored(data, "Exits") is not DataTreeList exits)
+                return;
+            foreach (var entry in exits)
+            {
+                var record = (entry as DataTreeDictionary)?.TryGetNode("Data") as DataTreeDictionary ?? entry as DataTreeDictionary;
+                if (record == null || Id(record, "TeleportExit") is not { } exit)
+                    continue;
+                queueReference(teleporter.Exit, exit);
+                if (Stored(record, "RelativeExitPoint") is DataTreeValue { Value: bool keep })
+                    teleporter.KeepOffset.Value = keep;
+                if (Stored(record, "TransformRotation") is DataTreeValue { Value: bool turn })
+                    teleporter.TurnWithExit.Value = turn;
+                return;
+            }
+        }
+
         // joint snap poses, each with its own reach
         public static void HingePoses(GrabHinge hinge, DataTreeList poses)
         {
@@ -347,6 +385,53 @@ public static partial class PackageMemberMapper
             if (Number(data, "Power") is { } power)
                 kept.Power.Value = power;
         }
+
+        // the touch comes in on a pad, the toggle edge flips the held bool and the on and off edges set it
+        // a pad already on the slot is shared and keeps its own settings. hover edges have no response here - xlinka
+        public static void TouchToggle(ValueHolder<bool> held, DataTreeDictionary data)
+        {
+            var slot = held.Slot;
+            if (slot == null || Stored(data, "EventType") is DataTreeValue { Value: "Hover" })
+                return;
+            var pad = slot.GetComponent<TouchControl>();
+            if (pad == null)
+            {
+                pad = slot.AttachComponent<TouchPad>();
+                pad.AcceptRemoteTouch.Value = Stored(data, "AcceptRemoteTouch") is not DataTreeValue { Value: false };
+                pad.AcceptFingertipTouch.Value = Stored(data, "AcceptPhysicalTouch") is not DataTreeValue { Value: false };
+                pad.AcceptOutOfSightTouch.Value = Stored(data, "AcceptOutOfSightTouch") is DataTreeValue { Value: true };
+                pad.BuildersOnly.Value = Stored(data, "EditModeOnly") is DataTreeValue { Value: true };
+                if (Haptic(data, "Vibrate") is { } haptics)
+                    pad.ContactHaptics.Value = haptics;
+            }
+            if (Edge(data, "ToggleEvent") is { } flip)
+            {
+                var toggle = slot.AttachComponent<TouchToggleBool>();
+                toggle.SourceControl.Target = pad;
+                toggle.Response.Value = flip;
+                toggle.TargetValue.Target = held.Value;
+            }
+            foreach (var (member, state) in new[] { ("OnEvent", true), ("OffEvent", false) })
+            {
+                if (Edge(data, member) is not { } edge)
+                    continue;
+                var set = slot.AttachComponent<TouchSetValue<bool>>();
+                set.SourceControl.Target = pad;
+                set.Response.Value = edge;
+                set.Value.Value = state;
+                set.TargetValue.Target = held.Value;
+            }
+        }
+
+        private static TouchResponse? Edge(DataTreeDictionary data, string member) => Stored(data, member) is DataTreeValue { Value: string state }
+            ? state switch
+            {
+                "Begin" => TouchResponse.Pressed,
+                "Stay" => TouchResponse.Pressing,
+                "End" => TouchResponse.Released,
+                _ => null,
+            }
+            : null;
 
         // one stored member can resolve to several targets or part of a target - xlinka
         public sealed class Resolved : ISyncRef

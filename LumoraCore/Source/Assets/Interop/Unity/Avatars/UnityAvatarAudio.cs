@@ -10,8 +10,8 @@ using Lumora.Audio;
 using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.Audio;
 using Lumora.Core.Logging;
-using GroupKind = Lumora.Core.Audio.AudioTypeGroup;
-using SpaceKind = Lumora.Core.Audio.AudioDistanceSpace;
+using GroupKind = Lumora.Core.Audio.AudioMixGroup;
+using SpaceKind = Lumora.Core.Audio.AudioRangeSpace;
 
 namespace Lumora.Core.Assets.Interop.Unity;
 
@@ -146,8 +146,8 @@ public static partial class UnityAvatarBuilder
         output.SpatialBlend.Value = blend;
         output.Spatialize.Value = spatialize;
         output.DopplerLevel.Value = 0f;
-        output.AudioTypeGroup.Value = GroupKind.SoundEffect;
-        output.DistanceSpace.Value = SpaceKind.Global;
+        output.MixGroup.Value = GroupKind.Effects;
+        output.RangeSpace.Value = SpaceKind.Global;
         int unityPriority = System.Math.Clamp(doc["Priority"]?.Int(128) ?? 128, 0, 256);
         output.Priority.Value = 256 - unityPriority;
 

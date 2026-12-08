@@ -2,6 +2,8 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -21,6 +23,9 @@ internal static class UnityCubemapSource
     private const int MaxBallWidth = 2048;
 
     private static readonly ConditionalWeakTable<UnityPackageArchive, Dictionary<string, Uri?>> _done = new();
+
+    // the importer settings a made picture carries onto every cubemap that shows it, by address
+    private static readonly ConcurrentDictionary<string, bool> _noMips = new(StringComparer.Ordinal);
 
     public static async Task<Uri?> ImportAsync(UnityPackageArchive archive, UnityPackageAsset asset, LocalDB? localDB, List<string> notes)
     {
@@ -42,62 +47,101 @@ internal static class UnityCubemapSource
         return uri;
     }
 
+    // a cubemap made from a picture this importer wrote, set the way the package's importer settings asked
+    public static void Apply(StaticCubemap cubemap, Uri? uri)
+    {
+        if (uri != null && _noMips.ContainsKey(uri.OriginalString))
+            cubemap.GenerateMipmaps.Value = false;
+    }
+
     private static async Task<Uri?> Convert(UnityPackageAsset asset, LocalDB? localDB, List<string> notes)
     {
         if (asset.File == null)
             return null;
         var bytes = await File.ReadAllBytesAsync(asset.File).ConfigureAwait(false);
-        if (TextureMetadata.DetectHdr(bytes))
-        {
-            notes.Add($"{Path.GetFileName(asset.Path)}: high dynamic range cubemaps are left off.");
-            return null;
-        }
-        byte[]? rgba;
+        bool hdr = TextureMetadata.DetectHdr(bytes);
+        byte[]? pixels;
         int w, h;
-        if (GifDecoder.IsGif(bytes))
-            rgba = GifDecoder.DecodeFirstFrame(bytes, out w, out h);
+        if (hdr)
+        {
+            try
+            {
+                pixels = TextureVariantStore.DecodeRgbaHalf(bytes, out w, out h);
+            }
+            catch (InvalidDataException ex)
+            {
+                notes.Add($"{Path.GetFileName(asset.Path)}: the cubemap's picture could not be read ({ex.Message}).");
+                return null;
+            }
+        }
+        else if (GifDecoder.IsGif(bytes))
+            pixels = GifDecoder.DecodeFirstFrame(bytes, out w, out h);
         else
-            rgba = TextureVariantStore.DecodeRgba(bytes, out w, out h);
-        if (rgba == null || w <= 0 || h <= 0)
+            pixels = TextureVariantStore.DecodeRgba(bytes, out w, out h);
+        if (pixels == null || w <= 0 || h <= 0)
         {
             notes.Add($"{Path.GetFileName(asset.Path)}: the cubemap's picture could not be read.");
             return null;
         }
 
-        var layout = LayoutOf(asset.Meta, w, h);
+        var settings = Settings(asset.Meta);
+        var layout = LayoutOf(settings.Mode, w, h);
         int width = layout switch
         {
             Layout.Faces => System.Math.Min(MaxWidth, 4 * FaceEdge(w, h)),
             Layout.Panorama => System.Math.Min(MaxWidth, w),
             _ => System.Math.Min(MaxBallWidth, System.Math.Max(w, h)),
         };
+        // the importer's max size is the face edge, a panorama four faces wide carries it
+        if (settings.MaxSize > 0)
+            width = System.Math.Min(width, 4 * settings.MaxSize);
         width = System.Math.Max(16, width & ~1);
         int height = width / 2;
-        var source = new Source(rgba, w, h, layout);
-        var panorama = new byte[(long)width * height * 4];
+        var source = new Source(pixels, w, h, layout, hdr);
+        var panorama = new byte[(long)width * height * (hdr ? 8 : 4)];
         Parallel.For(0, height, y =>
         {
+            Span<float> c = stackalloc float[4];
             float v = (y + 0.5f) / height;
             for (int x = 0; x < width; x++)
             {
                 var ours = CubemapProjector.PanoramaUvToDirection((x + 0.5f) / width, v);
-                var c = source.Sample(new float3(-ours.x, ours.y, ours.z));
-                long at = ((long)y * width + x) * 4;
-                panorama[at] = c.R;
-                panorama[at + 1] = c.G;
-                panorama[at + 2] = c.B;
-                panorama[at + 3] = c.A;
+                source.Sample(new float3(-ours.x, ours.y, ours.z), c);
+                long at = (long)y * width + x;
+                if (hdr)
+                {
+                    var target = panorama.AsSpan((int)(at * 8), 8);
+                    BinaryPrimitives.WriteUInt16LittleEndian(target, ExrDecoder.HalfBits(c[0]));
+                    BinaryPrimitives.WriteUInt16LittleEndian(target.Slice(2), ExrDecoder.HalfBits(c[1]));
+                    BinaryPrimitives.WriteUInt16LittleEndian(target.Slice(4), ExrDecoder.HalfBits(c[2]));
+                    BinaryPrimitives.WriteUInt16LittleEndian(target.Slice(6), 0x3C00);
+                }
+                else
+                {
+                    for (int i = 0; i < 4; i++)
+                        panorama[at * 4 + i] = (byte)System.Math.Clamp((int)MathF.Round(c[i]), 0, 255);
+                }
             }
         });
-        var png = PhotoEncoder.Png(panorama, width, height);
+
+        // HDR stays half float, a lossless EXR of what was read
+        var file = hdr ? ExrWriter.WriteHalfRgb(panorama, width, height) : PhotoEncoder.Png(panorama, width, height);
+        string extension = hdr ? ".exr" : ".png";
+        Uri? uri;
         if (localDB != null)
         {
-            var local = await localDB.SaveAssetAsync(png, ".png").ConfigureAwait(false);
-            return string.IsNullOrEmpty(local) ? null : new Uri(local);
+            var local = await localDB.SaveAssetAsync(file, extension).ConfigureAwait(false);
+            uri = string.IsNullOrEmpty(local) ? null : new Uri(local);
         }
-        string path = Path.Combine(PathResolver.TempPath, "cubemap-" + asset.Guid + ".png");
-        await File.WriteAllBytesAsync(path, png).ConfigureAwait(false);
-        return new Uri(path);
+        else
+        {
+            string path = Path.Combine(PathResolver.TempPath, "cubemap-" + asset.Guid + extension);
+            await File.WriteAllBytesAsync(path, file).ConfigureAwait(false);
+            uri = new Uri(path);
+        }
+        if (uri != null && !settings.Mipmaps)
+            _noMips[uri.OriginalString] = true;
+        return uri;
     }
 
     private static int FaceEdge(int w, int h)
@@ -108,11 +152,35 @@ internal static class UnityCubemapSource
         return h / 4;
     }
 
-    private static Layout LayoutOf(string? metaText, int w, int h)
+    private readonly record struct ImportSettings(int Mode, bool Mipmaps, int MaxSize);
+
+    // the build target's own max size when it overrides, else the default one, else the old single field
+    private static ImportSettings Settings(string? metaText)
     {
-        int mode = 6;
-        if (!string.IsNullOrEmpty(metaText) && UnityYaml.ParseMapping(metaText)["TextureImporter"] is { } importer)
-            mode = importer["generateCubemap"]?.Int(6) ?? 6;
+        if (string.IsNullOrEmpty(metaText) || UnityYaml.ParseMapping(metaText)["TextureImporter"] is not { } importer)
+            return new ImportSettings(6, true, 0);
+        int mode = importer["generateCubemap"]?.Int(6) ?? 6;
+        bool mipmaps = importer["mipmaps"]?["enableMipMap"]?.Int(1) != 0;
+        int maxSize = importer["maxTextureSize"]?.Int(0) ?? 0;
+        int fallback = 0, standalone = 0;
+        if (importer["platformSettings"] is UnitySeq platforms)
+        {
+            foreach (var platform in platforms.Items)
+            {
+                string? target = platform["buildTarget"]?.Text;
+                int size = platform["maxTextureSize"]?.Int(0) ?? 0;
+                if (target == "DefaultTexturePlatform")
+                    fallback = size;
+                else if (target == "Standalone" && (platform["overridden"]?.Int(0) ?? 0) != 0)
+                    standalone = size;
+            }
+        }
+        int chosen = standalone > 0 ? standalone : fallback > 0 ? fallback : maxSize;
+        return new ImportSettings(mode, mipmaps, chosen);
+    }
+
+    private static Layout LayoutOf(int mode, int w, int h)
+    {
         bool faces = w == 6 * h || h == 6 * w || w * 3 == h * 4 || h * 3 == w * 4;
         return mode switch
         {
@@ -123,24 +191,24 @@ internal static class UnityCubemapSource
         };
     }
 
-    private readonly record struct Rgba(byte R, byte G, byte B, byte A);
-
     private sealed class Source
     {
-        private readonly byte[] _rgba;
+        private readonly byte[] _pixels;
         private readonly int _w, _h;
         private readonly Layout _layout;
+        private readonly bool _half;
         private readonly int _face;
         // each faces top-left corner in the image, in face units, and whether its upside down like the bottom face of
         // a vertical cross
         private readonly (int X, int Y, bool Turned)[] _cells = new (int, int, bool)[6];
 
-        public Source(byte[] rgba, int w, int h, Layout layout)
+        public Source(byte[] pixels, int w, int h, Layout layout, bool half)
         {
-            _rgba = rgba;
+            _pixels = pixels;
             _w = w;
             _h = h;
             _layout = layout;
+            _half = half;
             if (layout != Layout.Faces)
                 return;
             _face = FaceEdge(w, h);
@@ -162,11 +230,15 @@ internal static class UnityCubemapSource
             }
         }
 
-        public Rgba Sample(float3 dir)
+        // RGBA as stored, 0-255 for 8 bit pictures and linear light for half float ones
+        public void Sample(float3 dir, Span<float> rgba)
         {
             float len = MathF.Sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
             if (len < 1e-8f)
-                return Read(_w * 0.5f, _h * 0.5f);
+            {
+                Read(_w * 0.5f, _h * 0.5f, rgba);
+                return;
+            }
             var d = dir / len;
             switch (_layout)
             {
@@ -181,15 +253,17 @@ internal static class UnityCubemapSource
                     }
                     float fx = (cell.X + System.Math.Clamp(s, 0f, 1f)) * _face;
                     float fy = (cell.Y + System.Math.Clamp(t, 0f, 1f)) * _face;
-                    return Read(System.Math.Clamp(fx, cell.X * _face + 0.5f, (cell.X + 1) * _face - 0.5f),
-                        System.Math.Clamp(fy, cell.Y * _face + 0.5f, (cell.Y + 1) * _face - 0.5f));
+                    Read(System.Math.Clamp(fx, cell.X * _face + 0.5f, (cell.X + 1) * _face - 0.5f),
+                        System.Math.Clamp(fy, cell.Y * _face + 0.5f, (cell.Y + 1) * _face - 0.5f), rgba);
+                    return;
                 }
                 case Layout.Panorama:
                 {
                     float u = 0.5f - MathF.Atan2(d.z, d.x) / (2f * MathF.PI);
                     u -= MathF.Floor(u);
                     float top = MathF.Acos(System.Math.Clamp(d.y, -1f, 1f)) / MathF.PI;
-                    return Read(u * _w, top * _h);
+                    Read(u * _w, top * _h, rgba);
+                    return;
                 }
                 default:
                 {
@@ -198,13 +272,14 @@ internal static class UnityCubemapSource
                         m = 1e-6f;
                     float s = d.x / m + 0.5f;
                     float up = d.y / m + 0.5f;
-                    return Read(s * _w, (1f - up) * _h);
+                    Read(s * _w, (1f - up) * _h, rgba);
+                    return;
                 }
             }
         }
 
         // bilinear, clamped to the edges
-        private Rgba Read(float fx, float fy)
+        private void Read(float fx, float fy, Span<float> rgba)
         {
             fx -= 0.5f;
             fy -= 0.5f;
@@ -213,14 +288,17 @@ internal static class UnityCubemapSource
             int x1 = System.Math.Clamp(x0 + 1, 0, _w - 1), y1 = System.Math.Clamp(y0 + 1, 0, _h - 1);
             x0 = System.Math.Clamp(x0, 0, _w - 1);
             y0 = System.Math.Clamp(y0, 0, _h - 1);
-            long i00 = ((long)y0 * _w + x0) * 4, i10 = ((long)y0 * _w + x1) * 4, i01 = ((long)y1 * _w + x0) * 4, i11 = ((long)y1 * _w + x1) * 4;
-            byte Channel(int c)
+            long i00 = (long)y0 * _w + x0, i10 = (long)y0 * _w + x1, i01 = (long)y1 * _w + x0, i11 = (long)y1 * _w + x1;
+            for (int c = 0; c < 4; c++)
             {
-                float top = _rgba[i00 + c] + (_rgba[i10 + c] - _rgba[i00 + c]) * tx;
-                float bottom = _rgba[i01 + c] + (_rgba[i11 + c] - _rgba[i01 + c]) * tx;
-                return (byte)System.Math.Clamp((int)MathF.Round(top + (bottom - top) * ty), 0, 255);
+                float top = At(i00, c) + (At(i10, c) - At(i00, c)) * tx;
+                float bottom = At(i01, c) + (At(i11, c) - At(i01, c)) * tx;
+                rgba[c] = top + (bottom - top) * ty;
             }
-            return new Rgba(Channel(0), Channel(1), Channel(2), Channel(3));
         }
+
+        private float At(long texel, int channel) => _half
+            ? (float)BinaryPrimitives.ReadHalfLittleEndian(_pixels.AsSpan((int)(texel * 8 + channel * 2), 2))
+            : _pixels[texel * 4 + channel];
     }
 }

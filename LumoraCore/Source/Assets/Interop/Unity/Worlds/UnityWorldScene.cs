@@ -26,6 +26,14 @@ internal sealed class UnityWorldRenderer
     public long FileId;
     public int LightmapIndex = -1;
     public float4 LightmapScaleOffset = new(1f, 1f, 0f, 0f);
+    // ReceiveGI 1 = lightmaps, 2 = probes - xlinka
+    public int ReceiveGI = 1;
+    public float LightmapScale = 1f;
+    public bool OwnUv2;
+    // the author's probes get sampled where the anchor stands, usage 0 means no probes at all - xlinka
+    public long ProbeAnchorId;
+    public UnityWorldNode? ProbeAnchor;
+    public int ProbeUsage = 1;
 
     public PhosMesh? Mesh => Piece?.Mesh ?? Loaded;
 }
@@ -45,6 +53,7 @@ internal sealed class UnityWorldNode
     public LodSet? Lod;
     public int LodLevel = -1;
     public int Layer;
+    public int StaticFlags;
     public float4x4 Global = float4x4.Identity;
     public bool ActiveInTree = true;
     public Dictionary<UnityDocument, (Uri Uri, float Unit)>? ColliderMeshes;
@@ -55,6 +64,8 @@ internal sealed class UnityWorldNode
     public bool Scripted;
     // a converted script listens to its colliders, so a trigger stays a trigger instead of being dropped
     public bool KeepTriggers;
+    // some renderer samples its probes here, so it is built even when it is an empty object - xlinka
+    public bool HoldsProbes;
     public Slot? Slot;
     // a canvas and everything laid out under it: the rect it is laid out by, the canvas on its root, the scaler a screen
     // canvas sizes its view with, and the objects a toggle or slider names by id
@@ -271,6 +282,7 @@ internal sealed class UnityWorldScene
             foreach (var root in Roots)
                 Finish(root, float4x4.Identity, true);
             ResolveUiLinks();
+            ResolveProbeAnchors();
         }, cancel).ConfigureAwait(false);
     }
 
@@ -327,6 +339,16 @@ internal sealed class UnityWorldScene
     }
 
     private UnityWorldModel? ModelOf(string? guid) => guid != null && Models.TryGetValue(guid, out var model) ? model : null;
+
+    private void ResolveProbeAnchors()
+    {
+        foreach (var node in All(Roots))
+            if (node.Renderer is { ProbeAnchorId: not 0 } renderer && NodeOfReference(renderer.ProbeAnchorId) is { } anchor)
+            {
+                renderer.ProbeAnchor = anchor;
+                anchor.HoldsProbes = true;
+            }
+    }
 
     // the objects a toggle's check and a slider's handle and fill are, kept by the ids the controls name them by
     private void ResolveUiLinks()
@@ -397,6 +419,7 @@ internal sealed class UnityWorldScene
             Rotation = MirrorRotation(obj.Rotation),
             Scale = obj.Scale,
             Layer = obj.Layer,
+            StaticFlags = obj.StaticFlags,
             Parent = parent,
             Rect = obj.Rect,
             Canvas = canvas,
@@ -464,6 +487,10 @@ internal sealed class UnityWorldScene
             FileId = renderer.FileId,
             LightmapIndex = renderer["m_LightmapIndex"]?.Int(-1) ?? -1,
             LightmapScaleOffset = UnityWorldLightmaps.ScaleOffset(renderer["m_LightmapTilingOffset"] ?? renderer["m_LightmapScaleOffset"]),
+            ReceiveGI = renderer["m_ReceiveGI"]?.Int(1) ?? 1,
+            LightmapScale = renderer["m_ScaleInLightmap"]?.Float(1f) ?? 1f,
+            ProbeUsage = renderer["m_LightProbeUsage"]?.Int(1) ?? 1,
+            ProbeAnchorId = renderer["m_ProbeAnchor"]?.Ref.FileId ?? 0,
         };
         if (renderer["m_Materials"] is UnitySeq materials)
             foreach (var m in materials.Items)
@@ -484,6 +511,7 @@ internal sealed class UnityWorldScene
             }
             made.Piece = found.Mesh;
             made.Unit = model.Unit;
+            made.OwnUv2 = !model.Meta.GenerateLightmapUv && OwnUvUsable(found.Mesh.Mesh);
             return made;
         }
         made.Added = new UnityMeshRef { MeshGuid = mesh.Guid, MeshFileId = mesh.FileId, Enabled = made.Enabled };
@@ -512,8 +540,11 @@ internal sealed class UnityWorldScene
             if (made.Loaded == null)
                 return null;
         }
+        made.OwnUv2 = made.Loaded != null && OwnUvUsable(made.Loaded);
         return made;
     }
+
+    private static bool OwnUvUsable(PhosMesh mesh) => mesh.HasUV1s && Lumora.Core.Components.BakedLighting.UvDensity(mesh, default) > 0;
 
     private static bool BuiltinMaterial(UnityRef r) => r.Guid is "0000000000000000f000000000000000" or BuiltinMeshes;
 
@@ -583,6 +614,8 @@ internal sealed class UnityWorldScene
                     continue;
                 if (part.ActiveById.TryGetValue(UnityModelMeta.GameObjectId(path, withRoot), out bool active) && !active)
                     node.Active = false;
+                if (part.StaticById.TryGetValue(UnityModelMeta.GameObjectId(path, withRoot), out int flags))
+                    node.StaticFlags = flags;
             }
         foreach (var (id, named) in model.Meta.NamedIds)
         {
@@ -599,7 +632,7 @@ internal sealed class UnityWorldScene
         if (piece.Meshes.Count == 0)
             return;
         var mesh = piece.Meshes[0];
-        var renderer = new UnityWorldRenderer { Piece = mesh, Unit = model.Unit };
+        var renderer = new UnityWorldRenderer { Piece = mesh, Unit = model.Unit, OwnUv2 = !model.Meta.GenerateLightmapUv && OwnUvUsable(mesh.Mesh) };
         for (int surface = 0; surface < mesh.MaterialNames.Length; surface++)
         {
             var guid = MaterialOfSurface(piece, surface, mesh.MaterialNames[surface], part, model);
@@ -610,8 +643,15 @@ internal sealed class UnityWorldScene
         foreach (var path in model.Paths(piece))
             foreach (bool withRoot in new[] { true, false })
                 foreach (var type in new[] { "MeshRenderer", "SkinnedMeshRenderer" })
-                    if (part.EnabledById.TryGetValue(UnityModelMeta.ObjectId(type, path, withRoot), out bool enabled) && !enabled)
+                {
+                    long id = UnityModelMeta.ObjectId(type, path, withRoot);
+                    if (part.EnabledById.TryGetValue(id, out bool enabled) && !enabled)
                         renderer.Enabled = false;
+                    if (part.ReceiveById.TryGetValue(id, out int receive))
+                        renderer.ReceiveGI = receive;
+                    if (part.LightmapScaleById.TryGetValue(id, out float scale))
+                        renderer.LightmapScale = scale;
+                }
         node.Renderer = renderer;
     }
 

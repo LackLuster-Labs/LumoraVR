@@ -104,6 +104,9 @@ public static partial class PackageMemberMapper
     {
         switch (component)
         {
+            case Components.Avatar.AvatarPoseDriver pose:
+                pose.FrameTurn.Value = PackageHandedness.TrackingFrame;
+                break;
             case Components.Avatar.WearerReferences wearer:
                 // whitelist names the refs to fill, the blacklist scan fills every one under the slot except those named
                 wearer.AllUnderSlot.Value = (data.TryGetNode("AssignMode") as DataTreeDictionary)?.TryGetNode("Data")

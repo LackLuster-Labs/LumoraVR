@@ -144,11 +144,11 @@ internal static partial class PackageNodeTable
         On("RaySphereIntersection", s => Several(s, "RaySphereIntersection", null,
             new[] { ("Center", "center"), ("Radius", "radius"), ("RayOrigin", "origin"), ("RayDirection", "direction") },
             ("Point", "point"), ("IsIntersecting", "hit")));
-        On("RotationAtTargetPoint", s => Several(s, "RotationAtTargetPoint", null,
+        On("RotationAtTargetPoint", s => Several(s, "AimAroundPivot", null,
             new[] { ("Pivot", "pivot"), ("Point", "point"), ("Direction", "direction"), ("TargetPoint", "target") }, ("", "rotation")));
-        On("SphereForTangentLine", s => Several(s, "SphereForTangentLine", null,
-            new[] { ("LinePoint", "linePoint"), ("LineDirection", "lineDirection"), ("SphereCenter", "center") },
-            ("TangentPoint", "tangentPoint"), ("Radius", "radius")));
+        On("SphereForTangentLine", s => Several(s, "TangentSphere", null,
+            new[] { ("LinePoint", "point"), ("LineDirection", "direction"), ("SphereCenter", "center") },
+            ("TangentPoint", "touchPoint"), ("Radius", "radius")));
         On("TriangleNormal", s => Several(s, "TriangleNormal", null,
             new[] { ("Point0", "a"), ("Point1", "b"), ("Point2", "c") }, ("Normal", "normal"), ("IsValid", "valid")));
         // u starts a quarter turn apart, at the equator ours faces +x at 0 and the package +z, ffs
@@ -160,7 +160,7 @@ internal static partial class PackageNodeTable
                 string uv = s.Add("Subtract", "float2,float2");
                 s.In("UV", uv, "a", Zero);
                 s.Set(uv, "b", new[] { 0.25d, 0d });
-                string node = s.Add("PointOnUVSphere");
+                string node = s.Add("SpherePointFromUV");
                 s.Wire(uv, "result", node, "uv");
                 s.In("Radius", node, "radius", 0.5d);
                 s.Out("", node, port);

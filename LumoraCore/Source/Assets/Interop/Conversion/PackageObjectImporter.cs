@@ -69,8 +69,9 @@ public sealed class PackageImportResult
 
 public static partial class PackageObjectImporter
 {
-    public static async Task<PackageImportResult> ImportAsync(string file, Slot parent, int maxTextureSize = -1)
+    public static async Task<PackageImportResult> ImportAsync(string file, Slot parent, int maxTextureSize = -1, bool? createCloudVariables = null)
     {
+        bool createDefinitions = createCloudVariables ?? EngineSettings.CreateCloudVariablesOnImport;
         var result = new PackageImportResult();
         if (parent == null || parent.IsDestroyed)
         {
@@ -81,7 +82,7 @@ public static partial class PackageObjectImporter
         var world = parent.World;
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         // an import allocates like a world arriving, gigabytes for an avatar, so it gets the same one GC once it settles
-        GcPacer.WorldArriving();
+        using var arriving = GcPacer.Arriving();
         // reading and decoding the archive is the longest step, 10 s on a few hundred thousand slots, and never
         // touches the world so off thread -xlinka
         await WorldContext.ToBackground();
@@ -162,7 +163,8 @@ public static partial class PackageObjectImporter
         foreach (var pair in shapeNames)
             context.MeshShapeNames[pair.Key] = pair.Value;
         var root = parent.AddSlot(CleanName(record.Name));
-        bool built = await BuildSlotAsync(objectNode, root, context);
+        bool built = await BuildTreeAsync(objectNode, root, context).ConfigureAwait(false);
+        await WorldContext.ToWorld();
         var treeBuilt = System.Diagnostics.Stopwatch.GetElapsedTime(started);
         if (!built)
         {
@@ -172,10 +174,14 @@ public static partial class PackageObjectImporter
             return result;
         }
 
-        await AttachLooseAssetsAsync(graph, root, context);
+        await AttachLooseAssetsAsync(graph, root, context).ConfigureAwait(false);
+        await WorldContext.ToWorld();
         WorldK7.LinkTemplateLists(context.TemplateLists, context.ById, context.Graphs);
         context.RefLinks.RemoveAll(link => WorldUi.TakePaletteLink(context.Graphs, link.Reference, link.TargetId));
-        await ResolveLinksAsync(context);
+        await ResolveLinksAsync(context).ConfigureAwait(false);
+        await WorldContext.ToWorld();
+        await KeepStoredObjectsAsync(archive, context).ConfigureAwait(false);
+        await WorldContext.ToWorld();
         PackageMemberMapper.FinishMats(context.ById.Values);
         FinishShapeNames(context);
         FinishVisemes(context);
@@ -189,21 +195,37 @@ public static partial class PackageObjectImporter
         FinishLocomotion(context);
         WorldUi.Finish(root, context.Locomotion);
         WorldK2.FinishBenches(context.Benches);
-        await PaceAsync(context);
+        if (ShareSpent(context))
+        {
+            await WorldContext.NextUpdate();
+            NewShare(context);
+        }
         BuildSkeletons(root, context);
         WireParticleLook(context);
-        await PaceAsync(context);
+        if (ShareSpent(context))
+        {
+            await WorldContext.NextUpdate();
+            NewShare(context);
+        }
         FinishAvatar(root, objectNode, context);
         FinishTouchTips(root, context);
         FinishEyes(root, context);
         FinishWorldScope(root);
-        PackageCloudPaths.MoveComponents(root);
-        await PaceAsync(context);
+        PackageCloudPaths.MoveComponents(root, createDefinitions);
+        if (ShareSpent(context))
+        {
+            await WorldContext.NextUpdate();
+            NewShare(context);
+        }
         if (context.Graphs.Wanted)
         {
-            await PackageNodeGraphs.ConvertAsync(root, context.Graphs, context.ById, result);
+            await PackageNodeGraphs.ConvertAsync(root, context.Graphs, context.ById, result, createDefinitions).ConfigureAwait(false);
             await WorldContext.ToWorld();
-            await PaceAsync(context);
+            if (ShareSpent(context))
+            {
+                await WorldContext.NextUpdate();
+                NewShare(context);
+            }
         }
         WorldK7.FinishTemplateLists(context.TemplateLists, context.ById);
         DropDeadCopies(context);
@@ -221,7 +243,7 @@ public static partial class PackageObjectImporter
 
         result.Root = root;
         await TextureSourceResizer.ResizeImportedAsync(root, maxTextureSize, result.TextureResizeNotes.Add,
-            image => !VolumeTwins.TryGetValue(image, out _));
+            image => !VolumeTwins.TryGetValue(image, out _)).ConfigureAwait(false);
         await WorldContext.ToWorld();
         if (root.GetComponentInChildren<AvatarForm>() != null)
             Security.ItemSeals.ProtectImported(root);
@@ -237,9 +259,17 @@ public static partial class PackageObjectImporter
         if (result.ParticlesTextured > 0 || result.ParticlesMeshed > 0 || result.ParticleModulesWired > 0)
             Logger.Debug($"Package import: particles - {result.ParticleModulesWired} modules wired, "
                      + $"{result.ParticlesMeshed} got their mesh, {result.ParticlesTextured} got their texture");
-        await PaceAsync(context);
+        if (ShareSpent(context))
+        {
+            await WorldContext.NextUpdate();
+            NewShare(context);
+        }
         LogRendererWiring(result.Root);
-        await PaceAsync(context);
+        if (ShareSpent(context))
+        {
+            await WorldContext.NextUpdate();
+            NewShare(context);
+        }
         LogMaterialReferences(result.Root, context);
         LogDanglingReferences(context);
         return result;
@@ -336,8 +366,13 @@ public static partial class PackageObjectImporter
         foreach (var entry in list.Children)
         {
             // every provider starts loading here, the burst that eats frames. yield on the tree builds budget
-            if (await PaceAsync(context) && holder.IsDestroyed)
-                return;
+            if (ShareSpent(context))
+            {
+                await WorldContext.NextUpdate();
+                NewShare(context);
+                if (holder.IsDestroyed)
+                    return;
+            }
 
             if (entry is not DataTreeDictionary worker)
                 continue;
@@ -540,9 +575,9 @@ public static partial class PackageObjectImporter
         return null;
     }
 
-    // package particle materials are usually unlit with a plain Texture, PBS ones call it AlbedoTexture
+    // the picture member by name first
     // try these names in order, then fall back to the first texture ref on the material
-    private static readonly string[] TextureMemberOrder = { "Texture", "AlbedoTexture", "MainTexture" };
+    private static readonly string[] TextureMemberOrder = { "BaseTexture", "MainTexture" };
 
     private static IAssetProvider<TextureAsset>? FirstTexture(Component material)
     {
@@ -615,6 +650,10 @@ public static partial class PackageObjectImporter
         {
             stanceBones = RestoreStoredStance(storedStance, id =>
                 context.ById.TryGetValue(id, out var element) && element is Slot slot && !slot.IsDestroyed ? slot : null);
+            int filled = FillRigFromStance(storedStance, rig, id =>
+                context.ById.TryGetValue(id, out var element) && element is Slot slot && !slot.IsDestroyed ? slot : null);
+            if (filled > 0)
+                Logger.Log($"Package import: {filled} rig bone(s) the rig table left empty taken from the IK worker's references");
         }
 
         SoftenAvatarColliders(avatar, context);
@@ -627,7 +666,8 @@ public static partial class PackageObjectImporter
         // a taurs top half is a person so hands, references and tool anchors as for two legs
         if (quadrupedIk == null || quadrupedIk.WearsHands)
         {
-            rig.ValidateLimbSides(skeleton);
+            // the package keys its bones explicitly so an offset eye pivot is no reason to swap the whole rig, report only - xlinka
+            rig.ValidateLimbSides(skeleton, reportOnly: true);
 
             rig.DetectHandRigs();
 
@@ -770,6 +810,38 @@ public static partial class PackageObjectImporter
         "rightThigh", "rightCalf", "rightFoot", "rightToes",
     };
 
+    // the IK worker's names for the rig's bones, same order as StoredStanceBones without the root
+    private static readonly Lumora.Core.Input.BodyNode[] StoredStanceNodes =
+    {
+        Lumora.Core.Input.BodyNode.Hips, Lumora.Core.Input.BodyNode.Spine, Lumora.Core.Input.BodyNode.Chest,
+        Lumora.Core.Input.BodyNode.Neck, Lumora.Core.Input.BodyNode.Head,
+        Lumora.Core.Input.BodyNode.LeftShoulder, Lumora.Core.Input.BodyNode.LeftUpperArm, Lumora.Core.Input.BodyNode.LeftLowerArm, Lumora.Core.Input.BodyNode.LeftHand,
+        Lumora.Core.Input.BodyNode.RightShoulder, Lumora.Core.Input.BodyNode.RightUpperArm, Lumora.Core.Input.BodyNode.RightLowerArm, Lumora.Core.Input.BodyNode.RightHand,
+        Lumora.Core.Input.BodyNode.LeftUpperLeg, Lumora.Core.Input.BodyNode.LeftLowerLeg, Lumora.Core.Input.BodyNode.LeftFoot, Lumora.Core.Input.BodyNode.LeftToes,
+        Lumora.Core.Input.BodyNode.RightUpperLeg, Lumora.Core.Input.BodyNode.RightLowerLeg, Lumora.Core.Input.BodyNode.RightFoot, Lumora.Core.Input.BodyNode.RightToes,
+    };
+
+    // a rig table can lose a bone the IK worker still names, a rig with no head draws no face and hides nothing
+    // only empty entries get filled, a bone the table names stays - xlinka
+    public static int FillRigFromStance(DataTreeDictionary solver, HumanoidRig rig, Func<string, Slot?> resolveSlot)
+    {
+        if (solver.TryGetNode("BoneReferences") is not DataTreeDictionary references)
+            return 0;
+        int filled = 0;
+        for (int i = 1; i < StoredStanceBones.Length; i++)
+        {
+            var node = StoredStanceNodes[i - 1];
+            if (rig.TryGetBone(node) != null)
+                continue;
+            if ((references.TryGetNode(StoredStanceBones[i]) as DataTreeDictionary)?.TryGetNode("Data") is not DataTreeValue { Value: string id }
+                || id.Length == 0 || PackageMemberMapper.IsNullId(id) || resolveSlot(id) is not { } bone)
+                continue;
+            rig.Bones.GetOrAdd(node).Target = bone;
+            filled++;
+        }
+        return filled;
+    }
+
     // finds the stored default pose wherever the IK worker sits in the tree
     // the worker is never attached since its a licensed solver, so read the graph directly
     public static DataTreeDictionary? FindStoredStance(DataTreeDictionary node, Func<int, string?> typeNameOf)
@@ -905,14 +977,22 @@ public static partial class PackageObjectImporter
             if (renderer.IsDestroyed || renderer.Slot == null)
                 continue;
 
+            // a slot listed for several mesh bones goes in once, two skeleton bones on one slot split its name and pose - xlinka
             var bones = new List<Slot>();
+            int twice = 0;
             foreach (var bone in renderer.Bones)
             {
-                if (bone != null && !bone.IsDestroyed)
+                if (bone == null || bone.IsDestroyed)
+                    continue;
+                if (bones.Contains(bone))
+                    twice++;
+                else
                     bones.Add(bone);
             }
             if (bones.Count == 0)
                 continue;
+            if (twice > 0)
+                Logger.Debug($"Package import: '{renderer.Slot.SlotName.Value}' lists {twice} bone slots again for other mesh bones, each goes in the skeleton once");
 
             var rigRoot = Topmost(bones);
             if (rigRoot == null)
@@ -941,6 +1021,7 @@ public static partial class PackageObjectImporter
 
             // POSITION, NOT NAME. renderer.Bones[i] is the meshs bone i, the name table is only for unequal lengths
             var bindByBone = new Dictionary<Slot, float4x4>();
+            var picked = new Dictionary<Slot, int>();
             var order = BindOrderFor(renderer, context);
             if (order != null)
             {
@@ -948,8 +1029,14 @@ public static partial class PackageObjectImporter
                 for (int i = 0; i < limit; i++)
                 {
                     var bone = renderer.Bones[i];
-                    if (bone != null && !bone.IsDestroyed)
-                        bindByBone[bone] = order[i];
+                    if (bone == null || bone.IsDestroyed)
+                        continue;
+                    // a slot listed twice takes the bind of the mesh bone named after it, so a spare bone parked on the
+                    // slot never sets its rest or name, failing that the last one wins - xlinka
+                    if (picked.TryGetValue(bone, out int had) && BindNamesSlot(binds, order[had], bone) && !BindNamesSlot(binds, order[i], bone))
+                        continue;
+                    picked[bone] = i;
+                    bindByBone[bone] = order[i];
                 }
                 if (order.Length != renderer.Bones.Count)
                 {
@@ -969,7 +1056,7 @@ public static partial class PackageObjectImporter
                 return binds != null && binds.TryGetValue(bone.SlotName.Value, out bind);
             }
 
-            var skeletonNames = SkeletonNamesAsMeshBinds(bones, renderer, order, binds);
+            var skeletonNames = SkeletonNamesAsMeshBinds(bones, renderer, order, binds, picked);
 
             foreach (var bone in bones)
             {
@@ -1017,7 +1104,7 @@ public static partial class PackageObjectImporter
     // somewhere stupid
     // a bone that would bind wrong takes the meshs name unless two bones would share it -xlinka
     private static Dictionary<Slot, string> SkeletonNamesAsMeshBinds(List<Slot> bones, SkinnedMeshRenderer renderer,
-        float4x4[]? order, Dictionary<string, float4x4>? binds)
+        float4x4[]? order, Dictionary<string, float4x4>? binds, Dictionary<Slot, int> picked)
     {
         var names = new Dictionary<Slot, string>();
         foreach (var bone in bones)
@@ -1030,7 +1117,7 @@ public static partial class PackageObjectImporter
         for (int i = 0; i < limit; i++)
         {
             var bone = renderer.Bones[i];
-            if (bone == null || bone.IsDestroyed)
+            if (bone == null || bone.IsDestroyed || (picked.TryGetValue(bone, out int at) && at != i))
                 continue;
             string? found = null;
             bool alike = false;
@@ -1082,6 +1169,19 @@ public static partial class PackageObjectImporter
         if (renamed > 0)
             Logger.Debug($"Package import: {renamed} bones of '{renderer.Slot.SlotName.Value}' named as its mesh names them");
         return names;
+    }
+
+    private static bool BindNamesSlot(Dictionary<string, float4x4>? binds, float4x4 pose, Slot bone)
+    {
+        if (binds == null)
+            return false;
+        string slot = Lumora.Core.Assets.BoneNameMatcher.Normalize(bone.SlotName.Value);
+        foreach (var (name, bind) in binds)
+        {
+            if (bind == pose && Lumora.Core.Assets.BoneNameMatcher.Normalize(name) == slot)
+                return true;
+        }
+        return false;
     }
 
     private static string? MeshUrlOf(SkinnedMeshRenderer renderer)
@@ -1314,7 +1414,7 @@ public static partial class PackageObjectImporter
         else if (type.GetField("AlphaMode")?.GetValue(provider) is Sync<AlphaMode> am)
             text.Append(" blend=").Append(am.Value);
 
-        if (type.GetField("AlbedoColor")?.GetValue(provider) is Sync<colorHDR> albedo)
+        if (type.GetField("BaseColor")?.GetValue(provider) is Sync<colorHDR> albedo)
         {
             var c = albedo.Value;
             text.Append(" tint=").Append($"{c.r:0.##},{c.g:0.##},{c.b:0.##},{c.a:0.##}");
@@ -1322,8 +1422,8 @@ public static partial class PackageObjectImporter
                 text.Append("(HDR>1)");
         }
 
-        if (type.GetField("AlbedoTexture")?.GetValue(provider) is IAssetRef tex)
-            text.Append(" albedoTex=").Append(tex.Target != null ? "set" : "NONE");
+        if (type.GetField("BaseTexture")?.GetValue(provider) is IAssetRef tex)
+            text.Append(" baseTex=").Append(tex.Target != null ? "set" : "NONE");
 
         text.Append(provider.IsAssetAvailable ? " ready" : " NOTREADY");
 
@@ -1433,6 +1533,10 @@ public static partial class PackageObjectImporter
 
         // package submenu components, the ring a menu entry opens, with their slots
         public readonly List<(Slot Slot, DataTreeDictionary Data)> Submenus = new();
+
+        // package files and the bytes beside them, and every menu entry with its stored press, see KeepStoredObjectsAsync
+        public readonly List<(Slot Slot, string Type, DataTreeDictionary Data)> StoredFiles = new();
+        public readonly List<(Components.UI.ContextMenuEntry Entry, DataTreeDictionary Data)> MenuEntries = new();
 
         // package body builder, locomotions land as WorldLocomotions and the rest on the AvatarAssembler beside it
         public readonly List<(Slot Slot, DataTreeDictionary Data)> Builders = new();
@@ -1567,7 +1671,11 @@ public static partial class PackageObjectImporter
         var toMembers = new List<PendingRef>();
         foreach (var pending in context.RefLinks)
         {
-            await PaceAsync(context);
+            if (ShareSpent(context))
+            {
+                await WorldContext.NextUpdate();
+                NewShare(context);
+            }
             // holder component got pruned after it was read
             if (pending.Reference is Lumora.Core.Networking.Sync.SyncElement { IsDisposed: true })
                 continue;
@@ -1621,12 +1729,21 @@ public static partial class PackageObjectImporter
         }
         foreach (var link in context.Links)
         {
-            await PaceAsync(context);
+            if (ShareSpent(context))
+            {
+                await WorldContext.NextUpdate();
+                NewShare(context);
+            }
             if (link.Owner.IsDestroyed)
                 continue;
             if (cleared.Add(link.List))
             {
                 try { link.List.GetType().GetMethod("Clear", Type.EmptyTypes)?.Invoke(link.List, null); } catch { }
+            }
+            if (link.TargetId == PackageMemberMapper.EmptyEntry)
+            {
+                try { AppendEmptySlot(link.List); } catch { }
+                continue;
             }
             if (!context.ById.ContainsKey(link.TargetId) && context.Graphs.Members.ContainsKey(link.TargetId)
                 && ListTargetType(link.List) is { } held && HoldsWholeThings(held))
@@ -1694,7 +1811,11 @@ public static partial class PackageObjectImporter
         int stale = 0;
         foreach (var pending in toMembers)
         {
-            await PaceAsync(context);
+            if (ShareSpent(context))
+            {
+                await WorldContext.NextUpdate();
+                NewShare(context);
+            }
             if (pending.Reference is Lumora.Core.Networking.Sync.SyncElement { IsDisposed: true })
                 continue;
             var record = context.Graphs.Members[pending.TargetId];
@@ -1778,34 +1899,46 @@ public static partial class PackageObjectImporter
                 provider.URL.Value = provider.FallbackURLs[0];
                 provider.FallbackURLs.RemoveAt(0);
             }
+            // a chain naming fonts the package never carried (a saved world leaves its shared default font out) reads
+            // in our default font, not nothing - xlinka
+            if (provider.URL.Value == null && NamesFonts(data))
+                provider.URL.Value = Lumora.Core.Components.UI.DashTheme.FontRegular;
         }
     }
 
+    private static bool NamesFonts(DataTreeDictionary data)
+        => ReadId(data, "MainFont") != null
+            || (data.TryGetNode("FallbackFonts") as DataTreeDictionary)?.TryGetNode("Data") is DataTreeList { Count: > 0 };
+
     // ours has no size of its own, the root rect is the canvas. left stretched it measures 0 x 0 and takes no presses
     // the packages unit scale moves into the slots scale, canvas colliders scaled back to keep world size
+    // a canvas its fitter sizes keeps its unit scale and draws at it, its slot, collider and children stay as stored
+    // and whatever reads its size reads the stored metres. a canvas inside one does the same - xlinka
     private static void FinishCanvases(BuildContext context)
     {
+        var drawnInUnits = new HashSet<Slot>();
+        foreach (var (canvas, data) in context.Canvases)
+        {
+            if (!canvas.IsDestroyed && canvas.Slot != null && CanvasSize(data) is { Count: >= 2 } fit && fit[0] <= 0f && fit[1] <= 0f
+                && CanvasUnitScale(data) != 1f)
+                drawnInUnits.Add(canvas.Slot);
+        }
         foreach (var (canvas, data) in context.Canvases)
         {
             if (canvas.IsDestroyed || canvas.Slot == null)
                 continue;
-            if ((data.TryGetNode("Size") as DataTreeDictionary)?.TryGetNode("Data") is not DataTreeList size)
+            if (CanvasSize(data) is not { } values)
                 continue;
-            var values = new List<float>(2);
-            foreach (var node in size)
-            {
-                if (node is DataTreeValue { Value: IConvertible number })
-                    values.Add(Convert.ToSingle(number, System.Globalization.CultureInfo.InvariantCulture));
-            }
+            float unitScale = CanvasUnitScale(data);
+            bool inUnits = unitScale != 1f && drawnInUnits.Count > 0 && WithinAny(canvas.Slot, drawnInUnits);
+            if (inUnits)
+                canvas.UnitScale.Value = unitScale;
             if (values.Count < 2 || (values[0] <= 0f && values[1] <= 0f))
                 continue;
-            float unitScale = ReadNumber(data, "UnitScale") ?? 1f;
-            if (unitScale <= 0f || float.IsNaN(unitScale))
-                unitScale = 1f;
             // an axis sized <= 0, like a list as tall as its rows, starts with no extent and the canvas fitter grows
             // it from its pivot
             var half = new float2(System.Math.Max(values[0], 0f), System.Math.Max(values[1], 0f)) * (0.5f * unitScale);
-            if (unitScale != 1f)
+            if (unitScale != 1f && !inUnits)
             {
                 canvas.Slot.LocalScale.Value = canvas.Slot.LocalScale.Value / unitScale;
                 foreach (var collider in canvas.Slot.GetComponents<Collider>())
@@ -1821,8 +1954,38 @@ public static partial class PackageObjectImporter
             rect.OffsetMin.Value = -half;
             rect.OffsetMax.Value = half;
             // size stays on the canvas too so whatever drives it, like a mirrors shape, drives ours
-            canvas.Size.Value = new float2(values[0] > 0f ? values[0] * unitScale : 0f, values[1] > 0f ? values[1] * unitScale : 0f);
+            float sizeScale = inUnits ? 1f : unitScale;
+            canvas.Size.Value = new float2(values[0] > 0f ? values[0] * sizeScale : 0f, values[1] > 0f ? values[1] * sizeScale : 0f);
         }
+    }
+
+    private static List<float>? CanvasSize(DataTreeDictionary data)
+    {
+        if ((data.TryGetNode("Size") as DataTreeDictionary)?.TryGetNode("Data") is not DataTreeList size)
+            return null;
+        var values = new List<float>(2);
+        foreach (var node in size)
+        {
+            if (node is DataTreeValue { Value: IConvertible number })
+                values.Add(Convert.ToSingle(number, System.Globalization.CultureInfo.InvariantCulture));
+        }
+        return values;
+    }
+
+    private static float CanvasUnitScale(DataTreeDictionary data)
+    {
+        float unitScale = ReadNumber(data, "UnitScale") ?? 1f;
+        return unitScale <= 0f || float.IsNaN(unitScale) ? 1f : unitScale;
+    }
+
+    private static bool WithinAny(Slot slot, HashSet<Slot> roots)
+    {
+        for (var up = slot; up != null; up = up.Parent)
+        {
+            if (roots.Contains(up))
+                return true;
+        }
+        return false;
     }
 
     private static void FinishLodGroups(BuildContext context)
@@ -1905,14 +2068,14 @@ public static partial class PackageObjectImporter
         int version = context.TypeVersions.GetValueOrDefault(packageType);
         if (version >= 1)
             return;
-        if (component is RefractMaterial refract)
+        if (component is ScreenRefractMaterial refract)
         {
-            refract.DepthFadeDivisor.Value = 1e-6f;
+            refract.DepthFade.Value = 1e-6f;
             refract.DepthBias.Value = 1f;
         }
-        else if (component is FogBoxVolumeMaterial fog)
+        else if (component is BoxFogMaterial fog)
         {
-            fog.GammaCurve.Value = 2.2f;
+            fog.Gamma.Value = 2.2f;
         }
     }
 
@@ -1936,6 +2099,32 @@ public static partial class PackageObjectImporter
         => context.ById.TryGetValue(id, out var target) && target is Components.Assets.FontProvider { IsDestroyed: false } font
             ? font.URL.Value
             : null;
+
+    // the solver itself is not carried, its switches that force the pose proxies on as goals are, onto the IK this
+    // avatar gets at equip, made now so drives from a posing rig have fields to land on. equip takes this one - xlinka
+    private static void TakePoseProxySwitches(Slot slot, DataTreeDictionary data, BuildContext context)
+    {
+        var ik = slot.GetComponent<AvatarIK>() ?? slot.AttachComponent<AvatarIK>();
+        context.Graphs.RecordMembers(ik, data);
+        foreach (var (packageName, field) in new[]
+                 {
+                     ("ForceUsePelvisProxy", ik.ForcePelvisProxy), ("ForceUseChestProxy", ik.ForceChestProxy),
+                     ("ForceUseElbowProxies", ik.ForceElbowProxies), ("ForceUseKneeProxies", ik.ForceKneeProxies),
+                     ("ForceUseFeetProxies", ik.ForceFeetProxies),
+                 })
+        {
+            if ((data.TryGetNode(packageName) as DataTreeDictionary)?.TryGetNode("Data") is DataTreeValue { Value: bool on })
+                field.Value = on;
+        }
+    }
+
+    // an entry the author left without a label shows just its icon, a back arrow mostly, never our placeholder text
+    // - xlinka
+    private static void KeepEmptyLabel(Components.UI.ContextMenuEntry entry, DataTreeDictionary data)
+    {
+        if ((data.TryGetNode("Label") as DataTreeDictionary)?.TryGetNode("Data") is DataTreeValue { Value: null })
+            entry.Label.Value = string.Empty;
+    }
 
     private static void FinishMenus(BuildContext context)
     {
@@ -2045,7 +2234,7 @@ public static partial class PackageObjectImporter
         int shapes = 0;
         foreach (var collider in slot.GetComponents<Components.Collider>())
         {
-            if (collider.IsDestroyed || collider.Type.Value != Physics.ColliderType.CharacterController)
+            if (collider.IsDestroyed || collider.Type.Value != Physics.ColliderType.CharacterOnly)
                 continue;
             collider.Type.Value = Physics.ColliderType.Active;
             if (float.IsFinite(collider.Mass.Value) && collider.Mass.Value > 0f)
@@ -2106,7 +2295,7 @@ public static partial class PackageObjectImporter
             },
             original =>
             {
-                var signature = PackageArchive.SignatureOf(original);
+                var signature = PackageArchive.ContentSignatureOf(original);
                 if (signature == null)
                     return null;   // points outside the package, we never fetch those
                 return context.AssetUrls.TryGetValue(signature, out var local) ? local : null;
@@ -2137,10 +2326,14 @@ public static partial class PackageObjectImporter
         return count;
     }
 
-    // import budget per frame = the staged world loads budget, true when it waited a frame
+    // import budget per frame = the staged world loads budget, true when this updates share is spent
     // time not slot count, a slot count caps cheap trees at 48 a frame and lets a costly step run unbounded, 196612
     // slots spent 4 s in one frame ffs
-    private static async ValueTask<bool> PaceAsync(BuildContext context)
+    // the caller waits the frame itself with await WorldContext.NextUpdate() and then takes a NewShare. a wait inside
+    // a method of its own finished inside the update and handed the caller to whatever context that frame ran under,
+    // a frame runs on main one time and on the world thread the next, so the rest of the import got posted to main
+    // between frames, outside the worlds hold, where a sync batch owns the world - xlinka
+    private static bool ShareSpent(BuildContext context)
     {
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
         if (context.FrameEnd == 0)
@@ -2148,28 +2341,110 @@ public static partial class PackageObjectImporter
             context.FrameEnd = now + World.StagedBudgetTicks;
             return false;
         }
-        if (now < context.FrameEnd)
-            return false;
-        await WorldContext.NextUpdate();
-        context.FrameEnd = System.Diagnostics.Stopwatch.GetTimestamp() + World.StagedBudgetTicks;
-        return true;
+        return now >= context.FrameEnd;
     }
 
-    // false when this slot and everything under it was stripped
-    // no ConfigureAwait(false), datamodel and scene tree are main thread only. background work goes in
-    // ConvertAssetsAsync -xlinka
-    private static async Task<bool> BuildSlotAsync(DataTreeDictionary node, Slot slot, BuildContext context, string? parentId = null)
-    {
-        if (await PaceAsync(context) && slot.IsDestroyed)
-            return false;
+    private static void NewShare(BuildContext context)
+        => context.FrameEnd = System.Diagnostics.Stopwatch.GetTimestamp() + World.StagedBudgetTicks;
 
+    // one slot on the walk, its children still to build and what came of the ones done
+    private sealed class SlotStep
+    {
+        public DataTreeDictionary Node = null!;
+        public Slot Slot = null!;
+        public string? Id;
+        public int Attached;
+        public int Stripped;
+        public int Surviving;
+        public List<DataTreeDictionary>? Children;
+        public int Next;
+        public Slot? Building;
+    }
+
+    // false when the root and everything under it was stripped
+    // depth first with a stack of its own, so the only waits are the frame waits, each one resumes inside the worlds
+    // update on whichever thread runs it. a recursion of awaited methods handed every finished level to the context
+    // its frame ran under, off the world - xlinka
+    private static async Task<bool> BuildTreeAsync(DataTreeDictionary rootNode, Slot root, BuildContext context)
+    {
+        var stack = new List<SlotStep>();
+        bool rootSurvives = false;
+        Slot next = root;
+        DataTreeDictionary? nextNode = rootNode;
+        string? nextParent = null;
+        while (true)
+        {
+            if (nextNode != null)
+            {
+                if (ShareSpent(context))
+                {
+                    await WorldContext.NextUpdate();
+                    NewShare(context);
+                }
+                var step = next.IsDestroyed ? null : EnterSlot(nextNode, next, context, nextParent);
+                nextNode = null;
+                if (step != null)
+                {
+                    stack.Add(step);
+                }
+                else if (stack.Count == 0)
+                {
+                    return false;
+                }
+                else
+                {
+                    var parent = stack[^1];
+                    if (parent.Building is { IsDestroyed: false } refused)
+                        refused.Destroy();
+                    parent.Building = null;
+                }
+            }
+
+            if (stack.Count == 0)
+                return rootSurvives;
+            var top = stack[^1];
+            if (top.Children != null && top.Next < top.Children.Count)
+            {
+                nextNode = top.Children[top.Next++];
+                next = top.Building = top.Slot.AddSlot("Slot");
+                nextParent = top.Id;
+                continue;
+            }
+
+            // prune ONLY what stripping emptied, bones hold no components so dropping every empty slot eats the whole
+            // fucking rig -xlinka
+            stack.RemoveAt(stack.Count - 1);
+            bool survives = true;
+            if (top.Attached == 0 && top.Surviving == 0 && top.Stripped > 0)
+            {
+                context.Result.SlotsPruned++;
+                context.Result.SlotsCreated--;
+                survives = false;
+            }
+            if (stack.Count == 0)
+            {
+                rootSurvives = survives;
+                return rootSurvives;
+            }
+            var owner = stack[^1];
+            if (survives)
+                owner.Surviving++;
+            else if (!top.Slot.IsDestroyed)
+                top.Slot.Destroy();
+            owner.Building = null;
+        }
+    }
+
+    // builds one slot and its components, null when it and its subtree are refused
+    private static SlotStep? EnterSlot(DataTreeDictionary node, Slot slot, BuildContext context, string? parentId)
+    {
         // refused BEFORE anything is built so the whole subtree goes
         // a package laser is the component plus mesh, cursor and line slots under it, dropping only the component
         // leaves those dangling off the hand
         if (CarriesUserspaceConflict(node, context))
         {
             context.Result.SlotsConflicting++;
-            return false;
+            return null;
         }
 
         // same for scaffolding a component generated for itself, refused before its subtree is built so the mesh and
@@ -2180,7 +2455,7 @@ public static partial class PackageObjectImporter
             context.Result.SlotsConflicting++;
             Logger.Debug($"Package import: dropped generated slot '{StripMarkup(generatedName)}' and its subtree; "
                      + "the component that owns it is not ported");
-            return false;
+            return null;
         }
 
         // same for an authored nameplate, we already draw one over every user
@@ -2190,7 +2465,7 @@ public static partial class PackageObjectImporter
             context.Result.SlotsConflicting++;
             Logger.Debug($"Package import: dropped '{StripMarkup(suppliedName)}' and its subtree; "
                      + "this engine supplies its own nameplate");
-            return false;
+            return null;
         }
 
         context.Result.SlotsCreated++;
@@ -2216,33 +2491,17 @@ public static partial class PackageObjectImporter
             context.Graphs.Slots[slotId] = new PackageSlotRecord(slotId, parentId, StripMarkup(ReadValue(node, "Name") as string ?? string.Empty), slot);
         context.Graphs.RecordMembers(slot, node);
 
-        int attached = AttachComponents(node, slot, context, slotId, out int strippedHere);
-
-        int survivingChildren = 0;
+        var step = new SlotStep { Node = node, Slot = slot, Id = slotId };
+        step.Attached = AttachComponents(node, slot, context, slotId, out step.Stripped);
         if (node.TryGetNode("Children") is DataTreeList children)
         {
             foreach (var child in children.Children)
             {
-                if (child is not DataTreeDictionary childNode)
-                    continue;
-
-                var childSlot = slot.AddSlot("Slot");
-                if (await BuildSlotAsync(childNode, childSlot, context, slotId))
-                    survivingChildren++;
-                else if (!childSlot.IsDestroyed)
-                    childSlot.Destroy();
+                if (child is DataTreeDictionary childNode)
+                    (step.Children ??= new List<DataTreeDictionary>()).Add(childNode);
             }
         }
-
-        // prune ONLY what stripping emptied, bones hold no components so dropping every empty slot eats the whole
-        // fucking rig -xlinka
-        if (attached == 0 && survivingChildren == 0 && strippedHere > 0)
-        {
-            context.Result.SlotsPruned++;
-            context.Result.SlotsCreated--;
-            return false;
-        }
-        return true;
+        return step;
     }
 
     private static void ApplyTransform(DataTreeDictionary node, Slot slot)
@@ -2333,6 +2592,13 @@ public static partial class PackageObjectImporter
                 context.SpriteTextures[spriteId] = textureId;
             if (passData != null && resolution.SimpleName == "ContextMenuSubmenu")
                 context.Submenus.Add((slot, passData));
+            if (passData != null && (resolution.SimpleName is "FileMetadata" or "StaticBinary"
+                || (resolution.SimpleName == "InventoryLink" && StoredLinkTarget(passData) != null)))
+            {
+                // read once the tree is built, never counted as stripped so the slot stays for what they become
+                context.StoredFiles.Add((slot, resolution.SimpleName, passData));
+                continue;
+            }
             if (passData != null && resolution.SimpleName == "CommonAvatarBuilder")
                 context.Builders.Add((slot, passData));
             if (passData != null && resolution.SimpleName == "DynamicBlendShapeDriver")
@@ -2363,6 +2629,9 @@ public static partial class PackageObjectImporter
             }
 
             var data = passData;
+
+            if (resolution.Fate == PackageTypeFate.ForeignIK && resolution.SimpleName == "VRIKAvatar" && data != null)
+                TakePoseProxySwitches(slot, data, context);
 
             if (resolution.Target == null || data == null)
             {
@@ -2471,6 +2740,11 @@ public static partial class PackageObjectImporter
             context.TouchTips.Add(tip);
 
         CopyMembers(component, data, context);
+        if (component is Components.UI.ContextMenuEntry entry)
+        {
+            KeepEmptyLabel(entry, data);
+            context.MenuEntries.Add((entry, data));
+        }
         RememberVolumeTwin(component, resolution.SimpleName, context.AssetUrls);
         WorldUi.RecordListEntries(context.ById, component, data);
         ApplyOldSaveDefaults(component, resolution.SimpleName, context);
@@ -2500,7 +2774,7 @@ public static partial class PackageObjectImporter
         {
             if (node is DataTreeValue { IsUrl: true } value)
             {
-                var signature = PackageArchive.SignatureOf(value.ExtractUrl());
+                var signature = PackageArchive.ContentSignatureOf(value.ExtractUrl());
                 if (signature != null && archive.HasAsset(signature))
                     wanted.Add(signature);
             }

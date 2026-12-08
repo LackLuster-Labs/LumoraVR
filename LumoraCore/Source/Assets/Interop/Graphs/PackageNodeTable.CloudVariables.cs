@@ -77,7 +77,7 @@ internal static partial class PackageNodeTable
                 return null;
             }
             s.Set(ours, "path", moved);
-            PackageCloudPaths.Need(s.Index, importer, moved, PackageCloudPaths.DefinitionType(type));
+            PackageCloudPaths.Need(s.Index, importer, moved, PackageCloudPaths.DefinitionType(type), s.Index.CreateCloudVariables);
             return PackageCloudPaths.OwnerOf(text);
         }
         string starts = s.Add("StartsWith");

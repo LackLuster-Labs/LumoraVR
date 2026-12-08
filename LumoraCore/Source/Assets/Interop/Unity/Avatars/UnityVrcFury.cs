@@ -66,4 +66,12 @@ public static class UnityVrcFury
         int bar = id.IndexOf('|');
         return bar > 0 ? id[..bar] : null;
     }
+
+    // the path half of a wrapped asset ref, where the project kept the asset
+    public static string? Path(UnityNode? wrapped)
+    {
+        var id = wrapped?["id"]?.Text;
+        int bar = id?.IndexOf('|') ?? -1;
+        return bar >= 0 && bar < id!.Length - 1 ? id[(bar + 1)..].Trim() : null;
+    }
 }

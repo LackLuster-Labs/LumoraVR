@@ -188,6 +188,22 @@ public static partial class UnityAvatarBuilder
                     result.Add((renderer, wanted));
             }
         }
+        // body under clothing the package cuts away at upload where its hide shapes move it. the hide shapes go fully
+        // on instead, the same parts tucked out of sight with nothing deleted - xlinka
+        foreach (var cut in UnityBuildTools.Of(assembly.Candidate).ShapeCuts)
+        {
+            if (cut.Doc["shapeKeysSet"]?["mainSet"] is not UnitySeq set || assembly.Nodes.Resolve(cut.Node) is not { } owner
+                || owner.GetComponent<SkinnedMeshRenderer>() is not { } renderer)
+                continue;
+            var hides = set.Items.Select(i => i.Text).Where(n => !string.IsNullOrEmpty(n)).Select(n => (n!, n!, 1f)).ToList();
+            if (hides.Count == 0)
+                continue;
+            int at = result.FindIndex(r => ReferenceEquals(r.Item1, renderer));
+            if (at >= 0)
+                result[at].Item2.AddRange(hides);
+            else
+                result.Add((renderer, hides));
+        }
         return result;
     }
 

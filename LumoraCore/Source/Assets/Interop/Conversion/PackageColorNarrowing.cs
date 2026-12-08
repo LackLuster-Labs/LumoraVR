@@ -268,8 +268,8 @@ public static partial class PackageMemberMapper
         {
             if (ours == null)
                 return NoColour;
-            // tint drivers sit on an interaction element in the package and ColorDrivers beside it here, so plain colour
-            if (theirMember == "ColorDrivers" && typeof(Helio.UI.InteractionElement).IsAssignableFrom(ours))
+            // tint drivers sit on an interaction element in the package and StateTints beside it here, so plain colour
+            if (theirMember == "ColorDrivers" && typeof(Helio.UI.PointerElement).IsAssignableFrom(ours))
                 return PlainColour;
             var field = ours.GetField(ResolveMemberName(ours, theirMember), BindingFlags.Public | BindingFlags.Instance);
             return field == null ? NoColour : ColourIn(field.FieldType, 0);

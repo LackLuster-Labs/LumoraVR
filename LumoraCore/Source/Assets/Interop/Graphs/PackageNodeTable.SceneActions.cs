@@ -26,7 +26,7 @@ internal static partial class PackageNodeTable
         });
 
         // the package fires this when its nodes load from saved data. an import is one such load so the first start
-        // after import, once on any machine and stored with the object, stands in for it and our On Loaded covers
+        // after import, once on any machine and stored with the object, stands in for it and our On Load covers
         // every load after. a plain start would fire on every bloody machine -xlinka
         On("OnLoaded", s =>
         {
@@ -34,7 +34,7 @@ internal static partial class PackageNodeTable
                 return;
             string either = s.Add("FlowRelay");
             s.Exit("Trigger", either, "next");
-            s.Flow(s.Add("OnLoaded"), "next", either);
+            s.Flow(s.Add("OnLoad"), "next", either);
             string start = s.Add("OnStart");
             string once = s.Add("SyncedOnce");
             s.Flow(start, "next", once);

@@ -58,17 +58,16 @@ internal static partial class PackageNodeTable
                 s.OutConstant("", RawColor.Zero(type));
                 return;
             }
-            var parts = new string[System.Math.Max(count, 2)];
-            Array.Fill(parts, type);
-            string min = s.Add("Min", string.Join(",", parts));
+            string min;
             if (count == 1)
             {
+                min = s.Add("Min", $"{type},{type}");
                 s.InAt("Operands", 0, min, "a");
                 s.InAt("Operands", 0, min, "b");
             }
             else
             {
-                s.InList("Operands", min, Lettered);
+                min = ChainedList(s, "Min", type, "Operands");
             }
             s.Out("", min, "result");
         });
@@ -82,10 +81,7 @@ internal static partial class PackageNodeTable
                 s.OutConstant("", true);
                 return;
             }
-            var parts = new string[System.Math.Max(count, 2)];
-            Array.Fill(parts, "bool");
-            string odd = s.Add("Xor", string.Join(",", parts));
-            s.InList("Operands", odd, Lettered);
+            string odd = ChainedList(s, "Xor", "bool", "Operands");
             string not = s.Add("Not", "bool");
             s.Wire(odd, "result", not, "value");
             s.Out("", not, "result");

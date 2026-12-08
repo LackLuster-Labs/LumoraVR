@@ -22,6 +22,7 @@ public static partial class PackageTypeMap
         // which user, which node and the flip are set in ApplyFaceUser
         aliases["LookAtUser"] = "FaceUser";
         aliases["AutoLookAtUser"] = "FaceUser";
+        aliases["LookAt"] = "FaceTarget";
 
         aliases["ValueSpatialVariableDriver"] = "ZoneValueDriver";
         aliases["NumericValueSpatialVariableDriver"] = "ZoneValueDriver";
@@ -82,6 +83,28 @@ public static partial class PackageMemberMapper
             ["_rotation"] = "Rotation",
             ["RotationOffset"] = HandledK2,
         };
+        table["FaceTarget"] = new(StringComparer.Ordinal)
+        {
+            ["_target"] = "Rotation",
+            ["TargetPointSpace"] = "TargetSpace",
+            ["SwingReference"] = "SwingAxis",
+            ["TwistReference"] = "TwistAxis",
+            ["MaxSwing"] = "MaxSwingDegrees",
+            ["MaxTwist"] = "MaxTwistDegrees",
+        };
+        table["PointSpace"] = new(StringComparer.Ordinal)
+        {
+            ["LocalSpace"] = "Origin",
+            ["UseParentSpace"] = "UseParent",
+            ["Default"] = "Fallback",
+            ["OverrideRootSpace"] = "Override",
+        };
+        EnumValueAliases["Default"] = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["WorldRoot"] = "World",
+            ["LocalUserSpace"] = "LocalUserParent",
+            ["LocalUserRoot"] = "LocalUser",
+        };
         table["SeatTouchTrigger"] = new(StringComparer.Ordinal)
         {
             ["Anchor"] = "TargetSeat",
@@ -130,6 +153,14 @@ public static partial class PackageMemberMapper
     {
         if (component is FaceUser face)
             ApplyFaceUser(face, data, remapUrl);
+        else if (component is FaceTarget target)
+        {
+            // LookAt aims package +Z which is -Z after conversion and FaceTarget aims +Z itself, hence the half turn - xlinka
+            target.RotationOffset.Value = floatQ.AxisAngleRad(float3.Up, MathF.PI) * target.RotationOffset.Value;
+            if (StoredK2(data, "SwingReference") == null)
+                target.SwingAxis.Value = PackageHandedness.Point(float3.Forward);
+            target.TwistAxis.Value = PackageHandedness.Point(float3.Right);
+        }
         else if (component is PerUserValue<bool> boolOverride)
             ApplyPerUser(boolOverride.ClearOnUserLeave, boolOverride.Writes, data);
         else if (component.GetType() is { IsGenericType: true } type
@@ -170,7 +201,7 @@ public static partial class PackageMemberMapper
             face.Mode.Value = StoredBool(data, "AutoTarget", true) ? FacingUserMode.NearestUser : FacingUserMode.SpecificUser;
             face.FaceHead.Value = true;
             face.YawOnly.Value = false;
-            face.RotationOffset.Value = halfTurn * offset;
+            face.RotationOffset.Value = offset;
             return;
         }
 
@@ -185,7 +216,7 @@ public static partial class PackageMemberMapper
             axis = a.Normalized;
         face.YawOnly.Value = aroundAxis && axis.y > 0.999f;
         face.Up.Value = aroundAxis ? axis : float3.Up;
-        face.RotationOffset.Value = StoredBool(data, "Invert", false) ? halfTurn * offset : offset;
+        face.RotationOffset.Value = StoredBool(data, "Invert", false) ? offset : halfTurn * offset;
     }
 }
 

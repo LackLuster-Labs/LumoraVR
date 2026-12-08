@@ -71,9 +71,9 @@ internal static partial class PackageNodeTable
         {
             if (!s.Wired("OnUpdate"))
                 return;
-            string tick = s.Add("OnUpdate");
-            s.In("UpdatingUser", tick, "updatingUser");
-            s.In("SkipIfNull", tick, "skipIfNull");
+            string tick = s.Add("OnFrame");
+            s.In("UpdatingUser", tick, "runner");
+            s.In("SkipIfNull", tick, "needsRunner");
 
             string last = s.Add("StoredValue", "double");
             string clock = s.Add("WorldTime");
@@ -403,11 +403,7 @@ internal static partial class PackageNodeTable
             Flush();
             if (pieces.Count == 1)
                 pieces.Add((node, port) => s.Set(node, port, string.Empty));
-            var parts = new string[pieces.Count];
-            Array.Fill(parts, "string");
-            string joined = s.Add("Concat", string.Join(",", parts));
-            for (int i = 0; i < pieces.Count; i++)
-                pieces[i](joined, Lettered(i));
+            string joined = Chained(s, "Concat", "string", pieces.Count, (node, port, k) => pieces[k](node, port));
             return (joined, null);
         }
 

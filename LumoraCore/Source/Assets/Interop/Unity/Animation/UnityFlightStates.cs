@@ -88,25 +88,53 @@ public sealed class UnityFlightStates
                     (_statesOf[machine] ??= new List<int>()).Add(s);
         }
 
-        // machines the root machine goes into only on the wearer's own machine
+        // machines the root machine goes into only on the wearer's own machine, straight on IsLocal or through a
+        // state of the root that only IsLocal leads to. newer controllers wait, load on IsLocal, then go in -xlinka
         public List<int> LocalMachines(int root, int isLocal)
         {
             var found = new List<int>();
-            void Look(int[] transitions)
+            bool OnLocal(UnityAnimatorGraph.Transition t) => Array.Exists(t.Conditions, c => c.Parameter == isLocal && c.Mode == 1);
+            void Look(int[] transitions, bool gate)
             {
                 foreach (int id in transitions)
                 {
                     var t = _graph.Transitions[id];
                     if (t.DestinationMachine < 0 || t.DestinationMachine == root || found.Contains(t.DestinationMachine))
                         continue;
-                    if (Array.Exists(t.Conditions, c => c.Parameter == isLocal && c.Mode == 1))
+                    if (gate ? !Array.Exists(t.Conditions, c => c.Parameter == isLocal && c.Mode == 2) : OnLocal(t))
                         found.Add(t.DestinationMachine);
                 }
             }
-            Look(_graph.Machines[root].Entry);
-            if (_statesOf[root] is { } states)
+            var states = _statesOf[root];
+            Look(_graph.Machines[root].Entry, false);
+            if (states != null)
                 foreach (int s in states)
-                    Look(_graph.States[s].Transitions);
+                    Look(_graph.States[s].Transitions, false);
+            if (states == null)
+                return found;
+            foreach (int gate in states)
+            {
+                if (gate == _graph.Machines[root].DefaultState)
+                    continue;
+                bool any = false, onlyLocal = true;
+                void Into(int[] transitions)
+                {
+                    foreach (int id in transitions)
+                    {
+                        var t = _graph.Transitions[id];
+                        if (t.DestinationMachine >= 0 || t.Destination != gate)
+                            continue;
+                        any = true;
+                        onlyLocal &= OnLocal(t);
+                    }
+                }
+                Into(_graph.Machines[root].Entry);
+                foreach (int s in states)
+                    if (s != gate)
+                        Into(_graph.States[s].Transitions);
+                if (any && onlyLocal)
+                    Look(_graph.States[gate].Transitions, true);
+            }
             return found;
         }
 

@@ -51,16 +51,34 @@ public sealed class UnityHumanoidPose
         var rootT = new float3(0, 1, 0); var rootQ = floatQ.Identity;
         float rotationWeight = 0;
         var bindings = runtime.Graph.Bindings;
+        // an additive pose that moves the body root over an empty base is a whole body pose, the muscles it keys at no
+        // change land on the muscle zero with the rest of it. left live they kept the upright solve, a crouch toward the
+        // lowered view, and the turned hips carried it, the prone came out sat up on its arms -xlinka
+        bool wholeBody = false;
+        foreach (int b in runtime.Graph.MuscleBindings)
+        {
+            if (!runtime.HasExtra(b) || !bindings[b].Key.Attribute.StartsWith("Root", StringComparison.Ordinal)) continue;
+            var (_, under, change) = runtime.Muscle(b);
+            if (under <= 1e-4f && MathF.Abs(change) > 1e-4f) { wholeBody = true; break; }
+        }
         foreach (int b in runtime.Graph.MuscleBindings)
         {
             var (value, weight, extra) = runtime.Muscle(b);
             string attribute = bindings[b].Key.Attribute;
-            // apply additive muscle changes only where a lower layer supplied a value or default
+            // apply additive muscle changes only where a lower layer supplied a value
             // otherwise uncurved muscles retain the live body pose - xlinka
-            if (runtime.HasExtra(b) && runtime.Composed(b))
+            // the change goes on the value underneath at the weight underneath. topping a part weight up to full with
+            // the all-zero muscle pose bent the knees and held the legs still on a locomotion layer whose walk clips the
+            // package leaves out - xlinka
+            if (runtime.HasExtra(b) && runtime.Composed(b) && weight > 1e-4f)
+                value += extra;
+            // nothing underneath and the additive layer really moves it, so the change lands on the muscle zero and the
+            // upright body the way an additive pose over an empty base plays. the sit, lie and prone poses of a pose
+            // menu are built so - xlinka
+            else if (runtime.HasExtra(b) && weight <= 1e-4f && (MathF.Abs(extra) > 1e-4f || wholeBody)
+                && (Channels.ContainsKey(attribute) || attribute.StartsWith("Root", StringComparison.Ordinal)))
             {
-                float rest = attribute is "RootT.y" or "RootQ.w" ? 1f : 0f;
-                value = value * weight + rest * (1f - weight) + extra;
+                value = (attribute is "RootQ.w" or "RootT.y" ? 1f : 0f) + extra;
                 weight = 1f;
             }
             if (!float.IsFinite(value) || !float.IsFinite(weight) || weight <= 0) continue;

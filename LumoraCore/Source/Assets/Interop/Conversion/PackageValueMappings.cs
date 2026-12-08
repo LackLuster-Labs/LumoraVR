@@ -26,10 +26,12 @@ public static partial class PackageTypeMap
         aliases["AssetMultiplexer"] = "ReferenceSelector";
         aliases["ValueDriver"] = "CopyValue";
         aliases["DynamicReference"] = "ReferenceFieldVariable";
-        aliases["IsPlayingDriver"] = "PlaybackStateDriver";
+        aliases["IsPlayingDriver"] = "PlaybackFlags";
         aliases["LinearMapper1D"] = "RangeMap1D";
         aliases["LinearMapper2D"] = "RangeMap2D";
         aliases["LinearMapper3D"] = "RangeMap3D";
+        // rotation picked along a range is a slerp here too, ears that fold back as a value rises and the like - xlinka
+        aliases["LinearRotationMapper"] = "RotationRangeMap";
 
         // motion runs on the session clock. spin axis and rate, panner offsets and wobble base are worked out in ApplyK3
         aliases["Spinner"] = "Rotator";
@@ -50,7 +52,11 @@ public static partial class PackageTypeMap
         // scale, repeat, ping-pong and the drive keep their names, the count runs on the session clock
         aliases["TimeIntDriver"] = "TimeInteger";
         // only the scale channel of our copier, see ApplyK3
-        aliases["CopyGlobalScale"] = "CopyGlobalTransform";
+        aliases["CopyGlobalScale"] = "CopyWorldTransform";
+        // a slot held at another as if parented there, the channels it drives are the ones copied - xlinka
+        aliases["VirtualParent"] = "CopyWorldTransform";
+        // a slot eased after its own parent through the world, ours trails the parent when the parent is its source - xlinka
+        aliases["SmoothTransform"] = "TransformSmoother";
 
         aliases["BoundingBoxDriver"] = "BoundsDriver";
         aliases["Float2Driver"] = "Float2Compose";
@@ -143,7 +149,7 @@ public static partial class PackageMemberMapper
             MergeK3(table, map, ("AllowReverseMapping", "ReverseMapping"));
 
         // package names the clip players state, ours the player, see ApplyIsPlaying
-        MergeK3(table, "PlaybackStateDriver", ("Playback", HandledK3), ("Targets", HandledK3));
+        MergeK3(table, "PlaybackFlags", ("Playback", HandledK3), ("Targets", HandledK3));
 
         MergeK3(table, "Rotator", ("_target", "Rotation"), ("_offset", "BaseRotation"), ("_speed", HandledK3), ("Range", HandledK3));
         MergeK3(table, "UVPanner", ("_target", "Offset"), ("_speed", HandledK3), ("_preOffset", HandledK3), ("_offset", HandledK3),
@@ -162,8 +168,8 @@ public static partial class PackageMemberMapper
         MergeK3(table, "ValueHolder`1", ("ActiveIndex", "Value"), ("Targets", HandledK3), ("ActivationMode", HandledK3));
 
         // drive lists aimed at fields, joined one by one in ApplyK3
-        MergeK3(table, "ValueMultiDriver`1", ("Drives", HandledK3));
-        MergeK3(table, "ReferenceMultiDriver`1", ("Drives", HandledK3));
+        MergeK3(table, "ValueFanOut`1", ("Drives", HandledK3));
+        MergeK3(table, "ReferenceFanOut`1", ("Drives", HandledK3));
 
         MergeK3(table, "ReferenceEquals`1", ("TargetReference", "Source"));
 
@@ -172,7 +178,13 @@ public static partial class PackageMemberMapper
             MergeK3(table, wander, ("_target", "Target"), ("Offset", "BaseValue"), ("_baseValue", "BaseValue"), ("_speed", "Speed"),
                 ("_magnitude", "Magnitude"), ("Seed", "Phase"), ("_seed", "Phase"));
         // scale drive is our copier's own channel, NonUniform is our switch inverted
-        MergeK3(table, "CopyGlobalTransform", ("NonUniform", HandledK3), ("_scaleDrive", HandledK3));
+        MergeK3(table, "CopyWorldTransform", ("NonUniform", HandledK3), ("_scaleDrive", HandledK3));
+        // its held offset is not carried, the slot sits on the parent itself
+        MergeK3(table, "CopyWorldTransform", ("OverrideParent", "Source"), ("_targetPos", HandledK3), ("_targetRot", HandledK3),
+            ("_targetScl", HandledK3), ("LocalPosition", HandledK3), ("LocalRotation", HandledK3), ("LocalScale", HandledK3));
+        // its targets are the pose in the parent, ours the offset in the source. one speed for all three, see ApplySmoothing
+        MergeK3(table, "TransformSmoother", ("TargetPosition", "Offset"), ("TargetRotation", "RotationOffset"), ("TargetScale", HandledK3),
+            ("SmoothSpeed", "PositionSpeed"), ("InterpolationSpace", HandledK3), ("_updateIndex", HandledK3));
         // IsActive is worked out here, never read from the save
         MergeK3(table, "Preset", ("IsActive", HandledK3));
         MergeK3(table, "PresetValue`1", ("PresetValue", "Value"), ("TargetField", "Target"));
@@ -206,8 +218,8 @@ public static partial class PackageMemberMapper
         if (component.GetType() is { IsGenericType: true } generic)
         {
             var definition = generic.GetGenericTypeDefinition();
-            if (definition == typeof(ValueMultiDriver<>) || definition == typeof(ReferenceMultiDriver<>))
-                WorldK3.JoinDriveList(component, data, "Drives", queueReference);
+            if (definition == typeof(ValueFanOut<>) || definition == typeof(ReferenceFanOut<>))
+                WorldK3.JoinDriveList(component, data, "Drives", queueReference, "Targets");
             var argument = generic.GetGenericArguments()[0];
             if (argument == typeof(Uri))
                 WorldK3.ApplyWebAddresses(component, data);
@@ -217,7 +229,7 @@ public static partial class PackageMemberMapper
 
         switch (component)
         {
-            case PlaybackStateDriver playing when data.TryGetNode("Playback") != null:
+            case PlaybackFlags playing when data.TryGetNode("Playback") != null:
                 WorldK3.ApplyIsPlaying(playing, data, queueReference);
                 break;
             case Rotator rotator when data.TryGetNode("_speed") != null:
@@ -235,12 +247,15 @@ public static partial class PackageMemberMapper
             case Jitter2D pair:
                 WorldK3.ApplyWobble2D(pair, data, queueReference);
                 break;
-            case CopyGlobalTransform copier when data.TryGetNode("NonUniform") != null:
+            case CopyWorldTransform copier when data.TryGetNode("NonUniform") != null:
                 // package scale copier, source size in this slots parent, averaged unless NonUniform
                 copier.CopyPosition.Value = false;
                 copier.CopyRotation.Value = false;
                 copier.CopyScale.Value = true;
                 copier.UniformScale.Value = WorldK3.StoredK3(data, "NonUniform") is not DataTreeValue { Value: true };
+                break;
+            case TransformSmoother smoother when data.TryGetNode("SmoothSpeed") != null:
+                WorldK3.ApplySmoothing(smoother, data, queueReference, remapUrl);
                 break;
             case RangeMap3D map when data.TryGetNode("AllowReverseMapping") != null:
                 WorldK3.ApplyMapper3D(map, data, queueReference);
@@ -252,7 +267,7 @@ public static partial class PackageMemberMapper
             case ValueHolder<int> holder when data.TryGetNode("ActivationMode") != null:
                 WorldK3.ApplySwitcher(holder, data, queueReference);
                 break;
-            case InteractionElement element when data.TryGetNode("ColorDrivers") != null:
+            case PointerElement element when data.TryGetNode("ColorDrivers") != null:
                 WorldK3.ApplyColorDrivers(element, data, queueReference, remapUrl);
                 break;
             case ReferenceVariable<Slot> variable:
@@ -369,7 +384,7 @@ public static partial class PackageMemberMapper
         }
 
         // mirror for a float3 written into this field, same rule as the stored member read
-        // slot position and anything named like a position or direction flips X, anything angular flips Y and Z
+        // slot position and directions flip Z, angular quantities flip X and Y - xlinka
         public static float3 MirrorFor(IWorldElement field, in float3 value)
         {
             var owner = OwnerOf(field, out var name);
@@ -378,8 +393,51 @@ public static partial class PackageMemberMapper
             return owner == null ? value : PackageHandedness.Member(name, value);
         }
 
+        // eased in the world or the user's space the slot trails its parent, so the parent is the source
+        // eased in a slot's own space it never lags and follows nothing here. a scale other than the parent's stays put
+        // the speed is one value, a press cycling it lands on position and the other two copy it - xlinka
+        public static void ApplySmoothing(TransformSmoother smoother, DataTreeDictionary data, Action<ISyncRef, string> queueReference,
+            Func<Uri, Uri?> remapUrl)
+        {
+            var slot = smoother.Slot;
+            if (slot == null)
+                return;
+            float speed = StoredValue(data, "SmoothSpeed", 8f, remapUrl);
+            smoother.RotationSpeed.Value = speed;
+            smoother.ScaleSpeed.Value = speed;
+            var scale = StoredValue(data, "TargetScale", float3.One, remapUrl);
+            smoother.FollowScale.Value = MathF.Abs(scale.x - 1f) < 0.001f && MathF.Abs(scale.y - 1f) < 0.001f && MathF.Abs(scale.z - 1f) < 0.001f;
+            var space = data.TryGetNode("InterpolationSpace") as DataTreeDictionary;
+            var local = space == null ? null : StoredId(space, "LocalSpace");
+            bool none = local == null && space != null && StoredK3(space, "Default") is DataTreeValue { Value: "Null" };
+            if (!none && slot.Parent is { } parent)
+                smoother.Source.Target = parent;
+            if (local != null)
+            {
+                bool useParent = StoredK3(space!, "UseParentSpace") is DataTreeValue { Value: true };
+                queueReference(new Arrival(element =>
+                {
+                    if (smoother.IsDestroyed || element is not Slot target)
+                        return;
+                    var chosen = useParent && target.Parent != null ? target.Parent : target;
+                    if (ReferenceEquals(chosen, slot) || ReferenceEquals(chosen, slot.Parent))
+                        smoother.Source.Target = null!;
+                }), local);
+            }
+            bool turns = StoredId(data, "Rotation") != null;
+            bool sizes = smoother.FollowScale.Value && StoredId(data, "Scale") != null;
+            foreach (var (on, field) in new[] { (turns, smoother.RotationSpeed), (sizes, smoother.ScaleSpeed) })
+            {
+                if (!on)
+                    continue;
+                var copy = slot.AttachComponent<CopyValue<float>>();
+                copy.Source.Target = smoother.PositionSpeed;
+                copy.Target.DriveTarget(field);
+            }
+        }
+
         // package targets playback state, ours the player. one target per driver so extras get a driver each
-        public static void ApplyIsPlaying(PlaybackStateDriver playing, DataTreeDictionary data, Action<ISyncRef, string> queueReference)
+        public static void ApplyIsPlaying(PlaybackFlags playing, DataTreeDictionary data, Action<ISyncRef, string> queueReference)
         {
             var player = StoredId(data, "Playback");
             bool first = true;
@@ -387,21 +445,21 @@ public static partial class PackageMemberMapper
             {
                 if (target == null)
                     continue;
-                var driver = first ? playing : playing.Slot.AttachComponent<PlaybackStateDriver>();
+                var driver = first ? playing : playing.Slot.AttachComponent<PlaybackFlags>();
                 first = false;
                 if (player != null)
                     queueReference(new OwnerArrival(element => SetOwner(driver, element)), player);
-                queueReference(driver.IsPlaying, target);
+                queueReference(driver.Playing, target);
             }
             if (first && player != null)
                 queueReference(new OwnerArrival(element => SetOwner(playing, element)), player);
         }
 
-        public static void SetOwner(PlaybackStateDriver driver, IWorldElement element)
+        public static void SetOwner(PlaybackFlags driver, IWorldElement element)
         {
             var owner = element as Component ?? OwnerOf(element, out _) as Component;
             if (!driver.IsDestroyed && owner is Media.IPlayable)
-                driver.Source.Target = owner;
+                driver.Player.Target = owner;
         }
 
         // package does Euler rates per axis, ours one axis and one rate. multi-axis rates become one spin about the
@@ -426,7 +484,7 @@ public static partial class PackageMemberMapper
                 return;
             queueReference(new Arrival(element =>
             {
-                if (panner.IsDestroyed || OwnerOf(element, out var name) is not MaterialProvider material || material is Projection360Material)
+                if (panner.IsDestroyed || OwnerOf(element, out var name) is not MaterialProvider material || material is PanoramaMaterial)
                     return;
                 foreach (var (scaleName, offsetName) in UvTransforms)
                 {
@@ -556,12 +614,12 @@ public static partial class PackageMemberMapper
         }
 
         // replace the default tint driver with the imported targets so smoothing stays in the chain - xlinka
-        public static void ApplyColorDrivers(InteractionElement element, DataTreeDictionary data, Action<ISyncRef, string> queueReference,
+        public static void ApplyColorDrivers(PointerElement element, DataTreeDictionary data, Action<ISyncRef, string> queueReference,
             Func<Uri, Uri?> remapUrl)
         {
             var slot = element.Slot;
-            var made = new List<ColorDriver>();
-            foreach (var existing in slot.GetComponents<ColorDriver>())
+            var made = new List<StateTint>();
+            foreach (var existing in slot.GetComponents<StateTint>())
             {
                 if (existing.Interaction.Target == null || ReferenceEquals(existing.Interaction.Target, element))
                     made.Add(existing);
@@ -577,14 +635,14 @@ public static partial class PackageMemberMapper
                     continue;
                 if (record.TryGetNode("Data") is DataTreeDictionary inner)
                     record = inner;
-                var driver = slot.AttachComponent<ColorDriver>();
+                var driver = slot.AttachComponent<StateTint>();
                 driver.Interaction.Target = element;
                 if (StoredK3(record, "TintColorMode") is DataTreeValue { Value: string mode }
-                    && Enum.TryParse<InteractionColorMode>(mode, ignoreCase: true, out var parsed))
-                    driver.TintColorMode.Value = parsed;
-                driver.NormalColor.Value = StoredValue(record, "NormalColor", driver.NormalColor.Value, remapUrl);
-                driver.HighlightColor.Value = StoredValue(record, "HighlightColor", driver.HighlightColor.Value, remapUrl);
-                driver.PressedColor.Value = StoredValue(record, "PressColor", driver.PressedColor.Value, remapUrl);
+                    && DataTreeCoder.TryParseEnum(typeof(TintBlend), mode, true, out var parsed) && parsed is TintBlend blend)
+                    driver.Blend.Value = blend;
+                driver.RestColor.Value = StoredValue(record, "NormalColor", driver.RestColor.Value, remapUrl);
+                driver.HoverColor.Value = StoredValue(record, "HighlightColor", driver.HoverColor.Value, remapUrl);
+                driver.PushedColor.Value = StoredValue(record, "PressColor", driver.PushedColor.Value, remapUrl);
                 driver.DisabledColor.Value = StoredValue(record, "DisabledColor", driver.DisabledColor.Value, remapUrl);
                 if (StoredId(record, "ColorDrive") is { } target)
                     queueReference(driver.Target, target);
@@ -593,12 +651,13 @@ public static partial class PackageMemberMapper
 
         // drive list, each aimed at a field by id. joined one by one as single refs
         // a list joins against whole components and a field isn't one, so as a list every entry comes in empty
-        public static void JoinDriveList(Component component, DataTreeDictionary data, string member, Action<ISyncRef, string> queueReference)
+        public static void JoinDriveList(Component component, DataTreeDictionary data, string member, Action<ISyncRef, string> queueReference,
+            string? ours = null)
         {
             ISyncList? list = null;
             for (int i = 0; i < component.SyncMemberCount; i++)
             {
-                if (component.GetSyncMemberName(i) == member)
+                if (component.GetSyncMemberName(i) == (ours ?? member))
                     list = component.GetSyncMember(i) as ISyncList;
             }
             if (list == null)

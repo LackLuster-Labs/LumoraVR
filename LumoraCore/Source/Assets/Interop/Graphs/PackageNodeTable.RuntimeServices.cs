@@ -375,7 +375,7 @@ internal static partial class PackageNodeTable
         {
             if (Source(s, "Tool", "scripted tool") is not { } tool)
                 return;
-            foreach (var (call, ours) in new[] { ("Equipped", "OnToolEquipped"), ("Dequipped", "OnToolDequipped") })
+            foreach (var (call, ours) in new[] { ("Equipped", "OnToolEquipped"), ("Dequipped", "OnToolUnequipped") })
             {
                 if (!s.Wired(call))
                     continue;
@@ -410,7 +410,7 @@ internal static partial class PackageNodeTable
                 }
                 if (down == null)
                     continue;
-                string tick = s.Add("OnLocalUpdate");
+                string tick = s.Add("OnLocalFrame");
                 string still = s.Add("If");
                 s.Wire(down, "value", still, "condition");
                 s.Flow(tick, "next", still);
@@ -418,7 +418,7 @@ internal static partial class PackageNodeTable
             }
             if (s.Wired("ToolUpdate"))
             {
-                string tick = s.Add("OnLocalUpdate");
+                string tick = s.Add("OnLocalFrame");
                 string state = s.Add("ToolState");
                 s.Bind(state, "slot", tool, "slot");
                 string mine = s.Add("IsMachineUser");

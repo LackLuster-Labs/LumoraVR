@@ -9,6 +9,7 @@ using Lumora.Core.Components;
 using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.Audio;
 using Lumora.Core.Components.Avatar;
+using Lumora.Core.Components.Utility;
 using Lumora.Core.Input;
 using Lumora.Core.Math;
 
@@ -64,22 +65,76 @@ public static partial class UnityAvatarBuilder
                 input.Value.Value = entry.OffValue;
                 input.Switches.Add(toggle.State);
                 input.SwitchValues.Add(entry.OnValue);
+                foreach (var also in entry.Also)
+                {
+                    var extra = Input(also, program, holder, animator);
+                    extra.Switches.Add(toggle.State);
+                    extra.SwitchValues.Add(entry.OnValue);
+                }
                 if (entry.Group.Length == 0) _toggleByParameter.TryAdd(entry.Parameter, toggle);
             }
 
             int bound = Bindings(program, animator);
+            // a face whose own animator shuts the lids still blinks, whatever the descriptor says about lids - xlinka
+            if (program.Graph.Bindings.Any(b => b.Key.Attribute.StartsWith("blendShape.", StringComparison.Ordinal) && LooksLikeBlink(b.Key.Attribute)))
+            {
+                _result.Notes.Remove(NoLidsNote);
+                _result.Notes.Remove(NoBlinkShapeNote);
+            }
             Audio(program, animator);
             _result.AnimationControllers++;
-            _result.Animations += program.Clips.Count;
+            _result.Animations += program.Clips.Count - program.StandInKeys.Count;
             _result.Gestures += plan.Gestures.Count;
             var layers = program.Controller.Layers;
             var playables = string.Join(", ", layers.GroupBy(l => l.Playable).Select(g => $"{PlayableName(g.Key)} {g.Count()}"));
             _result.Notes.Add($"Animator played live: {layers.Count} layers ({playables}), {bound} animated properties bound.");
-            int missing = program.MissingClipCount;
+            _result.Notes.AddRange(plan.Takeovers);
+            var (standIns, ours, missing) = program.Missing();
+            if (standIns > 0)
+                _result.Notes.Add($"Animator: {standIns} motions the package leaves out play our own stand-in poses.");
+            if (ours > 0)
+                _result.Notes.Add($"Animator: {ours} walking, running and idle motions the package leaves out stay with our own locomotion.");
             if (missing > 0)
                 _result.Notes.Add($"Animator: {missing} motions the package does not carry play as nothing.");
             return true;
         }
+
+        // constraints over bones the animator also moves
+        private HashSet<TransformConstraint> ConstraintsUnderAnimation(UnityAnimatorProgram program)
+        {
+            var restFed = new HashSet<TransformConstraint>();
+            foreach (var binding in program.Graph.Bindings)
+            {
+                var key = binding.Key;
+                if (binding.Parameter >= 0 || binding.Muscle || key.ClassId != 4 || key.Path.Length == 0)
+                    continue;
+                if (AnimatedObject(key.Path, program) is { } slot && HeldChannel(slot, key.Attribute) is { } held)
+                    restFed.Add(held);
+            }
+            return restFed;
+        }
+
+        // the constraint on this slot that writes this transform channel
+        private static TransformConstraint? HeldChannel(Slot slot, string attribute)
+        {
+            foreach (var c in slot.GetComponents<TransformConstraint>())
+            {
+                var kind = c.Kind.Value;
+                bool writes = attribute switch
+                {
+                    "position" => kind is ConstraintKind.Parent or ConstraintKind.Position,
+                    "rotation" => kind is ConstraintKind.Parent or ConstraintKind.Rotation or ConstraintKind.Aim or ConstraintKind.LookAt,
+                    "scale" => kind == ConstraintKind.Scale,
+                    _ => false,
+                };
+                if (writes)
+                    return c;
+            }
+            return null;
+        }
+
+        private static bool LooksLikeBlink(string attribute)
+            => attribute.Contains("blink", StringComparison.OrdinalIgnoreCase) || attribute.Contains("まばたき", StringComparison.Ordinal);
 
         private static string PlayableName(int playable) => playable switch
         {
@@ -137,6 +192,17 @@ public static partial class UnityAvatarBuilder
             return null;
         }
 
+        // a curve on an object the package never had moves nothing in the package either, only an object lost on the way gets a line - xlinka
+        private bool InSource(string path, UnityAnimatorProgram program)
+        {
+            if (_nodes.InSource(path))
+                return true;
+            foreach (var prefix in program.PathPrefixes)
+                if (path.StartsWith(prefix + "/", StringComparison.Ordinal) && _nodes.InSource(path[(prefix.Length + 1)..]))
+                    return true;
+            return false;
+        }
+
         private int Bindings(UnityAnimatorProgram program, ImportedAvatarAnimator animator)
         {
             var graph = program.Graph;
@@ -152,6 +218,7 @@ public static partial class UnityAvatarBuilder
                 }
             var claimed = new HashSet<IWorldElement>();
             var rig = _model.GetComponent<HumanoidRig>();
+            var restFed = ConstraintsUnderAnimation(program);
 
             for (int b = 0; b < graph.Bindings.Count; b++)
             {
@@ -176,7 +243,8 @@ public static partial class UnityAvatarBuilder
                 var slot = AnimatedObject(key.Path, program);
                 if (slot == null)
                 {
-                    Skip("animation targets not present in the imported model");
+                    if (InSource(key.Path, program))
+                        Skip("animation targets not present in the imported model");
                     continue;
                 }
                 if (key.ClassId == 4)
@@ -187,11 +255,13 @@ public static partial class UnityAvatarBuilder
                         Skip("turns of body bones the body pose owns");
                         continue;
                     }
+                    // a channel a constraint also writes plays into the constraint's own rest, which it holds when let go
+                    var held = HeldChannel(slot, key.Attribute);
                     switch (key.Attribute)
                     {
-                        case "position": bound += Bind(key, ImportedAnimatorChannel.Position, slot.LocalPosition) ? 1 : 0; break;
-                        case "rotation": bound += Bind(key, ImportedAnimatorChannel.Rotation, slot.LocalRotation) ? 1 : 0; break;
-                        case "scale": bound += Bind(key, ImportedAnimatorChannel.Scale, slot.LocalScale) ? 1 : 0; break;
+                        case "position": bound += Bind(key, ImportedAnimatorChannel.Position, held?.RestPosition ?? slot.LocalPosition) ? 1 : 0; break;
+                        case "rotation": bound += Bind(key, ImportedAnimatorChannel.Rotation, held?.RestRotation ?? slot.LocalRotation) ? 1 : 0; break;
+                        case "scale": bound += Bind(key, ImportedAnimatorChannel.Scale, held?.RestScale ?? slot.LocalScale) ? 1 : 0; break;
                     }
                     continue;
                 }
@@ -241,7 +311,21 @@ public static partial class UnityAvatarBuilder
                     {
                         bool any = false;
                         foreach (var component in EnabledTargets(slot, key).ToList())
+                        {
+                            // switching off a constraint over an animated bone hands the bone back to the animation,
+                            // so the on switch drives how fully it holds and the bone plays its rest while it is off
+                            if (component is TransformConstraint gate && restFed.Contains(gate) && key.Attribute is "IsActive" or "m_Active" or "m_IsContraintActive")
+                            {
+                                if (_constraintDocs.TryGetValue(gate, out var authored))
+                                {
+                                    gate.Enabled.Value = (authored["m_Enabled"]?.Int(1) ?? 1) != 0;
+                                    gate.Active.Value = ((authored["IsActive"] ?? authored["m_Active"] ?? authored["m_IsContraintActive"])?.Int(1) ?? 1) != 0 ? 1f : 0f;
+                                }
+                                any |= Bind(key, ImportedAnimatorChannel.Number, gate.Active);
+                                continue;
+                            }
                             any |= Bind(key, ImportedAnimatorChannel.Boolean, component.Enabled);
+                        }
                         if (any) bound++;
                         else Skip(key.ClassId == 114 ? "switches of scripts that do not come across" : "switches of other components");
                         break;
@@ -264,6 +348,12 @@ public static partial class UnityAvatarBuilder
                             Skip("shapes on meshes not in the package");
                         break;
                     default:
+                        // an avatar constraint pinned to the world and let go again, a lock or drop switch
+                        if (key.ClassId == 114 && key.Attribute == "FreezeToWorld" && ConstraintOn(slot, key) is { } frozen)
+                        {
+                            bound += Bind(key, ImportedAnimatorChannel.Boolean, frozen.FreezeToWorld) ? 1 : 0;
+                            break;
+                        }
                         if (key.ClassId == 114 && RigField(slot, key.Attribute, key.Script) is { } rigField)
                         {
                             bound += Bind(key, ImportedAnimatorChannel.Number, rigField) ? 1 : 0;
@@ -279,7 +369,8 @@ public static partial class UnityAvatarBuilder
                 var slot = AnimatedObject(path, program);
                 if (slot == null)
                 {
-                    Skip("animation targets not present in the imported model");
+                    if (InSource(path, program))
+                        Skip("animation targets not present in the imported model");
                     continue;
                 }
                 bool any = false;
@@ -364,9 +455,9 @@ public static partial class UnityAvatarBuilder
                 yield return (color, ImportedAnimatorChannel.Color);
             else if (FloatField(material, kind.Value) is { } number)
                 yield return (number, ImportedAnimatorChannel.Number);
-            else if (material is XiexeToonMaterial toon && kind.Value is MaterialValue.Hue)
+            else if (material is ToonExtendedMaterial toon && kind.Value is MaterialValue.Hue)
                 yield return (toon.HueShift, ImportedAnimatorChannel.Number);
-            else if (material is XiexeToonMaterial toonSaturation && kind.Value is MaterialValue.Saturation)
+            else if (material is ToonExtendedMaterial toonSaturation && kind.Value is MaterialValue.Saturation)
                 yield return (toonSaturation.Saturation, ImportedAnimatorChannel.Number);
         }
 

@@ -179,6 +179,13 @@ public static class UnityMaterialBuilder
                 Add(OutlineMask(mat));
             if (family == UnityShaderFamily.ToonStandard && mat.ValidKeywords.Contains("USE_OCCLUSION_MAP"))
                 Add(mat.Texture("_OcclusionMap"));
+            if (family == UnityShaderFamily.Xiexe)
+            {
+                Add(mat.Texture("_MetallicGlossMap"));
+                Add(mat.Texture("_OcclusionMap"));
+                if (Matcap(mat, family) != null)
+                    Add(mat.Texture("_ReflectivityMask"));
+            }
         }
         else if (family != UnityShaderFamily.Unlit)
         {
@@ -277,10 +284,11 @@ public static class UnityMaterialBuilder
         UnityShaderFamily.LilToon => mat.Toggle("_UseMatCap") ? mat.Texture("_MatCapTex") : null,
         // newer MToon keeps a map with a black tint, nothing shows until the tint is non-black
         UnityShaderFamily.MToon => mat.Texture("_SphereAdd") ?? (mat.FirstColor("_MatcapColor") is { } tint && tint.r + tint.g + tint.b > 0.001f ? mat.Texture("_MatcapTex") : null),
-        // its multiplicative matcap has no counterpart here, the additive one goes on emission like ours
+        // the additive Toon Standard matcap is emissive
         UnityShaderFamily.ToonStandard => mat.ValidKeywords.Contains("USE_MATCAP") && mat.Float("_MatcapType") < 0.5f ? mat.Texture("_Matcap") : null,
         UnityShaderFamily.ToonLit => null,
         UnityShaderFamily.UnityChanToon => mat.Toggle("_MatCap") ? mat.Texture("_MatCap_Sampler") : null,
+        UnityShaderFamily.Xiexe => mat.Float("_ReflectionMode", 2f) == 2f ? mat.Texture("_Matcap") : null,
         _ => mat.Texture("_Matcap", "_MatCap"),
     };
 
@@ -398,7 +406,7 @@ public static class UnityMaterialBuilder
                 return existing;
             var provider = slot.AttachComponent<ImageProvider>();
             provider.URL.Value = tex.Uri;
-            if (tex.NormalMap) provider.IsNormalMap.Value = true;
+            if (tex.NormalMap) provider.TreatAsNormalMap.Value = true;
             provider.WrapModeU.Value = clamp ? TextureWrapMode.Clamp : tex.WrapU;
             provider.WrapModeV.Value = clamp ? TextureWrapMode.Clamp : tex.WrapV;
             if (!tex.Mipmaps) provider.GenerateMipmaps.Value = false;
@@ -415,6 +423,7 @@ public static class UnityMaterialBuilder
                 return existing;
             var provider = slot.AttachComponent<StaticCubemap>();
             provider.URL.Value = uri;
+            UnityCubemapSource.Apply(provider, uri);
             cubemapProviders[guid] = provider;
             return provider;
         }
@@ -439,18 +448,23 @@ public static class UnityMaterialBuilder
 
         if (IsToon(family))
         {
-            var toon = slot.AttachComponent<XiexeToonMaterial>();
-            toon.AlbedoColor.Value = new colorHDR(mainColor.r, mainColor.g, mainColor.b, mainColor.a);
-            toon.AlbedoTexture.Target = Texture(albedo)!;
+            var toon = slot.AttachComponent<ToonExtendedMaterial>();
+            if (family != UnityShaderFamily.Xiexe)
+            {
+                toon.MatcapBlend.Value = MatcapBlendMode.Emission;
+                toon.MatcapStabilize.Value = false;
+            }
+            toon.BaseColor.Value = new colorHDR(mainColor.r, mainColor.g, mainColor.b, mainColor.a);
+            toon.BaseTexture.Target = Texture(albedo)!;
             if (albedo is { } a)
             {
-                toon.MainTextureScale.Value = a.Scale;
-                toon.MainTextureOffset.Value = a.Offset;
+                toon.Tiling.Value = a.Scale;
+                toon.TilingOffset.Value = a.Offset;
             }
-            toon.NormalMap.Target = Texture(normal)!;
-            toon.NormalScale.Value = normalScale;
-            toon.EmissionMap.Target = Texture(emissionMap)!;
-            toon.EmissionColor.Value = emissionColor;
+            toon.NormalTexture.Target = Texture(normal)!;
+            toon.NormalStrength.Value = normalScale;
+            toon.GlowTexture.Target = Texture(emissionMap)!;
+            toon.GlowColor.Value = emissionColor;
             var (hue, saturation) = ColorAdjust(mat, family);
             toon.HueShift.Value = hue;
             toon.Saturation.Value = saturation;
@@ -461,7 +475,7 @@ public static class UnityMaterialBuilder
                 Alpha.Cutout => AlphaMode.Cutout,
                 _ => AlphaMode.Blend,
             };
-            toon.AlphaClip.Value = cutoff;
+            toon.AlphaCutoff.Value = cutoff;
             toon.Culling.Value = cull;
 
             if (Ramp(mat, family) is { Guid: not null } ramp)
@@ -471,12 +485,56 @@ public static class UnityMaterialBuilder
 
             if (Matcap(mat, family) is { } matcap)
             {
-                toon.Matcap.Target = Texture(matcap, clamp: true)!;
+                toon.MatcapTexture.Target = Texture(matcap, clamp: true)!;
                 var tint = family == UnityShaderFamily.ToonStandard ? new color(1f, 1f, 1f, 1f)
-                    : mat.FirstColor("_MatcapColor", "_MatCapColor") ?? new color(1f, 1f, 1f, 1f);
+                    : mat.FirstColor("_MatcapTint", "_MatcapColor", "_MatCapColor") ?? new color(1f, 1f, 1f, 1f);
                 float intensity = family == UnityShaderFamily.ToonStandard ? mat.Float("_MatcapStrength", 1f)
                     : mat.FirstFloat("_MatcapIntensity", "_MatCapBlend", "_MatcapStrength") ?? 1f;
                 toon.MatcapTint.Value = new colorHDR(tint.r * intensity, tint.g * intensity, tint.b * intensity, 1f);
+                if (family == UnityShaderFamily.Xiexe)
+                {
+                    toon.MatcapBlend.Value = mat.Float("_ReflectionBlendMode") switch
+                    {
+                        1f => MatcapBlendMode.Multiply,
+                        2f => MatcapBlendMode.Subtract,
+                        _ => MatcapBlendMode.Additive,
+                    };
+                    toon.MatcapStrength.Value = mat.Float("_Reflectivity", 0.5f);
+                    toon.MatcapBaseTint.Value = mat.Float("_MatcapTintToDiffuse");
+                    // generated matcap UVs bypass the mesh's V flip - xlinka
+                    toon.MatcapTiling.Value = new float2(1f, -1f);
+                    toon.MatcapTilingOffset.Value = new float2(0f, 1f);
+                    if (mat.Texture("_ReflectivityMask") is { } mask)
+                    {
+                        toon.MatcapMask.Target = Texture(mask)!;
+                        toon.MatcapMaskTiling.Value = mask.Scale;
+                        toon.MatcapMaskTilingOffset.Value = new float2(mask.Offset.x, 1f - mask.Scale.y - mask.Offset.y);
+                    }
+                }
+            }
+
+            if (family == UnityShaderFamily.Xiexe)
+            {
+                toon.Metallic.Value = mat.Float("_Metallic");
+                toon.Smoothness.Value = mat.Float("_Glossiness");
+                toon.Reflectivity.Value = mat.Float("_ReflectionMode", 2f) == 3f ? 0f : mat.Float("_Reflectivity", 0.5f);
+                toon.SlidersScaleMap.Value = true;
+                toon.MapsFollowBase.Value = false;
+                toon.TilingOffset.Value = new float2(toon.TilingOffset.Value.x,
+                    1f - toon.Tiling.Value.y - toon.TilingOffset.Value.y);
+
+                void Map(UnityTextureSlot? source, AssetRef<TextureAsset> target, Sync<float2> scale, Sync<float2> offset)
+                {
+                    if (source is not { } texture) return;
+                    target.Target = Texture(texture)!;
+                    scale.Value = texture.Scale;
+                    offset.Value = new float2(texture.Offset.x, 1f - texture.Scale.y - texture.Offset.y);
+                }
+
+                Map(normal, toon.NormalTexture, toon.NormalTiling, toon.NormalTilingOffset);
+                Map(emissionMap, toon.GlowTexture, toon.GlowTiling, toon.GlowTilingOffset);
+                Map(mat.Texture("_MetallicGlossMap"), toon.MetallicTexture, toon.MetallicTiling, toon.MetallicTilingOffset);
+                Map(mat.Texture("_OcclusionMap"), toon.OcclusionTexture, toon.OcclusionTiling, toon.OcclusionTilingOffset);
             }
 
             bool rim = family switch
@@ -499,21 +557,21 @@ public static class UnityMaterialBuilder
                 switch (family)
                 {
                     case UnityShaderFamily.Poiyomi:
-                        toon.RimRange.Value = System.Math.Clamp(1f - mat.Float("_RimWidth", 0.8f), 0f, 1f);
-                        toon.RimIntensity.Value = System.Math.Clamp(mat.Float("_RimStrength", 1f) * 0.25f, 0f, 1.5f);
+                        toon.RimWidth.Value = System.Math.Clamp(1f - mat.Float("_RimWidth", 0.8f), 0f, 1f);
+                        toon.RimStrength.Value = System.Math.Clamp(mat.Float("_RimStrength", 1f) * 0.25f, 0f, 1.5f);
                         break;
                     case UnityShaderFamily.LilToon:
-                        toon.RimRange.Value = System.Math.Clamp(mat.Float("_RimBorder", 0.5f), 0f, 1f);
-                        toon.RimIntensity.Value = 1f;
+                        toon.RimWidth.Value = System.Math.Clamp(mat.Float("_RimBorder", 0.5f), 0f, 1f);
+                        toon.RimStrength.Value = 1f;
                         break;
                     case UnityShaderFamily.ToonStandard:
-                        toon.RimRange.Value = System.Math.Clamp(1f - mat.Float("_RimRange", 0.3f), 0f, 1f);
-                        toon.RimIntensity.Value = System.Math.Clamp(mat.Float("_RimIntensity", 0.5f), 0f, 1.5f);
-                        toon.RimSharpness.Value = System.Math.Clamp(mat.Float("_RimSharpness", toon.RimSharpness.Value), 0f, 1f);
-                        toon.RimAlbedoTint.Value = System.Math.Clamp(mat.Float("_RimAlbedoTint", 0f), 0f, 1f);
+                        toon.RimWidth.Value = System.Math.Clamp(1f - mat.Float("_RimRange", 0.3f), 0f, 1f);
+                        toon.RimStrength.Value = System.Math.Clamp(mat.Float("_RimIntensity", 0.5f), 0f, 1.5f);
+                        toon.RimHardness.Value = System.Math.Clamp(mat.Float("_RimSharpness", toon.RimHardness.Value), 0f, 1f);
+                        toon.RimBaseTint.Value = System.Math.Clamp(mat.Float("_RimAlbedoTint", 0f), 0f, 1f);
                         break;
                     default:
-                        toon.RimIntensity.Value = System.Math.Clamp(mat.FirstFloat("_RimIntensity", "_RimStrength", "_RimLight_Power") ?? 1f, 0f, 1.5f);
+                        toon.RimStrength.Value = System.Math.Clamp(mat.FirstFloat("_RimIntensity", "_RimStrength", "_RimLight_Power") ?? 1f, 0f, 1.5f);
                         break;
                 }
             }
@@ -522,20 +580,20 @@ public static class UnityMaterialBuilder
             // sharpness flattens the highlight lobe and the lit shader always uses vertex colour - xlinka
             if (family == UnityShaderFamily.ToonStandard)
             {
-                toon.UseVertexColors.Value = mat.Toggle("_VertexColor");
+                toon.UseVertexColor.Value = mat.Toggle("_VertexColor");
                 if (mat.ValidKeywords.Contains("USE_SPECULAR"))
                 {
                     toon.Metallic.Value = System.Math.Clamp(mat.Float("_MetallicStrength", 0f), 0f, 1f);
-                    toon.Glossiness.Value = System.Math.Clamp(mat.Float("_GlossStrength", 0.5f), 0f, 1f);
-                    toon.SpecularIntensity.Value = 1f;
-                    toon.SpecularArea.Value = System.Math.Clamp(1f - mat.Float("_SpecularSharpness", 0f), 0f, 1f);
+                    toon.Smoothness.Value = System.Math.Clamp(mat.Float("_GlossStrength", 0.5f), 0f, 1f);
+                    toon.SpecularStrength.Value = 1f;
+                    toon.SpecularSize.Value = System.Math.Clamp(1f - mat.Float("_SpecularSharpness", 0f), 0f, 1f);
                     toon.Reflectivity.Value = System.Math.Clamp(mat.Float("_Reflectance", 0.5f), 0f, 1f);
                 }
                 if (mat.ValidKeywords.Contains("USE_OCCLUSION_MAP"))
-                    toon.OcclusionMap.Target = Texture(mat.Texture("_OcclusionMap"))!;
+                    toon.OcclusionTexture.Target = Texture(mat.Texture("_OcclusionMap"))!;
             }
             else if (family == UnityShaderFamily.ToonLit)
-                toon.UseVertexColors.Value = true;
+                toon.UseVertexColor.Value = true;
 
             // outline units, nobody agrees. Poiyomi, lilToon and older MToon in centimetres, newer MToon in metres,
             // UTS in
@@ -562,12 +620,12 @@ public static class UnityMaterialBuilder
         if (family == UnityShaderFamily.Unlit)
         {
             var unlit = slot.AttachComponent<UnlitMaterial>();
-            unlit.TintColor.Value = new colorHDR(mainColor.r, mainColor.g, mainColor.b, mainColor.a);
-            unlit.Texture.Target = Texture(albedo)!;
+            unlit.BaseColor.Value = new colorHDR(mainColor.r, mainColor.g, mainColor.b, mainColor.a);
+            unlit.BaseTexture.Target = Texture(albedo)!;
             if (albedo is { } a)
             {
-                unlit.TextureScale.Value = a.Scale;
-                unlit.TextureOffset.Value = a.Offset;
+                unlit.Tiling.Value = a.Scale;
+                unlit.TilingOffset.Value = a.Offset;
             }
             unlit.BlendMode.Value = Blend(alpha);
             unlit.AlphaCutoff.Value = cutoff;
@@ -577,47 +635,47 @@ public static class UnityMaterialBuilder
 
         if (family == UnityShaderFamily.StandardSpecular)
         {
-            var spec = slot.AttachComponent<PBS_Specular>();
-            spec.AlbedoColor.Value = new colorHDR(mainColor.r, mainColor.g, mainColor.b, mainColor.a);
-            spec.AlbedoTexture.Target = Texture(albedo)!;
+            var spec = slot.AttachComponent<LitSpecularMaterial>();
+            spec.BaseColor.Value = new colorHDR(mainColor.r, mainColor.g, mainColor.b, mainColor.a);
+            spec.BaseTexture.Target = Texture(albedo)!;
             if (albedo is { } a)
             {
-                spec.TextureScale.Value = a.Scale;
-                spec.TextureOffset.Value = a.Offset;
+                spec.Tiling.Value = a.Scale;
+                spec.TilingOffset.Value = a.Offset;
             }
             var sc = mat.FirstColor("_SpecColor") ?? new color(0.2f, 0.2f, 0.2f, 1f);
             spec.SpecularColor.Value = new colorHDR(sc.r, sc.g, sc.b, mat.FirstFloat("_Glossiness", "_Smoothness") ?? 0.5f);
-            spec.SpecularMap.Target = Texture(mat.Texture("_SpecGlossMap"))!;
-            spec.NormalMap.Target = Texture(normal)!;
-            spec.NormalScale.Value = normalScale;
-            spec.EmissiveMap.Target = Texture(emissionMap)!;
-            spec.EmissiveColor.Value = emissionColor;
-            spec.OcclusionMap.Target = Texture(mat.Texture("_OcclusionMap"))!;
+            spec.SpecularTexture.Target = Texture(mat.Texture("_SpecGlossMap"))!;
+            spec.NormalTexture.Target = Texture(normal)!;
+            spec.NormalStrength.Value = normalScale;
+            spec.GlowTexture.Target = Texture(emissionMap)!;
+            spec.GlowColor.Value = emissionColor;
+            spec.OcclusionTexture.Target = Texture(mat.Texture("_OcclusionMap"))!;
             spec.BlendMode.Value = alpha is Alpha.Additive or Alpha.Multiply ? BlendMode.Alpha : Blend(alpha);
             spec.AlphaCutoff.Value = cutoff;
             spec.Culling.Value = cull;
             return spec;
         }
 
-        var pbs = slot.AttachComponent<PBS_Metallic>();
-        pbs.AlbedoColor.Value = new colorHDR(mainColor.r, mainColor.g, mainColor.b, mainColor.a);
-        pbs.AlbedoTexture.Target = Texture(albedo)!;
+        var pbs = slot.AttachComponent<LitMaterial>();
+        pbs.BaseColor.Value = new colorHDR(mainColor.r, mainColor.g, mainColor.b, mainColor.a);
+        pbs.BaseTexture.Target = Texture(albedo)!;
         if (albedo is { } main)
         {
-            pbs.TextureScale.Value = main.Scale;
-            pbs.TextureOffset.Value = main.Offset;
+            pbs.Tiling.Value = main.Scale;
+            pbs.TilingOffset.Value = main.Offset;
         }
         // Standard Lite = sliders default to full and scale the map. Standard = map replaces sliders
         bool lite = StandardLite(shaderName);
         pbs.Metallic.Value = GammaDecoded(mat.Float("_Metallic", lite ? 1f : 0f));
         pbs.Smoothness.Value = lite ? mat.Float("_Glossiness", 1f) : mat.FirstFloat("_Glossiness", "_Smoothness") ?? 0.5f;
-        pbs.MetallicMap.Target = Texture(mat.Texture("_MetallicGlossMap"))!;
+        pbs.MetallicTexture.Target = Texture(mat.Texture("_MetallicGlossMap"))!;
         pbs.SlidersScaleMap.Value = lite;
-        pbs.NormalMap.Target = Texture(normal)!;
-        pbs.NormalScale.Value = normalScale;
-        pbs.EmissiveMap.Target = Texture(emissionMap)!;
-        pbs.EmissiveColor.Value = emissionColor;
-        pbs.OcclusionMap.Target = Texture(mat.Texture("_OcclusionMap"))!;
+        pbs.NormalTexture.Target = Texture(normal)!;
+        pbs.NormalStrength.Value = normalScale;
+        pbs.GlowTexture.Target = Texture(emissionMap)!;
+        pbs.GlowColor.Value = emissionColor;
+        pbs.OcclusionTexture.Target = Texture(mat.Texture("_OcclusionMap"))!;
         pbs.BlendMode.Value = Blend(alpha);
         pbs.AlphaCutoff.Value = cutoff;
         pbs.Culling.Value = cull;

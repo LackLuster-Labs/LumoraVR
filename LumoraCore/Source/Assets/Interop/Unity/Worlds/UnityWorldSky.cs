@@ -9,7 +9,6 @@ using Lumora.Core.Assets;
 using Lumora.Core.Components;
 using Lumora.Core.Math;
 using Lumora.Core.Photos;
-using StbImageSharp;
 
 namespace Lumora.Core.Assets.Interop.Unity;
 
@@ -65,6 +64,48 @@ internal sealed class UnityWorldSky
         return null;
     }
 
+    // the scene's ambient. sky mode keeps the sky's own light at the author's intensity, flat and gradient become one colour
+    // since a gradient has nothing to draw it here, its sky, horizon and ground averaged the way they cover the sphere - xlinka
+    public readonly record struct SceneAmbient(bool FromSky, color Colour, float Energy);
+
+    public static SceneAmbient? ReadAmbient(UnityPackageArchive archive, UnityPackageAsset file)
+    {
+        if (file.Extension != ".unity")
+            return null;
+        foreach (var doc in UnityYaml.Parse(archive.ReadText(file) ?? ""))
+        {
+            if (doc.ClassId != RenderSettingsClass)
+                continue;
+            // 0 skybox, 1 gradient, 3 flat, 4 a probe set from a script, nearest to the sky we have - xlinka
+            int mode = doc["m_AmbientMode"]?.Int() ?? 0;
+            if (mode is 0 or 4)
+                return new SceneAmbient(true, color.White, MathF.Max(0f, doc["m_AmbientIntensity"]?.Float(1f) ?? 1f));
+            float3 Read(string name, float3 fallback)
+            {
+                var c = doc[name];
+                return c == null ? fallback : new float3(c["r"]?.Float(fallback.x) ?? fallback.x, c["g"]?.Float(fallback.y) ?? fallback.y, c["b"]?.Float(fallback.z) ?? fallback.z);
+            }
+            var sky = Read("m_AmbientSkyColor", new float3(0.212f, 0.227f, 0.259f));
+            var flat = mode == 1
+                ? (sky + Read("m_AmbientEquatorColor", new float3(0.114f, 0.125f, 0.133f)) * 2f + Read("m_AmbientGroundColor", new float3(0.047f, 0.043f, 0.035f))) * 0.25f
+                : sky;
+            float peak = MathF.Max(1f, MathF.Max(flat.x, MathF.Max(flat.y, flat.z)));
+            return new SceneAmbient(false, new color(MathF.Max(0f, flat.x / peak), MathF.Max(0f, flat.y / peak), MathF.Max(0f, flat.z / peak), 1f), peak);
+        }
+        return null;
+    }
+
+    public static void ApplyAmbient(Slot root, SceneAmbient ambient)
+    {
+        foreach (var sky in root.GetComponentsInChildren<Skybox>())
+        {
+            sky.AmbientFromSky.Value = ambient.FromSky;
+            if (!ambient.FromSky)
+                sky.AmbientColor.Value = ambient.Colour;
+            sky.AmbientEnergy.Value = ambient.Energy;
+        }
+    }
+
     public static void ApplyFog(Slot root, SceneFog fog)
     {
         foreach (var sky in root.GetComponentsInChildren<Skybox>())
@@ -113,8 +154,8 @@ internal sealed class UnityWorldSky
     public static void BuildDaylight(Slot root, Light sun, List<string> notes)
     {
         var slot = root.AddSlot("Sky");
-        var material = slot.AttachComponent<AtmosphereSkyMaterial>();
-        material.Sun.Target = sun;
+        var material = slot.AttachComponent<SkyAtmosphereMaterial>();
+        material.SunLight.Target = sun;
         var sky = slot.AttachComponent<Skybox>();
         sky.Material.Target = material;
         sky.Priority.Value = 10;
@@ -124,13 +165,14 @@ internal sealed class UnityWorldSky
     }
 
     // as a sky material on its own slot, for a sky a script puts up in place of the one there
-    public Projection360Material BuildMaterial(Slot holder)
+    public PanoramaMaterial BuildMaterial(Slot holder)
     {
         var slot = holder.AddSlot(Name.Length > 0 ? Name : "Sky");
         var cubemap = slot.AttachComponent<StaticCubemap>();
         if (Panorama != null)
             cubemap.URL.Value = Panorama;
-        var material = slot.AttachComponent<Projection360Material>();
+        UnityCubemapSource.Apply(cubemap, Panorama);
+        var material = slot.AttachComponent<PanoramaMaterial>();
         material.Cubemap.Target = cubemap;
         material.Exposure.Value = Exposure;
         return material;
@@ -141,6 +183,7 @@ internal sealed class UnityWorldSky
         var slot = root.AddSlot("Sky");
         var cubemap = slot.AttachComponent<StaticCubemap>();
         cubemap.URL.Value = Panorama;
+        UnityCubemapSource.Apply(cubemap, Panorama);
         var sky = slot.AttachComponent<Skybox>();
         sky.Cubemap.Target = cubemap;
         sky.Exposure.Value = Exposure;
@@ -150,17 +193,39 @@ internal sealed class UnityWorldSky
         sky.ReflectionsFromSky.Value = true;
     }
 
+    // 8 bit faces keep their stored values, high dynamic range ones their linear light
     private sealed class Face
     {
         public byte[] Rgb = Array.Empty<byte>();
+        public float[]? Light;
         public int Width, Height;
 
         public (byte R, byte G, byte B) At(float u, float v)
         {
+            int at = Texel(u, v);
+            return (Rgb[at], Rgb[at + 1], Rgb[at + 2]);
+        }
+
+        // an 8 bit face among high dynamic range ones is taken as sRGB and turned into light
+        public float3 LightAt(float u, float v)
+        {
+            int at = Texel(u, v);
+            if (Light != null)
+                return new float3(Light[at], Light[at + 1], Light[at + 2]);
+            return new float3(ToLinear(Rgb[at]), ToLinear(Rgb[at + 1]), ToLinear(Rgb[at + 2]));
+        }
+
+        private int Texel(float u, float v)
+        {
             int x = System.Math.Clamp((int)(u * Width), 0, Width - 1);
             int y = System.Math.Clamp((int)((1f - v) * Height), 0, Height - 1);
-            int at = (y * Width + x) * 3;
-            return (Rgb[at], Rgb[at + 1], Rgb[at + 2]);
+            return (y * Width + x) * 3;
+        }
+
+        private static float ToLinear(byte b)
+        {
+            float c = b / 255f;
+            return c <= 0.04045f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
         }
     }
 
@@ -171,11 +236,23 @@ internal sealed class UnityWorldSky
         var bytes = File.ReadAllBytes(path);
         if (TextureMetadata.DetectHdr(bytes))
         {
-            var image = ImageResultFloat.FromMemory(bytes, ColorComponents.RedGreenBlue);
-            var rgb = new byte[image.Width * image.Height * 3];
-            for (int i = 0; i < rgb.Length; i++)
-                rgb[i] = (byte)(255f * MathF.Pow(System.Math.Clamp(image.Data[i], 0f, 1f), 1f / 2.2f) + 0.5f);
-            return new Face { Rgb = rgb, Width = image.Width, Height = image.Height };
+            byte[]? half;
+            int hw, hh;
+            try
+            {
+                half = TextureVariantStore.DecodeRgbaHalf(bytes, out hw, out hh);
+            }
+            catch (InvalidDataException)
+            {
+                return null;
+            }
+            if (half == null)
+                return null;
+            var light = new float[hw * hh * 3];
+            for (int i = 0; i < hw * hh; i++)
+                for (int c = 0; c < 3; c++)
+                    light[i * 3 + c] = (float)System.Buffers.Binary.BinaryPrimitives.ReadHalfLittleEndian(half.AsSpan(i * 8 + c * 2, 2));
+            return new Face { Light = light, Width = hw, Height = hh };
         }
         var rgba = TextureVariantStore.DecodeRgba(bytes, out int w, out int h);
         if (rgba == null)
@@ -209,7 +286,9 @@ internal sealed class UnityWorldSky
             return null;
         }
         const int width = PanoramaWidth, height = PanoramaWidth / 2;
-        var panorama = new byte[width * height * 4];
+        // any high dynamic range face makes the whole sky half float so its range survives
+        bool hdr = front.Light != null || back.Light != null || left.Light != null || right.Light != null || up.Light != null || down.Light != null;
+        var panorama = new byte[width * height * (hdr ? 8 : 4)];
         await Task.Run(() => Parallel.For(0, height, y =>
         {
             float v = (y + 0.5f) / height;
@@ -218,28 +297,40 @@ internal sealed class UnityWorldSky
                 var ours = CubemapProjector.PanoramaUvToDirection((x + 0.5f) / width, v);
                 var d = new float3(-ours.x, ours.y, ours.z);
                 float ax = MathF.Abs(d.x), ay = MathF.Abs(d.y), az = MathF.Abs(d.z);
-                (byte R, byte G, byte B) c;
+                Face face;
+                float fu, fv;
                 if (az >= ax && az >= ay)
-                    c = d.z > 0f
-                        ? front.At((d.x / az + 1f) * 0.5f, (d.y / az + 1f) * 0.5f)
-                        : back.At((-d.x / az + 1f) * 0.5f, (d.y / az + 1f) * 0.5f);
+                    (face, fu, fv) = d.z > 0f
+                        ? (front, (d.x / az + 1f) * 0.5f, (d.y / az + 1f) * 0.5f)
+                        : (back, (-d.x / az + 1f) * 0.5f, (d.y / az + 1f) * 0.5f);
                 else if (ax >= ay)
-                    c = d.x > 0f
-                        ? left.At((-d.z / ax + 1f) * 0.5f, (d.y / ax + 1f) * 0.5f)
-                        : right.At((d.z / ax + 1f) * 0.5f, (d.y / ax + 1f) * 0.5f);
+                    (face, fu, fv) = d.x > 0f
+                        ? (left, (-d.z / ax + 1f) * 0.5f, (d.y / ax + 1f) * 0.5f)
+                        : (right, (d.z / ax + 1f) * 0.5f, (d.y / ax + 1f) * 0.5f);
                 else
-                    c = d.y > 0f
-                        ? up.At((d.x / ay + 1f) * 0.5f, (-d.z / ay + 1f) * 0.5f)
-                        : down.At((d.x / ay + 1f) * 0.5f, (d.z / ay + 1f) * 0.5f);
-                int at = (y * width + x) * 4;
-                panorama[at] = c.R;
-                panorama[at + 1] = c.G;
-                panorama[at + 2] = c.B;
-                panorama[at + 3] = 255;
+                    (face, fu, fv) = d.y > 0f
+                        ? (up, (d.x / ay + 1f) * 0.5f, (-d.z / ay + 1f) * 0.5f)
+                        : (down, (d.x / ay + 1f) * 0.5f, (d.z / ay + 1f) * 0.5f);
+                int at = y * width + x;
+                if (hdr)
+                {
+                    var light = face.LightAt(fu, fv);
+                    var target = panorama.AsSpan(at * 8, 8);
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(target, ExrDecoder.HalfBits(light.x));
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(target.Slice(2), ExrDecoder.HalfBits(light.y));
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(target.Slice(4), ExrDecoder.HalfBits(light.z));
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(target.Slice(6), 0x3C00);
+                    continue;
+                }
+                var c = face.At(fu, fv);
+                panorama[at * 4] = c.R;
+                panorama[at * 4 + 1] = c.G;
+                panorama[at * 4 + 2] = c.B;
+                panorama[at * 4 + 3] = 255;
             }
         })).ConfigureAwait(false);
-        var png = await Task.Run(() => PhotoEncoder.Png(panorama, width, height)).ConfigureAwait(false);
-        var local = await localDB.SaveAssetAsync(png, ".png").ConfigureAwait(false);
+        var file = await Task.Run(() => hdr ? ExrWriter.WriteHalfRgb(panorama, width, height) : PhotoEncoder.Png(panorama, width, height)).ConfigureAwait(false);
+        var local = await localDB.SaveAssetAsync(file, hdr ? ".exr" : ".png").ConfigureAwait(false);
         return string.IsNullOrEmpty(local) ? null : new Uri(local);
     }
 }

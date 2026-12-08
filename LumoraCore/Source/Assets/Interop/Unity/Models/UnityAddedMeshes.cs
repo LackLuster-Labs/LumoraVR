@@ -37,7 +37,7 @@ internal static class UnityAddedMeshes
             return baked;
         NameBones(candidate);
         var byKey = new Dictionary<string, Uri?>(StringComparer.Ordinal);
-        var shapes = new Dictionary<string, (List<string> Names, int Surfaces, float BindScale)>(StringComparer.Ordinal);
+        var shapes = new Dictionary<string, (List<string> Names, int Surfaces, float BindScale, Dictionary<string, float4x4> Binds)>(StringComparer.Ordinal);
         var unread = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var mesh in candidate.Meshes)
         {
@@ -58,7 +58,9 @@ internal static class UnityAddedMeshes
                 {
                     try
                     {
-                        phos = UnityMeshAsset.ReadFile(archive, asset, mesh.MeshFileId, mesh.BoneNames);
+                        phos = UnityCandidateFinder.IsModelFile(asset)
+                            ? await FromModelAsync(asset, mesh).ConfigureAwait(false)
+                            : UnityMeshAsset.ReadFile(archive, asset, mesh.MeshFileId, mesh.BoneNames);
                     }
                     catch (Exception ex)
                     {
@@ -69,7 +71,7 @@ internal static class UnityAddedMeshes
                     else
                     {
                         // indexed as the renderer saved its weights, before flat shapes are stripped
-                        shapes[key] = (phos.BlendShapes.ConvertAll(s => s.Name), phos.Submeshes.Count, BindScaleOf(mesh, phos));
+                        shapes[key] = (phos.BlendShapes.ConvertAll(s => s.Name), phos.Submeshes.Count, BindScaleOf(mesh, phos), BindsOf(phos));
                         ModelImporter.StripFlatShapes(phos, null, asset.Path);
                     }
                 }
@@ -87,6 +89,7 @@ internal static class UnityAddedMeshes
                 mesh.ShapeNames = read.Names;
                 mesh.Surfaces = read.Surfaces;
                 mesh.BindScale = read.BindScale;
+                mesh.BindPoses = read.Binds;
             }
             if (uri != null)
                 baked[mesh] = uri;
@@ -96,6 +99,54 @@ internal static class UnityAddedMeshes
         return baked;
     }
 
+    // a skin drawn from a second model file. the mesh goes by the name the file's settings give its id, else the id of
+    // a node's name, else the renderer's own object name, else the only skin there is. its bones take the renderer's
+    // names and it comes to project units like the file would - xlinka
+    private static async Task<PhosMesh?> FromModelAsync(UnityPackageAsset asset, UnityMeshRef mesh)
+    {
+        if (asset.File == null || !ModelImporter.IsSupportedFormat(asset.File))
+            return null;
+        var pieces = await ModelImporter.ReadPiecesAsync(asset.File).ConfigureAwait(false);
+        if (pieces == null)
+            return null;
+        var meta = UnityModelMeta.Parse(asset.Meta);
+        string? named = meta.NamedIds.TryGetValue(mesh.MeshFileId, out var entry) ? entry.Name : null;
+        var drawn = new List<ModelImporter.PieceNode>();
+        var stack = new Stack<ModelImporter.PieceNode>();
+        stack.Push(pieces.Root);
+        while (stack.Count > 0)
+        {
+            var node = stack.Pop();
+            if (node.Meshes.Count > 0)
+                drawn.Add(node);
+            foreach (var child in node.Children)
+                stack.Push(child);
+        }
+        var alike = drawn.Where(n => n.Meshes.Any(m => m.Skinned == mesh.Skinned)).ToList();
+        var pick = drawn.FirstOrDefault(n => named != null && n.Name == named)
+            ?? drawn.FirstOrDefault(n => UnityModelMeta.NamedObjectId("Mesh", n.Name) == mesh.MeshFileId)
+            ?? drawn.FirstOrDefault(n => n.Name == mesh.Node.Name)
+            ?? (alike.Count == 1 ? alike[0] : null);
+        var piece = pick?.Meshes.FirstOrDefault(m => m.Skinned == mesh.Skinned) ?? pick?.Meshes.FirstOrDefault();
+        if (piece == null)
+            return null;
+        var phos = piece.Mesh;
+        if (mesh.Bones != null && mesh.BoneNames != null)
+        {
+            var names = new Dictionary<string, string>(StringComparer.Ordinal);
+            for (int i = 0; i < mesh.Bones.Count && i < mesh.BoneNames.Count; i++)
+                if (mesh.Bones[i] is { } bone && !string.IsNullOrEmpty(bone.Name))
+                    names.TryAdd(bone.Name, mesh.BoneNames[i]);
+            for (int b = 0; b < phos.BoneCount; b++)
+                if (names.TryGetValue(phos.GetBoneName(b), out var name))
+                    phos.GetBone(b).Name = name;
+        }
+        float unit = (meta.UseFileScale ? pieces.Unit ?? 1f : 1f) * meta.GlobalScale;
+        if (MathF.Abs(unit - 1f) > 1e-4f)
+            MeshDecoder.ScaleMesh(phos, unit);
+        return phos;
+    }
+
     private static float BindScaleOf(UnityMeshRef mesh, PhosMesh phos)
     {
         int bone = mesh.Bones?.FindIndex(b => b != null) ?? -1;
@@ -103,6 +154,15 @@ internal static class UnityAddedMeshes
             return 1f;
         var column = phos.GetBoneBindPose(bone).c0;
         return MathF.Sqrt(column.x * column.x + column.y * column.y + column.z * column.z);
+    }
+
+    private static Dictionary<string, float4x4> BindsOf(PhosMesh phos)
+    {
+        var binds = new Dictionary<string, float4x4>(StringComparer.Ordinal);
+        for (int b = 0; b < phos.BoneCount; b++)
+            if (phos.GetBoneName(b) is { Length: > 0 } name)
+                binds.TryAdd(name, phos.GetBoneBindPose(b));
+        return binds;
     }
 
     // skeletons look bones up by name and the project doesnt bother keeping names unique, so each bone object gets a unique name
@@ -260,15 +320,9 @@ internal static class UnityAddedMeshes
     {
         var provider = slot.AttachComponent<MeshProvider>();
         provider.URL.Value = uri;
-        // mesh lengths are in project units, a model file's bones can be in its own unit, so the mesh is scaled by
-        // the difference to bring the skin back to import size
-        if (mesh.Bones is { Count: > 0 } && mesh.Bones.Find(b => b != null) is { } first && assembly.Nodes.Resolve(first) is { } bone)
-        {
-            float there = MathF.Abs(bone.GlobalScale.x) * mesh.BindScale;
-            float wanted = MathF.Abs(assembly.Model.Parent?.GlobalScale.x ?? 1f);
-            if (there > 1e-6f && MathF.Abs(wanted / there - 1f) > 1e-3f)
-                provider.ImportScale.Value = wanted / there;
-        }
+        float size = SkinSize(mesh, assembly);
+        if (MathF.Abs(size - 1f) > 1e-3f)
+            provider.ImportScale.Value = size;
         var renderer = slot.AttachComponent<SkinnedMeshRenderer>();
         renderer.MeshAsset.Target = provider;
         if (skeleton != null && mesh.Bones is { Count: > 0 })
@@ -279,6 +333,47 @@ internal static class UnityAddedMeshes
             foreach (var material in materials)
                 renderer.Materials.Add(material!);
         renderer.Enabled.Value = mesh.Enabled;
+    }
+
+    // mesh lengths are in project units and its bones can sit in another, a model file's own unit say. the mesh is
+    // sized so each bone lands as far from the bone above it as the bone objects are, through the bone's own scale
+    // and bind pose. sizing by the first bone's scale alone took back a scale the package gives the bones too, a
+    // scaled avatar's plug drew a third longer between its bones than it is thick. a lone bone has nothing to
+    // measure against, so its scale still decides - xlinka
+    private static float SkinSize(UnityMeshRef mesh, UnityAvatarBuilder.Assembly assembly)
+    {
+        if (mesh.Bones is not { Count: > 0 } bones)
+            return 1f;
+        var slots = new Slot?[bones.Count];
+        for (int i = 0; i < bones.Count; i++)
+            slots[i] = bones[i] is { } node ? assembly.Nodes.Resolve(node) : null;
+        var sizes = new List<float>();
+        for (int i = 0; mesh.BindPoses != null && mesh.BoneNames != null && i < slots.Length && i < mesh.BoneNames.Count; i++)
+        {
+            if (slots[i] is not { } bone || !mesh.BindPoses.TryGetValue(mesh.BoneNames[i], out var bind))
+                continue;
+            int above = -1;
+            for (var up = bone.Parent; up != null && above < 0; up = up.Parent)
+                above = Array.IndexOf(slots, up);
+            if (above < 0 || above >= mesh.BoneNames.Count || !mesh.BindPoses.TryGetValue(mesh.BoneNames[above], out var upper))
+                continue;
+            float apart = (bind.Inverse.MultiplyPoint(float3.Zero) - upper.Inverse.MultiplyPoint(float3.Zero)).Length;
+            var drawn = bone.LocalToWorld * bind;
+            float scale = (drawn.c0.xyz.Length + drawn.c1.xyz.Length + drawn.c2.xyz.Length) / 3f;
+            float size = (bone.GlobalPosition - slots[above]!.GlobalPosition).Length / (scale * apart);
+            if (apart > 1e-6f && float.IsFinite(size) && size > 1e-6f)
+                sizes.Add(size);
+        }
+        if (sizes.Count > 0)
+        {
+            sizes.Sort();
+            return sizes[sizes.Count / 2];
+        }
+        if (Array.Find(slots, s => s != null) is not { } lone)
+            return 1f;
+        float there = MathF.Abs(lone.GlobalScale.x) * mesh.BindScale;
+        float wanted = MathF.Abs(assembly.Model.Parent?.GlobalScale.x ?? 1f);
+        return there > 1e-6f ? wanted / there : 1f;
     }
 
     // saved renderer blendshape weights, written once the meshes load and the shapes have indices

@@ -7,6 +7,16 @@ namespace Lumora.Core.Assets.Interop;
 
 internal static partial class PackageNodeTable
 {
+    // theirs binds a named read on the slot the node stands on. a script here gathers nodes from several slots and its
+    // own slot can sit outside the space the variable lives in (a tool's functions under their own space) - xlinka
+    private static void FromOwnSlot(PackageNodeScope s, string node)
+    {
+        if (s.Index.LiveSlot(s.Node.SlotId, out _) is { } own)
+            s.Bind(node, "slot", own, "slot");
+        else
+            s.Wire(s.Add("SelfSlot"), "slot", node, "slot");
+    }
+
     private static void Misc()
     {
         // a render with no camera never starts, here or in the package, flow stops and nothing gets written
@@ -127,7 +137,7 @@ internal static partial class PackageNodeTable
             s.Exit("OnNotFound", found, "false");
         });
 
-        // scoped variable read by a name the graph holds as a value, from the script's own slot up
+        // scoped variable read by a name the graph holds as a value, a named one from its node's own slot up
         Same(s =>
         {
             var type = s.Node.Class.Contains("Object") ? ObjectType(s.Node.Args.Count > 0 ? s.Node.Args[0] : null) : s.Arg(0);
@@ -148,6 +158,8 @@ internal static partial class PackageNodeTable
             string read = s.Add("ReadScopedVariable", type);
             if (!named && s.Wired("Source"))
                 s.In("Source", read, "slot");
+            else if (named)
+                FromOwnSlot(s, read);
             else
                 s.Wire(s.Add("SelfSlot"), "slot", read, "slot");
             s.In(named ? "VariableName" : "Path", read, "path");
@@ -208,12 +220,12 @@ internal static partial class PackageNodeTable
             s.Set(head, "node", "Head");
             s.Out("", head, "slot");
         });
-        On("IsPlatformDashOpened", s =>
+        Same(s =>
         {
             string presence = s.Add("UserPresence");
             s.In("User", presence, "user");
-            s.Out("", presence, "dashOpen");
-        });
+            s.Out("", presence, "platformDashOpen");
+        }, "IsPlatformDashOpened", "IsPlatformDashOpen");
 
         // invert exclusion flags into visibility inputs and discard the returned flash root - xlinka
         On("FlashHighlightHierarchy", s =>

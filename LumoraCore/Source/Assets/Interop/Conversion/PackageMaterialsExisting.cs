@@ -25,33 +25,33 @@ public static partial class PackageMemberMapper
     {
         // this material keeps UseVertexColors plural
         // imported UV indices are zero based and neutral saturation is 1 - xlinka
-        MergeMatsExisting(table, "XiexeToonMaterial", ("UseVertexColors", "UseVertexColors"),
+        MergeMatsExisting(table, "ToonExtendedMaterial", ("UseVertexColors", "UseVertexColor"),
             ("AlbedoUV", HandledMatsExisting), ("NormalUV", HandledMatsExisting), ("MetallicUV", HandledMatsExisting),
             ("OcclusionUV", HandledMatsExisting), ("EmissionUV", HandledMatsExisting), ("ThicknessUV", HandledMatsExisting),
             ("Saturation", HandledMatsExisting), ("ColorMask", HandledMatsExisting), ("__legacyCutout", HandledMatsExisting));
 
         // FrontTexture is our Texture
-        MergeMatsExisting(table, "OverlayUnlitMaterial", ("FrontTexture", "Texture"), ("Sidedness", HandledMatsExisting));
-        MergeMatsExisting(table, "OverlayFresnelMaterial", ("Sidedness", HandledMatsExisting));
+        MergeMatsExisting(table, "UnlitOverlayMaterial", ("FrontTexture", "BaseTexture"), ("Sidedness", HandledMatsExisting));
+        MergeMatsExisting(table, "UnlitFresnelOverlayMaterial", ("Sidedness", HandledMatsExisting));
         MergeMatsExisting(table, "UnlitMaterial", ("Sidedness", HandledMatsExisting));
         // package lerp texture replaces the scalar, ours multiplies it
-        MergeMatsExisting(table, "FresnelLerpMaterial", ("Sidedness", HandledMatsExisting), ("Lerp", HandledMatsExisting));
+        MergeMatsExisting(table, "UnlitFresnelBlendMaterial", ("Sidedness", HandledMatsExisting), ("Lerp", HandledMatsExisting));
 
         // wireframe thickness is pixels or metres depending on ScreenSpace, two-sided here means culling plus the
         // inner colours
         // its one texture multiplies lines and fill alike
-        MergeMatsExisting(table, "WireframeMaterial", ("Exp", "FresnelExponent"), ("Texture", "FillTexture"),
+        MergeMatsExisting(table, "UnlitWireframeMaterial", ("Exp", "EdgeShiftExponent"), ("Texture", "FillTexture"),
             ("Thickness", HandledMatsExisting), ("DoubleSided", HandledMatsExisting));
 
         // screen is copied once per frame either way, PerObject means nothing here
-        MergeMatsExisting(table, "BlurMaterial", ("Sidedness", HandledMatsExisting), ("PerObject", HandledMatsExisting),
+        MergeMatsExisting(table, "ScreenBlurMaterial", ("Sidedness", HandledMatsExisting), ("PerObject", HandledMatsExisting),
             ("ColorMask", HandledMatsExisting));
 
-        foreach (var filter in new[] { "HSVMaterial", "LUTMaterial", "ThresholdMaterial", "ChannelMatrixMaterial" })
+        foreach (var filter in new[] { "ScreenHSVMaterial", "ScreenLUTMaterial", "ScreenThresholdMaterial", "ScreenColorMatrixMaterial" })
             MergeMatsExisting(table, filter, ("Sidedness", HandledMatsExisting));
 
         // package placeholders for canvas state the stencil surface never uses
-        MergeMatsExisting(table, "PBS_StencilMaterialSpecular", ("__rectClipDummy", HandledMatsExisting),
+        MergeMatsExisting(table, "LitStencilSpecularMaterial", ("__rectClipDummy", HandledMatsExisting),
             ("__rectDummy", HandledMatsExisting));
     }
 
@@ -67,66 +67,69 @@ public static partial class PackageMemberMapper
     {
         switch (component)
         {
-            case XiexeToonMaterial toon:
+            case ToonExtendedMaterial toon:
                 ApplyXiexeExisting(toon, data);
                 break;
-            case OverlayUnlitMaterial overlay:
+            case UnlitOverlayMaterial overlay:
                 overlay.Culling.Value = SidednessExisting(data, overlay.Culling.Value);
                 if (StoredExisting(data, "FrontTexture") is string && StoredExisting(data, "BehindTexture") is null)
                     Logging.Logger.Warn($"Package import: OverlayUnlitMaterial on '{component.Slot?.Name}' has a front texture and none behind; the behind state reads the front one here.");
                 break;
-            case OverlayFresnelMaterial fresnel:
+            case UnlitFresnelOverlayMaterial fresnel:
                 fresnel.Culling.Value = SidednessExisting(data, fresnel.Culling.Value);
                 break;
             // unlit has its own Auto culling so a later blend change still picks the sides
             case UnlitMaterial unlit:
                 unlit.Culling.Value = TextExisting(data, "Sidedness") == "Auto" ? Culling.Auto : SidednessExisting(data, unlit.Culling.Value);
                 break;
-            case FresnelLerpMaterial lerp:
+            case UnlitFresnelBlendMaterial lerp:
                 lerp.Culling.Value = SidednessExisting(data, lerp.Culling.Value);
                 if (StoredExisting(data, "LerpTexture") is string)
-                    lerp.Lerp.Value = 1f;
+                    lerp.Blend.Value = 1f;
                 else if (FloatExisting(data, "Lerp") is float amount)
-                    lerp.Lerp.Value = amount;
+                    lerp.Blend.Value = amount;
                 break;
-            case WireframeMaterial wireframe:
+            case UnlitWireframeMaterial wireframe:
                 ApplyWireframeExisting(wireframe, data);
                 break;
-            case BlurMaterial blur:
+            case ScreenBlurMaterial blur:
                 // package blur = plain scatter, no tint and no fade
                 blur.Mode.Value = BlurMode.Scatter;
-                blur.TintColor.Value = new colorHDR(0f, 0f, 0f, 0f);
+                blur.Tint.Value = new colorHDR(0f, 0f, 0f, 0f);
                 blur.Opacity.Value = 1f;
                 blur.Culling.Value = SidednessExisting(data, blur.Culling.Value);
                 ReportColorMaskExisting(component, data);
                 break;
-            case HSVMaterial hsv:
+            case ScreenHSVMaterial hsv:
                 hsv.Culling.Value = SidednessExisting(data, hsv.Culling.Value);
                 break;
-            case LUTMaterial lut:
+            case ScreenLUTMaterial lut:
                 lut.Culling.Value = SidednessExisting(data, lut.Culling.Value);
                 break;
-            case ThresholdMaterial threshold:
+            case ScreenThresholdMaterial threshold:
                 threshold.Culling.Value = SidednessExisting(data, threshold.Culling.Value);
                 break;
-            case ChannelMatrixMaterial matrix:
+            case ScreenColorMatrixMaterial matrix:
                 matrix.Culling.Value = SidednessExisting(data, matrix.Culling.Value);
                 break;
         }
     }
 
-    private static void ApplyXiexeExisting(XiexeToonMaterial toon, DataTreeDictionary data)
+    private static void ApplyXiexeExisting(ToonExtendedMaterial toon, DataTreeDictionary data)
     {
         // package maps each carry their own transform
-        toon.MapsFollowAlbedo.Value = false;
+        toon.MapsFollowBase.Value = false;
         // no ramp mask, package reads the ramps bottom row and ours counts rows from the top
         toon.ShadowRampRow.Value = 1f;
+        toon.SlidersScaleMap.Value = true;
+        if (FloatExisting(data, "Reflectivity") is float reflectivity)
+            toon.MatcapStrength.Value = reflectivity;
 
-        UvSetExisting(toon.AlbedoUV, data, "AlbedoUV");
+        UvSetExisting(toon.BaseUV, data, "AlbedoUV");
         UvSetExisting(toon.NormalUV, data, "NormalUV");
         UvSetExisting(toon.MetallicUV, data, "MetallicUV");
         UvSetExisting(toon.OcclusionUV, data, "OcclusionUV");
-        UvSetExisting(toon.EmissionUV, data, "EmissionUV");
+        UvSetExisting(toon.GlowUV, data, "EmissionUV");
         UvSetExisting(toon.ThicknessUV, data, "ThicknessUV");
 
         if (FloatExisting(data, "Saturation") is float saturation)
@@ -141,22 +144,22 @@ public static partial class PackageMemberMapper
         ReportColorMaskExisting(toon, data);
     }
 
-    private static void ApplyWireframeExisting(WireframeMaterial wireframe, DataTreeDictionary data)
+    private static void ApplyWireframeExisting(UnlitWireframeMaterial wireframe, DataTreeDictionary data)
     {
         bool screenSpace = StoredExisting(data, "ScreenSpace") is true;
         if (FloatExisting(data, "Thickness") is float thickness)
         {
             // imported screen width counts twice the pixels from each edge - xlinka
             if (screenSpace)
-                wireframe.LineWidth.Value = System.Math.Clamp(thickness, 0.1f, 20f);
+                wireframe.PixelWidth.Value = System.Math.Clamp(thickness, 0.1f, 20f);
             else
-                wireframe.Thickness.Value = thickness;
+                wireframe.WorldWidth.Value = thickness;
         }
 
         if (StoredExisting(data, "DoubleSided") is bool doubleSided)
         {
             wireframe.Culling.Value = doubleSided ? Culling.None : Culling.Back;
-            wireframe.UseInnerColors.Value = doubleSided;
+            wireframe.UseBackColors.Value = doubleSided;
         }
         wireframe.TextureTintsLines.Value = StoredExisting(data, "Texture") is string;
     }

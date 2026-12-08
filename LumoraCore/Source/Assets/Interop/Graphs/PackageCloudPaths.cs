@@ -40,10 +40,8 @@ internal static class PackageCloudPaths
     public static bool Holds(string? type)
         => type != null && ScriptTypes.TryGet(type, out var script) && CloudVariableValues.Supports(script.ClrType);
 
-    // cloud value components, path moves like a nodes, owner too when its the account the path named, definitions get
-    // made
-    // signed out they stay as they came and link to nothing. run once the packages components are in place
-    public static void MoveComponents(Slot root)
+    // remap paths even when definitions will be created later - xlinka
+    public static void MoveComponents(Slot root, bool createCloudVariables)
     {
         if (Importer is not { } importer || root.IsDestroyed)
             return;
@@ -58,15 +56,17 @@ internal static class PackageCloudPaths
             link.PathField.Value = moved;
             if (link.OwnerField is { } owner && owner.Value == pathOwner)
                 owner.Value = importer;
-            Need(root, importer, moved, CloudVariableValues.TypeOf(link.ValueType));
+            Need(root, importer, moved, CloudVariableValues.TypeOf(link.ValueType), createCloudVariables);
         }
     }
 
     public static string DefinitionType(string scriptType) => CloudVariableValues.TypeOf(ScriptTypes.Get(scriptType).ClrType);
 
     // makes the moved paths definition on the importers account unless it exists, once per import scope. off the main thread
-    public static void Need(object scope, string importer, string movedPath, string definitionType)
+    public static void Need(object scope, string importer, string movedPath, string definitionType, bool createDefinition)
     {
+        if (!createDefinition)
+            return;
         var cache = CloudVariables.Cache;
         if (cache == null || !CloudVariablePath.TrySplit(movedPath, out _, out var subpath))
             return;

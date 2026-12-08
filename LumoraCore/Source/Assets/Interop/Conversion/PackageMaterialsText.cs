@@ -21,8 +21,8 @@ public static partial class PackageMemberMapper
 
     static void MemberAliasesMatsText(Dictionary<string, Dictionary<string, string>> table)
     {
-        MergeMats(table, "TextMaterial", ("FontAtlas", "Texture"), ("GlyphRenderMethod", HandledMatsText));
-        MergeMats(table, "UITextMaterial", ("FontAtlas", "Texture"), ("GlyphRenderMethod", HandledMatsText),
+        MergeMats(table, "TextMaterial", ("FontAtlas", "GlyphAtlas"), ("GlyphRenderMethod", HandledMatsText));
+        MergeMats(table, "UITextMaterial", ("FontAtlas", "GlyphAtlas"), ("GlyphRenderMethod", HandledMatsText),
             ("OffsetFactor", HandledMatsText), ("OffsetUnits", HandledMatsText),
             ("AutoBackgroundColor", HandledMatsText), ("BackgroundColor", HandledMatsText),
             ("Overlay", HandledMatsText), ("OverlayTint", HandledMatsText));
@@ -64,9 +64,9 @@ public static partial class PackageMemberMapper
     {
         if (!UITextLooksMats.TryGetValue(from, out var look))
             return;
-        style.OffsetFactor.Value = look.OffsetFactor;
-        style.OffsetUnits.Value = look.OffsetUnits;
-        style.AutoBackgroundColor.Value = look.AutoBackground;
+        style.DepthOffsetSlope.Value = look.OffsetFactor;
+        style.DepthOffsetUnits.Value = look.OffsetUnits;
+        style.AutoBackground.Value = look.AutoBackground;
         if (look.Background is { } background)
             style.BackgroundColor.Value = background;
     }

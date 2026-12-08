@@ -151,7 +151,7 @@ internal static partial class PackageNodeTable
             s.Set(answer, "index", 0d);
             s.Out("DelayedValue", answer, "item");
 
-            string tick = s.Add("OnUpdate");
+            string tick = s.Add("OnFrame");
             string missing = s.Add("IsNull", list);
             s.Wire(values, "value", missing, "value");
             string first = s.Add("If");

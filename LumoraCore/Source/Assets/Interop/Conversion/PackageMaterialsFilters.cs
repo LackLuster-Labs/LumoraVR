@@ -22,7 +22,7 @@ public static partial class PackageMemberMapper
     private const string HandledMatsFilters = "\u0000matsf";
 
     private static readonly string[] ScreenFiltersMatsFilters =
-        { "GammaMaterial", "GrayscaleMaterial", "InvertMaterial", "PixelateMaterial", "PosterizeMaterial", "DepthMaterial" };
+        { "ScreenGammaMaterial", "ScreenGrayscaleMaterial", "ScreenInvertMaterial", "ScreenPixelateMaterial", "ScreenPosterizeMaterial", "ScreenDepthMaterial" };
 
     static void MemberAliasesMatsFilters(Dictionary<string, Dictionary<string, string>> table)
     {
@@ -31,8 +31,8 @@ public static partial class PackageMemberMapper
             MergeMatsFilters(table, filter, ("Rect", HandledMatsFilters));
         // package picks a shared screen grab or one per object. ours copies the screen once per frame either way, so
         // it changes nothing
-        MergeMatsFilters(table, "PixelateMaterial", ("PerObject", HandledMatsFilters));
-        MergeMatsFilters(table, "DepthProjectionMaterial", ("Color", "ColorTexture"), ("Depth", "DepthTexture"));
+        MergeMatsFilters(table, "ScreenPixelateMaterial", ("PerObject", HandledMatsFilters));
+        MergeMatsFilters(table, "UnlitDepthImageMaterial", ("Color", "ColorTexture"), ("Depth", "DepthTexture"));
     }
 
     private static void MergeMatsFilters(Dictionary<string, Dictionary<string, string>> table, string ours, params (string Stored, string To)[] pairs)
@@ -47,12 +47,12 @@ public static partial class PackageMemberMapper
     {
         var rect = component switch
         {
-            GammaMaterial gamma => gamma.Rect,
-            GrayscaleMaterial grayscale => grayscale.Rect,
-            InvertMaterial invert => invert.Rect,
-            PixelateMaterial pixelate => pixelate.Rect,
-            PosterizeMaterial posterize => posterize.Rect,
-            DepthMaterial depth => depth.Rect,
+            ScreenGammaMaterial gamma => gamma.ClipRect,
+            ScreenGrayscaleMaterial grayscale => grayscale.ClipRect,
+            ScreenInvertMaterial invert => invert.ClipRect,
+            ScreenPixelateMaterial pixelate => pixelate.ClipRect,
+            ScreenPosterizeMaterial posterize => posterize.ClipRect,
+            ScreenDepthMaterial depth => depth.ClipRect,
             _ => null,
         };
         if (rect != null && RectMatsFilters(data) is { } stored)

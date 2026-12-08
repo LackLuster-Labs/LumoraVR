@@ -158,8 +158,8 @@ internal static partial class PackageNodeTable
         Map("ReadDynamicObjectVariable", "ReadScopedVariable", "{T}", ins: "Source=slot Path=path", outs: "Value=value FoundValue=found");
         Map("MulDeltaTime", "Multiply", "{T},float", ins: "A=a", outs: "=result");
         Map("InvertedDeltaTime", "Divide", "float,float", outs: "=result");
-        Map("BeginUndoBatch", "BeginUndoBatch", null, ins: "Description=description", ops: "=in", exits: "Next=next");
-        Map("EndUndoBatch", "EndUndoBatch", null, ops: "=in", exits: "Next=next");
+        Map("BeginUndoBatch", "OpenUndoBatch", null, ins: "Description=description", ops: "=in", exits: "Next=next");
+        Map("EndUndoBatch", "CloseUndoBatch", null, ops: "=in", exits: "Next=next");
         Map("ElementExists", "IsNull", "{T}", ins: "Element=value", outs: "=null");
         Map("WorldTime10Float", "WorldTime", null, outs: "=seconds");
         Map("AnchoredUser", "SeatedUser", null, ins: "Anchor=seat", outs: "=user");

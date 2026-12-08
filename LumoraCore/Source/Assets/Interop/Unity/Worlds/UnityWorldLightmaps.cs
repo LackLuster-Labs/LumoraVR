@@ -19,6 +19,8 @@ internal sealed class UnityWorldLightmaps
     public int SunMaskChannel = -1;
     public bool Subtractive;
     public Uri? Probes;
+    // reflection probe component file id to the cubemap it shows, baked ones from the lighting data, custom ones their own
+    public readonly Dictionary<long, Uri> ProbeCubemaps = new();
     public readonly Dictionary<long, (int Index, float4 Uv)> Assignments = new();
     public bool HasMaps => Atlases.Any(a => a != null);
 
@@ -141,6 +143,34 @@ internal sealed class UnityWorldLightmaps
             }
         }
         if (plan.HasMaps) scene.Notes.Add($"Imported {plan.Atlases.Count(a => a != null)} baked lightmap atlas(es), including their available direction and shadowmask textures.");
+
+        async Task Reflection(long probe, string? guid)
+        {
+            if (probe == 0 || string.IsNullOrEmpty(guid) || plan.ProbeCubemaps.ContainsKey(probe) || scene.Archive.Find(guid) is not { File: not null } picture)
+                return;
+            cancel.ThrowIfCancellationRequested();
+            if (await UnityCubemapSource.ImportAsync(scene.Archive, picture, db, scene.Notes).ConfigureAwait(false) is { } uri)
+                plan.ProbeCubemaps[probe] = uri;
+        }
+        foreach (var node in UnityWorldScene.All(scene.Roots))
+        {
+            if (node.Components == null) continue;
+            foreach (var probe in node.Components.Where(d => d.ClassId == UnityWorldObjects.ReflectionProbeClass))
+            {
+                int mode = probe["m_Mode"]?.Int() ?? 0;
+                await Reflection(probe.FileId, (mode == 2 ? probe["m_CustomBakedTexture"] : probe["m_BakedTexture"])?.Ref.Guid).ConfigureAwait(false);
+            }
+        }
+        if (source?["m_BakedReflectionProbeCubemaps"] is UnitySeq cubes && source["m_BakedReflectionProbes"] is UnitySeq owners)
+        {
+            for (int i = 0; i < System.Math.Min(cubes.Items.Count, owners.Items.Count); i++)
+            {
+                var owner = owners.Items[i];
+                long fileId = owner["targetObject"]?.Long() ?? owner["m_TargetObject"]?.Long() ?? owner.Ref.FileId;
+                await Reflection(fileId, GuidOf(cubes.Items[i])).ConfigureAwait(false);
+            }
+        }
+        if (plan.ProbeCubemaps.Count > 0) scene.Notes.Add($"Imported {plan.ProbeCubemaps.Count} reflection probe cubemap(s) as they were baked.");
         return plan;
     }
 

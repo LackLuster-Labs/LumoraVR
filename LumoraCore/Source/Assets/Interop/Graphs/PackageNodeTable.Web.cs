@@ -39,7 +39,7 @@ internal static partial class PackageNodeTable
             s.Exit("OnDisconnected", closed, "next");
         });
 
-        Map("WebsocketConnect", "ConnectWebSocketClient", null, ins: "Client=client URL=url HandlingUser=handlingUser", ops: "=in", exits: "Next=next");
+        Map("WebsocketConnect", "PointWebSocketClient", null, ins: "Client=client URL=url HandlingUser=holder", ops: "=in", exits: "Next=next");
         Map("WebsocketTextMessageSender", "SendWebSocketText", "websocketClient,string", ins: "Client=client Data=text", ops: "=in",
             exits: "OnSendStart=next OnSent=sent OnSendError=failed");
 

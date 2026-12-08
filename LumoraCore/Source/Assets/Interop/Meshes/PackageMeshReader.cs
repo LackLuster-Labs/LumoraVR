@@ -123,7 +123,8 @@ public static class PackageMeshReader
             for (int i = 0; i < vertexCount; i++)
             {
                 var t = r.Float4();
-                tangents[i] = new float4(-t.x, t.y, t.z, t.w);
+                var direction = PackageHandedness.Point(new float3(t.x, t.y, t.z));
+                tangents[i] = new float4(direction.x, direction.y, direction.z, t.w);
             }
         }
         if (hasColors)

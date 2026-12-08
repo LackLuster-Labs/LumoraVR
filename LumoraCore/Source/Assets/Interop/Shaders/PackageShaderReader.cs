@@ -466,7 +466,7 @@ internal sealed class PackageShaderReader
                 case "grabpass":
                 {
                     var pass = new PackageShaderPass { Grab = true };
-                    SkipBlock();
+                    ReadGrabPass(pass);
                     sub.Passes.Add(pass);
                     break;
                 }
@@ -478,6 +478,29 @@ internal sealed class PackageShaderReader
                         ReadStateCommand(w, sub.State);
                     break;
             }
+        }
+    }
+
+    private void ReadGrabPass(PackageShaderPass pass)
+    {
+        if (!Accept('{'))
+            return;
+        while (!End && !Accept('}'))
+        {
+            if (Ch == '"')
+            {
+                pass.GrabTexture = QuotedString();
+                continue;
+            }
+            var word = Word();
+            if (word.Equals("Tags", StringComparison.OrdinalIgnoreCase))
+                ReadTags(pass.Tags);
+            else if (word.Equals("Name", StringComparison.OrdinalIgnoreCase))
+                pass.Name = QuotedString();
+            else if (Ch == '{')
+                SkipBlock();
+            else if (word.Length == 0)
+                _i++;
         }
     }
 

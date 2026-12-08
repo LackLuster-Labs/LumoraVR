@@ -313,6 +313,9 @@ public static partial class UnityAvatarBuilder
             TransformConstraint? first = null;
             foreach (var constraint in slot.GetComponents<TransformConstraint>())
             {
+                // one built here for a script on another object belongs to that object, a curve on this one never reaches it - xlinka
+                if (constraint.Holder.Target is { } holder && !ReferenceEquals(holder, slot))
+                    continue;
                 if (kind == null || constraint.Kind.Value == kind)
                     return constraint;
                 first ??= constraint;
@@ -331,12 +334,31 @@ public static partial class UnityAvatarBuilder
             return index >= 0 && index < constraint.Sources.Count ? constraint.Sources[index].Weight : null;
         }
 
+        // the first constraint an avatar constraint script on this object became, on the object or on the bone it moves - xlinka
+        private TransformConstraint? ScriptConstraint(Slot host, UnityBinding binding)
+        {
+            if (binding.ClassId != 114 || binding.Script == null)
+                return null;
+            foreach (var (constraint, doc) in _constraintDocs)
+                if (!constraint.IsDestroyed && ReferenceEquals(constraint.Holder.Target ?? constraint.Slot, host)
+                    && doc["m_Script"]?.Ref.Guid == binding.Script)
+                    return constraint;
+            return null;
+        }
+
         private IEnumerable<Component> EnabledTargets(Slot slot, UnityBinding binding)
         {
             if (ConstraintClasses.Contains(binding.ClassId) || binding.ClassId == 114 && binding.Attribute == "IsActive")
             {
-                if (ConstraintOn(slot, binding) is { } constraint)
+                if ((ConstraintOn(slot, binding) ?? ScriptConstraint(slot, binding)) is { } constraint)
                     yield return constraint;
+                yield break;
+            }
+            // a script switch on an avatar constraint names only the script. it fell through to the other scripts and
+            // was lost, so a leg swap never turned on the constraints that move the legs over - xlinka
+            if (binding.ClassId == 114 && binding.Attribute == "m_Enabled" && ScriptConstraint(slot, binding) is { } scripted)
+            {
+                yield return scripted;
                 yield break;
             }
             switch (binding.ClassId)

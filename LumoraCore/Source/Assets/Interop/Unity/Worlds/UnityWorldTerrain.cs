@@ -22,6 +22,8 @@ internal sealed class UnityWorldTerrain
     public readonly List<UnityTerrainChunk> Chunks = new();
     public readonly List<Uri> PaintMaps = new();
     public bool Solid;
+    // the middle of its height box in holder space, kept for the probe point since the heights get let go - xlinka
+    public float3 Middle;
     public bool CastsShadows => (Doc["m_ShadowCastingMode"]?.Int() ?? Doc["m_CastShadows"]?.Int() ?? 1) != 0;
 
     public static UnityWorldTerrain? Read(UnityPackageArchive archive, string guid, UnityWorldNode node, UnityDocument doc, List<string> notes)
@@ -60,6 +62,7 @@ internal sealed class UnityWorldTerrain
 
     public async Task BakeAsync(LocalDB localDB, UnityWorldStats stats, CancellationToken cancel)
     {
+        Middle = MiddleOf(Data);
         var chunks = await Task.Run(() => UnityTerrainBuilder.Build(Data), cancel).ConfigureAwait(false);
         foreach (var chunk in chunks)
         {
@@ -85,11 +88,27 @@ internal sealed class UnityWorldTerrain
         Data.Heights = Array.Empty<short>();
     }
 
+    private static float3 MiddleOf(UnityTerrainData data)
+    {
+        int low = 0, high = 0;
+        if (data.Heights.Length > 0)
+        {
+            low = high = data.Heights[0];
+            foreach (short h in data.Heights)
+            {
+                if (h < low) low = h;
+                if (h > high) high = h;
+            }
+        }
+        var size = data.Size;
+        return new float3(-size.x * 0.5f, (low + high) * 0.5f / 32766f * size.y, size.z * 0.5f);
+    }
+
     // world thread, material then one chunk at a time on build request
-    public PBS_Terrain BuildMaterial(Slot holder, IReadOnlyDictionary<string, UnityTextureRef> textures)
+    public LitTerrainMaterial BuildMaterial(Slot holder, IReadOnlyDictionary<string, UnityTextureRef> textures)
     {
         var slot = holder.AddSlot(string.IsNullOrEmpty(Data.Name) ? "Terrain" : Data.Name);
-        var material = slot.AttachComponent<PBS_Terrain>();
+        var material = slot.AttachComponent<LitTerrainMaterial>();
         var layers = Data.Layers;
         ImageProvider? Image(string? guid)
         {
@@ -100,7 +119,7 @@ internal sealed class UnityWorldTerrain
             provider.WrapModeU.Value = TextureWrapMode.Repeat;
             provider.WrapModeV.Value = TextureWrapMode.Repeat;
             if (texture.NormalMap)
-                provider.IsNormalMap.Value = true;
+                provider.TreatAsNormalMap.Value = true;
             UnityMaterialBuilder.Label(provider, texture);
             return provider;
         }

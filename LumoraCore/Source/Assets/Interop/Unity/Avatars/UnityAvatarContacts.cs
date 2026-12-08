@@ -52,8 +52,24 @@ public static partial class UnityAvatarBuilder
     {
         private readonly Dictionary<string, List<ContactReceiver>> _receivers = new(StringComparer.Ordinal);
         private readonly HashSet<string> _answered = new(StringComparer.Ordinal);
-        private Dictionary<string, DynamicBoneChain>? _chainOutputs;
+        private Dictionary<string, SpringChain>? _chainOutputs;
         private Slot? _contacts;
+        private int _boxContacts;
+
+        // radius, full length and the turn that lays the capsule's own up along the box's longest side
+        private static (float Radius, float Height, floatQ Turn)? BoxCapsule(float3 size)
+        {
+            float x = MathF.Abs(size.x), y = MathF.Abs(size.y), z = MathF.Abs(size.z);
+            float longest = MathF.Max(x, MathF.Max(y, z));
+            if (!(longest > 0f) || !float.IsFinite(longest))
+                return null;
+            float middle = x + y + z - longest - MathF.Min(x, MathF.Min(y, z));
+            float radius = MathF.Max(middle * 0.5f, 0.0005f);
+            var turn = y >= x && y >= z ? floatQ.Identity
+                : x >= z ? floatQ.AxisAngle(float3.Forward, MathF.PI * 0.5f)
+                : floatQ.AxisAngle(float3.Right, MathF.PI * 0.5f);
+            return (radius, MathF.Max(longest, radius * 2f), turn);
+        }
 
         public void ContactZones()
         {
@@ -139,11 +155,25 @@ public static partial class UnityAvatarBuilder
             long rootId = d["rootTransform"]?.Ref.FileId ?? 0;
             if (rootId != 0 && _candidate.ResolveTransform(rootId) is { } root && _nodes.Resolve(root) is { } anchor && !ReferenceEquals(anchor, owner))
                 volume.Anchor.Target = anchor;
-            volume.Radius.Value = MathF.Max(d["radius"]?.Float(0.1f) ?? 0.1f, 0.0005f) / _unit;
-            volume.Height.Value = (d["shapeType"]?.Int() ?? 0) == 1 ? MathF.Max(d["height"]?.Float() ?? 0f, 0f) / _unit : 0f;
+            int shape = d["shapeType"]?.Int() ?? 0;
+            float radius = MathF.Max(d["radius"]?.Float(0.1f) ?? 0.1f, 0.0005f);
+            float height = shape == 1 ? MathF.Max(d["height"]?.Float() ?? 0f, 0f) : 0f;
+            var turn = floatQ.Identity;
+            // a box comes across as the capsule round its two widest sides, along the longest. it read as a ball of
+            // the unused radius before, a belly plate answered nothing a hand pressed on it - xlinka
+            if (shape == 2 && BoxCapsule(Vector(d["size"])) is { } box)
+            {
+                (radius, height, turn) = box;
+                if (_boxContacts++ == 0)
+                    _result.Notes.Add("Box-shaped contacts come across as the capsule round their two widest sides.");
+            }
+            volume.Radius.Value = radius / _unit;
+            volume.Height.Value = height / _unit;
             volume.Offset.Value = Mirror(Vector(d["position"])) / _unit;
-            if (d["rotation"] is { } r)
-                volume.Rotation.Value = MirrorRotation(new floatQ(r["x"]?.Float() ?? 0f, r["y"]?.Float() ?? 0f, r["z"]?.Float() ?? 0f, r["w"]?.Float(1f) ?? 1f));
+            var r = d["rotation"];
+            var rotation = r == null ? floatQ.Identity : new floatQ(r["x"]?.Float() ?? 0f, r["y"]?.Float() ?? 0f, r["z"]?.Float() ?? 0f, r["w"]?.Float(1f) ?? 1f);
+            if (r != null || shape == 2)
+                volume.Rotation.Value = MirrorRotation(rotation * turn);
             volume.LocalOnly.Value = (d["localOnly"]?.Int() ?? 0) != 0;
             if (d["collisionTags"] is UnitySeq tags)
                 foreach (var tag in tags.Items)
@@ -388,11 +418,11 @@ public static partial class UnityAvatarBuilder
         private static ContactReceiver Lead(List<ContactReceiver> receivers) => receivers[0];
 
         // bone chains that set a parameter, keyed by parameter name
-        private Dictionary<string, DynamicBoneChain> ChainOutputs()
+        private Dictionary<string, SpringChain> ChainOutputs()
         {
             if (_chainOutputs != null)
                 return _chainOutputs;
-            _chainOutputs = new Dictionary<string, DynamicBoneChain>(StringComparer.Ordinal);
+            _chainOutputs = new Dictionary<string, SpringChain>(StringComparer.Ordinal);
             foreach (var part in _candidate.Chains)
             {
                 if (part.Type != UnityComponentRef.Kind.PhysBone || part.Doc["parameter"]?.Text is not { Length: > 0 } name)
@@ -401,7 +431,7 @@ public static partial class UnityAvatarBuilder
                 if (root == null)
                     continue;
                 var owner = _nodes.Resolve(part.Node) ?? root;
-                foreach (var chain in owner.GetComponents<DynamicBoneChain>())
+                foreach (var chain in owner.GetComponents<SpringChain>())
                 {
                     if (ReferenceEquals(chain.Root.Target, root))
                     {

@@ -81,16 +81,16 @@ internal static class UnityWorldParticles
         {
             // a loop's bursts come again every loop, ours spreads them over the loop as a rate on top of the first ones
             emitter.Rate.Value = MathF.Max(0f, rate + loopBursts / length);
-            emitter.BurstOnStart.Value = startBurst;
+            emitter.StartBurst.Value = startBurst;
             // the file fills the air before anyone looks, ours fills it at once
             if ((d["prewarm"]?.Int() ?? 0) != 0)
-                emitter.BurstOnStart.Value += (int)MathF.Min(system.MaxParticles.Value, rate * lifetime.Mid);
+                emitter.StartBurst.Value += (int)MathF.Min(system.MaxParticles.Value, rate * lifetime.Mid);
         }
         else
         {
             // one go of the system's length, its rate and bursts spent at the start
             emitter.Rate.Value = 0f;
-            emitter.BurstOnStart.Value = loopBursts + (int)MathF.Min(system.MaxParticles.Value, rate * length);
+            emitter.StartBurst.Value = loopBursts + (int)MathF.Min(system.MaxParticles.Value, rate * length);
         }
         if (fileMax > ParticleSystem.MaxParticlesPerSystem)
             Count(stats, "Particle systems past the crash guard");
@@ -380,8 +380,8 @@ internal static class UnityWorldParticles
                 case EdgeShape:
                 {
                     var line = holder.AttachComponent<LineEmitter>();
-                    line.Point0.Value = new float3(-radius * MathF.Abs(scale.x), 0f, 0f);
-                    line.Point1.Value = new float3(radius * MathF.Abs(scale.x), 0f, 0f);
+                    line.StartPoint.Value = new float3(-radius * MathF.Abs(scale.x), 0f, 0f);
+                    line.EndPoint.Value = new float3(radius * MathF.Abs(scale.x), 0f, 0f);
                     emitter = line;
                     break;
                 }
@@ -393,7 +393,7 @@ internal static class UnityWorldParticles
             }
         }
         emitter.System.Target = system;
-        emitter.RandomDirectionWeight.Value = System.Math.Clamp(shape?["randomDirectionAmount"]?.Float() ?? 0f, 0f, 1f);
+        emitter.DirectionRandomness.Value = System.Math.Clamp(shape?["randomDirectionAmount"]?.Float() ?? 0f, 0f, 1f);
         return emitter;
     }
 
@@ -501,7 +501,7 @@ internal static class UnityWorldParticles
         noise.Frequency.Value = MathF.Max(0.0001f, module?["frequency"]?.Float(0.5f) ?? 0.5f);
         noise.Octaves.Value = System.Math.Clamp(module?["octaves"]?.Int(1) ?? 1, 1, 4);
         noise.Evolution.Value = MathF.Abs(Range(module?["scrollSpeed"]).Mid) * pace;
-        noise.Mode.Value = still ? ParticleForceMode.OverrideVelocity : ParticleForceMode.MaintainSpeed;
+        noise.Mode.Value = still ? ForceApply.SetVelocity : ForceApply.Bend;
     }
 
     // world collisions bounce or wear the particle down, planes the file lists stay out
@@ -536,7 +536,7 @@ internal static class UnityWorldParticles
         var frames = Range(module?["frameOverTime"]);
         var start = Range(module?["startFrame"]);
         bool still = MathF.Abs(frames.Max - frames.Min) < 1e-4f;
-        book.Layout.Value = still && start.Max > start.Min ? FlipbookLayout.RandomTile : row ? FlipbookLayout.SingleRow : FlipbookLayout.WholeSheet;
+        book.Layout.Value = still && start.Max > start.Min ? FlipbookFrames.RandomFrame : row ? FlipbookFrames.OneRow : FlipbookFrames.AllFrames;
         book.RandomRow.Value = row && (module?["rowMode"]?.Int() ?? 0) == 1;
         book.Row.Value = System.Math.Max(0, module?["rowIndex"]?.Int() ?? 0);
         int count = row ? columns : columns * rows;

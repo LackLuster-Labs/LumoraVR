@@ -11,13 +11,13 @@ namespace Lumora.Core.Assets.Interop.Unity;
 // multi-child root holds still. root shared by two chains too, else each takes the other's swing as rest -xlinka
 public static partial class UnityAvatarBuilder
 {
-    private static void ApplyPhysBone(DynamicBoneChain chain, UnityDocument doc, float unit, bool rootHolds)
+    private static void ApplyPhysBone(SpringChain chain, UnityDocument doc, float unit, bool rootHolds)
     {
         bool advanced = (doc["integrationType"]?.Int() ?? 0) == 1;
         bool squishy = (doc["version"]?.Int() ?? 0) >= 1;
 
         chain.RelativeMotion.Value = true;
-        chain.InertiaForce.Value = 0f;
+        chain.InertiaPull.Value = 0f;
         chain.SwingRoot.Value = !rootHolds;
 
         float pull = Clamp01(doc["pull"]?.Float(0.2f) ?? 0.2f);
@@ -49,21 +49,21 @@ public static partial class UnityAvatarBuilder
         chain.Inertia.Value = Clamp01(doc["immobile"]?.Float() ?? 0f);
         Profile(chain.InertiaCurve, doc["immobileCurve"], m => m);
 
-        chain.BaseBoneRadius.Value = (doc["radius"]?.Float() ?? 0f) / unit;
+        chain.BoneRadius.Value = (doc["radius"]?.Float() ?? 0f) / unit;
         Profile(chain.RadiusCurve, doc["radiusCurve"], m => m);
 
         var end = Vector(doc["endpointPosition"]);
-        chain.SimulateTerminalBones.Value = end.LengthSquared > 1e-10f;
+        chain.SimulateTips.Value = end.LengthSquared > 1e-10f;
         chain.EndOffset.Value = Mirror(end) / unit;
 
         chain.Limit.Value = (doc["limitType"]?.Int() ?? 0) switch
         {
-            1 => DynamicBoneLimit.Cone,
-            2 => DynamicBoneLimit.Hinge,
-            3 => DynamicBoneLimit.Polar,
-            _ => DynamicBoneLimit.None,
+            1 => SpringChainLimit.Cone,
+            2 => SpringChainLimit.Hinge,
+            3 => SpringChainLimit.Polar,
+            _ => SpringChainLimit.None,
         };
-        if (chain.Limit.Value != DynamicBoneLimit.None)
+        if (chain.Limit.Value != SpringChainLimit.None)
         {
             chain.LimitAngle.Value = MathF.Max(doc["maxAngleX"]?.Float(45f) ?? 45f, 0f);
             chain.LimitAngleSide.Value = MathF.Max(doc["maxAngleZ"]?.Float(45f) ?? 45f, 0f);
@@ -99,14 +99,14 @@ public static partial class UnityAvatarBuilder
         var filter = doc["collisionFilter"];
         chain.CollideWithPlayers.Value = collision == 1 || collision == 2 && (filter?["allowOthers"]?.Int(1) ?? 1) != 0;
         chain.CollideWithOwnHands.Value = collision == 1 || collision == 2 && (filter?["allowSelf"]?.Int(1) ?? 1) != 0;
-        chain.CollideWithOwnBody.Value = false;
+        chain.HitsOwnBody.Value = false;
 
         chain.InertiaTravelOnly.Value = (doc["immobileType"]?.Int() ?? 0) == 1;
         chain.RootFork.Value = (doc["multiChildType"]?.Int() ?? 0) switch
         {
-            1 => DynamicBoneFork.First,
-            2 => DynamicBoneFork.Average,
-            _ => DynamicBoneFork.Hold,
+            1 => SpringChainFork.First,
+            2 => SpringChainFork.Average,
+            _ => SpringChainFork.Hold,
         };
     }
 
@@ -183,7 +183,7 @@ public static partial class UnityAvatarBuilder
     }
 
     // inside collider = the sphere or capsule turned inside out. a plane has no inside so its skipped
-    private static IDynamicBoneCollider? BuildInside(UnityImportCandidate candidate, UnityComponentRef part, NodeIndex nodes, float unit)
+    private static ISpringCollider? BuildInside(UnityImportCandidate candidate, UnityComponentRef part, NodeIndex nodes, float unit)
     {
         var doc = part.Doc;
         int shape = doc["shapeType"]?.Int() ?? 0;
@@ -210,14 +210,14 @@ public static partial class UnityAvatarBuilder
                 target.LocalRotation.Value = rotation;
                 offset = float3.Zero;
             }
-            var capsule = target.AttachComponent<DynamicBoneCapsuleCollider>();
+            var capsule = target.AttachComponent<SpringCapsuleCollider>();
             capsule.Radius.Value = radius / unit;
             capsule.Height.Value = height / unit;
             capsule.Offset.Value = offset;
             capsule.Inside.Value = true;
             return capsule;
         }
-        var sphere = host.AttachComponent<DynamicBoneSphereCollider>();
+        var sphere = host.AttachComponent<SpringSphereCollider>();
         sphere.Radius.Value = radius / unit;
         sphere.Offset.Value = offset;
         sphere.Inside.Value = true;
@@ -225,16 +225,16 @@ public static partial class UnityAvatarBuilder
     }
 
     // bone chain colliders hit each bone along its length unless bonesAsSpheres is set
-    private static void CollideSegments(IDynamicBoneCollider? collider, UnityComponentRef? source)
+    private static void CollideSegments(ISpringCollider? collider, UnityComponentRef? source)
     {
         if (source?.Type != UnityComponentRef.Kind.PhysBoneCollider || (source.Doc["bonesAsSpheres"]?.Int() ?? 0) != 0)
             return;
         switch (collider)
         {
-            case DynamicBoneSphereCollider sphere when !sphere.Inside.Value:
+            case SpringSphereCollider sphere when !sphere.Inside.Value:
                 sphere.Segments.Value = true;
                 break;
-            case DynamicBoneCapsuleCollider capsule when !capsule.Inside.Value:
+            case SpringCapsuleCollider capsule when !capsule.Inside.Value:
                 capsule.Segments.Value = true;
                 break;
         }

@@ -723,10 +723,10 @@ public sealed partial class PackageScriptLowerer
         else if (carried == "slot")
             run.Arguments.Insert(0, new LoomArgument { Name = Lumora.Script.NodeRegistry.ScriptRunTargetPort, Value = Port(new LoomNameExpression { Name = alias }, "value") });
         body.Statements.Add(new LoomNodeStatement { Call = run });
-        var hear = new LoomCall { Name = "OnImpulseWithValue", Signature = carried };
+        var hear = new LoomCall { Name = "OnSignalWithValue", Signature = carried };
         hear.Arguments.Add(new LoomArgument { Name = "tag", Value = Lit(tag) });
         AddEvent(hear, alias, body);
-        var send = Node("SendImpulseWithValue", carried, ("target", me), ("tag", Lit(tag)), ("value", carriedValue));
+        var send = Node("SendSignalWithValue", carried, ("target", me), ("tag", Lit(tag)), ("value", carriedValue));
         c.Emit(new LoomNodeStatement { Call = send });
         return new Val(null, PackageScriptType.Void);
     }

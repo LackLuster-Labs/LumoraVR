@@ -14,11 +14,6 @@ namespace Lumora.Core.Assets.Interop.Unity;
 
 public static partial class UnityAvatarBuilder
 {
-    // world metres, and rotation as 1 - cos(angle / 2), so 0.1 mm and about 0.2 degrees
-    private const float SpotWithin = 1e-4f;
-    private const float TurnWithin = 1e-6f;
-    private const float SizeWithin = 1e-4f;
-
     // links the outfit and records which outfit slots went onto which body slots
     private static void LinkAndRecord(ArmatureLink linker, NodeIndex nodes)
     {
@@ -39,24 +34,31 @@ public static partial class UnityAvatarBuilder
         }
     }
 
-    private static void FoldLinkedBones(Slot model, NodeIndex nodes)
+    private static void FoldLinkedBones(Slot model, NodeIndex nodes, UnityImportResult result)
     {
         var world = model.World;
         if (world == null || nodes.Linked.Count == 0)
             return;
         var fold = new Dictionary<Slot, Slot>();
+        var linked = new HashSet<Slot>();
         foreach (var (bone, target) in nodes.Linked)
         {
+            linked.Add(bone);
             if (Foldable(bone, target))
                 fold[bone] = target;
         }
         nodes.Linked.Clear();
         int kept = 0;
-        foreach (var slot in HeldBeyondSkinning(world, fold.Keys))
+        foreach (var slot in HeldBeyondSkinning(model, world, fold.Keys))
         {
             fold.Remove(slot);
             kept++;
         }
+        int candidates = fold.Count;
+        PrepareSkinMerges(model, fold);
+        kept += candidates - fold.Count;
+        result.LinkBonesMerged += fold.Count;
+        result.LinkBonesKept += linked.Count - fold.Count;
 
         if (fold.Count > 0)
         {
@@ -85,7 +87,8 @@ public static partial class UnityAvatarBuilder
 
     private static bool Foldable(Slot bone, Slot target)
     {
-        if (bone.IsDestroyed || target.IsDestroyed || !ReferenceEquals(bone.Parent, target) || bone.LocalChildCount > 0 || !bone.ActiveSelf.Value)
+        if (bone.IsDestroyed || target.IsDestroyed || !ReferenceEquals(bone.Parent, target) || bone.ChildCount > 0
+            || bone.LocalChildCount > 0 || !bone.ActiveSelf.Value)
             return false;
         // only the link that brought it may sit on it, and it goes with the bone, the link has done its job
         foreach (var component in bone.Components)
@@ -95,26 +98,13 @@ public static partial class UnityAvatarBuilder
         }
         if (Driven(bone.LocalPosition) || Driven(bone.LocalRotation) || Driven(bone.LocalScale) || Driven(bone.ActiveSelf))
             return false;
-        return SameSpot(bone, target);
+        return true;
     }
 
     private static bool Driven(ISyncMember member) => member is ILinkable { IsDriven: true };
 
-    private static bool SameSpot(Slot a, Slot b)
-    {
-        if (float3.Distance(a.GlobalPosition, b.GlobalPosition) > SpotWithin)
-            return false;
-        if (1f - MathF.Abs(floatQ.Dot(a.GlobalRotation, b.GlobalRotation)) > TurnWithin)
-            return false;
-        var sa = a.GlobalScale;
-        var sb = b.GlobalScale;
-        return SameLength(sa.x, sb.x) && SameLength(sa.y, sb.y) && SameLength(sa.z, sb.z);
-    }
-
-    private static bool SameLength(float a, float b) => MathF.Abs(a - b) <= SizeWithin * MathF.Max(1f, MathF.Abs(b));
-
     // held by a chain, constraint, switch or animation, these move independently so keep a slot
-    private static List<Slot> HeldBeyondSkinning(World world, IEnumerable<Slot> bones)
+    private static List<Slot> HeldBeyondSkinning(Slot model, World world, IEnumerable<Slot> bones)
     {
         var watched = new HashSet<Slot>(bones);
         var held = new HashSet<Slot>();
@@ -132,16 +122,19 @@ public static partial class UnityAvatarBuilder
             var owner = OwnerOf(reference);
             if (owner is Slot)
                 continue;
-            if (target is Slot && (owner is SkeletonBuilder or SkinnedMeshRenderer || owner is ArmatureLink link && ReferenceEquals(link.Slot, slot)))
-                continue;
+            if (target is Slot)
+            {
+                if (owner is Component skin && (owner is SkeletonBuilder || owner is SkinnedMeshRenderer)
+                    && (ReferenceEquals(skin.Slot, model) || skin.Slot.IsDescendantOf(model)))
+                    continue;
+                if (owner is ArmatureLink link && ReferenceEquals(link.Slot, slot))
+                    continue;
+            }
             held.Add(slot);
         }
         return held.ToList();
     }
 
-    // a part with its own skeleton whose bones each sit on the body bone of the same name, some already folded in, is
-    // drawn on the body skeleton, one skeleton posed per frame not one per part
-    // a part with a bone the body lacks like a skirt or its own tail keeps its own skeleton
     private static int DrawPartsOnBody(Slot model, World world)
     {
         var body = model.GetComponent<SkeletonBuilder>();
@@ -157,14 +150,14 @@ public static partial class UnityAvatarBuilder
         int parts = 0;
         foreach (var part in model.GetComponentsInChildren<SkeletonBuilder>())
         {
-            if (ReferenceEquals(part, body) || part.IsDestroyed || !OnBody(part, body, bodyBones))
+            if (ReferenceEquals(part, body) || part.IsDestroyed || !HasUniqueBoneNames(part) || !OnBody(part, bodyBones))
                 continue;
             var drawn = renderers.Where(r => !r.IsDestroyed && ReferenceEquals(r.Skeleton.Target, part)).ToList();
-            if (drawn.Count == 0 || drawn.Any(r => r.Bones.Any(b => b != null && !bodyBones.Contains(b)) || r.BoneNames.Any(n => body.GetBoneIndex(n) < 0)))
+            if (drawn.Count == 0 || drawn.Any(r => r.MeshAsset.Value.IsNull || r.Bones.Any(b => b != null && !bodyBones.Contains(b))))
                 continue;
             var own = part.BoneSlots.Where(b => b != null && !b.IsDestroyed && !bodyBones.Contains(b)).Select(b => b!).ToList();
             foreach (var renderer in drawn)
-                renderer.Skeleton.Target = body;
+                ShareSkinBones(renderer, part, body);
             parts++;
             if (Referenced(world, part))
                 continue;
@@ -176,7 +169,7 @@ public static partial class UnityAvatarBuilder
         return parts;
     }
 
-    private static bool OnBody(SkeletonBuilder part, SkeletonBuilder body, HashSet<Slot> bodyBones)
+    private static bool OnBody(SkeletonBuilder part, HashSet<Slot> bodyBones)
     {
         bool shared = false;
         for (int i = 0; i < part.BoneCount && i < part.BoneSlots.Count; i++)
@@ -184,18 +177,12 @@ public static partial class UnityAvatarBuilder
             var bone = part.BoneSlots[i];
             if (bone == null || bone.IsDestroyed)
                 return false;
-            int index = body.GetBoneIndex(part.BoneNames[i]);
-            var match = index >= 0 && index < body.BoneSlots.Count ? body.BoneSlots[index] : null;
-            if (match == null)
-                return false;
-            if (ReferenceEquals(match, bone))
+            if (bodyBones.Contains(bone))
             {
                 shared = true;
                 continue;
             }
-            // own bone left standing, only an empty one on the body bones spot, the root it hung from
-            if (bodyBones.Contains(bone) || bone.ChildCount > 0 || !SameSpot(bone, match))
-                return false;
+            return false;
         }
         return shared;
     }

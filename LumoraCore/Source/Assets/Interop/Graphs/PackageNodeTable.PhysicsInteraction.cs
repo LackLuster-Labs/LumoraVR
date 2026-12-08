@@ -280,7 +280,7 @@ internal static partial class PackageNodeTable
             s.In("UserRoot", pose, "user");
             string turn = s.Add("FromToRotation", "floatQ,floatQ");
             s.Wire(pose, "feetRotation", turn, "from");
-            s.Wire(FacingFromPackage(s, "Rotation"), "rotation", turn, "to");
+            s.In("Rotation", turn, "to", new[] { 0d, 0d, 0d, 1d });
             string hips = s.Add("CombineRotations");
             s.Wire(pose, "hipsRotation", hips, "first");
             s.Wire(turn, "rotation", hips, "then");
@@ -302,28 +302,9 @@ internal static partial class PackageNodeTable
             {
                 string node = s.Add(ours);
                 s.In("UserRoot", node, "user");
-                FacingToPackage(s, "", node, port);
+                s.Out("", node, port);
             });
         }
-    }
-
-    // package body faces +Z, ours -Z, so a half turn about the rotations own up going in and coming out -xlinka
-    private static readonly double[] HalfTurnAboutUp = { 0d, 1d, 0d, 0d };
-
-    private static string FacingFromPackage(PackageNodeScope s, string theirInput)
-    {
-        string facing = s.Add("CombineRotations");
-        s.Set(facing, "first", HalfTurnAboutUp);
-        s.In(theirInput, facing, "then", new[] { 0d, 0d, 0d, 1d });
-        return facing;
-    }
-
-    private static void FacingToPackage(PackageNodeScope s, string theirOutput, string ourNode, string ourPort)
-    {
-        string facing = s.Add("CombineRotations");
-        s.Set(facing, "first", HalfTurnAboutUp);
-        s.Wire(ourNode, ourPort, facing, "then");
-        s.Out(theirOutput, facing, "rotation");
     }
 
     private static void WorldADevices()

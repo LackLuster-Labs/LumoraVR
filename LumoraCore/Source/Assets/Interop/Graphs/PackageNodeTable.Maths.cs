@@ -357,11 +357,7 @@ internal static partial class PackageNodeTable
             }
             if (pieces.Count == 1)
                 pieces.Add((node, port) => s.Set(node, port, string.Empty));
-            var parts = new string[pieces.Count];
-            Array.Fill(parts, "string");
-            string joined = s.Add("Concat", string.Join(",", parts));
-            for (int i = 0; i < pieces.Count; i++)
-                pieces[i](joined, Lettered(i));
+            string joined = Chained(s, "Concat", "string", pieces.Count, (node, port, i) => pieces[i](node, port));
             s.Out("", joined, "result");
         });
     }

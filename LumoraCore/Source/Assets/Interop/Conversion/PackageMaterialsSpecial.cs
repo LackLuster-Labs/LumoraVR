@@ -13,7 +13,7 @@ public static partial class PackageTypeMap
 {
     static void AliasesMatsSpecial(Dictionary<string, string> aliases)
     {
-        aliases["ProceduralSkyMaterial"] = "AtmosphereSkyMaterial";
+        aliases["ProceduralSkyMaterial"] = "SkyAtmosphereMaterial";
         // older packages still store the volume material's old name
         aliases["VolumeUnlitMaterial"] = "VolumeTextureMaterial";
         aliases["VolumeAdditiveMaterial"] = "VolumeTextureMaterial";
@@ -22,7 +22,7 @@ public static partial class PackageTypeMap
         aliases["UV_RectMaterial"] = "UVRectMaterial";
         aliases["UI_CircleSegment"] = "UICircleSegmentMaterial";
         // flat toon entries need the Xiexe material to retain emission and ramp settings - xlinka
-        aliases["FlatLitToonMaterial"] = "XiexeToonMaterial";
+        aliases["FlatLitToonMaterial"] = "ToonExtendedMaterial";
 
         Carried.Add("LegacyCircleSegmentMaterial");
         Carried.Add("BuiltInMaterial");
@@ -40,7 +40,7 @@ public static partial class PackageMemberMapper
 
         // package distance lerp passes vertex colour through and never multiplies it in, so both vertex colour
         // members do nothing
-        MergeSpecial(table, "UnlitDistanceLerpMaterial", ("UseVertexColors", HandledSpecial),
+        MergeSpecial(table, "UnlitProximityMaterial", ("UseVertexColors", HandledSpecial),
             ("VertexColorInterpolationSpace", HandledSpecial));
 
         // Offset is a colour offset and the position rule would mirror it by name, so read as stored
@@ -54,12 +54,12 @@ public static partial class PackageMemberMapper
         MergeSpecial(table, "UICircleSegmentMaterial", ("Rect", HandledSpecial));
 
         // a base colour under a stack of directional gradients, read whole in GradientSkySpecial
-        MergeSpecial(table, "GradientSkyMaterial", ("BaseColor", HandledSpecial), ("_gradients", HandledSpecial));
+        MergeSpecial(table, "SkyGradientMaterial", ("BaseColor", HandledSpecial), ("_gradients", HandledSpecial));
 
-        // flat toon AlphaCutoff = toon AlphaClip. shadow strength, outline tint and colour mask tiling have no member
+        // flat toon AlphaCutoff lands on ours by name. shadow strength, outline tint and colour mask tiling have no member
         // on the rebuilt toon and get dropped
         // outline is read whole in ApplyMatsSpecial for both
-        MergeSpecial(table, "XiexeToonMaterial", ("AlphaCutoff", "AlphaClip"), ("Shadow", HandledSpecial),
+        MergeSpecial(table, "ToonExtendedMaterial", ("Shadow", HandledSpecial),
             ("OutlineTint", HandledSpecial), ("ColorMaskScale", HandledSpecial), ("ColorMaskOffset", HandledSpecial),
             ("Outline", HandledSpecial), ("OutlineWidth", HandledSpecial));
     }
@@ -84,7 +84,7 @@ public static partial class PackageMemberMapper
 
             case UVRectMaterial uvRect:
                 if (RectSpecial(StoredSpecial(data, "Rect")) is { } rect)
-                    uvRect.Rect.Value = FlipVSpecial(rect);
+                    uvRect.InnerRect.Value = FlipVSpecial(rect);
                 // unset clip is stored as null, any stored rect turns the clip on
                 if (data.TryGetNode("ClipRect") != null)
                 {
@@ -98,14 +98,14 @@ public static partial class PackageMemberMapper
             case UICircleSegmentMaterial segment:
                 // clip in mesh XY, not a UV rect, kept as stored
                 if (RectSpecial(StoredSpecial(data, "Rect")) is { } segmentRect)
-                    segment.Rect.Value = segmentRect;
+                    segment.ClipRect.Value = segmentRect;
                 break;
 
-            case XiexeToonMaterial toon:
+            case ToonExtendedMaterial toon:
                 ApplyToonOutlineSpecial(toon, data);
                 break;
 
-            case GradientSkyMaterial sky:
+            case SkyGradientMaterial sky:
                 GradientSkySpecial(sky, data);
                 break;
         }
@@ -122,7 +122,7 @@ public static partial class PackageMemberMapper
 
     // sample sky gradients at zenith horizon and nadir in linear light
     // only a sufficiently narrow gradient becomes the sun - xlinka
-    private static void GradientSkySpecial(GradientSkyMaterial sky, DataTreeDictionary data)
+    private static void GradientSkySpecial(SkyGradientMaterial sky, DataTreeDictionary data)
     {
         var baseColor = StoredColorMats(data, "BaseColor") is { } stored ? Linear(stored) : float3.Zero;
         var bands = new List<SkyBand>();
@@ -230,18 +230,18 @@ public static partial class PackageMemberMapper
     // package pushes outlines out by width / 100 in mesh units, only with a style set. ours by width in model-space
     // metres
     // style lands on Outline, None included, so a stored width cant draw a hull the package didnt
-    private static void ApplyToonOutlineSpecial(XiexeToonMaterial toon, DataTreeDictionary data)
+    private static void ApplyToonOutlineSpecial(ToonExtendedMaterial toon, DataTreeDictionary data)
     {
         if (data.TryGetNode("OutlineWidth") == null && data.TryGetNode("Outline") == null)
             return;
         var style = StoredSpecial(data, "Outline") is DataTreeValue { Value: string name } ? name : null;
-        toon.Outline.Value = style switch
+        toon.OutlineStyle.Value = style switch
         {
             _ when "Lit".Equals(style, StringComparison.OrdinalIgnoreCase) => ToonOutlineStyle.Lit,
             _ when "Emissive".Equals(style, StringComparison.OrdinalIgnoreCase) => ToonOutlineStyle.Emissive,
             _ => ToonOutlineStyle.None,
         };
-        bool drawn = toon.Outline.Value != ToonOutlineStyle.None;
+        bool drawn = toon.OutlineStyle.Value != ToonOutlineStyle.None;
         float width = StoredSpecial(data, "OutlineWidth") is DataTreeValue { Value: IConvertible stored } && stored is not string and not bool
             ? Convert.ToSingle(stored, CultureInfo.InvariantCulture) : 1f;
         toon.OutlineWidth.Value = drawn && float.IsFinite(width) ? System.Math.Max(width, 0f) * 0.01f : 0f;

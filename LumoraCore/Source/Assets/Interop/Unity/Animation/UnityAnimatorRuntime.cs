@@ -118,6 +118,54 @@ public sealed class UnityAnimatorRuntime
 
     public bool Sitting => PlayableWeights[UnityAnimatorController.SittingPlayable] > 0f;
 
+    // every layer starts again from its entry like a fresh load, parameters keep their values -xlinka
+    public void Restart()
+    {
+        for (int i = 0; i < Layers.Length; i++)
+            Layers[i] = new LayerState { Current = -1, Previous = -1, Transition = -1 };
+        Resting = false;
+    }
+
+    // another copy of the same controller goes on from where this one is, parameters, states, clocks and fades. an
+    // import plays its own copy until the stored one has loaded, starting that one over dropped a pose pressed on the
+    // swap and the drivers on the way in cleared the press -xlinka
+    public bool TakeOver(UnityAnimatorRuntime from)
+    {
+        if (!SameShape(Graph, from.Graph))
+            return false;
+        from.Values.AsSpan().CopyTo(Values);
+        from.Layers.AsSpan().CopyTo(Layers);
+        from.LayerWeights.AsSpan().CopyTo(LayerWeights);
+        from.PlayableWeights.AsSpan().CopyTo(PlayableWeights);
+        from._layerBlends.AsSpan().CopyTo(_layerBlends);
+        from._playableBlends.AsSpan().CopyTo(_playableBlends);
+        Owner = from.Owner;
+        Resting = false;
+        return true;
+    }
+
+    // same layers, states, transitions and parameters in the same order, so every index means the same thing
+    private static bool SameShape(UnityAnimatorGraph a, UnityAnimatorGraph b)
+    {
+        if (ReferenceEquals(a, b))
+            return true;
+        if (a.Layers.Count != b.Layers.Count || a.States.Count != b.States.Count || a.Transitions.Count != b.Transitions.Count
+            || a.Machines.Count != b.Machines.Count || a.Behaviours.Count != b.Behaviours.Count || a.Bindings.Count != b.Bindings.Count
+            || a.ParameterNames.Count != b.ParameterNames.Count)
+            return false;
+        for (int i = 0; i < a.ParameterNames.Count; i++)
+            if (a.ParameterNames[i] != b.ParameterNames[i] || a.ParameterTypes[i] != b.ParameterTypes[i])
+                return false;
+        for (int i = 0; i < a.Layers.Count; i++)
+            if (a.Layers[i].Machine != b.Layers[i].Machine || a.Layers[i].Synced != b.Layers[i].Synced)
+                return false;
+        for (int i = 0; i < a.States.Count; i++)
+            if (a.States[i].Name != b.States[i].Name || a.States[i].Machine != b.States[i].Machine
+                || a.States[i].Transitions.Length != b.States[i].Transitions.Length)
+                return false;
+        return true;
+    }
+
     public string StateName(int layer) => Layers[layer].Current >= 0 ? Graph.States[Layers[layer].Current].Name : "";
 
     // ---- Stepping ----
@@ -159,7 +207,7 @@ public sealed class UnityAnimatorRuntime
                     continue;
                 _stirred = true;
                 state.Current = start;
-                state.Time = state.Before = state.Entered = 0;
+                state.Time = state.Before = state.Entered = StartTime(Graph.States[start], 0.0);
                 OnEnter(i, start);
             }
             state.Before = state.Time;
@@ -336,6 +384,11 @@ public sealed class UnityAnimatorRuntime
     private float Speed(UnityAnimatorGraph.State state)
         => state.Speed * (state.SpeedParameter >= 0 ? Values[state.SpeedParameter] : 1f);
 
+    // a state with a negative speed starts at the end of its clip and plays down to the start - xlinka
+    private bool Backwards(UnityAnimatorGraph.State state) => state.TimeParameter < 0 && Speed(state) < 0f;
+
+    private double StartTime(UnityAnimatorGraph.State state, double offset) => Backwards(state) ? 1.0 - offset : offset;
+
     private int Pick(int layerIndex, LayerState state, bool blended)
     {
         var layer = Graph.Layers[layerIndex];
@@ -393,7 +446,7 @@ public sealed class UnityAnimatorRuntime
                 continue;
             if (!Conditions(t))
                 continue;
-            if (t.HasExitTime && !ExitReady(t.ExitTime, state.Before, state.Time, blended ? state.Entered : state.Before))
+            if (t.HasExitTime && !ExitReady(t.ExitTime, state.Before, state.Time, blended ? state.Entered : state.Before, Backwards(from)))
                 continue;
             return id;
         }
@@ -402,9 +455,20 @@ public sealed class UnityAnimatorRuntime
 
     // exit times below 1 repeat each loop and do not fire at the starting instant
     // exits at or above 1 fire once including crossings during blend-in before the first check - xlinka
-    private static bool ExitReady(float exitTime, double before, double after, double since)
+    private static bool ExitReady(float exitTime, double before, double after, double since, bool backwards = false)
     {
         double exit = exitTime;
+        // a clip played backwards runs from its end down and meets its exit time on the way down, an exit at or
+        // above 1 waits for it to play through. a blend out state stuck here kept every later pose of a dog from starting - xlinka
+        if (backwards)
+        {
+            if (exit >= 1.0)
+                return after <= 0.0;
+            exit += System.Math.Floor(before);
+            if (exit >= before)
+                exit -= 1.0;
+            return before > exit && after <= exit;
+        }
         if (exit < 1.0)
         {
             exit += System.Math.Floor(before);
@@ -465,7 +529,7 @@ public sealed class UnityAnimatorRuntime
             state.Transition = id;
         }
         state.Current = next;
-        state.Time = state.Before = state.Entered = offset;
+        state.Time = state.Before = state.Entered = StartTime(Graph.States[next], offset);
         OnEnter(layerIndex, next);
     }
 

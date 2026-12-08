@@ -58,6 +58,8 @@ public sealed class UnityMeshRef
     public int Surfaces = 1;
     // first bone's bind pose scale, to line the mesh up with a skeleton in another unit
     public float BindScale = 1f;
+    // every bone's bind pose by its skeleton name, to size the mesh by how far apart its bones sit - xlinka
+    public Dictionary<string, float4x4>? BindPoses;
 
     public bool Skinned => Bones != null;
 }
@@ -317,6 +319,8 @@ public static class UnityCandidateFinder
             return;
         if (UnityAvatarBuilder.CollectAudio(candidate, d, node))
             return;
+        if (UnityAvatarBuilder.CollectSockets(candidate, d, node))
+            return;
         if (ConstraintClasses.TryGetValue(d.ClassId, out var constraintKind))
         {
             candidate.Constraints.Add(new UnityComponentRef { Type = UnityComponentRef.Kind.Constraint, FileId = d.FileId, Node = node, Doc = d, Feature = constraintKind });
@@ -326,9 +330,11 @@ public static class UnityCandidateFinder
             return;
         if (UnityBuildTools.Collect(candidate, d, node))
             return;
-        if (VrcFuryFeature(d) is { } feature)
+        var features = VrcFuryFeatures(d);
+        if (features.Count > 0)
         {
-            CollectFeature(candidate, d, feature.Name, feature.Data, node);
+            foreach (var (name, data) in features)
+                CollectFeature(candidate, d, name, data, node);
             return;
         }
         if (VrcConstraintKind(d) is { } vrcKind)
@@ -398,22 +404,33 @@ public static class UnityCandidateFinder
     }
 
     // feature component, name and settings, found by the contents reference id
-    private static (string Name, UnityNode Data)? VrcFuryFeature(UnityDocument d)
+    // older saves keep an empty content and list every feature of the component under config features instead, one
+    // component can hold several. dropping those lost every link, switch and icon they carried -xlinka
+    private static List<(string Name, UnityNode Data)> VrcFuryFeatures(UnityDocument d)
     {
-        var rid = d["content"]?["rid"]?.Text;
-        if (rid == null || d["references"]?["RefIds"] is not UnitySeq refs)
-            return null;
-        foreach (var item in refs.Items)
+        var found = new List<(string Name, UnityNode Data)>();
+        if (d["references"]?["RefIds"] is not UnitySeq refs)
+            return found;
+        var rids = new List<string>();
+        if (d["content"]?["rid"]?.Text is { } content)
+            rids.Add(content);
+        if (d["config"]?["features"] is UnitySeq listed)
+            foreach (var item in listed.Items)
+                if (item["rid"]?.Text is { } rid)
+                    rids.Add(rid);
+        foreach (var rid in rids.Distinct())
         {
-            if (item["rid"]?.Text != rid)
-                continue;
-            var type = item["type"];
-            var name = type?["class"]?.Text;
-            if (name == null || item["data"] is not { } data || type?["asm"]?.Text != "VRCFury")
-                return null;
-            return (name, data);
+            foreach (var item in refs.Items)
+            {
+                if (item["rid"]?.Text != rid)
+                    continue;
+                var type = item["type"];
+                if (type?["class"]?.Text is { Length: > 0 } name && item["data"] is { } data && type["asm"]?.Text == "VRCFury")
+                    found.Add((name, data));
+                break;
+            }
         }
-        return null;
+        return found;
     }
 
     // build-time cleanup features, nothing to carry and nothing lost
@@ -499,7 +516,8 @@ public static class UnityCandidateFinder
         candidate.Meshes.Add(made);
     }
 
-    // skinned renderer over a mesh asset. one over a model file's mesh comes with that model
+    // skinned renderer over a mesh asset. one over the body's own model file comes with that model, one over a second
+    // model file is read out of that file. a plug mesh of its own on added bones vanished without a word before - xlinka
     // bones go by the renderer's own list, the asset's bone table only numbers them
     private static void CollectSkinned(UnityImportCandidate candidate, UnityDocument renderer, UnityNodeRef node, UnityPackageArchive archive)
     {
@@ -512,7 +530,7 @@ public static class UnityCandidateFinder
             candidate.Notes.Add($"'{node.Name}' draws a mesh that is not in the package.");
             return;
         }
-        if (IsModelFile(asset))
+        if (IsModelFile(asset) && (candidate.Model == null || string.Equals(asset.Guid, candidate.Model.Guid, StringComparison.OrdinalIgnoreCase)))
             return;
         var made = new UnityMeshRef
         {

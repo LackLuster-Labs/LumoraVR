@@ -51,7 +51,7 @@ internal static class UnityWorldObjects
         if (node.Components != null && node.Components.Any(IsPickup))
             node.KeepTriggers = true;
         bool keep = (node.Renderer != null && node.Renderer.Mesh != null | node.Renderer.Added != null)
-            || (node.Components != null && node.Components.Any(Carries)) || node.Scripted || node.InUi;
+            || (node.Components != null && node.Components.Any(Carries)) || node.Scripted || node.InUi || node.HoldsProbes;
         foreach (var child in node.Children)
             keep |= Mark(child);
         node.Keep = keep;
@@ -120,7 +120,7 @@ internal static class UnityWorldObjects
         var grab = slot.GetComponent<Grabbable>() ?? slot.AttachComponent<Grabbable>();
         grab.AllowGrab.Value = (d["pickupable"]?.Int(1) ?? 1) != 0;
         grab.Scalable.Value = false;
-        grab.AllowSteal.Value = (d["DisallowTheft"]?.Int() ?? 0) == 0;
+        grab.AllowSnatch.Value = (d["DisallowTheft"]?.Int() ?? 0) == 0;
         grab.ReturnToParent.Value = false;
         // a grab takes the pickup for the grabber, its scripts read that as its owner
         UnityWorldScriptedParts.SyncOn(slot);
@@ -207,7 +207,7 @@ internal static class UnityWorldObjects
         return light;
     }
 
-    public static void AddProbe(UnityDocument d, Slot slot, UnityWorldStats stats)
+    public static ReflectionProbe AddProbe(UnityDocument d, Slot slot, UnityWorldStats stats)
     {
         var probeSlot = slot.AddSlot("Reflection Probe");
         var offset = Mirror(d["m_BoxOffset"]);
@@ -227,6 +227,17 @@ internal static class UnityWorldObjects
         probe.AmbientMode.Value = ProbeAmbientMode.Disabled;
         probeSlot.ActiveSelf.Value = (d["m_Enabled"]?.Int(1) ?? 1) != 0;
         stats.Probes++;
+        return probe;
+    }
+
+    // shows the cubemap the probe was baked to, no capture of the rebuilt scene
+    public static void ShowBaked(ReflectionProbe probe, Uri picture)
+    {
+        var cubemap = probe.Slot.AttachComponent<StaticCubemap>();
+        cubemap.URL.Value = picture;
+        UnityCubemapSource.Apply(cubemap, picture);
+        probe.Cubemap.Target = cubemap;
+        probe.UpdateMode.Value = ProbeUpdateMode.FromCubemap;
     }
 
     private static float3 Mirror(UnityNode? v) => v == null ? float3.Zero : new float3(-(v["x"]?.Float() ?? 0f), v["y"]?.Float() ?? 0f, v["z"]?.Float() ?? 0f);
@@ -293,12 +304,12 @@ internal static class UnityWorldObjects
         if (trigger)
         {
             collider.Type.Value = ColliderType.Trigger;
-            collider.CharacterCollider.Value = false;
+            collider.CharacterSolid.Value = false;
             stats.Colliders++;
             return true;
         }
         // door with nothing left to open it must not be a wall
-        collider.CharacterCollider.Value = node.Layer != WalkthroughLayer && !node.Moved;
+        collider.CharacterSolid.Value = node.Layer != WalkthroughLayer && !node.Moved;
         stats.Colliders++;
         return true;
     }

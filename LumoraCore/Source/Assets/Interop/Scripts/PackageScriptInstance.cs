@@ -14,4 +14,7 @@ public sealed class PackageScriptInstance
 
     // 1 none, 2 continuous, 3 manual as the behaviour stored it, 0 when it never said
     public int SyncMethod { get; init; }
+
+    // field copy keeps empty objects out of the variable table or they get the behaviour's own object - xlinka
+    public bool EmptyStaysEmpty { get; init; }
 }

@@ -77,11 +77,23 @@ public static partial class UnityAvatarBuilder
         // feeds the toggle's own parameter to the live graph, 1 while the toggle is on
         private bool Feed(string? parameter, AvatarToggle toggle)
         {
-            if (AnimatorInput(parameter) is not { } input)
-                return false;
-            input.Switches.Add(toggle.State);
-            input.SwitchValues.Add(1f);
-            return true;
+            if (AnimatorInput(parameter) is { } input)
+            {
+                input.Switches.Add(toggle.State);
+                input.SwitchValues.Add(1f);
+                return true;
+            }
+            // a switch nothing reads sets the parameters it was found to feed - xlinka
+            bool fed = false;
+            if (parameter != null && _bridges.TryGetValue(parameter, out var bridged))
+                foreach (var name in bridged)
+                    if (AnimatorInput(name) is { } output)
+                    {
+                        output.Switches.Add(toggle.State);
+                        output.SwitchValues.Add(1f);
+                        fed = true;
+                    }
+            return fed;
         }
 
         // off-state toggle actions follow this, their own switch or the whole group being off

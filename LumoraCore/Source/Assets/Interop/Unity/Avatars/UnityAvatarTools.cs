@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Lumora.Core.Components.Avatar;
 using Lumora.Core.Components.Utility;
 using Lumora.Core.Math;
 
@@ -36,6 +37,7 @@ public static partial class UnityAvatarBuilder
             ShapeLinks(tools);
             ModularSwitches(tools);
             FirstPerson(tools);
+            HeadChops(tools);
             foreach (var part in tools.GlobalColliders)
                 GlobalCollider(part.Doc, part.Node);
             if (_shapeLinks > 0)
@@ -78,6 +80,35 @@ public static partial class UnityAvatarBuilder
             }
             if (kept > 0)
                 _result.Notes.Add($"{kept} object{(kept == 1 ? "" : "s")} on the head stay visible to the wearer.");
+        }
+
+        // first person cuts, a bone shrunk to nothing is hidden from the wearer's own view. one with a kept bone further
+        // down stays whole, hiding it would take the kept part with it, and a part shrink has no match so it stays too
+        // - xlinka
+        private void HeadChops(UnityBuildTools.Parts tools)
+        {
+            foreach (var part in tools.HeadChops)
+            {
+                if (part.Doc["targetBones"] is not UnitySeq bones)
+                    continue;
+                float global = part.Doc["globalScaleFactor"]?.Float(1f) ?? 1f;
+                var cuts = new List<(Slot Bone, float Scale)>();
+                foreach (var item in bones.Items)
+                {
+                    long id = item["transform"]?.Ref.FileId ?? 0;
+                    var node = id != 0 ? _candidate.ResolveTransform(id) ?? _candidate.ResolveObject(id) : null;
+                    if (node != null && _nodes.Resolve(node) is { } bone)
+                        cuts.Add((bone, (item["scaleFactor"]?.Float(1f) ?? 1f) * global));
+                }
+                foreach (var (bone, scale) in cuts)
+                {
+                    if (scale > 0.01f || cuts.Any(c => c.Scale > 0.01f && c.Bone.IsDescendantOf(bone)))
+                        continue;
+                    if (bone.GetComponents<LocalViewOverride>().Any(v => v.HidesFromOwnView))
+                        continue;
+                    bone.AttachComponent<LocalViewOverride>().HideFromOwnView();
+                }
+            }
         }
     }
 }

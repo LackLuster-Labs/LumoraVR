@@ -23,13 +23,12 @@ public sealed partial class PackageScriptLowerer
         public string? Binding;
         public bool Unsupported;
 
-        // a bool beside a field given an object nothing here can make, true while the field stands for that object.
-        // its null test reads it, or a set up done once runs again every time it is checked -xlinka
+        // the bool that says the field stands for an object we cant make. its null test reads that, else a run once
+        // setup runs again on every check - xlinka
         public string? Made;
     }
 
-    // Kind is method, get or set for what the script declares, field get and field set for a field another script
-    // reaches, named for the by-name entry
+    // Kind is method, get or set for the script's own, field get or set for a field another script reaches - xlinka
     private sealed class FunctionSlot
     {
         public PackageScriptMember Member = null!;
@@ -152,8 +151,7 @@ public sealed partial class PackageScriptLowerer
         }
     }
 
-    // Functions are named before fields so a Function's name hangs on the class alone, the name another script calls it
-    // by -xlinka
+    // functions get named before fields so their names hang on the class alone, other scripts call them by it - xlinka
     private void Run()
     {
         ScanAssignedFields();
@@ -293,8 +291,7 @@ public sealed partial class PackageScriptLowerer
         }
     }
 
-    // an engine type the table has no member for, so a placeholder object of it is only ever stored, tested and
-    // handed on, never asked to do anything a real node would refuse
+    // no member in the table so a placeholder only gets stored, tested and handed on, nothing calls into it - xlinka
     private static bool NothingActsOn(PackageScriptType type)
     {
         if (type.Kind != PackageScriptTypeKind.Api || type.Api == null)
@@ -328,8 +325,7 @@ public sealed partial class PackageScriptLowerer
         if (FieldCollection(field.Name, slot.Type) is { } collection)
             slot.Type = collection;
         _fields[field.Name] = slot;
-        // a shader property's number is only ever handed back to a material, which finds the property by its name
-        // here, so the field holds the name the number was made from
+        // property ids only ever go back to a material, ours look them up by name so the field keeps the name - xlinka
         if (slot.Type.Loom == "int" && field.Initializer is { Kind: PackageScriptExpressionKind.Invoke, Target: { Kind: PackageScriptExpressionKind.Member, Text: "PropertyToID" } })
             slot.Type = PackageScriptType.String;
         if (field.Kind == PackageScriptMemberKind.Const || (field.Is("static") && field.Is("readonly")))
@@ -361,8 +357,7 @@ public sealed partial class PackageScriptLowerer
         if (!IsSerialized(field))
             saved = null;
 
-        // a world reference nothing reassigns reads its binding straight, one the script writes gets a Stored Value
-        // set from it at start
+        // never reassigned reads the binding straight, written ones get a Stored Value set from it at start - xlinka
         if (type.IsHandle && type.Kind != PackageScriptTypeKind.Array)
         {
             string? binding = null;
@@ -370,7 +365,7 @@ public sealed partial class PackageScriptLowerer
             if (saved?.Kind == PackageScriptValueKind.Reference)
                 binding = saved.Reference != null ? ReferenceBinding(saved.Reference, field.Name, type.Loom) : null;
             // a lifted field marked so held nothing where it was left empty, the way the program it came from ran -xlinka
-            if (binding == null && IsSerialized(field) && SelfWhenEmpty(type) && !field.HasAttribute(NoSelfDefault))
+            if (binding == null && IsSerialized(field) && SelfWhenEmpty(type) && !_instance.EmptyStaysEmpty && !field.HasAttribute(NoSelfDefault))
             {
                 // empty behaviour references bind to self only when the declared type accepts this class - xlinka
                 if (!IsBehaviourType(type))
@@ -841,8 +836,8 @@ public sealed partial class PackageScriptLowerer
             var alias = Symbol("StartValues");
             _functionNames.Add(alias);
             var name = alias;
-            // the values a behaviour starts with are there before anything asks it for anything, so they go in once,
-            // from its own start or from the first call another graph makes into it, whichever comes first -xlinka
+            // start values have to be there before anything asks it anything, so they go in once on its own start
+            // or the first call another graph makes into it, whichever comes first - xlinka
             var set = Symbol("startValuesSet");
             _declarations.Add(new LoomDeclarationItem { Kind = LoomDeclarationKind.Stored, Type = "bool", Name = set });
             var once = new LoomBlock();
@@ -896,8 +891,7 @@ public sealed partial class PackageScriptLowerer
         }
         var update = Method("Update");
         var late = Method("LateUpdate");
-        // the step after the late one, where things follow a person's body once it has its pose for the frame, is
-        // the end of the same frame here
+        // post late, where things follow a body once its posed, is just the end of the same frame here - xlinka
         var postLate = Method("PostLateUpdate");
         var frame = new LoomBlock();
         FixedSteps(frame);
@@ -916,7 +910,7 @@ public sealed partial class PackageScriptLowerer
             _report.EventsMapped += (onEnable != null ? 1 : 0) + (onStart != null ? 1 : 0);
         }
         if (frame.Statements.Count > 0)
-            AddEvent(Event("OnLocalUpdate"), null, frame);
+            AddEvent(Event("OnLocalFrame"), null, frame);
         if (Method("Interact") is { } interact)
         {
             AddEvent(Event("OnBeamClick", ("source", new LoomNameExpression { Name = SelfBinding() })), null, Block(CallStatement(interact.Alias)));

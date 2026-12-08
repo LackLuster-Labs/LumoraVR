@@ -23,6 +23,13 @@ internal static partial class PackageNodeTable
     internal static bool IsButtonSender(PackageNode node)
         => node.Class is "ButtonDynamicImpulseTrigger" or "ButtonDynamicImpulseTriggerWithValue" or "ButtonDynamicImpulseTriggerWithReference";
 
+    // a menu entry from the package is a ring entry here, pressed in one go with no hold, and the ring raises the
+    // press node on it, never the steps of a panel button. its press, hold and letting go all come off that one
+    // press, or they never fire - xlinka
+    internal static bool IsRingEntry(Slot slot) => slot.GetComponent<Components.UI.ContextMenuEntry>() != null;
+
+    private static string RingStep(string call, string ours) => call is "Pressed" or "Pressing" or "Released" ? "OnPressed" : ours;
+
     private static void Buttons()
         => Same(SendFromButton, "ButtonDynamicImpulseTrigger", "ButtonDynamicImpulseTriggerWithValue", "ButtonDynamicImpulseTriggerWithReference");
 
@@ -43,6 +50,7 @@ internal static partial class PackageNodeTable
             return;
         }
         var skip = s.Index.SkipOf(s.Node);
+        bool ring = IsRingEntry(button);
         foreach (var (evt, tagMember, dataMember) in ButtonSends)
         {
             if (ButtonTag(s.Node, tagMember, dataMember) is not { } tag)
@@ -65,7 +73,7 @@ internal static partial class PackageNodeTable
                 s.Problem("its sends while a press is held are not carried");
                 continue;
             }
-            string heard = s.Add(ours);
+            string heard = s.Add(ring ? RingStep(evt, ours) : ours);
             s.Bind(heard, "source", button, "slot");
             string? from = s.Node.Class == "ButtonDynamicImpulseTrigger" ? heard : KeepButtonValue(s, dataMember, receivers, heard);
             if (from == null)

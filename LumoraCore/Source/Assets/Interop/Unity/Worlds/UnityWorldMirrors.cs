@@ -203,27 +203,27 @@ internal static class UnityWorldMirrors
         if (resolution > 0)
             mirror.Resolution.Value = System.Math.Clamp(resolution, Mirror.MinimumResolution, Mirror.MaximumResolution);
         // no pixel lights there is the sun and the ambient here, the room lights drop out of the reflection
-        mirror.DisablePerPixelLights.Value = (d["m_DisablePixelLights"]?.Int(1) ?? 1) != 0;
+        mirror.LightsOff.Value = (d["m_DisablePixelLights"]?.Int(1) ?? 1) != 0;
         mirror.UsersOnly.Value = UsersOnly(d["m_ReflectLayers"]?["m_Bits"]?.Long() ?? -1L);
         switch (d["cameraClearFlags"]?.Int() ?? 0)
         {
             case 1:
-                mirror.OverrideClear.Value = true;
-                mirror.Clear.Value = ClearMode.Skybox;
+                mirror.OwnBackground.Value = true;
+                mirror.Background.Value = ClearMode.Skybox;
                 break;
             case 2:
-                mirror.OverrideClear.Value = true;
-                mirror.Clear.Value = ClearMode.Color;
+                mirror.OwnBackground.Value = true;
+                mirror.Background.Value = ClearMode.Color;
                 var c = d["customClearColor"];
-                mirror.ClearColor.Value = new color(c?["r"]?.Float() ?? 0f, c?["g"]?.Float() ?? 0f, c?["b"]?.Float() ?? 0f, c?["a"]?.Float(1f) ?? 1f);
+                mirror.BackgroundColor.Value = new color(c?["r"]?.Float() ?? 0f, c?["g"]?.Float() ?? 0f, c?["b"]?.Float() ?? 0f, c?["a"]?.Float(1f) ?? 1f);
                 break;
             case 3:
-                mirror.OverrideClear.Value = true;
-                mirror.Clear.Value = ClearMode.DepthOnly;
+                mirror.OwnBackground.Value = true;
+                mirror.Background.Value = ClearMode.DepthOnly;
                 break;
             case 4:
-                mirror.OverrideClear.Value = true;
-                mirror.Clear.Value = ClearMode.Nothing;
+                mirror.OwnBackground.Value = true;
+                mirror.Background.Value = ClearMode.Nothing;
                 break;
         }
         mirror.Enabled.Value = (d["m_Enabled"]?.Int(1) ?? 1) != 0;

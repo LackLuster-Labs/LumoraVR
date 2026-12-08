@@ -13,7 +13,7 @@ namespace Lumora.Core.Assets.Interop;
 
 // encoding 0 verbatim, 1 PackageLzma. layer = mip chain, mip 0 first. cube = +X -X +Y -Y +Z -Z, rows top-down
 // cube face layout is package space, table in CubemapProjector.FaceDirection
-// the texture paths Radiance reader needs run-length scanlines and width >= 8, narrower HDR goes out as clamped PNG
+// HDR goes out as Radiance, run-length scanlines from width 8, flat ones below that which the reader takes too
 // 8-bit cube faces sample as sRGB so a Linear cube gets encoded to sRGB on the way to PNG -xlinka
 public static class PackageRawBitmap
 {
@@ -265,7 +265,7 @@ public static class PackageRawBitmap
                 file = CubeToPanorama(pixels, start, header, bytesPerPixel, header.IsHdr);
                 extension = header.IsHdr ? ".hdr" : ".png";
             }
-            else if (header.IsHdr && header.Width >= RadianceMinWidth)
+            else if (header.IsHdr)
             {
                 file = FlatToRadiance(pixels, start, header, bytesPerPixel);
                 extension = ".hdr";
@@ -364,7 +364,7 @@ public static class PackageRawBitmap
     }
 
     // a volume becomes a strip of depth slices side by side, slice z at columns z * width on, rows as stored
-    // thats the layout LUTMaterial reads, red across a slice, green down, blue picks the slice. package volumes are
+    // thats the layout ScreenLUTMaterial reads, red across a slice, green down, blue picks the slice. package volumes are
     // lookup tables
     // mip 0 only, values as stored like a flat bitmap -xlinka
     private static bool TryConvertVolume(byte[] payload, out byte[] file, out string extension, out string problem)

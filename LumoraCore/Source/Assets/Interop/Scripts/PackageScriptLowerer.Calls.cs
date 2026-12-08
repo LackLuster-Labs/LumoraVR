@@ -162,7 +162,6 @@ public sealed partial class PackageScriptLowerer
         return type;
     }
 
-    // out arguments of a placeholder call: declared where the call declares them, set to the placeholder's outputs
     private void UnknownOuts(List<PackageScriptArgument> arguments, Val made, Context c, int line)
     {
         if (made.Expr is not LoomMemberExpression { Target: LoomNameExpression card })
@@ -423,8 +422,7 @@ public sealed partial class PackageScriptLowerer
             }
             outTargets[index] = real;
         }
-        // a mapping that hands a value back through an argument passed plainly, a property block filled by its
-        // renderer, writes it to what was passed
+        // some mappings hand a value back through a plain argument, a property block filled by its renderer - xlinka
         if (chosen.Mapping != null && Template(chosen).Statements is { } steps)
         {
             for (int i = 0; i < arguments.Count; i++)
@@ -489,7 +487,7 @@ public sealed partial class PackageScriptLowerer
         return best;
     }
 
-    // a C# operator on engine values: op_Addition and the rest, looked up on either operand's type
+    // op_Addition and friends, looked up on either operand's type - xlinka
     private Val? Operator(string name, Val a, Val? b, Context c, int line, PackageScriptType? to = null)
     {
         var args = b == null ? new List<Val> { a } : new List<Val> { a, b };
@@ -576,8 +574,7 @@ public sealed partial class PackageScriptLowerer
         return new Val(HoistActions(expression, c), returns);
     }
 
-    // a mapping's block of statements: shared reads, the result, values handed back through out arguments, steps, and
-    // an if around steps that only make sense when something is there, a property a material may not have
+    // steps that need something to be there get an if round them, a material may not have the property - xlinka
     private void Statements(List<LoomStatement> statements, TemplateBindings bindings, PackageScriptApiMember member, PackageScriptType returns,
         Dictionary<int, PackageScriptExpression>? outs, Context c, int line, ref Val? result)
     {
@@ -783,7 +780,7 @@ public sealed partial class PackageScriptLowerer
 
     private static readonly LoomLiteral MirrorLanes = Lanes(-1, 1, 1);
 
-    // the helpers a mapping can call: world space in and out across the import's mirror, and the shared reads
+    // world space in and out goes across the import's mirror - xlinka
     private LoomExpression Helper(LoomCall call, TemplateBindings b, Context c)
     {
         LoomExpression Arg(int i) => i < call.Arguments.Count && call.Arguments[i].Value != null
@@ -819,6 +816,10 @@ public sealed partial class PackageScriptLowerer
                 return MirrorRotation(Port(Node("ConvertRotation", "slot,slot,floatQ", ("to", Root()), ("rotation", Arg(0))), "converted"));
             case "rotIn":
                 return Port(Node("ConvertRotation", "slot,slot,floatQ", ("from", Root()), ("rotation", MirrorRotation(Arg(0)))), "converted");
+            case "personOut":
+                return HalfTurn(MirrorRotation(Port(Node("ConvertRotation", "slot,slot,floatQ", ("to", Root()), ("rotation", Arg(0))), "converted")));
+            case "personIn":
+                return Port(Node("ConvertRotation", "slot,slot,floatQ", ("from", Root()), ("rotation", MirrorRotation(HalfTurn(Arg(0))))), "converted");
             case "share":
                 // a step inside runs first, the shared value reads what it gave
                 return Share(HoistActions(Arg(0), c), "shared");
@@ -917,8 +918,12 @@ public sealed partial class PackageScriptLowerer
         throw new PackageScriptException(0, $"a mapping calls {call.Name}, which is no helper");
     }
 
-    // where a person's head, a hand or their feet are, as a position and a rotation in the script's space. the kind is
-    // almost always written out, then it is that one read, else each is read and the kind picks
+    // our heads hands and feet look down -Z and the package's down +Z, so a user rotation crossing over takes a half
+    // turn about its own up on top of the mirror. world objects dont, they were built there - xlinka
+    private LoomExpression HalfTurn(LoomExpression q)
+        => Node("CombineRotations", "floatQ,floatQ", ("first", Lanes(0, 1, 0, 0)), ("then", q));
+
+    // the kind is nearly always a constant so thats one read, otherwise every one gets read and the kind picks - xlinka
     private LoomExpression Tracking(LoomExpression user, LoomExpression kind)
     {
         LoomExpression Root() => new LoomNameExpression { Name = RootBinding() };
@@ -927,8 +932,8 @@ public sealed partial class PackageScriptLowerer
         {
             var converted = Port(Node("ConvertRotation", "slot,slot,floatQ", ("to", Root()), ("rotation", q)), "converted");
             var split = Share(Node("SplitRotation", "floatQ", ("rotation", converted)), "rotation");
-            return Node("MakeRotation", "float,float,float,float", ("x", Port(split, "x")), ("y", Node("Negate", "float", ("value", Port(split, "y")))),
-                ("z", Node("Negate", "float", ("value", Port(split, "z")))), ("w", Port(split, "w")));
+            return HalfTurn(Node("MakeRotation", "float,float,float,float", ("x", Port(split, "x")), ("y", Node("Negate", "float", ("value", Port(split, "y")))),
+                ("z", Node("Negate", "float", ("value", Port(split, "z")))), ("w", Port(split, "w"))));
         }
         (LoomExpression Position, LoomExpression Rotation) One(int which)
         {
@@ -1020,8 +1025,7 @@ public sealed partial class PackageScriptLowerer
     {
         if (value is not (LoomCall or LoomOperator))
             return value;
-        // the same read twice is one card, when nothing in it keeps a state of its own. one a rolled back statement
-        // took away is made again -xlinka
+        // the same stateless read twice is one card, one a rolled back statement took away gets made again - xlinka
         string? key = PureKey(value);
         if (key != null && _shared.TryGetValue(key, out var made) && _lets.Contains(made))
             return new LoomNameExpression { Name = made.Name };
@@ -1094,8 +1098,7 @@ public sealed partial class PackageScriptLowerer
 
     // ---------------------------------------------------------------- placeholders
 
-    // a card for what did not convert, off the flow so the method around it still runs. what it was given is wired
-    // into it so the card shows it
+    // off the flow so the method around it still runs, its inputs get wired in so the card shows them - xlinka
     private string Placeholder(string original, List<(string Port, LoomExpression? Value)> inputs, Context c)
     {
         _statementPlaceholders++;
@@ -1149,7 +1152,6 @@ public sealed partial class PackageScriptLowerer
         _ => false,
     };
 
-    // the expression has to run steps to be worked out: it writes, calls something that runs flow, or builds a list
     private bool NeedsFlow(PackageScriptExpression root, Context c)
     {
         var stack = new Stack<PackageScriptExpression>();

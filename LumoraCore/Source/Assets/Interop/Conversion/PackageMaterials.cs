@@ -14,28 +14,76 @@ public static partial class PackageTypeMap
     static void AliasesMats(Dictionary<string, string> aliases)
     {
         // two-sided surface, the vertex colour variants land here too
-        aliases["PBS_DualSidedMetallic"] = "PBS_TwoSided";
-        aliases["PBS_DualSidedSpecular"] = "PBS_TwoSided";
-        aliases["PBS_VertexColorMetallic"] = "PBS_TwoSided";
-        aliases["PBS_VertexColorSpecular"] = "PBS_TwoSided";
+        aliases["PBS_DualSidedMetallic"] = "LitTwoSidedMaterial";
+        aliases["PBS_DualSidedSpecular"] = "LitTwoSidedMaterial";
+        aliases["PBS_VertexColorMetallic"] = "LitTwoSidedMaterial";
+        aliases["PBS_VertexColorSpecular"] = "LitTwoSidedMaterial";
 
-        aliases["PBS_RimMetallic"] = "PBS_RimLit";
-        aliases["PBS_RimSpecular"] = "PBS_RimLit";
+        aliases["PBS_RimMetallic"] = "LitRimMaterial";
+        aliases["PBS_RimSpecular"] = "LitRimMaterial";
 
-        aliases["PBS_IntersectMetallic"] = "PBS_IntersectGlow";
-        aliases["PBS_IntersectSpecular"] = "PBS_IntersectGlow";
+        aliases["PBS_IntersectMetallic"] = "LitIntersectGlowMaterial";
+        aliases["PBS_IntersectSpecular"] = "LitIntersectGlowMaterial";
 
-        aliases["PBSLerpMetallic"] = "PBS_TwoLayer";
-        aliases["PBSLerpSpecular"] = "PBS_TwoLayer";
+        aliases["PBSLerpMetallic"] = "LitTwoLayerMaterial";
+        aliases["PBSLerpSpecular"] = "LitTwoLayerMaterial";
 
-        aliases["PBS_MultiUV_Metallic"] = "PBS_MultiUV";
-        aliases["PBS_MultiUV_Specular"] = "PBS_MultiUV";
+        aliases["PBS_MultiUV_Metallic"] = "LitMultiUVMaterial";
+        aliases["PBS_MultiUV_Specular"] = "LitMultiUVMaterial";
 
-        aliases["PBS_ColorSplatMetallic"] = "PBS_Splatmap";
-        aliases["PBS_ColorSplatSpecular"] = "PBS_Splatmap";
+        aliases["PBS_ColorSplatMetallic"] = "LitSplatMaterial";
+        aliases["PBS_ColorSplatSpecular"] = "LitSplatMaterial";
 
-        aliases["PBS_TriplanarMetallic"] = "PBS_TriplanarSurface";
-        aliases["PBS_TriplanarSpecular"] = "PBS_TriplanarSurface";
+        aliases["PBS_TriplanarMetallic"] = "LitTriplanarSurfaceMaterial";
+        aliases["PBS_TriplanarSpecular"] = "LitTriplanarSurfaceMaterial";
+
+        // the package keeps its own names for these kinds - xlinka
+        aliases["PBS_Metallic"] = "LitMaterial";
+        aliases["PBS_Specular"] = "LitSpecularMaterial";
+        aliases["PBS_DualSidedMaterial"] = "LitFrontBackBase";
+        aliases["PBS_VertexColor"] = "LitVertexColorMaterial";
+        aliases["PBS_ColorMaskMetallic"] = "LitTintMaskMaterial";
+        aliases["PBS_ColorMaskSpecular"] = "LitTintMaskSpecularMaterial";
+        aliases["PBS_DisplaceMaterial"] = "LitDisplaceBase";
+        aliases["PBS_DisplaceMetallic"] = "LitDisplaceMaterial";
+        aliases["PBS_DisplaceSpecular"] = "LitDisplaceSpecularMaterial";
+        aliases["PBS_DistanceLerpMaterial"] = "LitProximityBase";
+        aliases["PBS_DistanceLerpMetallic"] = "LitProximityMaterial";
+        aliases["PBS_DistanceLerpSpecular"] = "LitProximitySpecularMaterial";
+        aliases["PBS_Slice"] = "LitSliceBase";
+        aliases["PBS_SliceMetallic"] = "LitSliceMaterial";
+        aliases["PBS_SliceSpecular"] = "LitSliceSpecularMaterial";
+        aliases["PBS_StencilMaterial"] = "LitStencilBase";
+        aliases["PBS_StencilMaterialMetallic"] = "LitStencilMaterial";
+        aliases["PBS_StencilMaterialSpecular"] = "LitStencilSpecularMaterial";
+        aliases["PBS_VoronoiCrystal"] = "LitVoronoiMaterial";
+        aliases["OverlayUnlitMaterial"] = "UnlitOverlayMaterial";
+        aliases["UnlitDistanceLerpMaterial"] = "UnlitProximityMaterial";
+        aliases["FresnelMaterial"] = "UnlitFresnelMaterial";
+        aliases["OverlayFresnelMaterial"] = "UnlitFresnelOverlayMaterial";
+        aliases["FresnelLerpMaterial"] = "UnlitFresnelBlendMaterial";
+        aliases["MatcapMaterial"] = "UnlitMatcapMaterial";
+        aliases["WireframeMaterial"] = "UnlitWireframeMaterial";
+        aliases["DepthProjectionMaterial"] = "UnlitDepthImageMaterial";
+        aliases["Projection360Material"] = "PanoramaMaterial";
+        aliases["Projection360PropertyBlock"] = "PanoramaPropertyBlock";
+        aliases["MainTexturePropertyBlock"] = "BaseTexturePropertyBlock";
+        aliases["MainAndMaskTexturePropertyBlock"] = "BaseAndMaskPropertyBlock";
+        aliases["ReflectionMaterial"] = "MirrorMaterial";
+        aliases["RefractMaterial"] = "ScreenRefractMaterial";
+        aliases["BlurMaterial"] = "ScreenBlurMaterial";
+        aliases["ChannelMatrixMaterial"] = "ScreenColorMatrixMaterial";
+        aliases["DepthMaterial"] = "ScreenDepthMaterial";
+        aliases["GammaMaterial"] = "ScreenGammaMaterial";
+        aliases["GrayscaleMaterial"] = "ScreenGrayscaleMaterial";
+        aliases["InvertMaterial"] = "ScreenInvertMaterial";
+        aliases["PixelateMaterial"] = "ScreenPixelateMaterial";
+        aliases["PosterizeMaterial"] = "ScreenPosterizeMaterial";
+        aliases["ThresholdMaterial"] = "ScreenThresholdMaterial";
+        aliases["FurMaterial"] = "ShellFurMaterial";
+        aliases["FogBoxVolumeMaterial"] = "BoxFogMaterial";
+        aliases["GradientSkyMaterial"] = "SkyGradientMaterial";
+        aliases["XiexeToonMaterial"] = "ToonExtendedMaterial";
 
         // per-view material overrides, overrides on the same view get merged in FinishViewOverridesMats
         aliases["RenderMaterialOverride"] = "ViewMaterialOverride";
@@ -59,27 +107,27 @@ public static partial class PackageMemberMapper
         // package stores blending and forced depth write as bools, ours are alpha handling and ZWrite in
         // ApplySurfaceMats
         // stored gamma does nothing on a rim surface
-        MergeMats(table, "PBS_SurfaceBase", ("Transparent", HandledMats), ("ForceZWrite", HandledMats));
-        MergeMats(table, "PBS_RimLit", ("GammaCurve", HandledMats));
-        MergeMats(table, "PBS_TwoSided", ("VertexColorTarget", "VertexColors"));
-        MergeMats(table, "PBS_MultiUV", ("AlbedoUV", HandledMats), ("SecondaryAlbedoUV", HandledMats),
+        MergeMats(table, "LitSurfaceBase", ("Transparent", HandledMats), ("ForceZWrite", HandledMats));
+        MergeMats(table, "LitRimMaterial", ("GammaCurve", HandledMats));
+        MergeMats(table, "LitTwoSidedMaterial", ("VertexColorTarget", "VertexColors"));
+        MergeMats(table, "LitMultiUVMaterial", ("AlbedoUV", HandledMats), ("SecondaryAlbedoUV", HandledMats),
             ("EmissionMapUV", HandledMats), ("SecondaryEmissionMapUV", HandledMats), ("NormalMapUV", HandledMats),
             ("OcclusionMapUV", HandledMats), ("MetallicMapUV", HandledMats), ("SpecularMapUV", HandledMats),
             ("Culling", HandledMats));
         // splat shader doesn't clip and doesn't switch maps between scaling and replacing
-        MergeMats(table, "PBS_Splatmap", ("AlphaClip", HandledMats), ("MultiValue", HandledMats));
+        MergeMats(table, "LitSplatMaterial", ("AlphaClip", HandledMats), ("MultiValue", HandledMats));
 
         var rasterState = new[] { "ColorMask", "Rect", "RectClip", "StencilComparison", "StencilID", "StencilOperation",
             "StencilReadMask", "StencilWriteMask", "ZTest" };
         foreach (var name in rasterState)
         {
-            MergeMats(table, "Projection360Material", (name, HandledMats));
-            MergeMats(table, "RefractMaterial", (name, HandledMats));
+            MergeMats(table, "PanoramaMaterial", (name, HandledMats));
+            MergeMats(table, "ScreenRefractMaterial", (name, HandledMats));
         }
-        MergeMats(table, "Projection360Material", ("OffsetFactor", HandledMats), ("OffsetUnits", HandledMats));
+        MergeMats(table, "PanoramaMaterial", ("OffsetFactor", HandledMats), ("OffsetUnits", HandledMats));
         // screen is copied once per frame either way, PerObject means nothing here
-        MergeMats(table, "RefractMaterial", ("ZWrite", HandledMats), ("PerObject", HandledMats));
-        MergeMats(table, "ReflectionMaterial", ("ZWrite", HandledMats));
+        MergeMats(table, "ScreenRefractMaterial", ("ZWrite", HandledMats), ("PerObject", HandledMats));
+        MergeMats(table, "MirrorMaterial", ("ZWrite", HandledMats));
 
         foreach (var (type, members) in GammaMetallicMats)
             foreach (var member in members)
@@ -104,7 +152,7 @@ public static partial class PackageMemberMapper
     // decoded on the way in, 0.58 should shade as 0.30. the packages other PBS shaders read the slider as is -xlinka
     private static readonly (string Type, string[] Members)[] GammaMetallicMats =
     {
-        ("PBS_Metallic", new[] { "Metallic" }),
+        ("LitMaterial", new[] { "Metallic" }),
     };
 
     private static void DecodeMetallicMats(Component component, DataTreeDictionary data)
@@ -155,9 +203,10 @@ public static partial class PackageMemberMapper
     // and ours as stored, so a picture still open after links resolve is fixed to sRGB. layered occlusion stays linear -xlinka
     private static readonly HashSet<string> SrgbDataSlotsMats = new(StringComparer.Ordinal)
     {
-        "MetallicMap", "MetallicGlossMap", "OcclusionMap", "SpecularMap",
-        "MetallicMap0", "MetallicMap1", "SpecularMap0", "SpecularMap1", "SpecularMap2", "SpecularMap3",
-        "MetallicMap01", "MetallicMap23",
+        "MetallicTexture", "OcclusionTexture", "SpecularTexture",
+        "MetallicTextureA", "MetallicTextureB", "SpecularTextureA", "SpecularTextureB",
+        "SpecularTexture0", "SpecularTexture1", "SpecularTexture2", "SpecularTexture3",
+        "MetallicTexture01", "MetallicTexture23",
     };
 
     // after links resolve, needs materials, textures, meshes and renderers wired
@@ -232,17 +281,17 @@ public static partial class PackageMemberMapper
         DecodeMetallicMats(component, data);
         switch (component)
         {
-            case PBS_SurfaceBase surface:
+            case LitSurfaceBase surface:
                 surface.Workflow.Value = WorkflowMats(data);
                 ApplySurfaceMats(surface, data);
                 break;
-            case PBS_TwoLayer twoLayer:
+            case LitTwoLayerMaterial twoLayer:
                 twoLayer.Workflow.Value = WorkflowMats(data);
                 break;
-            case PBS_Splatmap splat:
+            case LitSplatMaterial splat:
                 splat.Workflow.Value = WorkflowMats(data);
                 break;
-            case Projection360Material or RefractMaterial or ReflectionMaterial:
+            case PanoramaMaterial or ScreenRefractMaterial or MirrorMaterial:
                 ReportRasterStateMats(component, data);
                 break;
             // imported matcaps count V from the bottom so flip their lookup once - xlinka
@@ -261,45 +310,45 @@ public static partial class PackageMemberMapper
                 view.View.Value = StoredMats(data, "Context") switch
                 {
                     "UserView" => Components.ViewMaterialScope.OwnEyes,
-                    "ExternalView" => Components.ViewMaterialScope.ExternalView,
+                    "ExternalView" => Components.ViewMaterialScope.ThirdPerson,
                     "Mirror" => Components.ViewMaterialScope.Mirror,
                     "Portal" => Components.ViewMaterialScope.Portal,
                     "Camera" or "RenderToAsset" => Components.ViewMaterialScope.Camera,
                     _ => Components.ViewMaterialScope.OtherViews,
                 };
                 break;
-            case MatcapMaterial matcap:
-                matcap.MatcapScale.Value = new float2(1f, -1f);
-                matcap.MatcapOffset.Value = new float2(0f, 1f);
+            case UnlitMatcapMaterial matcap:
+                matcap.MatcapTiling.Value = new float2(1f, -1f);
+                matcap.MatcapTilingOffset.Value = new float2(0f, 1f);
                 break;
-            case XiexeToonMaterial toon:
-                toon.MatcapScale.Value = new float2(1f, -1f);
-                toon.MatcapOffset.Value = new float2(0f, 1f);
+            case ToonExtendedMaterial toon:
+                toon.MatcapTiling.Value = new float2(1f, -1f);
+                toon.MatcapTilingOffset.Value = new float2(0f, 1f);
                 break;
-            case PBS_MultiUV multiUV:
+            case LitMultiUVMaterial multiUV:
                 multiUV.Workflow.Value = WorkflowMats(data);
-                UvSetMats(multiUV.AlbedoUV, data, "AlbedoUV");
-                UvSetMats(multiUV.SecondaryAlbedoUV, data, "SecondaryAlbedoUV");
-                UvSetMats(multiUV.EmissionMapUV, data, "EmissionMapUV");
-                UvSetMats(multiUV.SecondaryEmissionMapUV, data, "SecondaryEmissionMapUV");
-                UvSetMats(multiUV.NormalMapUV, data, "NormalMapUV");
-                UvSetMats(multiUV.OcclusionMapUV, data, "OcclusionMapUV");
-                UvSetMats(multiUV.MetallicMapUV, data, "MetallicMapUV");
-                UvSetMats(multiUV.SpecularMapUV, data, "SpecularMapUV");
+                UvSetMats(multiUV.BaseUV, data, "AlbedoUV");
+                UvSetMats(multiUV.SecondBaseUV, data, "SecondaryAlbedoUV");
+                UvSetMats(multiUV.GlowUV, data, "EmissionMapUV");
+                UvSetMats(multiUV.SecondGlowUV, data, "SecondaryEmissionMapUV");
+                UvSetMats(multiUV.NormalUV, data, "NormalMapUV");
+                UvSetMats(multiUV.OcclusionUV, data, "OcclusionMapUV");
+                UvSetMats(multiUV.MetallicUV, data, "MetallicMapUV");
+                UvSetMats(multiUV.SpecularUV, data, "SpecularMapUV");
                 break;
         }
     }
 
     // specular types store reflectance as colours and maps, metallic as values and maps, layered types append the
     // layer number to the name
-    private static PBSWorkflow WorkflowMats(DataTreeDictionary data)
+    private static LitWorkflow WorkflowMats(DataTreeDictionary data)
     {
         foreach (var name in data.Children.Keys)
         {
             if (name.StartsWith("SpecularColor", StringComparison.Ordinal) || name.StartsWith("SpecularMap", StringComparison.Ordinal))
-                return PBSWorkflow.Specular;
+                return LitWorkflow.Specular;
         }
-        return PBSWorkflow.Metallic;
+        return LitWorkflow.Metallic;
     }
 
     private static void UvSetMats(Sync<TextureUVChannel> set, DataTreeDictionary data, string name)
@@ -308,12 +357,12 @@ public static partial class PackageMemberMapper
             set.Value = (TextureUVChannel)System.Math.Clamp(Convert.ToInt32(index, System.Globalization.CultureInfo.InvariantCulture), 0, 3);
     }
 
-    private static void ApplySurfaceMats(PBS_SurfaceBase surface, DataTreeDictionary data)
+    private static void ApplySurfaceMats(LitSurfaceBase surface, DataTreeDictionary data)
     {
         if (StoredMats(data, "Transparent") is bool transparent)
             surface.AlphaHandling.Value = transparent ? AlphaHandling.AlphaBlend : AlphaHandling.Opaque;
         if (StoredMats(data, "ForceZWrite") is bool forceZWrite)
-            surface.ZWrite.Value = forceZWrite ? ZWrite.On : ZWrite.Auto;
+            surface.DepthWrite.Value = forceZWrite ? ZWrite.On : ZWrite.Auto;
     }
 
     // raster member values that change nothing
@@ -337,7 +386,7 @@ public static partial class PackageMemberMapper
             if (ResolveMemberName(component, member) != HandledMats || StoredMats(data, member) is not { } value)
                 continue;
             string text = Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
-            if (member == "ZWrite" && text == "Off" && component is RefractMaterial)
+            if (member == "ZWrite" && text == "Off" && component is ScreenRefractMaterial)
                 continue;
             // stencil ref 0 with LessOrEqual passes everywhere
             if (member == "StencilComparison" && text == "LessOrEqual"

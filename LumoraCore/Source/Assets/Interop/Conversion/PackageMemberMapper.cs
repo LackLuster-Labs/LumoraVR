@@ -80,7 +80,7 @@ public static partial class PackageMemberMapper
             ["Text"] = new(StringComparer.Ordinal) { ["ParseRichText"] = "RichText" },
 
             // the text it writes is its drive's target here
-            ["MultiValueTextFormatDriver"] = new(StringComparer.Ordinal) { ["Text"] = "Target" },
+            ["ValuesToText"] = new(StringComparer.Ordinal) { ["Text"] = "Target" },
 
             ["VariableScope"] = new(StringComparer.Ordinal)
             {
@@ -89,7 +89,7 @@ public static partial class PackageMemberMapper
             },
 
             // kept permanent, see ApplyReferenceProxy
-            ["ReferenceProxy"] = new(StringComparer.Ordinal)
+            ["ReferenceGrip"] = new(StringComparer.Ordinal)
             {
                 ["Reference"] = "Target",
                 ["SpawnInstanceOnTrigger"] = "SpawnInstanceOnActivate",
@@ -150,7 +150,7 @@ public static partial class PackageMemberMapper
             ["AvatarScale"] = new(StringComparer.Ordinal) { ["DefaultScale"] = "Scale", ["SetOnEquip"] = "ApplyOnEquip" },
             ["BlinkLocomotion"] = new(StringComparer.Ordinal) { ["RangeExp"] = "RangeExponent", ["Drag"] = "ArcDrag" },
             ["Seat"] = new(StringComparer.Ordinal) { ["TransformRestoreMode"] = "RestoreMode" },
-            ["LocomotionAnimationSuppressor"] = new(StringComparer.Ordinal) { ["SuppressFeetSimulation"] = "SuppressFeet" },
+            ["WalkAnimationHold"] = new(StringComparer.Ordinal) { ["SuppressFeetSimulation"] = "SuppressFeet" },
             ["SeatReleaseOnMove"] = new(StringComparer.Ordinal)
             {
                 ["ReleaseOnBinaryAction"] = "ReleaseOnJump",
@@ -163,6 +163,14 @@ public static partial class PackageMemberMapper
                 ["Sprite"] = "Icon",
                 ["ButtonEnabled"] = "Interactable",
                 ["CloseMenuOnPress"] = "CloseOnPress",
+            },
+            ["AvatarIK"] = new(StringComparer.Ordinal)
+            {
+                ["ForceUsePelvisProxy"] = "ForcePelvisProxy",
+                ["ForceUseChestProxy"] = "ForceChestProxy",
+                ["ForceUseElbowProxies"] = "ForceElbowProxies",
+                ["ForceUseKneeProxies"] = "ForceKneeProxies",
+                ["ForceUseFeetProxies"] = "ForceFeetProxies",
             },
             ["ContextMenuPin"] = new(StringComparer.Ordinal)
             {
@@ -204,12 +212,12 @@ public static partial class PackageMemberMapper
             ["ParticleTrailLifetimeInitializer"] = Range("Lifetime"),
             ["ParticleTrailLifetimeRangeInitializer"] = Range("MinLifetime", "MaxLifetime"),
 
-            // package Color/MainTexture would collide with ICommonMaterial's properties, so our fields use Albedo*
+            // package Color/MainTexture would collide with ICommonMaterial's properties, so our fields use Base*
             // and bind through here
-            ["XiexeToonMaterial"] = new(StringComparer.Ordinal)
+            ["ToonExtendedMaterial"] = new(StringComparer.Ordinal)
             {
-                ["Color"] = "AlbedoColor",
-                ["MainTexture"] = "AlbedoTexture",
+                ["Color"] = "BaseColor",
+                ["MainTexture"] = "BaseTexture",
                 ["BlendMode"] = "AlphaMode",
             },
 
@@ -311,16 +319,33 @@ public static partial class PackageMemberMapper
 
     internal static string ResolveMemberName(Component component, string theirName) => ResolveMemberName(component.GetType(), theirName);
 
-    private static string ResolveMemberName(Type? type, string theirName)
+    internal static string ResolveMemberName(Type? type, string theirName)
     {
+        var start = type;
         while (type != null)
         {
             if (MemberAliases.TryGetValue(type.Name, out var table)
                 && table.TryGetValue(theirName, out var ours))
-                return ours;
+                return CurrentName(start, ours);
             type = type.BaseType;
         }
+        string current = CurrentName(start, theirName);
+        if (!ReferenceEquals(current, theirName))
+            return current;
         return GlobalMemberAliases.TryGetValue(theirName, out var global) ? global : theirName;
+    }
+
+    // a member renamed here still answers to its old names, special markers pass through - xlinka
+    private static string CurrentName(Type? type, string name)
+    {
+        if (type == null || name.Length == 0 || name[0] == '\0')
+            return name;
+        foreach (var (old, current) in RenamedMembers(type))
+        {
+            if (old == name)
+                return current;
+        }
+        return name;
     }
 
     public static int Apply(
@@ -330,7 +355,7 @@ public static partial class PackageMemberMapper
         Action<object, string, IReadOnlyList<string>> queueReferenceList,
         Func<Uri, Uri?> remapUrl)
     {
-        if (component is DynamicBoneChain chain)
+        if (component is SpringChain chain)
         {
             ApplyDynamicChain(chain, data, queueReferenceList);
             RestBonesAsStored(data, queueReference, remapUrl);
@@ -339,17 +364,17 @@ public static partial class PackageMemberMapper
             ApplyViewOverride(view, data, remapUrl);
         if (component is ParticleForce force)
             ApplyGravityForce(force, data);
-        if (component is PBS_Triplanar triplanar)
+        if (component is LitTriplanarMaterial triplanar)
             ApplyTriplanar(triplanar, data);
         if (component is ReflectionProbe probe)
             ApplyReflectionProbe(probe, data);
         if (component is Components.Audio.AudioClipPlayer player)
             ApplyClipPlayback(player, data);
-        if (component is Components.Utility.CopyGlobalTransform copier)
+        if (component is Components.Utility.CopyWorldTransform copier)
             ApplyCopyChannels(copier, data);
         // package reference proxy is part of its object. ours defaults to a temporary inspector card that deletes its
         // slot once dropped or left alone
-        if (component is ReferenceProxy referenceProxy)
+        if (component is ReferenceGrip referenceProxy)
             referenceProxy.Temporary.Value = false;
         if (component is Components.Utility.PlaceAtUser place)
             ApplyPlaceAtUser(place, data);
@@ -389,12 +414,17 @@ public static partial class PackageMemberMapper
                 // members that won't introspect can't be mapped, skip
             }
         }
+        foreach (var (old, current) in RenamedMembers(component.GetType()))
+        {
+            if (!ours.ContainsKey(old) && ours.TryGetValue(current, out var renamed))
+                ours[old] = renamed;
+        }
 
         int matched = 0;
         foreach (var pair in data.Children)
         {
             string name = pair.Key;
-            if (component is DynamicBoneChain && name == "Bones")
+            if (component is SpringChain && name == "Bones")
                 continue;
             if (pair.Value is not DataTreeDictionary holder)
                 continue;
@@ -439,10 +469,10 @@ public static partial class PackageMemberMapper
             form.SetEquipScale(scale);
 
         // package stereo texture takes the left eye from the plain transform, ours keeps the left eye separate
-        if (ours.TryGetValue("LeftEyeTextureScale", out var leftScale) && leftScale is Sync<float2> leftScaleField
-            && ours.TryGetValue("LeftEyeTextureOffset", out var leftOffset) && leftOffset is Sync<float2> leftOffsetField
-            && ours.TryGetValue("TextureScale", out var plainScale) && plainScale is Sync<float2> plainScaleField
-            && ours.TryGetValue("TextureOffset", out var plainOffset) && plainOffset is Sync<float2> plainOffsetField
+        if (ours.TryGetValue("LeftEyeTiling", out var leftScale) && leftScale is Sync<float2> leftScaleField
+            && ours.TryGetValue("LeftEyeTilingOffset", out var leftOffset) && leftOffset is Sync<float2> leftOffsetField
+            && ours.TryGetValue("Tiling", out var plainScale) && plainScale is Sync<float2> plainScaleField
+            && ours.TryGetValue("TilingOffset", out var plainOffset) && plainOffset is Sync<float2> plainOffsetField
             && (data.TryGetNode("StereoTextureTransform") as DataTreeDictionary)?.TryGetNode("Data") is DataTreeValue { Value: true })
         {
             leftScaleField.Value = plainScaleField.Value;
@@ -450,8 +480,8 @@ public static partial class PackageMemberMapper
         }
 
         // no V flip for 360 projections since panorama coords keep the packages rows, or triplanar which works on positions
-        if (component is MaterialProvider && component is not Projection360Material and not PBS_TriplanarSurface)
-            FlipTextureTransforms(ours);
+        if (component is MaterialProvider && component is not PanoramaMaterial and not LitTriplanarSurfaceMaterial)
+            FlipTextureTransforms(component, ours);
         FlipMeshPictures(component);
         return matched;
     }
@@ -460,66 +490,63 @@ public static partial class PackageMemberMapper
     // whole-number tiling hides a fuck-up here
     private static readonly (string Scale, string Offset)[] UvTransforms =
     {
-        ("TextureScale", "TextureOffset"),
-        ("DetailTextureScale", "DetailTextureOffset"),
-        ("MaskScale", "MaskOffset"),
-        ("OffsetTextureScale", "OffsetTextureOffset"),
-        ("LeftEyeTextureScale", "LeftEyeTextureOffset"),
-        ("RightEyeTextureScale", "RightEyeTextureOffset"),
-        ("ColorMaskScale", "ColorMaskOffset"),
-        ("ColorMapScale", "ColorMapOffset"),
-        ("LerpTextureScale", "LerpTextureOffset"),
-        ("Texture0Scale", "Texture0Offset"),
-        ("Texture1Scale", "Texture1Offset"),
-        ("AlbedoScale", "AlbedoOffset"),
-        ("SecondaryAlbedoScale", "SecondaryAlbedoOffset"),
-        ("EmissionMapScale", "EmissionMapOffset"),
-        ("SecondaryEmissionMapScale", "SecondaryEmissionMapOffset"),
-        ("NormalMapScale", "NormalMapOffset"),
-        ("OcclusionMapScale", "OcclusionMapOffset"),
-        ("MetallicMapScale", "MetallicMapOffset"),
-        ("SpecularMapScale", "SpecularMapOffset"),
-        ("ResolutionTextureScale", "ResolutionTextureOffset"),
-        ("ColorTextureScale", "ColorTextureOffset"),
-        ("DepthTextureScale", "DepthTextureOffset"),
-        ("NearTextureScale", "NearTextureOffset"),
-        ("FarTextureScale", "FarTextureOffset"),
-        ("NormalTextureScale", "NormalTextureOffset"),
-        ("SpreadTextureScale", "SpreadTextureOffset"),
-        ("MainTextureScale", "MainTextureOffset"),
-        ("MetallicGlossMapScale", "MetallicGlossMapOffset"),
-        ("ThicknessMapScale", "ThicknessMapOffset"),
-        ("ShadowRampMaskScale", "ShadowRampMaskOffset"),
-        ("FrontTextureScale", "FrontTextureOffset"),
-        ("BehindTextureScale", "BehindTextureOffset"),
-        ("FrontNearTextureScale", "FrontNearTextureOffset"),
-        ("FrontFarTextureScale", "FrontFarTextureOffset"),
-        ("BehindNearTextureScale", "BehindNearTextureOffset"),
-        ("BehindFarTextureScale", "BehindFarTextureOffset"),
+        ("Tiling", "TilingOffset"),
+        ("DetailTiling", "DetailTilingOffset"),
+        ("MaskTiling", "MaskTilingOffset"),
+        ("WarpTiling", "WarpTilingOffset"),
+        ("LeftEyeTiling", "LeftEyeTilingOffset"),
+        ("RightEyeTiling", "RightEyeTilingOffset"),
+        ("SplatTiling", "SplatTilingOffset"),
+        ("BlendTiling", "BlendTilingOffset"),
+        ("TilingA", "TilingOffsetA"),
+        ("TilingB", "TilingOffsetB"),
+        ("BaseTiling", "BaseTilingOffset"),
+        ("SecondBaseTiling", "SecondBaseTilingOffset"),
+        ("GlowTiling", "GlowTilingOffset"),
+        ("SecondGlowTiling", "SecondGlowTilingOffset"),
+        ("NormalTiling", "NormalTilingOffset"),
+        ("OcclusionTiling", "OcclusionTilingOffset"),
+        ("MetallicTiling", "MetallicTilingOffset"),
+        ("SpecularTiling", "SpecularTilingOffset"),
+        ("ResolutionTiling", "ResolutionTilingOffset"),
+        ("ColorTiling", "ColorTilingOffset"),
+        ("DepthTiling", "DepthTilingOffset"),
+        ("FacingTiling", "FacingTilingOffset"),
+        ("EdgeTiling", "EdgeTilingOffset"),
+        ("InsideTiling", "InsideTilingOffset"),
+        ("OutsideTiling", "OutsideTilingOffset"),
+        ("SpreadTiling", "SpreadTilingOffset"),
+        ("ThicknessTiling", "ThicknessTilingOffset"),
+        ("ShadowRampMaskTiling", "ShadowRampMaskTilingOffset"),
+        ("HiddenTiling", "HiddenTilingOffset"),
+        ("HiddenFacingTiling", "HiddenFacingTilingOffset"),
+        ("HiddenEdgeTiling", "HiddenEdgeTilingOffset"),
     };
 
     // polar mapping moves mesh UV into its own upright space, so with it on the transforms after it stay as stored
     private static readonly Dictionary<string, string> PolarFlags = new(StringComparer.Ordinal)
     {
-        ["FrontTextureScale"] = "PolarUVmapping",
-        ["BehindTextureScale"] = "PolarUVmapping",
-        ["FrontNearTextureScale"] = "PolarUVmapping",
-        ["FrontFarTextureScale"] = "PolarUVmapping",
-        ["BehindNearTextureScale"] = "PolarUVmapping",
-        ["BehindFarTextureScale"] = "PolarUVmapping",
-        ["NearTextureScale"] = "PolarUVmapping",
-        ["FarTextureScale"] = "PolarUVmapping",
-        ["LerpTextureScale"] = "LerpTexturePolarUV",
+        ["HiddenTiling"] = "PolarUV",
+        ["FacingTiling"] = "PolarUV",
+        ["EdgeTiling"] = "PolarUV",
+        ["HiddenFacingTiling"] = "PolarUV",
+        ["HiddenEdgeTiling"] = "PolarUV",
+        ["BlendTiling"] = "BlendPolarUV",
     };
 
-    private static void FlipTextureTransforms(Dictionary<string, ISyncMember> ours)
+    // an overlay's own Tiling is its visible pair and polar mapping covers it, plain unlit tiling flips either way
+    private static string? PolarFlagOf(object component, string scaleName)
+        => PolarFlags.TryGetValue(scaleName, out var flag) ? flag
+            : scaleName == "Tiling" && component is UnlitOverlayMaterial or UnlitFresnelOverlayMaterial ? "PolarUV" : null;
+
+    private static void FlipTextureTransforms(Component component, Dictionary<string, ISyncMember> ours)
     {
         foreach (var (scaleName, offsetName) in UvTransforms)
         {
             if (!ours.TryGetValue(scaleName, out var scaleMember) || scaleMember is not Sync<float2> scale
                 || !ours.TryGetValue(offsetName, out var offsetMember) || offsetMember is not Sync<float2> offset)
                 continue;
-            if (PolarFlags.TryGetValue(scaleName, out var polarName) && ours.TryGetValue(polarName, out var polarMember)
+            if (PolarFlagOf(component, scaleName) is { } polarName && ours.TryGetValue(polarName, out var polarMember)
                 && polarMember is Sync<bool> { Value: true })
                 continue;
             offset.Value = new float2(offset.Value.x, 1f - scale.Value.y - offset.Value.y);
@@ -531,13 +558,13 @@ public static partial class PackageMemberMapper
     internal static bool FlippedUvPair(Component component, string member, out string scale, out string offset)
     {
         scale = offset = string.Empty;
-        if (component is not MaterialProvider || component is Projection360Material or PBS_TriplanarSurface)
+        if (component is not MaterialProvider || component is PanoramaMaterial or LitTriplanarSurfaceMaterial)
             return false;
         foreach (var (scaleName, offsetName) in UvTransforms)
         {
             if (member != scaleName && member != offsetName)
                 continue;
-            if (PolarFlags.TryGetValue(scaleName, out var polarName)
+            if (PolarFlagOf(component, scaleName) is { } polarName
                 && component.GetType().GetField(polarName)?.GetValue(component) is Sync<bool> { Value: true })
                 return false;
             scale = scaleName;
@@ -584,17 +611,55 @@ public static partial class PackageMemberMapper
                 if (field.IsInitOnly && typeof(ISyncMember).IsAssignableFrom(field.FieldType))
                     found[field.Name] = field;
             }
+            foreach (var field in t.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+            {
+                if (!field.IsInitOnly || !typeof(ISyncMember).IsAssignableFrom(field.FieldType))
+                    continue;
+                foreach (OldNameAttribute old in field.GetCustomAttributes(typeof(OldNameAttribute), false))
+                {
+                    foreach (var name in old.OldNames)
+                        found.TryAdd(name, field);
+                }
+            }
             return found;
         });
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, (string Old, string Current)[]> _renamedMembers = new();
+
+    // old names of a components synced members, read off the fields like the worker index does - xlinka
+    private static (string Old, string Current)[] RenamedMembers(Type type) =>
+        _renamedMembers.GetOrAdd(type, static t =>
+        {
+            var found = new List<(string, string)>();
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
+                | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly;
+            for (var at = t; at != null && at != typeof(object); at = at.BaseType)
+            {
+                foreach (var field in at.GetFields(flags))
+                {
+                    var olds = field.GetCustomAttributes(typeof(OldNameAttribute), false);
+                    if (olds.Length == 0)
+                        continue;
+                    string current = (field.GetCustomAttributes(typeof(NameOverrideAttribute), false) is { Length: > 0 } names
+                        ? ((NameOverrideAttribute)names[0]).Name : null) ?? field.Name;
+                    if (current.EndsWith("_Field", StringComparison.Ordinal) && current != "_Field")
+                        current = current[..current.LastIndexOf("_Field", StringComparison.Ordinal)];
+                    foreach (OldNameAttribute old in olds)
+                    {
+                        foreach (var name in old.OldNames)
+                            found.Add((name, current));
+                    }
+                }
+            }
+            return found.ToArray();
+        });
+
     // package anchor only releases through a separate component, SeatReleaseOnMove
-    // package faces +Z and ours -Z so half turn about up
     private static void ApplyAnchor(Components.Avatar.Seat seat, DataTreeDictionary data)
     {
         if (data.TryGetNode("TransformRestoreMode") == null)
             return;
         seat.ReleaseOnJump.Value = false;
-        seat.RotationOffset.Value = floatQ.AxisAngle(float3.Up, MathF.PI);
     }
 
     // no stored strength = never release on a stick push, ours writes that as zero
@@ -617,7 +682,7 @@ public static partial class PackageMemberMapper
 
     // GravityForce stores downward magnitude so convert it to a vector
     // triplanar scale expands per axis and object space inverts the world space switch - xlinka
-    private static void ApplyTriplanar(PBS_Triplanar material, DataTreeDictionary data)
+    private static void ApplyTriplanar(LitTriplanarMaterial material, DataTreeDictionary data)
     {
         List<float>? Numbers(string name)
         {
@@ -699,7 +764,7 @@ public static partial class PackageMemberMapper
 
     // package copier holds a channel only when its drive has a target, ours defaults position and rotation on
     // a rotation-only copier with position left on drags a leg bone onto the bone it only turns with -xlinka
-    private static void ApplyCopyChannels(Components.Utility.CopyGlobalTransform copier, DataTreeDictionary data)
+    private static void ApplyCopyChannels(Components.Utility.CopyWorldTransform copier, DataTreeDictionary data)
     {
         bool? Holds(string name)
         {
@@ -708,11 +773,11 @@ public static partial class PackageMemberMapper
             var id = (member.TryGetNode("Data") as DataTreeValue)?.Value?.ToString();
             return !string.IsNullOrEmpty(id) && !IsNullId(id);
         }
-        if (Holds("_posDrive") is bool position)
+        if ((Holds("_posDrive") ?? Holds("_targetPos")) is bool position)
             copier.CopyPosition.Value = position;
-        if (Holds("_rotDrive") is bool rotation)
+        if ((Holds("_rotDrive") ?? Holds("_targetRot")) is bool rotation)
             copier.CopyRotation.Value = rotation;
-        if (Holds("_scaleDrive") is bool scale)
+        if ((Holds("_scaleDrive") ?? Holds("_targetScl")) is bool scale)
             copier.CopyScale.Value = scale;
     }
 
@@ -734,7 +799,7 @@ public static partial class PackageMemberMapper
         }
     }
 
-    private static void ApplyDynamicChain(DynamicBoneChain chain, DataTreeDictionary data,
+    private static void ApplyDynamicChain(SpringChain chain, DataTreeDictionary data,
         Action<object, string, IReadOnlyList<string>> queueReferenceList)
     {
         DataTreeNode? Read(string name) => (data.TryGetNode(name) as DataTreeDictionary)?.TryGetNode("Data");
@@ -857,6 +922,7 @@ public static partial class PackageMemberMapper
         if (node is DataTreeList list && LooksLikeReferenceList(list) && member is not SyncFieldList<string>)
         {
             var ids = new List<string>(list.Count);
+            bool any = false;
             foreach (var entry in list.Children)
             {
                 string? id = entry switch
@@ -865,10 +931,12 @@ public static partial class PackageMemberMapper
                     DataTreeValue v => v.Value?.ToString(),
                     _ => null,
                 };
-                if (!string.IsNullOrEmpty(id) && !IsNullId(id))
-                    ids.Add(id);
+                // an empty entry keeps its place, skinned bones and materials pair with the mesh by position - xlinka
+                bool real = !string.IsNullOrEmpty(id) && !IsNullId(id);
+                ids.Add(real ? id! : EmptyEntry);
+                any |= real;
             }
-            if (ids.Count > 0)
+            if (any)
                 queueReferenceList(member, name, ids);
             return;
         }
@@ -882,7 +950,7 @@ public static partial class PackageMemberMapper
         }
 
         // null text on a value component like a switch, selector, field or variable is a value, driven, shows
-        // Text.NullContent
+        // Text.NullFallback
         // an empty string shows nothing and a search box loses its "Search..." prompt. other text members keep the
         // default -xlinka
         if (node is DataTreeValue { Value: null } && valueProperty.PropertyType == typeof(string) && HoldsTextValue(member))
@@ -1035,16 +1103,20 @@ public static partial class PackageMemberMapper
             return null;
         });
 
+    // the first entry that holds anything decides, a list can open on empty ones
     private static bool LooksLikeReferenceList(DataTreeList list)
     {
         foreach (var entry in list.Children)
         {
-            if (entry is DataTreeDictionary d && d.TryGetNode("Data") is DataTreeValue { Value: string })
-                return true;
-            return false;
+            if (entry is DataTreeDictionary d && d.TryGetNode("Data") is DataTreeValue { Value: null })
+                continue;
+            return entry is DataTreeDictionary held && held.TryGetNode("Data") is DataTreeValue { Value: string };
         }
         return false;
     }
+
+    // stands in for an empty entry of a reference list so the ones after it keep their index
+    public const string EmptyEntry = "00000000-0000-0000-0000-000000000000";
 
     // a cleared ref is written as an all-zero id
     public static bool IsNullId(string id)
@@ -1055,6 +1127,27 @@ public static partial class PackageMemberMapper
                 return false;
         }
         return true;
+    }
+
+    // an enum value renamed here still answers to its old names - xlinka
+    private static bool EnumByOldName(Type target, string name, out object? value)
+    {
+        foreach (var field in target.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
+        {
+            foreach (OldNameAttribute old in field.GetCustomAttributes(typeof(OldNameAttribute), false))
+            {
+                foreach (var oldName in old.OldNames)
+                {
+                    if (string.Equals(oldName, name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        value = field.GetValue(null);
+                        return true;
+                    }
+                }
+            }
+        }
+        value = null;
+        return false;
     }
 
     private static bool TryConvert(DataTreeNode node, Type target, out object? value, Func<Uri, Uri?> remapUrl,
@@ -1084,7 +1177,7 @@ public static partial class PackageMemberMapper
                 value = parsed;
                 return true;
             }
-            return false;
+            return EnumByOldName(target, enumName, out value);
         }
 
         if (node is DataTreeValue scalar)
@@ -1128,12 +1221,12 @@ public static partial class PackageMemberMapper
         if (target == typeof(SphericalHarmonicsL2))
             return TryHarmonics(node, out value);
 
-        // a box is stored as its two corners. across the mirror the low corner's X is the high one's turned over
+        // reflection swaps the low and high Z corners - xlinka
         if (target == typeof(BoundingBox) && node is DataTreeDictionary corners
             && corners.TryGetNode("Min") is DataTreeList low && corners.TryGetNode("Max") is DataTreeList high
             && ReadNumbers(low) is { Length: >= 3 } a && ReadNumbers(high) is { Length: >= 3 } b)
         {
-            value = new BoundingBox(new float3(-b[0], a[1], a[2]), new float3(-a[0], b[1], b[2]));
+            value = new BoundingBox(new float3(a[0], a[1], -b[2]), new float3(b[0], b[1], -a[2]));
             return true;
         }
 

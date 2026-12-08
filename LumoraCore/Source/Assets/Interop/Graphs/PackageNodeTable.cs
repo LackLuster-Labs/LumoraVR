@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using Lumora.Core.Scripting;
 using Lumora.Script;
 
 namespace Lumora.Core.Assets.Interop;
@@ -74,10 +75,14 @@ internal static partial class PackageNodeTable
         On(cls, s =>
         {
             int listCount = 0;
+            string? list = null;
             foreach (var (theirs, _) in inputs)
             {
                 if (theirs.EndsWith("[]", StringComparison.Ordinal))
-                    listCount = s.Node.Refs(theirs[..^2]).Count;
+                {
+                    list = theirs[..^2];
+                    listCount = s.Node.Refs(list).Count;
+                }
             }
             string? sig = Signature(s, signature, listCount);
             if (signature != null && sig == null)
@@ -85,7 +90,10 @@ internal static partial class PackageNodeTable
                 s.Fail($"its type {string.Join(",", s.Node.Args)} has no counterpart here");
                 return;
             }
-            string node = s.Add(ours, sig);
+            // a repeated signature is a variadic node, so the list goes in chained in case it runs past the node's most
+            // inputs - xlinka
+            bool chained = list != null && signature != null && signature.EndsWith('*') && !signature.Contains(',');
+            string node = chained ? ChainedList(s, ours, Signature(s, signature![..^1], 0)!, list!) : s.Add(ours, sig);
             foreach (var (port, raw) in fixedValues)
             {
                 if (Value(raw, s) is { } fixedValue)
@@ -95,7 +103,8 @@ internal static partial class PackageNodeTable
             {
                 if (theirs.EndsWith("[]", StringComparison.Ordinal))
                 {
-                    s.InList(theirs[..^2], node, Lettered);
+                    if (!chained)
+                        s.InList(theirs[..^2], node, Lettered);
                     continue;
                 }
                 unwired.TryGetValue(theirs, out var raw);
@@ -111,6 +120,35 @@ internal static partial class PackageNodeTable
     }
 
     private static string Lettered(int index) => ((char)('a' + index)).ToString();
+
+    // our variadic nodes take a limited number of inputs (lettered a to p), a longer run goes on from the result so
+    // far, each next node taking the one before as a. same left to right order as one node with them all - xlinka
+    private static string Chained(PackageNodeScope s, string ours, string type, int count, Action<string, string, int> feed)
+    {
+        int most = ScriptEnvironment.Registry.TryGetDefinition(ours, out var definition) && definition.IsVariadic
+            ? definition.MaxInputs : VariadicAttribute.Limit;
+        string? last = null;
+        int at = 0;
+        do
+        {
+            int take = System.Math.Min(count - at, last == null ? most : most - 1);
+            var parts = new string[System.Math.Max(take + (last == null ? 0 : 1), 2)];
+            Array.Fill(parts, type);
+            string node = s.Add(ours, string.Join(",", parts));
+            int port = 0;
+            if (last != null)
+                s.Wire(last, "result", node, Lettered(port++));
+            for (int k = 0; k < take; k++)
+                feed(node, Lettered(port++), at + k);
+            at += take;
+            last = node;
+        }
+        while (at < count);
+        return last;
+    }
+
+    private static string ChainedList(PackageNodeScope s, string ours, string type, string theirList)
+        => Chained(s, ours, type, s.Node.Refs(theirList).Count, (node, port, i) => s.InAt(theirList, i, node, port));
 
     private static Dictionary<string, string> Pairs(string text)
     {

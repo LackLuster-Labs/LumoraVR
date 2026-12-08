@@ -18,6 +18,17 @@ public static partial class PackageTypeMap
         aliases["AmbientLightSH2"] = "AmbientLight";
         aliases["ReflectionProbeSH2"] = "ProbeHarmonics";
         aliases["LegacyGlowCircle"] = "GlowCircle";
+        aliases["VideoTextureProvider"] = "VideoProvider";
+        aliases["CameraPortal"] = "PlanarView";
+        aliases["ConstrainedDelaunayMesh"] = "PolygonMesh";
+        aliases["TubeBoxMesh"] = "BoxEdgesMesh";
+        aliases["SlotSegmentMesh"] = "SlotLinkMesh";
+        aliases["MultiSegmentMesh"] = "SegmentListMesh";
+        aliases["GradientStripTexture"] = "GradientRampTexture";
+        aliases["MeshRendererMaterialRelay"] = "RendererMaterialLink";
+        aliases["ParticleBirthSubEmitter"] = "ParticleSpawnOnBirth";
+        aliases["ParticleDeathSubEmitter"] = "ParticleSpawnOnDeath";
+        aliases["ParticleLifetimeSubEmitter"] = "ParticleSpawnWhileAlive";
         // bodies here come from the spawn, an imported one would be empty and every user lookup would bloody find it
         Carried.Add("UserRoot");
     }
@@ -66,10 +77,10 @@ public static partial class PackageMemberMapper
             case Components.Meshes.PointMesh points:
                 FlipPictureParts(points.UVs);
                 break;
-            case Components.Meshes.ConstrainedDelaunayMesh delaunay:
-                FlipCorners(delaunay.Vertices);
+            case Components.Meshes.PolygonMesh delaunay:
+                FlipCorners(delaunay.Outline);
                 foreach (var hole in delaunay.Holes)
-                    FlipCorners(hole.HoleVertices);
+                    FlipCorners(hole.Corners);
                 break;
         }
     }
@@ -83,7 +94,7 @@ public static partial class PackageMemberMapper
         }
     }
 
-    private static void FlipCorners(SyncList<Components.Meshes.ProceduralMeshVertex> corners)
+    private static void FlipCorners(SyncList<Components.Meshes.MeshCorner> corners)
     {
         foreach (var corner in corners)
         {
@@ -128,13 +139,8 @@ public static partial class PackageMemberMapper
                     return true;
                 }), target);
                 break;
-            // package lights and cameras face +Z, ours -Z. half turn goes on the component so the slot keeps its pose
-            case Components.Light light:
-                light.RotationOffset.Value = floatQ.AxisAngle(float3.Up, MathF.PI);
-                break;
             // package OrthographicSize is half the height, ours the full height
             case Components.Camera camera:
-                camera.RotationOffset.Value = floatQ.AxisAngle(float3.Up, MathF.PI);
                 if ((data.TryGetNode("OrthographicSize") as DataTreeDictionary)?.TryGetNode("Data") is { } halfHeight
                     && TryConvert(halfHeight, typeof(float), out var half, remapUrl, "OrthographicSize")
                     && half is float halfValue && float.IsFinite(halfValue))
@@ -231,7 +237,7 @@ public static partial class PackageMemberMapper
     private static int Whole(float value) => (int)System.Math.Round(value);
 
     // nine colours, each [r, g, b, a, profile], are our nine linear RGB coefficients
-    // package is left-handed so x, xy and xz, the odd powers of x, flip sign with the mirror
+    // z, yz and xz change sign under the package's Z reflection - xlinka
     private static bool TryHarmonics(DataTreeNode node, out object? value)
     {
         value = null;
@@ -249,7 +255,7 @@ public static partial class PackageMemberMapper
             var coefficient = new float3(rgb[0], rgb[1], rgb[2]);
             if (!IsLinearProfile(parts) && HasProfile(parts))
                 coefficient = new float3(Linear(rgb[0]), Linear(rgb[1]), Linear(rgb[2]));
-            if (i is 3 or 4 or 7)
+            if (i is 2 or 5 or 7)
                 coefficient = -coefficient;
             sh[i] = coefficient;
         }

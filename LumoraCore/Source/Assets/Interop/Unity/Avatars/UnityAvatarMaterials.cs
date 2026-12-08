@@ -15,7 +15,7 @@ public static partial class UnityAvatarBuilder
 {
     private sealed partial class FeatureBuilder
     {
-        private enum MaterialValue { Albedo, Emission, EmissionStrength, Rim, Outline, Matcap, Hue, HueSwitch, Saturation, Metallic, Smoothness, Cutoff, OutlineWidth, HueSaturationValue }
+        private enum MaterialValue { Albedo, Emission, EmissionStrength, Rim, Outline, Matcap, Hue, HueSwitch, Saturation, Metallic, Smoothness, Cutoff, OutlineWidth, HueSaturationValue, Reflectivity, MatcapAlbedoTint, MatcapBlend }
 
         private static MaterialValue? MaterialProperty(string name) => name switch
         {
@@ -24,7 +24,10 @@ public static partial class UnityAvatarBuilder
             "_EmissionStrength" => MaterialValue.EmissionStrength,
             "_RimColor" or "_RimLightColor" => MaterialValue.Rim,
             "_OutlineColor" or "_LineColor" => MaterialValue.Outline,
-            "_MatcapColor" or "_MatCapColor" => MaterialValue.Matcap,
+            "_MatcapTint" or "_MatcapColor" or "_MatCapColor" => MaterialValue.Matcap,
+            "_Reflectivity" => MaterialValue.Reflectivity,
+            "_MatcapTintToDiffuse" => MaterialValue.MatcapAlbedoTint,
+            "_ReflectionBlendMode" => MaterialValue.MatcapBlend,
             "_MainHueShift" => MaterialValue.Hue,
             "_MainHueShiftToggle" or "_MainColorAdjustToggle" => MaterialValue.HueSwitch,
             "_Saturation" => MaterialValue.Saturation,
@@ -122,6 +125,18 @@ public static partial class UnityAvatarBuilder
                     case MaterialValue.EmissionStrength:
                         strength = Single();
                         break;
+                    case MaterialValue.Reflectivity when material is ToonExtendedMaterial reflection:
+                        result[reflection.Reflectivity] = Single();
+                        result[reflection.MatcapStrength] = Single();
+                        break;
+                    case MaterialValue.MatcapBlend when material is ToonExtendedMaterial matcap:
+                        result[matcap.MatcapBlend] = Single() switch
+                        {
+                            1f => MatcapBlendMode.Multiply,
+                            2f => MatcapBlendMode.Subtract,
+                            _ => MatcapBlendMode.Additive,
+                        };
+                        break;
                     case MaterialValue.HueSwitch:
                         hueSwitch = (hueSwitch ?? true) && Single() > 0.5f;
                         break;
@@ -162,7 +177,7 @@ public static partial class UnityAvatarBuilder
                 var c = result.TryGetValue(emission, out var known) ? (colorHDR)known : emission.Value;
                 result[emission] = new colorHDR(c.r * k, c.g * k, c.b * k, c.a);
             }
-            if (material is XiexeToonMaterial toon)
+            if (material is ToonExtendedMaterial toon)
             {
                 if (hueSwitch == false)
                     result[toon.HueShift] = 0f;
@@ -180,29 +195,30 @@ public static partial class UnityAvatarBuilder
 
         private static Sync<colorHDR>? ColorField(MaterialProvider material, MaterialValue kind) => (material, kind) switch
         {
-            (XiexeToonMaterial t, MaterialValue.Albedo) => t.AlbedoColor,
-            (XiexeToonMaterial t, MaterialValue.Emission) => t.EmissionColor,
-            (XiexeToonMaterial t, MaterialValue.Rim) => t.RimColor,
-            (XiexeToonMaterial t, MaterialValue.Outline) => t.OutlineColor,
-            (XiexeToonMaterial t, MaterialValue.Matcap) => t.MatcapTint,
-            (PBS_Metallic m, MaterialValue.Albedo) => m.AlbedoColor,
-            (PBS_Metallic m, MaterialValue.Emission) => m.EmissiveColor,
-            (PBS_Specular s, MaterialValue.Albedo) => s.AlbedoColor,
-            (PBS_Specular s, MaterialValue.Emission) => s.EmissiveColor,
-            (UnlitMaterial u, MaterialValue.Albedo) => u.TintColor,
+            (ToonExtendedMaterial t, MaterialValue.Albedo) => t.BaseColor,
+            (ToonExtendedMaterial t, MaterialValue.Emission) => t.GlowColor,
+            (ToonExtendedMaterial t, MaterialValue.Rim) => t.RimColor,
+            (ToonExtendedMaterial t, MaterialValue.Outline) => t.OutlineColor,
+            (ToonExtendedMaterial t, MaterialValue.Matcap) => t.MatcapTint,
+            (LitMaterial m, MaterialValue.Albedo) => m.BaseColor,
+            (LitMaterial m, MaterialValue.Emission) => m.GlowColor,
+            (LitSpecularMaterial s, MaterialValue.Albedo) => s.BaseColor,
+            (LitSpecularMaterial s, MaterialValue.Emission) => s.GlowColor,
+            (UnlitMaterial u, MaterialValue.Albedo) => u.BaseColor,
             _ => null,
         };
 
         private static Sync<float>? FloatField(MaterialProvider material, MaterialValue kind) => (material, kind) switch
         {
-            (XiexeToonMaterial t, MaterialValue.Metallic) => t.Metallic,
-            (XiexeToonMaterial t, MaterialValue.Smoothness) => t.Glossiness,
-            (XiexeToonMaterial t, MaterialValue.Cutoff) => t.AlphaClip,
-            (XiexeToonMaterial t, MaterialValue.OutlineWidth) => t.OutlineWidth,
-            (PBS_Metallic m, MaterialValue.Metallic) => m.Metallic,
-            (PBS_Metallic m, MaterialValue.Smoothness) => m.Smoothness,
-            (PBS_Metallic m, MaterialValue.Cutoff) => m.AlphaCutoff,
-            (PBS_Specular s, MaterialValue.Cutoff) => s.AlphaCutoff,
+            (ToonExtendedMaterial t, MaterialValue.Metallic) => t.Metallic,
+            (ToonExtendedMaterial t, MaterialValue.Smoothness) => t.Smoothness,
+            (ToonExtendedMaterial t, MaterialValue.MatcapAlbedoTint) => t.MatcapBaseTint,
+            (ToonExtendedMaterial t, MaterialValue.Cutoff) => t.AlphaCutoff,
+            (ToonExtendedMaterial t, MaterialValue.OutlineWidth) => t.OutlineWidth,
+            (LitMaterial m, MaterialValue.Metallic) => m.Metallic,
+            (LitMaterial m, MaterialValue.Smoothness) => m.Smoothness,
+            (LitMaterial m, MaterialValue.Cutoff) => m.AlphaCutoff,
+            (LitSpecularMaterial s, MaterialValue.Cutoff) => s.AlphaCutoff,
             (UnlitMaterial u, MaterialValue.Cutoff) => u.AlphaCutoff,
             _ => null,
         };

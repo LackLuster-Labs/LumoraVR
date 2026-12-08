@@ -20,6 +20,7 @@ public sealed class UnityWorldStats
 {
     public int Objects, Slots, Renderers, Terrains, TerrainChunks, TerrainVertices, Lights, Colliders, Probes, Pickups, Sounds, Animators, Mirrors;
     public int ModelsParsed, Materials, SharedMaterials, Textures;
+    public int ProbeLit;
     public double ReadSeconds, ModelSeconds, MaterialSeconds, MeshSeconds, TerrainSeconds, BuildSeconds, TotalSeconds;
     public double WorstBuildSliceMs;
     public int BuildSlices;
@@ -37,6 +38,7 @@ public static class UnityWorldImporter
 
     public static async Task<UnityImportResult> ImportAsync(UnityPackageReport report, UnityPackageAsset file, Slot target, UnityWorldStats? stats = null, CancellationToken cancel = default, bool ownWorld = false, int maxTextureSize = -1)
     {
+        bool createCloudVariables = EngineSettings.CreateCloudVariablesOnImport;
         stats ??= new UnityWorldStats();
         var result = new UnityImportResult();
         var archive = report.Archive;
@@ -76,21 +78,21 @@ public static class UnityWorldImporter
             stats.TerrainSeconds = watch.Elapsed.TotalSeconds;
 
             // the behaviours that came with their script files, read while the scene's files are still open
-            var scripts = await Task.Run(() => UnityWorldScripts.Harvest(archive, scene, ScriptEnvironment.Registry), cancel).ConfigureAwait(false);
+            var scripts = await Task.Run(() => UnityWorldScripts.Harvest(archive, scene, ScriptEnvironment.Registry, createCloudVariables), cancel).ConfigureAwait(false);
             scene.ReleaseSource(stats, scripts.Carried);
 
             watch.Restart();
             var extraTextures = new List<(string, bool)>();
             foreach (var terrain in terrains)
                 extraTextures.AddRange(terrain.TexturesWanted());
-            // the materials and pictures converted scripts point at come in with the scene's own, and the pictures UI
-            // images show
             extraTextures.AddRange(scripts.WantedTextures.Select(guid => (guid, false)));
             foreach (var node in UnityWorldScene.All(scene.Roots))
                 if (node.InUi && node.Components != null)
                     foreach (var doc in node.Components)
                         if (UnityWorldUi.IsImage(doc) && doc["m_Sprite"]?.Ref.Guid is { Length: > 0 } sprite && sprite != "0000000000000000f000000000000000")
                             extraTextures.Add((sprite, false));
+                        else if (UnityWorldUi.IsRawImage(doc) && doc["m_Texture"]?.Ref.Guid is { Length: > 0 } raw && raw != "0000000000000000f000000000000000")
+                            extraTextures.Add((raw, false));
             var uiSprites = await Task.Run(() => UnityUiSprites.Read(archive, UnityWorldScene.All(scene.Roots)), cancel).ConfigureAwait(false);
             var wanted = new UnityImportCandidate { Name = file.Name, SourcePath = file.Path };
             wanted.SwappedMaterials.UnionWith(scene.Materials);
@@ -131,12 +133,15 @@ public static class UnityWorldImporter
             scene.Models.Clear();
 
             UnityWorldObjects.MarkKept(scene.Roots);
+            bool authorBake = UnityWorldScene.All(scene.Roots).Any(n => (n.StaticFlags & 1) != 0);
             var builder = new UnityWorldBuild(target, plan, meshes, terrains, sky, stats, result.Notes, ownWorld, clips, scriptMeshes, controllers)
             {
                 ScriptSkies = scriptSkies,
                 UiSprites = uiSprites,
                 SceneFog = UnityWorldSky.ReadFog(archive, file),
+                SceneAmbient = UnityWorldSky.ReadAmbient(archive, file),
                 Lightmaps = lightmaps,
+                AuthorBakeFlags = authorBake,
             };
             watch.Restart();
             var world = target.World;
@@ -232,8 +237,6 @@ public static class UnityWorldImporter
         return stored;
     }
 
-    // the meshes converted scripts point at, inside a model or in a mesh file, stored like the scene's own and keyed
-    // the way the field named them
     private static async Task<Dictionary<(string, long), (Uri Uri, float Unit)>> StoreScriptMeshesAsync(UnityWorldScene scene, UnityWorldScripts scripts,
         Dictionary<PhosMesh, Uri> stored, LocalDB localDB, CancellationToken cancel)
     {

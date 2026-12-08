@@ -65,14 +65,14 @@ internal static partial class PackageNodeTable
                 s.OutConstant("", string.Empty);
                 return;
             }
-            int ports = System.Math.Max(2, count * 2 - 1);
-            string join = s.Add("Concat", string.Join(",", System.Linq.Enumerable.Repeat("string", ports)));
-            for (int i = 0; i < count; i++)
+            // entries at even places, the separator between them
+            string join = Chained(s, "Concat", "string", count * 2 - 1, (node, port, k) =>
             {
-                s.InAt("Inputs", i, join, Lettered(i * 2));
-                if (i < count - 1)
-                    s.In("Separator", join, Lettered(i * 2 + 1), string.Empty);
-            }
+                if (k % 2 == 0)
+                    s.InAt("Inputs", k / 2, node, port);
+                else
+                    s.In("Separator", node, port, string.Empty);
+            });
             if (count == 1)
                 s.Set(join, "b", string.Empty);
             s.Out("", join, "result");

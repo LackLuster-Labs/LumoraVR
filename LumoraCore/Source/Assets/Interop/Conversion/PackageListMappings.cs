@@ -41,7 +41,7 @@ public static partial class PackageMemberMapper
             ("ItemsManager", HandledK7));
         AliasK7(table, "TemplateListRow", ("ItemName", "Name"), ("ItemKey", "Key"), ("EnabledState", "Shown"), ("Reference", "Entity"));
         AliasK7(table, "ReferenceHolder`1", ("User", "Reference"), ("TargetReference", HandledK7));
-        AliasK7(table, "ReferenceProxySource", ("Reference", "Target"));
+        AliasK7(table, "ReferenceGripSource", ("Reference", "Target"));
     }
 
     private static void AliasK7(Dictionary<string, Dictionary<string, string>> table, string ours, params (string Stored, string Ours)[] pairs)
@@ -61,7 +61,7 @@ public static partial class PackageMemberMapper
                 FoldUserAdapter(holder, data, queueReference);
                 break;
             // package pulls a card from anywhere on the element, ours from the grab area only, so the grab area is the slot
-            case ReferenceProxySource pull when data.TryGetNode("Reference") != null && pull.GrabArea.Target == null:
+            case ReferenceGripSource pull when data.TryGetNode("Reference") != null && pull.GrabArea.Target == null:
                 pull.GrabArea.Target = pull.Slot;
                 break;
         }

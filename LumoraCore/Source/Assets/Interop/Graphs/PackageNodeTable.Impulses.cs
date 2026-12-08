@@ -36,11 +36,10 @@ internal static partial class PackageNodeTable
                 return;
             }
         }
-        if (reach == ImpulseReach.Unknown)
-            s.Problem("sends under a slot worked out as it runs; here it reaches every receiver of its tag");
+        bool underTarget = reach == ImpulseReach.Unknown;
         var receivers = kind == ImpulseTag.Blank ? Array.Empty<PackageNode>() : index.ImpulseReceivers(s.Node, tag);
         var skip = index.SkipOf(s.Node);
-        if (receivers.Count > 0 && (kind == ImpulseTag.Worked || skip != ImpulseSkip.None) && s.IsRead("TriggeredCount"))
+        if (receivers.Count > 0 && (kind == ImpulseTag.Worked || skip != ImpulseSkip.None || underTarget) && s.IsRead("TriggeredCount"))
             s.Problem("counts every receiver it may reach, switched off or listening for another tag");
         s.OutConstant("TriggeredCount", (double)receivers.Count);
 
@@ -76,7 +75,7 @@ internal static partial class PackageNodeTable
 
         var steps = new List<Action<string, string>>();
         foreach (var receiver in receivers)
-            steps.Add(ReceiverStep(s, receiver, skip, sentTag));
+            steps.Add(ReceiverStep(s, receiver, skip, sentTag, underTarget));
         steps.Add((node, exit) => s.Exit("Next", node, exit));
         if (last == null && steps.Count == 1)
         {
@@ -101,9 +100,14 @@ internal static partial class PackageNodeTable
 
     // one receivers flow from one exit, through the tag test for a run-time tag then the slot-active test for a
     // sender that skips switched-off receivers
-    private static Action<string, string> ReceiverStep(PackageNodeScope s, PackageNode receiver, ImpulseSkip skip, string? sentTag)
+    private static Action<string, string> ReceiverStep(PackageNodeScope s, PackageNode receiver, ImpulseSkip skip, string? sentTag, bool underTarget = false)
         => (node, exit) =>
         {
+            if (underTarget && UnderTarget(s, receiver) is { } inside)
+            {
+                s.Flow(node, exit, inside);
+                (node, exit) = (inside, "true");
+            }
             if (sentTag != null)
             {
                 string same = s.Add("IsSame", "string");
@@ -121,6 +125,25 @@ internal static partial class PackageNodeTable
             }
             s.ExitFrom(receiver, "OnTriggered", node, exit);
         };
+
+    // the target slot is only known as it runs, so each receiver checks it sits at or under it when sent
+    // a receiver with no imported slot left above it cant be checked and runs every time - xlinka
+    private static string? UnderTarget(PackageNodeScope s, PackageNode receiver)
+    {
+        var slot = s.Index.LiveSlot(receiver.SlotId, out _);
+        if (slot == null)
+        {
+            s.Problem("sends under a slot worked out as it runs; a receiver with no slot left here runs on every send");
+            return null;
+        }
+        string under = s.Add("SlotIsChildOf");
+        s.Bind(under, "slot", slot, "slot");
+        s.In("TargetHierarchy", under, "parent");
+        s.Set(under, "includeSelf", true);
+        string gate = s.Add("If");
+        s.Wire(under, "under", gate, "condition");
+        return gate;
+    }
 
     private static string? SwitchedOn(PackageNodeScope s, PackageNode receiver, ImpulseSkip skip)
     {

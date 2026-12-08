@@ -8,7 +8,7 @@ using Lumora.Core.Components.Avatar;
 
 namespace Lumora.Core.Assets.Interop.Unity;
 
-public sealed class UnityVrcPlan
+public sealed partial class UnityVrcPlan
 {
     public sealed class Switch
     {
@@ -25,6 +25,8 @@ public sealed class UnityVrcPlan
         public string? Icon;
         // the live program reads its parameter
         public bool Live;
+        // more parameters it feeds, read by layers whose own source the package does not carry
+        public readonly List<string> Also = new();
         public readonly UnityPose On = new();
         public readonly UnityPose Off = new();
     }
@@ -40,6 +42,7 @@ public sealed class UnityVrcPlan
         public bool Saved = true;
         public string? Icon;
         public bool Live;
+        public readonly List<string> Also = new();
         // a parameter the control holds at a value while its dial is up, as well as turning its own
         public string ControlParameter = "";
         public float ControlValue;
@@ -91,6 +94,11 @@ public sealed class UnityVrcPlan
         public readonly List<(string Path, UnityExpressionMenu.Control Control)> Sticks = new();
 
         public string Rename(string name) => Parameters.TryGetValue(name, out var to) ? to : name;
+        // controllers it names that the package does not carry, with the path the project knew them by
+        public readonly List<(int Type, string Guid, string Path)> Absent = new();
+        // what the controllers it does carry read, and the controls sitting on its own object or around it
+        public readonly HashSet<string> Reads = new(StringComparer.Ordinal);
+        public readonly List<(string Path, string Parameter, bool Slider)> Inputs = new();
     }
 
     public sealed record ParameterInfo(UnityExpressionParameters.ValueType Type, float Default, bool Saved, bool Synced);
@@ -226,7 +234,23 @@ public sealed class UnityVrcPlan
             foreach (var (name, value) in plan.Program.Defaults)
                 plan._defaults[name] = value;
             plan._referenced = plan._fx.ReferencedParameters();
-            _ = plan.Program.Graph;
+            // a tree kept in an asset file of its own reads parameters too. a menu switch only such a tree answers was
+            // taken for one nothing reads and left out, so a face's pupil and highlight shapes never reached the menu - xlinka
+            var graph = plan.Program.Graph;
+            void Referenced(int parameter)
+            {
+                if (parameter >= 0 && parameter < graph.ParameterNames.Count)
+                    plan._referenced.Add(graph.ParameterNames[parameter]);
+            }
+            foreach (var tree in graph.Trees)
+            {
+                Referenced(tree.Parameter);
+                if (tree.Type is 1 or 2 or 3)
+                    Referenced(tree.ParameterY);
+                if (tree.Type == 4)
+                    foreach (var direct in tree.Direct)
+                        Referenced(direct);
+            }
         }
         plan._layers = plan._fx.Layers.Where(l => l.Playable == 5 && l.Weight > 0f).ToList();
 
@@ -245,6 +269,8 @@ public sealed class UnityVrcPlan
         foreach (var merge in merges)
             foreach (var (path, stick) in merge.Sticks)
                 plan.ReadPad(stick, path, silent: true);
+        plan.Bridge(merges, contactParameters);
+        plan.NoteOwnLayers(descriptor);
         plan.ReadGestures();
         plan.CollectMaterials();
         plan.CollectIcons();
@@ -388,8 +414,10 @@ public sealed class UnityVrcPlan
         }
         if (entry.On.IsEmpty && entry.Off.IsEmpty)
         {
-            if (!silent)
-                Skip(parameter.StartsWith("VRC", StringComparison.Ordinal) ? "the avatar SDK's own pose and locomotion settings" : "menu switches no animation layer answers");
+            if (!silent && !parameter.StartsWith("VRC", StringComparison.Ordinal))
+                _unread.Add((entry, null));
+            else if (!silent)
+                Skip("the avatar SDK's own pose and locomotion settings");
             Lumora.Core.Logging.Logger.Debug($"UnityPackage: menu '{path}' sets '{parameter}', which no layer reads");
             return;
         }
@@ -411,7 +439,7 @@ public sealed class UnityVrcPlan
         if (layers.Count == 0 && !live)
         {
             if (!silent)
-                Skip("menu sliders that change nothing readable");
+                _unread.Add((null, new Slider { Path = path, Parameter = parameter, Default = initial, Saved = Info(parameter)?.Saved ?? true, Icon = control.Icon }));
             return;
         }
         var entry = new Slider

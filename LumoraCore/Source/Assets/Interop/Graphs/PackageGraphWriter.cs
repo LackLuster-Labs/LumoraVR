@@ -13,7 +13,7 @@ using Lumora.Script;
 namespace Lumora.Core.Assets.Interop;
 
 // keep graph constants in imported coordinates and mirror only at world boundaries
-// negate X for position and direction and Y Z for angular rates - xlinka
+// negate Z for position and direction and X Y for angular rates - xlinka
 internal sealed class PackageGraphWriter
 {
     public abstract record Source;
@@ -38,6 +38,7 @@ internal sealed class PackageGraphWriter
     private readonly List<(string Node, string Exit, PackageNode From, string? Id)> _exits = new();
     private readonly List<(IWorldElement Element, string Type)> _bindings = new();
     private readonly Dictionary<string, GraphNode> _ours = new(StringComparer.Ordinal);
+    private Dictionary<string, string>? _fieldFrom;
     private int _next;
     private PackageNode? _current;
 
@@ -151,7 +152,7 @@ internal sealed class PackageGraphWriter
                         var element = PackageObjectImporter.VolumeTwinFor(w.Element, type.ClrType);
                         if (type.ClrType.IsInstanceOfType(element))
                             Bind(node, port, element, type.Name);
-                        else if (w.Element is Component component && type.ClrType.IsInstanceOfType(component.Slot))
+                        else if (OwnerOf(w.Element) is { } component && type.ClrType.IsInstanceOfType(component.Slot))
                             Bind(node, port, component.Slot, type.Name);
                         else
                             Problems.Add($"{from.Class}: {Describe(w.Element)} cannot go into {_ours[node].Type}.{port}, which takes {type.Name}");
@@ -218,6 +219,18 @@ internal sealed class PackageGraphWriter
         }
         _bindings.Add((element, type));
         return _bindings.Count - 1;
+    }
+
+    // a member like a player's playback stands for the component holding it, a slot port gets its slot - xlinka
+    private static Component? OwnerOf(IWorldElement? element)
+    {
+        for (int depth = 0; element != null && depth < 16; depth++)
+        {
+            if (element is Component component)
+                return component;
+            element = (element as Networking.Sync.SyncElement)?.Parent;
+        }
+        return null;
     }
 
     private static string Describe(IWorldElement element) => element switch
@@ -495,6 +508,12 @@ internal sealed class PackageGraphWriter
     private void MirrorAtTheWorld()
     {
         var wires = Graph.Data.ToList();
+        _fieldFrom = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var wire in wires)
+        {
+            if (wire.ToPort == "field")
+                _fieldFrom.TryAdd(wire.ToNode, wire.FromNode);
+        }
         Graph.Data.Clear();
         foreach (var wire in wires)
         {
@@ -522,13 +541,13 @@ internal sealed class PackageGraphWriter
                 var kind = Kind(node.Id, port, input: true);
                 var n = value.Numbers;
                 if (kind == Spatial.Point && n.Length == 3)
-                    node.Values[port] = GraphValue.Of(new[] { -n[0], n[1], n[2] });
+                    node.Values[port] = GraphValue.Of(new[] { n[0], n[1], -n[2] });
                 else if (kind == Spatial.Axial && n.Length == 3)
-                    node.Values[port] = GraphValue.Of(new[] { n[0], -n[1], -n[2] });
+                    node.Values[port] = GraphValue.Of(new[] { -n[0], -n[1], n[2] });
                 else if (kind == Spatial.Rotation && n.Length == 4)
-                    node.Values[port] = GraphValue.Of(new[] { n[0], -n[1], -n[2], n[3] });
+                    node.Values[port] = GraphValue.Of(new[] { -n[0], -n[1], n[2], n[3] });
                 else if (kind == Spatial.Box && n.Length == 6)
-                    node.Values[port] = GraphValue.Of(new[] { -n[3], n[1], n[2], -n[0], n[4], n[5] });
+                    node.Values[port] = GraphValue.Of(new[] { n[0], n[1], -n[5], n[3], n[4], -n[2] });
             }
         }
     }
@@ -537,29 +556,27 @@ internal sealed class PackageGraphWriter
     {
         if (kind == Spatial.Rotation)
         {
-            // half turn about x on both sides, the reflection's conjugate
-            var halfTurn = GraphValue.Of(new[] { 1d, 0d, 0d, 0d });
+            // conjugation about Z gives (-x, -y, z, w), including the stored quaternion sign - xlinka
+            var halfTurn = GraphValue.Of(new[] { 0d, 0d, 1d, 0d });
             string first = Add("CombineRotations", "floatQ,floatQ");
             Wire(node, port, first, "then");
             Set(first, "first", halfTurn);
             string second = Add("CombineRotations", "floatQ,floatQ");
             Wire(first, "rotation", second, "first");
-            // minus the half turn on this side so the numbers come out (x, -y, -z, w) like a mirrored constant does
-            // not the same rotation negated
-            Set(second, "then", GraphValue.Of(new[] { -1d, 0d, 0d, 0d }));
+            Set(second, "then", GraphValue.Of(new[] { 0d, 0d, -1d, 0d }));
             return (second, "rotation");
         }
         if (kind == Spatial.Box)
         {
-            // box round the mirrored corners, min and max swap places on x
+            // box round the mirrored corners, min and max swap places on Z - xlinka
             string across = Add("TransformBounds");
             Wire(node, port, across, "bounds");
-            Set(across, "matrix", GraphValue.Of(new[] { -1d, 0d, 0d, 0d, 0d, 1d, 0d, 0d, 0d, 0d, 1d, 0d, 0d, 0d, 0d, 1d }));
+            Set(across, "matrix", GraphValue.Of(new[] { 1d, 0d, 0d, 0d, 0d, 1d, 0d, 0d, 0d, 0d, -1d, 0d, 0d, 0d, 0d, 1d }));
             return (across, "transformed");
         }
         string flip = Add("Multiply", "float3,float3");
         Wire(node, port, flip, "a");
-        Set(flip, "b", GraphValue.Of(kind == Spatial.Point ? new[] { -1d, 1d, 1d } : new[] { 1d, -1d, -1d }));
+        Set(flip, "b", GraphValue.Of(kind == Spatial.Point ? new[] { 1d, 1d, -1d } : new[] { -1d, -1d, 1d }));
         return (flip, "result");
     }
 
@@ -595,6 +612,13 @@ internal sealed class PackageGraphWriter
                     && _index.FieldName(_bindings[value.Binding].Element) is { } field)
                     name = field;
             }
+            // a field read off a variable by name is only known as it runs, the package's variables of that name say
+            // which field it is, so a tweened position crosses the mirror and a scale doesnt - xlinka
+            if (name == "Value" && _fieldFrom != null && _fieldFrom.TryGetValue(ourNode, out var source)
+                && _ours.TryGetValue(source, out var read) && read.Type == "ReadScopedVariable"
+                && read.Values.TryGetValue("path", out var path) && path.Kind == GraphValueKind.String
+                && _index.VariableField(path.String!) is { } held)
+                name = held;
         }
         return Classify(name);
     }

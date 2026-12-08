@@ -18,12 +18,12 @@ internal static class PackageNodeGraphs
     public static bool IsNodeType(string encoded) => PackageTypeMap.IsVisualScripting(encoded);
 
     public static async Task ConvertAsync(Slot root, PackageNodeInput input, IReadOnlyDictionary<string, IWorldElement> byId,
-        PackageImportResult result)
+        PackageImportResult result, bool createCloudVariables)
     {
         if (input.Nodes.Count == 0 || root.IsDestroyed)
             return;
         var registry = ScriptEnvironment.Registry;
-        var index = new PackageNodeIndex(input, byId);
+        var index = new PackageNodeIndex(input, byId, createCloudVariables);
         bool avatar = root.GetComponentsInChildren<Lumora.Core.Components.Avatar.HumanoidRig>().Any(r => r.IsHumanoid);
 
         foreach (var group in index.Groups)
@@ -68,7 +68,30 @@ internal static class PackageNodeGraphs
                 continue;
             }
             ScriptGraphLayout.Arrange(writer.Graph, GraphLanguage.Script);
-            await Pack(home, writer, result);
+            // the compile runs on a worker and the loop comes back into the world's update straight from it. a method
+            // awaited here would finish inside the update and hand the rest of the loop to whatever context that
+            // frame ran under, off the world - xlinka
+            CompileResult? compiled = null;
+            string? unreadable = null;
+            try
+            {
+                compiled = await ScriptEnvironment.CompileAsync(writer.Graph).ConfigureAwait(false);
+                if (ErrorLines(compiled) is { Count: > 0 } lines)
+                    ScriptGraphLayout.Arrange(writer.Graph, GraphLanguage.Script, lines);
+                // a graph that does not read back throws when its nodes go in and takes the whole import with it, so
+                // it stays out and the rest comes in. checked on the worker so the world's update never pays - xlinka
+                if (ScriptGraphPacking.FormatProblem(writer.Graph) is { } format)
+                {
+                    compiled = null;
+                    unreadable = format;
+                }
+            }
+            catch (Exception ex)
+            {
+                unreadable = ex.Message;
+            }
+            await WorldContext.ToWorld();
+            Pack(home, writer, result, compiled, unreadable);
         }
         Logger.Log($"Package import: {result.ScriptsRunning} of {result.ScriptsMade} node graphs became running scripts; "
                  + $"{result.ScriptNodesConverted} nodes converted, {result.ScriptNodesUnconverted} not");
@@ -85,7 +108,9 @@ internal static class PackageNodeGraphs
         => node.Class is "StoredValue" or "StoredObject" or "DataModelValueFieldStore" or "DataModelObjectFieldStore" or "DataModelObjectRefStore"
             or "DataModelBooleanToggle" ? 0 : PackageNodeTable.IsButtonSender(node) ? 2 : 1;
 
-    private static async Task Pack(Slot home, PackageGraphWriter writer, PackageImportResult result)
+    // inside the world's update, the compile already done on a worker, nodes go into the world with the cards put
+    // away - xlinka
+    private static void Pack(Slot home, PackageGraphWriter writer, PackageImportResult result, CompileResult? compiled, string? unreadable)
     {
         var graph = writer.Graph;
         var bindings = writer.Bindings;
@@ -93,21 +118,11 @@ internal static class PackageNodeGraphs
         foreach (var problem in writer.Problems)
             result.ScriptProblems[problem] = result.ScriptProblems.GetValueOrDefault(problem) + 1;
 
-        CompileResult compiled;
-        try
+        if (compiled == null)
         {
-            compiled = await ScriptEnvironment.CompileAsync(graph);
-            if (ErrorLines(compiled) is { Count: > 0 } lines)
-                ScriptGraphLayout.Arrange(graph, GraphLanguage.Script, lines);
-        }
-        catch (Exception ex)
-        {
-            await WorldContext.ToWorld();
-            Logger.Warn($"Package import: script '{home.Name.Value}' could not be read: {ex.Message}");
+            Logger.Warn($"Package import: script '{home.Name.Value}' could not be read: {unreadable}");
             return;
         }
-        // compile runs on a worker, nodes go into the world with their cards put away
-        await WorldContext.ToWorld();
         if (home.IsDestroyed)
             return;
 

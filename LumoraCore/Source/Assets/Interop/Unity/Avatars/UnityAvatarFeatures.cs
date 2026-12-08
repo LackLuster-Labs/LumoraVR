@@ -25,6 +25,8 @@ public static partial class UnityAvatarBuilder
         private readonly Func<string, UnityAnimationClip?>? _clipFor;
         private readonly LocalDB? _localDB;
         private readonly Dictionary<(IWorldElement Field, string Value), Component> _switches = new();
+        // each built constraint's own settings, for the animator to tell its script switch from its on switch
+        private readonly Dictionary<TransformConstraint, UnityDocument> _constraintDocs = new();
         private readonly SortedDictionary<string, int> _skipped = new(StringComparer.Ordinal);
         private readonly List<string> _empty = new();
         private int _carried;
@@ -410,10 +412,14 @@ public static partial class UnityAvatarBuilder
             {
                 try
                 {
-                    if (Constraint(part))
-                        _result.Constraints++;
+                    // one with no source or one removed at upload does nothing in the package either, only a lost target gets a line - xlinka
+                    if (Constraint(part) is bool built)
+                    {
+                        if (built)
+                            _result.Constraints++;
+                    }
                     else
-                        Skip("constraints with nothing to hold");
+                        Skip("constraints whose object is missing");
                 }
                 catch (Exception ex)
                 {
@@ -423,7 +429,7 @@ public static partial class UnityAvatarBuilder
             }
         }
 
-        private bool Constraint(UnityComponentRef part)
+        private bool? Constraint(UnityComponentRef part)
         {
             var d = part.Doc;
             bool vrc = part.Feature.StartsWith("Vrc", StringComparison.Ordinal);
@@ -438,8 +444,10 @@ public static partial class UnityAvatarBuilder
             };
 
             var host = _nodes.Resolve(part.Node);
+            if (host == null)
+                return null;
             // gone with an object removed at upload, it never runs
-            if (host == null || Gone(host))
+            if (Gone(host))
                 return false;
             var target = host;
             bool elsewhere = false;
@@ -451,9 +459,10 @@ public static partial class UnityAvatarBuilder
             else if (RetargetBone(part.Node) is { } bone)
                 target = bone;
             if (target == null || target.IsDestroyed)
-                return false;
+                return null;
 
             var c = target.AttachComponent<TransformConstraint>();
+            _constraintDocs[c] = d;
             c.Kind.Value = kind;
             if (elsewhere)
                 c.Holder.Target = host;
@@ -461,12 +470,33 @@ public static partial class UnityAvatarBuilder
                 Vrc(c, d, kind);
             else
                 Unity(c, d, kind);
+            // every source a transform in a project file of its own, never placed in the avatar. that file's object
+            // stays where it is, so the constraint holds the part still in the world, how a drop system keeps what
+            // was let go where it fell. it came out as a lost constraint before and the part walked off with the wearer - xlinka
+            if (c.Sources.Count == 0 && !c.FreezeToWorld.Value && OnlyOutsideSources(d, vrc))
+                c.FreezeToWorld.Value = true;
             if (c.Sources.Count == 0 && !c.FreezeToWorld.Value)
             {
                 c.Destroy();
-                return false;
+                return NamesSources(d, vrc) ? null : false;
             }
             return true;
+        }
+
+        private static bool OnlyOutsideSources(UnityDocument d, bool vrc)
+        {
+            var refs = (vrc ? VrcSources(d["Sources"]).Select(s => s["SourceTransform"])
+                : (d["m_Sources"] as UnitySeq)?.Items.Select(s => s["sourceTransform"]) ?? Enumerable.Empty<UnityNode?>())
+                .Where(r => r?.Ref.FileId is long id && id != 0).ToList();
+            return refs.Count > 0 && refs.All(r => !string.IsNullOrEmpty(r!.Ref.Guid));
+        }
+
+        // sources named in the file that came to nothing are a loss, none named at all holds nothing in the package either
+        private static bool NamesSources(UnityDocument d, bool vrc)
+        {
+            var refs = vrc ? VrcSources(d["Sources"]).Select(s => s["SourceTransform"])
+                : (d["m_Sources"] as UnitySeq)?.Items.Select(s => s["sourceTransform"]) ?? Enumerable.Empty<UnityNode?>();
+            return refs.Any(r => r?.Ref.FileId is long id && id != 0);
         }
 
         private bool Gone(Slot slot)

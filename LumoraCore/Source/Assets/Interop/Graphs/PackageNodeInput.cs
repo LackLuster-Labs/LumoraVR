@@ -51,8 +51,8 @@ internal sealed class PackageNodeInput
             if (value is not DataTreeDictionary member || (member.TryGetNode("ID") as DataTreeValue)?.Value is not string id)
                 continue;
             Members[id] = new PackageMemberRecord(owner, name, -1);
-            if (member.TryGetNode("Data") == null && owner is Component flattened)
-                RecordNested(flattened, name, member);
+            if (member.TryGetNode("Data") == null && owner is Component component)
+                RecordNested(component, name, member);
             if (member.TryGetNode("Data") is not DataTreeList list)
                 continue;
             for (int i = 0; i < list.Count; i++)
@@ -81,16 +81,21 @@ internal sealed class PackageNodeInput
         }
     }
 
-    // inline record, member ids only kept where our component aliases "Record.Member" so a driver finds that member
-    private void RecordNested(Component owner, string record, DataTreeDictionary data)
+    // flattened aliases still win but real records keep their child fields addressable too - xlinka
+    private void RecordNested(Component owner, string record, DataTreeDictionary data, string path = "")
     {
         foreach (var (name, value) in data.Children)
         {
             if (value is not DataTreeDictionary member || (member.TryGetNode("ID") as DataTreeValue)?.Value is not string id)
                 continue;
-            string dotted = record + "." + name;
+            string within = path.Length == 0 ? name : path + "." + name;
+            string dotted = record + "." + within;
             if (PackageMemberMapper.ResolveMemberName(owner, dotted) != dotted)
                 Members.TryAdd(id, new PackageMemberRecord(owner, dotted, -1));
+            else if (PackageNodeIndex.MemberOf(owner, record, -1, within) != null)
+                Members.TryAdd(id, new PackageMemberRecord(owner, record, -1, within));
+            if (member.TryGetNode("Data") == null)
+                RecordNested(owner, record, member, within);
         }
     }
 
@@ -105,5 +110,5 @@ internal readonly record struct PackageNodeRecord(string SlotId, string Encoded,
 
 internal sealed record PackageSlotRecord(string Id, string? ParentId, string Name, Slot Slot);
 
-// Within = the members path inside the list entry at Index
+// Within = a field path inside the record, or inside its list entry when Index >= 0
 internal readonly record struct PackageMemberRecord(IWorldElement Owner, string Member, int Index, string? Within = null);

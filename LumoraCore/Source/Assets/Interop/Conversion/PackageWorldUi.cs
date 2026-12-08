@@ -23,11 +23,37 @@ public static partial class PackageTypeMap
         aliases["GradientImage"] = "GradientPanel";
         aliases["AspectRatioFitter"] = "AspectRatioConstraint";
         aliases["OutlinedArc"] = "ArcSegment";
+        aliases["TiledRawImage"] = "TiledImage";
+        aliases["OverlappingLayout"] = "LayeredLayout";
+        aliases["ContentSizeFitter"] = "SizeToContent";
+        aliases["IgnoreLayout"] = "SkipLayout";
+        aliases["HoverArea"] = "HoverSensor";
+        aliases["InteractionBlock"] = "PointerBlocker";
+        aliases["GraphicChunkRoot"] = "DrawBatchRoot";
+        aliases["ReferenceProxy"] = "ReferenceGrip";
+        aliases["ReferenceProxySource"] = "ReferenceGripSource";
+        aliases["ValueProxy"] = "ValueGrip";
+        aliases["ValueProxySource"] = "ValueGripSource";
+        aliases["PrimitiveMemberEditor"] = "PrimitiveEditor";
+        aliases["QuaternionMemberEditor"] = "RotationEditor";
+        aliases["EnumMemberEditor"] = "EnumEditor";
+        aliases["NullableMemberEditor"] = "OptionalEditor";
+        aliases["BooleanMemberEditor"] = "BoolEditor";
+        aliases["ColorMemberEditor"] = "ColorEditor";
+        aliases["SliderMemberEditor"] = "SliderEditor";
+        aliases["ReflectionProbeWizard"] = "ReflectionWizard";
+        aliases["WizardForm"] = "WizardSheet";
+        aliases["LineGraphMesh"] = "LineGraph";
+        aliases["FolderImportDialog"] = "FolderImportPanel";
+        aliases["ImageImportDialog"] = "ImageImportPanel";
+        aliases["ModelImportDialog"] = "ModelImportPanel";
+        aliases["VideoImportDialog"] = "VideoImportPanel";
+        aliases["SizeFit"] = "ContentFit";
 
         aliases["Hyperlink"] = "WebLink";
         aliases["ButtonPressEventRelay"] = "PressRelay";
         aliases["ButtonActionTrigger"] = "PressDestroy";
-        aliases["ButtonLoopSet"] = "ButtonPlaybackAction";
+        aliases["ButtonLoopSet"] = "PressPlayback";
 
         aliases["GrabbableReparentBlock"] = "ReleaseReturnBlock";
         aliases["DestroyRoot"] = "DestroyRootMarker";
@@ -94,7 +120,7 @@ public static partial class PackageMemberMapper
         WorldUi.Alias(table, "PressDestroy", ("OnPressed", TakenUi), ("OnPressing", TakenUi), ("OnReleased", TakenUi),
             ("Enabled", TakenUi));
         WorldUi.Alias(table, "ReleaseReturnBlock", ("DontReparent", "Blocks"), ("MaxDepth", "Depth"));
-        WorldUi.Alias(table, "SphereAligner", ("AutoAddIgnoreTags", "IgnoreTags"), ("DistributionOffset", "Offset"),
+        WorldUi.Alias(table, "ArrangeOnSphere", ("AutoAddIgnoreTags", "IgnoreTags"), ("DistributionOffset", "Offset"),
             ("AlignToNormal", "FaceOutward"), ("NormalizedStart", "Start"), ("NormalizedEnd", "End"), ("Items", TakenUi));
         WorldUi.Alias(table, "Float2ToFloat3Remap", ("X", TakenUi), ("Y", TakenUi), ("Z", TakenUi));
         WorldUi.Alias(table, "ProximityValue`1", ("Node", "Point"), ("TargetField", "Target"), ("NearValue", "Near"),
@@ -115,7 +141,7 @@ public static partial class PackageMemberMapper
         WorldUi.Alias(table, "ValueCaption`1", ("Color", TakenUi));
         WorldUi.Alias(table, "ReferenceCaption`1", ("Color", TakenUi));
         // playhead read whole in ApplyUi
-        WorldUi.Alias(table, "VideoTextureProvider", ("Playback", TakenUi));
+        WorldUi.Alias(table, "VideoProvider", ("Playback", TakenUi));
     }
 
     static partial void ApplyUi(Component component, DataTreeDictionary data, Action<ISyncRef, string> queueReference,
@@ -157,7 +183,7 @@ public static partial class PackageMemberMapper
             // page or video service links point outside the package on purpose, keep them, dont bin them like an
             // unfetched asset
             // the generic pass leaves alone a member it cant remap, so this one stands
-            case VideoTextureProvider video:
+            case VideoProvider video:
                 WorldUi.Address(video.URL, data, remapUrl);
                 if (data.TryGetNode("Playback") is DataTreeDictionary playback)
                     WorldUi.Playhead(video, playback);
@@ -441,7 +467,7 @@ internal static class WorldUi
     }
 
     // package playback is all one member = playing, looping, position, speed
-    public static void Playhead(VideoTextureProvider video, DataTreeDictionary playback)
+    public static void Playhead(VideoProvider video, DataTreeDictionary playback)
     {
         var state = playback.TryGetNode("Data") as DataTreeDictionary ?? playback;
         playback = state;
@@ -534,7 +560,7 @@ internal static class WorldUi
                 continue;
             foreach (var capsule in new List<CapsuleCollider>(slot.GetComponents<CapsuleCollider>()))
             {
-                if (capsule.Type.Value == Physics.ColliderType.CharacterController)
+                if (capsule.Type.Value == Physics.ColliderType.CharacterOnly)
                     capsule.Destroy();
             }
         }
@@ -545,7 +571,7 @@ internal static class WorldUi
         if (world == null)
             return;
         bool spawnsAlready = false;
-        foreach (var spawn in world.RootSlot.GetComponentsInChildren<SimpleUserSpawn>())
+        foreach (var spawn in world.RootSlot.GetComponentsInChildren<UserSpawnPoint>())
         {
             if (!spawn.IsDestroyed && !spawn.Slot.IsDescendantOf(root))
             {
@@ -555,7 +581,7 @@ internal static class WorldUi
         }
         if (!spawnsAlready)
             return;
-        foreach (var spawn in new List<SimpleUserSpawn>(root.GetComponentsInChildren<SimpleUserSpawn>()))
+        foreach (var spawn in new List<UserSpawnPoint>(root.GetComponentsInChildren<UserSpawnPoint>()))
         {
             Logger.Log($"Package import: '{spawn.Slot.Name.Value}' spawns people, and this world already does; left out");
             spawn.Destroy();

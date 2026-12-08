@@ -18,7 +18,7 @@ public static partial class PackageMemberMapper
         foreach (var element in built)
         {
             if (element is SkinnedMeshRenderer skinned && !skinned.IsDestroyed
-                && (WearsWiresMats(skinned.Materials) || skinned.Material.Target is WireframeMaterial { UseVertexBarycentric.Value: true }))
+                && (WearsWiresMats(skinned.Materials) || skinned.Material.Target is UnlitWireframeMaterial { UseVertexBarycentric.Value: true }))
                 Logging.Logger.Warn($"Package import: a wireframe on the skinned mesh at '{skinned.Slot?.Name}' draws its fill only; skinned meshes are not unwelded here.");
             if (element is not MeshRenderer renderer || renderer.IsDestroyed || renderer.Mesh.Target is not Component mesh)
                 continue;
@@ -77,7 +77,7 @@ public static partial class PackageMemberMapper
     private static bool WearsWiresMats(SyncAssetList<MaterialAsset> materials)
     {
         foreach (var slot in materials)
-            if (slot.Target is WireframeMaterial { UseVertexBarycentric.Value: true })
+            if (slot.Target is UnlitWireframeMaterial { UseVertexBarycentric.Value: true })
                 return true;
         return false;
     }
@@ -87,12 +87,12 @@ public static partial class PackageMemberMapper
     {
         foreach (var slot in materials)
         {
-            if (slot.Target is not Component material || material is WireframeMaterial)
+            if (slot.Target is not Component material || material is UnlitWireframeMaterial)
                 continue;
             foreach (var field in material.GetType().GetFields())
             {
                 var value = field.GetValue(material);
-                if (field.Name is "UseVertexColor" or "UseVertexColors" && value is Sync<bool> { Value: true })
+                if (field.Name == "UseVertexColor" && value is Sync<bool> { Value: true })
                     return true;
                 if (field.Name == "VertexColors" && value is Sync<VertexColorTarget> target && target.Value != VertexColorTarget.None)
                     return true;

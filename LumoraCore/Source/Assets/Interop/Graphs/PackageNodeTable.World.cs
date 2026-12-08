@@ -117,12 +117,29 @@ internal static partial class PackageNodeTable
                 s.Exit("Next", copy, "next");
                 return;
             }
-            string move = s.Add("SetSlotParent");
-            s.Wire(copy, "copy", move, "slot");
-            s.In("OverrideParent", move, "parent");
-            s.Set(move, "inPlace", true);
-            s.Flow(copy, "next", move);
-            s.Exit("Next", move, "next");
+            // made straight under the parent, the way the package makes it, and stood where the template stands since the
+            // package keeps a copy's world pose. made beside the template and moved after, a copy into the wearer's own
+            // body was a move into a body, which a graph is only allowed for itself, so a posing rig never saved - xlinka
+            s.In("OverrideParent", copy, "parent");
+            string at = s.Add("SlotPosition");
+            string turn = s.Add("SlotRotation");
+            string size = s.Add("SlotScale");
+            s.In("Template", at, "slot");
+            s.In("Template", turn, "slot");
+            s.In("Template", size, "slot");
+            string place = s.Add("SetSlotPosition");
+            string face = s.Add("SetSlotRotation");
+            string grow = s.Add("SetSlotScale");
+            s.Wire(copy, "copy", place, "slot");
+            s.Wire(at, "position", place, "position");
+            s.Wire(copy, "copy", face, "slot");
+            s.Wire(turn, "rotation", face, "rotation");
+            s.Wire(copy, "copy", grow, "slot");
+            s.Wire(size, "scale", grow, "scale");
+            s.Flow(copy, "next", place);
+            s.Flow(place, "next", face);
+            s.Flow(face, "next", grow);
+            s.Exit("Next", grow, "next");
         });
 
         Same(s => s.OutThrough("", "User"), "UserUserRoot");
@@ -298,6 +315,9 @@ internal static partial class PackageNodeTable
             }
             string? ours = method switch { "Play" => "PlayMedia", "Stop" => "StopMedia", "Pause" => "PauseMedia", "Resume" => "ResumeMedia", _ => null };
             var slot = target switch { Component c => c.Slot, Slot direct => direct, _ => null };
+            // a probe's bake is our rebake, the same press under its own name - xlinka
+            if (method == "Bake" && target is Components.ReflectionProbe)
+                method = nameof(Components.ReflectionProbe.Rebake);
             // anything else the converted component has as a button with nothing to fill in gets pressed by Call Method
             if (ours == null && method != null && target is Component pressed && HasPlainButton(pressed, method))
             {

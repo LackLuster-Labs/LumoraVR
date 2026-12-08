@@ -237,8 +237,6 @@ public sealed class PackageShaderConverter
     // draw where they stand among the passes, the last one is the body when an outline program comes first
     private static (List<Selection> Passes, int Principal) Select(PackageSubShader sub)
     {
-        if (sub.Passes.Any(p => p.Grab))
-            throw new ShaderConversionException("it reads the screen behind it, which the sandbox keeps private");
         var picks = new List<Selection>();
         var surfaces = sub.Programs.Where(p => Regex.IsMatch(HlslLexer.Clean(p.Text), @"#\s*pragma\s+surface\b")).ToList();
         // a lone surface program keeps the whole sub shaders state, several each take the state written before them
@@ -342,6 +340,8 @@ float3 SurfaceTangentToWorld(float3 n) { return normalize(_lmTangentW * n.x + _l
         }
 
         var result = new ShaderConversion();
+        if (sub.Passes.Any(p => p.Grab))
+            result.Notes.Add("screen grabs use the opaque scene copy; earlier transparent passes are not included");
         bool first = true;
         for (int i = 0; i < picks.Count; i++)
         {
@@ -419,7 +419,7 @@ float3 SurfaceTangentToWorld(float3 n) { return normalize(_lmTangentW * n.x + _l
 
         var program = HlslParser.Parse(tokens);
         var binder = new HlslBinder(program);
-        var glue = new StageGlue(this, binder, mat, result);
+        var glue = new StageGlue(this, binder, mat, result, sub.Passes.Where(pass => pass.Grab).Select(pass => pass.GrabTexture));
         string source;
         if (sel.Surface)
         {
@@ -483,6 +483,7 @@ float3 SurfaceTangentToWorld(float3 n) { return normalize(_lmTangentW * n.x + _l
         public bool? ZWrite;
         public int ZTest = 4;
         public bool ColorOff;
+        public bool ReadsScene;
         public bool AlphaToMask;
         public string? Stencil;
         public bool StencilRead;
@@ -579,8 +580,16 @@ float3 SurfaceTangentToWorld(float3 n) { return normalize(_lmTangentW * n.x + _l
             rs.ZWrite = StateValue(mat, zw[0], n => n.ToLowerInvariant() switch { "off" => 0, "on" => 1, _ => null }) != 0f;
         if (state.Commands.TryGetValue("ZTest", out var zt) && zt.Count > 0)
             rs.ZTest = (int)StateValue(mat, zt[0], Compare);
+        if (rs.ZTest is 3 or 6)
+            throw new ShaderConversionException($"its ZTest {(rs.ZTest == 3 ? "Equal" : "NotEqual")} has no exact render mode here");
+        if (rs.ZTest == 2)
+            result.Notes.Add("its strict less depth test also accepts equal depth");
+        else if (rs.ZTest == 7)
+            result.Notes.Add("its greater-or-equal depth test uses strict greater depth");
         if (state.Commands.TryGetValue("ColorMask", out var cm) && cm.Count > 0 && StateValue(mat, cm[0], n => n == "0" ? 0 : 1) == 0f)
             rs.ColorOff = true;
+        if (rs.ColorOff && rs.ZWrite != false)
+            throw new ShaderConversionException("its depth-only colour mask needs an opaque colour-masked pass");
         if (state.Commands.TryGetValue("AlphaToMask", out var atm) && atm.Count > 0)
             rs.AlphaToMask = StateValue(mat, atm[0], n => n.ToLowerInvariant() == "on" ? 1 : 0) != 0f;
         if (state.Commands.ContainsKey("Offset"))
@@ -650,7 +659,7 @@ float3 SurfaceTangentToWorld(float3 n) { return normalize(_lmTangentW * n.x + _l
         bool zwrite = rs.ZWrite ?? true;
         if (!zwrite)
             modes.Add("depth_draw_never");
-        else if (blended || rs.StencilRead)
+        else if (blended || rs.StencilRead || rs.ReadsScene)
             modes.Add("depth_draw_always");
         if (rs.Cull == 0)
             modes.Add("cull_disabled");
@@ -671,4 +680,5 @@ float3 SurfaceTangentToWorld(float3 n) { return normalize(_lmTangentW * n.x + _l
     // GLOBALS
 
     internal PackageShaderProperty? Property(string name) => _file.Property(name);
+
 }

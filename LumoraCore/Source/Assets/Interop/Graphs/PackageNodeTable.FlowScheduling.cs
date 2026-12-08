@@ -34,7 +34,7 @@ internal static partial class PackageNodeTable
             }
             if (targets.Count <= Rest.MostExits)
             {
-                string pick = s.Add("PulseRandom", Rest.Count(targets.Count));
+                string pick = s.Add("RandomExit", Rest.Count(targets.Count));
                 s.Op("", pick);
                 Rest.ExitsTo(s, pick, "out", targets);
                 return;
@@ -118,27 +118,27 @@ internal static partial class PackageNodeTable
             {
                 string? raw = s.Node.Args.Count > 0 ? s.Node.Args[0] : null;
                 string? type = s.Node.Class == "FireOnValueChange" ? s.Arg(0) ?? FamilyC.EnumOf(raw) : ObjectType(raw);
-                if (type == null || !Rest.Resolves("FireOnChange", type))
+                if (type == null || !Rest.Resolves("WhenChanged", type))
                 {
                     watched(s);
                     return;
                 }
-                string fire = s.Add("FireOnChange", type);
+                string fire = s.Add("WhenChanged", type);
                 if (FamilyC.EnumOf(raw) != null && s.Feeder("Value") is { Class: "ValueInput" or "GlobalValue" } constant
                     && constant.Value("Value") is string name)
                     s.Set(fire, "value", name);
                 else
                     s.In("Value", fire, "value");
-                s.In("OnlyForUser", fire, "onlyForUser");
+                s.In("OnlyForUser", fire, "runner");
                 s.Exit("OnChanged", fire, "next");
             });
         }
 
-        // runs on every machine locally while its object is active. our Fire While True sticks to the owning user's
+        // runs on every machine locally while its object is active. our Each Frame While sticks to the owning user's
         // machine for things under a user, so the frame tick and the test stay separate
         On("LocalFireWhileTrue", s =>
         {
-            string tick = s.Add("OnLocalUpdate");
+            string tick = s.Add("OnLocalFrame");
             string check = s.Add("If");
             s.Flow(tick, "next", check);
             s.In("Condition", check, "condition", false);
@@ -148,9 +148,9 @@ internal static partial class PackageNodeTable
         // fires every Interval frames of the updating user, first frame included
         On("UpdatesTimer", s =>
         {
-            string tick = s.Add("OnUpdate");
-            s.In("UpdatingUser", tick, "updatingUser");
-            s.In("SkipIfNull", tick, "skipIfNull");
+            string tick = s.Add("OnFrame");
+            s.In("UpdatingUser", tick, "runner");
+            s.In("SkipIfNull", tick, "needsRunner");
             string since = s.Add("StoredValue", "int");
             s.Set(since, "initial", (double)(1 << 30));
             string count = s.Add("IncrementValue", "int");

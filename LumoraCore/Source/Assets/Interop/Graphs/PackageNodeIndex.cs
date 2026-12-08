@@ -19,11 +19,14 @@ internal sealed partial class PackageNodeIndex
     // every id held by some node member, read, called or written somewhere
     public readonly HashSet<string> Read = new(StringComparer.OrdinalIgnoreCase);
 
+    public bool CreateCloudVariables { get; }
+
     private readonly PackageNodeInput _input;
     private readonly IReadOnlyDictionary<string, IWorldElement> _byId;
 
-    public PackageNodeIndex(PackageNodeInput input, IReadOnlyDictionary<string, IWorldElement> byId)
+    public PackageNodeIndex(PackageNodeInput input, IReadOnlyDictionary<string, IWorldElement> byId, bool createCloudVariables)
     {
+        CreateCloudVariables = createCloudVariables;
         _input = input;
         _byId = byId;
         foreach (var record in input.Nodes)
@@ -188,6 +191,36 @@ internal sealed partial class PackageNodeIndex
 
     public string? FieldName(IWorldElement element) => _fieldNames.TryGetValue(element, out var name) ? name : null;
 
+    // the field each field variable of the package points at, by its name with and without the scope
+    // a name pointing at fields of different names says nothing - xlinka
+    public string? VariableField(string path)
+    {
+        if (_variableFields == null)
+        {
+            _variableFields = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var element in _byId.Values)
+            {
+                if (element is not Components.Variables.IVariableParticipant { VariablePath: { Length: > 0 } name } variable
+                    || variable.GetType() is not { IsGenericType: true } type
+                    || type.GetGenericTypeDefinition() != typeof(Components.Variables.ReferenceVariable<>)
+                    || type.GetGenericArguments()[0] is not { IsGenericType: true } held
+                    || held.GetGenericTypeDefinition() != typeof(IField<>)
+                    || (element as Worker)?.SyncMembers.FirstOrDefault(m => m.Name == "Reference") is not ISyncRef { Target: { } target })
+                    continue;
+                string field = FieldName(target) ?? (target as ISyncMember)?.Name ?? string.Empty;
+                int cut = name.LastIndexOf('/');
+                foreach (var key in cut >= 0 ? new[] { name, name[(cut + 1)..] } : new[] { name })
+                    _variableFields[key] = _variableFields.TryGetValue(key, out var was) && was != field ? null : field;
+            }
+        }
+        int slash = path.LastIndexOf('/');
+        if (_variableFields.TryGetValue(path, out var found) || (slash >= 0 && _variableFields.TryGetValue(path[(slash + 1)..], out found)))
+            return found;
+        return null;
+    }
+
+    private Dictionary<string, string?>? _variableFields;
+
     private readonly Dictionary<IWorldElement, string> _fieldNames = new(ReferenceEqualityComparer.Instance);
 
     // slot or component owning a member id, plus the package's member name, even where ours has no such member
@@ -248,6 +281,19 @@ internal sealed partial class PackageNodeIndex
         }
         else if (owner is Worker worker)
         {
+            // a press element's tint drivers come in as StateTint components beside it, entry i is the i-th one made
+            // for it and a field inside the entry is that driver's own - xlinka
+            if (worker is Helio.UI.PointerElement element && name == "ColorDrivers" && index >= 0)
+            {
+                var driver = element.StateTints.Where(d => ReferenceEquals(d.Interaction.Target, element)).ElementAtOrDefault(index);
+                if (driver == null || within == null)
+                    return driver;
+                return Within(driver, within switch
+                {
+                    "NormalColor" => "RestColor", "HighlightColor" => "HoverColor", "PressColor" => "PushedColor",
+                    "TintColorMode" => "Blend", "ColorDrive" => "Target", _ => within,
+                });
+            }
             if (worker is Component component)
             {
                 // members the importer fills by hand are hidden from the plain copy under a mark, a graph still sees
@@ -265,8 +311,10 @@ internal sealed partial class PackageNodeIndex
                 }
             }
         }
-        if (member == null || index < 0)
-            return member as IWorldElement;
+        if (member == null)
+            return null;
+        if (index < 0)
+            return within == null ? member as IWorldElement : Within(member as IWorldElement, within);
         var entry = member is ISyncList list && index < list.Count ? list.GetElement(index) as IWorldElement : null;
         return within == null ? entry : Within(entry, within);
     }
@@ -292,6 +340,10 @@ internal sealed partial class PackageNodeIndex
 
     private static IWorldElement? NamedMember(IWorldElement owner, string name)
     {
+        // a record inside a list goes by our member names too, a caption case's Tint for the package's Color - xlinka
+        string resolved = PackageMemberMapper.ResolveMemberName(owner.GetType(), name);
+        if (resolved.Length == 0 || resolved[0] != '\0')
+            name = resolved;
         if (owner is Worker worker)
         {
             for (int i = 0; i < worker.SyncMemberCount; i++)
